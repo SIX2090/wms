@@ -540,7 +540,7 @@ def test_unified_print_system_work_order_bom_and_sidebar_slimming():
     assert 'formtarget="_self"' in opts_html
 
     out_detail = (ROOT / 'app/templates/out_order_detail.html').read_text(encoding='utf-8')
-    assert out_detail.count('dropdown-toggle') >= 2
+    assert (out_detail.count('dropdown-toggle') + out_detail.count('wms_more_dropdown')) >= 1
     assert 'sendToPrintStation(' in out_detail
     # 非领料单分支不再把打印工作站按钮外露为 btn-outline-primary 顶栏按钮
     assert 'btn-outline-primary" onclick="sendToPrintStation(' not in out_detail

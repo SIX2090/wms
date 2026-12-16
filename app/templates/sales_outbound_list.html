@@ -2,8 +2,9 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% import "_list_macros.html" as list_macros %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% block title %}销售出库列表{% endblock %}
-{% block body_class %}{{ super() }}{% if current_user.role not in ['admin', 'warehouse'] %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if current_user.role not in ['admin', 'warehouse'] %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
@@ -12,24 +13,23 @@
             <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 销售出库列表</h2>
             <div class="text-muted small">销售出库独立于普通领料列表；库存只在仓库完成单据时扣减。</div>
         </div>
-        <div class="d-flex gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
-            {% if current_user.role in ['admin', 'warehouse'] %}
-            <button type="button" class="btn btn-outline-danger btn-sm" data-batch-action="batchDelete">
-                <i class="bi bi-trash"></i> 删除已选
-            </button>
-            <button type="button" class="btn btn-outline-success btn-sm" data-batch-action="batchComplete">
-                <i class="bi bi-check2-circle"></i> 完成已选
-            </button>
+        <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
+            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+            <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-receipt"></i> 销售单</a>
             {% endif %}
-            <a href="{{ url_for('sales_dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-speedometer2"></i> 销售工作台</a>
             {% if warehouse_id %}
             <a href="{{ url_for('export_sales_outbound', status=status or '', search=search or '', sort=sort_by, order=sort_order, date_start=request.args.get('date_start'), date_end=request.args.get('date_end'), warehouse_id=warehouse_id) }}" class="btn btn-outline-secondary btn-sm" title="导出销售出库单列表（含草稿），范围为当前仓库和筛选条件"><i class="bi bi-file-earmark-excel"></i> 导出列表</a>
             {% else %}
             <button type="button" class="btn btn-outline-secondary btn-sm" disabled>选择仓库后导出</button>
             {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-            <a href="{{ url_for('sales_outbound_selection_page') }}" class="btn btn-primary btn-sm"><i class="bi bi-receipt"></i> 销售单</a>
-            {% endif %}
+            {% call wms_more_dropdown() %}
+                <li><a class="dropdown-item" href="{{ url_for('sales_dashboard') }}"><i class="bi bi-speedometer2"></i> 销售工作台</a></li>
+                {% if current_user.role in ['admin', 'warehouse'] %}
+                <li><hr class="dropdown-divider"></li>
+                <li><button type="button" class="dropdown-item text-success" data-batch-action="batchComplete"><i class="bi bi-check2-circle"></i> 完成已选</button></li>
+                <li><button type="button" class="dropdown-item text-danger" data-batch-action="batchDelete"><i class="bi bi-trash"></i> 删除已选</button></li>
+                {% endif %}
+            {% endcall %}
         </div>
     </div>
 </div>
@@ -101,6 +101,7 @@
                         {% if price_dimension_enabled %}<td class="text-end">{{ (amount_labels|default({})).get(order.id, '币别待核') }}</td>{% endif %}
                         <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
                         <td>
+                            <div class="wms-row-actions">
                             <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
                             </a>
@@ -111,14 +112,15 @@
                             <button type="button" class="btn btn-sm btn-outline-success" title="完成" data-action="complete" data-id="{{ order.id }}" data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}">
                                 <i class="bi bi-check-circle"></i>
                             </button>
-                            <button type="button" class="btn btn-sm btn-outline-danger" title="删除" data-action="deleteOne" data-id="{{ order.id }}">
-                                <i class="bi bi-trash"></i>
-                            </button>
+                            {% call wms_row_more_dropdown() %}
+                            <li><button type="button" class="dropdown-item text-danger" title="删除" data-action="deleteOne" data-id="{{ order.id }}"><i class="bi bi-trash"></i> 删除</button></li>
+                            {% endcall %}
                             {% elif order.status == 'completed' and current_user.role in ['admin', 'warehouse'] %}
-                            <button type="button" class="btn btn-sm btn-outline-warning" title="反提交" data-action="revert" data-id="{{ order.id }}">
-                                <i class="bi bi-arrow-counterclockwise"></i>
-                            </button>
+                            {% call wms_row_more_dropdown() %}
+                            <li><button type="button" class="dropdown-item text-warning" title="反提交" data-action="revert" data-id="{{ order.id }}"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
+                            {% endcall %}
                             {% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% else %}

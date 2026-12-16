@@ -3,6 +3,7 @@
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% import '_list_macros.html' as list_macros %}
 {% set can_manage_subcontract = current_user.role in ['admin', 'production', 'warehouse'] %}
 
@@ -10,30 +11,30 @@
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 {% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
     <div class="page-header">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h1 class="h3 mb-0 text-gray-800">委外发料单</h1>
-            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
-                <a href="/subcontract_issue/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
-                <a href="/subcontract_issue/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-success btn-sm">
-                    <i class="bi bi-download"></i> 导出
-                </a>
+            <h2 class="mb-0"><i class="bi bi-box-arrow-right"></i> 委外发料单</h2>
+            <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
                 {% if can_manage_subcontract %}
-                {% if request.args.get('embedded') != '1' %}
-                <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">新增发料单</button>
-                {% endif %}
-                <button id="subcontractIssueImportFileButton" type="button" class="btn btn-outline-info btn-sm" onclick="document.getElementById('subcontractIssueImportFile').click()">
-                    <i class="bi bi-upload"></i> 导入
-                </button>
+                <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal"><i class="bi bi-plus-lg"></i> 新增发料单</button>
                 <form id="subcontractIssueImportForm" action="/subcontract_issue/import" method="post" enctype="multipart/form-data" class="d-none">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="file" id="subcontractIssueImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractIssueImportForm', 'subcontractIssueImportFile')">
                 </form>
                 {% endif %}
+                <a href="/subcontract_issue/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-download"></i> 导出
+                </a>
+                {% call wms_more_dropdown() %}
+                    {% if can_manage_subcontract %}
+                    <li><button id="subcontractIssueImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('subcontractIssueImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                    {% endif %}
+                    <li><a class="dropdown-item" href="/subcontract_issue/download_template"><i class="bi bi-file-earmark-excel"></i> 下载模板</a></li>
+                {% endcall %}
             </div>
         </div>
     </div>
@@ -119,19 +120,25 @@
                             </td>
                             <td>{{ issue.operator.username if issue.operator else '' }}</td>
                             <td>
-                                <button class="btn btn-info btn-sm" onclick="showDetail('{{ issue.id }}')">详情</button>
+                                <div class="wms-row-actions">
+                                <button type="button" class="btn btn-outline-primary btn-sm" onclick="showDetail('{{ issue.id }}')">详情</button>
                                 {{ document_print_menu('subcontract_issue', issue.id, icon_only=true) }}
                                 {% if can_manage_subcontract %}
                                 {% if issue.status == 'pending' %}
                                 {% if location_management_enabled and not (issue.location or '')|trim %}
                                 <input data-posting-location class="form-control form-control-sm" aria-label="实际库位" placeholder="补录实际库位" maxlength="100" required>
                                 {% endif %}
-                                <button data-document-action="completeIssue" class="btn btn-success btn-sm" data-document-revision="{{ document_row_revision('subcontract_issue', issue) if document_row_revision is defined else '' }}" onclick="completeIssue('{{ issue.id }}', this)">完成</button>
-                                <button class="btn btn-danger btn-sm" onclick="deleteIssue('{{ issue.id }}')">删除</button>
+                                <button type="button" data-document-action="completeIssue" class="btn btn-outline-success btn-sm" data-document-revision="{{ document_row_revision('subcontract_issue', issue) if document_row_revision is defined else '' }}" onclick="completeIssue('{{ issue.id }}', this)">完成</button>
+                                {% call wms_row_more_dropdown() %}
+                                <li><button type="button" class="dropdown-item text-danger" onclick="deleteIssue('{{ issue.id }}')"><i class="bi bi-trash"></i> 删除</button></li>
+                                {% endcall %}
                                 {% elif issue.status == 'completed' %}
-                                <button class="btn btn-warning btn-sm" onclick="revertIssue('{{ issue.id }}')">反提交</button>
+                                {% call wms_row_more_dropdown() %}
+                                <li><button type="button" class="dropdown-item text-warning" onclick="revertIssue('{{ issue.id }}')"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
+                                {% endcall %}
                                 {% endif %}
                                 {% endif %}
+                                </div>
                             </td>
                         </tr>
                         {% else %}

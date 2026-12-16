@@ -3,8 +3,9 @@
 {% set can_manage_contract = current_user.role in ['admin', 'warehouse'] %}
 {% set can_import_contract = current_user.role == 'admin' %}
 {% from '_list_macros.html' import sort_th, per_page_select %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}合同/工程档案{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_contract %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_contract %} wms-read-only-actionbar{% endif %}{% endblock %}
 {% block content %}
 <style>
 .copy-text { margin-right: 4px; }
@@ -36,30 +37,31 @@
 }
 </style>
 <div class="container-fluid">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2><i class="bi bi-file-earmark-text"></i> 合同/工程档案</h2>
-        <div class="gap-2 wms-responsive-actions">
-            {% if can_manage_contract %}
-            <button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
-                <i class="bi bi-plus-lg"></i> 新增合同
-            </button>
-            {% endif %}
-            <a href="{{ url_for('export_contract', search=filters.search or none, status=filters.status or none, sort=sort_by, order=sort_order) }}" class="btn btn-outline-success btn-sm">
-                <i class="bi bi-download"></i> 导出
-            </a>
-            {% if can_import_contract %}
-            <button type="button" class="btn btn-outline-primary btn-sm" onclick="showImportModal()">
-                <i class="bi bi-upload"></i> 导入
-            </button>
-            <a href="/contract/download_template" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-file-earmark-spreadsheet"></i> 导入模板
-            </a>
-            {% endif %}
-            {% if can_manage_contract %}
-            <button type="button" class="btn btn-outline-danger btn-sm" onclick="deleteSelectedContracts()">
-                <i class="bi bi-trash"></i> 批量删除
-            </button>
-            {% endif %}
+    <div class="page-header">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h2 class="mb-0"><i class="bi bi-file-earmark-text"></i> 合同/工程档案</h2>
+            <div class="wms-action-bar wms-responsive-actions">
+                {% if can_manage_contract %}
+                <button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
+                    <i class="bi bi-plus-lg"></i> 新增合同
+                </button>
+                {% endif %}
+                <a href="{{ url_for('export_contract', search=filters.search or none, status=filters.status or none, sort=sort_by, order=sort_order) }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-download"></i> 导出
+                </a>
+                {% if can_import_contract or can_manage_contract %}
+                {% call wms_more_dropdown() %}
+                    {% if can_import_contract %}
+                    <li><button type="button" class="dropdown-item" onclick="showImportModal()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                    <li><a class="dropdown-item" href="/contract/download_template"><i class="bi bi-file-earmark-spreadsheet"></i> 下载导入模板</a></li>
+                    {% endif %}
+                    {% if can_manage_contract %}
+                    {% if can_import_contract %}<li><hr class="dropdown-divider"></li>{% endif %}
+                    <li><button type="button" class="dropdown-item text-danger" onclick="deleteSelectedContracts()"><i class="bi bi-trash"></i> 批量删除</button></li>
+                    {% endif %}
+                {% endcall %}
+                {% endif %}
+            </div>
         </div>
     </div>
 
@@ -133,8 +135,10 @@
                         <td>{{ c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '-' }}</td>
                         {% if can_manage_contract %}
                         <td>
-                            <button type="button" class="btn btn-sm btn-primary" onclick="editContract({{ c.id }})">编辑</button>
-                            <button type="button" class="btn btn-sm btn-danger" onclick="deleteContract({{ c.id }}, this)">删除</button>
+                            <div class="wms-row-actions">
+                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="editContract({{ c.id }})">编辑</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteContract({{ c.id }}, this)">删除</button>
+                            </div>
                         </td>
                         {% endif %}
                     </tr>

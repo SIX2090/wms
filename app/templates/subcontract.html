@@ -2,11 +2,12 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% import '_list_macros.html' as list_macros %}
 {% set can_manage_subcontract = current_user.role in ['admin', 'production'] %}
 
 {% block title %}委外加工单{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 {{ super() }}
@@ -20,26 +21,32 @@
 <div class="container-fluid">
     <div class="page-header">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h1 class="h3 mb-0 text-gray-800">委外加工单</h1>
-            <div class="d-flex gap-2 flex-wrap justify-content-end wms-entry-toolbar">
+            <h2 class="mb-0"><i class="bi bi-tools"></i> 委外加工单</h2>
+            <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
                 {% if can_manage_subcontract %}
                 <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                     <i class="bi bi-plus-lg"></i> 新增委外加工单
-                </button>
-                {% endif %}
-                <a href="/subcontract/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&deadline_start={{ filters.deadline_start }}&deadline_end={{ filters.deadline_end }}" class="btn btn-outline-success btn-sm">
-                    <i class="bi bi-download"></i> 导出
-                </a>
-                {% if can_manage_subcontract %}
-                <button id="subcontractImportFileButton" type="button" class="btn btn-outline-info btn-sm" onclick="document.getElementById('subcontractImportFile').click()">
-                    <i class="bi bi-upload"></i> 导入
                 </button>
                 <form id="subcontractImportForm" action="/subcontract/import" method="post" enctype="multipart/form-data" class="d-none">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="file" id="subcontractImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractImportForm', 'subcontractImportFile')">
                 </form>
                 {% endif %}
-                <a href="/subcontract/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
+                <a href="/subcontract/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&deadline_start={{ filters.deadline_start }}&deadline_end={{ filters.deadline_end }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-download"></i> 导出
+                </a>
+                {% call wms_more_dropdown() %}
+                    {% if can_manage_subcontract %}
+                    <li><button id="subcontractImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('subcontractImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                    {% endif %}
+                    <li><a class="dropdown-item" href="/subcontract/download_template"><i class="bi bi-file-earmark-excel"></i> 下载模板</a></li>
+                    {% if can_manage_subcontract %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li><button type="button" class="dropdown-item" onclick="batchAction('processing')"><i class="bi bi-play"></i> 批量开始</button></li>
+                    <li><button type="button" class="dropdown-item text-success" onclick="batchAction('completed')"><i class="bi bi-check-lg"></i> 批量完成</button></li>
+                    <li><button type="button" class="dropdown-item text-danger" onclick="batchAction('cancelled')"><i class="bi bi-x-lg"></i> 批量取消</button></li>
+                    {% endif %}
+                {% endcall %}
             </div>
         </div>
     </div>
@@ -92,27 +99,8 @@
     </div>
 
     <div class="card shadow mb-4">
-        <div class="card-header py-3">
-            <div class="row">
-                <div class="col-md-6">
-                    <h6 class="m-0 font-weight-bold text-primary">委外加工单列表</h6>
-                </div>
-                <div class="col-md-6 text-right">
-                    {% if can_manage_subcontract %}
-                    <div class="btn-group btn-group-sm mr-2" role="group">
-                        <button type="button" class="btn btn-outline-primary" onclick="batchAction('processing')">
-                            <i class="bi bi-play"></i> 批量开始
-                        </button>
-                        <button type="button" class="btn btn-outline-success" onclick="batchAction('completed')">
-                            <i class="bi bi-check-lg"></i> 批量完成
-                        </button>
-                        <button type="button" class="btn btn-outline-secondary" onclick="batchAction('cancelled')">
-                            <i class="bi bi-x-lg"></i> 批量取消
-                        </button>
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
+        <div class="card-header py-2 d-flex justify-content-between align-items-center">
+            <h6 class="m-0 font-weight-bold text-primary">委外加工单列表</h6>
         </div>
         <div class="card-body">
             <div class="table-responsive">
@@ -158,14 +146,19 @@
                             {% if price_dimension_enabled %}<td class="text-end">¥{{ '%.2f'|format(order.total_amount or 0) }}</td>{% endif %}
                             <td>{{ order.operator.username if order.operator else '' }}</td>
                             <td>
-                                <a href="{{ filtered_detail_url('subcontract_detail', id=order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
+                                <div class="wms-row-actions">
+                                <a href="{{ filtered_detail_url('subcontract_detail', id=order.id) }}" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener">详情</a>
                                 {{ document_print_menu('subcontract', order.id, icon_only=true) }}
-                                {% if can_manage_subcontract and order.status == 'completed' %}
-                                <button class="btn btn-warning btn-sm revert-btn" data-id="{{ order.id }}">反提交</button>
-                                {% endif %}
                                 {% if can_manage_subcontract %}
-                                <button class="btn btn-danger btn-sm delete-btn" data-id="{{ order.id }}">删除</button>
+                                {% call wms_row_more_dropdown() %}
+                                    {% if order.status == 'completed' %}
+                                    <li><button type="button" class="dropdown-item text-warning revert-btn" data-id="{{ order.id }}"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    {% endif %}
+                                    <li><button type="button" class="dropdown-item text-danger delete-btn" data-id="{{ order.id }}"><i class="bi bi-trash"></i> 删除</button></li>
+                                {% endcall %}
                                 {% endif %}
+                                </div>
                             </td>
                         </tr>
                         {% else %}

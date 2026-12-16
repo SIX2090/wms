@@ -118,7 +118,41 @@ def test_embedded_customer_toolbar_keeps_read_actions_and_filters_mutations(role
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-for (const [index, classes] of input.classes.entries()) {
+for (const [index, rawClasses] of input.classes.entries()) {
+    // 统一页面骨架（BUG-2026-12-16-015）下 customer.html 已通过 wms-no-global-actionbar
+    // 自带完整顶栏（含权限控制），验证 insertGlobalActionBar 不会重复硬插第二套工具栏。
+    if (rawClasses.includes('wms-no-global-actionbar')) {
+        const skippedActions = [];
+        const skipCtx = {
+            isWmsEmbeddedPage: () => true,
+            getWmsActionModule: () => ({key: 'customer', tableId: 'customerTable', deleteUrl: '/customer/delete'}),
+            isWmsListPage: () => true,
+            isFormPage: () => false,
+            pageHasOwnListAction: () => false,
+            pageHasOwnButton: () => false,
+            createDocumentNavigationGroup: () => null,
+            saveCurrentPage: () => {},
+            escapeHtml: (value) => value,
+            window: {location: {pathname: '/customer'}},
+            document: {
+                getElementById: (id) => id === 'customerTable' ? {id} : null,
+                querySelector: (selector) => selector === '.embedded-content' ? {insertBefore() {}} : null,
+                createElement: () => ({
+                    setAttribute(name, value) { if (name === 'data-wms-action') skippedActions.push(value); },
+                    appendChild() {},
+                    addEventListener() {},
+                    classList: {add() {}},
+                }),
+                body: {classList: {contains: (name) => rawClasses.includes(name), add() {}}},
+            },
+        };
+        vm.createContext(skipCtx);
+        vm.runInContext(input.functions, skipCtx);
+        skipCtx.insertGlobalActionBar();
+        assert.equal(skippedActions.length, 0);
+    }
+    // 同步回归 insertGlobalActionBar 对 wms-read-only-actionbar 的读写权限过滤逻辑
+    const classes = rawClasses.filter((name) => name !== 'wms-no-global-actionbar');
     const actions = [];
     const ctx = {
         isWmsEmbeddedPage: () => true,

@@ -2,37 +2,38 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% set can_manage_after_sale = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}售后出库管理{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_after_sale %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_after_sale %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-box-arrow-up"></i> 售后出库单管理</h2>
-        <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
+        <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
             {% if can_manage_after_sale %}
             <a href="/after_sale_out/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增售后出库单</a>
-            {% endif %}
-            <a href="/after_sale_out/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
-                <i class="bi bi-download"></i> 导出
-            </a>
-            {% if can_manage_after_sale %}
-            <button id="afterSaleOutImportFileButton" type="button" class="btn btn-outline-info btn-sm" data-document-list-action="after-sale-out-choose-import">
-                <i class="bi bi-upload"></i> 导入
-            </button>
-            {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-            <a href="/after_sale_out/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-excel"></i> 下载模板</a>
-            <button type="button" class="btn btn-outline-primary btn-sm" data-document-list-action="after-sale-out-print">
-                <i class="bi bi-printer"></i> 打印
-            </button>
-            {% endif %}
-            {% if can_manage_after_sale %}
             <form id="afterSaleOutImportForm" action="/after_sale_out/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="afterSaleOutImportFile" aria-label="导入售后出库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
             </form>
+            {% endif %}
+            <a href="/after_sale_out/export?status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-download"></i> 导出
+            </a>
+            {% if can_manage_after_sale or current_user.role in ['admin', 'warehouse', 'sales'] %}
+            {% call wms_more_dropdown() %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <li><button type="button" class="dropdown-item" data-document-list-action="after-sale-out-print"><i class="bi bi-printer"></i> 打印列表</button></li>
+                {% endif %}
+                {% if can_manage_after_sale %}
+                <li><button id="afterSaleOutImportFileButton" type="button" class="dropdown-item" data-document-list-action="after-sale-out-choose-import"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <li><a class="dropdown-item" href="/after_sale_out/download_template"><i class="bi bi-file-earmark-excel"></i> 下载模板</a></li>
+                {% endif %}
+            {% endcall %}
             {% endif %}
         </div>
     </div>
@@ -118,22 +119,24 @@
                         {% endif %}
                     </td>
                     <td>
+                        <div class="wms-row-actions">
                         <a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                             <i class="bi bi-eye"></i>
                         </a>
                         {{ document_print_menu('after_sale_out', order.id, icon_only=true) }}
                         {% if can_manage_after_sale and order.status == 'pending' %}
-                        <button data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-list-action="after-sale-out-completeOrder" data-order-id="{{ order.id }}" data-document-revision="{{ document_row_revision('after_sale_out', order) if document_row_revision is defined else '' }}" title="完成">
+                        <button type="button" data-document-action="completeOrder" class="btn btn-sm btn-outline-success" data-document-list-action="after-sale-out-completeOrder" data-order-id="{{ order.id }}" data-document-revision="{{ document_row_revision('after_sale_out', order) if document_row_revision is defined else '' }}" title="完成">
                             <i class="bi bi-check"></i>
                         </button>
-                        <button class="btn btn-sm btn-outline-danger" data-document-list-action="after-sale-out-deleteOrder" data-order-id="{{ order.id }}" title="删除">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        {% call wms_row_more_dropdown() %}
+                        <li><button type="button" class="dropdown-item text-danger" data-document-list-action="after-sale-out-deleteOrder" data-order-id="{{ order.id }}" title="删除"><i class="bi bi-trash"></i> 删除</button></li>
+                        {% endcall %}
                         {% elif can_manage_after_sale and order.status == 'completed' %}
-                        <button class="btn btn-sm btn-outline-warning" data-document-list-action="after-sale-out-revertOrder" data-order-id="{{ order.id }}" title="反提交">
-                            <i class="bi bi-arrow-counterclockwise"></i>
-                        </button>
+                        {% call wms_row_more_dropdown() %}
+                        <li><button type="button" class="dropdown-item text-warning" data-document-list-action="after-sale-out-revertOrder" data-order-id="{{ order.id }}" title="反提交"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
+                        {% endcall %}
                         {% endif %}
+                        </div>
                     </td>
                 </tr>
                 {% else %}

@@ -2,26 +2,17 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% import '_list_macros.html' as list_macros %}
 {% set can_delete = current_user.role in ['admin', 'warehouse'] %}
 {% block title %}库存调拨{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_delete %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_delete %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-arrow-left-right"></i> 库存调拨</h2>
-        <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
-            {% if can_delete %}
-            <button type="button" class="btn btn-outline-danger btn-sm" id="batchDeleteBtn"><i class="bi bi-trash"></i> 删除已选</button>
-            <a href="/export/template/transfer" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
-            <button id="transferImportFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('transferImportFile').click()">
-                <i class="bi bi-upload"></i> 导入
-            </button>
-            {% endif %}
-            <a href="/transfer/export?warehouse={{ filters.warehouse|urlencode }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-file-earmark-excel"></i> 导出
-            </a>
+        <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
             {% if can_delete %}
             <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
                 <i class="bi bi-plus-lg"></i> 新增调拨单
@@ -30,6 +21,17 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="transferImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('transferImportForm', 'transferImportFile')">
             </form>
+            {% endif %}
+            <a href="/transfer/export?warehouse={{ filters.warehouse|urlencode }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-file-earmark-excel"></i> 导出
+            </a>
+            {% if can_delete %}
+            {% call wms_more_dropdown() %}
+                <li><button id="transferImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('transferImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                <li><a class="dropdown-item" href="/export/template/transfer"><i class="bi bi-download"></i> 下载模板</a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><button type="button" class="dropdown-item text-danger" id="batchDeleteBtn"><i class="bi bi-trash"></i> 删除已选</button></li>
+            {% endcall %}
             {% endif %}
         </div>
     </div>
@@ -119,24 +121,24 @@
                         {% endif %}
                     </td>
                     <td>
+                        <div class="wms-row-actions">
                         <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" title="{{ '编辑' if can_delete and transfer.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
                             <i class="bi bi-pencil"></i>
                         </a>
                         {{ document_print_menu('transfer', transfer.id, icon_only=true) }}
                         {% if can_delete %}
-                        <button class="btn btn-sm btn-outline-success copyBtn" data-id="{{ transfer.id }}" title="复制">
-                            <i class="bi bi-clipboard"></i>
-                        </button>
-                        {% if transfer.status == 'completed' %}
-                        <button class="btn btn-sm btn-outline-warning revertBtn" data-id="{{ transfer.id }}" title="反提交">
-                            <i class="bi bi-arrow-counterclockwise"></i>
-                        </button>
-                        {% elif transfer.status == 'pending' %}
-                        <button class="btn btn-sm btn-outline-danger delBtn" data-id="{{ transfer.id }}" title="删除">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        {% call wms_row_more_dropdown() %}
+                            <li><button type="button" class="dropdown-item copyBtn" data-id="{{ transfer.id }}" title="复制"><i class="bi bi-clipboard"></i> 复制</button></li>
+                            {% if transfer.status == 'completed' %}
+                            <li><hr class="dropdown-divider"></li>
+                            <li><button type="button" class="dropdown-item text-warning revertBtn" data-id="{{ transfer.id }}" title="反提交"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
+                            {% elif transfer.status == 'pending' %}
+                            <li><hr class="dropdown-divider"></li>
+                            <li><button type="button" class="dropdown-item text-danger delBtn" data-id="{{ transfer.id }}" title="删除"><i class="bi bi-trash"></i> 删除</button></li>
+                            {% endif %}
+                        {% endcall %}
                         {% endif %}
-                        {% endif %}
+                        </div>
                     </td>
                 </tr>
                 {% else %}

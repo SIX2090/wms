@@ -1,5 +1,7 @@
 {% extends "base.html" %}
+{% from '_page_chrome.html' import wms_row_more_dropdown %}
 {% block title %}打印模板中心{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
   <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
@@ -46,11 +48,9 @@
     </div>
     <a class="btn btn-sm {% if show_inactive %}btn-secondary{% else %}btn-outline-secondary{% endif %}" href="/print_templates?{% if selected_type %}target_type={{ selected_type }}&amp;{% endif %}{% if selected_code %}target_code={{ selected_code }}&amp;{% endif %}show_inactive={{ '0' if show_inactive else '1' }}">{{ '隐藏已停用' if show_inactive else '显示已停用' }}</a>
   </div>
-  <div class="card"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>模板名称</th><th>分类</th><th>业务编码</th><th>格式</th><th>状态</th><th>更新时间</th><th class="text-end" style="width: 26rem">操作</th></tr></thead><tbody>
+  <div class="card"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>模板名称</th><th>分类</th><th>业务编码</th><th>格式</th><th>状态</th><th>更新时间</th><th class="text-end">操作</th></tr></thead><tbody>
   {% if show_sales_out_builtin %}
-  <tr data-builtin-template="sales_out"><td>送货单（6行短版） <span class="badge text-bg-light border">内置</span></td><td>单据打印</td><td><code>sales_out</code></td><td><span class="badge text-bg-success">Excel</span></td><td><span class="badge text-bg-primary">打印默认</span></td><td>—</td><td class="text-end">
-    <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='sales_out') }}">下载内置模板</a>
-    <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="sales_out" data-name="送货单（6行短版）">另存为</button>
+  <tr data-builtin-template="sales_out"><td>送货单（6行短版） <span class="badge text-bg-light border">内置</span></td><td>单据打印</td><td><code>sales_out</code></td><td><span class="badge text-bg-success">Excel</span></td><td><span class="badge text-bg-primary">打印默认</span></td><td>—</td><td class="text-end"><div class="wms-row-actions justify-content-end">
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="name" value="送货单（6行短版）自定义">
@@ -58,16 +58,18 @@
       <input type="hidden" name="target_code" value="sales_out">
       <button type="submit" class="btn btn-sm btn-primary">新建并在线编辑</button>
     </form>
-  </td></tr>
-  <tr data-builtin-template="sales_out_25"><td>送货单（A4整页25行） <span class="badge text-bg-light border">内置</span></td><td>单据打印</td><td><code>sales_out</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end">
-    <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='sales_out_25') }}">下载内置模板</a>
+    {% call wms_row_more_dropdown() %}
+      <li><button type="button" class="dropdown-item" data-name-action="save_as" data-builtin="sales_out" data-name="送货单（6行短版）"><i class="bi bi-files"></i> 另存为</button></li>
+      <li><a class="dropdown-item" href="{{ url_for('download_builtin_print_template', target_code='sales_out') }}"><i class="bi bi-download"></i> 下载内置模板</a></li>
+    {% endcall %}
+  </div></td></tr>
+  <tr data-builtin-template="sales_out_25"><td>送货单（A4整页25行） <span class="badge text-bg-light border">内置</span></td><td>单据打印</td><td><code>sales_out</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end"><div class="wms-row-actions justify-content-end">
     <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="sales_out_25" data-name="送货单（A4整页25行）">另存为</button>
-  </td></tr>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('download_builtin_print_template', target_code='sales_out_25') }}">下载内置模板</a>
+  </div></td></tr>
   {% endif %}
   {% if show_purchase_request_builtin %}
-  <tr data-builtin-template="purchase_request"><td>采购申请 · 材料申请单</td><td>单据打印</td><td><code>purchase_request</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end">
-    <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='purchase_request') }}">下载内置模板</a>
-    <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="purchase_request" data-name="材料申请单">另存为</button>
+  <tr data-builtin-template="purchase_request"><td>采购申请 · 材料申请单</td><td>单据打印</td><td><code>purchase_request</code></td><td><span class="badge text-bg-success">Excel</span></td><td>内置版式</td><td>—</td><td class="text-end"><div class="wms-row-actions justify-content-end">
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="name" value="材料申请单">
@@ -75,14 +77,16 @@
       <input type="hidden" name="target_code" value="purchase_request">
       <button type="submit" class="btn btn-sm btn-primary">新建并在线编辑</button>
     </form>
-  </td></tr>
+    {% call wms_row_more_dropdown() %}
+      <li><button type="button" class="dropdown-item" data-name-action="save_as" data-builtin="purchase_request" data-name="材料申请单"><i class="bi bi-files"></i> 另存为</button></li>
+      <li><a class="dropdown-item" href="{{ url_for('download_builtin_print_template', target_code='purchase_request') }}"><i class="bi bi-download"></i> 下载内置模板</a></li>
+    {% endcall %}
+  </div></td></tr>
   {% endif %}
   {# 路由按默认优先、最近更新在前排序，与打印页首次选择一致。 #}
   {% set print_label = templates | selectattr('target_type', 'equalto', 'label') | selectattr('target_code', 'equalto', 'material_label') | first %}
   {% if show_material_label_builtin %}
-  <tr data-builtin-template="material_label"><td>90×50mm 物料二维码标签（内置版式）</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label %}<span class="text-muted">新建用</span>{% else %}<span class="badge text-bg-primary">打印默认</span>{% endif %}</td><td>—</td><td class="text-end">
-    <a class="btn btn-sm btn-outline-success" href="{{ url_for('download_builtin_print_template', target_code='material_label') }}">下载内置模板</a>
-    <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-builtin="material_label" data-name="90×50mm 物料二维码标签">另存为</button>
+  <tr data-builtin-template="material_label"><td>90×50mm 物料二维码标签（内置版式）</td><td>标签打印</td><td><code>material_label</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if print_label %}<span class="text-muted">新建用</span>{% else %}<span class="badge text-bg-primary">打印默认</span>{% endif %}</td><td>—</td><td class="text-end"><div class="wms-row-actions justify-content-end">
     <form method="post" action="{{ url_for('create_blank_print_template') }}" class="d-inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="name" value="90×50mm 物料二维码标签">
@@ -90,24 +94,31 @@
       <input type="hidden" name="target_code" value="material_label">
       <button type="submit" class="btn btn-sm btn-primary">新建并在线编辑</button>
     </form>
-  </td></tr>
+    {% call wms_row_more_dropdown() %}
+      <li><button type="button" class="dropdown-item" data-name-action="save_as" data-builtin="material_label" data-name="90×50mm 物料二维码标签"><i class="bi bi-files"></i> 另存为</button></li>
+      <li><a class="dropdown-item" href="{{ url_for('download_builtin_print_template', target_code='material_label') }}"><i class="bi bi-download"></i> 下载内置模板</a></li>
+    {% endcall %}
+  </div></td></tr>
   {% endif %}
   {% for template in templates %}
   {% set is_builtin = is_builtin_template(template) if is_builtin_template is defined else false %}
   {% set is_active = template.id not in (disabled_ids or []) %}
   <tr id="template-{{ template.id }}" data-template-id="{{ template.id }}" data-created="{{ template.created_at.isoformat() if template.created_at else '' }}"{% if not is_active %} class="table-secondary text-muted"{% endif %}><td>{{ template.name }}{% if is_builtin %} <span class="badge text-bg-light border">内置</span>{% endif %}</td><td>{{ target_types.get(template.target_type, template.target_type) }}</td><td><code>{{ template.target_code }}</code></td><td><span class="badge text-bg-success">Excel</span></td><td>{% if not is_active %}<span class="badge text-bg-secondary">已停用</span>{% elif print_label and template.id == print_label.id %}<span class="badge text-bg-primary">打印默认</span>{% elif template.is_default %}<span class="badge text-bg-primary">默认模板</span>{% else %}<span class="text-muted">备用</span>{% endif %}</td><td>{{ template.updated_at.strftime('%Y-%m-%d %H:%M') if template.updated_at else '' }}</td>
-    <td class="text-end"><div class="d-flex flex-wrap justify-content-end gap-1">
+    <td class="text-end"><div class="wms-row-actions justify-content-end">
       <a class="btn btn-sm btn-outline-primary" href="/global_print_template/{{ template.id }}/edit">在线编辑</a>
-      <button type="button" class="btn btn-sm btn-outline-primary" data-name-action="save_as" data-name="{{ template.name }}">另存为</button>
-      {% if not is_builtin %}
-      <button type="button" class="btn btn-sm btn-outline-secondary" data-name-action="rename" data-name="{{ template.name }}">重命名</button>
-      {% endif %}
-      <a class="btn btn-sm btn-outline-success" href="/print_templates/{{ template.id }}/download">下载</a>
-      {% if current_user.role in ('admin', 'warehouse') %}
-      {% if is_active and not template.is_default %}<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setDefault({{ template.id }})">设为默认</button>{% endif %}
-      <button type="button" class="btn btn-sm btn-outline-warning" onclick="toggleActive({{ template.id }}, {{ 'true' if is_active else 'false' }})">{{ '停用' if is_active else '启用' }}</button>
-      {% if not is_builtin %}<button type="button" class="btn btn-sm btn-outline-danger" onclick="removeTemplate({{ template.id }})">删除</button>{% endif %}
-      {% endif %}
+      {% call wms_row_more_dropdown() %}
+        <li><button type="button" class="dropdown-item" data-name-action="save_as" data-name="{{ template.name }}"><i class="bi bi-files"></i> 另存为</button></li>
+        {% if not is_builtin %}
+        <li><button type="button" class="dropdown-item" data-name-action="rename" data-name="{{ template.name }}"><i class="bi bi-input-cursor-text"></i> 重命名</button></li>
+        {% endif %}
+        <li><a class="dropdown-item" href="/print_templates/{{ template.id }}/download"><i class="bi bi-download"></i> 下载</a></li>
+        {% if current_user.role in ('admin', 'warehouse') %}
+        <li><hr class="dropdown-divider"></li>
+        {% if is_active and not template.is_default %}<li><button type="button" class="dropdown-item" onclick="setDefault({{ template.id }})"><i class="bi bi-star"></i> 设为默认</button></li>{% endif %}
+        <li><button type="button" class="dropdown-item text-warning" onclick="toggleActive({{ template.id }}, {{ 'true' if is_active else 'false' }})"><i class="bi bi-power"></i> {{ '停用' if is_active else '启用' }}</button></li>
+        {% if not is_builtin %}<li><button type="button" class="dropdown-item text-danger" onclick="removeTemplate({{ template.id }})"><i class="bi bi-trash"></i> 删除</button></li>{% endif %}
+        {% endif %}
+      {% endcall %}
     </div></td>
   </tr>
   {% else %}<tr><td colspan="7" class="text-center text-muted py-5">暂无自定义模板：可从内置版式新建，或上传 .xlsx 模板。</td></tr>{% endfor %}
