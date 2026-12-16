@@ -125,12 +125,7 @@
                     {% if order.status == 'processing' and can_manage_subcontract %}
                     <li><button type="button" class="dropdown-item" onclick="revertToPending({{ order.id }})"><i class="bi bi-arrow-counterclockwise"></i> 反提交</button></li>
                         {% if not shortages %}
-                        <li>
-                            <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" onsubmit="submitSubcontractStatus(event)" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
-                                {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
-                                <button type="submit" class="dropdown-item"><i class="bi bi-check2-circle"></i> 完结</button>
-                            </form>
-                        </li>
+                        <li><button type="submit" form="subcontractCompleteForm" class="dropdown-item"><i class="bi bi-check2-circle"></i> 完结</button></li>
                         {% endif %}
                     {% elif order.status == 'completed' and can_manage_subcontract %}
                     <li>
@@ -149,8 +144,8 @@
                 </a>
             </div>
         </div>
-        {% if order.status == 'processing' and can_manage_subcontract and shortages %}
-        <form action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="mt-2 pt-2 border-top d-flex flex-wrap align-items-end gap-2" onsubmit="submitSubcontractStatus(event)" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
+        {% if order.status == 'processing' and can_manage_subcontract %}
+        <form id="subcontractCompleteForm" action="{{ url_for('complete_subcontract_order', id=order.id) }}" method="post" class="{% if shortages %}mt-2 pt-2 border-top d-flex flex-wrap align-items-end gap-2{% else %}d-none{% endif %}" onsubmit="submitSubcontractStatus(event)" data-wms-confirm="确认完结该委外单？" data-wms-confirm-title="完结委外单">
             {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
             {% for mid, product, gap in shortages %}
             <div>
@@ -159,9 +154,11 @@
                 <input class="form-control form-control-sm" id="short_{{ mid }}" name="short_{{ mid }}" maxlength="180" required>
             </div>
             {% endfor %}
+            {% if shortages %}
             <button type="submit" class="btn btn-outline-secondary btn-sm">
                 <i class="bi bi-check2-circle"></i> 填写原因并完结
             </button>
+            {% endif %}
         </form>
         {% endif %}
     </div>

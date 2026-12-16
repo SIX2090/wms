@@ -59,8 +59,10 @@ class ExcelImportExport {
         // 统一页面骨架模式下，导出/导入/模板入口已收口至顶栏「更多 ▾」菜单，
         // 不再向明细表上方重复硬插第二套 .btn-order 按钮栏。
         if (document.body && (
-            document.body.classList.contains('wms-unified-detail-chrome')
-            || document.body.hasAttribute('data-wms-no-auto-excel-bar')
+            (document.body.classList && typeof document.body.classList.contains === 'function'
+                && document.body.classList.contains('wms-unified-detail-chrome'))
+            || (typeof document.body.hasAttribute === 'function'
+                && document.body.hasAttribute('data-wms-no-auto-excel-bar'))
         )) {
             return;
         }

@@ -133,7 +133,10 @@ const WMS = {withActionLock:(key,btn,cb)=>cb(), api:{post:async(url,body)=>{
     def test_subcontract_operations_match_roles_and_status(self):
         src = template('subcontract_detail')
         permissions = src[src.index('{% set can_manage_subcontract'):src.index('{% block title')]
-        html = Template(permissions + src[src.index('<!-- 单据头部 -->'):src.index('<!-- 单据信息 -->')])
+        from jinja2 import Environment, FileSystemLoader
+        html = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True).from_string(
+            "{% from '_page_chrome.html' import wms_more_dropdown %}\n" + permissions + src[src.index('<!-- 单据头部 -->'):src.index('<!-- 单据信息 -->')]
+        )
         for role in ['admin', 'production', 'warehouse', 'finance']:
             for status in ['pending', 'processing', 'completed', 'cancelled']:
                 text = html.render(current_user={'role': role}, order={'id': 4, 'status': status},
