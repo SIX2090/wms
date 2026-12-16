@@ -76,10 +76,20 @@ def test_bulk_delete_uses_existing_global_toolbar_not_dead_local_binding(page):
 
 
 def run(page, action, scenario):
-    source = (ROOT / f'app/templates/subcontract_{page}.html').read_text(encoding='utf-8')
-    source = '\n'.join(re.findall(r'<script\b[^>]*>([\s\S]*?)</script>', source))
-    source = Environment(autoescape=True).from_string(source).render(
+    raw = (ROOT / f'app/templates/subcontract_{page}.html').read_text(encoding='utf-8')
+    cfg_id = f'subcontract-{page}-config'
+    extra_js = raw[raw.index('{% block extra_js %}'):]
+    extra_js = extra_js[extra_js.index('%}') + 2:extra_js.rindex('{% endblock %}')]
+    rendered_html = Environment(autoescape=True).from_string(extra_js).render(
         request=SimpleNamespace(args={}), units=[{'id': 1, 'name': '件'}],
+        can_manage_subcontract=True, url_for=lambda _ep, **kw: '/static/' + kw.get('filename', ''),
+        STATIC_VERSION='fixture',
+    )
+    cfg_match = re.search(rf'<script type="application/json" id="{re.escape(cfg_id)}">([\s\S]*?)</script>', rendered_html)
+    cfg_json = cfg_match.group(1) if cfg_match else '{}'
+    source = '\n'.join(
+        body for attrs, body in re.findall(r'<script\b([^>]*)>([\s\S]*?)</script>', rendered_html)
+        if 'application/json' not in attrs.lower() and not re.search(r'\bsrc\s*=', attrs, re.I)
     )
     program = r'''
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
@@ -96,7 +106,7 @@ function wrapper(arg){return{0:arg==='#addForm'?form:arg,length:1,
  prop(k,v){if(typeof arg==='object'){if(v===undefined)return arg[k];arg[k]=v;}return this;},
  val(){return typeof arg==='object'?arg.value:scenario==='empty'?'':'2';},html(){return this;},modal(){},append(){},remove(){},data(){return '2';}};}
 const document={querySelector:s=>s.includes('csrf-token')?{content:'fixture-csrf'}:null,querySelectorAll:()=>[],
- getElementById:id=>id==='file'?file:['form','addForm'].includes(id)?form:id==='addModal'?addModal:id==='submitAdd'?saveButton:id.endsWith('Warehouse')?warehouse:{id}};
+ getElementById:id=>id==='subcontract-'+p.page+'-config'?{textContent:p.configJson}:id==='file'?file:['form','addForm'].includes(id)?form:id==='addModal'?addModal:id==='submitAdd'?saveButton:id.endsWith('Warehouse')?warehouse:{id}};
 const ctx={document,$:wrapper,FormData,Headers,Promise,URL,registerDetailRowActions(){},
  showToast:(m,t)=>messages.push({m,t}),alert(m){assert.equal(reloads,0);alerts.push(m);},
  confirm:()=>scenario!=='cancel',showConfirm:()=>Promise.resolve(scenario!=='cancel'),
@@ -156,5 +166,5 @@ function verifyRequest(request){const headers=new Headers(request.options.header
     node = shutil.which('node')
     assert node, 'Node required for real page/runtime verification'
     env = dict(os.environ, NODE_OPTIONS='--max-old-space-size=64')
-    result = subprocess.run([node, '-e', program], input=json.dumps(dict(page=page, action=action, scenario=scenario, script=source, selectionHelper=(ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')+'\n'+(ROOT / 'app/static/js/subcontract-material-selection.js').read_text(encoding='utf-8'), api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'), actionHelper=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))), capture_output=True, encoding='utf-8', env=env, timeout=15)
+    result = subprocess.run([node, '-e', program], input=json.dumps(dict(page=page, action=action, scenario=scenario, script=source, configJson=cfg_json, selectionHelper=(ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')+'\n'+(ROOT / 'app/static/js/subcontract-material-selection.js').read_text(encoding='utf-8'), api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'), actionHelper=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))), capture_output=True, encoding='utf-8', env=env, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

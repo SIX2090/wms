@@ -47,6 +47,7 @@ function fixture(page) {
     vm.runInContext(fs.readFileSync(root+'/app/static/js/api.js','utf8'),context);
     const source=fs.readFileSync(root+'/app/templates/'+page+'.html','utf8');
     if(page==='material_add') document.getElementById('material-add-data').textContent=JSON.stringify({units,suppliers});
+    if(page==='purchase_request_add') document.getElementById('purchase-request-add-config').textContent=JSON.stringify({materials,units,suppliers,initialItems:[],initialTotalAmount:null,priceDimensionEnabled:true});
     const script=(page==='material_add'?fs.readFileSync(root+'/app/static/js/pages/material-add.js','utf8'):source.slice(source.indexOf('<script>')+8,source.lastIndexOf('</script>')))
         .replaceAll('{% if not price_dimension_enabled %} hidden{% endif %}', '')
         .replace('const units = {{ units|tojson }};','const units = '+JSON.stringify(units)+';')
