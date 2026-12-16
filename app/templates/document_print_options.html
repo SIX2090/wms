@@ -3,23 +3,50 @@
 {% block body_class %}{{ super() }} embedded-page wms-no-global-actionbar{% endblock %}
 {% block content %}
 <div class="card"><div class="card-body">
-  <h2 class="h5">{{ title }} · 打印</h2>
-  <p class="text-muted">单号：{{ number }}</p>
+  <h2 class="h5 mb-1">{{ title }} · 打印</h2>
+  <p class="text-muted small mb-3">单号：{{ number }}</p>
   {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
-  <form method="get" action="{{ preview_url }}" target="_blank">
-    <label class="form-label" for="documentPrintTemplate">Excel 打印模板</label>
+  <form id="documentPrintForm" method="get" action="{{ preview_url }}" target="_blank" data-memory-key="{{ memory_key or '' }}" data-explicit-template="{{ '1' if request.args.get('template_id') else '0' }}">
+    <label class="form-label" for="documentPrintTemplate">打印样式</label>
     <select id="documentPrintTemplate" class="form-select mb-3" name="template_id">
-      <option value="">默认版式（未设置模板时使用内置版式）</option>
+      <option value="">默认样式（自动使用内置默认）</option>
       {% for template in templates %}
       <option value="{{ template.id }}" {% if selected_id == template.id|string %}selected{% endif %} {% if not template.available %}disabled{% endif %}>{{ template.name }}{{ '（默认）' if template.is_default else '' }}{{ '（文件不可用）' if not template.available else '' }}</option>
       {% endfor %}
     </select>
     <div class="d-flex gap-2 flex-wrap">
-      <button type="submit" class="btn btn-primary" id="documentTemplatePreview">预览并打印</button>
-      <button type="submit" class="btn btn-outline-success" formaction="{{ download_url.split('?')[0] }}" formtarget="_self">下载 Excel 打印文件</button>
-      <a class="btn btn-outline-secondary" href="{{ settings_url }}" target="_blank" rel="noopener">模板设置</a>
+      <button type="submit" class="btn btn-primary" id="documentTemplatePreview"><i class="bi bi-printer"></i> 预览并打印</button>
+      <button type="submit" class="btn btn-outline-success" formaction="{{ download_url.split('?')[0] }}" formtarget="_self"><i class="bi bi-file-earmark-excel"></i> 下载 Excel</button>
+      <a class="btn btn-outline-secondary" href="{{ settings_url }}" target="_blank" rel="noopener"><i class="bi bi-sliders"></i> 模板设置</a>
     </div>
   </form>
-  <p class="text-muted small mt-3 mb-0">选择模板后可在系统内预览，再打开浏览器打印窗口确认打印机、纸张和份数。含 Excel 公式、图表等无法准确呈现的版式会给出提示，可改用下载文件打印。</p>
+  <p class="text-muted small mt-3 mb-0">系统会自动记住您上次使用的打印样式。预览页可直接调起浏览器打印，或点击「下载 Excel」保存文件。</p>
 </div></div>
+<script>
+(function () {
+    var form = document.getElementById('documentPrintForm');
+    var select = document.getElementById('documentPrintTemplate');
+    if (!form || !select) return;
+    var key = form.dataset.memoryKey ? ('wms_print_tpl:' + form.dataset.memoryKey) : '';
+    if (!key) return;
+    function saveChoice() {
+        try { localStorage.setItem(key, select.value || ''); } catch (e) {}
+    }
+    if (form.dataset.explicitTemplate !== '1') {
+        try {
+            var remembered = localStorage.getItem(key);
+            if (remembered !== null) {
+                for (var i = 0; i < select.options.length; i++) {
+                    if (select.options[i].value === remembered && !select.options[i].disabled) {
+                        select.value = remembered;
+                        break;
+                    }
+                }
+            }
+        } catch (e) {}
+    }
+    select.addEventListener('change', saveChoice);
+    form.addEventListener('submit', saveChoice);
+})();
+</script>
 {% endblock %}

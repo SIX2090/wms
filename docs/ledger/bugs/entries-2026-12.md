@@ -1861,3 +1861,10 @@
 - 修复与同类点已排查：核对库存列表、报表分类树、打印预览、Excel、移动预警和使用路由路径或 raw_category 的其他测试。保留原分类条件和路由分类过滤断言，按实际职责分别检查。增加七种分类输入和父分类、未分类在列表与打印取数中的正反例。未修改应用、仓库权限、计价和数据。
 - 回归：隔离基线 1 失败、124 通过，另有 2 个 Linux 集成用例。专项修复后 8 通过，保留新增检查仅撤销源码定位修复，复现同一分类断言失败。Linux 集成和全站结果按纠正提交另验。
 - 生效确认：待确认。只修改测试及台账，不涉及生产部署。
+
+### BUG-2026-12-16-007: 全系统单据打印入口统一、打印框模板记忆及侧边栏/详情页瘦身
+
+- 根因与危害：全系统打印入口长期分散割裂：① 14 类业务单据中生产工单（`work_order`）未接入统一 Excel 打印框架（仍直连旧 HTML 页）且 BOM 列表缺少行级打印入口；② `out_order_detail.html` 非领料单分支（含销售出库单）在主操作栏同时外露「打印」「发送到打印工作站」「AI异常分析」，操作员易混淆；③ 侧边栏一级菜单并列堆放「打印工作台路由」「打印告警」「Excel打印模板中心」，且 admin 与非 admin 叫法不统一；④ 统一打印框未自动记忆上次选用的打印样式，每次打印均需重新选择。
+- 修复与同类点已排查：严格保持零 DDL（不改动任何数据库物理表结构与索引）。① `app/doc_print_excel.py`、`app/routes/doc_print_excel.py`、`app/routes/document_print.py` 正式注册 `work_order`（单号属性补 `work_order_no`、用料集合取 `materials`、状态中文映射、遗留 HTML 路由统一 RBAC），并在 `work_order_detail.html` 与 `bom.html` 统一接入 `document_print_menu(...)` 宏；② `app/templates/document_print_options.html` 基于 `memory_key`（销售出库独立为 `sales_out`）在 `localStorage` 自动记忆并恢复上次选用的打印样式，文案与按钮精简化；③ `app/templates/out_order_detail.html` 将非领料单分支的「发送到打印工作站」「AI异常分析」收纳进「更多」下拉菜单（保留 `sendToPrintStation` 与既有 DOM 契约）；④ `app/templates/base.html` 侧边栏移除冗余一级菜单 `/print_routing` 和 `/print_alerts`，全角色统一唯一入口「打印模板中心」（保留悬浮 `.print-alert-bell` 铃铛）；`app/templates/print_template_center.html` 标题统一「打印模板中心」，右上角新增「高级设备工具」折叠下拉收纳 `/print_routing` 与 `/print_alerts`（仅 `admin`/`warehouse` 可见），补充「销售送货单」一键筛选与「显示已停用」开关。改动涉及模板，**生产需重启 WMS 服务生效**。版本号递增至 `2026.12.309`。
+- 回归：更新 `tests/test_production_audit_batch_b_20261210.py` 与 `tests/test_print_template_delivery_note_and_hardening_20261215.py::test_unified_print_system_work_order_bom_and_sidebar_slimming`（覆盖 `work_order` 三路由 HTTP、BOM 宏、打印框记忆、出库详情折叠、侧边栏瘦身与模板中心契约），同步通过 `test_document_print_flow.py`、`test_document_sidebar_navigation.py`、`test_bug_2026_08_27_001_detail_actionbar_dedupe.py`、`test_bug_2026_10_05_002_embedded_duplicate_fab.py`、`test_print_center_approval_transport_runtime.py`、`test_arch_rendered_scripts_20261215.py`、`lint_wms_rules.py` 与 `lint_no_raw_post_fetch.py` 零违规。
+- 生效确认：待确认（推送并完成三项远端 CI 全绿及生产独立封存部署后更新）。

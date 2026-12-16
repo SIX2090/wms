@@ -242,7 +242,7 @@ def test_part_a_work_order_print_paging_child_and_bom_hint_contracts():
     assert "'total_amount': None" in wo_py
     assert 'WorkOrderCreateChildRequest' in wo_py
     assert 'list_macros.pager' in wo_list
-    assert 'work_order_print' in wo_detail
+    assert "document_print_menu('work_order', order.id)" in wo_detail
     assert 'openChildWoModal()' in wo_detail
     assert '关联半成品子工单' in wo_detail
     assert 'visibilitychange' in wo_detail

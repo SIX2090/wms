@@ -202,6 +202,20 @@ DOC_EXCEL_PRINT_TYPES = {
                     ('单价', 'price', 10), ('金额', 'amount', 12), ('备注', 'remark', 16)],
         'totals': ('quantity', 'amount'),
     },
+    'work_order': {
+        'label': '生产工单',
+        'header': [('工单编号', 'work_order_no'), ('状态', 'status'),
+                   ('产品编码', 'material.code'), ('产品名称', 'material.name'),
+                   ('计划数量', 'planned_quantity'), ('已完工数量', 'completed_quantity'),
+                   ('发料仓库', 'issue_warehouse.name'), ('入库仓库', 'receipt_warehouse.name'),
+                   ('备注', 'remark'), ('操作人', 'operator.username')],
+        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
+                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
+                    ('单套用量', 'per_unit_qty', 10), ('计划用量', 'planned_qty', 10),
+                    ('已领数量', 'issued_qty', 10), ('已退数量', 'returned_qty', 10),
+                    ('备注', 'remark', 14)],
+        'totals': (),
+    },
 }
 
 # 标签注册表（PRINT-TEMPLATE-F04）：物料标签 Excel 模板，每物料一行，
@@ -1006,10 +1020,21 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         static_folder, target_code)
     if not path:
         return None
-    print_items = items if items is not None else getattr(order, 'lines' if target_code == 'opening_stock' else 'items', None)
+    item_attr = 'lines' if target_code == 'opening_stock' else ('materials' if target_code == 'work_order' else 'items')
+    print_items = items if items is not None else getattr(order, item_attr, None)
     order_fields = _field_paths('order', document=target_code)
     item_fields = _field_paths('item', document=target_code)
     overrides = {}
+    if target_code == 'work_order':
+        from services.work_order_service import work_order_status_label
+        overrides['status'] = work_order_status_label(getattr(order, 'status', None))
+        if print_items is not None:
+            wo_rows = []
+            for item in print_items:
+                unit_obj = getattr(item, 'unit', None) or getattr(getattr(item, 'material', None), 'unit', None)
+                unit_name = getattr(unit_obj, 'name', '') or ''
+                wo_rows.append(_project(item, item_fields, {'unit.name': unit_name}))
+            print_items = wo_rows
     if target_code == 'opening_stock':
         overrides['total_amount'] = sum(line.amount or 0 for line in order.lines)
     if target_code == 'requisition':
@@ -1109,7 +1134,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             date_str=date_str or datetime.now().strftime('%Y-%m-%d'),
             preserve_layout=preserve_layout, order_fields=order_fields, item_fields=item_fields)
     order_no = ''
-    for attr in ('order_no', 'request_no', 'check_no', 'transfer_no', 'req_no', 'bom_no', 'doc_no',
+    for attr in ('order_no', 'work_order_no', 'request_no', 'check_no', 'transfer_no', 'req_no', 'bom_no', 'doc_no',
                  'adjustment_no', 'issue_no', 'receive_no'):
         value = getattr(order, attr, None)
         if value:

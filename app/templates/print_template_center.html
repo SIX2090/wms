@@ -1,9 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Excel打印模板中心{% endblock %}
+{% block title %}打印模板中心{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <div><h4 class="mb-1"><i class="bi bi-file-earmark-spreadsheet text-success"></i> Excel打印模板中心</h4><div class="text-muted small">单据、报表、标签打印模板统一在此在线设计（Excel 网格编辑），设为默认后打印自动使用。</div></div>
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div><h4 class="mb-1"><i class="bi bi-file-earmark-spreadsheet text-success"></i> 打印模板中心</h4><div class="text-muted small">全系统单据、报表、标签的打印模板统一在此管理与在线编辑，设为默认后打印自动使用。</div></div>
+    {% if current_user.role in ('admin', 'warehouse') %}
+    <div class="dropdown">
+      <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-tools"></i> 高级设备工具
+      </button>
+      <div class="dropdown-menu dropdown-menu-end">
+        <a class="dropdown-item" href="/print_routing"><i class="bi bi-pc-display"></i> 打印工作台路由{% if runtime_external_paused %} <span class="badge text-bg-warning ms-1">队列暂停</span>{% endif %}</a>
+        <a class="dropdown-item" href="/print_alerts"><i class="bi bi-bell"></i> 打印告警</a>
+      </div>
+    </div>
+    {% endif %}
   </div>
 
   <div class="row g-2 mb-3">
@@ -26,8 +37,15 @@
     </form>
   </div></div>
 
-  <p class="text-muted small">单据统一从“打印”选择 Excel 模板，在系统内预览后打印，也可下载同一份 Excel 打印文件。从内置版式新建后可在线编辑字体、列宽和行高。</p>
-  <div class="d-flex gap-2 mb-2"><a class="btn btn-sm {% if not selected_type %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates">全部</a>{% for key,label in target_types.items() %}<a class="btn btn-sm {% if selected_type == key %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates?target_type={{ key }}">{{ label }}</a>{% endfor %}</div>
+  <p class="text-muted small">单据统一从详情页「打印」选择样式，支持预览打印或下载 Excel。点击下方快捷筛选可快速定位常用模板。</p>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-sm {% if not selected_type and not selected_code %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates{% if show_inactive %}?show_inactive=1{% endif %}">全部</a>
+      <a class="btn btn-sm {% if selected_code == 'sales_out' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates?target_type=document&amp;target_code=sales_out{% if show_inactive %}&amp;show_inactive=1{% endif %}">销售送货单</a>
+      {% for key,label in target_types.items() %}<a class="btn btn-sm {% if selected_type == key and selected_code != 'sales_out' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="/print_templates?target_type={{ key }}{% if show_inactive %}&amp;show_inactive=1{% endif %}">{{ label }}</a>{% endfor %}
+    </div>
+    <a class="btn btn-sm {% if show_inactive %}btn-secondary{% else %}btn-outline-secondary{% endif %}" href="/print_templates?{% if selected_type %}target_type={{ selected_type }}&amp;{% endif %}{% if selected_code %}target_code={{ selected_code }}&amp;{% endif %}show_inactive={{ '0' if show_inactive else '1' }}">{{ '隐藏已停用' if show_inactive else '显示已停用' }}</a>
+  </div>
   <div class="card"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>模板名称</th><th>分类</th><th>业务编码</th><th>格式</th><th>状态</th><th>更新时间</th><th class="text-end" style="width: 26rem">操作</th></tr></thead><tbody>
   {% if show_sales_out_builtin %}
   <tr data-builtin-template="sales_out"><td>送货单（6行短版） <span class="badge text-bg-light border">内置</span></td><td>单据打印</td><td><code>sales_out</code></td><td><span class="badge text-bg-success">Excel</span></td><td><span class="badge text-bg-primary">打印默认</span></td><td>—</td><td class="text-end">

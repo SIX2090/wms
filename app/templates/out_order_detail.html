@@ -250,12 +250,17 @@
                     </div>
                 </div>
                 {% else %}
-                <button class="btn btn-sm btn-outline-primary" onclick="sendToPrintStation('out_order', {{ order.id }})" title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送到已启动的桌面打印工作站' }}" {% if runtime_external_paused %}disabled{% endif %}>
-                    <i class="bi bi-printer-fill"></i> 发送到打印工作站{{ '（暂停）' if runtime_external_paused else '' }}
-                </button>
-                <button class="btn btn-sm btn-outline-info" onclick="showAiAnomalyAnalysis()">
-                    <i class="bi bi-robot"></i> AI异常分析
-                </button>
+                <div class="dropdown">
+                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">更多</button>
+                    <div class="dropdown-menu dropdown-menu-end">
+                        <button type="button" class="dropdown-item" onclick="sendToPrintStation('out_order', {{ order.id }})" title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送到已启动的桌面打印工作站' }}" {% if runtime_external_paused %}disabled{% endif %}>
+                            <i class="bi bi-printer-fill"></i> 发送到打印工作站{{ '（暂停）' if runtime_external_paused else '' }}
+                        </button>
+                        <button type="button" class="dropdown-item" onclick="showAiAnomalyAnalysis()">
+                            <i class="bi bi-robot"></i> AI异常分析
+                        </button>
+                    </div>
+                </div>
                 {% endif %}
                 {% endif %}
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="columnSettingsBtn" data-field-settings-table="itemTable" title="显示/隐藏及调整明细字段">

@@ -518,3 +518,117 @@ def test_sales_out_print_options_defaults_to_builtin_without_db_rows():
             wms_app.OutOrderItem.query.filter_by(out_order_id=order_id).delete()
             wms_app.OutOrder.query.filter_by(id=order_id).delete()
             wms_app.db.session.commit()
+
+
+def test_unified_print_system_work_order_bom_and_sidebar_slimming():
+    """全系统打印大一统瘦身回归：生产工单接入统一打印、BOM列表补打印、打印框记忆、侧边栏/出库页去重。"""
+    import app as wms_app
+    from doc_print_excel import DOC_EXCEL_PRINT_TYPES
+
+    assert 'work_order' in DOC_EXCEL_PRINT_TYPES
+
+    # 1. 静态模板与界面瘦身契约
+    wo_detail = (ROOT / 'app/templates/work_order_detail.html').read_text(encoding='utf-8')
+    assert "document_print_menu('work_order', order.id)" in wo_detail
+
+    bom_html = (ROOT / 'app/templates/bom.html').read_text(encoding='utf-8')
+    assert "document_print_menu('bom', bom.id)" in bom_html
+
+    opts_html = (ROOT / 'app/templates/document_print_options.html').read_text(encoding='utf-8')
+    assert 'data-memory-key=' in opts_html
+    assert 'wms_print_tpl:' in opts_html
+    assert 'formtarget="_self"' in opts_html
+
+    out_detail = (ROOT / 'app/templates/out_order_detail.html').read_text(encoding='utf-8')
+    assert out_detail.count('dropdown-toggle') >= 2
+    assert 'sendToPrintStation(' in out_detail
+    # 非领料单分支不再把打印工作站按钮外露为 btn-outline-primary 顶栏按钮
+    assert 'btn-outline-primary" onclick="sendToPrintStation(' not in out_detail
+
+    base_html = (ROOT / 'app/templates/base.html').read_text(encoding='utf-8')
+    assert 'href="/print_routing"' not in base_html
+    assert 'class="flyout-link" href="/print_alerts"' not in base_html
+    assert 'class="nav-link" href="/print_alerts"' not in base_html
+    assert base_html.count('class="print-alert-bell') == 1
+    assert '打印模板中心' in base_html
+
+    center_html = (ROOT / 'app/templates/print_template_center.html').read_text(encoding='utf-8')
+    assert '高级设备工具' in center_html
+    assert 'href="/print_routing"' in center_html
+    assert 'href="/print_alerts"' in center_html
+    assert center_html.count('WMS.api.postRaw(') == 3
+
+    # 2. 生产工单统一打印端到端 HTTP（options / preview / excel）
+    with wms_app.app.app_context():
+        wms_app.db.create_all()
+        admin = wms_app.User.query.filter_by(role='admin').first()
+        if not admin:
+            admin = wms_app.User(username='wo_print_admin', password_hash='x', role='admin')
+            wms_app.db.session.add(admin)
+            wms_app.db.session.flush()
+        unit = wms_app.Unit.query.first()
+        if not unit:
+            unit = wms_app.Unit(code='U-WOP', name='套')
+            wms_app.db.session.add(unit)
+            wms_app.db.session.flush()
+        prod = wms_app.Material(code='M-WOP-PROD', name='成套配电柜', spec='GCS-800', unit_id=unit.id)
+        part = wms_app.Material(code='M-WOP-PART', name='铜排组件', spec='TMY-40x4', unit_id=unit.id)
+        wms_app.db.session.add_all([prod, part])
+        wms_app.db.session.flush()
+        wh = wms_app.Warehouse.query.first()
+        if not wh:
+            wh = wms_app.Warehouse(name='生产仓WOP', code='WH-WOP')
+            wms_app.db.session.add(wh)
+            wms_app.db.session.flush()
+        wo = wms_app.WorkOrder(
+            work_order_no='WO-PRINT-001',
+            material_id=prod.id,
+            planned_quantity=5,
+            completed_quantity=2,
+            issue_warehouse_id=wh.id,
+            receipt_warehouse_id=wh.id,
+            status='in_progress',
+            operator_id=admin.id,
+            remark='工单统一打印验证',
+        )
+        wms_app.db.session.add(wo)
+        wms_app.db.session.flush()
+        wms_app.db.session.add(wms_app.WorkOrderMaterial(
+            work_order_id=wo.id, material_id=part.id, unit_id=unit.id,
+            per_unit_qty=2, scrap_rate=0, planned_qty=10, issued_qty=4, returned_qty=0,
+        ))
+        wms_app.db.session.commit()
+        wo_id = wo.id
+        admin_id = admin.id
+        prod_id, part_id = prod.id, part.id
+
+    try:
+        client = wms_app.app.test_client()
+        with client.session_transaction() as sess:
+            sess['_user_id'] = str(admin_id)
+            sess['_fresh'] = True
+
+        opt = client.get(f'/work_order/{wo_id}/print_options')
+        assert opt.status_code == 200
+        opt_html = opt.get_data(as_text=True)
+        assert 'WO-PRINT-001' in opt_html
+        assert 'data-memory-key="work_order"' in opt_html
+
+        prev = client.get(f'/work_order/{wo_id}/print_preview')
+        assert prev.status_code == 200
+        prev_html = prev.get_data(as_text=True)
+        assert 'WO-PRINT-001' in prev_html
+        assert '铜排组件' in prev_html
+        assert '生产中' in prev_html
+
+        xlsx = client.get(f'/work_order/{wo_id}/print_excel')
+        assert xlsx.status_code == 200
+        assert 'spreadsheetml' in xlsx.content_type
+        wb = load_workbook(io.BytesIO(xlsx.data))
+        assert wb.worksheets
+    finally:
+        with wms_app.app.app_context():
+            wms_app.WorkOrderMaterial.query.filter_by(work_order_id=wo_id).delete()
+            wms_app.WorkOrder.query.filter_by(id=wo_id).delete()
+            wms_app.Material.query.filter(wms_app.Material.id.in_([prod_id, part_id])).delete(synchronize_session=False)
+            wms_app.db.session.commit()

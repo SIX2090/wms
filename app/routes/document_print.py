@@ -21,6 +21,7 @@ def _base_context(code,oid):
     query={'template_id':request.args['template_id']} if request.args.get('template_id') else {}
     web_query={'format':'html'} if code in ('purchase_request','in_order','out_order') else {}
     return dict(title='单据打印',number='',templates=[],selected_id=request.args.get('template_id',''),
+                memory_key=code,
                 error=None,preview_url=f'/{prefix}/{oid}/print_preview',
                 selection_url=f'/{prefix}/{oid}/print_options',
                 download_url=url_for(f'document_{code}_print_file',id=oid,**query),
@@ -42,10 +43,11 @@ def _print_context(code,oid):
         abort(404)
     is_sales_out = (code == 'out_order' and getattr(order, 'business_type', None) == '销售出库')
     result=_base_context(code,oid)
+    result['memory_key'] = 'sales_out' if is_sales_out else code
     result.update(title=('销售出库（送货单）' if is_sales_out else
                   (DOC_EXCEL_PRINT_TYPES[code]['label'] if code in DOC_EXCEL_PRINT_TYPES
                   else (order.business_type or ('入库单' if code=='in_order' else '出库单')))),
-                  number=next((str(getattr(order,n)) for n in ('order_no','request_no','check_no','transfer_no',
+                  number=next((str(getattr(order,n)) for n in ('order_no','work_order_no','request_no','check_no','transfer_no',
                               'adjustment_no','req_no','bom_no','doc_no','issue_no','receive_no') if getattr(order,n,None)),str(oid)))
     if is_sales_out:
         result['settings_url'] = url_for('print_templates', target_type='document', target_code='sales_out')
@@ -219,6 +221,7 @@ def register_document_print_routes(app):
         'print_subcontract_issue': 'subcontract_issue',
         'print_subcontract_receive': 'subcontract_receive',
         'print_single_transfer': 'transfer',
+        'work_order_print': 'work_order',
     }
 
     @app.before_request

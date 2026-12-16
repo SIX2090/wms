@@ -46,6 +46,7 @@ DOC_PRINT_ROLE_MAP = {
     'subcontract_issue': ('production', 'warehouse', 'finance'),
     'subcontract_receive': ('production', 'warehouse', 'finance'),
     'after_sale_out': ('sales', 'warehouse', 'finance'),
+    'work_order': ('production', 'warehouse', 'finance'),
     'in_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
     'out_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
 }
@@ -65,6 +66,7 @@ _DOC_ROUTE_MODELS = {
     'subcontract_issue': ('subcontract_issue', 'SubcontractIssue'),
     'subcontract_receive': ('subcontract_receive', 'SubcontractReceive'),
     'after_sale_out': ('after_sale_out', 'AfterSaleOutOrder'),
+    'work_order': ('work_order', 'WorkOrder'),
 }
 
 _XLSX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
