@@ -1,4 +1,5 @@
 """Shared document transport, action mutex, risk confirmation, and rendered roles."""
+from tests.template_config import read_config
 import json
 import re
 import shutil
@@ -59,7 +60,7 @@ def test_actual_template_roles_match_existing_backend_and_preserve_print_view(do
     assert any(tag=='a' and attrs.get('href')==f'/{doc}' for tag,attrs in nodes)
     body = next(attrs for tag,attrs in nodes if tag=='body')
     assert ('wms-no-global-actionbar' in body['class']) == (not allowed)
-    assert ('const readonly = true;' in html) == (not allowed or completed and doc!='bom')
+    assert read_config(html, 'docFormConfigData')['readonly'] == (not allowed or completed and doc!='bom')
     if not allowed:
         assert not any(action.startswith(('submitForm(', 'completeDocument(', 'revertDocument(', 'addNewRow(', 'showPasteModal(')) for action in actions)
         for tag,attrs in nodes:
@@ -86,7 +87,7 @@ const rowFields=Object.fromEntries(Object.entries(rowValues).map(([key,value])=>
 const row={dataset:{counted:'true'},querySelector:selector=>rowFields[selector]||null};
 const document={querySelector:selector=>selector.startsWith('meta')?{content:'fixture-token'}:fields[(selector.match(/name="([^"]+)"/)||[])[1]]||null,
  querySelectorAll:selector=>selector==='#docTableBody tr'?[row]:selector==='.doc-header button, #forceCompleteBtn'?[...buttons,...(forceButton?[forceButton]:[])]:[],
- addEventListener(){},getElementById:id=>id==='forceCompleteBtn'?forceButton:modals[id]||null,
+ addEventListener(){},getElementById:id=>id==='docFormConfigData'?{textContent:JSON.stringify(p.formConfig)}:id==='forceCompleteBtn'?forceButton:modals[id]||null,
  createElement:()=>({id:'',style:{},innerHTML:'',remove(){delete modals[this.id];forceButton=null;}}),
  body:{appendChild(modal){modals[modal.id]=modal;forceButton={disabled:false,onclick:null};}}};
 const ctx={document,FormData:class{},URLSearchParams,showToast:(m,t)=>messages.push({m,t}),confirm:message=>{if(message.includes('登录')){sessions++;return false;}confirms++;return p.scenario!=='cancel';},setTimeout:(fn,delay)=>{timers.push({fn,delay});},location:{href:'/original',reload(){ctx.reloaded=true;}},fetch:(url,options)=>{calls.push({url,options,body:options.body===undefined?undefined:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};ctx.window=ctx;
@@ -163,7 +164,7 @@ def execute(doc, mode, scenario='success', role='admin'):
     assert len(scripts)==1
     actions = [attrs['onclick'] for tag,attrs in Controls(html).nodes if tag=='button' and attrs.get('onclick','').startswith(('submitForm(', 'completeDocument(', 'revertDocument('))]
     result = subprocess.run([node,'--max-old-space-size=64','-e',PROGRAM],input=json.dumps(dict(
-        doc=doc,mode=mode,scenario=scenario,script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+scripts[0],actions=actions,
+        doc=doc,mode=mode,scenario=scenario,formConfig=read_config(html, 'docFormConfigData'),script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+scripts[0],actions=actions,
         api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
 

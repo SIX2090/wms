@@ -271,58 +271,35 @@
 {% endblock %}
 
 {% block extra_js %}
+<script type="application/json" id="openingConfigData">{
+    "doc": {{ ({'id': editing_doc.id, 'doc_no': editing_doc.doc_no or '', 'date': editing_doc.date.isoformat() if editing_doc.date else '', 'warehouse_id': editing_doc.warehouse_id} if editing_doc else none) | tojson }},
+    "ids": {{ (warehouses|map(attribute='id')|list) | tojson }},
+    "names": {{ (warehouses|map(attribute='name')|list) | tojson }},
+    "codes": {{ (warehouses|map(attribute='code')|list) | tojson }},
+    "showPrice": {{ price_dimension_enabled | tojson }},
+    "locations": {{ location_management_enabled | tojson }},
+    "rows": {{ (edit_rows if editing_doc else []) | tojson }}
+}</script>
 <script>
+const openingConfig = JSON.parse(document.getElementById('openingConfigData').textContent);
 // ARCH-OS-DOC-01：当前正在编辑的单据上下文（由后端注入）。
 // null/undefined 表示"新建"（保存时后端取号建单）；有 id 表示编辑已存在的某张单。
-{% if editing_doc %}
-window.__OPENING_DOC__ = {
-    id: {{ editing_doc.id }},
-    doc_no: {{ (editing_doc.doc_no or '')|tojson }},
-    date: {{ (editing_doc.date.isoformat() if editing_doc.date else '')|tojson }},
-    warehouse_id: {{ editing_doc.warehouse_id if editing_doc.warehouse_id is not none else 'null' }}
-};
-{% else %}
-window.__OPENING_DOC__ = null;
-{% endif %}
-const warehouseData = {{ (warehouses|map(attribute='id')|list)|tojson }};
-const warehouseNameById = {{ (warehouses|map(attribute='name'))|list|tojson }};
-// BUG-2026-09-16-004：导出需要"仓库编码"（官方导入模板第 1 列），单独建一份 id→code 映射。
-window.openingShowPrices = {{ price_dimension_enabled|tojson }};
-const warehouseCodeById = {
-    {% for w in warehouses %}{{ w.id }}: {{ (w.code or '')|tojson }}{% if not loop.last %},{% endif %}{% endfor %}
-};
-const warehouseOptions = [
-    {% for w in warehouses %}{id: {{ w.id }}, name: {{ (w.code + ' - ' + w.name)|tojson }}}{% if not loop.last %},{% endif %}{% endfor %}
-];
-// BUG-2026-09-16-011：库位管理开关（AGENTS.md 规则二）——开启时网格显示
-// 库位列且保存前必填校验；空态 colspan 随之 +1，避免列数对不上表头。
-const LOCATION_ENABLED = {{ 'true' if location_management_enabled else 'false' }};
+window.__OPENING_DOC__ = openingConfig.doc;
+const warehouseData = openingConfig.ids;
+const warehouseNameById = openingConfig.names;
+window.openingShowPrices = openingConfig.showPrice;
+const warehouseCodeById = {};
+const warehouseOptions = warehouseData.map((id, i) => {
+    const code = openingConfig.codes[i] || '';
+    warehouseCodeById[id] = code;
+    return {id, name: code + ' - ' + warehouseNameById[i]};
+});
+const LOCATION_ENABLED = openingConfig.locations;
 const GRID_COLSPAN = LOCATION_ENABLED ? 12 : 11;
-const existingRows = [
-{% if editing_doc %}
-{% for row in edit_rows %}
-    {
-        line_id: {{ row.line_id }},
-        material_id: {{ row.material_id }},
-        warehouse_id: {{ row.warehouse_id if row.warehouse_id is not none else 'null' }},
-        warehouse_name: {{ (row.warehouse_name or '')|tojson }},
-        material_code: {{ (row.material_code or '')|tojson }},
-        material_name: {{ (row.material_name or '')|tojson }},
-        spec: {{ (row.spec or '')|tojson }},
-        unit: {{ (row.unit or '')|tojson }},
-        quantity: {{ row.quantity or 0 }},
-        price: {{ row.price or 0 }},
-        saved_quantity: {{ row.saved_quantity|tojson }},
-        saved_price: {{ row.saved_price|tojson }},
-        saved_amount: {{ row.saved_amount|tojson }},
-        remark: {{ (row.remark or '')|tojson }},
-        location: {{ (row.location or '')|tojson }}
-    }{{ "," if not loop.last else "" }}
-{% endfor %}
-{% endif %}
-    // BUG-2026-09-15-009：单据列表+编辑分离后，本模板仅用于"新建(/add)/编辑(/<id>)"单据。
-    // 新建页从空白单据开始，不再把台账全部记录预填进录入网格（那是旧列表页行为）。
-];
+const existingRows = openingConfig.rows.map(row => ({
+    ...row, warehouse_name: row.warehouse_name || '', spec: row.spec || '', unit: row.unit || ''
+}));
+
 
 </script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>

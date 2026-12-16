@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+from tests.template_config import read_config
 import os
 import re
 import sys
@@ -116,7 +117,7 @@ class TestOpeningStockLocationColumn:
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
         assert "库位" in html, "开启库位管理后新建页未渲染库位列"
-        assert "const LOCATION_ENABLED = true;" in html
+        assert read_config(html, 'openingConfigData')['locations'] is True
 
     # ---- T2 关闭：不渲染库位列 ----
 
@@ -124,7 +125,7 @@ class TestOpeningStockLocationColumn:
         resp = self.client.get("/opening_stock/add")
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
-        assert "const LOCATION_ENABLED = false;" in html
+        assert read_config(html, 'openingConfigData')['locations'] is False
         assert "库位 <span" not in html, "关闭库位管理时不应渲染库位列头"
 
     # ---- T3 编辑页回填行库位 ----
@@ -145,7 +146,7 @@ class TestOpeningStockLocationColumn:
         resp = self.client.get(f"/opening_stock/{doc_id}")
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
-        assert 'location: "A-01-03"' in html, "编辑页未把行库位回填进 existingRows"
+        assert 'A-01-03' in [r['location'] for r in read_config(html, 'openingConfigData')['rows']], "编辑页未把行库位回填进 existingRows"
 
     # ---- T4 保存全链路落库 ----
 

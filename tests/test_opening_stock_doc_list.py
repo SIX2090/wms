@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+from tests.template_config import read_config
 import os
 import sys
 from pathlib import Path
@@ -162,7 +163,7 @@ class TestOpeningStockDocList:
         html = resp.get_data(as_text=True)
         assert "查询已建账期初库存" not in html
         # 新建页不再把台账全部记录预填进录入网格
-        assert "const existingRows = [" in html
+        assert read_config(html, 'openingConfigData')['rows'] == []
 
     # ---- T4 仓库筛选 ----
 

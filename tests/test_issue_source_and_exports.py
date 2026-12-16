@@ -1,4 +1,5 @@
 """Exercise source reservations, actual postings and Excel with isolated business documents."""
+from tests.template_config import read_config
 import io
 import json
 import re
@@ -115,7 +116,7 @@ def test_continue_entry_uses_prefilled_warehouse_stock(scene):
         if path == '/in_order/add':
             materials = in_order_add_data(html)['materials']
         else:
-            materials = json.loads(re.search(r'const materials = ([^\n]+);', html).group(1))
+            materials = read_config(html, 'outAddConfigData')['materials']
         assert next(item['stock'] for item in materials if item['code'] == 'U1-M') == expected == 80
 
 

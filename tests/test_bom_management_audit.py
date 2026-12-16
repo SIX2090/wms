@@ -1,4 +1,5 @@
 """Isolated BOM editing, filtering, import/export and permission checks."""
+from tests.template_config import read_config
 import io
 import json
 import re
@@ -29,7 +30,7 @@ def test_bom_save_updates_existing_rows_and_preserves_zero_cost(bom_case):
     assert bom.items[0].quantity == 3 and bom.items[0].unit_cost == 0
     assert bom.total_cost == 0
     html = client.get(f"/bom/{ids['bom']}").get_data(as_text=True)
-    items = json.loads(re.search(r'const existingItems = (.*?);', html).group(1))
+    items = read_config(html, 'docFormConfigData')['existingItems']
     assert items[0]['price'] == 0
 
 

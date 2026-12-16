@@ -442,19 +442,35 @@
 <script src="{{ url_for('static', filename='js/material-code-paste.js') }}?v={{ static_asset_version('js/material-code-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="outAddConfigData">{
+    "materials": {{ materials | tojson }},
+    "units": {{ units | tojson }},
+    "customers": {{ customers | tojson }},
+    "suppliers": {{ (suppliers|default([])) | tojson }},
+    "isSaleOrder": {{ is_sale_order | tojson }},
+    "isOtherOut": {{ is_other_out|default(false) | tojson }},
+    "isPurchaseReturn": {{ is_purchase_return|default(false) | tojson }},
+    "purchaseReturnRequiresOrder": {{ purchase_return_requires_order|default(true) | tojson }},
+    "returnAddUrl": {{ (return_add_url or '/out_order/add') | tojson }},
+    "prefill": {{ (prefill or {}) | tojson }},
+    "priceDimensionEnabled": {{ (price_dimension_enabled if price_dimension_enabled is defined else true) | tojson }},
+    "editItems": {{ edit_items | tojson }},
+    "returnListUrl": {{ (return_list_url or "/other_out_order") | tojson }}
+}</script>
 <script>
-const materials = {{ materials|tojson }};
-const units = {{ units|tojson }};
-const customers = {{ customers|tojson }};
-const suppliers = {{ (suppliers|default([]))|tojson }};
-const isSaleOrder = {{ is_sale_order|tojson }};
-const isOtherOut = {{ is_other_out|default(false)|tojson }};
+const outAddConfig = JSON.parse(document.getElementById('outAddConfigData').textContent);
+const materials = outAddConfig.materials;
+const units = outAddConfig.units;
+const customers = outAddConfig.customers;
+const suppliers = outAddConfig.suppliers;
+const isSaleOrder = outAddConfig.isSaleOrder;
+const isOtherOut = outAddConfig.isOtherOut;
 // P1-7 采购退货出库：退回给供应商（客户归属字段复用 customer），并关联来源采购入库单。
-const isPurchaseReturn = {{ is_purchase_return|default(false)|tojson }};
-const purchaseReturnRequiresOrder = {{ purchase_return_requires_order|default(true)|tojson }};
-const returnAddUrl = {{ (return_add_url or '/out_order/add')|tojson }};
-const prefill = {{ (prefill or {})|tojson }};
-const priceDimensionEnabled = {{ (price_dimension_enabled if price_dimension_enabled is defined else true)|tojson }};
+const isPurchaseReturn = outAddConfig.isPurchaseReturn;
+const purchaseReturnRequiresOrder = outAddConfig.purchaseReturnRequiresOrder;
+const returnAddUrl = outAddConfig.returnAddUrl;
+const prefill = outAddConfig.prefill;
+const priceDimensionEnabled = outAddConfig.priceDimensionEnabled;
 const salesQuantityOnly = !priceDimensionEnabled;
 let activeDropdown = null;
 let activeIndex = -1;
@@ -951,7 +967,7 @@ function handleOtherOrderToolbar(action, ev) {
         const doDelete = function(confirmed) {
             if (!confirmed) return;
             WMS.api.post('/out_order/' + orderId + '/delete', {})
-                .then(function() { location.href = '{{ return_list_url or "/other_out_order" }}'; })
+                .then(function() { location.href = outAddConfig.returnListUrl; })
                 .catch(function(err) { showToast('删除失败：' + ((err && err.msg) || '未知错误'), 'danger'); });
         };
         if (typeof WMS !== 'undefined' && typeof WMS.confirm === 'function') {
@@ -1249,16 +1265,16 @@ document.addEventListener('click', function(e) {
 
 document.addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials, null, {quantityOnly: salesQuantityOnly});
-    {% if not is_other_out and not is_sale_order and not is_purchase_return %}
+    if (!isOtherOut && !isSaleOrder && !isPurchaseReturn) {
     WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !outOrderSubmitting);
-    {% endif %}
+    }
     if (!isSaleOrder && !isPurchaseReturn) WMS.bindMaterialCodePaste({
         bodyId: 'materialTableBody', materials,
         enabled: () => !outOrderSubmitting,
         createRow: addNewRow, renumberRows, quantitySelector: '.material-qty',
         fillRow: (row, material) => { fillMaterialFields(row, material, {forcePrice: true}); calcAmount(row); }
     });
-    const editItems = {{ edit_items | tojson }};
+    const editItems = outAddConfig.editItems;
     editItems.forEach((item) => {
         const row = findEmptyRow() || addNewRow();
         row.dataset.salesSourceId = item.source_sales_order_item_id || '';

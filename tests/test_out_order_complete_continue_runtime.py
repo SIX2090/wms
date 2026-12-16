@@ -3,6 +3,7 @@ from datetime import date
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+from tests.template_config import read_config
 import re
 import shutil
 import subprocess
@@ -152,7 +153,8 @@ def test_fresh_get_has_today_new_number_no_old_id_or_details(monkeypatch):
             assert fields['order_id']['value']==''
             assert fields['date']['value']==date.today().isoformat()
             assert fields['order_no']['value'] and fields['order_no']['value']!='OUT-OLD-FIXTURE'
-            assert re.search(r'const editItems =\s*\[\]\s*;',html)
+            assert read_config(html, 'outAddConfigData')['editItems'] == []
+            assert 'const editItems = outAddConfig.editItems;' in html
             assert wms.OutOrder.query.count()==1
         finally:
             wms.db.session.remove();wms.db.drop_all()

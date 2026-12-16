@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+from tests.template_config import read_config
 import os
 import re
 import sys
@@ -300,7 +301,7 @@ class TestOpeningStockDraftRendered:
     def test_t13_add_page_renders_draft_scope_new(self):
         html = self._add_page()
         assert 'id="draftBanner"' in html, "新建页应有草稿提示条"
-        assert "window.__OPENING_DOC__ = null" in html, "新建页单据上下文应为空"
+        assert read_config(html, 'openingConfigData')['doc'] is None, "新建页单据上下文应为空"
         # 作用域回落到 'new'
         assert "'new'" in html or '"new"' in html, "新建页草稿作用域应为 new"
 
@@ -308,7 +309,7 @@ class TestOpeningStockDraftRendered:
         doc_id, html = self._edit_page()
         assert 'id="draftBanner"' in html, "编辑页应有草稿提示条"
         # 单据 id 注入到页面（供草稿作用域用）
-        assert re.search(r"id:\s*%d\b" % doc_id, html), "编辑页必须注入单据 id"
+        assert read_config(html, 'openingConfigData')['doc']['id'] == doc_id, "编辑页必须注入单据 id"
         assert "const DRAFT_SCOPE" in html, "编辑页必须计算草稿作用域"
 
     def test_t15_draft_banner_starts_hidden_on_both_pages(self):

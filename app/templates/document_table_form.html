@@ -453,21 +453,38 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 <script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="docFormConfigData">{
+    "docType": {{ doc_type | tojson }},
+    "saveUrl": {{ save_url | tojson }},
+    "completeUrl": {{ complete_url | tojson }},
+    "revertUrl": {{ (revert_url or '') | tojson }},
+    "detailUrl": {{ detail_url | tojson }},
+    "readonly": {{ readonly | tojson }},
+    "documentRoleAllowed": {{ document_role_allowed | tojson }},
+    "hasCountedByCol": {{ (doc_type == 'check' and order_id) | tojson }},
+    "requisitionLocationRequired": {{ (doc_type == 'requisition' and location_management_enabled|default(false)) | tojson }},
+    "checkLocationRequired": {{ (doc_type == 'check' and location_management_enabled|default(false)) | tojson }},
+    "materials": {{ materials | tojson }},
+    "units": {{ units | tojson }},
+    "existingItems": {{ existing_items | tojson }},
+    "canPaste": {{ (doc_type in ['check', 'requisition'] and can_save and not readonly) | tojson }}
+}</script>
 <script>
-const docType = {{ doc_type|tojson }};
-const saveUrl = {{ save_url|tojson }};
-const completeUrl = {{ complete_url|tojson }};
-const revertUrl = {{ (revert_url or '')|tojson }};
-const detailUrl = {{ detail_url|tojson }};
-const readonly = {{ readonly|tojson }};
-const documentRoleAllowed = {{ document_role_allowed|tojson }};
+const docFormConfig = JSON.parse(document.getElementById('docFormConfigData').textContent);
+const docType = docFormConfig.docType;
+const saveUrl = docFormConfig.saveUrl;
+const completeUrl = docFormConfig.completeUrl;
+const revertUrl = docFormConfig.revertUrl;
+const detailUrl = docFormConfig.detailUrl;
+const readonly = docFormConfig.readonly;
+const documentRoleAllowed = docFormConfig.documentRoleAllowed;
 // INV-BATCH-001-D：盘点单（=批次）既有单据展示行级盘点归属列（盘点人/时间）
-const hasCountedByCol = {{ (doc_type == 'check' and order_id)|tojson }};
-const requisitionLocationRequired = {{ (doc_type == 'requisition' and location_management_enabled|default(false))|tojson }};
-const checkLocationRequired = {{ (doc_type == 'check' and location_management_enabled|default(false))|tojson }};
-const materials = {{ materials|tojson }};
-const units = {{ units|tojson }};
-const existingItems = {{ existing_items|tojson }};
+const hasCountedByCol = docFormConfig.hasCountedByCol;
+const requisitionLocationRequired = docFormConfig.requisitionLocationRequired;
+const checkLocationRequired = docFormConfig.checkLocationRequired;
+const materials = docFormConfig.materials;
+const units = docFormConfig.units;
+const existingItems = docFormConfig.existingItems;
 const minRowCount = ['check', 'requisition'].includes(docType) ? 0 : (docType === 'bom' ? 1 : 30);
 function ensureIssueEntryRow() {
     if (docType !== 'requisition' || readonly) return;
@@ -1315,7 +1332,7 @@ function showPasteModal() {
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center;';
     modal.innerHTML = `<div style="background:white;border-radius:8px;padding:22px;width:620px;max-width:92%;max-height:82vh;display:flex;flex-direction:column;">
         <h5 style="margin:0 0 14px;font-size:16px;font-weight:600;">粘贴导入</h5>
-        <div style="color:#666;font-size:13px;margin-bottom:10px;">支持从 Excel 复制多行，格式：物料编码、数量、备注{% if doc_type == 'bom' %}、用途{% endif %}。盘点单第二列作为实际库存。</div>
+        <div style="color:#666;font-size:13px;margin-bottom:10px;">支持从 Excel 复制多行，格式：物料编码、数量、备注${docType === 'bom' ? '、用途' : ''}。盘点单第二列作为实际库存。</div>
         <textarea id="pasteArea" style="min-height:220px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:Consolas,monospace;resize:vertical;"></textarea>
         <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-secondary" onclick="document.getElementById('pasteModal').remove()">取消</button><button type="button" class="btn btn-primary" onclick="parsePastedData()">确认导入</button></div>
     </div>`;
@@ -1473,10 +1490,10 @@ function refreshWarehouses() {
 document.addEventListener('click', function(e) { if (activeDropdown && !e.target.closest('.material-input')) hideDropdown(); });
 document.addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
-    {% if doc_type in ['check', 'requisition'] and can_save and not readonly %}
+    if (docFormConfig.canPaste) {
     WMS.bindQuantityColumnPaste('docTableBody', docType === 'check' ? '.actual-stock' : '.line-qty',
         () => !submitForm.pending && !submitForm.completed, docType === 'check');
-    {% endif %}
+    }
     if (docType === 'requisition' && !readonly && documentRoleAllowed) WMS.bindMaterialCodePaste({
         bodyId: 'docTableBody', materials,
         enabled: () => !submitForm.pending && !submitForm.completed,

@@ -2,6 +2,7 @@
 """卡片 5 端到端行为回归：统一价格可见性策略在期初、报表与导出中的双态行为验证。"""
 from __future__ import annotations
 
+from tests.template_config import read_config
 from datetime import date
 import io
 
@@ -174,7 +175,7 @@ def test_opening_maintenance_vs_query_under_price_off_and_on(policy_env):
         assert detail_resp.status_code == 200
         detail_html = detail_resp.get_data(as_text=True)
         assert '45.67' in detail_html, '关价时管理员/仓管期初维护页必须保留单价供维护'
-        assert 'window.openingShowPrices = false' in detail_html
+        assert read_config(detail_html, 'openingConfigData')['showPrice'] is False
 
         # 但同一角色调用明细查询 JSON（DOCUMENT_QUERY）仍须遵循关价隐藏
         line_resp = client.get(f"/opening_stock/line/{ids['os_line_id']}")

@@ -59,6 +59,9 @@ def _context(active):
 
 
 CONFIGS = {
+    'document_table_form': {'docFormConfig': 'docType saveUrl completeUrl revertUrl detailUrl readonly documentRoleAllowed hasCountedByCol requisitionLocationRequired checkLocationRequired materials units existingItems canPaste'},
+    'out_order_add': {'outAddConfig': 'materials units customers suppliers isSaleOrder isOtherOut isPurchaseReturn purchaseReturnRequiresOrder returnAddUrl prefill priceDimensionEnabled editItems returnListUrl'},
+    'opening_stock': {'openingConfig': 'doc ids names codes showPrice locations rows'},
     'print_batch_labels': {'labelConfig': 'materials token anonymous scope template'},
     'report_view': {'reportConfig': 'type title summaryLabels summaryTypes'},
     'subcontract': {'subcontractConfig': 'batchDelete add delete batchUpdate'},
@@ -92,6 +95,16 @@ class RenderedScripts(unittest.TestCase):
                 if name == 'labelConfig':
                     self.assertEqual(data['materials'], ctx['materials_data'])
                     self.assertEqual(data['scope'], ctx['label_scope'])
+                elif name == 'openingConfig':
+                    self.assertEqual(data['showPrice'], active)
+                    self.assertEqual(data['locations'], active)
+                    self.assertEqual(data['rows'], ctx['edit_rows'])
+                    self.assertEqual(data['doc'] is not None, active)
+                elif name == 'docFormConfig':
+                    self.assertEqual(data['readonly'], not active)
+                elif name == 'outAddConfig':
+                    self.assertEqual(data['priceDimensionEnabled'], active)
+                    self.assertEqual(data['isSaleOrder'], active)
                 elif name == 'reportConfig':
                     self.assertEqual(data['title'], sentinel)
                     self.assertEqual(data['type'], 'inventory')

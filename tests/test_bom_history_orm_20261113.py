@@ -2,6 +2,7 @@
 
 Never execute this file against an inherited database or an existing service.
 """
+from tests.template_config import read_config
 import io
 import json
 import re
@@ -32,7 +33,7 @@ def body(c):
     text = page.get_data(as_text=True)
     token = re.search(r'<meta name="document-revision" content="([^"]+)"', text)
     assert token, 'BOM must use the existing signed document guard'
-    items = json.loads(re.search(r'const existingItems = (.*?);', text).group(1))
+    items = read_config(text, 'docFormConfigData')['existingItems']
     return {'order_id': c.ids['bom'], 'order_no': 'BOM-AUDIT',
             'header': {'product_code': 'B-P', 'product_name': '审计产品', 'version': 'V1',
                        'status': 'active', 'remark': '只改头备注'},

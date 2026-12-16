@@ -3,6 +3,7 @@ from datetime import date
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+from tests.template_config import read_config
 import re
 import shutil
 import subprocess
@@ -101,7 +102,7 @@ const total={textContent:''},button={disabled:false};
 const tbody={rows,get lastElementChild(){return rows.at(-1);},handlers:{},addEventListener(type,fn){this.handlers[type]=fn;}};
 const document={querySelector:s=>s.startsWith('meta')?{content:'fixture-token'}:fields[(s.match(/name="([^"]+)"/)||[])[1]]||null,
  querySelectorAll:s=>s==='#docTableBody tr'?rows:s==='.doc-header button, #forceCompleteBtn'?[button]:[],
- getElementById:id=>id==='docTableBody'?tbody:id==='totalQty'?total:null,addEventListener:(type,fn)=>callbacks[type]=fn};
+ getElementById:id=>id==='docFormConfigData'?{textContent:JSON.stringify(p.formConfig)}:id==='docTableBody'?tbody:id==='totalQty'?total:null,addEventListener:(type,fn)=>callbacks[type]=fn};
 const ctx={document,FormData:class{},URLSearchParams,Event:class{constructor(type){this.type=type;}},showToast:(m,t)=>messages.push({m,t}),registerDetailRowActions(){},setTimeout:(fn,delay)=>timers.push({fn,delay}),location:{href:'/original'},fetch:(url,options)=>{if(url==='/warehouse/api/list')return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({warehouses:refresh})});sent.push({url,options,body:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};ctx.window=ctx;
 ctx.showDocumentCompletionIssue=(url,result)=>issues.push({url,result});
 vm.createContext(ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.select_helper,ctx);vm.runInContext(p.cache,ctx);vm.runInContext(p.code_paste,ctx);vm.runInContext(p.quantity_paste,ctx);vm.runInContext(p.script,ctx);callbacks.DOMContentLoaded();
@@ -157,7 +158,7 @@ def form_run(action,enabled=True,completed=False,location=LOCATION,role='product
     script=re.search(r'<script>(.*?)</script>',html,re.S)
     assert script
     code_paste = ROOT/'app/static/js/material-code-paste.js'
-    return node(FORM_PROGRAM,dict(action=action,location=location,fields=Markup(html).fields,script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+script.group(1),helper=escape_helper(),select_helper=(ROOT/'app/static/js/select-refresh.js').read_text(encoding='utf-8'),cache=(ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8'),quantity_paste=(ROOT/'app/static/js/quantity-column-paste.js').read_text(encoding='utf8'),code_paste=code_paste.read_text(encoding='utf-8') if code_paste.exists() else '',api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8')))
+    return node(FORM_PROGRAM,dict(formConfig=read_config(html, "docFormConfigData"),action=action,location=location,fields=Markup(html).fields,script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+script.group(1),helper=escape_helper(),select_helper=(ROOT/'app/static/js/select-refresh.js').read_text(encoding='utf-8'),cache=(ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8'),quantity_paste=(ROOT/'app/static/js/quantity-column-paste.js').read_text(encoding='utf8'),code_paste=code_paste.read_text(encoding='utf-8') if code_paste.exists() else '',api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8')))
 
 
 @pytest.mark.parametrize('enabled',[False,True])
