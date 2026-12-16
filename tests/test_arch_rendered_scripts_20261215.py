@@ -59,8 +59,11 @@ def _context(active):
 
 
 CONFIGS = {
+    'in_order_detail': {'inGridConfig': 'orderId prices editable product salesReturn batch canEdit', 'inDetailConfig': 'orderId prices warehouse labels product other purchaseColumns salesReturn completeText revertText'},
+    'out_order_detail': {'outGridConfig': 'orderId prices label allowImport', 'outDetailConfig': 'orderId prices warehouse labels hasBoxes showBrand label finish reservation canEdit'},
     'document_table_form': {'docFormConfig': 'docType saveUrl completeUrl revertUrl detailUrl readonly documentRoleAllowed hasCountedByCol requisitionLocationRequired checkLocationRequired materials units existingItems canPaste'},
     'out_order_add': {'outAddConfig': 'materials units customers suppliers isSaleOrder isOtherOut isPurchaseReturn purchaseReturnRequiresOrder returnAddUrl prefill priceDimensionEnabled editItems returnListUrl'},
+    'subcontract_detail': {'subDetailConfig': 'materials canEdit showPrice orderId importUrl'},
     'opening_stock': {'openingConfig': 'doc ids names codes showPrice locations rows'},
     'print_batch_labels': {'labelConfig': 'materials token anonymous scope template'},
     'report_view': {'reportConfig': 'type title summaryLabels summaryTypes'},
@@ -102,9 +105,17 @@ class RenderedScripts(unittest.TestCase):
                     self.assertEqual(data['doc'] is not None, active)
                 elif name == 'docFormConfig':
                     self.assertEqual(data['readonly'], not active)
+                elif name == 'subDetailConfig':
+                    self.assertEqual(data['canEdit'], active)
+                    self.assertEqual(data['showPrice'], active)
                 elif name == 'outAddConfig':
                     self.assertEqual(data['priceDimensionEnabled'], active)
                     self.assertEqual(data['isSaleOrder'], active)
+                elif name in ('inDetailConfig', 'outDetailConfig', 'inGridConfig', 'outGridConfig'):
+                    self.assertEqual(data['prices'], active)
+                    self.assertEqual(data['orderId'], ctx['order'].id)
+                    if 'canEdit' in data:
+                        self.assertEqual(data['canEdit'], active)
                 elif name == 'reportConfig':
                     self.assertEqual(data['title'], sentinel)
                     self.assertEqual(data['type'], 'inventory')

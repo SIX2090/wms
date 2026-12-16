@@ -785,8 +785,16 @@
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/subcontract-bom-issue.js') }}?v={{ static_asset_version('js/subcontract-bom-issue.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="subDetailConfigData">{
+    "materials": {{ materials | tojson }},
+    "canEdit": {{ can_edit_products | tojson }},
+    "showPrice": {{ price_dimension_enabled|default(false) | tojson }},
+    "orderId": {{ order.id | tojson }},
+    "importUrl": {{ url_for('import_subcontract_products', id=order.id) | tojson }}
+}</script>
 <script>
-const subcontractMaterials = {{ materials|tojson }};
+const subDetailConfig = JSON.parse(document.getElementById('subDetailConfigData').textContent);
+const subcontractMaterials = subDetailConfig.materials;
 
 
 
@@ -939,7 +947,7 @@ document.addEventListener('DOMContentLoaded', function() {
         openSearchBtn.addEventListener('click', function() { issueSearch.show(); });
     }
     // 收货：加工费由操作员填写。切换编码时清空上一个产品带入的数量。
-    document.getElementById('receiveCode').addEventListener('input', function() {
+    document.getElementById('receiveCode')?.addEventListener('input', function() {
         const selected = document.getElementById('receiveOrderProduct');
         if (selected.value) document.getElementById('receiveQty').value = '';
         selected.value = '';
@@ -992,7 +1000,7 @@ function fillInlineProductMaterial(row, material) {
 }
 
 function addInlineProductRow(beforeRow, data) {
-    if ({{ can_edit_products|tojson }} !== true) return null;
+    if (subDetailConfig.canEdit !== true) return null;
     clearProductEmptyRow();
     const body = document.getElementById('productTableBody');
     const row = document.createElement('tr');
@@ -1004,8 +1012,8 @@ function addInlineProductRow(beforeRow, data) {
         '<td><input class="form-control form-control-sm inline-product-name" readonly value="' + escapeHtml(data && data.name) + '"></td>' +
         '<td><input class="form-control form-control-sm text-center inline-product-unit" readonly value="' + escapeHtml(data && data.unit) + '"></td>' +
         '<td><input type="number" class="form-control form-control-sm text-end inline-product-qty" min="0" step="0.01" value="' + escapeHtml(data && data.quantity || 1) + '"></td>' +
-        '<td{% if not price_dimension_enabled %} hidden{% endif %}><input type="number" class="form-control form-control-sm text-end inline-product-price" readonly title="单价按物料档案带出" min="0" step="0.01" value=""></td>' +
-        '<td{% if not price_dimension_enabled %} hidden{% endif %}><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>';
+        '<td' + (subDetailConfig.showPrice ? '' : ' hidden') + '><input type="number" class="form-control form-control-sm text-end inline-product-price" readonly title="单价按物料档案带出" min="0" step="0.01" value=""></td>' +
+        '<td' + (subDetailConfig.showPrice ? '' : ' hidden') + '><input class="form-control form-control-sm text-end inline-product-amount" readonly></td>';
     if (beforeRow) {
         body.insertBefore(row, beforeRow);
     } else {
@@ -1077,7 +1085,7 @@ function saveInlineProductRow(row) {
     const formData = new FormData();
     formData.append('material_code', code);
     formData.append('quantity', qty);
-    WMS.api.postRaw('/subcontract/{{ order.id }}/item/add', formData)
+    WMS.api.postRaw('/subcontract/' + subDetailConfig.orderId + '/item/add', formData)
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '添加成功', 'success');
@@ -1113,7 +1121,7 @@ function deleteSubcontractProductById(itemId) {
     if (!itemId) return;
     showConfirm('确定要删除该产品明细吗？', {title: '删除委外产品'}).then(function(confirmed) {
         if (!confirmed) return;
-        WMS.api.postRaw('/subcontract/{{ order.id }}/item/' + itemId + '/delete')
+        WMS.api.postRaw('/subcontract/' + subDetailConfig.orderId + '/item/' + itemId + '/delete')
         .then(res => {
             if (res.status === 'success') {
                 showToast('删除成功', 'success');
@@ -1140,7 +1148,7 @@ document.addEventListener('DOMContentLoaded', function() {
     new ExcelImportExport({
         tableId: 'productTable',
         fileName: '委外产品明细',
-        importUrl: {{ can_edit_products|tojson }} ? '{{ url_for('import_subcontract_products', id=order.id) }}' : null,
+        importUrl: subDetailConfig.canEdit ? subDetailConfig.importUrl : null,
         columns: [
             {label: '产品编码', field: 'code', required: true, example: 'P001'},
             {label: '产品名称', field: 'name', required: true, example: '成品A'},
@@ -1153,7 +1161,7 @@ document.addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#productTable',
         rowSelector: '#productTableBody tr',
-        editable: function() { return {{ can_edit_products|tojson }}; },
+        editable: function() { return subDetailConfig.canEdit; },
         add: function(row) { addInlineProductRow(row ? row.nextElementSibling : null); },
         insert: function(row) { addInlineProductRow(row); },
         insertAbove: function(row, count) {
@@ -1185,7 +1193,7 @@ function addProductItem() {
     const formData = new FormData();
     formData.append('material_code', code);
     formData.append('quantity', qty);
-    WMS.api.postRaw('/subcontract/{{ order.id }}/item/add', formData)
+    WMS.api.postRaw('/subcontract/' + subDetailConfig.orderId + '/item/add', formData)
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '添加成功', 'success');
@@ -1244,12 +1252,12 @@ function confirmIssue(btn) {
     }
 
     const submitBtn = btn || document.querySelector('#issueModal .modal-footer .btn-primary');
-    return WMS.withActionLock('subcontractIssue:{{ order.id }}', submitBtn, function() {
+    return WMS.withActionLock('subcontractIssue:' + subDetailConfig.orderId, submitBtn, function() {
         const formData = new FormData();
         formData.append('material_code', code);
         formData.append('quantity', qty);
         formData.append('location', locationValue);
-        return WMS.api.postRaw('/subcontract/{{ order.id }}/issue', formData)
+        return WMS.api.postRaw('/subcontract/' + subDetailConfig.orderId + '/issue', formData)
         .then(res => {
             if (res.status === 'success') {
                 showToast('发料成功', 'success');
@@ -1305,13 +1313,13 @@ function confirmReceive(btn) {
     }
 
     const submitBtn = btn || document.querySelector('#receiveModal .modal-footer .btn-success');
-    return WMS.withActionLock('subcontractReceive:{{ order.id }}', submitBtn, function() {
+    return WMS.withActionLock('subcontractReceive:' + subDetailConfig.orderId, submitBtn, function() {
         const formData = new FormData();
         formData.append('material_code', code);
         formData.append('quantity', qty);
         formData.append('price', price);
         formData.append('location', locationValue);
-        return WMS.api.postRaw('/subcontract/{{ order.id }}/receive', formData)
+        return WMS.api.postRaw('/subcontract/' + subDetailConfig.orderId + '/receive', formData)
         .then(res => {
             if (res.status === 'success') {
                 showToast('收货成功', 'success');

@@ -11,6 +11,19 @@ from tests.frontend_page_source import document_detail_back_href
 from tests.test_frontend_remaining_page_transport import callback
 from tests.test_out_order_complete_continue_runtime import function
 
+from jinja2 import Environment, StrictUndefined
+from tests.test_arch_rendered_scripts_20261215 import _context
+
+
+def _detail_config():
+    text = (ROOT / 'app/templates/in_order_detail.html').read_text('utf8')
+    match = re.search(r'<script type="application/json" id="inDetailConfigData">(.*?)</script>', text, re.S)
+    assert match
+    context = _context(True)
+    context['order'].id = 7
+    return json.loads(Environment(undefined=StrictUndefined, autoescape=True).from_string(match[1]).render(**context))
+
+
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / 'app/templates/in_order_detail.html'
 ACTIONS = ['row_delete', 'inline_add', 'batch_delete', 'header', 'revert', 'copy', 'delete', 'convert', 'paste', 'modal_add', 'toolbar_delete', 'excel']
@@ -47,7 +60,7 @@ class FormData{constructor(form){this.fields=new Map(form?Object.entries({date:p
 const values={code:' M&+ 中 ',qty:'3',price:'2.5',batchPasteContent:' M&+ 中\t3\t2.5 ','.material-code-field':' M&+ 中 ','.material-qty-field':'3','.material-price-field':'2.5','.material-remark-field':' note&+中 '};
 const row={dataset:{id:'9'},classList:{contains:()=>false},querySelector:s=>({value:p.scenario==='empty'&&s==='.material-code-field'?'':values[s]})};
 const btn={dataset:{id:'9'},disabled:false,closest:()=>row};
-const ctx={FormData,Headers,URL,URLSearchParams,document:{
+const ctx={inDetailConfig:p.config,FormData,Headers,URL,URLSearchParams,document:{
  querySelector:s=>s==='a[data-wms-back]'&&p.back?{getAttribute:name=>name==='href'?p.back:null}:{content:'fixture-csrf'},
  body:{classList:{contains:name=>p.embedded&&name==='embedded-page'}},
  querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'9'},{value:'10'}],getElementById:id=>id==='editHeaderForm'?{id}:({value:p.scenario==='empty'&&['code','batchPasteContent'].includes(id)?'':values[id]})},
@@ -105,7 +118,7 @@ scenario='success';await invoke();assert.equal(sent.length,2,'failure permits re
         back = document_detail_back_href(PAGE, '/in_order?type=product_in', embedded)
         shared = (ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
         navigation = '\n'.join(function(shared, name) for name in ('withEmbeddedParam', 'preserveEmbeddedUrl'))
-    payload = dict(action=action, scenario=scenario, handler=handler, name=name,
+    payload = dict(config=_detail_config(), action=action, scenario=scenario, handler=handler, name=name,
                    navigation=navigation, back=back, embedded=embedded,
                    api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
                    excel=(ROOT / 'app/static/js/excel-table.js').read_text(encoding='utf-8'))

@@ -1,4 +1,5 @@
 """Rendered template and action contracts for manufacturing follow-up."""
+from tests.template_config import read_config
 from pathlib import Path
 from jinja2 import Template
 import pytest
@@ -80,7 +81,7 @@ def test_subcontract_materials_past_first_500(bom_case):
     db.session.commit()
     page = client.get(f'/subcontract/{order.id}')
     assert page.status_code == 200
-    assert 'EXTRA-504' in page.get_data(as_text=True).split('const subcontractMaterials = ', 1)[1].split(';', 1)[0]
+    assert 'EXTRA-504' in [m['code'] for m in read_config(page.text, 'subDetailConfigData')['materials']]
 
 
 def test_after_sale_form_matches_write_access(bom_case):

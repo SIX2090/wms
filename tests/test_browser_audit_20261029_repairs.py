@@ -1,4 +1,5 @@
 """Runtime regressions for the remaining isolated-browser audit findings."""
+from tests.template_config import read_config
 from tests.document_revision_client import document_post
 import io
 import json
@@ -149,9 +150,9 @@ def test_empty_legacy_warehouse_does_not_display_global_stock(audit_case):
         m.db.session.commit()
     response = client.get('/subcontract/%s?embedded=1' % ids['order'])
     text = response.get_data(as_text=True)
-    materials = re.search(r'const subcontractMaterials\s*=\s*(\[.*?\]);', text)
+    materials = read_config(text, 'subDetailConfigData')['materials']
     assert materials, 'rendered material data must be inspectable'
-    assert json.loads(materials[1])[0]['stock'] == 0
+    assert materials[0]['stock'] == 0
 
 
 @pytest.mark.parametrize('warehouse_name,expected', [('验收甲仓', 4), ('B29', 8), ('已删除仓库', 0)])
@@ -164,8 +165,8 @@ def test_subcontract_stock_isolated_even_with_legacy_warehouse_values(audit_case
                 quantity=quantity, transaction_type='in'))
         m.db.session.commit()
     text = client.get('/subcontract/%s?embedded=1' % ids['order']).get_data(as_text=True)
-    materials = re.search(r'const subcontractMaterials\s*=\s*(\[.*?\]);', text)
-    assert json.loads(materials[1])[0]['stock'] == expected
+    materials = read_config(text, 'subDetailConfigData')['materials']
+    assert materials[0]['stock'] == expected
 
 
 @pytest.mark.parametrize('kind', ['issue', 'receive'])

@@ -38,7 +38,7 @@ function execute(scenario) {
     // The template has lifecycle registration between these declarations.
     const end=fn.indexOf('\n}\n'); if(end>=0) fn=fn.slice(0,end+3);
     // This sandbox represents a production user's pending subcontract order.
-    fn=fn.replace(/{{\s*can_edit_products\|tojson\s*}}/g,'true');
+    context.subDetailConfig = {canEdit:true,showPrice:true,orderId:7};
     vm.runInContext(fn,context);
   }
   const row=context.addInlineProductRow(null,{code:'A', name:'stale', quantity:2, price:99});

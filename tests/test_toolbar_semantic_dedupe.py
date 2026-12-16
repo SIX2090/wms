@@ -168,7 +168,7 @@ def test_all_documents_remove_duplicate_toolbars_buttons_and_headers():
 
     # 4. 委外单详情页导入明细按 can_edit_products 门控
     sc_detail = (ROOT / 'app/templates/subcontract_detail.html').read_text(encoding='utf-8')
-    assert "importUrl: {{ can_edit_products|tojson }} ?" in sc_detail
+    assert "importUrl: subDetailConfig.canEdit ? subDetailConfig.importUrl : null" in sc_detail
 
     # 5. CSS 统一收口 doc-header / adjust-header 的保存按钮与全部详情页嵌入态返回按钮
     css_src = (ROOT / 'app/static/css/custom.css').read_text(encoding='utf-8')

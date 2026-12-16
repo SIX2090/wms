@@ -1,4 +1,5 @@
 """委外实收校验只在隔离库运行，使用实际路由和库存流水。"""
+from tests.template_config import read_config
 import pytest
 import app as w
 from tests.document_revision_client import document_post
@@ -204,7 +205,7 @@ def test_disabled_product_selection_and_import_rollback(client):
         w.db.session.commit()
         before = snapshot()
     detail = client.get(f'/subcontract/{oid}').get_data(as_text=True)
-    choices = json.loads(re.search(r'const subcontractMaterials = (.*?);\n', detail).group(1))
+    choices = read_config(detail, 'subDetailConfigData')['materials']
     assert 'M-RAW' in {row['code'] for row in choices}
     assert 'M-FG' not in {row['code'] for row in choices}
     file = io.BytesIO()

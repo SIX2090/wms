@@ -717,7 +717,20 @@ MAT003,20,10.00"></textarea>
 {% endblock %}
 
 {% block extra_js %}
+<script type="application/json" id="outDetailConfigData">{
+    "orderId": {{ order.id | tojson }},
+    "prices": {{ price_dimension_enabled|default(false) | tojson }},
+    "warehouse": {{ (order.warehouse or '') | tojson }},
+    "labels": {{ url_for("print_batch_labels") | tojson }},
+    "hasBoxes": {{ (true if box_numbers else false) | tojson }},
+    "showBrand": {{ (true if show_brand else false) | tojson }},
+    "label": {{ out_document_label | tojson }},
+    "finish": {{ ('完成领料出库' if is_issue else '完成出库') | tojson }},
+    "reservation": {{ ('本草稿仍占用来源入库单的下推数量，删除草稿才会释放。' if push_source else '') | tojson }},
+    "canEdit": {{ (order.status == 'pending' and not push_source and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse']))) | tojson }}
+}</script>
 <script>
+const outDetailConfig = JSON.parse(document.getElementById('outDetailConfigData').textContent);
 // 从父窗口获取全局函数（iframe环境兼容）
 var _showConfirm = window.showConfirm || (window.parent && window.parent.showConfirm) || function(msg) { return window.confirm(msg) ? Promise.resolve(true) : Promise.resolve(false); };
 var _showToast = window.showToast || (window.parent && window.parent.showToast) || function() {};
@@ -782,9 +795,9 @@ function addInlineMaterialRow(beforeRow) {
     row.innerHTML = `
         <td data-column-key="row_no" class="text-center"><span class="row-num"></span></td>
         <td data-column-key="selection"><input type="checkbox" disabled></td>
-        {% if box_numbers %}<td data-column-key="box_no">-</td>{% endif %}
+        ${outDetailConfig.hasBoxes ? "<td data-column-key=\"box_no\">-</td>" : ''}
         <td data-column-key="material_code"><div class="material-quick-search"><input class="form-control material-code-field" placeholder="编号/名称/规格" autocomplete="off"><div class="material-quick-dropdown" style="display:none;"></div></div></td>
-        {% if show_brand %}<td data-column-key="brand"><input class="form-control material-brand-field" readonly></td>{% endif %}
+        ${outDetailConfig.showBrand ? "<td data-column-key=\"brand\"><input class=\"form-control material-brand-field\" readonly></td>" : ''}
         <td data-column-key="material_name"><input class="form-control material-name-field" readonly></td>
         <td data-column-key="spec"><input class="form-control material-spec-field" readonly></td>
         <td data-column-key="contract_no"><input class="form-control material-contract-field" type="text" maxlength="100"></td>
@@ -886,7 +899,7 @@ function saveInlineMaterialRow(btn) {
         const value = (row.querySelector('.material-' + field + '-field')?.value || '').trim();
         if (value) formData.append(contextFields[field], value);
     });
-    WMS.api.postRaw('/out_order/{{ order.id }}/item/add', formData)
+    WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/item/add', formData)
     .then(function(res) {
         if (res.status === 'success') {
             _showToast('添加成功', 'success');
@@ -915,7 +928,7 @@ function deleteDetailMaterialRow(row) {
     if (!id) return;
     _showConfirm('确定要删除该物料吗？', {title: '删除物料'}).then(function(confirmed) {
         if (!confirmed) return;
-        WMS.api.postRaw('/out_order/{{ order.id }}/item/' + id + '/delete')
+        WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/item/' + id + '/delete')
         .then(function(res) {
             if (res.status === 'success') {
                 _showToast('删除成功', 'success');
@@ -1073,7 +1086,7 @@ function lookupAddMaterial() {
     }
 
     const quantityOnly = document.getElementById?.('itemTable')?.dataset?.quantityOnly === '1' ? '&quantity_only=1' : '';
-    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}) + quantityOnly)
+    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent(outDetailConfig.warehouse) + quantityOnly)
         .then(function(res) {
             if (!current()) return;
             if (!res || res.status !== 'success' || !Array.isArray(res.data) ||
@@ -1188,7 +1201,7 @@ document.addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
-        editable: function() { return {{ (order.status == 'pending' and not push_source and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; },
+        editable: function() { return outDetailConfig.canEdit; },
         add: function(row) { addInlineMaterialRow(row ? row.nextElementSibling : undefined); },
         insert: function(row) { addInlineMaterialRow(row); },
         insertAbove: function(row, count) {
@@ -1234,7 +1247,7 @@ var colKeyMap = {
 };
 
 function toggleColumn(colClass) {
-    if ((colClass === 'colPrice' || colClass === 'colAmount') && !{{ (price_dimension_enabled|default(false))|tojson }}) return;
+    if ((colClass === 'colPrice' || colClass === 'colAmount') && !outDetailConfig.prices) return;
     var key = colKeyMap[colClass];
     if (!key) return;
     var th = document.querySelector('#itemTable thead th[data-column-key="' + key + '"]');
@@ -1297,7 +1310,7 @@ document.getElementById('batchDeleteBtn')?.addEventListener('click', function() 
         var lastCatch = false;
         ids.reduce(function(chain, id) {
             return chain.then(function() {
-                return WMS.api.postRaw('/out_order/{{ order.id }}/delete_item/' + id)
+                return WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/delete_item/' + id)
                     .then(function(res) {
                         if (!res || res.status !== 'success') failed++;
                     })
@@ -1322,7 +1335,7 @@ document.getElementById('batchDeleteBtn')?.addEventListener('click', function() 
 // ==================== 完成出库 ====================
 function completeOrder(id, force) {
     return WMS.runDocumentAction('completeOrder', function() {
-        var confirmation = force ? Promise.resolve(true) : _showConfirm('确认{{ '完成领料出库' if is_issue else '完成出库' }}？完成后库存将减少。', {title: '{{ '完成领料出库' if is_issue else '完成出库' }}'});
+        var confirmation = force ? Promise.resolve(true) : _showConfirm('确认' + outDetailConfig.finish + '？完成后库存将减少。', {title: outDetailConfig.finish});
         return confirmation.then(function(confirmed) {
             if (!confirmed) return;
             var url = '/out_order/' + id + '/complete';
@@ -1397,7 +1410,7 @@ function forceCompleteOrder() {
 function revertOrder(id, btn) {
     const exec = function() {
         const summary = document.getElementById('issueRevert')?.dataset?.summary;
-        return _showConfirm(summary || '反提交后，已出库数量退回原仓，本单转为草稿。{% if push_source %}本草稿仍占用来源入库单的下推数量，删除草稿才会释放。{% endif %}', {title: summary ? '撤销领料' : '反提交{{ out_document_label }}', okText: summary ? '撤销领料' : '确认'}).then(function(confirmed) {
+        return _showConfirm(summary || '反提交后，已出库数量退回原仓，本单转为草稿。' + outDetailConfig.reservation, {title: summary ? '撤销领料' : '反提交' + outDetailConfig.label, okText: summary ? '撤销领料' : '确认'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/out_order/' + id + '/revert')
             .then(function(res) {
@@ -1419,7 +1432,7 @@ document.querySelectorAll('[data-revert-ready]').forEach(function(button) { butt
 // ==================== 删除单据 ====================
 function deleteOrder(id, btn) {
     const exec = function() {
-        return _showConfirm('确定要删除该{{ out_document_label }}吗？此操作不可恢复。', {title: '删除{{ out_document_label }}'}).then(function(confirmed) {
+        return _showConfirm('确定要删除该' + outDetailConfig.label + '吗？此操作不可恢复。', {title: '删除' + outDetailConfig.label}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/out_order/' + id + '/delete')
             .then(function(res) {
@@ -1444,7 +1457,7 @@ function deleteOrder(id, btn) {
 // ==================== 复制单据 ====================
 function copyOrder(id, btn) {
     const exec = function() {
-        return _showConfirm('确定复制该出库/{{ out_document_label }}吗？系统会生成一张新的草稿，不会直接扣减库存。', {title: '复制出库单'}).then(function(confirmed) {
+        return _showConfirm('确定复制该出库/' + outDetailConfig.label + '吗？系统会生成一张新的草稿，不会直接扣减库存。', {title: '复制出库单'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/out_order/' + id + '/copy', {})
             .then(function(res) {
@@ -1491,7 +1504,7 @@ function saveHeader() {
         return;
     }
     saveHeader._busy = true;
-    WMS.api.postRaw('/out_order/{{ order.id }}/update', data)
+    WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/update', data)
     .then(function(res) {
         if (res.status === 'success') {
             _showToast(res.msg || '保存成功', 'success');
@@ -1509,7 +1522,7 @@ function saveHeader() {
 
 // ==================== 打印 ====================
 function printOrder() {
-    window.open('/out_order/{{ order.id }}/print_options', '_blank');
+    window.open('/out_order/' + outDetailConfig.orderId + '/print_options', '_blank');
 }
 
 function sendToPrintStation(jobType, targetId) {
@@ -1523,8 +1536,8 @@ function sendToPrintStation(jobType, targetId) {
 }
 
 function printLabel(materialId) {
-    window.open('{{ url_for("print_batch_labels") }}?ids=' + materialId +
-        '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}), '_blank');
+    window.open(outDetailConfig.labels + '?ids=' + materialId +
+        '&warehouse=' + encodeURIComponent(outDetailConfig.warehouse), '_blank');
 }
 
 // ==================== AI异常分析 ====================
@@ -1539,8 +1552,8 @@ function showAiAnomalyAnalysis() {
 
     // 调用API（浏览器优先统一走 WMS.api，极端离线测试环境自动降级）
     (typeof WMS !== 'undefined' && WMS.api
-        ? WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')
-        : fetch('/api/ai/out_order/{{ order.id }}/anomaly_analysis', { method: 'GET', credentials: 'same-origin' }).then(function(r) { return r.json(); }))
+        ? WMS.api.getRaw('/api/ai/out_order/' + outDetailConfig.orderId + '/anomaly_analysis')
+        : fetch('/api/ai/out_order/' + outDetailConfig.orderId + '/anomaly_analysis', { method: 'GET', credentials: 'same-origin' }).then(function(r) { return r.json(); }))
     .then(function(res) {
         document.getElementById('aiAnomalyLoading').style.display = 'none';
 
@@ -1612,7 +1625,7 @@ function processBatchPaste() {
         _showToast('请输入物料信息', 'warning');
         return;
     }
-    WMS.api.postRaw('/out_order/{{ order.id }}/batch_add_items', {content: content})
+    WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/batch_add_items', {content: content})
     .then(function(res) {
         if (res.status === 'success') {
             _showToast('批量添加成功', 'success');
@@ -1642,7 +1655,7 @@ function addItem() {
     formData.append('material_code', code);
     formData.append('quantity', qty);
     formData.append('price', price);
-    WMS.api.postRaw('/out_order/{{ order.id }}/item/add', formData)
+    WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/item/add', formData)
     .then(function(res) {
         if (res.status === 'success') {
             _showToast('添加成功', 'success');
@@ -1659,7 +1672,7 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(function(btn) 
         var id = this.dataset.id;
         _showConfirm('确定要删除该物料吗？', {title: '删除物料'}).then(function(confirmed) {
             if (!confirmed) return;
-            WMS.api.postRaw('/out_order/{{ order.id }}/item/' + id + '/delete')
+            WMS.api.postRaw('/out_order/' + outDetailConfig.orderId + '/item/' + id + '/delete')
             .then(function(res) {
                 if (res.status === 'success') {
                     _showToast('删除成功', 'success');
@@ -1679,30 +1692,37 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(function(btn) 
 {% if editable_lines %}
 <script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="outGridConfigData">{
+    "orderId": {{ order.id | tojson }},
+    "prices": {{ price_dimension_enabled|default(false) | tojson }},
+    "label": {{ out_document_label | tojson }},
+    "allowImport": {{ (order.business_type not in ['销售出库', '采购退货出库']) | tojson }}
+}</script>
 <script>
+const outGridConfig = JSON.parse(document.getElementById('outGridConfigData').textContent);
 let excelTable = null;
 document.addEventListener('DOMContentLoaded', function() {
     new ExcelImportExport({
         tableId: 'itemTable',
-        fileName: '{{ out_document_label }}明细',
-        exportUrl: '/out_order/{{ order.id }}/export',
-        {% if order.business_type not in ['销售出库', '采购退货出库'] %}importUrl: '/out_order/{{ order.id }}/batch_add_items',{% endif %}
+        fileName: outGridConfig.label + '明细',
+        exportUrl: '/out_order/' + outGridConfig.orderId + '/export',
+        ...(outGridConfig.allowImport ? {importUrl: '/out_order/' + outGridConfig.orderId + '/batch_add_items'} : {}),
         columns: [
             {label: '物料编码', field: 'code', required: true, example: 'M001'},
             {label: '物料名称', field: 'name', required: true, example: '原材料A'},
             {label: '规格', field: 'spec', example: '100*200'},
             {label: '单位', field: 'unit', example: '个'},
             {label: '数量', field: 'quantity', required: true, example: '100'},
-            {% if price_dimension_enabled %}
+            ...(outGridConfig.prices ? [
             {label: '单价', field: 'price', example: '10.50'},
             {label: '金额', field: 'amount', example: '1050.00'},
-            {% endif %}
+            ] : []),
             {label: '备注', field: 'remark', example: '备注信息'}
         ]
     });
 
     excelTable = new ExcelTable('itemTable', {
-        editableFields: {% if price_dimension_enabled %}['quantity', 'price', 'remark']{% else %}['quantity', 'remark']{% endif %},
+        editableFields: outGridConfig.prices ? ['quantity', 'price', 'remark'] : ['quantity', 'remark'],
         autoSave: true,
         enableKeyboard: true,
         enableCopyPaste: true,

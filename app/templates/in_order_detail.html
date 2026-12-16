@@ -825,7 +825,20 @@ MAT003,20{% if price_dimension_enabled %},10.00{% endif %}"></textarea>
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/product-receipt-contract.js') }}?v={{ static_asset_version('js/product-receipt-contract.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script type="application/json" id="inDetailConfigData">{
+    "orderId": {{ order.id | tojson }},
+    "prices": {{ price_dimension_enabled|default(false) | tojson }},
+    "warehouse": {{ (order.warehouse or '') | tojson }},
+    "labels": {{ url_for("print_batch_labels") | tojson }},
+    "product": {{ (true if order.business_type == '产品入库' else false) | tojson }},
+    "other": {{ (true if order.business_type == '其他入库' else false) | tojson }},
+    "purchaseColumns": {{ (true if order.business_type not in ['产品入库', '销售退货入库'] else false) | tojson }},
+    "salesReturn": {{ (true if order.business_type == '销售退货入库' else false) | tojson }},
+    "completeText": {{ ('确认完成入库并按本单数量同时完成领料出库？' if order.auto_push_requisition else '确认完成入库？入库后库存将增加。') | tojson }},
+    "revertText": {{ ('反提交会回退本单入库库存，单据转为草稿。关联采购数量仍由这张草稿占用，删除草稿才会释放。' if has_purchase_reservation else '反提交会回退本单入库库存，单据转为草稿。') | tojson }}
+}</script>
 <script>
+const inDetailConfig = JSON.parse(document.getElementById('inDetailConfigData').textContent);
 
 
 
@@ -961,7 +974,7 @@ function lookupAddMaterial() {
         return;
     }
 
-    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}))
+    WMS.api.getRaw('/api/material/search?kw=' + encodeURIComponent(keyword) + '&warehouse=' + encodeURIComponent(inDetailConfig.warehouse))
         .then(res => {
             if (!current()) return;
             if (!res || res.status !== 'success' || !Array.isArray(res.data) ||
@@ -1113,7 +1126,7 @@ function deleteDetailMaterialRow(row) {
     if (!id) return;
     showConfirm('确定要删除该物料吗？', {title: '删除明细'}).then(function(confirmed) {
         if (!confirmed) return;
-        WMS.api.postRaw('/in_order/{{ order.id }}/delete_item/' + id)
+        WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/delete_item/' + id)
         .then(function(res) {
             if (res.status === 'success') {
                 showToast('删除成功', 'success');
@@ -1156,7 +1169,7 @@ function saveInlineMaterialRow(btn) {
         const value = (row.querySelector('.material-' + field + '-field')?.value || '').trim();
         if (value) itemData.append(contextFields[field], value);
     });
-    WMS.api.postRaw('/in_order/{{ order.id }}/item/add', itemData)
+    WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/item/add', itemData)
     .then(res => {
         if (res.status === 'success') {
             showToast('添加成功', 'success');
@@ -1192,7 +1205,7 @@ function addInlineMaterialRow(beforeRow) {
     row.innerHTML = `
         <td data-column-key="seq" class="text-center"><span class="row-num">${nextIndex}</span></td>
         <td data-column-key="chk"><input type="checkbox" disabled></td>
-        {% if order.business_type == '产品入库' %}<td data-column-key="colBoxNo"><input type="text" class="form-control material-box-no-field" maxlength="100"></td>{% endif %}
+        ${inDetailConfig.product ? "<td data-column-key=\"colBoxNo\"><input type=\"text\" class=\"form-control material-box-no-field\" maxlength=\"100\"></td>" : ''}
         <td data-column-key="colCode">
             <div class="material-quick-search">
                 <input class="form-control material-code-field" placeholder="编号/名称/规格" autocomplete="off">
@@ -1203,7 +1216,7 @@ function addInlineMaterialRow(beforeRow) {
         <td data-column-key="colBrand"><input class="form-control material-brand-field" readonly></td>
         <td data-column-key="colName"><input class="form-control material-name-field" readonly></td>
         <td data-column-key="colSpec"><input class="form-control material-spec-field" readonly></td>
-        {% if order.business_type == '其他入库' %}<td data-column-key="colCustomerSupplied" class="text-center text-muted">否</td>{% endif %}
+        ${inDetailConfig.other ? "<td data-column-key=\"colCustomerSupplied\" class=\"text-center text-muted\">否</td>" : ''}
         <td data-column-key="colContractNo"><input class="form-control material-contract-field" type="text" maxlength="100"></td>
         <td data-column-key="colProjectName"><input class="form-control material-project-field" type="text" maxlength="200"></td>
         <td data-column-key="colUnit"><input class="form-control material-unit-field text-center" readonly></td>
@@ -1211,16 +1224,10 @@ function addInlineMaterialRow(beforeRow) {
         <td data-column-key="colBatchNo"><input class="form-control material-batch-field" type="text" maxlength="50"></td>
         <td data-column-key="colExpiryDate"><input class="form-control material-expiry-field" type="date"></td>
         <td data-column-key="colQty"><input class="form-control material-qty-field text-end" type="number" step="0.01" min="0"></td>
-        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
-        <td data-column-key="colSourcePo"><span class="text-muted">手工录入</span></td>
-        <td data-column-key="colSourceQty" class="text-end text-muted">-</td>
-        <td data-column-key="colSourcePushed" class="text-end text-muted">-</td>
-        <td data-column-key="colSourceCompleted" class="text-end text-muted">-</td>
-        <td data-column-key="colSourceStatus" class="text-muted">-</td>
-        {% endif %}
-        {% if order.business_type == '销售退货入库' %}<td data-column-key="colSourceSales"><span class="text-muted">手工录入</span></td>{% endif %}
-        {% if price_dimension_enabled %}<td data-column-key="colPrice"><input class="form-control material-price-field text-end" type="number" step="0.01" min="0"></td>{% endif %}
-        {% if price_dimension_enabled %}<td data-column-key="colAmount"><input class="form-control material-amount-field text-end fw-bold text-danger" readonly></td>{% endif %}
+        ${inDetailConfig.purchaseColumns ? "\n        <td data-column-key=\"colSourcePo\"><span class=\"text-muted\">手工录入</span></td>\n        <td data-column-key=\"colSourceQty\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourcePushed\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourceCompleted\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourceStatus\" class=\"text-muted\">-</td>\n        " : ''}
+        ${inDetailConfig.salesReturn ? "<td data-column-key=\"colSourceSales\"><span class=\"text-muted\">手工录入</span></td>" : ''}
+        ${inDetailConfig.prices ? "<td data-column-key=\"colPrice\"><input class=\"form-control material-price-field text-end\" type=\"number\" step=\"0.01\" min=\"0\"></td>" : ''}
+        ${inDetailConfig.prices ? "<td data-column-key=\"colAmount\"><input class=\"form-control material-amount-field text-end fw-bold text-danger\" readonly></td>" : ''}
         <td data-column-key="colRemark"><input class="form-control material-remark-field" type="text" maxlength="500"></td>
         <td data-column-key="label" class="text-center text-muted">-</td>
     `;
@@ -1333,7 +1340,7 @@ document.getElementById('batchDeleteBtn')?.addEventListener('click', function() 
         let lastCatch = false;
         ids.reduce(function(chain, id) {
             return chain.then(function() {
-                return WMS.api.postRaw('/in_order/{{ order.id }}/delete_item/' + id)
+                return WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/delete_item/' + id)
                     .then(function(res) {
                         if (!res || res.status !== 'success') failed++;
                     })
@@ -1369,7 +1376,7 @@ function saveHeader() {
     const saveBtn = document.getElementById('saveHeaderBtn');
     saveHeader._busy = true;
     if (saveBtn) saveBtn.disabled = true;
-    WMS.api.postRaw('/in_order/{{ order.id }}/update', data)
+    WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/update', data)
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '保存成功', 'success');
@@ -1390,7 +1397,7 @@ function saveHeader() {
 // ==================== 完成入库 ====================
 function completeOrder(id, force) {
     return WMS.runDocumentAction('completeOrder', function() {
-        var confirmation = force ? Promise.resolve(true) : showConfirm({{ ('确认完成入库并按本单数量同时完成领料出库？' if order.auto_push_requisition else '确认完成入库？入库后库存将增加。')|tojson }}, {title: '完成入库'});
+        var confirmation = force ? Promise.resolve(true) : showConfirm(inDetailConfig.completeText, {title: '完成入库'});
         return confirmation.then(function(confirmed) {
             if (!confirmed) return;
             var url = '/in_order/' + id + '/complete';
@@ -1463,7 +1470,7 @@ function forceCompleteOrder() {
 // ==================== 反提交 ====================
 function revertOrder(id, btn) {
     const exec = function() {
-        return showConfirm({{ ('反提交会回退本单入库库存，单据转为草稿。关联采购数量仍由这张草稿占用，删除草稿才会释放。' if has_purchase_reservation else '反提交会回退本单入库库存，单据转为草稿。')|tojson }}, {title: '反提交入库单'}).then(function(confirmed) {
+        return showConfirm(inDetailConfig.revertText, {title: '反提交入库单'}).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw('/in_order/' + id + '/revert')
             .then(res => {
@@ -1543,7 +1550,7 @@ function doDeleteIn(id, showToastFn) {
 
 // ==================== 打印 ====================
 function printOrder() {
-    window.open('/in_order/{{ order.id }}/print_options', '_blank');
+    window.open('/in_order/' + inDetailConfig.orderId + '/print_options', '_blank');
 }
 
 function sendToPrintStation(jobType, targetId) {
@@ -1557,8 +1564,8 @@ function sendToPrintStation(jobType, targetId) {
 }
 
 function printLabel(materialId) {
-    window.open('{{ url_for("print_batch_labels") }}?ids=' + materialId +
-        '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}), '_blank');
+    window.open(inDetailConfig.labels + '?ids=' + materialId +
+        '&warehouse=' + encodeURIComponent(inDetailConfig.warehouse), '_blank');
 }
 
 // ==================== 成品转为销售出库草稿 ====================
@@ -1610,7 +1617,7 @@ function processBatchPaste() {
         showToast('请输入物料信息', 'warning');
         return;
     }
-    WMS.api.postRaw('/in_order/{{ order.id }}/batch_add_items', {content: content})
+    WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/batch_add_items', {content: content})
     .then(res => {
         if (res.status === 'success') {
             showToast('批量添加成功', 'success');
@@ -1641,7 +1648,7 @@ function addItem() {
     itemData.append('material_code', code);
     itemData.append('quantity', qty);
     itemData.append('price', price);
-    WMS.api.postRaw('/in_order/{{ order.id }}/item/add', itemData)
+    WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/item/add', itemData)
     .then(res => {
         if (res.status === 'success') {
             showToast('添加成功', 'success');
@@ -1659,7 +1666,7 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
         const id = this.dataset.id;
         showConfirm('确定要删除该物料吗？', {title: '删除物料'}).then(function(confirmed) {
             if (!confirmed) return;
-            WMS.api.postRaw('/in_order/{{ order.id }}/delete_item/' + id)
+            WMS.api.postRaw('/in_order/' + inDetailConfig.orderId + '/delete_item/' + id)
             .then(function(res) {
                 if (res.status === 'success') {
                     showToast('删除成功', 'success');
@@ -1680,13 +1687,23 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
 {% if order.business_type == '产品入库' %}<script src="{{ url_for('static', filename='js/product-receipt-detail.js') }}?v={{ static_asset_version('js/product-receipt-detail.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% set editable_pending = order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
+<script type="application/json" id="inGridConfigData">{
+    "orderId": {{ order.id | tojson }},
+    "prices": {{ price_dimension_enabled|default(false) | tojson }},
+    "editable": {{ editable_pending|default(false) | tojson }},
+    "product": {{ (order.business_type == '产品入库') | tojson }},
+    "salesReturn": {{ (order.business_type == '销售退货入库') | tojson }},
+    "batch": {{ batch_management_enabled|default(false) | tojson }},
+    "canEdit": {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse']))) | tojson }}
+}</script>
 <script>
+const inGridConfig = JSON.parse(document.getElementById('inGridConfigData').textContent);
 let excelTable = null;
 document.addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
-        editable: function() { return {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; },
+        editable: function() { return inGridConfig.canEdit; },
         add: function(row) { addInlineMaterialRow(row ? row.nextElementSibling : undefined); },
         insert: function(row) { addInlineMaterialRow(row); },
         insertAbove: function(row, count) {
@@ -1707,16 +1724,16 @@ document.addEventListener('DOMContentLoaded', function() {
     if (window.setupDynamicDetailColumnControls) {
         window.setupDynamicDetailColumnControls({
             tableSelector: '#itemTable',
-            {% if order.business_type == '产品入库' %}
+            ...(inGridConfig.product ? {
             orderKey: 'product_in_order_detail_col_order_v1',
             widthKey: 'product_in_order_detail_col_widths_v1',
-            {% elif order.business_type == '销售退货入库' %}
+            } : inGridConfig.salesReturn ? {
             orderKey: 'sales_return_detail_col_order_v1',
             widthKey: 'sales_return_detail_col_widths_v1',
-            {% else %}
+            } : {
             orderKey: 'in_order_detail_col_order_v1',
             widthKey: 'in_order_detail_col_widths_v1',
-            {% endif %}
+            }),
             lockedColumns: ['seq', 'chk', 'label', 'action'],
             minWidths: {
                 seq: 50, chk: 40, colBoxNo: 160, colCode: 100, colBrand: 80,
@@ -1730,31 +1747,31 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    {% if editable_pending %}
+    if (inGridConfig.editable) {
     new ExcelImportExport({
         tableId: 'itemTable',
         fileName: '入库单明细',
-        exportUrl: '/in_order/{{ order.id }}/export',
-        importUrl: '/in_order/{{ order.id }}/batch_add_items',
+        exportUrl: '/in_order/' + inGridConfig.orderId + '/export',
+        importUrl: '/in_order/' + inGridConfig.orderId + '/batch_add_items',
         columns: [
             {label: '物料编码', field: 'code', required: true, example: 'M001'},
             {label: '物料名称', field: 'name', required: true, example: '原材料A'},
             {label: '规格', field: 'spec', example: '100*200'},
             {label: '单位', field: 'unit', example: '个'},
             {label: '数量', field: 'quantity', required: true, example: '100'},
-            {% if price_dimension_enabled %}
+            ...(inGridConfig.prices ? [
             {label: '单价', field: 'price', example: '10.50'},
             {label: '金额', field: 'amount', example: '1050.00'},
-            {% endif %}
-            {% if batch_management_enabled %}{label: '批次号', field: 'batch', example: 'B20260426'},{% endif %}
-            {label: '备注', field: 'remark', example: '备注信息'}{% if order.business_type == '产品入库' %},
-            {label: '箱体编号', field: 'box_no', example: '001-A'}{% endif %}
+            ] : []),
+            ...(inGridConfig.batch ? [{label: '批次号', field: 'batch', example: 'B20260426'}] : []),
+            {label: '备注', field: 'remark', example: '备注信息'},
+            ...(inGridConfig.product ? [{label: '箱体编号', field: 'box_no', example: '001-A'}] : [])
         ]
     });
 
     // 初始化Excel表格
     excelTable = new ExcelTable('itemTable', {
-        editableFields: {% if price_dimension_enabled %}['quantity', 'price', 'remark', 'box_no']{% else %}['quantity', 'remark', 'box_no']{% endif %},
+        editableFields: inGridConfig.prices ? ['quantity', 'price', 'remark', 'box_no'] : ['quantity', 'remark', 'box_no'],
         autoSave: true,
         enableKeyboard: true,
         enableCopyPaste: true,
@@ -1763,7 +1780,7 @@ document.addEventListener('DOMContentLoaded', function() {
             return WMS.api.postRaw('/in_order/item/update', formData);
         }
     });
-    {% endif %}
+    }
 });
 </script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>

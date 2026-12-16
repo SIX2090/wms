@@ -10,6 +10,19 @@ from tests.frontend_page_source import document_detail_back_href
 from tests.test_frontend_remaining_page_transport import callback
 from tests.test_out_order_complete_continue_runtime import function
 
+from jinja2 import Environment, StrictUndefined
+from tests.test_arch_rendered_scripts_20261215 import _context
+
+
+def _detail_config():
+    text = (ROOT / 'app/templates/out_order_detail.html').read_text('utf8')
+    match = re.search(r'<script type="application/json" id="outDetailConfigData">(.*?)</script>', text, re.S)
+    assert match
+    context = _context(True)
+    context['order'].id = 7
+    return json.loads(Environment(undefined=StrictUndefined, autoescape=True).from_string(match[1]).render(**context))
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ACTIONS = ['inline', 'deleteDetail', 'batch', 'revert', 'deleteOrder', 'copyOrder', 'header', 'paste', 'add', 'deleteToolbar', 'cell']
 CONFIRMED = ['deleteDetail', 'batch', 'revert', 'deleteOrder', 'copyOrder', 'deleteToolbar']
@@ -54,7 +67,7 @@ const document={getElementById:id=>nodes[id],querySelector:s=>s.startsWith('meta
  s==='a[data-wms-back]'&&p.back?{getAttribute:name=>name==='href'?p.back:null}:null,
  body:{classList:{contains:name=>p.embedded&&name==='embedded-page'}},
  querySelectorAll:()=>p.scenario==='empty'?[]:[{value:'7'},{value:'8'}]};
-const ctx={document,FormData,Headers,Promise,console,parseFloat,encodeURIComponent,Object,URL,URLSearchParams,
+const ctx={outDetailConfig:p.config,document,FormData,Headers,Promise,console,parseFloat,encodeURIComponent,Object,URL,URLSearchParams,
 _showToast:(m,t)=>messages.push({m,t}),_showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>{sessionPrompts++;return false;},setTimeout:(fn,ms)=>{if(ms!==5000)fn();},location:{origin:'http://fixture',search:p.embedded?'?embedded=1':'',href:'original',reload(){reloads++;}},
 fetch:(url,options)=>{requests.push({url,options});const nullResponse=responseScenario==='null'||(responseScenario==='mixed_null'&&requests.length%2===0);const status=responseScenario==='http'?409:responseScenario==='html'?503:responseScenario==='expired401'?401:responseScenario==='expired419'?419:200;return responseScenario==='network'?Promise.reject(Error('offline')):Promise.resolve({status,ok:status===200,json:()=>['html','malformed'].includes(responseScenario)?Promise.reject(SyntaxError('invalid JSON')):Promise.resolve(nullResponse?null:{status:['business','http'].includes(responseScenario)?'error':'success',msg:'fixture explanation',data:{status:'error',msg:'do not unwrap'},id:17,order_no:'OUT-17',redirect_url:responseScenario==='success_fallback'?undefined:'/out_order/17?copied=1'})});}};
 ctx.window=ctx;if(p.scenario==='success_parent')ctx.parent={WmsTabs:{open:(u,t)=>opened.push({u,t})}};vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.navigation,ctx);vm.runInContext('var handler='+p.handler+';',ctx);
@@ -86,7 +99,7 @@ responseScenario='success';await invoke();assert.equal(requests.length,count*2,'
         shared = (ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
         navigation = '\n'.join(function(shared, name) for name in ('withEmbeddedParam', 'preserveEmbeddedUrl'))
     result = subprocess.run([node,'--max-old-space-size=64','-e',program],
-                            input=json.dumps(dict(action=action,scenario=scenario,handler=handler_for(action),back=back,
+                            input=json.dumps(dict(config=_detail_config(), action=action,scenario=scenario,handler=handler_for(action),back=back,
                                 navigation=navigation,embedded=embedded,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),
                             capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -99,7 +112,10 @@ def test_outbound_only_non_get_requests_migrated():
     # Material lookup now shares HTTP/session validation; the endpoint stays unchanged.
     assert "WMS.api.getRaw('/api/material/search?kw='" in source
     assert "fetch('/api/material/search?kw='" not in source
-    assert "fetch('/api/ai/out_order/{{ order.id }}/anomaly_analysis'" in source
+    assert '"orderId": {{ order.id | tojson }}' in source
+    url = "'/api/ai/out_order/' + outDetailConfig.orderId + '/anomaly_analysis'"
+    assert "WMS.api.getRaw(" + url + ")" in source
+    assert "fetch(" + url + ", { method: 'GET', credentials: 'same-origin' }" in source
 
 
 @pytest.mark.parametrize('role', ['admin','warehouse','viewer','purchase'])
