@@ -83,6 +83,9 @@ class Config:
     # 未显式配置时不使用默认弱令牌，由 app.py 启动期生成并持久化到 instance/wechat_helper_token
     WECHAT_HELPER_TOKEN = os.environ.get('WECHAT_HELPER_TOKEN')
     
+    # 密码策略（统一单一配置源，取代 app.py 遗留冲突的 SYSTEM_CONFIG 字典）
+    PASSWORD_MIN_LENGTH = _env_int('PASSWORD_MIN_LENGTH', 6, minimum=1)
+
     # 会话配置
     PERMANENT_SESSION_LIFETIME = 28800  # 会话有效期8小时
     # AI-LOGIN-F02：登录"记住我"持久 Cookie 有效期（手机浏览器关掉后仍免登录）。

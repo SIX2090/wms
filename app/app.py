@@ -2148,11 +2148,8 @@ env = os.environ.get('FLASK_ENV', 'production')
 validate_production_security_config(env)
 app.config.from_object(config_dict.get(env, config_dict['default']))
 
-# Run auto-migration AFTER config is loaded so it uses the correct database path.
-if startup_db_upgrade_disabled():
-    app.logger.info('[DB] Startup database upgrade skipped by environment.')
-else:
-    auto_migrate_database()
+# 历史兼容迁移（auto_migrate_database）已下沉至显式启动入口 initialize_database()，
+# 避免纯 `import app` 触发数据库 DDL/写盘。
 if not app.config.get('SECRET_KEY'):
     # 未显式配置 SECRET_KEY 时，尝试从 instance/secret_key 文件读取持久化密钥；
     # 文件不存在则随机生成并写入，避免每次重启 session 失效，同时不依赖硬编码默认值。
@@ -2493,8 +2490,54 @@ app.config['STATIC_VERSION'] = _compute_static_version()
 # Database
 from db import db, register_request_foreign_keys
 db.init_app(app)
+
+# BUG-2026-08-24-003 + 架构治理（卡片 6）：
+# connect 期 PRAGMA（WAL/synchronous/busy_timeout/foreign_keys）只关乎 SQLite 连接行为，
+# 与 schema 迁移无关；前移至引擎初始化处按 dialect.name == 'sqlite' 方言分流注册（幂等），
+# 避免非 SQLite 连接串误发 SQLite PRAGMA，同时保证 WMS_NO_DB_TOUCH=1 时也始终生效。
+_SQLITE_PRAGMA_REGISTERED = False
+
+
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute('PRAGMA journal_mode=WAL')
+        cursor.execute('PRAGMA synchronous=NORMAL')
+        cursor.execute('PRAGMA busy_timeout=30000')
+        cursor.execute('PRAGMA foreign_keys=ON')
+    finally:
+        cursor.close()
+
+
+def _register_sqlite_pragma_listener(engine=None):
+    """为 SQLite ORM 引擎注册 connect 期 PRAGMA（幂等，按方言分流，与 schema 迁移开关解耦）。
+
+    SQLite 并发优化：WAL 允许读写并发，busy_timeout 避免短暂写锁直接失败；
+    PERF-2026-08-23-001：WAL 搭配 synchronous=NORMAL 避免每次 commit 强制 fsync。
+    """
+    global _SQLITE_PRAGMA_REGISTERED
+    use_default_engine = engine is None
+    target_engine = db.engine if use_default_engine else engine
+    dialect_name = getattr(getattr(target_engine, 'dialect', None), 'name', None)
+    if dialect_name != 'sqlite':
+        return False
+    if use_default_engine and _SQLITE_PRAGMA_REGISTERED:
+        return True
+    from sqlalchemy import event as sa_event
+
+    if not use_default_engine and sa_event.contains(target_engine, 'connect', _set_sqlite_pragma):
+        return True
+
+    sa_event.listens_for(target_engine, 'connect')(_set_sqlite_pragma)
+
+    if use_default_engine:
+        _SQLITE_PRAGMA_REGISTERED = True
+    return True
+
+
 with app.app_context():
     register_request_foreign_keys(db.engine)
+    _register_sqlite_pragma_listener()
 
 _original_drop_all = getattr(db.drop_all, "_wms_original_drop_all", db.drop_all)
 
@@ -2571,8 +2614,8 @@ def backup_sqlite_on_startup():
     except Exception:
         app.logger.exception('Startup database backup failed; earlier backups preserved')
 
-with app.app_context():
-    backup_sqlite_on_startup()
+# 启动期防抖备份已下沉至显式启动入口（run_server.py:main / app.py __main__），
+# 避免纯 `import app` 读库写盘产生副作用。
 
 # Login management
 login_manager = LoginManager(app)
@@ -2712,18 +2755,6 @@ ACCOUNT_LOCK_MINUTES = 30
 # 用于防单 IP 扫号；WMS_LOGIN_IP_RATE_LIMIT 可覆盖，<=0 关闭。
 LOGIN_IP_RATE_LIMIT_PER_MINUTE = int(os.environ.get('WMS_LOGIN_IP_RATE_LIMIT', '20') or 20)
 
-# ==================== 系统配置常量 ====================
-SYSTEM_CONFIG = {
-    'MAX_UPLOAD_SIZE': 16 * 1024 * 1024,  # 16MB
-    'ALLOWED_EXTENSIONS': {'xlsx', 'xls', 'png', 'jpg', 'jpeg', 'gif'},
-    'PAGE_SIZE': 50,  # 默认分页大小
-    'MAX_QUERY_LIMIT': 1000,  # 最大查询限制
-    'SESSION_TIMEOUT': 3600,  # 会话超时时间（秒）
-    'PASSWORD_MIN_LENGTH': 6,  # 密码最小长度
-    'MAX_LOGIN_FAILURES': 5,  # 最大登录失败次数
-    'ACCOUNT_LOCK_MINUTES': 30,  # 账户锁定时间（分钟）
-}
-
 @app.after_request
 def apply_security_headers(response):
     for header, value in app.config.get('SECURITY_HEADERS', {}).items():
@@ -2741,10 +2772,6 @@ def apply_security_headers(response):
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
     return response
-
-# Ensure upload folder exists
-# AI-CI-GREEN-004：同上，改 exist_ok=True 消除并发导入竞态（勿退回 exists 检查写法）。
-os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 # Notifications
 notification_manager.init_app(app)
@@ -6281,55 +6308,19 @@ def ensure_admin_user_exists():
     app.logger.warning("Admin user created with default password 'admin'. Please set WMS_BOOTSTRAP_PASSWORD for a secure password.")
     return user
 
-# BUG-2026-08-24-003：connect 期 PRAGMA（WAL/synchronous/busy_timeout/foreign_keys）
-# 只关乎「连接行为」，与 schema 迁移无关，此前却放在 initialize_database() 的
-# startup_db_upgrade_disabled() 早退之后——start_wms_offline.bat/start_wms_auto.bat
-# 默认 WMS_NO_DB_TOUCH=1 时 initialize_database() 提前 return，监听器从不注册，
-# 生产 ORM 连接退回 sqlite3 默认 5s busy_timeout，打印心跳等高频写与其他写事务
-# 相撞即抛 database is locked（心跳 500）。故拆成独立函数并在早退之前无条件注册。
-_SQLITE_PRAGMA_REGISTERED = False
-
-
-def _register_sqlite_pragma_listener():
-    """为 ORM 引擎注册 SQLite connect 期 PRAGMA（幂等，与 schema 迁移开关解耦）。
-
-    SQLite 并发优化：WAL 允许读写并发，busy_timeout 避免短暂写锁直接失败。
-    PERF-2026-08-23-001：WAL 默认 synchronous=FULL，每次 commit 强制 fsync；
-    Windows + 杀软实时扫描 + 机械盘下单次 fsync 可达几十~几百毫秒，且写锁
-    在事务提交前不释放，导致"完成/下推"等写请求排队卡顿（实测：持锁 2 秒
-    期间发起的请求等待 1797ms）。改为 NORMAL（WAL 官方推荐组合）：commit
-    不再逐次强制刷盘，仅在 checkpoint 时同步；代价为掉电丢最后数百毫秒
-    事务（系统有幂等键 + 单据可重推兜底），换取慢盘写性能 5~50 倍提升。
-    """
-    global _SQLITE_PRAGMA_REGISTERED
-    if _SQLITE_PRAGMA_REGISTERED:
-        return
-    from sqlalchemy import event as sa_event
-
-    @sa_event.listens_for(db.engine, 'connect')
-    def set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute('PRAGMA journal_mode=WAL')
-        cursor.execute('PRAGMA synchronous=NORMAL')
-        cursor.execute('PRAGMA busy_timeout=30000')
-        cursor.execute('PRAGMA foreign_keys=ON')
-        cursor.close()
-
-    _SQLITE_PRAGMA_REGISTERED = True
-
-
-# no-test:reason=存量函数非新增；BUG-2026-08-24-003 改动行为由
-# tests/test_bug_2026_08_24_003_sqlite_pragma_gating.py 专项覆盖
+# no-test:reason=存量函数非新增；BUG-2026-08-24-003 与卡片 6 改动行为由专项测试覆盖
 def initialize_database():
     """Create missing tables and ensure the bootstrap admin account exists."""
     # BUG-2026-08-24-003：PRAGMA 注册与 schema 迁移解耦，WMS_NO_DB_TOUCH=1 跳过
-    # 迁移时也必须生效（否则生产连接只有 sqlite3 默认 5s busy_timeout，心跳写库 500）。
+    # 迁移时也必须生效（此处保持幂等兜底，实际引擎绑定时已前移注册）。
     _register_sqlite_pragma_listener()
 
     if startup_db_upgrade_disabled():
         app.logger.warning('Startup database initialization skipped by environment.')
         return
 
+    # 卡片 6：历史兼容迁移由显式启动初始化触发，避免纯 import app 写库。
+    auto_migrate_database()
     db.create_all()
     ensure_bootstrap_admin_user()
     ensure_admin_user_exists()
@@ -7517,7 +7508,8 @@ def validate_password_strength(password):
     """
     if not password:
         return False, '密码不能为空'
-    min_length = int(os.environ.get('PASSWORD_MIN_LENGTH', SYSTEM_CONFIG.get('PASSWORD_MIN_LENGTH', 6)))
+    raw_min_length = os.environ.get('PASSWORD_MIN_LENGTH')
+    min_length = int(raw_min_length) if raw_min_length not in (None, '') else int(app.config.get('PASSWORD_MIN_LENGTH', 6))
     if len(password) < min_length:
         return False, f'密码长度不能少于 {min_length} 位'
     return True, None
@@ -40589,6 +40581,7 @@ if __name__ == '__main__':
 
     try:
         with app.app_context():
+            backup_sqlite_on_startup()
             initialize_database()
         from startup_check import verify_schema_or_raise
         app.logger.info(verify_schema_or_raise(app, db))
