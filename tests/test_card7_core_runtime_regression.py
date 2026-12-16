@@ -19,9 +19,10 @@ def test_app_reexports_core_settings_and_auth_symbols():
     assert w.hash_access_token is core_auth.hash_access_token
     assert w.is_hashed_access_token is core_auth.is_hashed_access_token
     assert w.get_bearer_user is core_auth.get_bearer_user
-    assert w.wants_json_error_response is core_auth.wants_json_error_response
     assert w.role_required is core_auth.role_required
     assert 'price_dimension_enabled' in core_settings._SYSTEM_SETTING_DEFINITIONS
+    with w.app.test_request_context('/api/probe'):
+        assert w.wants_json_error_response() is core_auth.wants_json_error_response() is True
 
 
 def test_runtime_settings_write_and_read_consistency_in_request(monkeypatch):
@@ -48,3 +49,11 @@ def test_runtime_monkeypatch_app_get_bearer_user_honored_by_decorators(monkeypat
     decorated = w.api_role_required('warehouse')(lambda u: (u.id, 200))
     with w.app.test_request_context('/api/probe'):
         assert decorated() == (99, 200)
+
+
+def test_runtime_monkeypatch_app_get_system_setting_honored_by_typed_helpers(monkeypatch):
+    """兼容历史测试：monkeypatch w.get_system_setting 时，w.get_system_setting_int/bool/float 透明透传。"""
+    monkeypatch.setattr(w, 'get_system_setting', lambda k, d='': {'ai_llm_timeout_seconds': '35'}.get(k, d))
+    assert w.get_system_setting_int('ai_llm_timeout_seconds', 20) == 35
+    assert w.get_system_setting_bool('nonexistent_flag', True) is True
+    assert w.get_system_setting_float('ai_llm_timeout_seconds', 0.0) == 35.0

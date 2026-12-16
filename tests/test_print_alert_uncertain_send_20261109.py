@@ -62,6 +62,10 @@ class PrintAlertUncertainSend(unittest.TestCase):
         tmpdir = Path(tmp.name)
 
         self.engine = create_engine('sqlite:///' + (tmpdir / 'alerts.db').as_posix())
+        # Verify the original pool is drained before removing the temporary file.
+        pool = self.engine.pool
+        self.addCleanup(lambda: self.assertEqual(pool.checkedin(), 0))
+        self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
         self.image = tmpdir / 'alert.png'
         self.image.write_bytes(b'\x89PNG\r\n\x1a\nsynthetic')

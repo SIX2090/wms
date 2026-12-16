@@ -8,6 +8,14 @@ import sys
 SETUP=r'''
 from flask import url_for
 import runpy
+# Bind the real model to this guarded worker's memory-only SQLAlchemy instance.
+evidence_tree = ast.parse((root/'app/document_evidence.py').read_text(encoding='utf-8-sig'))
+evidence_class, = [node for node in evidence_tree.body
+                   if isinstance(node, ast.ClassDef) and node.name == 'DocumentEvidence']
+exec(compile(ast.Module(body=[evidence_class], type_ignores=[]), 'source-model:document_evidence', 'exec'), ns)
+evidence_module = types.ModuleType('document_evidence')
+evidence_module.DocumentEvidence = ns['DocumentEvidence']
+sys.modules['document_evidence'] = evidence_module
 duplicate = runpy.run_path(str(root/'app/services/document_duplicate.py'))
 ns.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
 ns['url_for']=url_for
@@ -134,8 +142,14 @@ def test_delete_{name}(self):
     kind={kind!r}
     q,c={{'line':(1.005,1.01),'counter':(1.01,1.005),'both':(1.005,1.005),'normal':(1.01,1.01)}}[kind]
     order,row,source=self.pending(q,c,{location_on})
+    if mode in ('whole', 'batch'):
+        db.session.add(ns['DocumentEvidence'](in_order_id=order.id,operator_id=self.user.id,image=b'synthetic'))
+        db.session.commit()
+        self.assertEqual(ns['DocumentEvidence'].query.count(),1)
     before=self.pending_state()
     status,result=self.pending_call(mode,order,row,source)
+    if mode in ('whole', 'batch'):
+        self.assertEqual(ns['DocumentEvidence'].query.count(),0 if kind=='normal' else 1)
     if kind=='normal':
         self.assertEqual(result['status'],'success',result)
         self.assertEqual(source.received_quantity,0)

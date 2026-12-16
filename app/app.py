@@ -3398,9 +3398,9 @@ from core.settings import (  # noqa: E402
     export_max_rows,
     get_grouped_system_settings,
     get_system_setting,
-    get_system_setting_bool,
-    get_system_setting_float,
-    get_system_setting_int,
+    get_system_setting_bool as _core_get_system_setting_bool,
+    get_system_setting_float as _core_get_system_setting_float,
+    get_system_setting_int as _core_get_system_setting_int,
     github_auto_update_enabled as _core_github_auto_update_enabled,
     import_max_rows,
     location_available_stock_control,
@@ -3413,7 +3413,6 @@ from core.settings import (  # noqa: E402
     purchase_receipt_strict_order,
     purchase_return_requires_order,
     register_system_setting_groups,
-    resolve_document_batch_no,
     sales_outbound_requires_order,
     set_system_setting,
 )
@@ -3421,7 +3420,30 @@ from core.settings import (  # noqa: E402
 register_system_setting_groups(SYSTEM_SETTING_GROUPS)
 
 
-# 以下 4 处保留薄函数定义以兼容直接 AST 抽源码/正则扫描 app/app.py 的历史契约测试。
+# 以下薄转发把 app.get_system_setting 透传给 core.settings，兼容历史 monkeypatch app.get_system_setting 的单测。
+def get_system_setting_bool(key, default=False):
+    return _core_get_system_setting_bool(key, default, _getter=get_system_setting)
+
+
+def get_system_setting_int(key, default=0):
+    return _core_get_system_setting_int(key, default, _getter=get_system_setting)
+
+
+def get_system_setting_float(key, default=0.0):
+    return _core_get_system_setting_float(key, default, _getter=get_system_setting)
+
+
+# 以下 5 处保留薄函数定义以兼容直接 AST 抽源码/正则扫描 app/app.py 的历史契约测试。
+def resolve_document_batch_no(value, previous=None):
+    """停用时保留原行批号，拒绝新增或改写批号。"""
+    number = (value or '').strip() or None
+    if number == previous or get_system_setting_bool('batch_management_enabled'):
+        return number, None
+    if not number:
+        return previous, None
+    return None, '批次管理已停用，请清空批次号或先在系统设置中启用'
+
+
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
@@ -3728,7 +3750,20 @@ def _db_safe_rollback():
         pass
 
 
-from core.auth import wants_json_error_response  # noqa: E402
+# 保留原位定义以兼容从 app/app.py 做 AST 抽取的历史契约测试（同时 core.auth 提供零 app 依赖同口径实现）。
+def wants_json_error_response():
+    if (request.path.startswith('/api/')
+            or request.path.startswith('/mobile/api/')
+            or request.path.startswith('/report/api/')):
+        return True
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return True
+    if request.is_json:
+        return True
+    accept = request.headers.get('Accept', '') or ''
+    if 'application/json' in accept and 'text/html' not in accept:
+        return True
+    return False
 
 @app.errorhandler(404)
 def not_found(e):

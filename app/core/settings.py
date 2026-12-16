@@ -89,14 +89,16 @@ def set_system_setting(key, value):
     return setting
 
 
-def get_system_setting_bool(key, default=False):
+def get_system_setting_bool(key, default=False, *, _getter=None):
+    reader = _getter or get_system_setting
     fallback = '1' if default else '0'
-    return get_system_setting(key, fallback) == '1'
+    return reader(key, fallback) == '1'
 
 
-def get_system_setting_int(key, default=0):
+def get_system_setting_int(key, default=0, *, _getter=None):
+    reader = _getter or get_system_setting
     try:
-        value = int(get_system_setting(key, str(default)))
+        value = int(reader(key, str(default)))
     except (TypeError, ValueError):
         return default
     definition = _SYSTEM_SETTING_DEFINITIONS.get(key) or {}
@@ -109,9 +111,10 @@ def get_system_setting_int(key, default=0):
     return value
 
 
-def get_system_setting_float(key, default=0.0):
+def get_system_setting_float(key, default=0.0, *, _getter=None):
+    reader = _getter or get_system_setting
     try:
-        return float(get_system_setting(key, str(default)))
+        return float(reader(key, str(default)))
     except (TypeError, ValueError):
         return default
 

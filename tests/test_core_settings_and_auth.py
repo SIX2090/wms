@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 from datetime import datetime, timedelta
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from flask import Flask, g
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +21,21 @@ from core import auth as core_auth  # noqa: E402
 from core import settings as core_settings  # noqa: E402
 
 FORBIDDEN_IMPORTS = frozenset({'app', 'routes'})
+
+
+@pytest.fixture(autouse=True)
+def _check_setting_registry():
+    """Each example must leave both application registries intact."""
+    groups = core_settings._SYSTEM_SETTING_GROUPS
+    definitions = core_settings._SYSTEM_SETTING_DEFINITIONS
+    before = deepcopy((groups, definitions))
+    with pytest.MonkeyPatch.context() as isolated:
+        isolated.setattr(core_settings, '_SYSTEM_SETTING_GROUPS', [])
+        isolated.setattr(core_settings, '_SYSTEM_SETTING_DEFINITIONS', {})
+        yield
+    assert core_settings._SYSTEM_SETTING_GROUPS is groups
+    assert core_settings._SYSTEM_SETTING_DEFINITIONS is definitions
+    assert (groups, definitions) == before
 
 
 def _imported_roots(file_path: Path) -> set[str]:
