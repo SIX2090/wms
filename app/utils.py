@@ -752,7 +752,7 @@ def sync_material_primary_image(material):
     手机端上传/删除与电脑端新增/编辑后都应调用，保证 Material.image（Web 主图）
     与 MaterialImage 多图集合保持一致。MaterialImage 为空时置 None。
     """
-    from app import MaterialImage
+    from models.master_data import MaterialImage
     first = (
         MaterialImage.query.filter_by(material_id=material.id)
         .order_by(MaterialImage.sort_order.asc(), MaterialImage.id.asc())
@@ -1076,7 +1076,7 @@ def _print_token_job_matches(payload, job_type, view_kwargs, query_args):
     """
     if job_type is None:
         return True
-    from app import PrintJob  # 延迟导入，避免 app.py ↔ utils.py 循环导入
+    from models.print import PrintJob
     job = PrintJob.query.get(payload.get('jid'))
     if job is None or job.job_type != job_type:
         return False
@@ -1174,7 +1174,7 @@ def check_master_edit_revision(record, fields):
 
 def check_purchase_request_self_approval(request_order, actor):
     """审批流开关启用时，阻止非管理员角色自审本人提交的采购申请。"""
-    from app import get_system_setting
+    from core.settings import get_system_setting
     if str(get_system_setting('approval_flow_enabled', '0') or '').strip() != '1':
         return True, None
     if actor is None or getattr(actor, 'role', None) == 'admin':

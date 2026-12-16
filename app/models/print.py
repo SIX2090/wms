@@ -182,5 +182,5 @@ class ExcelPrintTemplate(db.Model):
 
     @property
     def is_active(self):
-        from doc_print_excel import is_print_template_active
+        from core.print_settings import is_print_template_active
         return is_print_template_active(self.id)

@@ -9,6 +9,7 @@ import pytest
     'services.inventory_replenishment', 'services.sales_report_print', 'services.purchase_followup',
     'services.sales_fulfillment',
     'services.purchase_execution', 'services.report_filters', 'core.wecom',
+    'models.print', 'core.print_settings', 'utils',
     'services.business_initialization', 'services.initialization_tables',
     'services.mobile_ai_access', 'services.native_request_idempotency', 'ai.ops.rollout_runtime',
     'models.core', 'services.wechat_share_cleanup',
