@@ -115,13 +115,19 @@ def sandbox(tmp_path):
 
 
 def test_ensure_builtin_excel_doc_templates(sandbox):
+    from services.print_registry import PRINT_DOC_SPECS
+
     db_path, static_folder = sandbox
     dpe.ensure_builtin_excel_doc_templates(db_path, static_folder)
     rows = _snapshot(db_path)
-    # sales_out 内置两套送货单（6行短版默认 + A4整页25行非默认），故总行数比目标编码多 1
-    assert len(rows) == len(ALL_TARGET_CODES) + 1
+    expected_codes = [
+        c for c in ALL_TARGET_CODES
+        if PRINT_DOC_SPECS.get(c, {}).get('auto_seed_builtin', True)
+    ]
+    # sales_out 内置两套送货单（6行短版默认 + A4整页25行非默认），故总行数比自动建行目标编码多 1
+    assert len(rows) == len(expected_codes) + 1
     codes = {r[2] for r in rows}
-    assert codes == set(ALL_TARGET_CODES)
+    assert codes == set(expected_codes)
     for name, target_type, code, tpl_type, path, is_default in rows:
         if code == 'sales_out':
             assert name.startswith('送货单（')
