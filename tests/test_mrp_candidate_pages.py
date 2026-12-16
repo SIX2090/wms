@@ -90,3 +90,85 @@ def test_mrp_candidate_permission_matches_run_panel(candidates, role, kind):
     else:
         assert 'PRIVATE' not in history.text
         assert result.status_code == 403 and 'PRIVATE' not in result.text
+
+
+@pytest.mark.parametrize('kind', ['sales_order', 'work_order'])
+def test_endpage_mrp(candidates, kind):
+    """千单末页和重复 ID 在运算、到货抵扣及请购中只计一次。"""
+    import json
+    from datetime import timedelta
+
+    import app as w
+    from tests.test_project_equipment_http import _post
+
+    client, customer, mat, warehouses = candidates
+    sales = kind == 'sales_order'
+    due = date.today() + timedelta(days=10)
+    wh = warehouses[0]
+    mat.supply_type = 'purchase'
+    mat.status = 'active'
+    fg = Material(code='FG-END', name='合成成品', supply_type='manufacture', status='active')
+    supplier = w.Supplier(code='SEND', name='合成供应商')
+    db.session.add_all([fg, supplier])
+    db.session.flush()
+    orders = []
+    for i in range(1, 1002):
+        if sales:
+            obj = SalesOrder(order_no=f'SO-{i:04}', customer_id=customer.id, warehouse_id=wh.id,
+                             warehouse=wh.name, status='confirmed', delivery_date=due)
+        else:
+            obj = WorkOrder(work_order_no=f'WO-{i:04}', material_id=fg.id, planned_quantity=50,
+                            planned_end_date=due, issue_warehouse_id=wh.id,
+                            receipt_warehouse_id=wh.id, status='draft')
+        orders.append(obj)
+    db.session.add_all(orders)
+    db.session.flush()
+    for i, qty in ((1, 5), (951, 6), (1001, 7), (2, 100)):
+        if sales:
+            db.session.add(w.SalesOrderItem(sales_order_id=orders[i-1].id, material_id=mat.id,
+                                             quantity=qty, contract_no='SYN', project_name='末页'))
+        else:
+            db.session.add(w.WorkOrderMaterial(work_order_id=orders[i-1].id, material_id=mat.id,
+                                                planned_qty=qty, per_unit_qty=qty / 50))
+    po = w.PurchaseOrder(order_no='PO-END', supplier_id=supplier.id, status='pending')
+    db.session.add(po)
+    db.session.flush()
+    for place, qty in ((wh, 3), (warehouses[1], 50)):
+        db.session.add(w.PurchaseOrderItem(
+            purchase_order_id=po.id, material_id=mat.id, quantity=qty,
+            confirmed_warehouse_id=place.id, confirmed_receipt_date=date.today() + timedelta(days=1),
+            confirmed_receipt_quantity=qty, confirmed_receipt_base_qty=0, received_quantity=0,
+        ))
+    db.session.commit()
+    field = kind + '_ids'
+    page = client.get('/mrp', query_string={'candidate_kind': kind, 'candidate_page': 21,
+                                            'warehouse_id': wh.id}).get_json()
+    assert page['total'] == 1001 and page['total_pages'] == 21
+    assert ('SO-0001' if sales else 'WO-0001') in page['html']
+    payload = {'scope_type': kind, 'include_allocations': False, 'include_in_transit': True,
+               'warehouse_id': wh.id}
+
+    def rejected(ids, key):
+        response = client.post('/mrp/run', json={**payload, field: ids},
+                               headers={'X-Idempotency-Key': key})
+        assert response.status_code == 400, response.json
+        assert w.MrpRun.query.count() == 0 and w.StockTransaction.query.count() == 0
+
+    rejected([], 'empty-mrp')
+    orders[1].status = 'cancelled' if sales else 'closed'
+    db.session.commit()
+    rejected([2], 'expired-mrp')
+    payload[field] = [1001, 951, 1, 1]
+    rid = _post(client, '/mrp/run', payload, 'chosen-end')['id']
+    run = db.session.get(w.MrpRun, rid)
+    assert json.loads(run.source_ids_json)[field] == [1, 951, 1001]
+    row = w.MrpRunItem.query.filter_by(mrp_run_id=rid, material_id=mat.id).one()
+    assert (row.gross_requirement, row.on_hand_qty, row.in_transit_qty, row.net_requirement) == (18, 0, 3, 15)
+    assert client.get(f'/mrp/{rid}/export').status_code == 200
+    push = _post(client, f'/mrp/{rid}/push_purchase_request',
+                 {'items': [{'item_id': row.id, 'quantity': 15}]}, 'push-end')
+    request = db.session.get(w.PurchaseRequest, push['request_id'])
+    assert len(request.items) == 1 and request.items[0].quantity == 15
+    assert request.status == 'pending' and w.PurchaseRequest.query.count() == 1
+    assert w.StockTransaction.query.count() == 0
+    assert w.InOrder.query.count() == 0 and w.OutOrder.query.count() == 0
