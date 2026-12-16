@@ -215,6 +215,7 @@
 | AI-INVENTORY-AUDIT-FIX-20261202-001 | ai | completions-2026-12.md |
 | AI-INVENTORY-AUDIT-FIX-20261202-002 | ai | completions-2026-12.md |
 | AI-ANDROID-FIELD-20261203-001 | ai | completions-2026-12.md |
+| AI-R15-FIX-20261216-001 | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
