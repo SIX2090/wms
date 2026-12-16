@@ -131,7 +131,7 @@ def _outbound_creation_form(client, link, business):
         assert page.title.get_text(strip=True) == '销售单'
         assert page.select_one('#selectionTable')
         manual_link = page.select_one('#manualSalesOutboundLink')
-        assert manual_link and manual_link.get_text(strip=True) == '无订单，手工录入'
+        assert manual_link and manual_link.get_text(strip=True) == '新增'
         response = client.get(manual_link['href'])
         assert response.status_code == 200
         page = soup(response)

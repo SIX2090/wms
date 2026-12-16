@@ -162,7 +162,7 @@
     <div class="d-flex flex-wrap gap-2 wms-responsive-actions">
         {% if current_user.role in ['admin', 'warehouse'] and not sales_source_required %}
         <a id="manualSalesOutboundLink" class="btn btn-primary btn-sm" href="{{ url_for('out_order_add_page', type='sale') }}">
-            <i class="bi bi-pencil-square"></i> 无订单，手工录入
+            <i class="bi bi-plus-lg"></i> 新增
         </a>
         {% endif %}
         <a class="btn btn-secondary btn-sm" href="{{ url_for('sales_order_list') }}">

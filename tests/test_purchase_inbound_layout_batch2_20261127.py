@@ -118,14 +118,14 @@ function runScenario({ pathname, orderId, printTemplateUrl, moduleKey }) {
   return { actionKeys, navLabels };
 }
 
-// 1. /out_order/add preserves settings, print, import, export, template and all 5 navigation buttons (only delete omitted on /add)
-const addOut = runScenario({ pathname: '/out_order/add', orderId: '', printTemplateUrl: '/out_order_print_template', moduleKey: 'out_order' });
-assert.deepEqual(addOut.actionKeys, ['add', 'save', 'settings', 'print', 'import', 'export', 'template']);
+// 1. /out_order/add omits delete, print and printTemplateUrl settings (2026-12-16 confirmed) while keeping import, export, template and 5 navigation buttons
+const addOut = runScenario({ pathname: '/out_order/add', orderId: '', printTemplateUrl: '/print_templates?target_type=document', moduleKey: 'out_order' });
+assert.deepEqual(addOut.actionKeys, ['add', 'save', 'import', 'export', 'template']);
 assert.deepEqual(addOut.navLabels, ['查找单据', '首张', '上一张', '下一张', '末张']);
 
-// 2. /in_order/add preserves the exact same full toolbar and navigation group
-const addIn = runScenario({ pathname: '/in_order/add', orderId: '', printTemplateUrl: '/in_order_print_template', moduleKey: 'in_order' });
-assert.deepEqual(addIn.actionKeys, ['add', 'save', 'settings', 'print', 'import', 'export', 'template']);
+// 2. /in_order/add preserves the exact same clean form toolbar and navigation group
+const addIn = runScenario({ pathname: '/in_order/add', orderId: '', printTemplateUrl: '/print_templates?target_type=document', moduleKey: 'in_order' });
+assert.deepEqual(addIn.actionKeys, ['add', 'save', 'import', 'export', 'template']);
 assert.deepEqual(addIn.navLabels, ['查找单据', '首张', '上一张', '下一张', '末张']);
 
 // 3. Saved detail /in_order/12 keeps full navigation group

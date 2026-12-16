@@ -124,9 +124,9 @@ def test_read_only_detail_keeps_navigation_context_without_fake_save_or_duplicat
 def test_new_document_keeps_save_and_labels_print_settings_but_has_no_record_delete():
     labels = _render_toolbar([{'text': '字段设置'}], path='/in_order/add',
                              isList=False, isForm=True,
-                             printTemplateUrl='/in_order_print_template')
+                             printTemplateUrl='/print_templates?target_type=document')
     assert '保存' in labels and '新增' in labels
-    assert '删除' not in labels and '打印设置' in labels
+    assert '删除' not in labels and '打印设置' not in labels and '打印' not in labels
 
 
 def test_editable_form_uses_own_save_and_column_settings_without_losing_other_actions():

@@ -3651,7 +3651,9 @@ def block_location_modules_when_disabled():
 
 @app.before_request
 def refresh_session_lifetime():
-    """滑动会话过期时间：每次请求时刷新会话，避免用户活跃期间突然过期"""
+    """滑动会话过期时间：每次业务请求刷新会话，公开静态资源跳过避免触发数据库 load_user。"""
+    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
+        return None
     if current_user.is_authenticated and session.permanent:
         session.permanent = True  # 触发 Flask 重新计算过期时间
 
@@ -3757,6 +3759,8 @@ _ROLE_FORBIDDEN_EXPORT_PREFIXES = {
 @app.before_request
 def enforce_read_only_role():
     """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 商业敏感域读隔离。"""
+    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
+        return None
     from flask import g
     _bearer_resolver = globals().get('_resolve_bearer_user_silent')
     try:
