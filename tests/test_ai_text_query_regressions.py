@@ -227,6 +227,8 @@ def test_keyword_routing_does_not_turn_reasoning_into_material_lookup(query_case
 
 
 def test_stock_value_question_reaches_existing_analysis(query_case, monkeypatch):
+    wms.set_system_setting('price_dimension_enabled', '1')
+    wms.db.session.commit()
     monkeypatch.setattr(wms, '_ai_analysis_stock_value', lambda **kw:'REAL-STOCK-VALUE')
     assert 'REAL-STOCK-VALUE' in ask(query_case, '库存金额有多少？')['reply']
 
@@ -339,6 +341,8 @@ def test_supplied_numbers_and_causal_questions_are_not_stock_lookup(query_case, 
 
 
 def test_scoped_value_summary_equals_both_warehouse_details(query_case):
+    wms.set_system_setting('price_dimension_enabled', '1')
+    wms.db.session.commit()
     assert '140元' in ask(query_case,'原料仓A库存金额多少')['reply']
     assert '1000元' in ask(query_case,'成品仓B库存金额多少')['reply']
     assert '1140' in ask(query_case,'库存金额多少')['reply'].replace(',','')

@@ -140,6 +140,8 @@ class TestBug20261006002AiToolsAlertStatus:
     def test_a5_v2_value_route_200(self):
         with app_module.app.app_context():
             self._seed()
+            app_module.set_system_setting('price_dimension_enabled', '1')
+            app_module.db.session.commit()
         client = app_module.app.test_client()
         _login(client)
         r = client.get("/api/ai/v2/tools/inventory/value")

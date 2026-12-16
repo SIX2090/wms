@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 import runpy
 import socket
+import sys
 import sqlite3
 import subprocess
 import types
@@ -198,7 +199,12 @@ class SalesReconciliationAmounts(unittest.TestCase):
             captured['order'] = kwargs['sales_order']
             captured['outbound'] = kwargs['outbound_draft']
             return Evidence()
-        ns = {**self.module, 'SalesOrder': FakeModel, 'selectinload': lambda _: None,
+        visible = True
+        # Exercise the actual pure policy even when run as a standalone unittest.
+        search_path = patch.object(sys, 'path', [str(ROOT / 'app'), *sys.path])
+        search_path.start()
+        self.addCleanup(search_path.stop)
+        ns = {**self.module, 'price_dimension_enabled': lambda: visible, 'SalesOrder': FakeModel, 'selectinload': lambda _: None,
               'build_sales_draft_evidence': evidence, 'validate_ai_only_draft': lambda **_: (True, 'ok'),
               'current_user': types.SimpleNamespace(id=1, role='sales'),
               'datetime': datetime, 'uuid': uuid, 'jsonify': lambda value: value}
@@ -209,6 +215,12 @@ class SalesReconciliationAmounts(unittest.TestCase):
         self.assertEqual(result['sales_order']['shipped_amount_exact'], '9999999999999999.99')
         self.assertEqual(captured['outbound'].lines[0]['amount'], Decimal('9999999999999999.97'))
         self.assertEqual(result['outbound_drafts'][0]['lines'][0]['amount'], '9999999999999999.97')
+        visible = False
+        hidden = ns['api_ai_sales_draft_check'](1)
+        self.assertNotIn('shipped_amount_exact', hidden['sales_order'])
+        self.assertNotIn('amount', hidden['outbound_drafts'][0]['lines'][0])
+        self.assertEqual(captured['order'].shipped_amount, Decimal('9999999999999999.99'))
+        visible = True
         order.shipped_amount = None
         out_line.amount = None
         result = ns['api_ai_sales_draft_check'](1)

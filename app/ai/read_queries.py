@@ -1,6 +1,7 @@
 """Deterministic read-only answers for existing assistant queries.
 
 AI_TASK: AI-C01
+Fix: AI-C01-FIX-PRICE-20261216-001
 Fix: AI-C01-FIX-TEXT-QUERIES-20261101-001
 Only query facts are inherited from recent user turns. Never inherit an action,
 assistant instruction, or confirmation; this module cannot create documents.
@@ -403,6 +404,8 @@ def read_query_response(message, context=None, history=None):
     if re.search(r'库存金额|库存价值|资金占用', message):
         if not w._ai_capability_allowed('warehouse_insights'):
             return w._ai_permission_denied_response('warehouse_insights')
+        if not w._ai_report_prices_visible():
+            return w._ai_json_response('价格显示已关闭，可按仓库查询库存数量。')
         warehouse, error = _warehouse(message)
         if error:
             return w._ai_json_response(error)

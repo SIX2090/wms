@@ -104,3 +104,16 @@ def mask_price_value(
 ) -> Any:
     """按策略结果返回原始价格值或脱敏占位值（关价默认留空 None，不以 0 冒充真实零元）。"""
     return value if expose else hidden_value
+
+
+# AI_TASK: AI-C01
+# 关价输出子修复 AI-C01-FIX-PRICE-20261216-001，验收见开发台账。
+def without_sales_price_fields(payload):
+    """销售检查的证据和展示区均包含原单副本，返回新结构，不改变内部校验输入。"""
+    if isinstance(payload, (list, tuple)):
+        return [without_sales_price_fields(item) for item in payload]
+    if not isinstance(payload, Mapping):
+        return payload
+    hidden = ('price', 'amount', 'tax_rate', 'tax_included_amount', 'total_amount',
+              'shipped_amount', 'shipped_amount_known', 'shipped_amount_exact')
+    return {key: without_sales_price_fields(value) for key, value in payload.items() if key not in hidden}

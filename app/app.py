@@ -8147,11 +8147,20 @@ def _ai_analysis_inventory_turnover(top_n=10, days=90, warehouse=None, category=
     )
     return reply
 
+# AI_TASK: AI-C01
+# 关价输出子修复 AI-C01-FIX-PRICE-20261216-001，验收见开发台账。
+def _ai_report_prices_visible():
+    from services.price_visibility import PricePurpose, can_expose_price
+    return can_expose_price(PricePurpose.REPORT_DISPLAY, price_enabled=price_dimension_enabled())
+
+
 def _ai_analysis_stock_value(category=None):
     """库存金额分布分析。
     可选参数：
       category: 物料分类名，过滤 MaterialCategory.name
     """
+    if not _ai_report_prices_visible():
+        return '价格显示已关闭，可按仓库查询库存数量。'
     from sqlalchemy import func
     query = Material.query
     if category:
@@ -8308,12 +8317,14 @@ def _ai_analysis_category_summary(category=None):
       category: 指定分类名（模糊匹配），不传则汇总所有分类
     """
     from sqlalchemy import func
+    include_prices = _ai_report_prices_visible()
+    ranking = func.sum(Material.stock * Material.price) if include_prices else func.sum(Material.stock)
     query = (
         db.session.query(
             MaterialCategory.id, MaterialCategory.name,
             func.count(Material.id).label('material_count'),
             func.coalesce(func.sum(Material.stock), 0).label('total_stock'),
-            func.coalesce(func.sum(Material.stock * Material.price), 0).label('total_value'),
+            func.coalesce(ranking, 0).label('rank_value'),
         )
         .outerjoin(Material, Material.category_id == MaterialCategory.id)
     )
@@ -8322,7 +8333,7 @@ def _ai_analysis_category_summary(category=None):
     rows = (
         query
         .group_by(MaterialCategory.id)
-        .order_by(func.coalesce(func.sum(Material.stock * Material.price), 0).desc())
+        .order_by(func.coalesce(ranking, 0).desc(), MaterialCategory.id)
         .limit(15)
         .all()
     )
@@ -8330,10 +8341,11 @@ def _ai_analysis_category_summary(category=None):
         return '没有找到物料分类数据。请先在物料档案里维护分类。'
     scope_text = f'（分类包含"{category}"）' if category else ''
     lines = [f'**按物料分类汇总{scope_text}**：\n']
-    lines.append('| 排名 | 分类 | 物料数 | 库存数量 | 库存金额 |')
-    lines.append('|------|------|--------|---------|---------|')
+    lines.append('| 排名 | 分类 | 物料数 | 库存数量 |' + (' 库存金额 |' if include_prices else ''))
+    lines.append('|------|------|--------|---------|' + ('---------|' if include_prices else ''))
     for idx, row in enumerate(rows, 1):
-        lines.append(f'| {idx} | {(row.name or "-")[:16]} | {row.material_count} | {row.total_stock:.0f} | ¥{row.total_value:,.2f} |')
+        lines.append(f'| {idx} | {(row.name or "-")[:16]} | {row.material_count} | {row.total_stock:.0f} |' +
+                     (f' ¥{row.rank_value:,.2f} |' if include_prices else ''))
     return '\n'.join(lines)
 
 def _ai_analysis_low_stock_report():
@@ -8683,6 +8695,7 @@ def _ai_report_mom_insights():
     last_month_start = _shift_month_start(month_start, -1)
     next_month_start = _shift_month_start(month_start, 1)
 
+    include_prices = _ai_report_prices_visible()
     # 本月数据
     month_in_amount = db.session.query(func.coalesce(func.sum(InOrder.total_amount), 0)).filter(
         InOrder.status == 'completed',
@@ -8755,18 +8768,23 @@ def _ai_report_mom_insights():
         f'**本月 vs 上月环比分析**\n',
         f'| 指标 | 本月 | 上月 | 环比增长率 |',
         f'|------|------|------|-----------|',
-        f'| 入库金额 | ¥{float(month_in_amount):,.2f} | ¥{float(last_month_in_amount):,.2f} | {_format_rate(in_amount_rate)}{_highlight_rate(in_amount_rate)} |',
-        f'| 领料金额 | ¥{float(month_out_amount):,.2f} | ¥{float(last_month_out_amount):,.2f} | {_format_rate(out_amount_rate)}{_highlight_rate(out_amount_rate)} |',
+    ]
+    if include_prices:
+        lines.extend([
+            f'| 入库金额 | ¥{float(month_in_amount):,.2f} | ¥{float(last_month_in_amount):,.2f} | {_format_rate(in_amount_rate)}{_highlight_rate(in_amount_rate)} |',
+            f'| 领料金额 | ¥{float(month_out_amount):,.2f} | ¥{float(last_month_out_amount):,.2f} | {_format_rate(out_amount_rate)}{_highlight_rate(out_amount_rate)} |',
+        ])
+    lines.extend([
         f'| 入库单数 | {int(month_in_count)} | {int(last_month_in_count)} | {_format_rate(in_count_rate)}{_highlight_rate(in_count_rate)} |',
         f'| 领料单数 | {int(month_out_count)} | {int(last_month_out_count)} | {_format_rate(out_count_rate)}{_highlight_rate(out_count_rate)} |',
-    ]
+    ])
 
     # 添加关键洞察
     insights = []
-    if in_amount_rate is not None and abs(in_amount_rate) > 20:
+    if include_prices and in_amount_rate is not None and abs(in_amount_rate) > 20:
         direction = '增长' if in_amount_rate > 0 else '下降'
         insights.append(f'入库金额环比{direction} {abs(in_amount_rate):.1f}%，变化显著')
-    if out_amount_rate is not None and abs(out_amount_rate) > 20:
+    if include_prices and out_amount_rate is not None and abs(out_amount_rate) > 20:
         direction = '增长' if out_amount_rate > 0 else '下降'
         insights.append(f'领料金额环比{direction} {abs(out_amount_rate):.1f}%，变化显著')
 
@@ -8840,18 +8858,20 @@ def _ai_stage4_slow_moving_report(days=None, limit=12):
 
     days = max(1, int(days or get_system_setting_int('stock_idle_days', 90)))
     candidates = ((m, qty) for m, qty, _, idle in all_warehouse_activity(days) if idle)
-    rows = nlargest(limit, candidates, key=lambda row: (row[1] * (row[0].price or 0), row[1], -row[0].id))
+    include_prices = _ai_report_prices_visible()
+    rows = nlargest(limit, candidates, key=lambda row: (
+        row[1] * (row[0].price or 0) if include_prices else row[1], row[1], -row[0].id))
     if not rows:
         return f'最近{days}天没有发现有库存且无出库的滞销物料。'
     lines = [f'**滞销/呆滞库存分析（最近{days}天无出库）**']
-    lines.append('| 物料 | 启用仓合计库存 | 当前参考价估值 | 建议动作 |')
-    lines.append('|---|---:|---:|---|')
+    lines.append('| 物料 | 启用仓合计库存 |' + (' 当前参考价估值 |' if include_prices else '') + ' 建议动作 |')
+    lines.append('|---|---:|' + ('---:|' if include_prices else '') + '---|')
     for material, qty in rows:
         unit_name = material.unit.name if material.unit else ''
-        value = round_money_product(qty, material.price or 0)
+        valuation = f'{round_money_product(qty, material.price or 0):,.2f} | ' if include_prices else ''
         lines.append(
             f'| {material.code} {material.name} | {normalize_stock_quantity(qty)}{unit_name} | '
-            f'{value:,.2f} | 复核需求、替代料、报废或降库存上限 |'
+            f'{valuation}复核需求、替代料、报废或降库存上限 |'
         )
     return '\n'.join(lines)
 
@@ -8899,8 +8919,9 @@ def _ai_stage4_supplier_performance_report(days=90, limit=12):
     if not rows:
         return f'最近{days}天没有采购订单，暂时无法计算供应商履约。'
     lines = [f'**供应商履约分析（最近{days}天采购订单）**']
-    lines.append('| 供应商 | 订单数 | 逾期未完 | 未到货数量 | 采购金额 | 履约判断 |')
-    lines.append('|---|---:|---:|---:|---:|---|')
+    include_prices = _ai_report_prices_visible()
+    lines.append('| 供应商 | 订单数 | 逾期未完 | 未到货数量 |' + (' 采购金额 |' if include_prices else '') + ' 履约判断 |')
+    lines.append('|---|---:|---:|---:|' + ('---:|' if include_prices else '') + '---|')
     for row in rows:
         orders = PurchaseOrder.query.options(selectinload(PurchaseOrder.items)).filter(
             PurchaseOrder.supplier_id == row.id,
@@ -8922,7 +8943,8 @@ def _ai_stage4_supplier_performance_report(days=90, limit=12):
             if order.expected_date and order.expected_date < today_value and remaining > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed'):
                 overdue += 1
         status = '风险' if overdue else ('跟进' if remaining_qty > 0 else '正常')
-        lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {normalize_stock_quantity(remaining_qty)} | {float(row.total_amount or 0):,.2f} | {status} |')
+        amount = f'{float(row.total_amount or 0):,.2f} | ' if include_prices else ''
+        lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {normalize_stock_quantity(remaining_qty)} | {amount}{status} |')
     return '\n'.join(lines)
 
 def _ai_stage4_stocktake_variance_report(days=90, limit=12):
@@ -17338,7 +17360,10 @@ def _ai_exception_workbench_response(message, context=None, force=False):
     slow_query = Material.query.options(joinedload(Material.unit)).filter(Material.stock > 0)
     slow_query = slow_query.filter(~Material.id.in_(db.session.query(recent_out_material_ids.c.material_id)))
     slow_count = slow_query.count()
-    slow_materials = slow_query.order_by((Material.stock * Material.price).desc(), Material.stock.desc()).limit(5).all()
+    include_prices = _ai_report_prices_visible()
+    if include_prices:
+        slow_query = slow_query.order_by((Material.stock * Material.price).desc())
+    slow_materials = slow_query.order_by(Material.stock.desc(), Material.id).limit(5).all()
 
     pending_cards = _ai_pending_document_cards(limit=6)
     pending_count = 0
@@ -17371,7 +17396,8 @@ def _ai_exception_workbench_response(message, context=None, force=False):
         unit_name = material.unit.name if material.unit else ''
         cards.append({
             'title': f'90天未出库 {material.code} {material.name}',
-            'meta': f'当前库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}，库存金额约 {float((material.stock or 0) * (material.price or 0)):,.2f}。',
+            'meta': f'当前库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}'
+                    + (f'，库存金额约 {float((material.stock or 0) * (material.price or 0)):,.2f}。' if include_prices else '。'),
             'url': url_for('material_list', search=material.code or material.name or ''),
         })
     cards.extend(pending_cards)
@@ -17756,9 +17782,10 @@ def _ai_create_purchase_request_draft_response(message, context=None, force=Fals
     log_operation('AI生成采购申请草稿', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
 
     skip_text = f'\n已跳过：{"；".join(skipped[:8])}。' if skipped else ''
+    estimate = f'，预计金额 {request_order.total_amount:,.2f}' if _ai_report_prices_visible() else ''
     reply = (
-        f'已生成低库存补货采购申请草稿 **{request_order.request_no}**，共 {len(candidates)} 行，'
-        f'预计金额 {request_order.total_amount:,.2f}。该单状态为待审批，未自动审核、未转采购订单。'
+        f'已生成低库存补货采购申请草稿 **{request_order.request_no}**，共 {len(candidates)} 行{estimate}。'
+        '该单状态为待审批，未自动审核、未转采购订单。'
         f'{skip_text}\n请打开草稿复核数量、供应商和价格。'
     )
     return _ai_json_response(
@@ -18106,10 +18133,10 @@ def _ai_replenishment_planning_response(message, context=None, force=False):
             ),
             'url': url_for('material_list', search=row['code'] or row['name'] or ''),
         })
+    estimate = f'，建议金额 {summary["suggested_amount"]:,.2f}' if summary['price_enabled'] else ''
     reply = (
         f'PC端AI补货预测已计算：需要处理 {summary["action_required"]} 项，'
-        f'高风险以上 {summary["critical"] + summary["high"]} 项，'
-        f'建议金额 {summary["suggested_amount"]:,.2f}。'
+        f'高风险以上 {summary["critical"] + summary["high"]} 项{estimate}。'
         '该结果只读，不会自动生成采购单或改变库存。'
     )
     return _ai_json_response(
@@ -18216,6 +18243,8 @@ def _ai_supplier_profile_response(message, context=None, force=False):
         InOrder.business_type.like('%采购%'),
     ).order_by(InOrder.date.desc(), InOrder.id.desc()).limit(5).all()
 
+    include_prices = _ai_report_prices_visible()
+    rank = PurchaseOrderItem.amount if include_prices else PurchaseOrderItem.quantity
     material_rows = db.session.query(
         Material.code,
         Material.name,
@@ -18227,7 +18256,7 @@ def _ai_supplier_profile_response(message, context=None, force=False):
     ).filter(
         PurchaseOrder.supplier_id == supplier.id,
         PurchaseOrder.status != 'closed',
-    ).group_by(Material.id).order_by(func.coalesce(func.sum(PurchaseOrderItem.amount), 0).desc()).limit(5).all()
+    ).group_by(Material.id).order_by(func.coalesce(func.sum(rank), 0).desc(), Material.id).limit(5).all()
 
     cards = [
         {
@@ -18240,30 +18269,34 @@ def _ai_supplier_profile_response(message, context=None, force=False):
         remain = round_to_2_decimals(sum(max((item.quantity or 0) - (item.received_quantity or 0), 0) for item in order.items or []))
         cards.append({
             'title': f'未完成采购 {order.order_no}',
-            'meta': f'预计到货 {order.expected_date or "-"}；状态 {purchase_order_status_label(order.status)}；未入库 {normalize_stock_quantity(remain)}；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}',
+            'meta': f'预计到货 {order.expected_date or "-"}；状态 {purchase_order_status_label(order.status)}；未入库 {normalize_stock_quantity(remain)}'
+                    + (f'；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}' if include_prices else ''),
             'url': url_for('purchase_order_detail', id=order.id),
         })
     for in_order in recent_in_orders[:3]:
         cards.append({
             'title': f'最近采购入库 {in_order.order_no}',
-            'meta': f'日期 {in_order.date or "-"}；状态 {in_order.status}；金额 {round_to_2_decimals(in_order.total_amount or 0):,.2f}',
+            'meta': f'日期 {in_order.date or "-"}；状态 {in_order.status}'
+                    + (f'；金额 {round_to_2_decimals(in_order.total_amount or 0):,.2f}' if include_prices else ''),
             'url': url_for('in_order_detail', id=in_order.id),
         })
 
     lines = [
         f'**供应商画像：{supplier.name}**',
         f'- 采购订单：{total_po_count} 张；未完成 {len(open_orders)} 张；逾期 {len(overdue_orders)} 张。',
-        f'- 未关闭采购金额：{purchase_amount:,.2f}；未入库数量合计：{normalize_stock_quantity(remaining_qty)}。',
+        (f'- 未关闭采购金额：{purchase_amount:,.2f}；' if include_prices else '- ')
+        + f'未入库数量合计：{normalize_stock_quantity(remaining_qty)}。',
         f'- 联系人：{supplier.contact or "-"}；电话：{supplier.phone or "-"}。',
     ]
     if recent_in_orders:
         lines.append(f'- 最近到货：{recent_in_orders[0].date}，单号 {recent_in_orders[0].order_no}。')
     if material_rows:
         lines.append('')
-        lines.append('| 常购物料 | 规格 | 数量 | 金额 |')
-        lines.append('|---|---|---:|---:|')
+        lines.append('| 常购物料 | 规格 | 数量 |' + (' 金额 |' if include_prices else ''))
+        lines.append('|---|---|---:|' + ('---:|' if include_prices else ''))
         for row in material_rows:
-            lines.append(f'| {row.code} {row.name} | {row.spec or ""} | {normalize_stock_quantity(row.qty or 0)} | {round_to_2_decimals(row.amount or 0):,.2f} |')
+            lines.append(f'| {row.code} {row.name} | {row.spec or ""} | {normalize_stock_quantity(row.qty or 0)} |'
+                         + (f' {round_to_2_decimals(row.amount or 0):,.2f} |' if include_prices else ''))
     advice = []
     if overdue_orders:
         advice.append('优先催交逾期采购订单，并更新预计到货日')
@@ -19874,11 +19907,13 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
     )
 
     cards = []
+    include_prices = _ai_report_prices_visible()
     for order in overdue_orders:
         days = (today_value - order.expected_date).days if order.expected_date else 0
         cards.append({
             'title': f'逾期采购 {order.order_no}',
-            'meta': f'逾期 {days} 天；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}。',
+            'meta': f'逾期 {days} 天；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}'
+                    + (f'；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}。' if include_prices else '。'),
             'url': url_for('purchase_order_detail', id=order.id),
         })
     for order in due_soon:
@@ -19894,7 +19929,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
             'url': url_for('purchase_request_detail', id=request_order.id),
         })
     replenishment_cards = _ai_purchase_replenishment_cards(limit=6)
-    price_risk_cards = _ai_purchase_price_risk_cards(limit=20)
+    price_risk_cards = _ai_purchase_price_risk_cards(limit=20) if include_prices else []
     cards.extend(replenishment_cards)
     cards.extend(price_risk_cards[:5])
 
@@ -19907,10 +19942,13 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
         f'- 逾期采购：{summary.get("overdue_count", 0)} 张，优先催交或调整预计到货。',
         f'- 待处理请购：{pending_request_count} 张，建议先处理紧急和低库存关联项。',
         f'- 低库存补货：{low_count} 项，优先转采购申请或采购订单。',
-        f'- 采购价异常：{price_risk_count} 项，建议复核供应商报价和历史价。',
-        '',
-        '建议顺序：1. 逾期采购催交；2. 低库存补货；3. 待处理请购转单；4. 送货单到货识别入库；5. 价格异常复核。'
     ]
+    if include_prices:
+        lines.append(f'- 采购价异常：{price_risk_count} 项，建议复核供应商报价和历史价。')
+    lines.extend([
+        '',
+        '建议顺序：1. 逾期采购催交；2. 低库存补货；3. 待处理请购转单；4. 送货单到货识别入库' + ('；5. 价格异常复核。' if include_prices else '。')
+    ])
     return _ai_json_response(
         '\n'.join(lines),
         cards[:24],
@@ -37351,7 +37389,7 @@ def api_ai_sales_order_anomaly_analysis(id):
 
     # 4. 价格异常（行含税单价 ≤ 0 或与同物料历史均值偏离 50%）
     abnormal_price_items = []
-    for item in order.items:
+    for item in (order.items if _ai_report_prices_visible() else ()):
         if not item.material:
             continue
         price = float(item.price or 0)
@@ -37484,7 +37522,14 @@ def api_ai_sales_draft_check(id):
     allowed, message = validate_ai_only_draft(evidence=evidence)
     if not allowed:
         return jsonify({'status': 'error', 'msg': message}), 400
-    return jsonify({'status': 'success', 'message': message, 'evidence': evidence.to_dict(), 'sales_order': sales_info.to_dict(), 'outbound_drafts': [item.to_dict() for item in outbound_infos]})
+    from services.price_visibility import PricePurpose, can_expose_price, without_sales_price_fields
+    payload = {
+        'status': 'success', 'message': message, 'evidence': evidence.to_dict(),
+        'sales_order': sales_info.to_dict(), 'outbound_drafts': [item.to_dict() for item in outbound_infos],
+    }
+    if not can_expose_price(PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled()):
+        payload = without_sales_price_fields(payload)
+    return jsonify(payload)
 
 
 
