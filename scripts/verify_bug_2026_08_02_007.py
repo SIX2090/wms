@@ -11,10 +11,11 @@ BUG-2026-08-02-013 回归测试：调拨/盘点/调整三类路由补 location_m
 from __future__ import annotations
 
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import ast
 import os

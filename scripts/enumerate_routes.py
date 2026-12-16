@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """枚举 WMS 全部路由（method + path + endpoint），导出 JSON 供按钮端点测试使用。"""
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))

@@ -18,10 +18,11 @@ BUG-2026-07-29-001~010 综合验证脚本
   python3 scripts/verify_bug_2026_07_29_all.py
 """
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import os
 import re

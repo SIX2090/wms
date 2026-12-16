@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """BUG-2026-10-17-013-F05：两处历史欠账只许减不许增（棘轮）。
 
-1. 模板内联原生写 fetch：审计 F1，现存 157 处；迁移完成前禁止新增。
-2. pydantic 书面豁免（# pydantic:reason=）：审计 §9.2，现存 279 处。
+1. 模板内联原生写 fetch：审计 F1，2026-12-16 核实 1 处（base.html 统一刷新）；迁移完成前禁止新增。
+2. pydantic 书面豁免（# pydantic:reason=）：审计 §9.2，2026-12-16 核实 278 处。
 任一数字上涨即失败；下降后请同步下调本文件基线。
 """
 from pathlib import Path
@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / 'app' / 'templates'
 APP = ROOT / 'app'
 
-RAW_FETCH_BASELINE = 157
-PYDANTIC_EXEMPTION_BASELINE = 279
+RAW_FETCH_BASELINE = 1
+PYDANTIC_EXEMPTION_BASELINE = 278
 
 
 def _raw_write_fetch_count():

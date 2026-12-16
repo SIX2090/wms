@@ -13,9 +13,16 @@
   4. 对历史未归属流水（location 为空）的物料，修复流水 location 为单据仓库
   5. 输出诊断报告
 
-安全：默认只读诊断，加 --fix 才执行修复。
+安全：历史诊断仅限通过身份校验的合成内存库，禁止对实际数据库运行。
 """
 from __future__ import annotations
+
+if __package__:
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+else:
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import os
 import sys

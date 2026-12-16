@@ -17,7 +17,7 @@
     SALES-STC-011  销售模板 POST fetch 调用携带 CSRF 头/Token（AI-SALES-F01-FIX-02）
     SALES-STC-012  base.html 提供全局 csrfFetch/getCsrfToken/csrfPost helper（SM-P6-03-1）
 
-  运行时测试（Flask test_client + 临时数据库）：
+  运行时测试（Flask test_client + 隔离内存库）：
     SALES-RT-001  创建销售订单（含税额字段）
     SALES-RT-002  税额计算正确性（含税/未税/税额）
     SALES-RT-003  确认销售订单
@@ -42,7 +42,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-import tempfile
 import json
 from pathlib import Path
 
@@ -271,20 +270,20 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
 
 # ==================== 运行时测试 ====================
 def run_runtime_tests() -> list[tuple[str, bool, str]]:
-    """使用 Flask test_client + 临时数据库运行销售模块全流程测试。"""
+    """使用 Flask test_client + 隔离内存库运行销售模块全流程测试。"""
+    if __package__:
+        from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+    else:
+        from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+    require_synthetic_memory_database()
+    require_isolated_test_runtime()
     results: list[tuple[str, bool, str]] = []
-    _db_fd, _db_path = tempfile.mkstemp(suffix=".db")
-
-    # 设置测试环境
-    os.environ["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
-    # 仅为隔离临时数据库使用项目规定的固定 bootstrap 默认值；不触碰现有数据库账号。
-    os.environ["WMS_BOOTSTRAP_PASSWORD"] = "admin"
-    os.environ["DATABASE_URL"] = f"sqlite:///{_db_path}"
-
     try:
         # 延迟导入，确保环境变量先生效
         from app import app, db, initialize_database
 
+        if not app.testing or app.config['SQLALCHEMY_DATABASE_URI'] != 'sqlite:///:memory:':
+            raise SystemExit('安全阻断：仅允许隔离内存库')
         app.config["WTF_CSRF_ENABLED"] = False
         app.config["TESTING"] = True
 
@@ -701,15 +700,6 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
         traceback.print_exc()
         results.append(("SALES-RT-ERROR", False, f"运行时测试异常: {e}"))
         return results
-    finally:
-        try:
-            os.close(_db_fd)
-            os.remove(_db_path)
-        except Exception:
-            pass
-        # 清理环境变量
-        for key in ("DATABASE_URL", "WMS_ALLOW_AUTO_SECRET_KEY", "WMS_BOOTSTRAP_PASSWORD"):
-            os.environ.pop(key, None)
 
 
 # ==================== 主入口 ====================

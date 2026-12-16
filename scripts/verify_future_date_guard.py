@@ -17,10 +17,11 @@
 from __future__ import annotations
 
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import json
 import os

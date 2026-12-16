@@ -3,6 +3,13 @@
 """Reproduce material deletion to find why '物料无法删除'."""
 from __future__ import annotations
 
+if __package__:
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+else:
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
+require_synthetic_memory_database()
+require_isolated_test_runtime()
+
 import os
 import re
 import sys
@@ -14,8 +21,6 @@ sys.path.insert(0, str(APP_DIR))
 os.chdir(APP_DIR)
 
 os.environ.setdefault("WMS_BOOTSTRAP_PASSWORD", "admin")
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["WMS_DATABASE_URI"] = "sqlite:///:memory:"
 os.environ.setdefault("WMS_DEBUG", "0")
 
 import app as app_module  # noqa: E402

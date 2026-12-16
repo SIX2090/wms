@@ -15,10 +15,11 @@ BUG-2026-08-02-002 ~ 008 验证：出库单与售后出库单仓库必填且与�
 from __future__ import annotations
 
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import os
 import re

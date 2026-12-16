@@ -12,10 +12,11 @@ BUG-2026-08-02-011 验证：batch_delete_in_order 与 delete_in_order 逻辑对�
 from __future__ import annotations
 
 if __package__:
-    from .verify_db_guard import require_synthetic_memory_database
+    from .verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 else:
-    from verify_db_guard import require_synthetic_memory_database
+    from verify_db_guard import require_synthetic_memory_database, require_isolated_test_runtime
 require_synthetic_memory_database()
+require_isolated_test_runtime()
 
 import os
 import re
