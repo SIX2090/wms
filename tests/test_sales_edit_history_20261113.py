@@ -51,9 +51,10 @@ def test_only_remarks_preserve_history_identity_and_exact_components(money_case,
     payload['items'][0].update(remark='line remark changed', saved_amount=999, amount=888)
     page = c.client.get(f'/sales/{oid}/edit')
     assert page.status_code == 200
-    match = re.search(r'var existingItems = (.*);', page.get_data(as_text=True))
+    match = re.search(r'<script type="application/json" id="sales-order-edit-config">(.*?)</script>',
+                      page.get_data(as_text=True), re.S)
     assert match
-    shown, = json.loads(match.group(1))
+    shown, = json.loads(match.group(1))['existingItems']
     assert (shown['line_id'], shown['quantity'], shown['price']) == (iid, quantity, 3.56789)
     assert Decimal(str(shown['amount'])) == amount
     response = document_post(c.client, f'/sales/{oid}/edit', json=payload)
