@@ -65,7 +65,10 @@ def test_t1_empty_location_fails_when_location_management_enabled():
     with app_module.app.app_context():
         _fresh_db()
         mat = _make_material("T-101")
+        import services.stock_primitives as stock_primitives
         with mock.patch.object(app_module, "location_management_enabled",
+                               return_value=True), \
+             mock.patch.object(stock_primitives, "location_management_enabled",
                                return_value=True):
             ok, msg = update_location_inventory(mat, "", 5)
         assert ok is False
@@ -77,7 +80,10 @@ def test_t2_empty_location_ok_when_location_management_disabled():
     with app_module.app.app_context():
         _fresh_db()
         mat = _make_material("T-102")
+        import services.stock_primitives as stock_primitives
         with mock.patch.object(app_module, "location_management_enabled",
+                               return_value=False), \
+             mock.patch.object(stock_primitives, "location_management_enabled",
                                return_value=False):
             ok, msg = update_location_inventory(mat, "", 5)
         assert ok is True
@@ -89,7 +95,10 @@ def test_t3_zero_delta_still_success():
     with app_module.app.app_context():
         _fresh_db()
         mat = _make_material("T-103")
+        import services.stock_primitives as stock_primitives
         with mock.patch.object(app_module, "location_management_enabled",
+                               return_value=True), \
+             mock.patch.object(stock_primitives, "location_management_enabled",
                                return_value=True):
             ok, msg = update_location_inventory(mat, "", 0)
         assert ok is True
@@ -101,7 +110,10 @@ def test_t4_blank_location_stripped_then_fails():
     with app_module.app.app_context():
         _fresh_db()
         mat = _make_material("T-104")
+        import services.stock_primitives as stock_primitives
         with mock.patch.object(app_module, "location_management_enabled",
+                               return_value=True), \
+             mock.patch.object(stock_primitives, "location_management_enabled",
                                return_value=True):
             ok, msg = update_location_inventory(mat, "   ", -3)
         assert ok is False

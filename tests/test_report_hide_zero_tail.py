@@ -12,7 +12,11 @@ def tail_case(request, monkeypatch):
     locations, legacy = request.param
     monkeypatch.setitem(w.app.config, 'TESTING', True)
     monkeypatch.setitem(w.app.config, 'WTF_CSRF_ENABLED', False)
+    import core.settings as core_settings
+    import services.stock_primitives as stock_primitives
     monkeypatch.setattr(w, 'location_management_enabled', lambda: locations)
+    monkeypatch.setattr(core_settings, 'location_management_enabled', lambda: locations)
+    monkeypatch.setattr(stock_primitives, 'location_management_enabled', lambda: locations)
     with w.app.app_context():
         assert str(w.db.engine.url) == 'sqlite:///:memory:'
         w.db.session.remove()

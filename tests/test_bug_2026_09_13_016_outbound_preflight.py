@@ -69,7 +69,10 @@ def test_atomic_failure_rolls_back_entire_document(scene, monkeypatch, entry):
             return False, "test deduction failure", None
         return original(*args, **kwargs)
 
+    import services.stock_primitives as stock_primitives
+
     monkeypatch.setattr(wms, "deduct_stock_atomic", fail_second)
+    monkeypatch.setattr(stock_primitives, "deduct_stock_atomic", fail_second)
     if entry == "single":
         result = client.post(f'/out_order/{order.id}/complete?force=true').get_json()
         assert result["status"] == "error"
@@ -95,7 +98,10 @@ def test_cumulative_demand_rejected_before_any_deduction(scene, monkeypatch, ent
         calls.append(args)
         return original(*args, **kwargs)
 
+    import services.stock_primitives as stock_primitives
+
     monkeypatch.setattr(wms, "deduct_stock_atomic", record)
+    monkeypatch.setattr(stock_primitives, "deduct_stock_atomic", record)
     if entry == "single":
         result = client.post(f'/out_order/{order.id}/complete?force=true').get_json()
         assert result["status"] == "error"

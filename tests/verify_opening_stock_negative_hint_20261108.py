@@ -58,6 +58,7 @@ def main():
     if f"OPENING_STOCK_PURGE_PHRASE = '{PURGE_PHRASE}'" not in backend:
         raise AssertionError('后端确认短语已变更，请同步本合成夹具的 PURGE_PHRASE')
     source = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    stock_primitives = ast.parse((root / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
     opening_routes = ast.parse(backend)
     utils = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
     identity = ast.parse((root / 'app/services/warehouse_identity.py').read_text(encoding='utf-8-sig'))
@@ -177,14 +178,14 @@ def main():
                      function(opening_routes, '_opening_stock_deleted_lines_audit'),
                      function(identity, 'legacy_warehouse_location_owners'),
                      function(identity, 'bin_warehouse_condition'),
-                     function(source, 'get_warehouse_stock_quantities'),
-                     function(source, '_warehouse_ledger_quantities'),
-                     function(source, '_warehouse_location_filter_values'),
-                     function(source, '_ledger_source_warehouse_map'),
-                     function(source, '_filter_txn_list_by_warehouse_scope'),
-                     function(source, 'update_location_inventory'),
-                     function(source, 'deduct_location_inventory_atomic'),
-                     function(source, '_opening_stock_line_transaction_ids'),
+                     function(stock_primitives, 'get_warehouse_stock_quantities'),
+                     function(stock_primitives, '_warehouse_ledger_quantities'),
+                     function(stock_primitives, '_warehouse_location_filter_values'),
+                     function(stock_primitives, '_ledger_source_warehouse_map'),
+                     function(stock_primitives, '_filter_txn_list_by_warehouse_scope'),
+                     function(stock_primitives, 'update_location_inventory'),
+                     function(stock_primitives, 'deduct_location_inventory_atomic'),
+                     function(stock_primitives, '_opening_stock_line_transaction_ids'),
                      function(source, '_reverse_opening_stock_line'),
                      function(source, '_opening_stock_reverse_all_lines'),
                      function(source, '_opening_stock_negative_hint')]
@@ -196,7 +197,8 @@ def main():
                 for child in ast.walk(node):
                     if hasattr(child, 'body') and isinstance(child.body, list):
                         child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
-                                      or part.module not in ('app', 'models.master_data', 'models.inventory',
+                                      or part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
+                                                             'core.settings', 'utils', 'services.stock_primitives',
                                                              'services.warehouse_stock_service', 'services.warehouse_identity')]
             exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                          '<synthetic-opening-source>', 'exec'), self.ns)

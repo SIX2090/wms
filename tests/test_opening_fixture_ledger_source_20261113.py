@@ -17,8 +17,9 @@ ns['flask_app']=app
 ns['case']=case
 ns['allow_negative_stock']=lambda:False
 for name in ('_stock_location_from_warehouse','resolve_inventory_warehouse_id','add_stock_transaction',
-             'update_location_inventory','add_location_inventory_atomic','deduct_location_inventory_atomic',
-             '_apply_opening_stock_balance','_opening_stock_reverse_all_lines'):
+             'update_location_inventory','add_location_inventory_atomic','deduct_location_inventory_atomic'):
+    extract('app/services/stock_primitives.py',name)
+for name in ('_apply_opening_stock_balance','_opening_stock_reverse_all_lines'):
     extract('app/app.py',name)
 extract('app/services/warehouse_stock_service.py','apply_opening_balance')
 extract('tests/test_opening_stock_multi_doc.py','_wipe')

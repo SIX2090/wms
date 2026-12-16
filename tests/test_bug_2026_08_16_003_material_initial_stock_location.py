@@ -135,7 +135,10 @@ def test_location_inventory_failure_rolls_back_material(client, monkeypatch):
     def _fail(material, location, delta, warehouse=None):
         return False, "库位账写入失败(测试注入)"
 
+    import services.stock_primitives as stock_primitives
+
     monkeypatch.setattr(app_module, "update_location_inventory", _fail)
+    monkeypatch.setattr(stock_primitives, "update_location_inventory", _fail)
     resp = _add_material(client, "M-INIT-4", "80")
     data = resp.get_json()
     assert data.get("status") == "error", data

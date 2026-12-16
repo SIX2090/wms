@@ -23,15 +23,16 @@ def source_function(filename, name):
         raise AssertionError('Unique product source function required: ' + name)
     node = found[0]
     node.decorator_list = []
-    node.body = [n for n in node.body if not (isinstance(n, ast.ImportFrom) and n.module == 'app')]
+    node.body = [n for n in node.body if not (isinstance(n, ast.ImportFrom) and n.module in (
+        'app', 'db', 'models', 'core.settings', 'utils', 'services.stock_primitives'))]
     initial_source_functions[key] = node
     return node
 extras = [source_function('app/utils.py', 'parse_float_value'),
           source_function('app/app.py', 'parse_bounded_number'),
-          source_function('app/app.py', '_stock_location_from_warehouse'),
-          source_function('app/app.py', 'resolve_inventory_warehouse_id'),
-          source_function('app/app.py', 'add_stock_transaction'),
-          source_function('app/app.py', 'add_location_inventory_atomic'),
+          source_function('app/services/stock_primitives.py', '_stock_location_from_warehouse'),
+          source_function('app/services/stock_primitives.py', 'resolve_inventory_warehouse_id'),
+          source_function('app/services/stock_primitives.py', 'add_stock_transaction'),
+          source_function('app/services/stock_primitives.py', 'add_location_inventory_atomic'),
           source_function('app/services/warehouse_stock_service.py', 'apply_opening_balance')]
 route = source_function('app/routes/material.py', 'add_material')
 first = [i for i,n in enumerate(route.body) if isinstance(n, ast.Assign)

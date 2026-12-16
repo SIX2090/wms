@@ -33,6 +33,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+STOCK_PRIMITIVES_PY = ROOT / "app" / "services" / "stock_primitives.py"
 IN_ORDER_PY = ROOT / "app" / "routes" / "in_order.py"
 OUT_ORDER_PY = ROOT / "app" / "routes" / "out_order.py"
 REPORT_PY = ROOT / "app" / "routes" / "report.py"
@@ -474,11 +475,11 @@ def test_p1_d6_eager_loading_and_scoped_warehouse_stock_ast():
     assert "joinedload(OutOrder.operator)" in out_detail_body
     assert "material_ids=item_material_ids" in out_detail_body
 
-    _, stock_fn_body = _get_func(APP_PY, "get_warehouse_stock_quantities_for_materials")
+    _, stock_fn_body = _get_func(STOCK_PRIMITIVES_PY, "get_warehouse_stock_quantities_for_materials")
     assert "material_ids=None" in stock_fn_body
     # A9 anchor: exercise get_warehouse_stock_quantities_for_materials empty/None early returns
     ns_stock = {}
-    exec(compile(stock_fn_body, str(APP_PY), "exec"), ns_stock)
+    exec(compile(stock_fn_body, str(STOCK_PRIMITIVES_PY), "exec"), ns_stock)
     get_warehouse_stock_quantities_for_materials = ns_stock["get_warehouse_stock_quantities_for_materials"]
     assert get_warehouse_stock_quantities_for_materials(None) == {}
     assert get_warehouse_stock_quantities_for_materials(object(), material_ids=[]) == {}
@@ -486,10 +487,10 @@ def test_p1_d6_eager_loading_and_scoped_warehouse_stock_ast():
 
 def test_get_warehouse_stock_quantities_for_materials():
     """A9 dedicated test for get_warehouse_stock_quantities_for_materials boundary behavior."""
-    _, stock_fn_body = _get_func(APP_PY, "get_warehouse_stock_quantities_for_materials")
+    _, stock_fn_body = _get_func(STOCK_PRIMITIVES_PY, "get_warehouse_stock_quantities_for_materials")
     assert "material_ids=None" in stock_fn_body
     ns_stock = {}
-    exec(compile(stock_fn_body, str(APP_PY), "exec"), ns_stock)
+    exec(compile(stock_fn_body, str(STOCK_PRIMITIVES_PY), "exec"), ns_stock)
     fn = ns_stock["get_warehouse_stock_quantities_for_materials"]
     assert fn(None) == {}
     assert fn(object(), material_ids=[]) == {}

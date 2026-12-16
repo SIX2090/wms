@@ -88,7 +88,8 @@ def main():
         for child in ast.walk(node):
             if hasattr(child, 'body') and isinstance(child.body, list):
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
-                              or (part.module not in ('app', 'db', 'models.master_data', 'models.inventory',
+                              or (part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
+                                                     'core.settings', 'utils', 'services.stock_primitives',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
                                                      'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
                                   and not (name == '_out_label' and part.module == 'models'))]
@@ -126,10 +127,13 @@ def main():
     for name in ('returned_by_shipment', 'has_completed_shipment_return'):
         extract(return_path, name)
     ns['allow_negative_location_stock'] = lambda: False
-    for name in ('update_purchase_order_status', '_clean_int', 'log_operation', '_ledger_source_warehouse_getters',
+    for name in ('_ledger_source_warehouse_getters',
                  '_ledger_source_warehouse_map', '_filter_txn_list_by_warehouse_scope',
                  '_warehouse_location_filter_values', 'get_warehouse_stock_quantities', '_warehouse_ledger_quantities',
-                 '_opening_stock_negative_hint', '_opening_stock_line_transaction_ids',
+                 '_opening_stock_line_transaction_ids'):
+        extract('app/services/stock_primitives.py', name)
+    for name in ('update_purchase_order_status', '_clean_int', 'log_operation',
+                 '_opening_stock_negative_hint',
                  '_reverse_opening_stock_line', '_apply_scan_to_batch'):
         extract('app/app.py', name)
     for name in ('delete_in_order_item', 'in_order_item_delete_alias'):

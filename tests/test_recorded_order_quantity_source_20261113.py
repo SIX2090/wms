@@ -16,12 +16,13 @@ ns.update(g=g,has_request_context=has_request_context,re=re,case=case,LEDGER_EPS
 ns['current_user'].username='synthetic'
 ns['sales_quantity']=runpy.run_path(str(root/'app/services/sales_report_analytics.py'))['sales_quantity']
 extract('app/services/sales_returns.py','sales_return_links')
-for name in ('resolve_inventory_warehouse_id','add_stock_transaction'):
-    extract('app/app.py',name)
-extract('app/services/warehouse_stock_service.py','_reverse_recorded_order_stock')
-for name in ('_stock_location_from_warehouse','_material_stock_unattributed','_wh_stock_guards',
+for name in ('resolve_inventory_warehouse_id','add_stock_transaction',
+             '_stock_location_from_warehouse','_material_stock_unattributed','_wh_stock_guards',
              'add_stock','deduct_stock_atomic','update_location_inventory','add_location_inventory_atomic',
-             'deduct_location_inventory_atomic','_active_in_order_push_lines','_source_has_active_push',
+             'deduct_location_inventory_atomic'):
+    extract('app/services/stock_primitives.py',name)
+extract('app/services/warehouse_stock_service.py','_reverse_recorded_order_stock')
+for name in ('_active_in_order_push_lines','_source_has_active_push',
              '_acquire_order_write_lock','_purchase_returned_quantity_by_source_item',
              '_sales_returned_quantity_by_source_item','sync_sales_order_shipment','log_audit'):
     extract('app/app.py',name)

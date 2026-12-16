@@ -21,18 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # (符号文本, 模块路径, 锚点函数/类, 文档中的稳定符号标识) —— 与 INVENTORY_TRUTH.md 逐条对应。
 REFS = [
-    ("def deduct_stock_atomic(", "app/app.py", None, "app/app.py::deduct_stock_atomic"),
-    ("def add_stock(", "app/app.py", None, "app/app.py::add_stock"),
+    ("def deduct_stock_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::deduct_stock_atomic"),
+    ("def add_stock(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_stock"),
     ("def _apply_opening_stock_balance(", "app/app.py", None, "app/app.py::_apply_opening_stock_balance"),
-    ("def add_stock_transaction(", "app/app.py", None, "app/app.py::add_stock_transaction"),
-    ("def add_location_inventory_atomic(", "app/app.py", None, "app/app.py::add_location_inventory_atomic"),
-    ("def deduct_location_inventory_atomic(", "app/app.py", None, "app/app.py::deduct_location_inventory_atomic"),
-    ("def update_location_inventory(", "app/app.py", None, "app/app.py::update_location_inventory"),
+    ("def add_stock_transaction(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_stock_transaction"),
+    ("def add_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_location_inventory_atomic"),
+    ("def deduct_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::deduct_location_inventory_atomic"),
+    ("def update_location_inventory(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::update_location_inventory"),
     ("def backfill_stock_txn_warehouse_id(", "app/app.py", None, "app/app.py::backfill_stock_txn_warehouse_id"),
-    ("def _material_stock_unattributed(", "app/app.py", None, "app/app.py::_material_stock_unattributed"),
+    ("def _material_stock_unattributed(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::_material_stock_unattributed"),
     # 单仓库短路（文档 §3.3 (a)，在 get_warehouse_stock_quantities 内部）。
-    ("if Warehouse.query.count() == 1:", "app/app.py",
-     "def get_warehouse_stock_quantities(", "app/app.py::get_warehouse_stock_quantities"),
+    ("if Warehouse.query.count() == 1:", "app/services/stock_primitives.py",
+     "def get_warehouse_stock_quantities(", "app/services/stock_primitives.py::get_warehouse_stock_quantities"),
     # 列定义：位于模型文件 app/models/inventory.py 的 StockTransaction 类内。
     ("warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))",
      "app/models/inventory.py", "class StockTransaction", "app/models/inventory.py::StockTransaction.warehouse_id"),
@@ -107,15 +107,15 @@ def test_doc_has_no_stale_line_references():
 
 def test_unrelated_line_shift_does_not_break_symbol_locator():
     """回归：文件前部增删无关空行/代码时，符号定位仍稳定通过；删除符号则立刻失败。"""
-    source = (ROOT / "app/app.py").read_text(encoding="utf-8")
+    source = (ROOT / "app/services/stock_primitives.py").read_text(encoding="utf-8")
     shifted = "\n" * 50 + source
-    line_orig = _locate_in_text(source, "app/app.py", "def deduct_stock_atomic(", None)
-    line_shifted = _locate_in_text(shifted, "app/app.py", "def deduct_stock_atomic(", None)
+    line_orig = _locate_in_text(source, "app/services/stock_primitives.py", "def deduct_stock_atomic(", None)
+    line_shifted = _locate_in_text(shifted, "app/services/stock_primitives.py", "def deduct_stock_atomic(", None)
     assert line_shifted == line_orig + 50
     with pytest.raises(AssertionError):
         _locate_in_text(
             source.replace("def deduct_stock_atomic(", "def renamed_deduct_stock_atomic(", 1),
-            "app/app.py",
+            "app/services/stock_primitives.py",
             "def deduct_stock_atomic(",
             None,
         )

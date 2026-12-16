@@ -13,7 +13,7 @@ ns['allow_negative_stock'] = lambda: False
 for name in ('resolve_inventory_warehouse_id', '_stock_location_from_warehouse',
              '_material_stock_unattributed', '_wh_stock_guards', 'update_location_inventory',
              'add_location_inventory_atomic', 'deduct_location_inventory_atomic'):
-    extract('app/app.py', name)
+    extract('app/services/stock_primitives.py', name)
 for name in ('_recorded_quantity_matches', '_reverse_recorded_opening_stock'):
     extract('app/services/warehouse_stock_service.py', name)
 ns['allow_negative_location_stock'] = lambda: False

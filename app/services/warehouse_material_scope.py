@@ -25,12 +25,9 @@ def get_warehouse_scoped_material_ids(warehouse, warehouse_quantities=None):
          transfer_out/adjustment_out，按同来源单据抵消对应 revert_* 冲回），用于识别“真用光归零”
          并排除“误录入库或误录出库已完全冲回”。
     """
-    from app import (
-        LocationInventory,
-        STOCK_COMPARE_EPSILON,
-        StockTransaction,
-        get_warehouse_stock_quantities,
-    )
+    from models import LocationInventory, StockTransaction
+    from services.stock_primitives import get_warehouse_stock_quantities
+    from utils import STOCK_COMPARE_EPSILON
 
     if warehouse is None:
         return set((warehouse_quantities or {}).keys())

@@ -44,10 +44,15 @@ def _reverse_recorded_adjustment_stock(adjustment):
     from decimal import Decimal, localcontext
     import math
     from sqlalchemy import update
-    from app import (AdjustmentOrder, LocationInventory, Material, StockTransaction,
-                     Warehouse, add_stock_transaction, allow_negative_location_stock,
-                     allow_negative_stock, db, location_management_enabled,
-                     normalize_stock_quantity, resolve_inventory_warehouse_id)
+    from core.settings import (allow_negative_location_stock,
+                               allow_negative_stock,
+                               location_management_enabled)
+    from db import db
+    from models import (AdjustmentOrder, LocationInventory, Material,
+                        StockTransaction, Warehouse)
+    from services.stock_primitives import (add_stock_transaction,
+                                           resolve_inventory_warehouse_id)
+    from utils import normalize_stock_quantity
 
     if type(adjustment) is not AdjustmentOrder:
         return False, '该单据不支持历史调整原量回冲'
@@ -264,12 +269,17 @@ def _reverse_recorded_order_stock(order):
     import math
     from sqlalchemy import update
 
-    from app import (InOrder, OutOrder, ProductionRequisition, AfterSaleOutOrder,
-                     SubcontractIssue, SubcontractReceive, LocationInventory, Material,
-                     StockTransaction, Warehouse, add_stock_transaction, allow_negative_location_stock,
-                     allow_negative_stock, db, location_management_enabled,
-                     normalize_stock_quantity, resolve_inventory_warehouse_id,
-                     _stock_location_from_warehouse)
+    from core.settings import (allow_negative_location_stock,
+                               allow_negative_stock,
+                               location_management_enabled)
+    from db import db
+    from models import (AfterSaleOutOrder, InOrder, LocationInventory, Material,
+                        OutOrder, ProductionRequisition, StockTransaction,
+                        SubcontractIssue, SubcontractReceive, Warehouse)
+    from services.stock_primitives import (_stock_location_from_warehouse,
+                                           add_stock_transaction,
+                                           resolve_inventory_warehouse_id)
+    from utils import normalize_stock_quantity
 
     # Bind each real document class to its own proven producer/reversal stages.
     # A shared sign never authorizes another domain's transaction type.
@@ -465,9 +475,11 @@ def _reverse_recorded_opening_stock(line):
     import math
     from sqlalchemy import update
 
-    from app import (LocationInventory, Material, StockTransaction, Warehouse,
-                     _opening_stock_line_transaction_ids,
-                     allow_negative_location_stock, db, location_management_enabled)
+    from core.settings import (allow_negative_location_stock,
+                               location_management_enabled)
+    from db import db
+    from models import LocationInventory, Material, StockTransaction, Warehouse
+    from services.stock_primitives import _opening_stock_line_transaction_ids
 
     # 分类本身取得 SQLite 短写锁或刷新调用方已有事务，不能跨事务复用证明。
     transaction_ids, error = _opening_stock_line_transaction_ids(line)
@@ -622,8 +634,9 @@ def verify_material_three_ledgers(material) -> tuple[bool, dict]:
     （入口内部 expire 过 Material.stock，直接读实例会拿到旧值）。
     """
     from math import fsum
-    from app import (LocationInventory, Material, StockTransaction,
-                     location_management_enabled, db)
+    from core.settings import location_management_enabled
+    from db import db
+    from models import LocationInventory, Material, StockTransaction
 
     mid = getattr(material, 'id', material)
     mat = db.session.get(Material, mid)
@@ -658,7 +671,8 @@ def find_location_ledger_mismatches(tolerance=LEDGER_EPS, limit=20):
     """
     import sqlalchemy as sa
 
-    from app import LocationInventory, Material, StockTransaction, db
+    from db import db
+    from models import LocationInventory, Material, StockTransaction
 
     loc_rows = (db.session.query(
                     LocationInventory.material_id,
@@ -749,11 +763,10 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
         location: 行级库位；缺省时库位键回退 warehouse（既有定式逐字沿用）。
     返回：(是否成功, 错误信息)。失败时调用方负责 db.session.rollback()。
     """
-    # 延迟导入 app 原语：服务层由路由函数在请求期导入，模块级 import app 会
-    # 在 app.py 加载期形成循环导入（与 routes/* 同一定式）。
-    from app import (_stock_location_from_warehouse, add_stock,
-                     deduct_stock_atomic, location_management_enabled,
-                     update_location_inventory)
+    from core.settings import location_management_enabled
+    from services.stock_primitives import (_stock_location_from_warehouse,
+                                           add_stock, deduct_stock_atomic,
+                                           update_location_inventory)
 
     if not material:
         return False, '物料不存在'
@@ -764,7 +777,8 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
     if reference_id and (transaction_type, reference_type) in (('out', 'out_order'), ('in', 'in_order')):
         from utils import normalize_stock_quantity
         if abs(delta) != normalize_stock_quantity(abs(delta)):
-            from app import InOrder, OutOrder, db
+            from db import db
+            from models import InOrder, OutOrder
             from services.sales_report_analytics import sales_quantity
             outbound = reference_type == 'out_order'
             order = db.session.get(OutOrder if outbound else InOrder, reference_id)
@@ -843,7 +857,9 @@ def _transfer_quantity_net(quantities):
 
 def _recorded_transfer_phases(rows, location_on):
     """仅凭逐对流水、显式仓位和方向交换核验历史阶段；不猜操作边界。"""
-    from app import Warehouse, db, normalize_stock_quantity
+    from db import db
+    from models import Warehouse
+    from utils import normalize_stock_quantity
 
     if len(rows) % 2 or not rows:
         return None, '历史调拨双腿流水不完整，无法安全回冲'
@@ -894,8 +910,10 @@ def _recorded_transfer_phases(rows, location_on):
 def _check_recorded_transfer_completion(transfer):
     """历史高精度旧周期不能与新完成混合成不可证明的方向。"""
     import math
-    from app import (StockTransaction, location_management_enabled,
-                     normalize_stock_quantity, resolve_inventory_warehouse_id)
+    from core.settings import location_management_enabled
+    from models import StockTransaction
+    from services.stock_primitives import resolve_inventory_warehouse_id
+    from utils import normalize_stock_quantity
 
     rows = (StockTransaction.query.filter_by(reference_type='transfer', reference_id=transfer.id)
             .populate_existing().with_for_update().order_by(StockTransaction.id).all())
@@ -925,10 +943,14 @@ def _reverse_recorded_transfer_stock(transfer):
     """已锁调拨单的历史精度回冲；普通两位继续走既有路径。"""
     import math
     from sqlalchemy import update
-    from app import (LocationInventory, Material, StockTransaction, TransferOrder,
-                     Warehouse, add_stock_transaction, allow_negative_location_stock,
-                     db, location_management_enabled, normalize_stock_quantity,
-                     resolve_inventory_warehouse_id)
+    from core.settings import (allow_negative_location_stock,
+                               location_management_enabled)
+    from db import db
+    from models import (LocationInventory, Material, StockTransaction,
+                        TransferOrder, Warehouse)
+    from services.stock_primitives import (add_stock_transaction,
+                                           resolve_inventory_warehouse_id)
+    from utils import normalize_stock_quantity
 
     if type(transfer) is not TransferOrder:
         return False, '该单据不支持调拨历史数量逆向'
@@ -1111,10 +1133,13 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
             直接返回成功（避免出现 0 数量噪声流水）。
     返回：(是否成功, 错误信息)。失败时调用方负责 db.session.rollback()。
     """
-    from app import (_stock_location_from_warehouse, add_stock_transaction,
-                     deduct_location_inventory_atomic,
-                     location_management_enabled, normalize_stock_quantity, resolve_inventory_warehouse_id,
-                     update_location_inventory)
+    from core.settings import location_management_enabled
+    from services.stock_primitives import (_stock_location_from_warehouse,
+                                           add_stock_transaction,
+                                           deduct_location_inventory_atomic,
+                                           resolve_inventory_warehouse_id,
+                                           update_location_inventory)
+    from utils import normalize_stock_quantity
 
     if not material:
         return False, '物料不存在'
@@ -1191,10 +1216,10 @@ def apply_opening_balance(material, quantity, *, warehouse=None, location=None,
             显式传 False 保持该口径。
     返回：(是否成功, 错误信息)。失败时调用方负责 db.session.rollback()。
     """
-    # 延迟导入 app 原语：服务层由路由函数在请求期导入，模块级 import app 会
-    # 在 app.py 加载期形成循环导入（与 routes/* 同一定式）。
-    from app import (_stock_location_from_warehouse, add_stock_transaction,
-                     location_management_enabled, update_location_inventory)
+    from core.settings import location_management_enabled
+    from services.stock_primitives import (_stock_location_from_warehouse,
+                                           add_stock_transaction,
+                                           update_location_inventory)
 
     if not material:
         return False, '物料不存在'
@@ -1291,7 +1316,9 @@ def inventory_reconciliation_summary():
     from math import fsum
     from operator import itemgetter
     from sqlalchemy import func, literal, select, union_all
-    from app import LocationInventory, Material, StockTransaction, db, location_management_enabled
+    from core.settings import location_management_enabled
+    from db import db
+    from models import LocationInventory, Material, StockTransaction
 
     use_bins = location_management_enabled()
     totals = select(Material.id, literal('stock'), literal(None), Material.stock, literal(0), Material.code,
@@ -1372,7 +1399,8 @@ def inventory_reconciliation_summary():
 
 def count_null_warehouse_transactions() -> int:
     """只读统计 warehouse_id 为空的历史流水条数；保留 NULL，不猜测归属、不写库。"""
-    from app import StockTransaction, db
+    from db import db
+    from models import StockTransaction
 
     return int(
         db.session.query(db.func.count(StockTransaction.id))

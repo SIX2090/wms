@@ -92,12 +92,16 @@ def sales_component(monkeypatch):
     source = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
     for name in ('api_sales_order_selectable', 'enforce_read_only_role', 'validate_sales_outbound_warehouse',
                  '_has_active_product_sales_source', 'sales_outbound_remaining_check',
-                 'recalculate_sales_order', 'sync_sales_order_shipment', '_acquire_order_write_lock',
-                 '_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
-                 'add_stock', 'deduct_stock_atomic'):
+                 'recalculate_sales_order', 'sync_sales_order_shipment', '_acquire_order_write_lock'):
         route = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name)
         route.decorator_list = []
         exec(compile(ast.Module(body=[route], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)
+    primitives_source = ast.parse((ROOT / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
+    for name in ('_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
+                 'add_stock', 'deduct_stock_atomic'):
+        fn = next(node for node in primitives_source.body if isinstance(node, ast.FunctionDef) and node.name == name)
+        fn.decorator_list = []
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)
     shim.__dict__.update(is_read_only_role=is_read_only_role, read_only_path_denied=read_only_path_denied,
                          READ_ONLY_ALLOWED_POST_ENDPOINTS=READ_ONLY_ALLOWED_POST_ENDPOINTS,
                          READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS=READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS,
@@ -107,6 +111,11 @@ def sales_component(monkeypatch):
     app.before_request(shim.enforce_read_only_role)
     app.add_url_rule('/api/sales_order/selectable', view_func=shim.api_sales_order_selectable)
     monkeypatch.setitem(sys.modules, 'app', shim)
+    monkeypatch.setitem(sys.modules, 'services.stock_primitives', shim)
+    import core.settings as _core_settings
+    monkeypatch.setattr(_core_settings, 'location_management_enabled', lambda: settings['location'])
+    monkeypatch.setattr(_core_settings, 'allow_negative_stock', lambda: False)
+    monkeypatch.setattr(_core_settings, 'price_dimension_enabled', lambda: settings['price'])
     monkeypatch.setattr(sales_routes, '_sales_push_shortages', lambda warehouse, quantities, **kwargs: [])
 
     with app.app_context():

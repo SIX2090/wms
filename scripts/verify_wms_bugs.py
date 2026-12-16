@@ -298,7 +298,7 @@ def main() -> int:
         "deduct_stock() 应委托原子扣减，不能读改写扣库存",
     ))
 
-    add_body = function_body(app_py, "add_stock")
+    add_body = function_body(read_text("app/services/stock_primitives.py"), "add_stock")
     checks.append((
         "STOCK-ADD",
         "sa_update(Material)" in add_body and "Material.stock + qty" in add_body,

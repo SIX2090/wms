@@ -155,7 +155,10 @@ class TestToctouDeduct:
             _add_txn(m.id, w2.id, 4.0)
 
             # 模拟并发窗口：A 读到的是 B 扣减之前的「过期充足快照」。
+            import services.stock_primitives as stock_primitives
             monkeypatch.setattr(app_module, "get_warehouse_stock_quantities",
+                                lambda wh: {m.id: 5.0})
+            monkeypatch.setattr(stock_primitives, "get_warehouse_stock_quantities",
                                 lambda wh: {m.id: 5.0})
             ok, err, mat = deduct_stock_atomic(
                 m.id, 4, transaction_type='out', warehouse=w1)
