@@ -1,5 +1,7 @@
 """Purchase history/identity persistence; existing owned private-memory fixture only."""
 from datetime import date
+import json
+import re
 
 import pytest
 
@@ -57,7 +59,13 @@ def test_only_remarks_preserve_recorded_amount_precision_and_request_source(mone
     page = c.client.get(f'/purchase_order/{oid}/edit')
     assert page.status_code == 200
     text = page.get_data(as_text=True)
-    assert f'line_id: {iid},' in text and 'price: 3.56789,' in text
+    cfg_match = re.search(
+        r'<script type="application/json" id="purchase-order-add-config">([\s\S]*?)</script>',
+        text,
+    )
+    assert cfg_match
+    shown, = json.loads(cfg_match.group(1))['initialItems']
+    assert shown['line_id'] == iid and shown['price'] == 3.56789
     payload['items'][0].update(remark='line note changed', saved_amount=999, amount=888)
     response = document_post(c.client, '/purchase_order/save', json=payload)
     assert response.status_code == 200 and response.json['status'] == 'success', response.json
