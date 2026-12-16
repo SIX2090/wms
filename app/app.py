@@ -3409,7 +3409,6 @@ from core.settings import (  # noqa: E402
     purchase_order_to_in_order_enabled,
     purchase_over_receive_control_mode,
     purchase_receipt_strict_order,
-    purchase_return_requires_order,
     register_system_setting_groups,
     sales_outbound_requires_order,
     set_system_setting,
@@ -3455,6 +3454,11 @@ def github_auto_update_enabled():
 def purchase_in_order_requires_order():
     # Permanent business rule: purchase orders are an optional receipt source.
     return False
+
+
+def purchase_return_requires_order():
+    # P1-7 采购退货出库：默认必须关联来源采购入库单（配置 purchase_return_requires_order，默认 1）。
+    return get_system_setting_bool('purchase_return_requires_order', True)
 
 
 def price_dimension_enabled():
