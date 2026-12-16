@@ -251,8 +251,10 @@ function createDocumentNavigationGroup(){return {navigation:true};}
 FUNCTION
 insertGlobalActionBar();
 const buttons=rendered.children.filter(x=>x.tag==='button');
-for(const title of ['新增','打印设置','打印','导入','导出','导入导出模板','智能分享'])
+for(const title of ['新增','导入','导出','导入导出模板','智能分享'])
  assert(buttons.some(x=>x.title===title),title+' must remain');
+for(const hidden of ['打印设置','打印'])
+ assert(!buttons.some(x=>x.title===hidden),hidden+' must be omitted on /add');
 assert(rendered.children.some(x=>x.navigation),'document navigation must remain');
 const expectedSaveTitle=combined?(LABEL||(MARKER==='requisition'?'保存并完成领料':'保存并完成入库')):EXPECTED_ORDINARY_LABEL;
 const save=buttons.find(x=>x.title===expectedSaveTitle);
