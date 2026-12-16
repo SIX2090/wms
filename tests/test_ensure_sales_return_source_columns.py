@@ -20,7 +20,7 @@ ensure_inventory_check_columns 用独立 sqlite 连接、独立于迁移开关
 - 单测：构造缺列旧库，调用后补齐全部 3 列，且不影响存量数据
 - 幂等：重复执行无变化、不报错
 - 缺表：全新空库（表不存在）静默跳过、不建表
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，缺列被补上
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，缺列被补上
 """
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

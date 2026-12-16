@@ -98,10 +98,12 @@ def test_explicit_startup_entrypoints_invoke_backup_before_initialize():
         (sub.lineno, sub.func.id)
         for sub in ast.walk(main_fn)
         if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
-        and sub.func.id in ('backup_sqlite_on_startup', 'initialize_database')
+        and sub.func.id in ('_prepare_startup_files', 'backup_sqlite_on_startup', '_run_explicit_startup_maintenance', 'initialize_database')
     ]
     rs_names = [name for _, name in sorted(rs_calls)]
     assert rs_names.index('backup_sqlite_on_startup') < rs_names.index('initialize_database')
+    assert rs_names == ['_prepare_startup_files', 'backup_sqlite_on_startup',
+                        '_run_explicit_startup_maintenance', 'initialize_database']
 
     # 2) app/app.py if __name__ == '__main__'（文件含顶部加锁块与底部启动块，合并按行号排序核验）
     app_tree = ast.parse(APP_PY.read_text(encoding='utf-8'), filename=str(APP_PY))
@@ -112,10 +114,12 @@ def test_explicit_startup_entrypoints_invoke_backup_before_initialize():
         for block in main_ifs
         for sub in ast.walk(block)
         if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
-        and sub.func.id in ('backup_sqlite_on_startup', 'initialize_database')
+        and sub.func.id in ('_prepare_startup_files', 'backup_sqlite_on_startup', '_run_explicit_startup_maintenance', 'initialize_database')
     ]
     app_names = [name for _, name in sorted(app_calls)]
     assert app_names.index('backup_sqlite_on_startup') < app_names.index('initialize_database')
+    assert app_names == ['_prepare_startup_files', 'backup_sqlite_on_startup',
+                        '_run_explicit_startup_maintenance', 'initialize_database']
 
     # 3) initialize_database 内保留 PRAGMA 幂等调用，且在早退之后执行 auto_migrate_database
     init_fn = next(n for n in app_tree.body if isinstance(n, ast.FunctionDef) and n.name == 'initialize_database')

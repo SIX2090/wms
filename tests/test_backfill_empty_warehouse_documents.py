@@ -161,7 +161,7 @@ def test_t5_startup_wiring_runs_backfill_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

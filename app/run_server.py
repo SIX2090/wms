@@ -31,6 +31,8 @@ from app import (
     MaterialCategory,
     Unit,
     Supplier,
+    _prepare_startup_files,
+    _run_explicit_startup_maintenance,
     backup_sqlite_on_startup,
     initialize_database,
     run_due_wechat_share_jobs,
@@ -193,9 +195,11 @@ def main():
 
     # Initialize schema and bootstrap admin during explicit server startup only.
     try:
+        _prepare_startup_files()
         with app.app_context():
             if server_database_lease_active():
                 backup_sqlite_on_startup()
+            _run_explicit_startup_maintenance()
             initialize_database()
             if os.environ.get("WMS_INIT_SAMPLE_DATA") == "1":
                 init_test_data()

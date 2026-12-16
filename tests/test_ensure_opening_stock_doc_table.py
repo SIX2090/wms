@@ -24,7 +24,7 @@ _backfill_opening_stock_docs），两处同一实现防口径漂移（R6）。
 - 原 500 查询（列表页 ORDER BY created_at DESC LIMIT 分页）恢复可用
 - 幂等：重复执行不重复建单、数据不动
 - 已有表/全新库/库文件不存在三种边界
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，缺表被补建
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，缺表被补建
   且历史被归单（本次线上真 bug 的完整复现场景）
 - 防漂移：auto_migrate 与 ensure 共用同一公共函数（静态断言）
 """
@@ -309,7 +309,7 @@ def test_startup_wiring_creates_table_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

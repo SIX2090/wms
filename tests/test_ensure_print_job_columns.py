@@ -13,7 +13,7 @@ no such column。
 覆盖：
 - 单测：构造缺列 print_job 表，调用直接补列
 - 幂等：重复执行无变化、不报错
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，缺列被补上
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，缺列被补上
 """
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

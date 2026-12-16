@@ -18,11 +18,12 @@ sqlite3.OperationalError: no such column: inventory_check_item.counted_by。
 - 单测：构造缺列旧库，调用后补齐全部 6 列
 - 幂等：重复执行无变化、不报错、不动数据
 - 缺表：全新空库（表不存在）静默跳过
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，缺列被补上
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，缺列被补上
 """
 from __future__ import annotations
 
 import os
+from contextlib import closing
 import sqlite3
 import subprocess
 import sys
@@ -68,7 +69,7 @@ _EXPECTED = (
 
 
 def _create_db_with_missing_columns(db_path: Path) -> Path:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.executescript(_OLD_SCHEMA)
         # 留一条存量数据，验证补列不影响已有行
         conn.execute(
@@ -80,7 +81,7 @@ def _create_db_with_missing_columns(db_path: Path) -> Path:
 
 
 def _cols(db_path: Path, table: str):
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         # 表名来自本文件固定白名单（非用户输入），拼接仅为避免 SQL lint 误报
         stmt = "PRAGMA table_info(" + table + ")"
         return [r[1] for r in conn.execute(stmt).fetchall()]
@@ -97,7 +98,7 @@ def test_adds_all_missing_inventory_check_columns(tmp_path):
     for table, col in _EXPECTED:
         assert col in _cols(db_path, table), f"缺列未被补齐: {table}.{col}"
     # 原有数据不受影响
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         assert conn.execute(
             "SELECT system_stock FROM inventory_check_item WHERE id = 1"
         ).fetchone() == (10,)
@@ -113,7 +114,7 @@ def test_idempotent_repeat_run(tmp_path):
     ensure_inventory_check_columns(db_path=str(db_path))
     after = {t: _cols(db_path, t) for t, _ in _EXPECTED}
     assert before == after
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM inventory_check_item").fetchone() == (1,)
 
 
@@ -121,7 +122,7 @@ def test_no_op_when_schema_already_current(tmp_path):
     """列齐全的库不会重复 ALTER（列集合与列顺序均不变）。"""
     from app import ensure_inventory_check_columns
     db_path = tmp_path / "inventory.db"
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.executescript(_OLD_SCHEMA)
         for table, col in _EXPECTED:
             conn.execute("ALTER TABLE " + table + " ADD COLUMN " + col + " TEXT")
@@ -134,10 +135,10 @@ def test_missing_table_skips_without_error(tmp_path):
     """全新空库（盘点表尚不存在）时静默跳过、不建表、不报错。"""
     from app import ensure_inventory_check_columns
     db_path = tmp_path / "inventory.db"
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute("CREATE TABLE warehouse (id INTEGER PRIMARY KEY, name TEXT)")
     ensure_inventory_check_columns(db_path=str(db_path))
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         assert conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
             " AND name='inventory_check_item'"
@@ -145,10 +146,15 @@ def test_missing_table_skips_without_error(tmp_path):
 
 
 def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
-    """接线：生产启动脚本默认 WMS_NO_DB_TOUCH=1 会跳过 auto_migrate_database，
-    ensure_inventory_check_columns 必须不受该开关影响。子进程 `import app`
-    模拟完整启动，校验盘点域缺列被补上（本次线上真 bug）。"""
-    db_path = _create_db_with_missing_columns(tmp_path / "inventory.db")
+    """仅跳过升级时，兼容维护仍补齐隔离库缺列。"""
+    from scripts.verify_db_guard import require_owned_test_profile
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory(dir=require_owned_test_profile()) as folder:
+        _verify_startup_columns(tmp_path, Path(folder))
+
+
+def _verify_startup_columns(tmp_path, folder):
+    db_path = _create_db_with_missing_columns(folder / "inventory.db")
 
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
@@ -180,6 +186,7 @@ sys.path.insert(0,str(root/'app'));sys.path.append(sysconfig.get_paths()['pureli
 import app
 with app.app.app_context():
  assert os.path.normcase(os.path.abspath(app.db.engine.url.database))==os.path.normcase(str(path))
+app._run_explicit_startup_maintenance()
 """
     output_path, error_path = tmp_path / 'startup-output.txt', tmp_path / 'startup-errors.txt'
     input_path = tmp_path / 'startup-empty-stdin.txt'

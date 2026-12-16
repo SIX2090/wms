@@ -13,7 +13,7 @@ ensure_excel_print_template_table 用独立 sqlite 连接、独立于迁移开�
 覆盖：
 - 缺表：老库无 department 表 → 补建，列与 Department 模型一致
 - 已有表：含数据时绝不重建、不删数据
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，表被补建
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，表被补建
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def test_ensure_department_table_startup_wiring_upgrade_only(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

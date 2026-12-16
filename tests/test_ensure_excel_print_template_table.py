@@ -16,7 +16,7 @@ ensure_print_job_columns 用独立 sqlite 连接、独立于迁移开关无条�
 - 单测：存量老库缺表时直接补建（列与索引齐全）
 - 幂等：重复执行无变化、已有数据不受影响
 - 已有表：表已存在时静默跳过、数据不动
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，缺表被补建
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，缺表被补建
 """
 from __future__ import annotations
 
@@ -163,7 +163,7 @@ def test_startup_wiring_creates_table_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

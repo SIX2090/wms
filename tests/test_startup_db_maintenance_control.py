@@ -39,11 +39,17 @@ def startup_fixture(env=None, marker=None):
     ns['_stock_txn_backfill_ready'] = lambda: probes.append('ready') or True
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     names = {'_env_flag', 'startup_db_touch_disabled', 'startup_db_upgrade_disabled',
-             '_run_startup_db_maintenance', 'initialize_database'}
+             '_run_startup_db_maintenance', '_run_explicit_startup_maintenance', 'initialize_database'}
     definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=definitions, type_ignores=[]), str(SOURCE), 'exec'), ns)
     steps = []
+    phase, = [n for n in definitions if n.name == '_run_explicit_startup_maintenance']
     for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            calls = {n.func.id for n in ast.walk(node)
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            assert not calls.intersection(set(CALLS) | {'_run_startup_db_maintenance'})
+    for node in phase.body:
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name):
             call = node.value
             if call.func.id in CALLS or call.func.id == '_run_startup_db_maintenance':
@@ -54,11 +60,11 @@ def startup_fixture(env=None, marker=None):
         ):
             steps.append(node)
     assert len(steps) == 19, 'Every existing startup maintenance site must remain covered'
-    return ns, events, probes, ast.Module(body=steps, type_ignores=[])
+    return ns, events, probes, ns['_run_explicit_startup_maintenance']
 
 def dispatch(fixture):
     ns, events, probes, steps = fixture
-    exec(compile(steps, str(SOURCE), 'exec'), ns)
+    steps()
     return events, probes
 
 @pytest.mark.parametrize('value', ['1', 'true', 'YES', ' on '])
@@ -129,3 +135,5 @@ def test_legacy_subprocess_fixture_explicitly_selects_upgrade_only_mode(filename
             assert isinstance(node.value,ast.Constant)
             flags[target.slice.value]=node.value.value
     assert flags=={'WMS_NO_DB_TOUCH':'0','WMS_SKIP_STARTUP_DB_UPGRADE':'1'}
+    assert any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+               and 'app._run_explicit_startup_maintenance()' in n.value for n in ast.walk(tree))

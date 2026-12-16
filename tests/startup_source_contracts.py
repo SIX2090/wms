@@ -1,9 +1,14 @@
-"""Locate actual module-level controlled startup dispatches, never strings."""
+"""Locate controlled dispatches in the explicit startup phase, never strings."""
 import ast
 
 def startup_dispatch_positions(source):
     positions={}
-    for node in ast.parse(source).body:
+    tree = ast.parse(source)
+    phases = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+              and n.name == '_run_explicit_startup_maintenance']
+    if len(phases) > 1:
+        raise ValueError('Duplicate startup phase')
+    for node in tree.body + (phases[0].body if phases else []):
         if not (isinstance(node,ast.Expr) and isinstance(node.value,ast.Call)):
             continue
         call=node.value

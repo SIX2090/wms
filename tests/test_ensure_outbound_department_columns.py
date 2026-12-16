@@ -21,7 +21,7 @@ auto_migrate_database，start_wms_auto.bat 连 fix_db_columns.py 都不跑。
 覆盖（department 缺表部分见 tests/test_ensure_department_table.py）：
 - 缺列：老库无 department_id/picker → 补齐，存量数据不受影响
 - 幂等：重复执行无变化；已有列不动
-- 接线：子进程 `import app` + WMS_NO_DB_TOUCH=1 模拟生产启动，表与列都被补上
+- 接线：子进程显式启动维护 + WMS_SKIP_STARTUP_DB_UPGRADE=1 模拟生产启动，表与列都被补上
 """
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app"],
+        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,
