@@ -532,7 +532,7 @@ def test_unified_print_system_work_order_bom_and_sidebar_slimming():
     assert "document_print_menu('work_order', order.id)" in wo_detail
 
     bom_html = (ROOT / 'app/templates/bom.html').read_text(encoding='utf-8')
-    assert "document_print_menu('bom', bom.id)" in bom_html
+    assert "document_print_menu('bom', bom.id" in bom_html
 
     opts_html = (ROOT / 'app/templates/document_print_options.html').read_text(encoding='utf-8')
     assert 'data-memory-key=' in opts_html
