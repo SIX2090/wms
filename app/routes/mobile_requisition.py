@@ -436,15 +436,15 @@ def register_mobile_requisition_routes(app):
             if selected is None or selected.status != 'active':
                 return jsonify(status='error', success=False, msg='请选择有效且唯一的领料仓库'), 400
             req_query = req_query.filter(db.func.trim(ProductionRequisition.warehouse).in_(warehouse_aliases(selected)))
-        pending_reqs = req_query.order_by(
+        req_query = req_query.order_by(
             ProductionRequisition.date.desc(),
             ProductionRequisition.id.desc(),
-        ).all()
-
+        )
+        # 旧客户端一次取全。搜索时分批装入明细，仍按原拼接文本匹配所有批次。
         if q:
             q_lower = q.lower()
             filtered_reqs = []
-            for req in pending_reqs:
+            for req in req_query.yield_per(100):
                 haystack = ' '.join([
                     req.req_no or '',
                     req.production_order or '',
@@ -462,6 +462,8 @@ def register_mobile_requisition_routes(app):
                 if q_lower in haystack:
                     filtered_reqs.append(req)
             pending_reqs = filtered_reqs
+        else:
+            pending_reqs = req_query.all()
 
         wo_query = WorkOrder.query.options(
             joinedload(WorkOrder.material),
@@ -469,38 +471,36 @@ def register_mobile_requisition_routes(app):
             joinedload(WorkOrder.receipt_warehouse),
             selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.material),
         ).filter(WorkOrder.status.in_(('released', 'in_progress')))
+        if warehouse_filter:
+            wo_query = wo_query.filter(WorkOrder.issue_warehouse_id == selected.id)
         work_orders = wo_query.order_by(
             WorkOrder.planned_start_date.asc(),
             WorkOrder.id.desc(),
         ).all()
 
-        # 同时加载全仓待发领料草稿单号供每个在产工单汇总占用
-        all_wo_pending = ProductionRequisition.query.options(selectinload(ProductionRequisition.items)).filter(
-            ProductionRequisition.work_order_id.isnot(None),
-            ProductionRequisition.status == 'pending',
-        ).all()
-        wo_pending_nos = {}
+        if q:
+            work_orders = [wo for wo in work_orders if q_lower in ' '.join([
+                wo.work_order_no or '',
+                wo.material.code if wo.material else '',
+                wo.material.name if wo.material else '',
+                wo.issue_warehouse.name if wo.issue_warehouse else '',
+            ]).lower()]
+
+        # 仅查当前工单的占用。草稿不按搜索词或领料仓二次筛选，跨仓与旧空仓都要抵扣。
         wo_pending_items = {}
-        for pr in all_wo_pending:
-            wo_pending_items.setdefault(pr.work_order_id, []).append(pr)
-            wo_pending_nos.setdefault(pr.work_order_id, []).append(pr.req_no)
+        ids = [wo.id for wo in work_orders]
+        for start in range(0, len(ids), 500):
+            drafts = ProductionRequisition.query.options(selectinload(ProductionRequisition.items)).filter(
+                ProductionRequisition.work_order_id.in_(ids[start:start + 500]),
+                ProductionRequisition.status == 'pending',
+            ).order_by(ProductionRequisition.id).all()
+            for draft in drafts:
+                wo_pending_items.setdefault(draft.work_order_id, []).append(draft)
 
         wo_rows = []
-        q_lower = q.lower() if q else ''
         for wo in work_orders:
             wh_name = wo.issue_warehouse.name if wo.issue_warehouse else ''
-            if warehouse_filter and wo.issue_warehouse_id != selected.id:
-                continue
             fg = wo.material
-            if q_lower:
-                wo_hay = ' '.join([
-                    wo.work_order_no or '',
-                    fg.code if fg else '',
-                    fg.name if fg else '',
-                    wh_name,
-                ]).lower()
-                if q_lower not in wo_hay:
-                    continue
             raw_lines = [
                 {
                     'material_id': line.material_id,
@@ -524,7 +524,7 @@ def register_mobile_requisition_routes(app):
                 1 for ln in mobile_pushable_lines(raw_lines, wo_pending_items.get(wo.id, []))
                 if ln['remaining_to_issue'] > 1e-6
             )
-            nos = wo_pending_nos.get(wo.id, [])
+            nos = [draft.req_no for draft in wo_pending_items.get(wo.id, [])]
             wo_rows.append({
                 'id': wo.id,
                 'work_order_no': wo.work_order_no,
