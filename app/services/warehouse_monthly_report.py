@@ -1,11 +1,17 @@
 """只读仓库月报：按所选完整自然月期间、每种物料汇总库存事实。"""
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlencode
 
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
+from db import db
+from models import AfterSaleOutOrderItem, InOrderItem, Material, OutOrderItem, StockTransaction, Warehouse
+from services.ledger_references import _ledger_document_date_map
+from services.report_filters import _material_filter_clause, _supplier_filter_clause, _safe_float, _warehouse_scoped_txn_condition
+from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 FIELDS = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity')
 
@@ -26,35 +32,34 @@ def _month_period(filters):
 
 def build_warehouse_monthly_report(filters):
     """分页与输出共用期间物料行集；期初取期间前余额、期末取期间末余额。"""
-    import app as m
     # 说明放在表头；原字段仍保留在行数据中，兼容已有自定义模板。
-    columns = [column for column in m._warehouse_monthly_columns()
+    columns = [column for column in _warehouse_monthly_columns()
                if column['field'] not in ('remark', 'transaction_count')]
     start, end = _month_period(filters)
     summary = {'count': 0, 'material_count': 0, 'quantity': 0, 'amount': 0,
                'start_month': start.strftime('%Y-%m'), 'end_month': end.strftime('%Y-%m'),
                'unit_totals': []}
-    wid = filters.get('warehouse_id') or m.resolve_inventory_warehouse_id(
+    wid = filters.get('warehouse_id') or resolve_inventory_warehouse_id(
         filters.get('warehouse') or filters.get('warehouse_code'))
-    warehouse = m.db.session.get(m.Warehouse, wid) if wid else None
+    warehouse = db.session.get(Warehouse, wid) if wid else None
     if warehouse is None:
         return columns, [], summary
     scope = dict(filters, warehouse_id=warehouse.id, warehouse=warehouse.name,
                  warehouse_code=warehouse.code)
-    names, condition, wid = m._warehouse_scoped_txn_condition(scope)
-    query = m.Material.query.options(joinedload(m.Material.unit))
+    names, condition, wid = _warehouse_scoped_txn_condition(scope)
+    query = Material.query.options(joinedload(Material.unit))
     if filters.get('supplier_id'):
-        query = query.filter(m.Material.supplier_id == filters['supplier_id'])
-    supplier = m._supplier_filter_clause(filters.get('supplier'))
+        query = query.filter(Material.supplier_id == filters['supplier_id'])
+    supplier = _supplier_filter_clause(filters.get('supplier'))
     if supplier is not None:
-        query = query.join(m.Material.supplier).filter(supplier)
-    clause = m._material_filter_clause(filters.get('material_code'))
+        query = query.join(Material.supplier).filter(supplier)
+    clause = _material_filter_clause(filters.get('material_code'))
     if clause is not None:
         query = query.filter(clause)
     materials = {item.id: item for item in query.all()}
     if not materials:
         return columns, [], summary
-    transactions = m.StockTransaction.query
+    transactions = StockTransaction.query
     if condition is not None:
         transactions = transactions.filter(condition)
     opening = defaultdict(Decimal)
@@ -65,19 +70,19 @@ def build_warehouse_monthly_report(filters):
                     in_without_price=defaultdict(Decimal), out_without_price=defaultdict(Decimal))
     buckets = defaultdict(_new_bucket)
     last_id = 0
-    cutoff = m._month_end(end)
+    cutoff = _month_end(end)
     while True:
-        batch = transactions.filter(m.StockTransaction.id > last_id).order_by(m.StockTransaction.id).limit(500).all()
+        batch = transactions.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(500).all()
         if not batch:
             break
         last_id = batch[-1].id
-        batch = m._filter_txn_list_by_warehouse_scope(
+        batch = _filter_txn_list_by_warehouse_scope(
             [txn for txn in batch if txn.material_id in materials], names, wid,
             verify_transfer_scope=set(names) | {warehouse.name, warehouse.code},
             end_date=cutoff,
         )
-        dates = m._ledger_document_date_map(batch)
-        prices = m._monthly_txn_price_map(batch)
+        dates = _ledger_document_date_map(batch)
+        prices = _monthly_txn_price_map(batch)
         for txn in batch:
             day = dates.get(txn.id) or (txn.created_at or datetime.min).date()
             if day > cutoff:
@@ -94,7 +99,7 @@ def build_warehouse_monthly_report(filters):
                             else ('stock_transaction', txn.id))
             bucket['transaction_count'] += 1
             bucket['document_keys'].add(document_key)
-            if txn.reference_type in m.WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and txn.id not in prices:
+            if txn.reference_type in WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and txn.id not in prices:
                 bucket['in_without_price'][document_key] += incoming
                 bucket['out_without_price'][document_key] += outgoing
                 continue
@@ -154,3 +159,108 @@ def build_warehouse_monthly_report(filters):
                    quantity=float(sum(v['ending_quantity'] for v in totals.values())) if len(totals) <= 1 else None,
                    amount=float(sum((Decimal(str(r['inventory_amount'])) for r in rows), Decimal(0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)))
     return columns, rows, summary
+
+
+WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES = ('in_order', 'out_order', 'after_sale_out_order')
+
+
+def _warehouse_monthly_columns():
+    return [
+        {'field': 'material_code', 'title': '物料编码', 'link_field': 'ledger_url'},
+        {'field': 'material_name', 'title': '物料名称'},
+        {'field': 'spec', 'title': '规格型号'},
+        {'field': 'unit', 'title': '单位'},
+        {'field': 'beginning_quantity', 'title': '期初数量'},
+        {'field': 'in_quantity', 'title': '入库数量'},
+        {'field': 'out_quantity', 'title': '出库数量'},
+        {'field': 'ending_quantity', 'title': '期末结存'},
+        {'field': 'price', 'title': '单价', 'type': 'money'},
+        {'field': 'in_amount', 'title': '入库金额', 'type': 'money'},
+        {'field': 'out_amount', 'title': '出库金额', 'type': 'money'},
+        {'field': 'price_status', 'title': '原价状态'},
+        {'field': 'in_reference_amount', 'title': '入库缺价参考估值', 'type': 'money'},
+        {'field': 'out_reference_amount', 'title': '出库缺价参考估值', 'type': 'money'},
+        {'field': 'subcontract_in_estimate_amount', 'title': '其中：委外收货参考估值', 'type': 'money'},
+        {'field': 'subcontract_out_estimate_amount', 'title': '其中：委外收货冲回参考估值', 'type': 'money'},
+        {'field': 'inventory_amount', 'title': '库存金额', 'type': 'money'},
+        {'field': 'document_count', 'title': '单据数量'},
+        {'field': 'transaction_count', 'title': '流水数量'},
+        {'field': 'remark', 'title': '备注'},
+    ]
+
+
+def _month_start(value):
+    return value.replace(day=1)
+
+
+def _shift_month_start(month_start, offset):
+    month_index = month_start.month - 1 + offset
+    year = month_start.year + month_index // 12
+    month = month_index % 12 + 1
+    return date(year, month, 1)
+
+
+def _month_end(value):
+    return _shift_month_start(_month_start(value), 1) - timedelta(days=1)
+
+
+def _monthly_txn_price_map(transactions):
+    """批量解析月报流水的实际单价 {txn_id: unit_price}（BUG-2026-09-07-005）。
+
+    月报此前一律「数量 × 物料当前单价」估算金额，历史月份单价变动后失真。
+    有实际单价的来源单据按单据明细加权价（sum(amount)/sum(quantity)，
+    同单同物料多行合并）：in_order / out_order / after_sale_out_order；
+    无单价语义的类型（transfer/adjustment/check/opening/requisition 等）
+    与解析不到的行不出现在返回表。调用方区分预期有原价和无单据价语义的流水。
+    同一张单只发起一次分组聚合查询，避免逐行 N+1。
+    """
+    ref_groups = {}
+    for t in transactions:
+        if t.reference_type in WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and t.reference_id:
+            ref_groups.setdefault(t.reference_type, set()).add(t.reference_id)
+    price_maps = {}
+    if ref_groups.get('in_order'):
+        rows = db.session.query(
+            InOrderItem.in_order_id, InOrderItem.material_id,
+            func.coalesce(func.sum(InOrderItem.amount), 0),
+            func.coalesce(func.sum(InOrderItem.quantity), 0),
+        ).filter(InOrderItem.in_order_id.in_(ref_groups['in_order']))\
+         .group_by(InOrderItem.in_order_id, InOrderItem.material_id)\
+         .having(func.count(InOrderItem.amount) == func.count()).all()
+        price_maps['in_order'] = {
+            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
+            for oid, mid, amt, qty in rows
+        }
+    if ref_groups.get('out_order'):
+        rows = db.session.query(
+            OutOrderItem.out_order_id, OutOrderItem.material_id,
+            func.coalesce(func.sum(OutOrderItem.amount), 0),
+            func.coalesce(func.sum(OutOrderItem.quantity), 0),
+        ).filter(OutOrderItem.out_order_id.in_(ref_groups['out_order']))\
+         .group_by(OutOrderItem.out_order_id, OutOrderItem.material_id)\
+         .having(func.count(OutOrderItem.amount) == func.count()).all()
+        price_maps['out_order'] = {
+            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
+            for oid, mid, amt, qty in rows
+        }
+    if ref_groups.get('after_sale_out_order'):
+        rows = db.session.query(
+            AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id,
+            func.coalesce(func.sum(AfterSaleOutOrderItem.amount), 0),
+            func.coalesce(func.sum(AfterSaleOutOrderItem.quantity), 0),
+        ).filter(AfterSaleOutOrderItem.after_sale_out_order_id.in_(ref_groups['after_sale_out_order']))\
+         .group_by(AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id)\
+         .having(func.count(AfterSaleOutOrderItem.amount) == func.count()).all()
+        price_maps['after_sale_out_order'] = {
+            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
+            for oid, mid, amt, qty in rows
+        }
+    prices = {}
+    for t in transactions:
+        mapping = price_maps.get(t.reference_type)
+        if not mapping:
+            continue
+        price = mapping.get((t.reference_id, t.material_id))
+        if price is not None:
+            prices[t.id] = price
+    return prices

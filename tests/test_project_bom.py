@@ -491,7 +491,8 @@ def test_use_variance_reads_versioned_engineering_plan_once(project):
         db.session.add(models.ProductionRequisitionItem(requisition_id=req.id, material_id=material.id, quantity=quantity))
     db.session.flush()
     module = ast.parse((Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8'))
-    functions = [node for node in module.body if isinstance(node, ast.FunctionDef)
+    report_filters = ast.parse((Path(__file__).resolve().parents[1] / 'app/services/report_filters.py').read_text(encoding='utf-8'))
+    functions = [node for node in module.body + report_filters.body if isinstance(node, ast.FunctionDef)
                  and node.name in ('_safe_float', '_build_requisition_variance_report')]
     scope = dict(db=db, joinedload=joinedload, selectinload=selectinload,
                  _statement_scope_ready=lambda _: True, _requisition_return_map=lambda *args, **kw: ({}, {}),

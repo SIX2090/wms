@@ -134,9 +134,25 @@ def test_get_warehouse_scoped_material_ids():
     assert callable(get_warehouse_scoped_material_ids)
 
 
+def test_sort_key():
+    """相同键保持原顺序，数值按大小，文本忽略大小写，升序空值置后。"""
+    sort_rows = _extract_functions_from_file('app/services/report_filters.py', ('_sort_rows',))['_sort_rows']
+    rows = [
+        {'id': 1, 'code': 'b', 'qty': 10},
+        {'id': 2, 'code': 'A', 'qty': 2},
+        {'id': 3, 'code': 'a', 'qty': 2},
+        {'id': 4, 'code': None, 'qty': None},
+    ]
+    for field in ('code', 'qty'):
+        assert [r['id'] for r in sort_rows(rows, field, 'asc')] == [2, 3, 1, 4]
+    assert [r['id'] for r in sort_rows(rows, 'qty', 'desc')] == [4, 1, 2, 3]
+    assert [r['id'] for r in rows] == [1, 2, 3, 4]
+
+
 def test_sort_report_rows():
     """A9：库存台账（ledger）严禁按列重排破坏累计结存，其余报表正常排序。"""
-    ns = _extract_functions_from_file('app/app.py', ('_sort_rows', 'sort_report_rows'))
+    sort = _extract_functions_from_file('app/services/report_filters.py', ('_sort_rows',))
+    ns = _extract_functions_from_file('app/app.py', ('sort_report_rows',), sort)
     sort_report_rows = ns['sort_report_rows']
 
     ledger_rows = [

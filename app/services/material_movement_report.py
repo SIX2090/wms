@@ -6,6 +6,11 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import joinedload
 
+from db import db
+from models import Material, StockTransaction, Warehouse
+from services.ledger_references import _ledger_document_date_map
+from services.report_filters import _material_filter_clause, _sort_rows, _warehouse_scoped_txn_condition
+from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 
 QUANTITY_FIELDS = ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity')
@@ -34,53 +39,52 @@ def _columns():
 
 def warehouse_material_balances(filters, *, category_filter=None, load_category=False, net_corrections=False):
     """按仓库及业务日期归集每种物料的期初、入库和发出数量。"""
-    import app as m
 
     start, end = filters.get('start_date'), filters.get('end_date')
     if start and end and start > end:
         raise ValueError('结束日期不能早于开始日期')
     warehouse_id = filters.get('warehouse_id')
     if not warehouse_id:
-        warehouse_id = m.resolve_inventory_warehouse_id(filters.get('warehouse') or filters.get('warehouse_code'))
-    warehouse = m.db.session.get(m.Warehouse, warehouse_id) if warehouse_id else None
+        warehouse_id = resolve_inventory_warehouse_id(filters.get('warehouse') or filters.get('warehouse_code'))
+    warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
     if warehouse is None:
         return warehouse, {}, {}
     scope = {**filters, 'warehouse_id': warehouse.id,
              'warehouse': warehouse.name, 'warehouse_code': warehouse.code}
-    loc_names, condition, wid = m._warehouse_scoped_txn_condition(scope)
+    loc_names, condition, wid = _warehouse_scoped_txn_condition(scope)
 
-    materials_query = m.Material.query.options(joinedload(m.Material.unit))
+    materials_query = Material.query.options(joinedload(Material.unit))
     if load_category:
-        materials_query = materials_query.options(joinedload(m.Material.category))
+        materials_query = materials_query.options(joinedload(Material.category))
     if category_filter is not None:
         materials_query = materials_query.filter(category_filter)
-    material_clause = m._material_filter_clause(filters.get('material_code'))
+    material_clause = _material_filter_clause(filters.get('material_code'))
     if material_clause is not None:
         materials_query = materials_query.filter(material_clause)
     materials = {material.id: material for material in materials_query.all()}
     if not materials:
         return warehouse, {}, {}
-    query = m.StockTransaction.query
+    query = StockTransaction.query
     if condition is not None:
         query = query.filter(condition)
     if material_clause is not None or category_filter is not None:
-        query = query.filter(m.StockTransaction.material_id.in_(
-            materials_query.with_entities(m.Material.id)))
+        query = query.filter(StockTransaction.material_id.in_(
+            materials_query.with_entities(Material.id)))
 
     balances = {}
     last_id = 0
     while True:
         # keyset 分批取全，避免台账明细 50000 行显示上限截断余额。
-        batch = query.filter(m.StockTransaction.id > last_id).order_by(m.StockTransaction.id).limit(500).all()
+        batch = query.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(500).all()
         if not batch:
             break
         last_id = batch[-1].id
-        batch = m._filter_txn_list_by_warehouse_scope(
+        batch = _filter_txn_list_by_warehouse_scope(
             batch, loc_names, wid,
             verify_transfer_scope=(set(loc_names) | {warehouse.name, warehouse.code}) if net_corrections else None,
             end_date=end,
         )
-        dates = m._ledger_document_date_map(batch)
+        dates = _ledger_document_date_map(batch)
         for transaction in batch:
             mid = transaction.material_id
             if mid not in materials:
@@ -106,7 +110,6 @@ def warehouse_material_balances(filters, *, category_filter=None, load_category=
 
 def _sql_paged_material_movement_report(filters):
     """按库存台账同源归属和业务日期取全，再按物料分页；无明细截断。"""
-    import app as m
 
     columns = _columns()
     start, end = filters.get('start_date'), filters.get('end_date')
@@ -131,7 +134,7 @@ def _sql_paged_material_movement_report(filters):
             totals[unit][key] += value
     # 同值保持编码顺序，排序、分页、导出都使用这一完整行集。
     rows.sort(key=lambda row: row['material_code'])
-    rows = m._sort_rows(rows, filters.get('sort_field'), filters.get('sort_order'))
+    rows = _sort_rows(rows, filters.get('sort_field'), filters.get('sort_order'))
     total = len(rows)
     summary = {'count': total, 'unit_totals': [
         {'unit': unit, **{key: float(value) for key, value in values.items()}}

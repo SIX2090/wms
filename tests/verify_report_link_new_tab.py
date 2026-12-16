@@ -61,7 +61,7 @@ def test_t2_url_builder_returns_flask_routes():
 
 def test_t3_reference_links_covers_main_order_types():
     """REPORT_REFERENCE_LINKS 必须覆盖主流单据类型，库存台账可点入 in_order/out_order。"""
-    src = _app_text()
+    src = (WORKSPACE / "app/services/ledger_references.py").read_text(encoding="utf-8")
     m = re.search(r"REPORT_REFERENCE_LINKS\s*=\s*\{(.*?)\n\}", src, re.DOTALL)
     assert m, "REPORT_REFERENCE_LINKS 配置未找到"
     body = m.group(1)

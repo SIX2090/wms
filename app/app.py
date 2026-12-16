@@ -27908,20 +27908,7 @@ REFERENCE_TYPE_LABELS = {
     'subcontract_receive': '委外入库单',
     'requisition': '工单领料单',
 }
-REPORT_REFERENCE_LINKS = {
-    'in_order': {'model': InOrder, 'number': 'order_no', 'endpoint': 'in_order_detail'},
-    'out_order': {'model': OutOrder, 'number': 'order_no', 'endpoint': 'out_order_detail'},
-    'after_sale_out_order': {'model': AfterSaleOutOrder, 'number': 'order_no', 'endpoint': 'after_sale_out_detail'},
-    'check': {'model': InventoryCheck, 'number': 'check_no', 'endpoint': 'check_detail'},
-    'inventory_check': {'model': InventoryCheck, 'number': 'check_no', 'endpoint': 'check_detail'},
-    'inventory_check_scan': {'model': InventoryCheckScan, 'number': 'check_no', 'endpoint': None},
-    'transfer': {'model': TransferOrder, 'number': 'transfer_no', 'endpoint': 'transfer_detail'},
-    'adjustment': {'model': AdjustmentOrder, 'number': 'adjustment_no', 'endpoint': 'adjustment_detail'},
-    'subcontract': {'model': SubcontractOrder, 'number': 'order_no', 'endpoint': 'subcontract_detail'},
-    'subcontract_issue': {'model': SubcontractIssue, 'number': 'issue_no', 'endpoint': 'subcontract_issue_detail_fragment'},
-    'subcontract_receive': {'model': SubcontractReceive, 'number': 'receive_no', 'endpoint': 'subcontract_receive_detail_fragment'},
-    'requisition': {'model': ProductionRequisition, 'number': 'req_no', 'endpoint': 'requisition_detail'},
-}
+from services.ledger_references import REPORT_REFERENCE_LINKS
 
 def _get_report_definition(report_type, business_type=None):
     definition = REPORT_DEFINITIONS.get(report_type)
@@ -27929,11 +27916,7 @@ def _get_report_definition(report_type, business_type=None):
         return dict(definition, title=f'{business_type}明细报表')
     return definition
 
-def _shift_month_start(month_start, offset):
-    month_index = month_start.month - 1 + offset
-    year = month_start.year + month_index // 12
-    month = month_index % 12 + 1
-    return date(year, month, 1)
+from services.warehouse_monthly_report import _shift_month_start
 
 def build_report_dashboard_context(warehouse):
     # AI_FIX_TASK: AI-BROWSER-AUDIT-FIX-20261031-003
@@ -28148,11 +28131,7 @@ def build_report_dashboard_context(warehouse):
     }
     return stats, chart_data
 
-def _safe_float(value):
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
+from services.report_filters import _safe_float
 
 def _parse_date_arg(name):
     value = (request.args.get(name) or '').strip()
@@ -28635,19 +28614,7 @@ def _build_report_excel_download(report_type, filters):
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
-def _sort_rows(rows, sort_field, sort_order):
-    if not sort_field or not rows or sort_field not in rows[0]:
-        return rows
-
-    def sort_key(row):
-        value = row.get(sort_field)
-        if value is None:
-            return (1, '')
-        if isinstance(value, (int, float)):
-            return (0, value)
-        return (0, str(value).lower())
-
-    return sorted(rows, key=sort_key, reverse=(sort_order == 'desc'))
+from services.report_filters import _sort_rows
 
 
 def sort_report_rows(report_type, rows, sort_field, sort_order):
@@ -28832,29 +28799,7 @@ def _ledger_columns():
         {'field': 'remark', 'title': '备注'},
     ]
 
-def _warehouse_monthly_columns():
-    return [
-        {'field': 'material_code', 'title': '物料编码', 'link_field': 'ledger_url'},
-        {'field': 'material_name', 'title': '物料名称'},
-        {'field': 'spec', 'title': '规格型号'},
-        {'field': 'unit', 'title': '单位'},
-        {'field': 'beginning_quantity', 'title': '期初数量'},
-        {'field': 'in_quantity', 'title': '入库数量'},
-        {'field': 'out_quantity', 'title': '出库数量'},
-        {'field': 'ending_quantity', 'title': '期末结存'},
-        {'field': 'price', 'title': '单价', 'type': 'money'},
-        {'field': 'in_amount', 'title': '入库金额', 'type': 'money'},
-        {'field': 'out_amount', 'title': '出库金额', 'type': 'money'},
-        {'field': 'price_status', 'title': '原价状态'},
-        {'field': 'in_reference_amount', 'title': '入库缺价参考估值', 'type': 'money'},
-        {'field': 'out_reference_amount', 'title': '出库缺价参考估值', 'type': 'money'},
-        {'field': 'subcontract_in_estimate_amount', 'title': '其中：委外收货参考估值', 'type': 'money'},
-        {'field': 'subcontract_out_estimate_amount', 'title': '其中：委外收货冲回参考估值', 'type': 'money'},
-        {'field': 'inventory_amount', 'title': '库存金额', 'type': 'money'},
-        {'field': 'document_count', 'title': '单据数量'},
-        {'field': 'transaction_count', 'title': '流水数量'},
-        {'field': 'remark', 'title': '备注'},
-    ]
+from services.warehouse_monthly_report import _warehouse_monthly_columns
 
 def _purchase_order_execution_columns():
     return [
@@ -29688,58 +29633,10 @@ def _ledger_contract_no_map(transactions):
     return result
 
 
-def _ledger_document_date_getters():
-    """reference_type -> 来源单据 model（这些模型都带 `date` 单据日期字段）。
-
-    BUG-2026-09-24-001：台账明细的「日期」列必须显示**单据日期**而非流水创建时间
-    （created_at）。补录/批量导入/迁移时单据日期与流水时间常不一致——例如 8 月的单
-    9 月才录入，台账若显示 created_at 会把历史单据错排到录入当天，对账对不上。
-    映射直接复用 REPORT_REFERENCE_LINKS 的 model（避免另起一套映射又漏改一处），
-    并补两个 REPORT_REFERENCE_LINKS 未含但流水会出现的类型：期初单、销售单。
-    """
-    getters = {k: v['model'] for k, v in REPORT_REFERENCE_LINKS.items()}
-    getters['opening_stock'] = OpeningStock
-    getters['sales'] = SalesOrder
-    return getters
+from services.ledger_references import _ledger_document_date_getters
 
 
-def _ledger_document_date_map(transactions):
-    """流水 -> 单据日期（date 对象），返回 {txn_id: date}（BUG-2026-09-24-001）。
-
-    无来源单据（reference_type/reference_id 缺失或查不到）的流水不入 map，
-    调用方退回 transaction.created_at.date() 兜底——与日期显示口径一致：
-    有单据用单据日期、无单据用流水时间。
-    批量查询：按 reference_type 分组 + ``id.in_(...)`` 一次取回，与
-    _ledger_source_warehouse_map / _ledger_contract_no_map 同款范式，
-    台账上限 5 万行时避免逐行回查。
-    """
-    result = {}
-    by_type = {}
-    for t in transactions:
-        if not t.reference_type or not t.reference_id:
-            continue
-        if (t.reference_type == 'opening_stock' and t.reference_id == t.material_id
-                and getattr(t, 'remark', None) == '新增物料初始库存'):
-            continue
-        by_type.setdefault(t.reference_type, []).append(t)
-    if not by_type:
-        return result
-    getters = _ledger_document_date_getters()
-    for ref_type, txns in by_type.items():
-        model = getters.get(ref_type)
-        if not model:
-            continue
-        ids = list({t.reference_id for t in txns})
-        doc_map = {}
-        for d in model.query.filter(model.id.in_(ids)).all():
-            doc_map[d.id] = d
-        for t in txns:
-            doc = doc_map.get(t.reference_id)
-            if ref_type == 'opening_stock' and doc is not None and getattr(doc, 'material_id', None) != t.material_id:
-                continue
-            if doc is not None and getattr(doc, 'date', None) is not None:
-                result[t.id] = doc.date
-    return result
+from services.ledger_references import _ledger_document_date_map
 
 
 def _stock_txn_backfill_ready():
@@ -29873,51 +29770,7 @@ except Exception:
         'stock_transaction.warehouse_id 启动回填失败（下次启动重试）')
 
 
-def _warehouse_scoped_txn_condition(filters):
-    """按仓库过滤 StockTransaction 的 SQL 条件（台账/月报/库存汇总共用口径）。
-
-    返回 (loc_names, condition, warehouse_id)：
-    - 未选仓库或单仓库：([], None, None)——不按仓库过滤。单仓库时全部流水必属该仓库
-      （含历史空 location 流水，BUG-2026-08-27-002 口径）。
-    - 多仓库：loc_names 为归属唯一的仓库名、编码或库位名，
-      warehouse_id = 所选仓库主键。C-2026-08-27（治本）：condition 优先走
-      warehouse_id 外键精确命中（B 步骤后新流水与已回填历史行），未回填行
-      （warehouse_id IS NULL）退回 location 字符串兜底，并放行空 location 流水
-      （BUG-2026-08-27-003/004），由调用方用 _filter_txn_list_by_warehouse_scope
-      按来源单据仓库归属过滤。仓库解析失败（wid=None）时整体降级为 location 口径。
-
-    台账与月报此前各持一份过滤逻辑、多次修复漏改一处（BUG-2026-08-27-004 的直接起因），
-    现统一收拢到本函数，改口径只改这里。
-    """
-    if not (filters.get('warehouse') or filters.get('warehouse_id')):
-        return [], None, None
-    if Warehouse.query.count() == 1:
-        return [], None, None
-    wid = resolve_inventory_warehouse_id(
-        filters.get('warehouse_id') or filters.get('warehouse') or filters.get('warehouse_code'))
-    loc_names = _warehouse_location_filter_values(wid, filters.get('warehouse'), filters.get('warehouse_code'))
-    if not loc_names and wid is None:
-        return [], None, None
-    if wid is not None:
-        # C-2026-08-27：外键精确命中优先；未回填行退回 location 字符串兜底。
-        condition = db.or_(
-            StockTransaction.warehouse_id == wid,
-            db.and_(
-                StockTransaction.warehouse_id.is_(None),
-                db.or_(
-                    func.trim(StockTransaction.location).in_(loc_names),
-                    StockTransaction.location.is_(None),
-                    func.trim(StockTransaction.location) == '',
-                ),
-            ),
-        )
-    else:
-        condition = db.or_(
-            func.trim(StockTransaction.location).in_(loc_names),
-            StockTransaction.location.is_(None),
-            StockTransaction.location == '',
-        )
-    return loc_names, condition, wid
+from services.report_filters import _warehouse_scoped_txn_condition
 
 
 LEDGER_ROW_LIMIT = 50000
@@ -31039,11 +30892,9 @@ def _build_ledger_report(filters):
     }
     return _ledger_columns(), rows, summary
 
-def _month_start(value):
-    return value.replace(day=1)
+from services.warehouse_monthly_report import _month_start
 
-def _month_end(value):
-    return _shift_month_start(_month_start(value), 1) - timedelta(days=1)
+from services.warehouse_monthly_report import _month_end
 
 def _iter_month_starts(start_month, end_month):
     current = start_month
@@ -31061,69 +30912,10 @@ def _is_inbound_transaction(transaction_type, quantity):
     return _safe_float(quantity) >= 0
 
 
-WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES = ('in_order', 'out_order', 'after_sale_out_order')
+from services.warehouse_monthly_report import WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES
 
 
-def _monthly_txn_price_map(transactions):
-    """批量解析月报流水的实际单价 {txn_id: unit_price}（BUG-2026-09-07-005）。
-
-    月报此前一律「数量 × 物料当前单价」估算金额，历史月份单价变动后失真。
-    有实际单价的来源单据按单据明细加权价（sum(amount)/sum(quantity)，
-    同单同物料多行合并）：in_order / out_order / after_sale_out_order；
-    无单价语义的类型（transfer/adjustment/check/opening/requisition 等）
-    与解析不到的行不出现在返回表。调用方区分预期有原价和无单据价语义的流水。
-    同一张单只发起一次分组聚合查询，避免逐行 N+1。
-    """
-    ref_groups = {}
-    for t in transactions:
-        if t.reference_type in WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES and t.reference_id:
-            ref_groups.setdefault(t.reference_type, set()).add(t.reference_id)
-    price_maps = {}
-    if ref_groups.get('in_order'):
-        rows = db.session.query(
-            InOrderItem.in_order_id, InOrderItem.material_id,
-            func.coalesce(func.sum(InOrderItem.amount), 0),
-            func.coalesce(func.sum(InOrderItem.quantity), 0),
-        ).filter(InOrderItem.in_order_id.in_(ref_groups['in_order']))\
-         .group_by(InOrderItem.in_order_id, InOrderItem.material_id)\
-         .having(func.count(InOrderItem.amount) == func.count()).all()
-        price_maps['in_order'] = {
-            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
-            for oid, mid, amt, qty in rows
-        }
-    if ref_groups.get('out_order'):
-        rows = db.session.query(
-            OutOrderItem.out_order_id, OutOrderItem.material_id,
-            func.coalesce(func.sum(OutOrderItem.amount), 0),
-            func.coalesce(func.sum(OutOrderItem.quantity), 0),
-        ).filter(OutOrderItem.out_order_id.in_(ref_groups['out_order']))\
-         .group_by(OutOrderItem.out_order_id, OutOrderItem.material_id)\
-         .having(func.count(OutOrderItem.amount) == func.count()).all()
-        price_maps['out_order'] = {
-            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
-            for oid, mid, amt, qty in rows
-        }
-    if ref_groups.get('after_sale_out_order'):
-        rows = db.session.query(
-            AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id,
-            func.coalesce(func.sum(AfterSaleOutOrderItem.amount), 0),
-            func.coalesce(func.sum(AfterSaleOutOrderItem.quantity), 0),
-        ).filter(AfterSaleOutOrderItem.after_sale_out_order_id.in_(ref_groups['after_sale_out_order']))\
-         .group_by(AfterSaleOutOrderItem.after_sale_out_order_id, AfterSaleOutOrderItem.material_id)\
-         .having(func.count(AfterSaleOutOrderItem.amount) == func.count()).all()
-        price_maps['after_sale_out_order'] = {
-            (oid, mid): (_safe_float(amt) / _safe_float(qty) if _safe_float(qty) else None)
-            for oid, mid, amt, qty in rows
-        }
-    prices = {}
-    for t in transactions:
-        mapping = price_maps.get(t.reference_type)
-        if not mapping:
-            continue
-        price = mapping.get((t.reference_id, t.material_id))
-        if price is not None:
-            prices[t.id] = price
-    return prices
+from services.warehouse_monthly_report import _monthly_txn_price_map
 
 def _build_warehouse_monthly_report(filters):
     from services.warehouse_monthly_report import build_warehouse_monthly_report

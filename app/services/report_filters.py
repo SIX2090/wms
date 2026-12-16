@@ -1,9 +1,9 @@
 """报表查询与采购实收共用的仓库、物料及供应商条件。"""
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from db import db
-from models import Material, Supplier, Warehouse
-from services.stock_primitives import ReportFilterError
+from models import Material, StockTransaction, Supplier, Warehouse
+from services.stock_primitives import ReportFilterError, _warehouse_location_filter_values, resolve_inventory_warehouse_id
 from services.warehouse_identity import warehouse_aliases
 
 
@@ -55,3 +55,72 @@ def _document_warehouse_scope(model, filters):
         return model.warehouse.in_(aliases)
     return document_warehouse_filter(
         model, filters.get('warehouse'), filters.get('warehouse_code'))
+
+
+def _sort_rows(rows, sort_field, sort_order):
+    if not sort_field or not rows or sort_field not in rows[0]:
+        return rows
+
+    def sort_key(row):
+        value = row.get(sort_field)
+        if value is None:
+            return (1, '')
+        if isinstance(value, (int, float)):
+            return (0, value)
+        return (0, str(value).lower())
+
+    return sorted(rows, key=sort_key, reverse=(sort_order == 'desc'))
+
+
+def _warehouse_scoped_txn_condition(filters):
+    """按仓库过滤 StockTransaction 的 SQL 条件（台账/月报/库存汇总共用口径）。
+
+    返回 (loc_names, condition, warehouse_id)：
+    - 未选仓库或单仓库：([], None, None)——不按仓库过滤。单仓库时全部流水必属该仓库
+      （含历史空 location 流水，BUG-2026-08-27-002 口径）。
+    - 多仓库：loc_names 为归属唯一的仓库名、编码或库位名，
+      warehouse_id = 所选仓库主键。C-2026-08-27（治本）：condition 优先走
+      warehouse_id 外键精确命中（B 步骤后新流水与已回填历史行），未回填行
+      （warehouse_id IS NULL）退回 location 字符串兜底，并放行空 location 流水
+      （BUG-2026-08-27-003/004），由调用方用 _filter_txn_list_by_warehouse_scope
+      按来源单据仓库归属过滤。仓库解析失败（wid=None）时整体降级为 location 口径。
+
+    台账与月报此前各持一份过滤逻辑、多次修复漏改一处（BUG-2026-08-27-004 的直接起因），
+    现统一收拢到本函数，改口径只改这里。
+    """
+    if not (filters.get('warehouse') or filters.get('warehouse_id')):
+        return [], None, None
+    if Warehouse.query.count() == 1:
+        return [], None, None
+    wid = resolve_inventory_warehouse_id(
+        filters.get('warehouse_id') or filters.get('warehouse') or filters.get('warehouse_code'))
+    loc_names = _warehouse_location_filter_values(wid, filters.get('warehouse'), filters.get('warehouse_code'))
+    if not loc_names and wid is None:
+        return [], None, None
+    if wid is not None:
+        # C-2026-08-27：外键精确命中优先；未回填行退回 location 字符串兜底。
+        condition = db.or_(
+            StockTransaction.warehouse_id == wid,
+            db.and_(
+                StockTransaction.warehouse_id.is_(None),
+                db.or_(
+                    func.trim(StockTransaction.location).in_(loc_names),
+                    StockTransaction.location.is_(None),
+                    func.trim(StockTransaction.location) == '',
+                ),
+            ),
+        )
+    else:
+        condition = db.or_(
+            func.trim(StockTransaction.location).in_(loc_names),
+            StockTransaction.location.is_(None),
+            StockTransaction.location == '',
+        )
+    return loc_names, condition, wid
+
+
+def _safe_float(value):
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
