@@ -1932,3 +1932,10 @@
 - 修复与同类点已排查：严格保持零 DDL、零改动 `base.html`、零新增 `!important`、完整保留全部原有 `onclick`/`id`/`href`/`data-*`/`aria-label`/权限条件与 `body_class` 标记。全部 15 个模板（`work_order_list.html`、`requisition.html`、`subcontract.html`、`subcontract_issue.html`、`subcontract_receive.html`、`adjustment.html`、`transfer.html`、`check.html`、`after_sale_out.html`、`sales_outbound_list.html`、`opening_stock_list.html`、`sales_quote_list.html`、`print_template_center.html`、`category.html`、`contract.html`）统一启用 `wms-no-global-actionbar wms-unified-page`、规范 `.wms-action-bar` 主次顺序（主色新增居左 + 导出/高频次动作 + 统一 `wms_more_dropdown` 收纳导入/下载模板/批量与高危删除）并将超宽行操作列收口为 `.wms-row-actions` + `wms_row_more_dropdown`。改动涉及模板，**生产需重启 WMS 服务生效**。版本号递增至 `2026.12.328`。
 - 回归：新增 `tests/test_unified_page_chrome_batch3_20261216.py`，同步回归前两批及全套关联离线测试、`lint_wms_rules.py`、`lint_no_raw_post_fetch.py` 与 `check_guidance.py`。
 - 生效确认：待确认（推送并完成三项远端 CI 全绿及生产独立封存部署后更新）。
+
+### BUG-2026-12-16-017: U05 标签预览和下载丢失所选仓库
+
+- 根因与危害：BUG-2026-12-16-010 补齐首屏后，异步 Excel 请求仍漏传仓库，副仓零库存可能印出全仓量。
+- 修复与同类点已排查：首屏、标签预览与下载复用原库存服务，校验仓库或重查入库来源行。检查单据详情、条码、签名与物料列表，匿名禁止另选范围，历史未知来源不展示汇总量。生产需重启 WMS 服务生效。
+- 回归：test_label_excel_direct_preview、test_batch_label_template_loading_runtime、test_bug_2026_08_24_002_ptoken_resource_binding。四仓 2/0 和 2/5、失效参数、签名及实际 Excel 单元格。撤回修复后反例失败。
+- 生效确认：待确认，2026-12-16 仅隔离验证，待目标 CI 和另行授权部署后现场核验。

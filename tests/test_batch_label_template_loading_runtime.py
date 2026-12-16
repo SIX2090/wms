@@ -209,3 +209,17 @@ def test_manual_print_waits_for_current_template_ready():
 
 def test_anonymous_signed_print_page_renders_default_excel_labels_with_ptoken():
     run('token')
+
+
+def test_selected_warehouse_is_sent_to_preview_and_export(monkeypatch):
+    js = PROGRAM.replace("await finish(previewUrl(11),excelLabels('Excel-A',90,50));",
+                         """const preview = calls.find(c=>c.url.startsWith('/label/excel_preview?')).url;
+  assert.equal(new URL(preview,'http://fixture').searchParams.get('warehouse_id'),'2');
+  await finish(preview,excelLabels('Excel-A',90,50));""").replace(
+        "assert.equal(url.pathname,'/label/batch_print_excel');",
+        "assert.equal(url.pathname,'/label/batch_print_excel');assert.equal(url.searchParams.get('warehouse_id'),'2');")
+    assert js.count("searchParams.get('warehouse_id')") >= 2
+    monkeypatch.setitem(run.__globals__, 'PROGRAM', js)
+    run('download', search='?warehouse_id=2', page_override=(
+        '{% set label_scope = {"warehouse_id": 2} %}' +
+        (ROOT / 'app/templates/print_batch_labels.html').read_text(encoding='utf8')))

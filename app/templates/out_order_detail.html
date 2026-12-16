@@ -1523,7 +1523,8 @@ function sendToPrintStation(jobType, targetId) {
 }
 
 function printLabel(materialId) {
-    window.open('{{ url_for("print_batch_labels") }}?ids=' + materialId, '_blank');
+    window.open('{{ url_for("print_batch_labels") }}?ids=' + materialId +
+        '&warehouse=' + encodeURIComponent({{ (order.warehouse or '')|tojson }}), '_blank');
 }
 
 // ==================== AI异常分析 ====================

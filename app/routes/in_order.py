@@ -4911,7 +4911,8 @@ def register_in_order_routes(app):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
         from app import InOrderItem, Material, price_dimension_enabled
-        from services.material_label import material_label_qr, resolve_label_material_stocks
+        from services.material_label import material_label_qr
+        from routes.label import _label_stock_context
         show_price = price_dimension_enabled()
         ids = request.args.get('ids', '').split(',')
         item_ids = [int(item_id) for item_id in ids if item_id.strip().isdigit()]
@@ -4925,15 +4926,7 @@ def register_in_order_routes(app):
             if item_ids else []
         )
         materials = [item.material for item in items if item.material]
-        warehouse_by_material = {
-            item.material.id: item.in_order.warehouse
-            for item in items
-            if item.material and item.in_order and item.in_order.warehouse
-        }
-        warehouse_param = (request.args.get('warehouse_id') or request.args.get('warehouse') or '').strip() or None
-        stock_by_material = resolve_label_material_stocks(
-            materials, warehouse=warehouse_param, warehouse_by_material=warehouse_by_material,
-        )
+        stock_by_material, label_scope = _label_stock_context(materials, source_items=items)
         # 与 print_batch_labels 保持一致：传入 materials_data 以便前端 MATERIALS 正确初始化。
         materials_data = [
             {
@@ -4946,7 +4939,7 @@ def register_in_order_routes(app):
                 'storage_location': getattr(m, 'storage_location', None) or '',
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
-                'stock': format_quantity(stock_by_material.get(m.id, 0.0)),
+                'stock': format_quantity(stock_by_material[m.id]) if m.id in stock_by_material else '',
                 'price': (str(m.price) if m.price else '') if show_price else '',
                 'barcode': m.code or '',
                 'date': datetime.now().strftime('%Y-%m-%d'),
@@ -4955,6 +4948,7 @@ def register_in_order_routes(app):
             for m in materials
         ]
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
+                               label_scope=label_scope,
                                show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 

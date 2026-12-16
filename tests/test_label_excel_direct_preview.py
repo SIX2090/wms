@@ -179,3 +179,57 @@ def test_unified_selector_switches_excel_and_back_and_blocks_stale_print(excel_l
     result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(payload),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('second', [0, 5])
+def test_label_stock_scope_through_workbook(excel_label_case, second):
+    import io
+    from openpyxl import load_workbook
+    from app import StockTransaction, Warehouse
+    from services.warehouse_stock_service import apply_stock_delta
+
+    client, tid, mids, path = excel_label_case
+    book = load_workbook(path)
+    book.active['A3'] = 'Q={item.stock}'
+    book.save(path)
+    book.close()
+    mid = int(mids.split(',')[0])
+    with app.app_context():
+        whs = [Warehouse(code=f'WH{i}', name=f'标签仓{i}', status='active') for i in range(4)]
+        whs[-1].status = 'disabled'
+        db.session.add_all(whs)
+        db.session.flush()
+        mat = db.session.get(Material, mid)
+        for wh, qty in zip(whs, (2, second)):
+            if qty:
+                ok, message = apply_stock_delta(mat, qty, transaction_type='in', warehouse=wh,
+                                                operator_id=User.query.first().id)
+                assert ok, message
+        db.session.commit()
+        expected = {wh.id: sum(row.quantity for row in StockTransaction.query.filter_by(
+            material_id=mid, warehouse_id=wh.id)) for wh in whs}
+        assert list(expected.values()) == [2, second, 0, 0]
+        first, other, _, inactive = expected
+        before = StockTransaction.query.count()
+    for params, value in [({'warehouse_id': first}, 2), ({'warehouse': 'WH1'}, second),
+                          ({'warehouse': '标签仓1'}, second), ({}, 2 + second)]:
+        query = dict(ids=mid, template_id=tid, **params)
+        html = client.get('/label/batch_print', query_string=query)
+        assert html.status_code == 200
+        if params:
+            assert 'name="warehouse_id" value="%s"' % (first if value == 2 else other) in html.text
+        preview = client.get('/label/excel_preview', query_string=query)
+        assert preview.status_code == 200
+        assert f'Q={value}' in [c['text'] for c in preview.json['labels'][0]['cells']]
+        response = client.get('/label/batch_print_excel', query_string={**query, 'copies': '2'})
+        assert response.status_code == 200
+        book = load_workbook(io.BytesIO(response.data))
+        assert [sheet['A3'].value for sheet in book] == [f'Q={value}'] * 2
+        book.close()
+    for bad in ('0', '999999', 'bad', inactive):
+        for endpoint in ('batch_print', 'excel_preview', 'batch_print_excel'):
+            assert client.get('/label/' + endpoint, query_string={
+                'warehouse_id': bad, 'ids': mid, 'template_id': tid}).status_code == 400
+    with app.app_context():
+        assert StockTransaction.query.count() == before
+        assert db.session.get(Material, mid).stock == 2 + second

@@ -193,3 +193,12 @@ def test_web_session_path_unchanged(client):
     assert client.get(f"/in_order/{ids['in_order']}/print").status_code == 200
     assert client.get(f"/material_archive/{ids['material']}/print").status_code == 200
     assert client.get(f"/label/batch_print?ids={ids['material']}").status_code == 200
+
+
+def test_label_token_cannot_change_stock_scope(client):
+    mid = _ids()['material']
+    _, token = _job_and_token('label', target_ids=str(mid))
+    for endpoint in ('batch_print', 'excel_preview', 'batch_print_excel'):
+        response = client.get('/label/' + endpoint, query_string={
+            'ids': mid, 'ptoken': token, 'warehouse_id': 1})
+        assert response.status_code == 403

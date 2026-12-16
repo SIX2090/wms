@@ -91,7 +91,8 @@ def register_label_barcode_routes(app):
     def print_labels(id):
         ids = [i.strip() for i in (request.args.get('ids') or '').split(',') if i.strip().isdigit()]
         if ids:
-            return redirect(url_for('print_batch_labels', ids=','.join(ids)))
+            scope = {key: request.args.getlist(key) for key in ('warehouse_id', 'warehouse') if key in request.args}
+            return redirect(url_for('print_batch_labels', ids=','.join(ids), **scope))
         return redirect(_LABEL_EXCEL_CENTER_URL)
 
     # pydantic:reason=已下线旧路由收口返回 410，不写入数据库

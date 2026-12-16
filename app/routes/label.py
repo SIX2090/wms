@@ -19,6 +19,59 @@ from flask_login import login_required
 from utils import format_quantity, print_token_or_login_required
 
 
+def _label_stock_context(materials, *, source_items=None):
+    """首屏、预览和下载只接受可复核的仓库或入库行，库存始终重新计算。"""
+    from flask_login import current_user
+    from models import InOrderItem, Warehouse
+    from sqlalchemy.orm import joinedload
+    from db import db
+    from services.material_label import resolve_label_material_stocks
+    from services.warehouse_identity import resolve_warehouse_text
+
+    keys = ('warehouse_id', 'warehouse', 'in_item_ids')
+    inputs = [(key, value.strip()) for key in keys for value in request.args.getlist(key)]
+    if inputs and not current_user.is_authenticated:
+        abort(403, description='签名标签不允许另选仓库或来源单')
+    if len(inputs) > 1:
+        abort(400, description='请只指定一个标签库存来源')
+    key, value = inputs[0] if inputs else (None, '')
+    if key in ('warehouse_id', 'warehouse'):
+        wh = None
+        if value.isascii() and value.isdecimal() and len(value) <= 18:
+            wh = db.session.get(Warehouse, int(value))
+        if key == 'warehouse' and wh is None:
+            wh = resolve_warehouse_text(value)
+        if wh is None or wh.status != 'active':
+            abort(400, description='请选择有效且唯一的启用仓库')
+        return resolve_label_material_stocks(materials, warehouse=wh), {'warehouse_id': wh.id}
+    if key == 'in_item_ids':
+        if source_items is not None:
+            abort(400, description='请勿重复指定标签来源')
+        raw = value.split(',')
+        if len(raw) > 500 or not all(v.isascii() and v.isdecimal() and len(v) <= 18 for v in raw):
+            abort(400, description='入库明细编号无效')
+        ids = {int(v) for v in raw}
+        source_items = InOrderItem.query.options(joinedload(InOrderItem.in_order)).filter(
+            InOrderItem.id.in_(ids)).all()
+        if len(source_items) != len(ids):
+            abort(400, description='找不到原入库明细')
+    if not source_items:
+        return resolve_label_material_stocks(materials), {}
+    if not {m.id for m in materials}.issubset({i.material_id for i in source_items}):
+        abort(400, description='标签物料与入库明细不匹配')
+    sources = {}
+    for item in source_items:
+        name = (item.in_order.warehouse or '').strip() if item.in_order else ''
+        if sources.setdefault(item.material_id, name) != name:
+            abort(400, description='同一物料来自不同仓库，请分仓打印')
+    # 历史空仓或无法匹配仓库的单据仍可打印物料信息，但不显示全仓库存。
+    warehouses = {name: resolve_warehouse_text(name) for name in set(sources.values())}
+    by_material = {mid: warehouses[name] for mid, name in sources.items()}
+    known = [m for m in materials if by_material.get(m.id)]
+    stocks = resolve_label_material_stocks(known, warehouse_by_material=by_material)
+    return stocks, {'in_item_ids': ','.join(str(i.id) for i in source_items)}
+
+
 def label_copy_rows(materials, ids, raw):
     """按请求中的物料顺序展开，不以库存数量推断标签数。"""
     unique = list(dict.fromkeys(ids))
@@ -44,7 +97,7 @@ def register_label_routes(app):
         from app import Material, price_dimension_enabled
         from flask_login import current_user
         show_price = current_user.is_authenticated and price_dimension_enabled()
-        from services.material_label import material_label_qr, resolve_label_material_stocks
+        from services.material_label import material_label_qr
         ids = request.args.get('ids', '').split(',')
         ids = [int(i) for i in ids if i.strip().isdigit()]
         materials = Material.query.options(
@@ -65,8 +118,7 @@ def register_label_routes(app):
                 abort(400, description=str(exc))
             by_id = {m.id: m for m in materials}
             materials = [by_id[key] for key in dict.fromkeys(ids)]
-        warehouse_param = (request.args.get('warehouse_id') or request.args.get('warehouse') or '').strip() or None
-        stock_by_material = resolve_label_material_stocks(materials, warehouse=warehouse_param)
+        stock_by_material, label_scope = _label_stock_context(materials)
         materials_data = []
         for m in materials:
             try:
@@ -83,7 +135,7 @@ def register_label_routes(app):
                 'storage_location': getattr(m, 'storage_location', None) or '',
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
-                'stock': format_quantity(stock_by_material.get(m.id, 0.0)),
+                'stock': format_quantity(stock_by_material[m.id]) if m.id in stock_by_material else '',
                 'price': str(m.price) if show_price and m.price is not None else '',
                 'barcode': m.code or '',
                 'date': datetime.now().strftime('%Y-%m-%d'),
@@ -94,7 +146,7 @@ def register_label_routes(app):
         # 避免 json.dumps + tojson 双重 JSON 化导致 MATERIALS 变成字符串，
         # 进而 MATERIALS.forEach 抛 TypeError，触发"加载失败/网络错误"。
         return render_template('print_batch_labels.html', materials=materials, materials_data=materials_data,
-                               label_total=sum(counts.values()),
+                               label_total=sum(counts.values()), label_scope=label_scope,
                                show_qr_base_controls=True,
                                qr_public_base=materials_data[0]['qrcode'].split('/mobile/material?')[0] if materials_data else '')
 
@@ -147,9 +199,7 @@ def register_label_routes(app):
             materials = label_copy_rows(materials, ids, request.args.get('copies'))
         except ValueError as exc:
             return jsonify(status='error', msg=str(exc)), 400
-        from services.material_label import resolve_label_material_stocks
-        warehouse_param = (request.args.get('warehouse_id') or request.args.get('warehouse') or '').strip() or None
-        stock_by_material = resolve_label_material_stocks(materials, warehouse=warehouse_param)
+        stock_by_material, label_scope = _label_stock_context(materials)
         today = datetime.now().strftime('%Y-%m-%d')
         rows = [dict(code=m.code or '', barcode=m.code or '', brand=m.brand or '',
                      name=m.name or '', spec=m.spec or '',
@@ -159,7 +209,7 @@ def register_label_routes(app):
                      supplier_name=m.supplier.name if m.supplier else '',
                      date=today,
                      price=str(m.price) if show_price and m.price is not None else '',
-                     stock=format_quantity(stock_by_material.get(m.id, 0.0)))
+                     stock=format_quantity(stock_by_material[m.id]) if m.id in stock_by_material else '')
                 for m in materials]
         try:
             if not path:
@@ -203,9 +253,7 @@ def register_label_routes(app):
                 materials = label_copy_rows(materials, ids, request.args.get('copies'))
         except ValueError as exc:
             return jsonify(status='error', msg=str(exc)), 400
-        from services.material_label import resolve_label_material_stocks
-        warehouse_param = (request.args.get('warehouse_id') or request.args.get('warehouse') or '').strip() or None
-        stock_by_material = resolve_label_material_stocks(materials, warehouse=warehouse_param)
+        stock_by_material, label_scope = _label_stock_context(materials)
         today = datetime.now().strftime('%Y-%m-%d')
         rows = []
         for m in materials:
@@ -218,7 +266,7 @@ def register_label_routes(app):
                 'unit_name': m.unit.name if m.unit else '',
                 'category_name': m.category.name if m.category else '',
                 'supplier_name': m.supplier.name if m.supplier else '',
-                'stock': format_quantity(stock_by_material.get(m.id, 0.0)),
+                'stock': format_quantity(stock_by_material[m.id]) if m.id in stock_by_material else '',
                 'price': str(m.price) if show_price and m.price is not None else '',
                 'barcode': m.code or '',
                 'date': today,

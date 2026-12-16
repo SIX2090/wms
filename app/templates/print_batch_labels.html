@@ -177,6 +177,9 @@
         {% endif %}
         <form method="get" action="{{ url_for('print_batch_labels') }}" class="d-flex gap-2 align-items-center flex-wrap w-100">
             <input type="hidden" name="ids" value="{{ materials_data | map(attribute='id') | join(',') }}">
+            {% for key, value in (label_scope|default({})).items() %}
+            <input type="hidden" name="{{ key }}" value="{{ value }}">
+            {% endfor %}
             <input id="selectedLabelTemplate" type="hidden" name="label_template" value="{{ request.args.get('label_template', '') }}">
             {% if request.args.get('ptoken') %}<input type="hidden" name="ptoken" value="{{ request.args.get('ptoken') }}">{% endif %}
             <label for="qrBaseUrl" class="info">二维码网址（手机可访问）</label>
@@ -196,6 +199,7 @@
     var container = document.getElementById('labelsContainer');
     var ptokenParam = {{ (request.args.get('ptoken') or '') | tojson }};
     var anonymousPrintMode = {{ (current_user is defined and not current_user.is_authenticated and (request.args.get('ptoken') or '') != '') | tojson }};
+    var labelScopeQuery = new URLSearchParams({{ label_scope|default({})|tojson }}).toString();
     var templateLoadVersion = 0;
     var excelLoadVersion = 0;
     var excelTemplates = [];
@@ -289,6 +293,7 @@
         var copies = labelCopyQuery();
         if (copies === null) return;
         url += copies;
+        if (labelScopeQuery) url += '&' + labelScopeQuery;
         if (cleanId) url += '&template_id=' + encodeURIComponent(cleanId);
         if (ptokenParam) url += '&ptoken=' + encodeURIComponent(ptokenParam);
         var base = document.getElementById('qrBaseUrl');
@@ -463,6 +468,7 @@
         var copies = labelCopyQuery();
         if (copies === null) return;
         url += copies;
+        if (labelScopeQuery) url += '&' + labelScopeQuery;
         var exportSelect = document.getElementById('excelTemplateSelect');
         var tid = (exportSelect && exportSelect.value) || normalizeTemplateId(document.getElementById('templateSelect').value);
         if (tid) url += '&template_id=' + encodeURIComponent(tid);
