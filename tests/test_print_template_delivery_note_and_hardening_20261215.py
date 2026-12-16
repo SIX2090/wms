@@ -286,6 +286,17 @@ def test_templates_autocomplete_off_and_single_braces():
     assert 'el.textContent = String(msg' in editor_js
     assert "getElementById('tbFontColor').onchange" in editor_js
 
+    app_js = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    assert len(app_js.splitlines()) <= 4200
+    assert "printTemplateUrl: '/in_order_print_template'" not in app_js
+    assert "printTemplateUrl: '/out_order_print_template'" not in app_js
+    assert '/print_templates?target_type=document&target_code=sales_out' in app_js
+
+    out_html = (ROOT / 'app/templates/print_out_with_html.html').read_text(encoding='utf-8')
+    assert '/print_templates?target_type=document&target_code=sales_out' in out_html
+    in_html = (ROOT / 'app/templates/print_in_with_html.html').read_text(encoding='utf-8')
+    assert '/print_templates?target_type=document' in in_html
+
 
 # ==================== 6. A9 新增业务函数直指回归用例 ====================
 

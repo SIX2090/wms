@@ -1398,7 +1398,7 @@ const WMS_ACTION_MODULES = {
         exportUrl: '/in_order/export',
         importUrl: '/import/in_order',
         templateUrl: '/export/template/in_order',
-        printTemplateUrl: '/in_order_print_template',
+        printTemplateUrl: '/print_templates?target_type=document',
         printListUrl: '/report/inout/print'
     },
     out_order: {
@@ -1415,7 +1415,7 @@ const WMS_ACTION_MODULES = {
         exportUrl: '/out_order/export',
         importUrl: '/import/out_order',
         templateUrl: '/export/template/out_order',
-        printTemplateUrl: '/out_order_print_template',
+        printTemplateUrl: '/print_templates?target_type=document',
         printListUrl: '/report/inout/print'
     },
     after_sale_out: {
@@ -2049,8 +2049,8 @@ function showImportModalForModule(module) {
 
 function openSettings(module, evt) {
     if (module.printTemplateUrl) {
-        window.open(module.printTemplateUrl, '_blank');
-        return;
+        var tplUrl = (module.listUrl === '/out_order' && (/[?&]type=sales?(?:&|$)/i.test(window.location.search) || /销售/.test(document.title || ''))) ? '/print_templates?target_type=document&target_code=sales_out' : module.printTemplateUrl;
+        window.open(tplUrl, '_blank'); return;
     }
     var btn = document.querySelector('.cb-column-toggle-btn, [onclick*="Column"], [onclick*="Setting"], [onclick*="setting"]');
     if (btn) {
