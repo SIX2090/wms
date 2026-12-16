@@ -41,6 +41,9 @@ class ExcelImportExport {
         };
 
         this.init();
+        if (typeof window !== 'undefined') {
+            window.wmsExcelImportExport = this;
+        }
     }
 
     init() {
@@ -53,6 +56,14 @@ class ExcelImportExport {
     }
 
     createButtons() {
+        // 统一页面骨架模式下，导出/导入/模板入口已收口至顶栏「更多 ▾」菜单，
+        // 不再向明细表上方重复硬插第二套 .btn-order 按钮栏。
+        if (document.body && (
+            document.body.classList.contains('wms-unified-detail-chrome')
+            || document.body.hasAttribute('data-wms-no-auto-excel-bar')
+        )) {
+            return;
+        }
         // 查找表格容器内的工具栏（更精确的定位）
         const tableContainer = document.querySelector('.order-table-container');
         if (!tableContainer) {

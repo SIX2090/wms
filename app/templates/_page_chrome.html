@@ -1,0 +1,25 @@
+{# 全站统一页面工具栏与按钮分级复用宏（2026-12-16）。
+   配合 css/page-chrome.css 使用：
+   - 顶栏「更多 ▾」：{% call wms_more_dropdown() %}<li>...</li>{% endcall %}
+   - 表格行「更多 ▾」：{% call wms_row_more_dropdown() %}<li>...</li>{% endcall %}
+#}
+
+{% macro wms_more_dropdown(label='更多', align='end', btn_class='btn-outline-secondary btn-sm', icon='bi-three-dots', menu_id='', extra_class='') %}
+<div class="btn-group wms-more-dropdown {{ extra_class }}">
+    <button type="button" class="btn {{ btn_class }} dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"{% if menu_id %} id="{{ menu_id }}"{% endif %}>
+        {% if icon %}<i class="bi {{ icon }}"></i> {% endif %}{{ label }}
+    </button>
+    <ul class="dropdown-menu{% if align == 'end' %} dropdown-menu-end{% endif %}">
+        {{ caller() }}
+    </ul>
+</div>
+{% endmacro %}
+
+{% macro wms_row_more_dropdown(label='更多', btn_class='btn-outline-secondary btn-sm') %}
+<div class="btn-group wms-more-dropdown">
+    <button type="button" class="btn {{ btn_class }} dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">{{ label }}</button>
+    <ul class="dropdown-menu dropdown-menu-end">
+        {{ caller() }}
+    </ul>
+</div>
+{% endmacro %}

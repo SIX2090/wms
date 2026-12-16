@@ -2,9 +2,10 @@
 {% from '_contract_display.html' import order_contract_fields %}
 {% set uses_date_picker = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% import '_list_macros.html' as ui %}
 {% block title %}采购单详情{% endblock %}
-{% block body_class %}{{ super() }}{% if current_user.role not in ['admin', 'purchase'] %} wms-no-global-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page wms-unified-detail-chrome{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
@@ -38,35 +39,31 @@
                     <span><i class="bi bi-person"></i> {{ order.operator.username if order.operator else '-' }}</span>
                 </div>
             </div>
-            <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
-                <a data-wms-back href="/purchase_order" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
-                {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
-                {{ document_print_menu('purchase_order', order.id) }}
-                {% if current_user.role in ['admin', 'purchase'] %}
-                <button type="button" class="btn btn-sm btn-outline-info" onclick="copyPurchaseOrder({{ order.id }})">
-                    <i class="bi bi-files"></i> 复制
-                </button>
-                {% if order.status == 'pending' %}
-                {% if not fulfillment_changes %}<a href="{{ url_for('purchase_order_edit_page', id=order.id) }}" class="btn btn-sm btn-outline-secondary">
-                    <i class="bi bi-pencil-square"></i> 编辑
-                </a>{% endif %}
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="deletePurchaseOrder({{ order.id }})">
-                    <i class="bi bi-trash"></i> 删除
-                </button>
-                {% endif %}
-                {% endif %}
-                {% if order.status in ['pending', 'partial'] %}
-                {% if current_user.role in ['admin', 'purchase'] %}
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="closePurchaseOrder({{ order.id }})">
-                    <i class="bi bi-stop-circle"></i> 关闭
-                </button>
-                {% endif %}
-                {% elif order.status == 'closed' and current_user.role in ['admin', 'purchase'] %}
-                <button type="button" class="btn btn-sm btn-outline-primary" onclick="reopenPurchaseOrder({{ order.id }})">
+            <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
+                {% if order.status == 'closed' and current_user.role in ['admin', 'purchase'] %}
+                <button type="button" class="btn btn-sm btn-primary" onclick="reopenPurchaseOrder({{ order.id }})">
                     <i class="bi bi-arrow-counterclockwise"></i> 重新打开
                 </button>
                 {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
+                {{ document_print_menu('purchase_order', order.id) }}
                 {% endif %}
+                {% if current_user.role in ['admin', 'purchase'] %}
+                    {% call wms_more_dropdown() %}
+                        {% if order.status == 'pending' and not fulfillment_changes %}
+                        <li><a class="dropdown-item" href="{{ url_for('purchase_order_edit_page', id=order.id) }}"><i class="bi bi-pencil-square"></i> 编辑</a></li>
+                        {% endif %}
+                        <li><button type="button" class="dropdown-item" onclick="copyPurchaseOrder({{ order.id }})"><i class="bi bi-files"></i> 复制</button></li>
+                        {% if order.status in ['pending', 'partial'] %}
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button type="button" class="dropdown-item text-danger" onclick="closePurchaseOrder({{ order.id }})"><i class="bi bi-stop-circle"></i> 关闭</button></li>
+                        {% endif %}
+                        {% if order.status == 'pending' %}
+                        <li><button type="button" class="dropdown-item text-danger" onclick="deletePurchaseOrder({{ order.id }})"><i class="bi bi-trash"></i> 删除</button></li>
+                        {% endif %}
+                    {% endcall %}
+                {% endif %}
+                <a data-wms-back href="/purchase_order" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回列表</a>
             </div>
         </div>
     </div>

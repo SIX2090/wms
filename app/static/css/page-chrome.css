@@ -1,0 +1,192 @@
+/* WMS 统一页面骨架、工具栏与按钮分级规范（2026-12-16）
+ * 经 _button_theme.html 在所有页面末尾加载，仅作用于屏幕显示（@media screen），不影响打印版式。
+ * 目标：
+ * 1. 统一全站顶栏（.page-header / .order-header / .wms-page-bar）视觉骨架、间距与对齐；
+ * 2. 强制按钮 3 级规划：全页仅 1 个高亮主动作、2~3 个高频次动作、低频/危险动作收纳进「更多 ▾」；
+ * 3. 统一表格行操作列（.wms-row-actions）防 1366 屏折行与裁切；
+ * 4. 收敛详情页明细表头与工具栏（.order-toolbar）的视觉割裂。
+ */
+@media screen {
+    :root {
+        --wms-chrome-bg: #ffffff;
+        --wms-chrome-border: #e2e8f0;
+        --wms-chrome-subtle: #f8fafc;
+        --wms-chrome-title: #0f172a;
+        --wms-chrome-muted: #64748b;
+        --wms-chrome-radius: 10px;
+    }
+
+    /* 统一顶部标题与操作栏 */
+    .wms-unified-page .page-header,
+    .wms-unified-page .order-header,
+    .wms-page-bar {
+        background: var(--wms-chrome-bg) !important;
+        border: 1px solid var(--wms-chrome-border) !important;
+        border-radius: var(--wms-chrome-radius) !important;
+        padding: 12px 16px !important;
+        margin-bottom: 14px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+        color: var(--wms-chrome-title) !important;
+    }
+
+    .wms-unified-page .page-header h2,
+    .wms-unified-page .order-header .order-title,
+    .wms-page-bar .wms-page-title {
+        font-size: 18px !important;
+        font-weight: 600 !important;
+        line-height: 1.35 !important;
+        margin: 0 !important;
+        color: var(--wms-chrome-title) !important;
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .wms-unified-page .order-meta,
+    .wms-page-bar .wms-page-meta {
+        margin-top: 4px;
+        font-size: 12.5px;
+        color: var(--wms-chrome-muted);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+    }
+
+    /* 统一操作按钮区（右对齐、紧凑统一高度） */
+    .wms-action-bar {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .wms-action-bar .btn,
+    .wms-action-bar .btn-order {
+        min-height: 32px !important;
+        padding: 5px 12px !important;
+        font-size: 13px !important;
+        line-height: 20px !important;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+    }
+
+    /* 统一「更多 ▾」下拉菜单样式 */
+    .wms-more-dropdown .dropdown-menu {
+        min-width: 176px;
+        padding: 6px;
+        border: 1px solid var(--wms-chrome-border);
+        border-radius: 8px;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+        font-size: 13px;
+        z-index: 1080;
+    }
+
+    .wms-more-dropdown .dropdown-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        color: #1e293b;
+        font-size: 13px;
+        line-height: 1.35;
+        background: transparent;
+        border: 0;
+        width: 100%;
+        text-align: left;
+    }
+
+    .wms-more-dropdown .dropdown-item:hover,
+    .wms-more-dropdown .dropdown-item:focus {
+        background-color: #f1f5f9;
+        color: #0f172a;
+    }
+
+    .wms-more-dropdown .dropdown-item.text-danger {
+        color: #dc2626 !important;
+    }
+
+    .wms-more-dropdown .dropdown-item.text-danger:hover {
+        background-color: #fef2f2;
+        color: #b91c1c !important;
+    }
+
+    .wms-more-dropdown .dropdown-divider {
+        margin: 4px 0;
+        border-top-color: #e2e8f0;
+    }
+
+    /* 统一详情页明细表头部（去除多层套壳视觉噪声） */
+    .wms-unified-detail-chrome .order-table-container {
+        border: 0 !important;
+        box-shadow: none !important;
+    }
+
+    .wms-unified-detail-chrome .order-toolbar {
+        background: var(--wms-chrome-subtle) !important;
+        border-bottom: 1px solid var(--wms-chrome-border) !important;
+        padding: 10px 14px !important;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .wms-unified-detail-chrome .table-header-custom {
+        background: transparent !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        font-size: 14px !important;
+        font-weight: 600 !important;
+        color: var(--wms-chrome-title) !important;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    /* 表格行操作列统一紧凑不折行 */
+    .wms-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+    }
+
+    .wms-row-actions .btn {
+        min-height: 28px !important;
+        padding: 3px 8px !important;
+        font-size: 12px !important;
+        line-height: 18px !important;
+    }
+
+    /* 统一筛选栏微调 */
+    .wms-filter-bar {
+        background: var(--wms-chrome-bg);
+        border: 1px solid var(--wms-chrome-border);
+        border-radius: var(--wms-chrome-radius);
+        padding: 12px 14px;
+        margin-bottom: 14px;
+    }
+
+    /* 统一详情内嵌行内输入框（如发货库位） */
+    .wms-inline-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        color: var(--wms-chrome-muted);
+        margin: 0;
+    }
+
+    .wms-inline-field .form-control {
+        height: 32px;
+        min-height: 32px;
+        font-size: 13px;
+    }
+}

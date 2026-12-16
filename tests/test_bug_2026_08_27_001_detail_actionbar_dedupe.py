@@ -70,7 +70,7 @@ def test_t3_detail_templates_provide_own_actions():
         "after_sale_out_detail.html": ('onclick="deleteOrder(', 'onclick="revertOrder(', "document_print_menu('after_sale_out', order.id)"),
         "purchase_order_detail.html": ('onclick="deletePurchaseOrder(', "document_print_menu('purchase_order', order.id)"),
         "sales_order_detail.html": ('delete', "document_print_menu('sales_order', order.id)"),
-        "purchase_request_detail.html": ("document_print_menu('purchase_request', order.id, small=false)",),
+        "purchase_request_detail.html": ("document_print_menu('purchase_request', order.id)",),
         "subcontract_detail.html": ('onclick="deleteOrder(', "document_print_menu('subcontract', order.id)"),
     }
     for tpl, markers in cases.items():

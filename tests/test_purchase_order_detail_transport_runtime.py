@@ -62,7 +62,7 @@ def test_real_jinja_role_status_buttons(role, status, embedded):
                 self.ids.append(props['id'])
     source = (ROOT / 'app/templates/purchase_order_detail.html').read_text(encoding='utf-8')
     body_slot = next(line for line in (ROOT / 'app/templates/base.html').read_text(encoding='utf-8').splitlines() if line.startswith('<body class='))
-    env = Environment(loader=DictLoader({'_contract_display.html': (ROOT/'app/templates/_contract_display.html').read_text(encoding='utf-8'), '_document_print_menu.html': (ROOT/'app/templates/_document_print_menu.html').read_text(encoding='utf-8'), 'base.html': body_slot + '{% block content %}{% endblock %}</body>', '_list_macros.html': '{% macro operation_log_card(logs) %}{% endmacro %}', 'page': source}), autoescape=True)
+    env = Environment(loader=DictLoader({'_contract_display.html': (ROOT/'app/templates/_contract_display.html').read_text(encoding='utf-8'), '_document_print_menu.html': (ROOT/'app/templates/_document_print_menu.html').read_text(encoding='utf-8'), '_page_chrome.html': (ROOT/'app/templates/_page_chrome.html').read_text(encoding='utf-8'), 'base.html': body_slot + '{% block content %}{% endblock %}</body>', '_list_macros.html': '{% macro operation_log_card(logs) %}{% endmacro %}', 'page': source}), autoescape=True)
     from utils import format_quantity
     env.filters['quantity'] = format_quantity
     import runpy
@@ -77,7 +77,7 @@ def test_real_jinja_role_status_buttons(role, status, embedded):
         assert (action in parsed.actions) == expected, (role, status, action, parsed.actions)
     assert ('warehouse' in parsed.ids) == receiving
     assert ('embedded-page' in parsed.body_classes) == embedded
-    assert ('wms-no-global-actionbar' in parsed.body_classes) == (not purchase)
+    assert 'wms-no-global-actionbar' in parsed.body_classes
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     assert "if (document.body.classList.contains('wms-no-global-actionbar')) return;" in shared
     assert ('href="/purchase_order_edit_page"' in html) == (purchase and status == 'pending')

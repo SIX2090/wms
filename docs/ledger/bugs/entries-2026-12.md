@@ -1911,3 +1911,10 @@
 - 修复及同类点已排查：销售订单和生产工单共用 `selectAllBoxes`。全选仅选筛选结果，清空取消当前来源的全部选择。同步展示所选单号和隐藏数量。未改混合算料、手工需求及计算引擎。
 - 回归：`tests/test_mrp_selection.py` 执行模板实际脚本，覆盖切换搜索、空选拒绝、无匹配行和最终载荷。隔离 Chrome 两模式均勾选第 1 张、筛选第 2 张后清空，零请求。重新全选后两次试算的请求与数据库来源均只有第 2 张。
 - 生效确认：待确认。生产需重启 WMS 服务生效，本次未部署。
+
+### BUG-2026-12-16-014: 全系统工具栏与页面布局统一改造（第 1 批）——建立统一骨架底座并收口 8 个高频单据页叠层工具栏
+
+- 根因与危害：系统长期存在 4 套 JS 运行时硬插工具栏（`app.js::insertGlobalActionBar`、`excel-import-export.js`、`table-enhancements.js`、`requisition-bom.js`）与 8 种页面手写工具栏并存，导致销售订单、生产工单、售后出库、委外加工、采购申请、采购订单详情及新增编辑页出现 4–6 层工具栏叠罗汉、单页顶部堆放 15–21 个多色按钮且无主次分级。
+- 修复与同类点已排查：严格保持零 DDL、零改动 `base.html`（不触碰内联脚本 CSP Hash）与零破坏既有 `app.js` 去重测试契约，并保留所有既有按钮的 `onclick`/`id`/`data-document-action`/权限条件。① 新建全站统一布局与按钮分级样式 [app/static/css/page-chrome.css](file:///C:/wms_sync_push/app/static/css/page-chrome.css)（经 `_button_theme.html` 全局加载）及复用宏 [app/templates/_page_chrome.html](file:///C:/wms_sync_push/app/templates/_page_chrome.html)（`wms_more_dropdown`、`wms_row_more_dropdown`）；② `app/static/js/excel-import-export.js` 在 `wms-unified-detail-chrome` 模式下停止向明细表上方硬插第二套 `.btn-order` 按钮组并暴露 `window.wmsExcelImportExport` 供顶栏「更多 ▾」调用；③ 改造首批 8 个高频单据页（`sales_order_detail.html`、`sales_order_add.html`、`sales_order_edit.html`、`work_order_detail.html`、`after_sale_out_detail.html`、`subcontract_detail.html`、`purchase_request_detail.html`、`purchase_order_detail.html`）统一启用 `wms-no-global-actionbar wms-unified-page`，收口为单层顶栏（唯一蓝色主推进按钮 + 打印 + 更多 ▾ + 返回列表）。改动涉及模板与静态资源，**生产需重启 WMS 服务生效**。版本号递增至 `2026.12.324`。
+- 回归：新增 `tests/test_unified_page_chrome_batch1_20261216.py`，同步回归 `test_sales_detail_transport_runtime.py`、`test_purchase_order_detail_transport_runtime.py`、`test_card9c_batch2_template_scripts.py`、`test_card9c_batch3_template_scripts.py`、`test_f4_4_ledger_split.py`、`lint_wms_rules.py` 与 `lint_no_raw_post_fetch.py`。
+- 生效确认：待确认（推送并完成三项远端 CI 全绿及生产独立封存部署后更新）。
