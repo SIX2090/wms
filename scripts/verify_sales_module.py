@@ -84,10 +84,12 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
 
     # SALES-STC-002: recalculate_sales_order 税感知计算
     recalc_section = ""
-    if "def recalculate_sales_order(order):" in app_py:
-        start = app_py.index("def recalculate_sales_order(order):")
-        next_def = app_py.find("\ndef ", start + 10)
-        recalc_section = app_py[start:next_def if next_def > 0 else len(app_py)]
+    fulfillment = read_text("app/services/sales_fulfillment.py")
+    signature = "def recalculate_sales_order(order, *, recalculate_amounts=True):"
+    if signature in fulfillment and "from services.sales_fulfillment import recalculate_sales_order" in app_py:
+        start = fulfillment.index(signature)
+        next_def = fulfillment.find("\ndef ", start + 10)
+        recalc_section = fulfillment[start:next_def if next_def > 0 else len(fulfillment)]
     has_untaxed = "untaxed_amount" in recalc_section and "untaxed_price" in recalc_section
     has_tax = "tax_amount" in recalc_section and "tax_included_amount" in recalc_section
     has_formula = "(1 + tax_rate)" in recalc_section

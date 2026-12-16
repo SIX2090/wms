@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
-    'app/app.py': 23,
+    'app/app.py': 25,
     'app/routes/after_sale_out.py': 3,
     'app/routes/batch_import.py': 3,
     'app/routes/bom.py': 4,
@@ -72,6 +72,21 @@ class MoneyConsumerTests(unittest.TestCase):
                 tree = ast.parse((ROOT / path).read_text(encoding='utf-8-sig'))
                 calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                          and isinstance(node.func, ast.Name) and node.func.id == 'round_money_product']
+                # 保留原消费组的完整下限，逐函数核对迁出调用，不能靠其他模块补足数量。
+                moved = {
+                    'app/app.py': [('purchase_fulfillment', 'update_purchase_order_status', 1),
+                                   ('sales_fulfillment', 'recalculate_sales_order', 2)],
+                    'app/routes/sales.py': [('sales_fulfillment', '_sales_edit_financial_values', 1)],
+                }
+                for module, name, count in moved.get(path, ()):
+                    source = ROOT / 'app/services' / f'{module}.py'
+                    functions = [fn for fn in ast.parse(source.read_text(encoding='utf8')).body
+                                 if isinstance(fn, ast.FunctionDef) and fn.name == name]
+                    self.assertEqual(len(functions), 1)
+                    migrated = [node for node in ast.walk(functions[0]) if isinstance(node, ast.Call)
+                                and isinstance(node.func, ast.Name) and node.func.id == 'round_money_product']
+                    self.assertEqual(len(migrated), count)
+                    calls.extend(migrated)
                 self.assertGreaterEqual(len(calls), minimum)
                 for call in calls:
                     for nested in ast.walk(call):

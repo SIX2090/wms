@@ -363,10 +363,12 @@ def main() -> int:
         "SQLite 应启用 WAL、busy_timeout、外键约束并串行执行启动迁移",
     ))
 
-    purchase_status_body = function_body(app_py, "update_purchase_order_status")
+    purchase_status_body = function_body(
+        read_text("app/services/purchase_fulfillment.py"), "update_purchase_order_status")
     checks.append((
         "BUG-NEW-004",
-        "InOrder.status == 'completed'" in purchase_status_body
+        "from services.purchase_fulfillment import update_purchase_order_status" in app_py
+        and "InOrder.status == 'completed'" in purchase_status_body
         and "completed_by_item.get(item.id, 0)" in purchase_status_body
         and "received_qty += item.received_quantity" not in purchase_status_body,
         "采购订单状态必须按已完成入库数量计算，不能把草稿占用量当作已收货量",
