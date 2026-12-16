@@ -137,6 +137,7 @@ def test_excel_preview_keeps_embedded_images_and_enforces_label_scope(excel_labe
 
 def test_unified_selector_switches_excel_and_back_and_blocks_stale_print(excel_label_case):
     from tests.test_batch_label_template_loading_runtime import Nodes, PROGRAM
+    from tests.template_config import read_config
     client, _, mids, _ = excel_label_case
     html = client.get('/label/batch_print', query_string={'ids': mids}).text
     # Only one template selector belongs to the main print toolbar.
@@ -173,8 +174,8 @@ def test_unified_selector_switches_excel_and_back_and_blocks_stale_print(excel_l
 '''
     program = PROGRAM.replace(" if(p.action==='token')", branch + " if(p.action==='token')")
     root = Path(__file__).resolve().parents[1]
-    payload = dict(action='unified_excel', nodes=Nodes(html).nodes,
-                   scripts=[body for attrs, body in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs],
+    payload = dict(action='unified_excel', nodes=Nodes(html).nodes, labelConfig=read_config(html, "labelConfigData"),
+                   scripts=[body for attrs, body in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs and 'application/json' not in attrs],
                    api=(root / 'app/static/js/api.js').read_text(encoding='utf-8'))
     result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(payload),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)

@@ -234,7 +234,14 @@
 </div>
 {% endif %}
 
+<script type="application/json" id="subcontractConfigData">{
+    "batchDelete": {{ url_for('batch_delete_subcontract') | tojson }},
+    "add": {{ url_for('add_subcontract') | tojson }},
+    "delete": {{ url_for('delete_subcontract', id=0) | tojson }},
+    "batchUpdate": {{ url_for('batch_update_subcontract_status') | tojson }}
+}</script>
 <script>
+const subcontractConfig = JSON.parse(document.getElementById('subcontractConfigData').textContent);
 // （已移除 DataTable 初始化：项目未引入 DataTables 库；表头排序统一由 app.js 的 setupSortableHeaders() 绑定）
 
 // 全选/取消全选
@@ -272,7 +279,7 @@ batchDeleteBtn.addEventListener('click', function() {
             ids.push(item.value);
         });
 
-        WMS.api.postRaw('{{ url_for('batch_delete_subcontract') }}', {ids: ids})
+        WMS.api.postRaw(subcontractConfig.batchDelete, {ids: ids})
         .then(data => {
             if (data.status === 'success') {
                 if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
@@ -301,7 +308,7 @@ document.getElementById('submitAdd')?.addEventListener('click', function() {
     var formData = new FormData(form);
 
     var runAdd = function() {
-        return WMS.api.postRaw('{{ url_for('add_subcontract') }}', formData)
+        return WMS.api.postRaw(subcontractConfig.add, formData)
         .then(data => {
             if (data.status === 'success') {
                 if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
@@ -329,7 +336,7 @@ deleteButtons.forEach(function(button) {
         var id = this.getAttribute('data-id');
         var doDel = function(confirmed) {
             if (!confirmed) return;
-            WMS.api.postRaw('{{ url_for('delete_subcontract', id=0) }}'.replace('0', id))
+            WMS.api.postRaw(subcontractConfig.delete.replace('0', id))
             .then(data => {
                 if (data.status === 'success') {
                     if (typeof WMS !== 'undefined' && typeof WMS.alert === 'function') {
@@ -403,7 +410,7 @@ function batchAction(action, btn) {
             });
             formData.append('action', action);
 
-            return WMS.api.postRaw('{{ url_for('batch_update_subcontract_status') }}', formData)
+            return WMS.api.postRaw(subcontractConfig.batchUpdate, formData)
             .then(data => {
                 if (data.status === 'success') {
                     var okMsg = '操作成功，共处理 ' + data.count + ' 条记录';

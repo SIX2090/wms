@@ -2,6 +2,8 @@
 from datetime import date
 from pathlib import Path
 import runpy
+import json
+import re
 from types import SimpleNamespace as Obj
 import unittest
 
@@ -56,13 +58,70 @@ def _context(active):
     return data
 
 
+CONFIGS = {
+    'print_batch_labels': {'labelConfig': 'materials token anonymous scope template'},
+    'report_view': {'reportConfig': 'type title summaryLabels summaryTypes'},
+    'subcontract': {'subcontractConfig': 'batchDelete add delete batchUpdate'},
+}
+
+
 class RenderedScripts(unittest.TestCase):
+    def check_config(self, env, page, source, name, fields):
+        data_id = name + 'Data'
+        blocks = list(LINT['_SCRIPT_BLOCK'].finditer(source))
+        matches = [i for i, m in enumerate(blocks) if f'id="{data_id}"' in m[0].split('>', 1)[0]]
+        self.assertEqual(len(matches), 1, data_id)
+        i, = matches
+        self.assertIn('type="application/json"', blocks[i][0].split('>', 1)[0])
+        script = blocks[i + 1][1]
+        bind = f"const {name} = JSON.parse(document.getElementById('{data_id}').textContent);"
+        self.assertTrue(script.lstrip().startswith(bind), page)
+        self.assertEqual(set(re.findall(r'\b' + name + r'\.(\w+)', script)), set(fields.split()))
+        self.assertNotRegex(script, r'\{(?:\{|%|#)')
+        self.assertEqual(list(LINT['_fetch_positions'](script)), [])
+        for active in (True, False):
+            with self.subTest(page=page, config=name, active=active):
+                ctx = _context(active)
+                sentinel = '中文<&></script>"'
+                ctx.update(title=sentinel, label_scope={'warehouse_id': 2} if active else {},
+                           materials_data=[{'name': sentinel}] if active else [])
+                text = env.from_string(blocks[i][1]).render(**ctx)
+                self.assertNotIn('</script>', text)
+                data = json.loads(text)
+                self.assertEqual(set(data), set(fields.split()))
+                if name == 'labelConfig':
+                    self.assertEqual(data['materials'], ctx['materials_data'])
+                    self.assertEqual(data['scope'], ctx['label_scope'])
+                elif name == 'reportConfig':
+                    self.assertEqual(data['title'], sentinel)
+                    self.assertEqual(data['type'], 'inventory')
+                elif name == 'subcontractConfig':
+                    self.assertEqual(data['add'], '/synthetic/add_subcontract')
+                    self.assertEqual(data['batchDelete'], '/synthetic/batch_delete_subcontract')
+
+    def test_config_integrity(self):
+        env = Environment(autoescape=True, undefined=StrictUndefined)
+        for page, configs in CONFIGS.items():
+            source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf8')
+            for name, fields in configs.items():
+                for broken in (source.replace(name + 'Data"', name + 'Missing"'),
+                               source.replace(name + '.', 'missing.'),
+                               source.replace('const ' + name + ' = ', 'const other = ')):
+                    with self.assertRaises(AssertionError):
+                        self.check_config(env, page, broken, name, fields)
+        self.assertTrue(list(LINT['_fetch_positions']("fetch('/submit', {method: 'POST'})")))
+
     def test_jinja_inline_scripts(self):
         env = Environment(autoescape=True, undefined=StrictUndefined)
         count = 0
         for page in PAGES:
             source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf8')
             found = 0
+            for name, fields in CONFIGS.get(page, {}).items():
+                self.check_config(env, page, source, name, fields)
+                found += 1
+            if page in CONFIGS:
+                self.assertEqual(LINT['scan_template_file'](ROOT / 'app/templates' / (page + '.html'), ROOT), [])
             for block in LINT['_SCRIPT_BLOCK'].finditer(source):
                 if 'application/json' in block[0].split('>', 1)[0].lower():
                     continue
@@ -73,7 +132,7 @@ class RenderedScripts(unittest.TestCase):
                     with self.subTest(page=page, block=found, active=active):
                         script = env.from_string(block[1]).render(**_context(active))
                         self.assertEqual(list(LINT['_fetch_positions'](script)), [])
-            self.assertGreater(found, 0, page)
+            self.assertEqual(found, 2 if page in ('in_order_detail', 'out_order_detail') else 1, page)
             count += found
         self.assertGreaterEqual(count, 11)
         for page in CLEANED_PURE_JS_PAGES:

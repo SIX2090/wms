@@ -1,5 +1,6 @@
 """Real batch-label Excel rendering under asynchronous template switches; no printing or HTTP."""
 from html.parser import HTMLParser
+from tests.template_config import read_config
 import json
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ class El{constructor(tag,attrs={}){this.tagName=tag.toLowerCase();this.attrs=att
 const nodes=p.nodes.map(([tag,attrs])=>new El(tag,attrs)),ids=Object.fromEntries(nodes.filter(n=>n.attrs.id).map(n=>[n.attrs.id,n]));const root=new El('html'),body=new El('body');root.appendChild(body);
 Object.defineProperty(El.prototype,'dataset',{get(){return {copies:this.attrs['data-copies']};}});
 El.prototype.replaceChildren=function(...items){this.children=[];this._html='';this._text='';for(const item of items)this.appendChild(item);};
+ids.labelConfigData.textContent=JSON.stringify(p.labelConfig);
 const events={};const document={querySelectorAll(selector){
  if(selector==='.label-copies')return nodes.filter(n=>(n.attrs.class||'').split(/\s+/).includes('label-copies'));
  if(selector==='#labelCopies [data-copies]')return ids.labelCopies ? nodes.filter(n=>n.attrs['data-copies']!==undefined):[];
@@ -152,7 +154,7 @@ def run(action, scenario='success', search='', script_override=None, page_overri
         url_for=lambda *args, **kwargs: '/fixture',
     )
     html = (env.from_string(page_override) if page_override is not None else env.get_template('print_batch_labels.html')).render(**context)
-    scripts = [text for attrs, text in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs]
+    scripts = [text for attrs, text in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs and 'application/json' not in attrs]
     if script_override is not None:
         scripts = [script_override]
     if auto_override is not None:
@@ -160,7 +162,7 @@ def run(action, scenario='success', search='', script_override=None, page_overri
         scripts[-1] = re.search(r'<script>(.*?)</script>', rendered_auto, re.S).group(1)
     payload = dict(
         action=action, scenario=scenario, search=search,
-        nodes=Nodes(html).nodes, scripts=scripts,
+        nodes=Nodes(html).nodes, labelConfig=read_config(html, "labelConfigData"), scripts=scripts,
         api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'),
     )
     node = shutil.which('node')

@@ -1,4 +1,5 @@
 """BUG-2026-10-31-015: material toolbar prints every selected material."""
+from tests.template_config import read_config
 import json
 import re
 import shutil
@@ -108,9 +109,7 @@ def test_three_selected_materials_reach_label_preview_and_queue(monkeypatch):
         ids = ','.join(map(str, selected))
         response = client.get('/label/batch_print', query_string={'ids': ids})
         assert response.status_code == 200
-        match = re.search(r'var MATERIALS = (\[.*?\]);', response.get_data(as_text=True), re.S)
-        assert match is not None
-        rows = json.loads(match[1])
+        rows = read_config(response.get_data(as_text=True), 'labelConfigData')['materials']
         assert {row['id'] for row in rows} == set(selected)
         assert len(rows) == 3
         assert PrintJob.query.count() == 0  # Preview alone never enqueues a job.

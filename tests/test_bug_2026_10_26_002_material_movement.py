@@ -1,4 +1,5 @@
 """物料收发存：库存事实、业务日期、仓库隔离、期初及全集输出契约。"""
+from tests.template_config import read_config
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -102,11 +103,11 @@ def workbook_rows(response):
 
 def test_default_summary_opens_material_view_and_keeps_daily(movement):
     page = movement['client'].get('/report/view/summary').get_data(as_text=True)
-    assert 'const reportType = "material_movement"' in page
+    assert read_config(page, 'reportConfigData')['type'] == 'material_movement'
     assert '期初数量' in page and '期末结存' in page and '按日期汇总' in page
     assert 'name="supplier"' not in page and 'name="status"' not in page
     daily = movement['client'].get('/report/view/summary?summary_view=daily').get_data(as_text=True)
-    assert 'const reportType = "summary"' in daily
+    assert read_config(daily, 'reportConfigData')['type'] == 'summary'
     assert 'name="status"' in daily and 'name="summary_view"' in daily
     assert 'id="movementDateScope"' in daily  # 不限日期经日报切回后不能被默认本月覆盖
     with m.app.app_context():

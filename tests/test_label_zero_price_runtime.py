@@ -1,4 +1,5 @@
 """BUG-2026-10-25-007: zero prices survive actual Excel label preview and Excel GETs."""
+from tests.template_config import read_config
 import io
 import json
 import re
@@ -61,9 +62,7 @@ def test_actual_batch_get_serializes_zero_without_replacing_empty_price(label_pr
     client, ids, _ = label_price_gets
     response = client.get('/label/batch_print?ids=' + ','.join(map(str, ids)))
     assert response.status_code == 200
-    binding = re.search(r'var MATERIALS\s*=\s*(.*?);', response.get_data(as_text=True))
-    assert binding
-    data = json.loads(binding.group(1))
+    data = read_config(response.get_data(as_text=True), 'labelConfigData')['materials']
     assert [(row['code'], row['price']) for row in data] == [
         ('ZERO', '0.0'), ('NONE', ''), ('POS', '12.5')]
 
@@ -98,7 +97,7 @@ def test_quantity_mode_masks_prices_on_all_label_gets(label_price_gets):
         db.session.commit()
     params = dict(ids=','.join(map(str, ids)), template_id=tid)
     page = client.get('/label/batch_print', query_string=params)
-    rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', page.text)[1])
+    rows = read_config(page.text, 'labelConfigData')['materials']
     assert len(rows) == 3 and all(row['price'] == '' for row in rows)
     params['copies'] = '0,0,3'
     preview = client.get('/label/excel_preview', query_string=params)

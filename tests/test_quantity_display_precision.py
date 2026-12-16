@@ -1,4 +1,5 @@
 """Quantity display never exposes binary-float tails or writes inventory."""
+from tests.template_config import read_config
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -95,7 +96,7 @@ def test_query_payloads_clean_tails_keep_numbers_and_warehouse_boundaries(quanti
         assert response.status_code == 200 and response.json['data']['stock'] == expected
     # Label identity and real stock fields use the same clean number; no print job is created.
     response = client.get('/label/batch_print', query_string={'ids':ids['mid']})
-    materials = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', response.text)[1])
+    materials = read_config(response.text, 'labelConfigData')['materials']
     assert materials[0]['stock'] == '0.4'
     from routes.print_queue import _material_label_data
     with app.app_context():

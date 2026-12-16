@@ -607,11 +607,18 @@
 {% if report_type in ('warehouse_monthly', 'inventory_turnover') %}
 <script src="{{ url_for('static', filename='js/warehouse-monthly-report.js') }}?v={{ STATIC_VERSION }}"></script>
 {% endif %}
+<script type="application/json" id="reportConfigData">{
+    "type": {{ report_type | tojson }},
+    "title": {{ title | tojson }},
+    "summaryLabels": {{ summary_labels | tojson }},
+    "summaryTypes": {{ summary_types | tojson }}
+}</script>
 <script>
-const reportType = {{ report_type|tojson }};
-const reportTitle = {{ title|tojson }};
-const summaryLabels = {{ summary_labels|tojson }};
-const summaryTypes = {{ summary_types|tojson }};
+const reportConfig = JSON.parse(document.getElementById('reportConfigData').textContent);
+const reportType = reportConfig.type;
+const reportTitle = reportConfig.title;
+const summaryLabels = reportConfig.summaryLabels;
+const summaryTypes = reportConfig.summaryTypes;
 
 let currentPage = 1;
 let pageSize = 20;

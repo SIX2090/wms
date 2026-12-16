@@ -194,16 +194,24 @@
     </div>
 
     <script src="{{ url_for('static', filename='js/api.js') }}?v={{ static_asset_version('js/api.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+    <script type="application/json" id="labelConfigData">{
+        "materials": {{ materials_data | tojson }},
+        "token": {{ (request.args.get('ptoken') or '') | tojson }},
+        "anonymous": {{ (current_user is defined and not current_user.is_authenticated and (request.args.get('ptoken') or '') != '') | tojson }},
+        "scope": {{ label_scope|default({}) | tojson }},
+        "template": {{ request.args.get('label_template', '') | tojson }}
+    }</script>
     <script>
-    var MATERIALS = {{ materials_data | tojson }};
+    const labelConfig = JSON.parse(document.getElementById('labelConfigData').textContent);
+    var MATERIALS = labelConfig.materials;
     var container = document.getElementById('labelsContainer');
-    var ptokenParam = {{ (request.args.get('ptoken') or '') | tojson }};
-    var anonymousPrintMode = {{ (current_user is defined and not current_user.is_authenticated and (request.args.get('ptoken') or '') != '') | tojson }};
-    var labelScopeQuery = new URLSearchParams({{ label_scope|default({})|tojson }}).toString();
+    var ptokenParam = labelConfig.token;
+    var anonymousPrintMode = labelConfig.anonymous;
+    var labelScopeQuery = new URLSearchParams(labelConfig.scope).toString();
     var templateLoadVersion = 0;
     var excelLoadVersion = 0;
     var excelTemplates = [];
-    var initialLabelTemplate = {{ request.args.get('label_template', '') | tojson }};
+    var initialLabelTemplate = labelConfig.template;
 
     function normalizeTemplateId(raw) {
         var text = String(raw || '').trim();

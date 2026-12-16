@@ -17,14 +17,18 @@ CONFIRMED = {'batchDelete', 'delete', 'revert', 'batchAction', 'deleteProduct', 
 def source_for(action):
     page = 'subcontract' if ACTIONS.index(action) < 6 else 'subcontract_detail'
     text = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
-    source = '\n'.join(re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>', text, re.S))
-    def expression(match):
-        value = match[1]
-        endpoint = re.search(r"url_for\('([^']+)'", value)
-        if endpoint:
-            return '/fixture/' + endpoint[1] + ('/0' if 'id=0' in value else '')
-        return '[]' if 'materials|tojson' in value else 'true' if 'tojson' in value else '7'
-    return re.sub(r'\{\{(.*?)\}\}', expression, source)
+    from jinja2 import Environment, StrictUndefined
+    from types import SimpleNamespace
+    blocks = re.findall(r'<script([^>]*)>(.*?)</script>', text, re.S)
+    env = Environment(autoescape=True, undefined=StrictUndefined)
+    def render(body):
+        return env.from_string(body).render(
+            url_for=lambda endpoint, **kw: '/fixture/' + endpoint + ('/0' if kw.get('id') == 0 else ''),
+            order=SimpleNamespace(id=7), materials=[], can_edit_products=True, price_dimension_enabled=True)
+    config = {re.search(r'id="([^"]+)"', attrs)[1]: render(body) for attrs, body in blocks
+              if 'application/json' in attrs}
+    return '\n'.join(render(body) for attrs, body in blocks if 'application/json' not in attrs), config
+
 
 
 CASES = [(action, scenario) for action in ACTIONS for scenario in
@@ -36,7 +40,8 @@ CASES += [(action, 'cancel') for action in ACTIONS if action in CONFIRMED]
 def test_subcontract_transport_runtime(action, scenario, actual_dom=False):
     node = shutil.which('node')
     assert node, 'Node.js is required for the production transport runtime regression'
-    payload = {'action': action, 'scenario': scenario, 'source': source_for(action),
+    source, config = source_for(action)
+    payload = {'action': action, 'scenario': scenario, 'source': source, 'config': config,
                'dom_ids': re.findall(r'\bid="([^"]+)"', (ROOT / 'app/templates/subcontract.html').read_text(encoding='utf-8')) if actual_dom else None,
                'api': (ROOT / 'app/static/js/api.js').read_text(encoding='utf-8')}
     program = r'''
@@ -44,6 +49,7 @@ const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(re
 let requests=[],messages=[],alerts=[],reloads=0,confirms=0,trace=[],hidden=0;
 function field(id,value='fixture'){return {id,value,checked:true,disabled:false,files:[{name:'audit.xlsx'}],dataset:{id:'7'},handlers:{},style:{},addEventListener(k,f){this.handlers[k]=f;},getAttribute(k){return k==='data-id'?'7':this[k];},focus(){},select(){},querySelector(){return null;}};}
 const nodes=new Proxy({}, {get(o,k){if(!o[k])o[k]=field(k);return o[k];}});
+for(const [id,text] of Object.entries(p.config))nodes[id].textContent=text;
 for(const id of ['productCode','issueCode','receiveCode'])nodes[id].value='中文&A/1';
 for(const id of ['productQty','issueQty','receiveQty'])nodes[id].value='2.5';
 for(const id of ['issueLocation','receiveLocation'])nodes[id].value='东&A/位';
@@ -89,4 +95,4 @@ def test_active_subcontract_pages_have_no_legacy_transport():
     for page in ['subcontract', 'subcontract_detail']:
         source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
         assert not re.search(r'\b(?:fetch|csrfFetch)\s*\(', source)
-    assert sum(source_for(action).count('WMS.api.postRaw(') for action in ['batchDelete', 'addProductItem']) == 16
+    assert sum(source_for(action)[0].count('WMS.api.postRaw(') for action in ['batchDelete', 'addProductItem']) == 16

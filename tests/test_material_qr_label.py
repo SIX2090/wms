@@ -1,4 +1,5 @@
 """Unified label identity and read-only material-detail behavior, using an isolated DB."""
+from tests.template_config import read_config
 import json
 import re
 import shutil
@@ -92,7 +93,7 @@ def test_batch_label_serializes_brand_and_one_live_qr_identity(material_fixture)
     client, mid = material_fixture
     response = client.get(f'/label/batch_print?ids={mid}')
     assert response.status_code == 200
-    rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', response.text)[1])
+    rows = read_config(response.text, 'labelConfigData')['materials']
     assert rows[0]['brand'] == '品牌甲'
     assert material_scan_code(rows[0]['qrcode']) == 'QR / A&B+01'
     assert rows[0]['qrcode_png'].startswith('iVBOR')
@@ -132,7 +133,7 @@ def test_scan_mode_prefills_the_code_without_submitting(material_fixture):
 def test_public_qr_origin_can_be_selected_without_changing_material(material_fixture):
     client, mid = material_fixture
     response = client.get('/label/batch_print', query_string={'ids': mid, 'qr_base_url': 'https://warehouse.example'})
-    rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', response.text)[1])
+    rows = read_config(response.text, 'labelConfigData')['materials']
     assert rows[0]['qrcode'].startswith('https://warehouse.example/mobile/material?')
     assert 'value="https://warehouse.example"' in response.text
 
@@ -198,8 +199,8 @@ def test_official_renderer_uses_excel_label_template_only():
 '''
     program = PROGRAM.replace(" if(p.action==='token')", branch + " if(p.action==='token')")
     assert branch in program
-    payload = dict(action='builtin_qr', nodes=Nodes(html).nodes,
-                   scripts=[body for attrs, body in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs],
+    payload = dict(action='builtin_qr', nodes=Nodes(html).nodes, labelConfig=read_config(html, "labelConfigData"),
+                   scripts=[body for attrs, body in re.findall(r'<script([^>]*)>(.*?)</script>', html, re.S) if 'src=' not in attrs and 'application/json' not in attrs],
                    api=(root / 'app/static/js/api.js').read_text(encoding='utf-8'))
     result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(payload),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
@@ -218,7 +219,7 @@ def test_inbound_item_print_uses_material_identity_and_the_same_label(material_f
         db.session.commit()
     response = client.get('/print_in_order_labels?ids=17')
     assert response.status_code == 200
-    rows = json.loads(re.search(r'var MATERIALS\s*=\s*(.*?);', response.text)[1])
+    rows = read_config(response.text, 'labelConfigData')['materials']
     assert rows[0]['id'] == mid and rows[0]['brand'] == '品牌甲'
     assert material_scan_code(rows[0]['qrcode']) == 'QR / A&B+01'
     assert '/doc_print_templates/material_label.json' in response.text
