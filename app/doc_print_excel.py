@@ -32,191 +32,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
 
-# ==================== 单据注册表 ====================
-# header: [(标签, order 属性路径)]；columns: [(列名, item 属性路径, 列宽)]
-# totals: 'quantity' 输出 {total_quantity}；'amount' 输出 {total_amount}（模型须有 total_amount）
+from services.print_registry import (
+    PRINT_DOC_SPECS,
+    build_doc_excel_print_types,
+    get_doc_items,
+    get_doc_number,
+)
 
-DOC_EXCEL_PRINT_TYPES = {
-    'bom': {
-        'label': 'BOM清单',
-        'header': [('BOM编号', 'bom_no'), ('产品编码', 'product_code'),
-                   ('产品名称', 'product_name'), ('版本', 'version'),
-                   ('总成本', 'total_cost'), ('备注', 'remark')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
-                    ('用量', 'quantity', 8), ('单位成本', 'unit_cost', 10),
-                    ('成本金额', 'total_cost', 10), ('用途', 'usage', 14),
-                    ('备注', 'remark', 14)],
-        'totals': ('quantity',),
-    },
-    'opening_stock': {
-        'label': '期初库存单',
-        'header': [('单据编号', 'doc_no'), ('建账日期', 'date'),
-                   ('仓库', 'warehouse.name'), ('备注', 'remark'),
-                   ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'material.unit.name', 6),
-                    ('仓库', 'warehouse.name', 12), ('库位', 'location', 12),
-                    ('数量', 'quantity', 8), ('单价', 'price', 10),
-                    ('金额', 'amount', 10), ('备注', 'remark', 14)],
-        'totals': ('quantity', 'amount'),
-    },
-    'purchase_request': {
-        'label': '采购申请单',
-        'header': [('申请编号', 'request_no'), ('日期', 'date'),
-                   ('申请人', 'applicant'), ('申请部门', 'department')],
-        'columns': [('序号', 'sequence', 5), ('合同编号', 'contract_no', 13.5),
-                    ('名称', 'material_name', 21), ('规格', 'spec', 16.5),
-                    ('单位', 'unit_name', 12), ('数量', 'quantity', 8.5),
-                    ('备注', 'remark', 23)],
-        'totals': (),
-    },
-    'check': {
-        'label': '盘点单',
-        'header': [('单据编号', 'check_no'), ('日期', 'date'), ('仓库', 'warehouse'),
-                   ('状态', 'status'), ('备注', 'remark'), ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'material.unit.name', 6), ('账面库存', 'system_stock', 10),
-                    ('本行实盘', 'actual_stock', 10), ('物料实盘合计', 'count_total', 12), ('物料净差异', 'difference', 10),
-                    ('差异原因', 'reason', 16), ('库位/区域', 'area', 12)],
-        'totals': (),
-    },
-    'transfer': {
-        'label': '调拨单',
-        'header': [('调拨单号', 'transfer_no'), ('日期', 'date'), ('调出仓库', 'from_warehouse'),
-                   ('调入仓库', 'to_warehouse'), ('状态', 'status'), ('备注', 'remark'),
-                   ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'unit.name', 6), ('数量', 'quantity', 8),
-                    ('单价', 'price', 10), ('金额', 'amount', 10), ('备注', 'remark', 14)],
-        'totals': ('quantity',),
-    },
-    'requisition': {
-        'label': '工单领料单',
-        'header': [('领料单号', 'req_no'), ('日期', 'date'), ('生产工单', 'production_order'),
-                   ('用途', 'purpose'), ('领料人', 'picker'), ('仓库', 'warehouse'), ('库位', 'location'),
-                   ('状态', 'status'), ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'unit.name', 6), ('申请数量', 'quantity', 10),
-                    ('已领数量', 'issued_quantity', 10), ('备注', 'remark', 14)],
-        'totals': ('quantity',),
-    },
-    'purchase_order': {
-        'label': '采购订单',
-        'header': [('订单号', 'order_no'), ('日期', 'date'), ('供应商', 'supplier.name'),
-                   ('联系人', 'supplier.contact'), ('电话', 'supplier.phone'),
-                   ('预计到货', 'expected_date'), ('合同编号', 'contract_no'),
-                   ('工程名称', 'project_name'), ('备注', 'remark'),
-                   ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
-                    ('已入库', 'received_quantity', 8), ('单价', 'price', 10),
-                    ('金额', 'amount', 10), ('合同编号', 'contract_no', 12),
-                    ('备注', 'remark', 12)],
-        'totals': ('quantity', 'amount'),
-    },
-    'sales_order': {
-        'label': '销售订单',
-        'header': [('订单号', 'order_no'), ('日期', 'date'), ('客户', 'customer.name'),
-                   ('仓库', 'warehouse'), ('交货日期', 'delivery_date'),
-                   ('合同编号', 'contract_no'), ('工程名称', 'project_name'),
-                   ('备注', 'remark'), ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
-                    ('已发货', 'shipped_quantity', 8), ('单价', 'price', 10),
-                    ('金额', 'amount', 10), ('税率%', 'tax_rate', 8),
-                    ('合同编号', 'contract_no', 12), ('备注', 'remark', 12)],
-        'totals': ('quantity', 'amount'),
-    },
-    'adjustment': {
-        'label': '库存调整单',
-        'header': [('调整单号', 'adjustment_no'), ('日期', 'date'), ('调整类型', 'adjustment_type'),
-                   ('仓库', 'warehouse'), ('状态', 'status'), ('备注', 'remark'),
-                   ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'unit.name', 6), ('库位', 'location', 10),
-                    ('调整数量', 'quantity', 10), ('调整原因', 'reason', 18)],
-        'totals': ('quantity',),
-    },
-    'subcontract': {
-        'label': '委外加工单',
-        'header': [('单号', 'order_no'), ('日期', 'date'), ('加工商', 'supplier.name'),
-                   ('联系人', 'contact'), ('电话', 'phone'), ('交期', 'deadline'),
-                   ('仓库', 'warehouse'), ('状态', 'status'), ('备注', 'remark')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
-                    ('数量', 'quantity', 8), ('已回厂', 'returned_quantity', 8),
-                    ('损耗', 'loss', 8)],
-        'totals': ('quantity',),
-    },
-    'subcontract_issue': {
-        'label': '委外发料单',
-        'header': [('发料单号', 'issue_no'), ('日期', 'date'),
-                   ('委外单号', 'subcontract_order.order_no'), ('加工商', 'supplier.name'),
-                   ('仓库', 'warehouse'), ('库位', 'location'), ('状态', 'status'),
-                   ('备注', 'remark'), ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
-                    ('数量', 'quantity', 8), ('备注', 'remark', 16)],
-        'totals': ('quantity',),
-    },
-    'subcontract_receive': {
-        'label': '委外收货单',
-        'header': [('收货单号', 'receive_no'), ('日期', 'date'),
-                   ('委外单号', 'subcontract_order.order_no'), ('加工商', 'supplier.name'),
-                   ('仓库', 'warehouse'), ('库位', 'location'), ('状态', 'status'), ('备注', 'remark'),
-                   ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
-                    ('数量', 'quantity', 8), ('报废', 'scrap_quantity', 8),
-                    ('单位加工费', 'price', 14), ('加工费金额', 'amount', 14), ('备注', 'remark', 12)],
-        'totals': ('quantity', 'amount'),
-    },
-    'after_sale_out': {
-        'label': '售后出库单',
-        'header': [('单号', 'order_no'), ('日期', 'date'), ('客户', 'customer'),
-                   ('联系人', 'contact'), ('电话', 'phone'), ('仓库', 'warehouse'),
-                   ('售后原因', 'reason'), ('状态', 'status'), ('备注', 'remark')],
-        'columns': [('物料编码', 'material.code', 12), ('原退箱号', 'original_box_no', 14),
-                    ('实际补发箱号', 'replacement_box_no', 14),
-                    ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
-                    ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
-                    ('单价', 'price', 10), ('金额', 'amount', 10),
-                    ('合同编号', 'contract_no', 12), ('备注', 'remark', 12)],
-        'totals': ('quantity', 'amount'),
-    },
-    'sales_out': {
-        'label': '销售送货单',
-        'header': [('客户名称', 'customer'), ('NO', 'contract_no'), ('工程名称', 'project_name'),
-                   ('单据编号', 'order_no'), ('日期', 'date_cn'), ('仓库', 'warehouse'),
-                   ('操作人', 'operator.username')],
-        'columns': [('序号', 'seq', 6), ('箱体编号', 'box_no', 16),
-                    ('设备名称', 'material.name', 22), ('型号规格', 'material.spec', 18),
-                    ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
-                    ('单价', 'price', 10), ('金额', 'amount', 12), ('备注', 'remark', 16)],
-        'totals': ('quantity', 'amount'),
-    },
-    'work_order': {
-        'label': '生产工单',
-        'header': [('工单编号', 'work_order_no'), ('状态', 'status'),
-                   ('产品编码', 'material.code'), ('产品名称', 'material.name'),
-                   ('计划数量', 'planned_quantity'), ('已完工数量', 'completed_quantity'),
-                   ('发料仓库', 'issue_warehouse.name'), ('入库仓库', 'receipt_warehouse.name'),
-                   ('备注', 'remark'), ('操作人', 'operator.username')],
-        'columns': [('物料编码', 'material.code', 12), ('物料名称', 'material.name', 20),
-                    ('规格', 'material.spec', 14), ('单位', 'unit.name', 6),
-                    ('单套用量', 'per_unit_qty', 10), ('计划用量', 'planned_qty', 10),
-                    ('已领数量', 'issued_qty', 10), ('已退数量', 'returned_qty', 10),
-                    ('备注', 'remark', 14)],
-        'totals': (),
-    },
-}
+# ==================== 单据注册表（由 services.print_registry 唯一派生） ====================
+DOC_EXCEL_PRINT_TYPES = build_doc_excel_print_types()
 
 # 标签注册表（PRINT-TEMPLATE-F04）：物料标签 Excel 模板，每物料一行，
 # 条码列用 {img_barcode:item.<路径>} 图片占位符（填充时嵌入 600DPI 条码 PNG）。
@@ -371,18 +195,23 @@ def _write_sheet_layout(ws, title, header, columns, totals):
     title_cell.alignment = _CENTER
     ws.row_dimensions[1].height = 30
 
-    # 表头字段区：每行 2 对（标签+占位符），不合并，稳妥
+    # 表头字段区：>=4 列时每行 2 对，窄表（<4 列）自动折行单列展示，避免丢字段
     row = 2
     pairs = header or []
     for i in range(0, len(pairs), 2):
         label1, path1 = pairs[i]
         ws.cell(row, 1, f'{label1}：').font = _BODY_FONT
         ws.cell(row, 2, '{order.%s}' % path1).font = _BODY_FONT
-        if i + 1 < len(pairs) and ncols >= 4:
+        if i + 1 < len(pairs):
             label2, path2 = pairs[i + 1]
-            mid = min(4, ncols - 1)
-            ws.cell(row, mid, f'{label2}：').font = _BODY_FONT
-            ws.cell(row, mid + 1, '{order.%s}' % path2).font = _BODY_FONT
+            if ncols >= 4:
+                mid = min(4, ncols - 1)
+                ws.cell(row, mid, f'{label2}：').font = _BODY_FONT
+                ws.cell(row, mid + 1, '{order.%s}' % path2).font = _BODY_FONT
+            else:
+                row += 1
+                ws.cell(row, 1, f'{label2}：').font = _BODY_FONT
+                ws.cell(row, 2, '{order.%s}' % path2).font = _BODY_FONT
         row += 1
 
     # 明细表头
@@ -551,7 +380,7 @@ def generate_builtin_template(target_code):
         spec = DOC_EXCEL_PRINT_TYPES[target_code]
         wb = Workbook()
         ws = wb.active
-        ws.title = spec['label']
+        ws.title = ''.join(c for c in spec['label'] if c not in r'\/*?:[]')[:31] or '单据'
         _write_sheet_layout(ws, spec['label'], spec['header'], spec['columns'],
                             spec.get('totals') or ())
     elif target_code in LABEL_EXCEL_PRINT_TYPES:
@@ -707,7 +536,8 @@ def ensure_builtin_excel_doc_templates(db_path=None, static_folder=None):
             return
 
         registry = [(code, 'document', spec['label'])
-                    for code, spec in DOC_EXCEL_PRINT_TYPES.items()]
+                    for code, spec in DOC_EXCEL_PRINT_TYPES.items()
+                    if PRINT_DOC_SPECS.get(code, {}).get('auto_seed_builtin', True)]
         registry += [(code, spec['target_type'], spec['label'])
                      for code, spec in TABLE_EXCEL_PRINT_TYPES.items()]
         registry += [(code, 'label', spec['label'])
@@ -1020,11 +850,28 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         static_folder, target_code)
     if not path:
         return None
-    item_attr = 'lines' if target_code == 'opening_stock' else ('materials' if target_code == 'work_order' else 'items')
-    print_items = items if items is not None else getattr(order, item_attr, None)
+    print_items = items if items is not None else get_doc_items(order, target_code)
     order_fields = _field_paths('order', document=target_code)
     item_fields = _field_paths('item', document=target_code)
     overrides = {}
+    if target_code == 'sales_quote':
+        from app import User, db as wms_db
+        status_map = {'draft': '草稿', 'confirmed': '已确认', 'converted': '已转订单', 'superseded': '已修订'}
+        overrides['status'] = status_map.get(getattr(order, 'status', ''), getattr(order, 'status', ''))
+        op_id = getattr(order, 'operator_id', None)
+        op_user = wms_db.session.get(User, op_id) if op_id else None
+        overrides['operator.username'] = getattr(op_user, 'username', '') if op_user else ''
+        raw_items = list(print_items or [])
+        overrides['total_amount'] = round(sum(float(r.get('amount') or 0) for r in raw_items if isinstance(r, dict)), 2)
+        quote_rows = []
+        for row in raw_items:
+            if not isinstance(row, dict):
+                quote_rows.append(row)
+                continue
+            rate = float(row.get('tax_rate') or 0)
+            rate_str = f"{rate * 100:.4f}".rstrip('0').rstrip('.') + '%'
+            quote_rows.append(_project(row, item_fields, {'tax_rate': rate_str}))
+        print_items = quote_rows
     if target_code == 'work_order':
         from services.work_order_service import work_order_status_label
         overrides['status'] = work_order_status_label(getattr(order, 'status', None))
@@ -1133,13 +980,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             path, print_order, items=print_items,
             date_str=date_str or datetime.now().strftime('%Y-%m-%d'),
             preserve_layout=preserve_layout, order_fields=order_fields, item_fields=item_fields)
-    order_no = ''
-    for attr in ('order_no', 'work_order_no', 'request_no', 'check_no', 'transfer_no', 'req_no', 'bom_no', 'doc_no',
-                 'adjustment_no', 'issue_no', 'receive_no'):
-        value = getattr(order, attr, None)
-        if value:
-            order_no = value
-            break
+    order_no = get_doc_number(order, target_code, fallback='')
     filename = f"{spec['label']}_{order_no or getattr(order, 'id', '')}.xlsx"
     return output, filename
 

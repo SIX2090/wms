@@ -2640,7 +2640,27 @@ def register_out_order_routes(app):
         if raw_tid.startswith('legacy:') and raw_tid[7:].isdigit():
             template_id = int(raw_tid[7:])
 
-        template = None if box_numbers and not template_id else resolve_print_template(OutOrderPrintTemplate, template_id)
+        center_out_tpl = None
+        if order.business_type != '销售出库':
+            if raw_tid.startswith('center:') and raw_tid[7:].isdigit():
+                center_out_tpl = ExcelPrintTemplate.query.filter_by(
+                    id=int(raw_tid[7:]), target_type='document', target_code='out_order', template_type='excel'
+                ).first()
+            elif not raw_tid:
+                from doc_print_excel import get_disabled_print_template_ids
+                disabled_ids = get_disabled_print_template_ids()
+                cq = ExcelPrintTemplate.query.filter_by(
+                    target_type='document', target_code='out_order', template_type='excel', is_default=True
+                )
+                if disabled_ids:
+                    cq = cq.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
+                center_out_tpl = cq.order_by(ExcelPrintTemplate.updated_at.desc()).first()
+
+        template = (
+            center_out_tpl
+            if center_out_tpl is not None
+            else (None if box_numbers and not template_id else resolve_print_template(OutOrderPrintTemplate, template_id))
+        )
         if (template and (order.business_type != '领料单' or not price_dimension_enabled()) and
                 (template.excel_template_path or '').replace('\\', '/').split('/')[-1] == 'builtin_out_order_default_v2.xlsx'):
             template = None  # 内置领料模板不适用于其他出库业务或数量版。

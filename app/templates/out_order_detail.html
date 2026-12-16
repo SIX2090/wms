@@ -224,9 +224,6 @@
                 <span class="text-muted small">当前账号可查看领料单，更正请联系仓管。</span>
                 {% endif %}
                 {{ document_print_menu('out_order', order.id) }}
-                {% if equipment_order and box_numbers %}
-                <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('print_out_order', id=order.id, format='html', show_box=0) }}">送货单（隐藏箱号）</a>
-                {% endif %}
                 {% if can_edit_out %}
                 {% if is_issue %}
                 <div class="dropdown">

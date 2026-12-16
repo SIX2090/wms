@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_document_print_menu.html' import document_print_menu %}
 {% set uses_date_picker = true %}
 {% block title %}销售报价单{% endblock %}
 {% block extra_css %}<style>@media print { .quote-actions { display: none !important; } }</style>{% endblock %}
@@ -49,7 +50,7 @@
   <div role="status" class="text-danger mt-2" data-quote-error></div>
   {% if quote %}
   <div class="d-flex flex-wrap gap-2 mt-3 quote-actions" id="sales-quote-actions" data-url="{{ url_for('sales_quote_action', id=quote.id) }}" data-revision="{{ revision }}">
-    {% if not can_edit %}<button type="button" class="btn btn-outline-secondary" data-print-quote>打印报价</button>{% endif %}
+    {{ document_print_menu('sales_quote', quote.id, small=false) }}
     <a class="btn btn-outline-secondary" href="{{ url_for('sales_quote_export', id=quote.id) }}">导出报价</a>
     {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
       {% if quote.status == 'draft' and show_price %}<button type="button" class="btn btn-success" data-quote-action="confirm">确认已保存的报价</button>{% endif %}

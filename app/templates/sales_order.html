@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_document_print_menu.html' import document_print_menu %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% import "_list_macros.html" as list_macros %}
@@ -209,6 +210,7 @@
                             <a href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
                             </a>
+                            {{ document_print_menu('sales_order', order.id, icon_only=true) }}
                             {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
                             <button type="button" class="btn btn-sm btn-outline-info" title="复制" data-action="copy" data-id="{{ order.id }}">
                                 <i class="bi bi-files"></i>

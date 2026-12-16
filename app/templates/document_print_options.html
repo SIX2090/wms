@@ -14,6 +14,13 @@
       <option value="{{ template.id }}" {% if selected_id == template.id|string %}selected{% endif %} {% if not template.available %}disabled{% endif %}>{{ template.name }}{{ '（默认）' if template.is_default else '' }}{{ '（文件不可用）' if not template.available else '' }}</option>
       {% endfor %}
     </select>
+    {% if has_box_numbers %}
+    <div class="form-check mb-3">
+      <input type="hidden" id="documentPrintShowBoxValue" name="show_box" value="{{ '1' if show_box else '0' }}" {% if show_box %}disabled{% endif %}>
+      <input class="form-check-input" type="checkbox" id="documentPrintShowBox" {% if show_box %}checked{% endif %}>
+      <label class="form-check-label" for="documentPrintShowBox">显示箱体编号（取消勾选则隐藏箱号列内容）</label>
+    </div>
+    {% endif %}
     <div class="d-flex gap-2 flex-wrap">
       <button type="submit" class="btn btn-primary" id="documentTemplatePreview"><i class="bi bi-printer"></i> 预览并打印</button>
       <button type="submit" class="btn btn-outline-success" formaction="{{ download_url.split('?')[0] }}" formtarget="_self"><i class="bi bi-file-earmark-excel"></i> 下载 Excel</button>
@@ -47,6 +54,16 @@
     }
     select.addEventListener('change', saveChoice);
     form.addEventListener('submit', saveChoice);
+    var boxToggle = document.getElementById('documentPrintShowBox');
+    var boxValue = document.getElementById('documentPrintShowBoxValue');
+    if (boxToggle && boxValue) {
+        function syncBoxField() {
+            boxValue.disabled = boxToggle.checked;
+            boxValue.value = boxToggle.checked ? '1' : '0';
+        }
+        boxToggle.addEventListener('change', syncBoxField);
+        syncBoxField();
+    }
 })();
 </script>
 {% endblock %}

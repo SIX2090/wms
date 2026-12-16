@@ -4780,16 +4780,33 @@ def register_in_order_routes(app):
     @login_required
     def print_in_order_excel(id):
         """按用户选定（或默认）Excel 打印模板填充并下载；无模板时回退内置版式。"""
-        from app import InOrderPrintTemplate, api_error, price_dimension_enabled
+        from app import ExcelPrintTemplate, InOrderPrintTemplate, api_error, price_dimension_enabled
+        from doc_print_excel import get_disabled_print_template_ids
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
         order = _load_in_order_for_print(id)
-        if order.business_type == '产品入库' and not request.args.get('template_id', type=int):
+        raw_tid = (request.args.get('template_id') or '').strip()
+        center_tpl = None
+        if raw_tid.startswith('center:') and raw_tid[7:].isdigit():
+            center_tpl = ExcelPrintTemplate.query.filter_by(
+                id=int(raw_tid[7:]), target_type='document', target_code='in_order', template_type='excel'
+            ).first()
+        elif not raw_tid:
+            disabled_ids = get_disabled_print_template_ids()
+            cq = ExcelPrintTemplate.query.filter_by(
+                target_type='document', target_code='in_order', template_type='excel', is_default=True
+            )
+            if disabled_ids:
+                cq = cq.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
+            center_tpl = cq.order_by(ExcelPrintTemplate.updated_at.desc()).first()
+        if order.business_type == '产品入库' and not raw_tid and center_tpl is None:
             from services.product_receipt_print import build_product_receipt_excel
             return send_file(build_product_receipt_excel(order, show_price=price_dimension_enabled()),
                              download_name=f'产品入库单_{order.order_no}.xlsx', as_attachment=True,
                              mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        template = resolve_print_template(InOrderPrintTemplate, request.args.get('template_id', type=int))
+        template = center_tpl if center_tpl is not None else resolve_print_template(
+            InOrderPrintTemplate, int(raw_tid) if raw_tid.isdigit() else None
+        )
         if (template and not price_dimension_enabled() and
                 (template.excel_template_path or '').replace('\\', '/').split('/')[-1] == 'builtin_in_order_default_v2.xlsx'):
             template = None  # 内置数量版按当前单据生成，保留用户自定义模板。

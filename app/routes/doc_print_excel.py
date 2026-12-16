@@ -30,44 +30,14 @@ from doc_print_excel import (
     render_doc_excel_print,
 )
 from routes.purchase_order import purchase_order_read_required
+from services.print_registry import build_doc_print_role_map, build_doc_route_models, resolve_print_model
 from utils import require_role
 
-# AUD-010：单据动态 Excel 打印与预览统一按业务域分配最小读角色映射
-DOC_PRINT_ROLE_MAP = {
-    'bom': ('production', 'warehouse', 'finance'),
-    'opening_stock': ('warehouse', 'finance'),
-    'purchase_request': ('purchase', 'warehouse', 'finance'),
-    'check': ('warehouse', 'finance'),
-    'transfer': ('warehouse', 'finance'),
-    'requisition': ('production', 'warehouse', 'finance'),
-    'sales_order': ('sales', 'warehouse', 'finance'),
-    'adjustment': ('warehouse', 'finance'),
-    'subcontract': ('production', 'warehouse', 'finance'),
-    'subcontract_issue': ('production', 'warehouse', 'finance'),
-    'subcontract_receive': ('production', 'warehouse', 'finance'),
-    'after_sale_out': ('sales', 'warehouse', 'finance'),
-    'work_order': ('production', 'warehouse', 'finance'),
-    'in_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
-    'out_order': ('warehouse', 'finance', 'purchase', 'production', 'sales'),
-}
+# AUD-010：单据动态 Excel 打印与预览统一由唯一注册表按业务域派生最小读角色与模型映射
+DOC_PRINT_ROLE_MAP = build_doc_print_role_map()
 
 # target_code → (URL 前缀, app 模块中的模型名)
-_DOC_ROUTE_MODELS = {
-    'bom': ('bom', 'BOM'),
-    'opening_stock': ('opening_stock', 'OpeningStockDoc'),
-    'purchase_request': ('purchase_request', 'PurchaseRequest'),
-    'check': ('check', 'InventoryCheck'),
-    'transfer': ('transfer', 'TransferOrder'),
-    'requisition': ('requisition', 'ProductionRequisition'),
-    'purchase_order': ('purchase_order', 'PurchaseOrder'),
-    'sales_order': ('sales', 'SalesOrder'),
-    'adjustment': ('adjustment', 'AdjustmentOrder'),
-    'subcontract': ('subcontract', 'SubcontractOrder'),
-    'subcontract_issue': ('subcontract_issue', 'SubcontractIssue'),
-    'subcontract_receive': ('subcontract_receive', 'SubcontractReceive'),
-    'after_sale_out': ('after_sale_out', 'AfterSaleOutOrder'),
-    'work_order': ('work_order', 'WorkOrder'),
-}
+_DOC_ROUTE_MODELS = build_doc_route_models()
 
 _XLSX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -76,7 +46,9 @@ def _make_doc_print_excel_view(flask_app, target_code, model_name):
     """生成单据 Excel 模板打印视图（闭包绑定 target_code/模型名）。"""
     def _view(id):
         import app as app_module
-        model = getattr(app_module, model_name)
+        model = resolve_print_model(model_name)
+        if model is None:
+            abort(404)
         order = model.query.get_or_404(id)
         if target_code == 'adjustment' and order.status == 'deleted':
             abort(404)
