@@ -82,22 +82,31 @@ def _read_local_mirror_version_label():
     from pathlib import Path
     mirror_dir = Path(r'C:\nginx\wms-mobile-stable\updates')
     pointer = mirror_dir / 'channel.json'
-    if not pointer.is_file():
-        return ''
     try:
-        tag = json.loads(pointer.read_text(encoding='utf-8')).get('tag', '')
-        if not isinstance(tag, str) or not tag.startswith('android-mobile-stable-v'):
+        if not pointer.is_file():
+            return ''
+        channel = json.loads(pointer.read_text(encoding='utf-8'))
+        if not isinstance(channel, dict):
+            return ''
+        tag = channel.get('tag', '')
+        import re
+        if not isinstance(tag, str) or not re.fullmatch(r'android-mobile-stable-v[1-9][0-9]*-[0-9a-f]{40}', tag):
             return ''
         meta_file = mirror_dir / tag / 'update.json'
         if not meta_file.is_file():
             return ''
         meta = json.loads(meta_file.read_text(encoding='utf-8'))
-        version_name = str(meta.get('versionName') or '').strip()
+        if not isinstance(meta, dict):
+            return ''
+        version_name = meta.get('versionName')
+        if not isinstance(version_name, str):
+            return ''
+        version_name = version_name.strip()
         version_code = meta.get('versionCode')
-        if version_name and isinstance(version_code, int):
+        if version_name and type(version_code) is int and version_code > 0:
             return f'v{version_name}（build {version_code}）'
         return version_name
-    except Exception:  # noqa: BLE001
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return ''
 
 
