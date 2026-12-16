@@ -1,17 +1,21 @@
 {% extends "base.html" %}
 {% from '_list_macros.html' import sort_th %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% block title %}用户管理{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% endblock %}
 
 {% block content %}
-<div class="page-header d-flex justify-content-between align-items-center">
-    <h2><i class="bi bi-people-fill"></i> 用户管理</h2>
-    <div>
-        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addModal">
-            <i class="bi bi-plus-circle"></i> 新增用户
-        </button>
-        <button class="btn btn-danger" onclick="batchDelete('{{ url_for("delete_user") }}', 'userTable')">
-            <i class="bi bi-trash"></i> 批量删除
-        </button>
+<div class="page-header">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h2 class="mb-0"><i class="bi bi-people-fill"></i> 用户管理</h2>
+        <div class="wms-action-bar wms-responsive-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+                <i class="bi bi-plus-circle"></i> 新增用户
+            </button>
+            {% call wms_more_dropdown() %}
+                <li><button type="button" class="dropdown-item text-danger" onclick="batchDelete('{{ url_for("delete_user") }}', 'userTable')"><i class="bi bi-trash"></i> 批量删除</button></li>
+            {% endcall %}
+        </div>
     </div>
 </div>
 
@@ -105,45 +109,34 @@
                     </td>
                     <td>{{ user.created_at.strftime('%Y-%m-%d %H:%M') if user.created_at else '-' }}</td>
                     <td>
-                        <button class="btn btn-sm btn-outline-primary" onclick='editUser({{ user.id }}, {{ user.username|tojson }}, {{ user.role|tojson }}, {{ user_status|tojson }})'>
+                        <div class="wms-row-actions">
+                        <button type="button" class="btn btn-sm btn-outline-primary" onclick='editUser({{ user.id }}, {{ user.username|tojson }}, {{ user.role|tojson }}, {{ user_status|tojson }})'>
                             <i class="bi bi-pencil"></i> 编辑
                         </button>
+                        {% call wms_row_more_dropdown() %}
                         {# BUG-2026-07-28-004 修复：禁止自助重置自己密码；admin 目标二次确认 #}
                         {% if user.id == current_user.id %}
-                        <button class="btn btn-sm btn-outline-warning" disabled title="禁止自助重置当前登录账号的密码，请联系其他管理员">
-                            <i class="bi bi-key"></i> 重置密码
-                        </button>
+                        <li><button type="button" class="dropdown-item disabled" disabled title="禁止自助重置当前登录账号的密码，请联系其他管理员"><i class="bi bi-key"></i> 重置密码</button></li>
                         {% else %}
-                        <button class="btn btn-sm btn-outline-warning" onclick='resetPassword({{ user.id }}, {{ user.username|tojson }}, {{ (user.role == 'admin' or user.username == 'admin')|tojson }})'>
-                            <i class="bi bi-key"></i> 重置密码
-                        </button>
+                        <li><button type="button" class="dropdown-item" onclick='resetPassword({{ user.id }}, {{ user.username|tojson }}, {{ (user.role == 'admin' or user.username == 'admin')|tojson }})'><i class="bi bi-key"></i> 重置密码</button></li>
                         {% endif %}
                         {% if user.id == current_user.id %}
-                        <button class="btn btn-sm btn-outline-secondary" disabled title="不能禁用当前登录账号">
-                            <i class="bi bi-slash-circle"></i> 禁用
-                        </button>
+                        <li><button type="button" class="dropdown-item disabled" disabled title="不能禁用当前登录账号"><i class="bi bi-slash-circle"></i> 禁用</button></li>
                         {% elif user_status in ['disabled', 'inactive'] %}
-                        <button class="btn btn-sm btn-outline-success" onclick='toggleUserStatus({{ user.id }}, {{ user.username|tojson }}, "normal", this)'>
-                            <i class="bi bi-check-circle"></i> 启用
-                        </button>
+                        <li><button type="button" class="dropdown-item text-success" onclick='toggleUserStatus({{ user.id }}, {{ user.username|tojson }}, "normal", this)'><i class="bi bi-check-circle"></i> 启用</button></li>
                         {% else %}
-                        <button class="btn btn-sm btn-outline-secondary" onclick='toggleUserStatus({{ user.id }}, {{ user.username|tojson }}, "disabled", this)'>
-                            <i class="bi bi-slash-circle"></i> 禁用
-                        </button>
+                        <li><button type="button" class="dropdown-item" onclick='toggleUserStatus({{ user.id }}, {{ user.username|tojson }}, "disabled", this)'><i class="bi bi-slash-circle"></i> 禁用</button></li>
                         {% endif %}
+                        <li><hr class="dropdown-divider"></li>
                         {% if user.id == current_user.id %}
-                        <button class="btn btn-sm btn-outline-danger" disabled title="不能删除当前登录账号">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        <li><button type="button" class="dropdown-item text-danger disabled" disabled title="不能删除当前登录账号"><i class="bi bi-trash"></i> 删除</button></li>
                         {% elif user_status in ['disabled', 'inactive'] %}
-                        <button type="button" class="btn btn-sm btn-outline-danger" title="删除" aria-label="删除用户" onclick="deleteItem('{{ url_for("delete_user") }}', {{ user.id }})">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        <li><button type="button" class="dropdown-item text-danger" title="删除" aria-label="删除用户" onclick="deleteItem('{{ url_for("delete_user") }}', {{ user.id }})"><i class="bi bi-trash"></i> 删除</button></li>
                         {% else %}
-                        <button class="btn btn-sm btn-outline-danger" disabled title="请先禁用用户后再删除">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        <li><button type="button" class="dropdown-item text-danger disabled" disabled title="请先禁用用户后再删除"><i class="bi bi-trash"></i> 删除</button></li>
                         {% endif %}
+                        {% endcall %}
+                        </div>
                     </td>
                 </tr>
                 {% else %}

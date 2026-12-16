@@ -2,32 +2,34 @@
 {% set can_maintain = current_user.role == 'admin' %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}员工管理{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2><i class="bi bi-people"></i> 员工管理</h2>
-        <div class="gap-2 wms-responsive-actions">
-            {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
-                <i class="bi bi-plus-lg"></i> 新增员工
-            </button>{% endif %}
-            {% if can_maintain %}<a href="/batch_import?type=employee" class="btn btn-outline-info btn-sm">
-                <i class="bi bi-cloud-upload"></i> 批量导入
-            </a>{% endif %}
-            <a href="{{ url_for('export_employee', search=filters.search, department_id=filters.department_id, sort=sort_by, order=sort_order) }}" class="btn btn-outline-success btn-sm">
-                <i class="bi bi-download"></i> 导出
-            </a>
-            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" onclick="showImportModal()">
-                <i class="bi bi-upload"></i> 导入
-            </button>{% endif %}
-            <a href="/employee/download_template" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-file-earmark-spreadsheet"></i> 导入模板
-            </a>
-            {% if can_maintain %}<button type="button" class="btn btn-outline-danger btn-sm" onclick="deleteSelectedEmployees()">
-                <i class="bi bi-trash"></i> 批量删除
-            </button>{% endif %}
+    <div class="page-header">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h2 class="mb-0"><i class="bi bi-people"></i> 员工管理</h2>
+            <div class="wms-action-bar wms-responsive-actions">
+                {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" onclick="showAddModal()">
+                    <i class="bi bi-plus-lg"></i> 新增员工
+                </button>{% endif %}
+                <a href="{{ url_for('export_employee', search=filters.search, department_id=filters.department_id, sort=sort_by, order=sort_order) }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-download"></i> 导出
+                </a>
+                {% call wms_more_dropdown() %}
+                    {% if can_maintain %}
+                    <li><button type="button" class="dropdown-item" onclick="showImportModal()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                    <li><a class="dropdown-item" href="/batch_import?type=employee"><i class="bi bi-cloud-upload"></i> 批量导入向导</a></li>
+                    {% endif %}
+                    <li><a class="dropdown-item" href="/employee/download_template"><i class="bi bi-file-earmark-spreadsheet"></i> 下载导入模板</a></li>
+                    {% if can_maintain %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li><button type="button" class="dropdown-item text-danger" onclick="deleteSelectedEmployees()"><i class="bi bi-trash"></i> 批量删除</button></li>
+                    {% endif %}
+                {% endcall %}
+            </div>
         </div>
     </div>
 
@@ -83,7 +85,8 @@
                         <td>{{ emp.department.name if emp.department else '-' }}</td>
                         <td>{{ emp.created_at.strftime('%Y-%m-%d') if emp.created_at else '-' }}</td>
                         <td>
-                            {% if can_maintain %}<button class="btn btn-sm btn-primary" onclick="editEmployee({{ emp.id }})">
+                            <div class="wms-row-actions">
+                            {% if can_maintain %}<button class="btn btn-sm btn-outline-primary" onclick="editEmployee({{ emp.id }})">
                                 <i class="bi bi-pencil"></i> 编辑
                             </button>{% endif %}
                             {% if can_maintain %}<button class="btn btn-sm btn-outline-danger" onclick="deleteEmployee({{ emp.id }})">
@@ -91,13 +94,14 @@
                             </button>{% endif %}
                             {% set emp_binding = (device_binding_map or {}).get(emp.id) if device_binding_map is defined else none %}
                             {% if emp_binding %}
-                            <span class="badge bg-success-subtle text-success border border-success-subtle ms-1" title="微信领料设备：{{ emp_binding.device_label }}（最近：{{ emp_binding.last_confirmed_at or '-' }}）">已绑微信</span>
+                            <span class="badge bg-success-subtle text-success border border-success-subtle" title="微信领料设备：{{ emp_binding.device_label }}（最近：{{ emp_binding.last_confirmed_at or '-' }}）">已绑微信</span>
                             {% if current_user.role in ['admin', 'warehouse'] %}
-                            <button type="button" class="btn btn-sm btn-outline-warning ms-1 js-unbind-picker-device" data-employee-id="{{ emp.id }}" data-employee-name="{{ emp.name }}">
+                            <button type="button" class="btn btn-sm btn-outline-warning js-unbind-picker-device" data-employee-id="{{ emp.id }}" data-employee-name="{{ emp.name }}">
                                 解绑设备
                             </button>
                             {% endif %}
                             {% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% else %}

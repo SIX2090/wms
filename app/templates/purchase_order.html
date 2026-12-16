@@ -1,30 +1,18 @@
 {% extends "base.html" %}
 {% from '_contract_display.html' import order_contract_fields %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set can_manage_purchase_order = current_user.role in ['admin', 'purchase'] %}
 {% block title %}采购单管理{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_purchase_order %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_purchase_order %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-bag-check"></i> 采购单管理</h2>
-        <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
-            <a href="{{ url_for('purchase_work_order_followup') }}" class="btn btn-outline-primary btn-sm">工单采购追料</a>
-            {% if can_manage_purchase_order %}
-            <button type="button" class="btn btn-outline-danger btn-sm" onclick="batchDeletePurchaseOrders()">
-                <i class="bi bi-trash"></i> 删除已选
-            </button>
-            <a href="/export/template/purchase_order" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
-            <button id="importFileButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('importFile').click()">
-                <i class="bi bi-upload"></i> 导入
-            </button>
-            {% endif %}
-            <a href="/purchase_order/export?status={{ filters.status }}&supplier_id={{ filters.supplier_id }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-file-earmark-excel"></i> 导出
-            </a>
+        <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
             {% if can_manage_purchase_order %}
             <a href="/purchase_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购单</a>
             <form id="importForm" action="/purchase_order/import" method="post" enctype="multipart/form-data" class="d-none">
@@ -32,6 +20,18 @@
                 <input type="file" id="importFile" name="file" accept=".xlsx" onchange="submitImportForm()">
             </form>
             {% endif %}
+            <a href="{{ url_for('purchase_work_order_followup') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-calendar-check"></i> 工单采购追料</a>
+            {% call wms_more_dropdown() %}
+                {% if can_manage_purchase_order %}
+                <li><button id="importFileButton" type="button" class="dropdown-item" onclick="document.getElementById('importFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                <li><a class="dropdown-item" href="/export/template/purchase_order"><i class="bi bi-download"></i> 下载模板</a></li>
+                {% endif %}
+                <li><a class="dropdown-item" href="/purchase_order/export?status={{ filters.status }}&supplier_id={{ filters.supplier_id }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&contract_no={{ filters.contract_no|urlencode }}&project_name={{ filters.project_name|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}"><i class="bi bi-file-earmark-excel"></i> 导出</a></li>
+                {% if can_manage_purchase_order %}
+                <li><hr class="dropdown-divider"></li>
+                <li><button type="button" class="dropdown-item text-danger" onclick="batchDeletePurchaseOrders()"><i class="bi bi-trash"></i> 删除已选</button></li>
+                {% endif %}
+            {% endcall %}
         </div>
     </div>
 </div>
@@ -203,31 +203,28 @@
                             {% endif %}
                         </td>
                         <td>
-                            <a href="{{ url_for('purchase_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
-                                <i class="bi bi-eye"></i>
-                            </a>
-                            {{ document_print_menu('purchase_order', order.id, icon_only=true) }}
-                            {% if can_manage_purchase_order %}
-                            <button type="button" class="btn btn-sm btn-outline-info" title="复制" onclick="copyPurchaseOrder({{ order.id }})">
-                                <i class="bi bi-files"></i>
-                            </button>
-                            {% if order.status == 'pending' %}
-                            <a href="{{ url_for('purchase_order_edit_page', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="编辑" target="_blank" rel="noopener">
-                                <i class="bi bi-pencil-square"></i>
-                            </a>
-                            <button type="button" class="btn btn-sm btn-outline-danger" title="删除" onclick="deletePurchaseOrder({{ order.id }})">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                            {% endif %}
-                            {% endif %}
-                            {% if current_user.role in ['admin', 'warehouse'] and order.status in ['pending', 'partial'] %}
-                            <a href="/in_order/add?source_purchase_order_id={{ order.id }}" class="btn btn-sm btn-outline-success" title="下推入库">
-                                <i class="bi bi-box-arrow-in-down"></i>
-                            </a>
-                            {% endif %}
-                            <a href="{{ url_for('purchase_order_detail', id=order.id) }}#documentTrace" class="btn btn-sm btn-outline-dark" title="单据联查" target="_blank" rel="noopener">
-                                <i class="bi bi-diagram-3"></i>
-                            </a>
+                            <div class="wms-row-actions">
+                                <a href="{{ url_for('purchase_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="查看详情" target="_blank" rel="noopener">
+                                    <i class="bi bi-eye"></i>
+                                </a>
+                                {{ document_print_menu('purchase_order', order.id, icon_only=true) }}
+                                {% call wms_row_more_dropdown() %}
+                                    {% if current_user.role in ['admin', 'warehouse'] and order.status in ['pending', 'partial'] %}
+                                    <li><a class="dropdown-item" href="/in_order/add?source_purchase_order_id={{ order.id }}"><i class="bi bi-box-arrow-in-down"></i> 下推入库</a></li>
+                                    {% endif %}
+                                    {% if can_manage_purchase_order and order.status == 'pending' %}
+                                    <li><a class="dropdown-item" href="{{ url_for('purchase_order_edit_page', id=order.id) }}" target="_blank" rel="noopener"><i class="bi bi-pencil-square"></i> 编辑</a></li>
+                                    {% endif %}
+                                    {% if can_manage_purchase_order %}
+                                    <li><button type="button" class="dropdown-item" onclick="copyPurchaseOrder({{ order.id }})"><i class="bi bi-files"></i> 复制</button></li>
+                                    {% endif %}
+                                    <li><a class="dropdown-item" href="{{ url_for('purchase_order_detail', id=order.id) }}#documentTrace" target="_blank" rel="noopener"><i class="bi bi-diagram-3"></i> 单据联查</a></li>
+                                    {% if can_manage_purchase_order and order.status == 'pending' %}
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li><button type="button" class="dropdown-item text-danger" onclick="deletePurchaseOrder({{ order.id }})"><i class="bi bi-trash"></i> 删除</button></li>
+                                    {% endif %}
+                                {% endcall %}
+                            </div>
                         </td>
                     </tr>
                     {% else %}

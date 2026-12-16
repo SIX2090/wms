@@ -3,30 +3,32 @@
 {% set uses_quick_select = true %}
 {% set can_manage_customers = current_user.role in ('admin', 'warehouse') %}
 {% from '_list_macros.html' import sort_th %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}客户管理{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_manage_customers %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_customers %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
-<div class="page-header d-flex justify-content-between align-items-center">
-    <h2><i class="bi bi-people"></i> 客户管理</h2>
-    <div class="d-flex gap-2">
-        {% if can_manage_customers %}
-        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
-            <i class="bi bi-plus-lg"></i> 新增客户
-        </button>
-        <a href="/batch_import?type=customer" class="btn btn-outline-info btn-sm">
-            <i class="bi bi-cloud-upload"></i> 批量导入向导
-        </a>
-        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
-            <i class="bi bi-upload"></i> 导入
-        </button>
-        {% endif %}
-        <a href="/customer/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
-            <i class="bi bi-download"></i> 导出
-        </a>
-        <a href="/customer/download_template" class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-file-earmark-spreadsheet"></i> 下载模板
-        </a>
+<div class="page-header">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h2 class="mb-0"><i class="bi bi-people"></i> 客户管理</h2>
+        <div class="wms-action-bar wms-responsive-actions">
+            {% if can_manage_customers %}
+            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+                <i class="bi bi-plus-lg"></i> 新增客户
+            </button>
+            {% endif %}
+            <a href="/customer/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-download"></i> 导出
+            </a>
+            {% call wms_more_dropdown() %}
+                {% if can_manage_customers %}
+                <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                <li><a class="dropdown-item" href="/batch_import?type=customer"><i class="bi bi-cloud-upload"></i> 批量导入向导</a></li>
+                <li><hr class="dropdown-divider"></li>
+                {% endif %}
+                <li><a class="dropdown-item" href="/customer/download_template"><i class="bi bi-file-earmark-spreadsheet"></i> 下载模板</a></li>
+            {% endcall %}
+        </div>
     </div>
 </div>
 
@@ -103,12 +105,14 @@
                     <td>{{ customer.created_at.strftime('%Y-%m-%d') if customer.created_at else '-' }}</td>
                     {% if can_manage_customers %}
                     <td>
-                        <button class="btn btn-sm btn-outline-primary me-1" onclick="editCustomer({{ customer.id }})" aria-label="编辑客户 {{ customer.name }}" title="编辑客户">
+                        <div class="wms-row-actions">
+                        <button class="btn btn-sm btn-outline-primary" onclick="editCustomer({{ customer.id }})" aria-label="编辑客户 {{ customer.name }}" title="编辑客户">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
                         </button>
                         <button class="btn btn-sm btn-outline-danger" onclick="deleteItem('{{ url_for('delete_customer') }}', {{ customer.id }})" aria-label="删除客户 {{ customer.name }}" title="删除客户">
                             <i class="bi bi-trash" aria-hidden="true"></i>
                         </button>
+                        </div>
                     </td>
                     {% endif %}
                 </tr>

@@ -3,28 +3,30 @@
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}供应商管理{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block content %}
-<div class="page-header d-flex justify-content-between align-items-center">
-    <h2><i class="bi bi-building"></i> 供应商管理</h2>
-    <div class="d-flex gap-2">
-        {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
-            <i class="bi bi-plus-lg"></i> 新增供应商
-        </button>{% endif %}
-        {% if can_maintain %}<a href="/batch_import?type=supplier" class="btn btn-outline-info btn-sm">
-            <i class="bi bi-cloud-upload"></i> 批量导入向导
-        </a>{% endif %}
-        {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
-            <i class="bi bi-upload"></i> 导入
-        </button>{% endif %}
-        <a href="/supplier/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
-            <i class="bi bi-download"></i> 导出
-        </a>
-        <a href="/supplier/download_template" class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-file-earmark-spreadsheet"></i> 下载模板
-        </a>
+<div class="page-header">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h2 class="mb-0"><i class="bi bi-building"></i> 供应商管理</h2>
+        <div class="wms-action-bar wms-responsive-actions">
+            {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+                <i class="bi bi-plus-lg"></i> 新增供应商
+            </button>{% endif %}
+            <a href="/supplier/export?search={{ filters.search|urlencode }}&search_field={{ filters.search_field|urlencode }}&date_from={{ filters.date_from|urlencode }}&date_to={{ filters.date_to|urlencode }}&has_business={{ filters.has_business|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-download"></i> 导出
+            </a>
+            {% call wms_more_dropdown() %}
+                {% if can_maintain %}
+                <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                <li><a class="dropdown-item" href="/batch_import?type=supplier"><i class="bi bi-cloud-upload"></i> 批量导入向导</a></li>
+                <li><hr class="dropdown-divider"></li>
+                {% endif %}
+                <li><a class="dropdown-item" href="/supplier/download_template"><i class="bi bi-file-earmark-spreadsheet"></i> 下载模板</a></li>
+            {% endcall %}
+        </div>
     </div>
 </div>
 
@@ -98,12 +100,14 @@
                     <td>{{ sup.address or '-' }}</td>
                     <td>{{ sup.created_at.strftime('%Y-%m-%d') if sup.created_at else '-' }}</td>
                     <td>
-                        {% if can_maintain %}<button class="btn btn-sm btn-outline-primary me-1" onclick="editSupplier({{ sup.id }})" title="编辑">
+                        <div class="wms-row-actions">
+                        {% if can_maintain %}<button class="btn btn-sm btn-outline-primary" onclick="editSupplier({{ sup.id }})" title="编辑">
                             <i class="bi bi-pencil"></i>
                         </button>{% endif %}
                         {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-danger" title="删除" aria-label="删除供应商" onclick="deleteItem('{{ url_for('delete_supplier') }}', {{ sup.id }})">
                             <i class="bi bi-trash"></i>
                         </button>{% endif %}
+                        </div>
                     </td>
                 </tr>
                 {% else %}

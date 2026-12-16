@@ -2,28 +2,30 @@
 {% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th, per_page_select %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}仓库档案{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_maintain %} wms-read-only-actionbar{% endif %}{% endblock %}
 {% block content %}
 <div class="container-fluid">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2>仓库档案</h2>
-        <div class="gap-2 wms-responsive-actions">
-            {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
-                <i class="bi bi-plus-lg"></i> 新增仓库
-            </button>{% endif %}
-            {% if can_maintain %}<a href="/batch_import?type=warehouse" class="btn btn-outline-info btn-sm">
-                <i class="bi bi-cloud-upload"></i> 批量导入向导
-            </a>{% endif %}
-            {% if can_maintain %}<button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel">
-                <i class="bi bi-upload"></i> 导入
-            </button>{% endif %}
-            <a href="/warehouse/export?search={{ filters.search|urlencode }}&status={{ filters.status|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-success btn-sm">
-                <i class="bi bi-download"></i> 导出
-            </a>
-            <a href="/warehouse/download_template" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-file-earmark-spreadsheet"></i> 下载模板
-            </a>
+    <div class="page-header">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h2 class="mb-0"><i class="bi bi-house-door"></i> 仓库档案</h2>
+            <div class="wms-action-bar wms-responsive-actions">
+                {% if can_maintain %}<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+                    <i class="bi bi-plus-lg"></i> 新增仓库
+                </button>{% endif %}
+                <a href="/warehouse/export?search={{ filters.search|urlencode }}&status={{ filters.status|urlencode }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-download"></i> 导出
+                </a>
+                {% call wms_more_dropdown() %}
+                    {% if can_maintain %}
+                    <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#importModal" title="使用本页模板直接导入 Excel"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                    <li><a class="dropdown-item" href="/batch_import?type=warehouse"><i class="bi bi-cloud-upload"></i> 批量导入向导</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    {% endif %}
+                    <li><a class="dropdown-item" href="/warehouse/download_template"><i class="bi bi-file-earmark-spreadsheet"></i> 下载模板</a></li>
+                {% endcall %}
+            </div>
         </div>
     </div>
 
@@ -94,11 +96,13 @@
                         <td>{{ w.remark or '' }}</td>
                         <td>{{ w.created_at.strftime('%Y-%m-%d %H:%M') if w.created_at else '-' }}</td>
                         <td>
-                            {% if can_maintain %}<button class="btn btn-sm btn-primary" onclick="editWarehouse({{ w.id }})">编辑</button>{% endif %}
+                            <div class="wms-row-actions">
+                            {% if can_maintain %}<button class="btn btn-sm btn-outline-primary" onclick="editWarehouse({{ w.id }})">编辑</button>{% endif %}
                             {% if not w.is_default and w.status == 'active' %}
                             {% if can_maintain %}<button class="btn btn-sm btn-outline-warning" onclick="setDefaultWarehouse({{ w.id }})">设为默认</button>{% endif %}
                             {% endif %}
-                            {% if can_maintain %}<button class="btn btn-sm btn-danger" onclick="deleteWarehouse({{ w.id }})">删除</button>{% endif %}
+                            {% if can_maintain %}<button class="btn btn-sm btn-outline-danger" onclick="deleteWarehouse({{ w.id }})">删除</button>{% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% else %}

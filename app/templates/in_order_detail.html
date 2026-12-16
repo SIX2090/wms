@@ -2,12 +2,13 @@
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% set warehouse_stock = warehouse_stock|default(none) %}
 {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 {% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
 {% import '_list_macros.html' as ui %}
 {% block title %}{{ (order.business_type ~ '单') if order.business_type in ['产品入库', '销售退货入库'] else '入库单' }}详情 - {{ order.order_no }}{% endblock %}
-{% block body_class %}{{ super() }}{% if not can_edit_in %} wms-read-only-actionbar{% endif %}{% if not can_edit_in and current_user.role not in ['finance', 'purchase'] %} wms-no-export-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page wms-unified-detail-chrome{% if not can_edit_in %} wms-read-only-actionbar{% endif %}{% if not can_edit_in and current_user.role not in ['finance', 'purchase'] %} wms-no-export-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link href="{{ url_for('static', filename='css/order-detail.css') }}?v={{ static_asset_version('css/order-detail.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
@@ -159,89 +160,84 @@
             </div>
             {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
             {% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
-            <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
+            <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
                 {% if can_edit_in %}
-                {% if order.status == 'pending' %}
-                <button data-document-action="completeOrder" class="btn btn-sm btn-success" onclick="completeOrder({{ order.id }})">
-                    <i class="bi bi-check-circle"></i> 完成入库
-                </button>
-                <a class="btn btn-sm btn-outline-primary" href="/in_order/add?order_id={{ order.id }}">
-                    <i class="bi bi-pencil-square"></i> 编辑明细
-                </a>
-                {% elif order.status == 'completed' %}
-                {% if order.business_type == '产品入库' %}
-                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#productCorrection">更正入库明细</button>
-                {% endif %}
-                {% set blocking_pushes = push_history|selectattr('link_status', 'equalto', 'active')|list %}
-                <button class="btn btn-sm btn-outline-warning" onclick="revertOrder({{ order.id }})"{% if blocking_pushes %} disabled{% endif %}>
-                    <i class="bi bi-arrow-return-left"></i> 反提交
-                </button>
-                {% if blocking_pushes %}
-                <div class="align-self-center small">反提交前请处理
-                    {% for trace in blocking_pushes %}
-                    {% if trace.url %}<a href="{{ trace.url }}">{{ trace.target_no }}</a>{% else %}{{ trace.target_no }}{% endif %}
-                    （{{ '已完成' if trace.status == 'completed' else '草稿' if trace.status == 'pending' else '待核对' }}）{% if not loop.last %}、{% endif %}
-                    {% endfor %}
-                    <a href="#inboundPushHistory">查看处理说明</a>
-                </div>
-                {% endif %}
-                {% if order.business_type == '销售退货入库' and return_shipment_lines %}
-                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('in_order_push_page', id=order.id, target='after_sale_out') }}">生成售后补发</a>
-                {% elif can_push %}
-                <div class="dropdown">
-                    <button class="btn btn-sm btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
-                        <i class="bi bi-diagram-3"></i> 下推
+                    {% if order.status == 'pending' %}
+                    <button type="button" data-document-action="completeOrder" class="btn btn-sm btn-primary" onclick="completeOrder({{ order.id }})">
+                        <i class="bi bi-check2-circle"></i> 完成入库
                     </button>
-                    <ul class="dropdown-menu dropdown-menu-end">
-                        <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=requisition">下推领料单</a></li>
-                        <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=other_out">下推其他出库单</a></li>
-                        <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=after_sale_out">下推售后出库单</a></li>
-                    </ul>
-                </div>
-                {% elif order.business_type == '产品入库' %}
-                {% if finished_sales_url %}
-                <a class="btn btn-sm btn-outline-primary" href="{{ finished_sales_url }}" target="_blank" rel="noopener">
-                    <i class="bi bi-arrow-right-circle"></i> 到原销售订单发货
-                </a>
-                {% elif not finished_sales_error %}
-                <button class="btn btn-sm btn-outline-primary" onclick="convertToOutOrder({{ order.id }})">
-                    <i class="bi bi-arrow-right-circle"></i> 转为销售出库单
-                </button>
+                    <a class="btn btn-sm btn-outline-secondary" href="/in_order/add?order_id={{ order.id }}">
+                        <i class="bi bi-pencil-square"></i> 编辑明细
+                    </a>
+                    {% elif order.status == 'completed' %}
+                        {% if order.business_type == '销售退货入库' and return_shipment_lines %}
+                        <a class="btn btn-sm btn-primary" href="{{ url_for('in_order_push_page', id=order.id, target='after_sale_out') }}"><i class="bi bi-box-arrow-up"></i> 生成售后补发</a>
+                        {% elif can_push %}
+                        <div class="dropdown">
+                            <button class="btn btn-sm btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                                <i class="bi bi-diagram-3"></i> 下推
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=requisition">下推领料单</a></li>
+                                <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=other_out">下推其他出库单</a></li>
+                                <li><a class="dropdown-item" target="_blank" rel="noopener" href="{{ url_for('in_order_push_page', id=order.id) }}?target=after_sale_out">下推售后出库单</a></li>
+                            </ul>
+                        </div>
+                        {% elif order.business_type == '产品入库' %}
+                            {% if finished_sales_url %}
+                            <a class="btn btn-sm btn-primary" href="{{ finished_sales_url }}" target="_blank" rel="noopener">
+                                <i class="bi bi-arrow-right-circle"></i> 到原销售订单发货
+                            </a>
+                            {% elif not finished_sales_error %}
+                            <button type="button" class="btn btn-sm btn-primary" onclick="convertToOutOrder({{ order.id }})">
+                                <i class="bi bi-arrow-right-circle"></i> 转为销售出库单
+                            </button>
+                            {% endif %}
+                        {% endif %}
+                        {% set blocking_pushes = push_history|selectattr('link_status', 'equalto', 'active')|list %}
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="revertOrder({{ order.id }})"{% if blocking_pushes %} disabled{% endif %}>
+                            <i class="bi bi-arrow-return-left"></i> 反提交
+                        </button>
+                        {% if blocking_pushes %}
+                        <div class="align-self-center small">反提交前请处理
+                            {% for trace in blocking_pushes %}
+                            {% if trace.url %}<a href="{{ trace.url }}">{{ trace.target_no }}</a>{% else %}{{ trace.target_no }}{% endif %}
+                            （{{ '已完成' if trace.status == 'completed' else '草稿' if trace.status == 'pending' else '待核对' }}）{% if not loop.last %}、{% endif %}
+                            {% endfor %}
+                            <a href="#inboundPushHistory">查看处理说明</a>
+                        </div>
+                        {% endif %}
+                    {% endif %}
                 {% endif %}
-                {% endif %}
-                {% endif %}
-                <a class="btn btn-sm btn-outline-primary" href="{% if order.business_type == '其他入库' %}/other_in_order/add?{% elif order.business_type == '产品入库' %}/in_order/add?type=product&{% elif order.business_type == '销售退货入库' %}/in_order/add?type=sales_return&{% else %}/in_order/add?{% endif %}warehouse={{ (order.warehouse or '')|urlencode }}&contract_id={{ order.contract_id or '' }}&contract_no={{ (order.contract_no or '')|urlencode }}&project_name={{ (order.project_name or '')|urlencode }}&purpose={{ (order.purpose or '')|urlencode }}&supplier_id={{ order.supplier_id or '' }}&customer_id={{ order.customer_id or '' }}">
-                    <i class="bi bi-plus-square"></i> 再建一张
-                </a>
-                {% endif %}
+
                 {{ document_print_menu('in_order', order.id) }}
-                {% if can_edit_in %}
-                <div class="dropdown">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">更多</button>
-                    <div class="dropdown-menu dropdown-menu-end">
+
+                {% call wms_more_dropdown() %}
+                    {% if can_edit_in %}
                         {% if order.status == 'pending' %}
-                        <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#editHeaderModal">
-                            <i class="bi bi-pencil-square"></i> 编辑基本信息
-                        </button>
+                        <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#editHeaderModal"><i class="bi bi-pencil-square"></i> 编辑基本信息</button></li>
+                        {% elif order.status == 'completed' and order.business_type == '产品入库' %}
+                        <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#productCorrection"><i class="bi bi-pencil-square"></i> 更正入库明细</button></li>
                         {% endif %}
-                        <button type="button" class="dropdown-item" onclick="copyOrder({{ order.id }})">
-                            <i class="bi bi-files"></i> 复制单据
-                        </button>
-                        <button type="button" class="dropdown-item" onclick="sendToPrintStation('in_order', {{ order.id }})" title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送到已启动的桌面打印工作站' }}" {% if runtime_external_paused %}disabled{% endif %}>
-                            <i class="bi bi-printer-fill"></i> 发送到打印工作站{{ '（暂停）' if runtime_external_paused else '' }}
-                        </button>
-                        {% if order.status == 'pending' %}
-                        <div class="dropdown-divider"></div>
-                        <button type="button" class="dropdown-item text-danger" onclick="deleteOrder({{ order.id }})">
-                            <i class="bi bi-trash"></i> 删除
-                        </button>
-                        {% endif %}
-                    </div>
-                </div>
-                {% endif %}
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="columnSettingsBtn" data-field-settings-table="itemTable" title="显示/隐藏及调整明细字段">
-                    <i class="bi bi-layout-three-columns"></i> 栏目设置
-                </button>
+                        <li><a class="dropdown-item" href="{% if order.business_type == '其他入库' %}/other_in_order/add?{% elif order.business_type == '产品入库' %}/in_order/add?type=product&{% elif order.business_type == '销售退货入库' %}/in_order/add?type=sales_return&{% else %}/in_order/add?{% endif %}warehouse={{ (order.warehouse or '')|urlencode }}&contract_id={{ order.contract_id or '' }}&contract_no={{ (order.contract_no or '')|urlencode }}&project_name={{ (order.project_name or '')|urlencode }}&purpose={{ (order.purpose or '')|urlencode }}&supplier_id={{ order.supplier_id or '' }}&customer_id={{ order.customer_id or '' }}"><i class="bi bi-plus-square"></i> 再建一张</a></li>
+                        <li><button type="button" class="dropdown-item" onclick="copyOrder({{ order.id }})"><i class="bi bi-files"></i> 复制单据</button></li>
+                        <li><button type="button" class="dropdown-item" onclick="sendToPrintStation('in_order', {{ order.id }})" title="{{ '当前部署暂停设备队列' if runtime_external_paused else '发送到已启动的桌面打印工作站' }}" {% if runtime_external_paused %}disabled{% endif %}><i class="bi bi-printer-fill"></i> 发送到打印工作站{{ '（暂停）' if runtime_external_paused else '' }}</button></li>
+                        <li><hr class="dropdown-divider"></li>
+                    {% endif %}
+                    {% if can_edit_in or current_user.role in ['finance', 'purchase'] %}
+                    <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.exportToExcel()"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</button></li>
+                    {% endif %}
+                    {% if editable_pending %}
+                    <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.showImportModal()"><i class="bi bi-upload"></i> 导入明细</button></li>
+                    <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.downloadTemplate()"><i class="bi bi-download"></i> 下载模板</button></li>
+                    {% endif %}
+                    <li><button type="button" class="dropdown-item" id="columnSettingsBtn" data-field-settings-table="itemTable" title="显示/隐藏及调整明细字段"><i class="bi bi-layout-three-columns"></i> 栏目设置</button></li>
+                    {% if can_edit_in and order.status == 'pending' %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li><button type="button" class="dropdown-item text-danger" onclick="deleteOrder({{ order.id }})"><i class="bi bi-trash"></i> 删除</button></li>
+                    {% endif %}
+                {% endcall %}
+
                 {% set back_base = return_list_url or '/in_order' %}
                 {% set back_base = source_list_url|default(none) or back_base %}
                 <a data-wms-back href="{{ back_base }}{% if request.args.get('embedded') == '1' %}{{ '&' if '?' in back_base else '?' }}embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">

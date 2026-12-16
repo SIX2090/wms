@@ -1,31 +1,17 @@
 {% extends "base.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% import "_list_macros.html" as list_macros %}
 {% block title %}销售订单管理{% endblock %}
-{% block body_class %}{{ super() }}{% if current_user.role not in ['admin', 'warehouse', 'sales'] %} wms-read-only-actionbar{% endif %}{% if current_user.role not in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %} wms-no-export-actionbar{% endif %}{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if current_user.role not in ['admin', 'warehouse', 'sales'] %} wms-read-only-actionbar{% endif %}{% if current_user.role not in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %} wms-no-export-actionbar{% endif %}{% endblock %}
 
 {% block content %}
 <div class="page-header">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-bag-check"></i> 销售订单管理</h2>
-        <div class="gap-2 flex-wrap justify-content-end wms-entry-toolbar wms-responsive-actions">
-            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-            <button type="button" class="btn btn-outline-danger btn-sm" data-batch-action="batchDelete">
-                <i class="bi bi-trash"></i> 删除已选
-            </button>
-            <a href="/sales/download_template" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> 下载模板</a>
-            <button id="salesImportButton" type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('importFile').click()">
-                <i class="bi bi-upload"></i> 导入
-            </button>
-            {% endif %}
-            {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %}
-            <a class="btn btn-outline-secondary btn-sm" href="/sales/dashboard">返回销售工作台</a>
-            <a id="salesListExport" href="/sales/export?warehouse_id={{ selected_warehouse_id or '' }}&status={{ filters.status or '' }}&shipment_status={{ filters.shipment_status or '' }}&customer_id={{ filters.customer_id or '' }}&salesperson_id={{ filters.salesperson_id or '' }}&search={{ (filters.search or '')|urlencode }}&date_start={{ filters.date_start or '' }}&date_end={{ filters.date_end or '' }}&contract_no={{ (filters.contract_no or '')|urlencode }}&project_name={{ (filters.project_name or '')|urlencode }}&sort={{ (sort_by or '')|urlencode }}&order={{ (sort_order or '')|urlencode }}" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-file-earmark-excel"></i> 导出
-            </a>
-            {% endif %}
+        <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
             {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
             <a href="/sales/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新建销售订单</a>
             <form id="importForm" action="/sales/import" method="post" enctype="multipart/form-data" class="d-none">
@@ -33,6 +19,20 @@
                 <input type="file" id="importFile" name="file" accept=".xlsx" onchange="submitImportForm()">
             </form>
             {% endif %}
+            {% call wms_more_dropdown() %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <li><button id="salesImportButton" type="button" class="dropdown-item" onclick="document.getElementById('importFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>
+                <li><a class="dropdown-item" href="/sales/download_template"><i class="bi bi-download"></i> 下载模板</a></li>
+                {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %}
+                <li><a id="salesListExport" class="dropdown-item" href="/sales/export?warehouse_id={{ selected_warehouse_id or '' }}&status={{ filters.status or '' }}&shipment_status={{ filters.shipment_status or '' }}&customer_id={{ filters.customer_id or '' }}&salesperson_id={{ filters.salesperson_id or '' }}&search={{ (filters.search or '')|urlencode }}&date_start={{ filters.date_start or '' }}&date_end={{ filters.date_end or '' }}&contract_no={{ (filters.contract_no or '')|urlencode }}&project_name={{ (filters.project_name or '')|urlencode }}&sort={{ (sort_by or '')|urlencode }}&order={{ (sort_order or '')|urlencode }}"><i class="bi bi-file-earmark-excel"></i> 导出</a></li>
+                <li><a class="dropdown-item" href="/sales/dashboard"><i class="bi bi-speedometer2"></i> 返回销售工作台</a></li>
+                {% endif %}
+                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                <li><hr class="dropdown-divider"></li>
+                <li><button type="button" class="dropdown-item text-danger" data-batch-action="batchDelete"><i class="bi bi-trash"></i> 删除已选</button></li>
+                {% endif %}
+            {% endcall %}
         </div>
     </div>
 </div>
@@ -207,37 +207,31 @@
                             {{ list_macros.status_badge(order.status, 'sales') }}
                         </td>
                         <td>
-                            <a href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
-                                <i class="bi bi-eye"></i>
-                            </a>
-                            {{ document_print_menu('sales_order', order.id, icon_only=true) }}
-                            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-                            <button type="button" class="btn btn-sm btn-outline-info" title="复制" data-action="copy" data-id="{{ order.id }}">
-                                <i class="bi bi-files"></i>
-                            </button>
-                            {% if order.status == 'draft' %}
-                            <a href="{{ filtered_detail_url('sales_order_edit_page', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="编辑" target="_blank" rel="noopener">
-                                <i class="bi bi-pencil-square"></i>
-                            </a>
-                            <button type="button" class="btn btn-sm btn-outline-danger" title="删除" data-action="deleteOne" data-id="{{ order.id }}">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                            {% endif %}
-                            {% if order.status == 'draft' %}
-                            <button type="button" class="btn btn-sm btn-outline-success" title="确认" data-action="confirm" data-id="{{ order.id }}">
-                                <i class="bi bi-check-lg"></i>
-                            </button>
-                            {% endif %}
-                            {% if order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
-                            {% if location_management_enabled %}
-                            <a class="btn btn-sm btn-outline-success" href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">选库位发货</a>
-                            {% else %}
-                            <button type="button" class="btn btn-sm btn-outline-success" title="生成出库草稿" data-action="createOut" data-id="{{ order.id }}">
-                                <i class="bi bi-box-arrow-up"></i>
-                            </button>
-                            {% endif %}
-                            {% endif %}
-                            {% endif %}
+                            <div class="wms-row-actions">
+                                <a href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="查看详情" target="_blank" rel="noopener">
+                                    <i class="bi bi-eye"></i>
+                                </a>
+                                {{ document_print_menu('sales_order', order.id, icon_only=true) }}
+                                {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                                {% call wms_row_more_dropdown() %}
+                                    {% if order.status == 'draft' %}
+                                    <li><button type="button" class="dropdown-item" data-action="confirm" data-id="{{ order.id }}"><i class="bi bi-check-lg"></i> 确认订单</button></li>
+                                    <li><a class="dropdown-item" href="{{ filtered_detail_url('sales_order_edit_page', id=order.id) }}" target="_blank" rel="noopener"><i class="bi bi-pencil-square"></i> 编辑</a></li>
+                                    {% elif order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+                                        {% if location_management_enabled %}
+                                        <li><a class="dropdown-item" href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up"></i> 选库位发货</a></li>
+                                        {% else %}
+                                        <li><button type="button" class="dropdown-item" data-action="createOut" data-id="{{ order.id }}"><i class="bi bi-box-arrow-up"></i> 生成出库草稿</button></li>
+                                        {% endif %}
+                                    {% endif %}
+                                    <li><button type="button" class="dropdown-item" data-action="copy" data-id="{{ order.id }}"><i class="bi bi-files"></i> 复制</button></li>
+                                    {% if order.status == 'draft' %}
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li><button type="button" class="dropdown-item text-danger" data-action="deleteOne" data-id="{{ order.id }}"><i class="bi bi-trash"></i> 删除</button></li>
+                                    {% endif %}
+                                {% endcall %}
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% else %}
