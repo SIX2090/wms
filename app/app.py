@@ -3386,178 +3386,54 @@ SYSTEM_SETTING_DEFINITIONS = {
     for setting in group['settings']
 }
 
+# 卡片 7：系统设置与开关读写已抽离至零 app 依赖底座 app/core/settings.py，
+# 此处注册分组元数据并保留全部原位重导出别名，确保历史调用方零破坏。
+from core.settings import (  # noqa: E402
+    account_lock_minutes,
+    allow_negative_location_stock,
+    allow_negative_stock,
+    ensure_default_system_settings,
+    export_max_rows,
+    get_grouped_system_settings,
+    get_system_setting,
+    get_system_setting_bool,
+    get_system_setting_float,
+    get_system_setting_int,
+    github_auto_update_enabled as _core_github_auto_update_enabled,
+    import_max_rows,
+    location_available_stock_control,
+    location_management_enabled,
+    location_required_on_save,
+    material_code_editable,
+    max_login_failures,
+    purchase_order_to_in_order_enabled,
+    purchase_over_receive_control_mode,
+    purchase_receipt_strict_order,
+    purchase_return_requires_order,
+    register_system_setting_groups,
+    resolve_document_batch_no,
+    sales_outbound_requires_order,
+    set_system_setting,
+)
+
+register_system_setting_groups(SYSTEM_SETTING_GROUPS)
+
+
+# 以下 4 处保留薄函数定义以兼容直接 AST 抽源码/正则扫描 app/app.py 的历史契约测试。
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
 
-def get_system_setting(key, default=''):
-    # BUG-2026-08-23-002：请求级缓存。库存批量操作的每条明细都会读
-    # location_management_enabled / allow_negative_stock 等开关——100 明细的
-    # “提交采购入库单+自动下推领料单”曾触发 202 次 system_setting 查询
-    # （占该请求全部 SQL 的 24%），在生产机（杀软扫盘/低配 CPU/写锁排队）上
-    # 放大为秒级卡顿。flask.g 随请求销毁，跨请求无陈旧；set_system_setting
-    # 会同步更新缓存，保证同请求内写后读一致。非请求线程（调度器/打印代理）
-    # 维持原每次查询行为。
-    cache = None
-    if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
-        elif key in cache:
-            value = cache[key]
-            return default if value is None else value
-    try:
-        setting = SystemSetting.query.filter_by(key=key).first()
-    except OperationalError as exc:
-        db.session.rollback()
-        if 'system_setting' in str(exc):
-            app.logger.warning('System settings table is missing; using default for %s.', key)
-            return default
-        raise
-    value = setting.value if setting and setting.value is not None else None
-    if cache is not None:
-        cache[key] = value
-    return default if value is None else value
-
-def set_system_setting(key, value):
-    try:
-        # SYS-AUDIT-011：加行锁防止并发保存 last-write-wins
-        # SQLite 忽略 with_for_update（no-op），MySQL/PostgreSQL 生效
-        setting = SystemSetting.query.filter_by(key=key).with_for_update().first()
-    except OperationalError as exc:
-        db.session.rollback()
-        if 'system_setting' in str(exc):
-            raise RuntimeError('系统设置表不存在；当前为不改数据库更新模式，不能保存该设置') from exc
-        raise
-    if not setting:
-        setting = SystemSetting(key=key)
-        db.session.add(setting)
-    setting.value = str(value)
-    setting.updated_at = datetime.now()
-    # BUG-2026-08-23-002：同步请求级缓存，保证同请求写后读一致
-    if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
-        cache[key] = setting.value
-    return setting
-
-def resolve_document_batch_no(value, previous=None):
-    """停用时保留原行批号，拒绝新增或改写批号。"""
-    number = (value or '').strip() or None
-    if number == previous or get_system_setting_bool('batch_management_enabled'):
-        return number, None
-    if not number:
-        return previous, None
-    return None, '批次管理已停用，请清空批次号或先在系统设置中启用'
-
-
-def location_management_enabled():
-    return get_system_setting('location_management_enabled', '0') == '1'
 
 def github_auto_update_enabled():
     """Whether startup should pull from GitHub. Default off (AI-DEPLOY-F01-FIX-01)."""
-    return get_system_setting_bool('github_auto_update_enabled', False)
+    return _core_github_auto_update_enabled()
 
-def get_system_setting_bool(key, default=False):
-    fallback = '1' if default else '0'
-    return get_system_setting(key, fallback) == '1'
-
-def get_system_setting_int(key, default=0):
-    try:
-        value = int(get_system_setting(key, str(default)))
-    except (TypeError, ValueError):
-        return default
-    definition = SYSTEM_SETTING_DEFINITIONS.get(key) or {}
-    min_value = definition.get('min')
-    max_value = definition.get('max')
-    if min_value is not None:
-        value = max(int(min_value), value)
-    if max_value is not None:
-        value = min(int(max_value), value)
-    return value
-
-def get_system_setting_float(key, default=0.0):
-    try:
-        return float(get_system_setting(key, str(default)))
-    except (TypeError, ValueError):
-        return default
-
-def max_login_failures():
-    return get_system_setting_int('max_login_failures', MAX_LOGIN_FAILURES)
-
-def account_lock_minutes():
-    return get_system_setting_int('account_lock_minutes', ACCOUNT_LOCK_MINUTES)
-
-def material_code_editable():
-    return get_system_setting_bool('material_code_editable', True)
-
-def allow_negative_stock():
-    return get_system_setting_bool('allow_negative_stock', False)
-
-def allow_negative_location_stock():
-    return get_system_setting_bool('allow_negative_location_stock', False)
-
-def location_available_stock_control():
-    return get_system_setting_bool('location_available_stock_control', True)
-
-def location_required_on_save():
-    return get_system_setting_bool('location_required_on_save', True)
 
 def purchase_in_order_requires_order():
     # Permanent business rule: purchase orders are an optional receipt source.
     return False
 
-def purchase_return_requires_order():
-    # P1-7 采购退货出库：默认必须关联来源采购入库单（配置 purchase_return_requires_order，默认 1）。
-    return get_system_setting_bool('purchase_return_requires_order', True)
-
-def sales_outbound_requires_order():
-    # 已设置的严格模式继续约束新建和完成；关联单据始终按来源校验并回写。
-    return get_system_setting_bool('sales_outbound_requires_order')
-
-def purchase_receipt_strict_order():
-    return get_system_setting_bool('purchase_receipt_strict_order', True)
-
-def purchase_over_receive_control_mode():
-    return get_system_setting('purchase_over_receive_control_mode', 'forbid')
-
-def purchase_order_to_in_order_enabled():
-    return get_system_setting_bool('purchase_order_to_in_order_enabled', True)
-
-def import_max_rows():
-    return get_system_setting_int('import_max_rows', 3000)
-
-def export_max_rows():
-    return get_system_setting_int('export_max_rows', 5000)
-
-
-def get_grouped_system_settings():
-    grouped = []
-    for group in SYSTEM_SETTING_GROUPS:
-        items = []
-        for definition in group['settings']:
-            key = definition['key']
-            raw_value = get_system_setting(key, definition.get('default', ''))
-            item = dict(definition)
-            item['value'] = raw_value
-            if item.get('type') == 'bool':
-                item['checked'] = raw_value == '1'
-            elif item.get('type') == 'secret':
-                env_key = definition.get('config_key')
-                item['has_value'] = bool(raw_value or (env_key and app.config.get(env_key)))
-                item['value'] = ''
-            items.append(item)
-        grouped.append({
-            'key': group['key'],
-            'title': group.get('display_title', group['title']),
-            'icon': group.get('icon', 'bi-gear'),
-            'description': group.get('description', ''),
-            'settings': items,
-        })
-    return grouped
 
 def price_dimension_enabled():
     """价格/成本维度是否启用（审计 §3.6，默认关闭）。
@@ -3850,34 +3726,7 @@ def _db_safe_rollback():
         pass
 
 
-def wants_json_error_response():
-    # BUG-2026-08-04-004: 之前只判断 /api/ 前缀，导致 /material/import 等
-    # AJAX POST 路径在 CSRF 失效或 4xx/5xx 时返回 302 重定向或 HTML 错误页，
-    # 前端 fetch().then(r => r.json()) 解析失败，丢失错误原因。
-    # 现在额外识别 X-Requested-With: XMLHttpRequest 与 Accept: application/json，
-    # 让 AJAX 请求统一拿到 JSON 错误响应。
-    # BUG-2026-08-28-003：库存台账等报表查询走 GET /report/api/<type>，浏览器 fetch
-    # 默认不带 X-Requested-With 与 application/json Accept，5xx 时回落到纯文本
-    # '服务器内部错误，请稍后重试'，前端 await response.json() 抛
-    # 'Unexpected token '服'...is not valid JSON'，错误位置被吞丢失根因。
-    # 显式识别 /report/api/ 前缀，避免误判的同时不再有 AJAX JSON 调用被遗漏。
-    if (request.path.startswith('/api/')
-            or request.path.startswith('/mobile/api/')
-            or request.path.startswith('/report/api/')):
-        return True
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return True
-    # BUG-2026-08-05-005: 前端 csrfFetch/postJsonForAction 发 JSON POST 时只带
-    # Content-Type: application/json，浏览器 fetch 默认 Accept: */* 且不带
-    # X-Requested-With，仅靠上面两个条件会漏判，导致 5xx 返回纯文本
-    # "Internal Server Error"，前端 r.json() 抛 "Unexpected token 'I'..."。
-    # 请求体本身是 JSON 即视为 AJAX JSON 调用，统一回 JSON 错误。
-    if request.is_json:
-        return True
-    accept = request.headers.get('Accept', '') or ''
-    if 'application/json' in accept and 'text/html' not in accept:
-        return True
-    return False
+from core.auth import wants_json_error_response  # noqa: E402
 
 @app.errorhandler(404)
 def not_found(e):
@@ -5081,19 +4930,7 @@ def ensure_default_warehouses():
     if changed:
         db.session.commit()
 
-def ensure_default_system_settings():
-    changed = False
-    for key, definition in SYSTEM_SETTING_DEFINITIONS.items():
-        if SystemSetting.query.filter_by(key=key).first():
-            continue
-        db.session.add(SystemSetting(
-            key=key,
-            value=definition.get('default', ''),
-            remark=definition.get('remark', '')
-        ))
-        changed = True
-    if changed:
-        db.session.commit()
+# ensure_default_system_settings 已迁入 app/core/settings.py 并由上方重导出。
 from document_evidence import DocumentEvidence
 # AI-R12: 知识库版本生命周期状态机
 # draft -> in_review -> published -> deprecated -> archived
@@ -6425,30 +6262,27 @@ def get_request_ip():
         candidate = hop
     return str(candidate)
 
-def get_next_target():
-    if request.query_string:
-        return f'{request.path}?{request.query_string.decode("utf-8")}'
-    return request.path
+# 卡片 7：重定向安全校验、令牌哈希、Bearer 认证与通用角色装饰器已抽离至
+# 零 app 依赖底座 app/core/auth.py；此处保留原位重导出，且通过 lambda 薄绑定
+# get_bearer_user 以 100% 兼容历史 monkeypatch app.get_bearer_user 的测试。
+from core.auth import (  # noqa: E402
+    LAST_USED_FLUSH_SECONDS,
+    RENEW_THRESHOLD_SECONDS,
+    TOKEN_HASH_PREFIX,
+    TOKEN_TTL_DAYS,
+    get_bearer_user,
+    get_next_target,
+    hash_access_token,
+    is_hashed_access_token,
+    is_safe_redirect_target,
+    make_api_required,
+    make_api_role_required,
+    make_web_or_api_required,
+    make_web_or_api_role_required,
+    resolve_redirect_target,
+    role_required,
+)
 
-def is_safe_redirect_target(target):
-    if not target:
-        return False
-
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
-
-    if test_url.scheme not in {'http', 'https'}:
-        return False
-    if test_url.netloc != ref_url.netloc:
-        return False
-    if test_url.path in {url_for('login'), url_for('logout')}:
-        return False
-    return True
-
-def resolve_redirect_target(target, default_endpoint='index'):
-    if is_safe_redirect_target(target):
-        return target
-    return url_for(default_endpoint)
 
 def add_login_log(status, username, user=None, fail_reason=None):
     db.session.add(LoginLog(
@@ -6460,6 +6294,7 @@ def add_login_log(status, username, user=None, fail_reason=None):
         fail_reason=fail_reason
     ))
 
+
 @login_manager.unauthorized_handler
 def unauthorized():
     if wants_json_error_response():
@@ -6470,154 +6305,18 @@ def unauthorized():
     next_target = get_next_target()
     return redirect(url_for('login', next=next_target))
 
-# Bearer Token 续期与 last_used_at 刷新策略（BUG-2026-08-13-005）：
-# - LAST_USED_FLUSH_SECONDS：last_used_at 最多每 5 分钟写一次
-# - RENEW_THRESHOLD_SECONDS：仅当剩余有效期 < 1 天才顺延 7 天
-# - TOKEN_TTL_DAYS：每次续期固定 7 天
-LAST_USED_FLUSH_SECONDS = 300
-RENEW_THRESHOLD_SECONDS = 24 * 3600
-TOKEN_TTL_DAYS = 7
-
-# ==================== 访问令牌哈希存储（BUG-2026-09-19-004） ====================
-# ApiToken.token / PrintWorkstation.auth_token 统一改为 "sha256:<hex>" 前缀哈希存储，
-# 明文只在签发/重置的响应中一次性返显。校验先按哈希查，未命中再按明文兜底——
-# 命中存量明文行时原位升级为哈希（平滑迁移，客户端无感）。
-TOKEN_HASH_PREFIX = 'sha256:'
-
-
-def hash_access_token(plaintext):
-    """访问令牌 -> 数据库存储形式（sha256 哈希，带前缀标识）。"""
-    import hashlib
-    return TOKEN_HASH_PREFIX + hashlib.sha256(plaintext.encode('utf-8')).hexdigest()
-
-
-def is_hashed_access_token(stored):
-    """数据库存储值是否已是哈希格式（区分存量明文行）。"""
-    return isinstance(stored, str) and stored.startswith(TOKEN_HASH_PREFIX)
-
 
 # ==================== Permission ====================
-def get_bearer_user():
-    auth = request.headers.get('Authorization', '')
-    if not auth.startswith('Bearer '):
-        return None
-    token_value = auth.split(' ', 1)[1].strip()
-    if not token_value:
-        return None
-    token = ApiToken.query.filter_by(token=hash_access_token(token_value), revoked=False).first()
-    token_migrated = False
-    if not token:
-        legacy = ApiToken.query.filter_by(token=token_value, revoked=False).first()
-        if legacy:
-            token = legacy
-            token_migrated = True
-    if not token or token.expires_at < datetime.now():
-        return None
-    user = token.user
-    # B4: reject before migration/last-used renewal; password events revoke in their own transaction.
-    if not user or not user.is_active or getattr(user, 'must_change_password', False):
-        return None
-    if token_migrated:
-        token.token = hash_access_token(token_value)  # Eligible legacy token only; keep the existing migration.
-    now = datetime.now()
-    need_flush_last_used = (
-        token.last_used_at is None
-        or (now - token.last_used_at).total_seconds() >= LAST_USED_FLUSH_SECONDS
-    )
-    need_renew = (token.expires_at - now).total_seconds() < RENEW_THRESHOLD_SECONDS
-    if token_migrated or need_flush_last_used or need_renew:
-        try:
-            if need_flush_last_used:
-                token.last_used_at = now
-            if need_renew:
-                token.expires_at = now + timedelta(days=TOKEN_TTL_DAYS)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-    return token.user if token.user and token.user.is_active and not getattr(token.user, 'must_change_password', False) else None
+api_required = make_api_required(lambda: get_bearer_user())
+api_role_required = make_api_role_required(lambda: get_bearer_user())
+web_or_api_required = make_web_or_api_required(lambda: get_bearer_user())
+web_or_api_role_required = make_web_or_api_role_required(lambda: get_bearer_user())
 
-def api_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        user = get_bearer_user()
-        if not user:
-            return jsonify({'status': 'error', 'msg': 'Bearer Token 无效或已过期'}), 401
-        return f(user, *args, **kwargs)
-    return decorated_function
-
-def api_role_required(*roles):
-    """Require a bearer token user with one of the allowed business roles."""
-    allowed = set(roles or ())
-
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            user = get_bearer_user()
-            if not user:
-                return jsonify({'status': 'error', 'msg': 'Bearer Token 无效或已过期'}), 401
-            if user.role != 'admin' and user.role not in allowed:
-                return jsonify({'status': 'error', 'msg': '当前账号没有权限执行该操作'}), 403
-            return f(user, *args, **kwargs)
-        return decorated_function
-    return decorator
 
 def mobile_api_idempotent(endpoint):
     """Native clients share fenced content replay and atomic business/result commits."""
     from services.native_request_idempotency import native_request_idempotent
     return native_request_idempotent(endpoint)
-
-def web_or_api_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if current_user.is_authenticated:
-            from session_csrf import validate_session_write
-            error = validate_session_write()
-            if error is not None:
-                return error
-            return f(*args, **kwargs)
-        if get_bearer_user():
-            return f(*args, **kwargs)
-        return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
-    return decorated_function
-
-def web_or_api_role_required(*roles):
-    """Require a web session or bearer token user with one of the allowed business roles."""
-    allowed = set(roles or ())
-
-    # no-test:reason=装饰器工厂内部包装，由 web_or_api_role_required 的端点测试覆盖
-    def decorator(f):
-        # no-test:reason=装饰器包装函数，由 endpoint 测试覆盖
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            user = current_user if current_user.is_authenticated else None
-            if user is None:
-                user = get_bearer_user()
-            if user is None:
-                return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
-            if user.role != 'admin' and user.role not in allowed:
-                return jsonify({'status': 'error', 'success': False, 'msg': '当前账号没有权限执行该操作'}), 403
-            from session_csrf import validate_session_write
-            error = validate_session_write()
-            if error is not None:
-                return error
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator
-
-def role_required(*roles):
-    """Require one of the given roles for page access."""
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            if not current_user.is_authenticated:
-                flash('请先登录后再继续', 'warning')
-                return redirect(url_for('login', next=get_next_target()))
-            if current_user.role != 'admin' and current_user.role not in roles:
-                flash('当前账号没有权限访问该页面', 'danger')
-                return redirect(url_for('index'))
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator
 
 # 用户/认证/管理员控制台/操作审计（user_auth）域路由：register-on-app 模式，在此注册，
 # endpoint 名与 app.py 原实现一致。依赖 role_required 装饰器，须在其定义之后注册。
