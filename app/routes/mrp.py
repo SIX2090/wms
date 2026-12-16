@@ -278,6 +278,8 @@ def register_mrp_routes(app):
         from models import Warehouse
 
         if 'candidate_kind' in request.args:
+            if current_user.role not in ('admin', 'warehouse', 'production'):
+                return jsonify(status='error', msg='没有算料来源查询权限'), 403
             kind = request.args['candidate_kind']
             page = request.args.get('candidate_page', 1, type=int)
             if kind not in ('work_order', 'sales_order') or not 1 <= page <= 2147483647:

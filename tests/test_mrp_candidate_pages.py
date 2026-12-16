@@ -67,3 +67,26 @@ def test_mrp_candidate_pages(candidates, kind):
     db.session.commit()
     assert page(q=f'{prefix}-0001')['total'] == 0
     assert client.get('/mrp', query_string={'candidate_kind': kind, 'warehouse_id': '0'}).status_code == 400
+
+
+@pytest.mark.parametrize('role', ['admin', 'warehouse', 'production', 'finance', 'purchase'])
+@pytest.mark.parametrize('kind', ['sales_order', 'work_order'])
+def test_mrp_candidate_permission_matches_run_panel(candidates, role, kind):
+    client, customer, mat, warehouses = candidates
+    User.query.one().role = role
+    db.session.add(SalesOrder(order_no='SO-PRIVATE', customer_id=customer.id, status='confirmed',
+                              warehouse=warehouses[0].name, warehouse_id=warehouses[0].id))
+    db.session.add(WorkOrder(work_order_no='WO-PRIVATE', material_id=mat.id, planned_quantity=2,
+                             issue_warehouse_id=warehouses[0].id, receipt_warehouse_id=warehouses[0].id, status='draft'))
+    db.session.commit()
+    history = client.get('/mrp')
+    assert history.status_code == 200
+    allowed = role in ('admin', 'warehouse', 'production')
+    assert ('id="panelSalesOrder"' in history.text) == allowed
+    result = client.get('/mrp', query_string={'candidate_kind': kind, 'q': 'PRIVATE'})
+    if allowed:
+        assert result.status_code == 200 and result.json['total'] == 1
+        assert 'PRIVATE' in result.json['html']
+    else:
+        assert 'PRIVATE' not in history.text
+        assert result.status_code == 403 and 'PRIVATE' not in result.text
