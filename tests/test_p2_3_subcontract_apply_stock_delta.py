@@ -156,6 +156,7 @@ def test_converged_routes_import_apply_stock_delta():
     for func in CONVERGED_ROUTES:
         service_functions = {
             "complete_subcontract_issue": "post_subcontract_issue_in_transaction",
+            "complete_subcontract_receive": "post_subcontract_receive_in_transaction",
         }
         target = service_functions.get(func, func)
         source = SERVICE if func in service_functions else SRC

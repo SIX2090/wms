@@ -30,7 +30,9 @@ from flask_login import current_user, login_required
 from db import db
 from services.document_stock_audit import (stage_order_audit, stage_stock_document_snapshot,
                                            stock_document_audit_checkpoint)
-from services.subcontract_completion import post_subcontract_issue_in_transaction
+from services.subcontract_completion import (
+    post_subcontract_issue_in_transaction, post_subcontract_receive_in_transaction,
+)
 from services.import_validation import InactiveMaterialImportError
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
 from services.web_document_idempotency import (web_document_idempotent,
@@ -2882,8 +2884,11 @@ def register_subcontract_routes(app):
                 db.session.flush()
                 response_payload = {'status': 'success', 'msg': '委外收货单创建成功', 'id': receive.id}
                 if request.form.get('save_and_complete') == '1':
-                    from services.web_document_idempotency import _post_saved_stock
-                    return _post_saved_stock(receive, response_payload, 'complete_subcontract_receive')
+                    from services.web_document_idempotency import prepare_saved_stock
+                    denied = prepare_saved_stock(receive)
+                    if denied is not None:
+                        return denied
+                    return _finish_subcontract_receive(receive, saved_payload=response_payload)
                 stage_document_response(response_payload, stock_family='subcontract_receive', stock_document=receive)
                 db.session.commit()
             except Exception as e:
@@ -3081,13 +3086,12 @@ def register_subcontract_routes(app):
     @login_required
     def complete_subcontract_receive(id):
         """完成委外收货"""
+        from models.documents import SubcontractReceive
+        return _finish_subcontract_receive(SubcontractReceive.query.get_or_404(id))
+
+    def _finish_subcontract_receive(receive, *, saved_payload=None):
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractReceive, _acquire_order_write_lock,
-                         api_error, assert_warehouse_active,
-                         log_operation)
-        # P2-3 收敛：库存三账写入唯一入口。
-        from services.warehouse_stock_service import apply_stock_delta
-        receive = SubcontractReceive.query.get_or_404(id)
+        from app import SubcontractReceive, _acquire_order_write_lock, api_error, assert_warehouse_active, log_operation
         if receive.status != 'pending':
             return api_error('只有待收货状态可以完成收货')
 
@@ -3096,10 +3100,11 @@ def register_subcontract_routes(app):
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复入库
-            locked, ok = _acquire_order_write_lock(SubcontractReceive, id, 'pending', selectinload(SubcontractReceive.items))
+            locked, ok = _acquire_order_write_lock(SubcontractReceive, receive.id, 'pending', selectinload(SubcontractReceive.items))
             if not ok:
                 return api_error('该委外收货单已提交，不能重复操作')
             receive = locked
+            parent_order = None
             if receive.subcontract_order_id:
                 from app import SubcontractOrder
                 parent_order = SubcontractOrder.query.filter_by(id=receive.subcontract_order_id).with_for_update().first()
@@ -3120,63 +3125,29 @@ def register_subcontract_routes(app):
             if not receive.items:
                 db.session.rollback()
                 return api_error('收货单没有明细，无法完成')
-            for row in receive.items:
-                error = _subcontract_material_error(row.material, row.unit_id)
+            try:
+                error = post_subcontract_receive_in_transaction(
+                    receive, parent_order, material_error=_subcontract_material_error,
+                )
                 if error:
                     db.session.rollback()
                     return api_error(error)
-            from services.subcontract_receipts import unlisted_receipt_error
-            plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [row.material_id for row in receive.items])
-            if plan_error:
-                db.session.rollback()
-                return api_error(plan_error, 400)
-            # 增加库存
-            audit_checkpoint = stock_document_audit_checkpoint(receive)
-            total_quantity = 0
-            total_scrap = 0
-            for item in receive.items:
-                if (item.scrap_quantity or 0) < 0:
-                    db.session.rollback()
-                    return api_error('收货明细报废数量不能为负数')
-                if (item.price or 0) < 0:
-                    db.session.rollback()
-                    return api_error('收货明细加工费单价不能为负数')
-                # P2-3 收敛：与 quick_receive_subcontract 对称，经单点入口
-                # （库位同步由入口内部完成，库位键与存量逐字一致）。
-                ok, err = apply_stock_delta(
-                    item.material, item.quantity or 0,
-                    transaction_type='subcontract_receive',
-                    reference_type='subcontract_receive',
-                    reference_id=receive.id,
-                    remark=f'完成委外收货 {receive.receive_no}',
-                    warehouse=receive.warehouse,
-                    location=receive.location,
-                )
-                if not ok:
-                    db.session.rollback()
-                    return api_error(err or '库存增加失败')
-                total_quantity += item.quantity or 0
-                total_scrap += item.scrap_quantity or 0
-
-            receive.status = 'completed'
-            receive.total_quantity = total_quantity
-            receive.total_scrap = total_scrap
-            refresh_subcontract_receipts(receive.subcontract_order_id)
-            try:
-                stage_stock_document_snapshot(
-                    receive, deleting=False, operation='complete_subcontract_receive', checkpoint=audit_checkpoint,
-                    target_name=receive.receive_no, reason='完成委外收货',
-                )
+                log_operation('完成委外收货', f'收货单：{receive.receive_no}', 'subcontract_receive', receive.id,
+                              commit=False)
+                if saved_payload is not None:
+                    saved_payload.update(completed=True, msg='已保存并办理')
+                    stage_document_response(saved_payload)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
-
-            log_operation('完成委外收货', f'收货单：{receive.receive_no}', 'subcontract_receive', id)
+            if saved_payload is not None:
+                return jsonify(saved_payload)
             return jsonify({'status': 'success', 'msg': '委外收货完成，库存已增加'})
-        except Exception as e:
+        except Exception:
             db.session.rollback()
+            app.logger.exception('委外收货失败')
             return api_error('操作失败，请稍后重试')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

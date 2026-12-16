@@ -54,3 +54,50 @@ def post_subcontract_issue_in_transaction(issue, parent_order, *, validate_inven
         target_name=issue.issue_no, reason='完成委外发料',
     )
     return None
+
+
+def post_subcontract_receive_in_transaction(receive, parent_order, *, material_error):
+    """只按已确认的产品和数量入库，保留累计实收触发的自动完结规则。"""
+    from services.subcontract_receipts import refresh_subcontract_receipts, unlisted_receipt_error
+    from services.warehouse_stock_service import apply_stock_delta
+    for row in receive.items:
+        error = material_error(row.material, row.unit_id)
+        if error:
+            return error
+    plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [row.material_id for row in receive.items])
+    if plan_error:
+        return plan_error
+    # 增加库存
+    audit_checkpoint = stock_document_audit_checkpoint(receive)
+    total_quantity = 0
+    total_scrap = 0
+    for item in receive.items:
+        if (item.scrap_quantity or 0) < 0:
+            return '收货明细报废数量不能为负数'
+        if (item.price or 0) < 0:
+            return '收货明细加工费单价不能为负数'
+        # P2-3 收敛：与 quick_receive_subcontract 对称，经单点入口
+        # （库位同步由入口内部完成，库位键与存量逐字一致）。
+        ok, err = apply_stock_delta(
+            item.material, item.quantity or 0,
+            transaction_type='subcontract_receive',
+            reference_type='subcontract_receive',
+            reference_id=receive.id,
+            remark=f'完成委外收货 {receive.receive_no}',
+            warehouse=receive.warehouse,
+            location=receive.location,
+        )
+        if not ok:
+            return err or '库存增加失败'
+        total_quantity += item.quantity or 0
+        total_scrap += item.scrap_quantity or 0
+
+    receive.status = 'completed'
+    receive.total_quantity = total_quantity
+    receive.total_scrap = total_scrap
+    refresh_subcontract_receipts(receive.subcontract_order_id)
+    stage_stock_document_snapshot(
+        receive, deleting=False, operation='complete_subcontract_receive', checkpoint=audit_checkpoint,
+        target_name=receive.receive_no, reason='完成委外收货',
+    )
+    return None
