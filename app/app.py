@@ -20260,6 +20260,12 @@ def _ai_fast_route_response(message, context=None):
         if _ai_is_flow_query_question(message):
             app.logger.info('AI fast route: stock_flow_query')
             return _ai_flow_query_response(message, context)
+        # AI-C01-FIX-PRICE-20261216-001。明确请求呆滞分析时不能把“呆滞库存”当物料名。
+        compact = (message or '').replace(' ', '')
+        if '分析' in compact and '库存' in compact and any(
+            word in compact for word in ('呆滞', '滞销', '慢动销')
+        ):
+            return _ai_stage4_deep_analysis_response(message, context)
         if _ai_is_stock_query_question(message):
             app.logger.info('AI fast route: stock_query')
             return _ai_stock_query_response(message, context)

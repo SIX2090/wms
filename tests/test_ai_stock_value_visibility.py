@@ -242,3 +242,48 @@ def test_price_table_history_and_stream_replay(header):
     assert contains_replay_price(stream)
     assert '9,876.54' not in visible_ai_history_content('assistant', text, prices=False)
     assert text == visible_ai_history_content('assistant', text, prices=True)
+
+
+@pytest.mark.parametrize('question,title,token', [
+    ('呆滞库存分析', '当前参考价估值', '1,080.00'),
+    ('滞销库存分析', '当前参考价估值', '1,080.00'),
+    ('分析慢动销库存', '当前参考价估值', '1,080.00'),
+    ('供应商履约分析', '采购金额', '9,876.54')])
+def test_two_table_history_round_trip(query_case, question, title, token):
+    from ai.models import AIMessage
+    from uuid import uuid4
+    from datetime import datetime, timedelta
+    client = query_case[0]
+    with wms.app.app_context():
+        assert str(wms.db.engine.url) == 'sqlite:///:memory:'
+        query_case[4].created_at = datetime.now() - timedelta(days=100)
+        query_case[7].total_amount = 9876.54
+        wms.set_system_setting('price_dimension_enabled', '1')
+        wms.db.session.commit()
+    payload = dict(request_id=str(uuid4()), message=question, history=[], page_url='/stock_query')
+    path = '/api/ai/chat/stream'
+    reply = client.post(path, json=payload, buffered=True)
+    assert reply.status_code == 200
+    events = [json.loads(s[6:]) for s in reply.get_data(as_text=True).splitlines() if s.startswith('data: ')]
+    body = ''.join((ev.get('content', '') for ev in events if ev.get('type') == 'token'))
+    assert title in body and token in body, body[:320]
+    with wms.app.app_context():
+        row = AIMessage.query.filter_by(role='assistant').one()
+        cid = row.conversation_id
+        assert token in row.content
+    for flag in ('0', '1'):
+        with wms.app.app_context():
+            wms.set_system_setting('price_dimension_enabled', flag)
+            wms.db.session.commit()
+        for url in (f'/api/ai/conversations/{cid}', f'/api/ai/v2/conversations?session_id={cid}'):
+            r = client.get(url)
+            assert r.status_code == 200
+            assert (token in json.dumps(r.json, ensure_ascii=False)) == (flag == '1')
+        replay = client.post(path, json=payload, buffered=True)
+        if flag == '0':
+            assert replay.status_code == 403 and token.encode() not in replay.data
+        else:
+            assert replay.status_code == 200 and replay.data == reply.data
+    with wms.app.app_context():
+        assert AIMessage.query.filter_by(role='assistant').count() == 1
+        assert wms.AIRequestIdempotency.query.one().response_body.encode() == reply.data
