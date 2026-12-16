@@ -109,3 +109,19 @@ def test_native_ai_replay_requires_explicit_permission_check(endpoint):
     with pytest.raises(ValueError, match='AI 回执必须提供当前权限检查'):
         native_request_idempotent(endpoint)
     assert callable(native_request_idempotent('print_queue_create_job'))
+
+
+def test_mobile_api_idempotent(monkeypatch):
+    """普通入库注册不能要求移动视图存在，独立编号校验进程没有该模块。"""
+    import builtins
+    original = builtins.__import__
+
+    def without_mobile_routes(name, *args, **kwargs):
+        if name == 'routes' or name.startswith('routes.'):
+            raise ModuleNotFoundError(name)
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, '__import__', without_mobile_routes)
+        decorated = w.mobile_api_idempotent('inbound')(lambda user: None)
+    assert callable(decorated)

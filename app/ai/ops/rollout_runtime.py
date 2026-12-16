@@ -1,5 +1,6 @@
 """读取当前灰度配置并暂存拒绝审计，提交或回滚仍由调用方负责。"""
-# AI_TASK: AI-MOB-MEDIA-FIX-20261216-001
+# AI_TASK: AI-R17-F01
+# 灰度逻辑迁移子项 AI-MOB-MEDIA-FIX-20261216-001，验收状态见开发台账。
 from flask import g
 
 from core.settings import get_system_setting, get_system_setting_bool

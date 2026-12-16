@@ -5344,10 +5344,11 @@ web_or_api_role_required = make_web_or_api_role_required(lambda: get_bearer_user
 def mobile_api_idempotent(endpoint):
     """Native clients share fenced content replay and atomic business/result commits."""
     from services.native_request_idempotency import native_request_idempotent
-    from routes import native_api
 
     def _check_capability(user, capability, *, drafts):
-        return native_api._mobile_capability_allowed(user, capability, drafts=drafts)
+        # 仅回放 AI 结果时读取当前权限，普通单据注册不加载移动路由。
+        from routes.native_api import _mobile_capability_allowed
+        return _mobile_capability_allowed(user, capability, drafts=drafts)
 
     return native_request_idempotent(endpoint, capability_allowed=_check_capability)
 
