@@ -16,6 +16,7 @@ else:
     from verify_db_guard import require_synthetic_memory_database
 require_synthetic_memory_database()
 
+import ast
 import os
 import re
 import sys
@@ -44,20 +45,20 @@ def read_text(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8", errors="ignore")
 
 
-def _func_body(name: str) -> str:
-    m = re.search(rf"^def\s+{re.escape(name)}\s*\([^)]*\):", app_py, re.M)
-    if not m:
-        return ""
-    nxt = re.search(r"^def\s+\w+\s*\(", app_py[m.end():], re.M)
-    end = m.end() + nxt.start() if nxt else len(app_py)
-    return app_py[m.start():end]
+def _func_body(name: str, relative: str = "app/app.py") -> str:
+    source = read_text(relative)
+    matches = [fn for fn in ast.walk(ast.parse(source))
+               if isinstance(fn, ast.FunctionDef) and fn.name == name]
+    if len(matches) != 1:
+        raise AssertionError(f"无法定位唯一函数 {relative} {name}")
+    return ast.unparse(matches[0])
 
 
 # ============== 静态检查 ==============
-app_py = read_text("app/app.py")
-
+stock_service = "app/services/warehouse_stock_service.py"
+pair = _func_body("apply_transfer_pair", stock_service)
 # 1. complete_transfer / revert_transfer 含 location_management_enabled() 守卫
-body_ct = _func_body("complete_transfer")
+body_ct = _func_body("post_transfer_in_transaction", "app/services/transfer_completion.py")
 record(
     "S1-complete-transfer-location-guard",
     "use_location = location_management_enabled()" in body_ct
@@ -65,26 +66,31 @@ record(
     "complete_transfer 含 location_management_enabled 守卫",
 )
 
-body_rt = _func_body("revert_transfer")
+body_rt = _func_body("revert_transfer", "app/routes/transfer.py")
 record(
     "S2-revert-transfer-location-guard",
     "use_location = location_management_enabled()" in body_rt
-    and "if use_location:" in body_rt,
+    and "if not use_location:" in body_rt
+    and "apply_transfer_pair(" in body_rt and "if use_location:" in pair
+    and "_reverse_recorded_transfer_stock(" in body_rt
+    and "location_management_enabled()" in _func_body("_reverse_recorded_transfer_stock", stock_service),
     "revert_transfer 含 location_management_enabled 守卫",
 )
 
 # 2. complete_adjustment / revert_adjustment 含 location_management_enabled() 守卫（P0-2 已修复）
-body_ca = _func_body("complete_adjustment")
+body_ca = _func_body("post_adjustment_in_transaction", "app/services/adjustment_completion.py")
 record(
     "S3-complete-adjustment-location-guard",
     "location_management_enabled()" in body_ca,
     "complete_adjustment 含 location_management_enabled 守卫",
 )
 
-body_ra = _func_body("revert_adjustment")
+body_ra = _func_body("revert_adjustment", "app/routes/adjustment.py")
 record(
     "S4-revert-adjustment-location-guard",
-    "location_management_enabled()" in body_ra,
+    "apply_stock_delta(" in body_ra and "_reverse_recorded_adjustment_stock(" in body_ra
+    and "location_management_enabled()" in _func_body("apply_stock_delta", stock_service)
+    and "location_management_enabled()" in _func_body("_reverse_recorded_adjustment_stock", stock_service),
     "revert_adjustment 含 location_management_enabled 守卫",
 )
 
@@ -107,9 +113,14 @@ record(
 #    即未开启库位管理时仍记流水，只是不动 LocationInventory
 record(
     "S7-transfer-txn-outside-guard",
-    "add_stock_transaction(" in body_ct
-    and body_ct.count("if use_location:") >= 1
-    and body_ct.find("add_stock_transaction(") > body_ct.rfind("if use_location:"),
+    "apply_transfer_pair(" in body_ct
+    and body_ct.find("apply_transfer_pair(") > body_ct.rfind("if use_location:")
+    and "if use_location:" in pair
+    and pair.count("add_stock_transaction(") == 2
+    and pair.find("add_stock_transaction(") > pair.rfind("if use_location:")
+    and sum(isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+            and getattr(stmt.value.func, 'id', None) == 'add_stock_transaction'
+            for stmt in ast.parse(pair).body[0].body) == 2,
     "complete_transfer 流水记录在 use_location 守卫外（未开启也记流水）",
 )
 

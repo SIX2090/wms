@@ -124,7 +124,9 @@ def test_warehouse_disabled_before_posting_lock(file_accounts, monkeypatch, kind
             w.db.session.commit()
             oid = order.id
 
-    lock = w._acquire_order_write_lock
+    from services import transfer_completion
+    owner = transfer_completion if kind == 'transfer' else w
+    lock = owner._acquire_order_write_lock
     changed = []
     def disable_then_lock(*args, **kwargs):
         with w.db.engine.begin() as other:
@@ -133,7 +135,7 @@ def test_warehouse_disabled_before_posting_lock(file_accounts, monkeypatch, kind
             changed.append(result.rowcount)
         return lock(*args, **kwargs)
 
-    monkeypatch.setattr(w, '_acquire_order_write_lock', disable_then_lock)
+    monkeypatch.setattr(owner, '_acquire_order_write_lock', disable_then_lock)
     with w.app.app_context():
         before = w.StockTransaction.query.count(), w.OperationAudit.query.count()
     response = creator.post(f'/{kind}/{oid}/complete')

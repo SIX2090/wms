@@ -13,6 +13,9 @@ import sys
 SETUP = r'''
 from flask import g, has_request_context
 from sqlalchemy import case
+from sqlalchemy.orm import selectinload
+from datetime import date
+ns.update(selectinload=selectinload,date=date)
 ns.update(case=case,g=g,has_request_context=has_request_context)
 ns['current_user'].username='synthetic'
 for name in ('resolve_inventory_warehouse_id','add_stock_transaction','_stock_location_from_warehouse',
@@ -23,7 +26,8 @@ extract('app/app.py','log_audit')
 extract('app/services/warehouse_identity.py','resolve_warehouse_text')
 for name in ('_transfer_quantity_net','apply_transfer_pair','_recorded_transfer_phases','_check_recorded_transfer_completion','_reverse_recorded_transfer_stock'):
     extract('app/services/warehouse_stock_service.py',name)
-for name in ('complete_transfer','revert_transfer'):
+extract('app/services/transfer_completion.py','post_transfer_in_transaction')
+for name in ('complete_transfer','_finish_transfer','revert_transfer'):
     extract('app/routes/transfer.py',name)
 '''
 

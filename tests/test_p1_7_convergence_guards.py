@@ -50,6 +50,7 @@ def _calls(src: str, name: str) -> list[str]:
 # (文件, 必须使用的入口)
 CONVERGED = [
     ("app/routes/transfer.py", "apply_transfer_pair"),
+    ("app/services/transfer_completion.py", "apply_transfer_pair"),
     ("app/routes/requisition.py", "apply_stock_delta"),
     ("app/routes/material.py", "apply_opening_balance"),
 ]

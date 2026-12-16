@@ -23,6 +23,7 @@ from flask import flash, jsonify, redirect, render_template, request, url_for, s
 from flask_login import login_required, current_user
 
 from db import db
+from services.transfer_completion import post_transfer_in_transaction
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
@@ -236,8 +237,11 @@ def register_transfer_routes(app):
             db.session.flush()
             response_payload = {'status': 'success', 'msg': '保存成功', 'id': transfer.id, 'order_no': transfer.transfer_no}
             if (request.get_json(silent=True) or {}).get('save_and_complete') is True:
-                from services.web_document_idempotency import _post_saved_stock
-                return _post_saved_stock(transfer, response_payload, 'complete_transfer')
+                from services.web_document_idempotency import prepare_saved_stock
+                denied = prepare_saved_stock(transfer)
+                if denied is not None:
+                    return denied
+                return _finish_transfer(transfer, saved_payload=response_payload)
             stage_document_response(response_payload, stock_family='transfer', stock_document=transfer)
             db.session.commit()
             log_operation('保存调拨单', f'调拨单：{transfer.transfer_no}', 'transfer', transfer.id)
@@ -501,129 +505,23 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def complete_transfer(id):
-        # P1-7（2026-09-25）：库存写入改经 apply_transfer_pair 单点入口
-        from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import apply_transfer_pair, _check_recorded_transfer_completion
-        from app import (TransferOrder, Warehouse, _acquire_order_write_lock, api_error, assert_warehouse_active, get_warehouse_stock_quantities, location_management_enabled, log_operation, normalize_stock_quantity)
-        from sqlalchemy.orm import selectinload
-        from flask import jsonify
-        """完成调拨"""
-        transfer = TransferOrder.query.get_or_404(id)
-        if transfer.status != 'pending':
-            return api_error('当前调拨单状态不可完成')
+        from app import TransferOrder
+        return _finish_transfer(TransferOrder.query.get_or_404(id))
 
-        if not transfer.items:
-            return api_error('调拨单没有明细，无法完成')
-
+    def _finish_transfer(transfer, *, saved_payload=None):
+        from app import api_error, log_operation
         try:
-            # 加写锁并重新读取状态，避免多 worker 并发重复扣库位库存
-            locked, ok = _acquire_order_write_lock(TransferOrder, id, 'pending', selectinload(TransferOrder.items))
-            if not ok:
-                return api_error('该调拨单已提交，不能重复操作')
-            transfer = locked
-            from datetime import date as _today_date
-            if transfer.date and transfer.date > _today_date.today():
+            error = post_transfer_in_transaction(transfer)
+            if error:
                 db.session.rollback()
-                return api_error('调拨日期不能晚于今天')
-            if not transfer.items:
-                db.session.rollback()
-                return api_error('调拨单没有明细，无法完成')
-            # 使用本次过账写锁内的仓库状态，包含另一账号刚提交的停用。
-            from_warehouse = (transfer.from_warehouse or '').strip()
-            to_warehouse = (transfer.to_warehouse or '').strip()
-            if not from_warehouse:
-                db.session.rollback()
-                return api_error('调拨单缺少调出仓库，无法完成')
-            if not to_warehouse:
-                db.session.rollback()
-                return api_error('调拨单缺少调入仓库，无法完成')
-            wh_ok, wh_err = assert_warehouse_active(from_warehouse, allow_empty=False)
-            if not wh_ok:
-                db.session.rollback()
-                return api_error(f'调出{wh_err}')
-            wh_ok, wh_err = assert_warehouse_active(to_warehouse, allow_empty=False)
-            if not wh_ok:
-                db.session.rollback()
-                return api_error(f'调入{wh_err}')
-            # AUD-027：同仓校验优先比对解析后的仓库 ID（避免名称/编码不同写法绕过同仓校验）
-            from services.warehouse_identity import resolve_warehouse_text
-            _from_wh_chk = resolve_warehouse_text(from_warehouse, strict=True)
-            _to_wh_chk = resolve_warehouse_text(to_warehouse, strict=True)
-            _same_wh = (
-                (_from_wh_chk is not None and _to_wh_chk is not None and _from_wh_chk.id == _to_wh_chk.id)
-                or from_warehouse == to_warehouse
-            )
-            if _same_wh and (
-                    not location_management_enabled() or (transfer.from_location or '').strip() == (transfer.to_location or '').strip()):
-                db.session.rollback()
-                return api_error('调出和调入仓库、库位不能相同')
-            history_ok, history_error = _check_recorded_transfer_completion(transfer)
-            if not history_ok:
-                db.session.rollback()
-                return api_error(history_error)
-            # BUG-2026-08-02-013：与入库/出库对齐，未开启库位管理时不写 LocationInventory。
-            # 调拨不改变总库存：开启库位管理时在 from_location 原子扣减、to_location 累加；
-            # 未开启时只记录双向流水（审计用），不动 LocationInventory。
-            use_location = location_management_enabled()
-            # P1-BUGFIX: 开启库位管理时 from_location/to_location 必填（AGENTS.md 规则二），
-            # 防止存量草稿或绕过前端校验的请求把仓库名当作库位维度扣减。
-            if use_location:
-                if not (transfer.from_location or '').strip():
-                    db.session.rollback()
-                    return api_error('库位管理已启用，请选择调出库位')
-                if not (transfer.to_location or '').strip():
-                    db.session.rollback()
-                    return api_error('库位管理已启用，请选择调入库位')
-            else:
-                # BUG-2026-08-16-008：关库位管理分支校验源仓库库存（依赖 BUG-006
-                # 的仓库级口径 get_warehouse_stock_quantities），防止从 0 库存仓库
-                # "空手套白狼"调出任意数量。找不到仓库主数据时跳过（无法聚合）。
-                from_wh_obj = None
-                if (transfer.from_warehouse or '').strip():
-                    wh_key = transfer.from_warehouse.strip()
-                    from services.warehouse_identity import resolve_warehouse_text
-                    from_wh_obj = resolve_warehouse_text(wh_key, strict=True)
-                if from_wh_obj:
-                    src_stock = get_warehouse_stock_quantities(from_wh_obj)
-                    required = {}
-                    for item in transfer.items:
-                        if not item.material_id:
-                            continue
-                        qty = normalize_stock_quantity(item.quantity or 0)
-                        required[item.material_id] = required.get(item.material_id, 0) + qty
-                        if qty > 0 and (src_stock.get(item.material_id, 0) + 1e-9) < required[item.material_id]:
-                            mat_code = item.material.code if item.material else str(item.material_id)
-                            available = src_stock.get(item.material_id, 0)
-                            db.session.rollback()
-                            return api_error(f'调出仓库 {transfer.from_warehouse} 库存不足：{mat_code}（需要 {required[item.material_id]}，可用 {available:.2f}）')
-            audit_checkpoint = stock_document_audit_checkpoint(transfer, reference_type='transfer')
-            for item in transfer.items:
-                if not item.material_id:
-                    continue
-                # P1-7（2026-09-25）：调拨收敛到专用入口 apply_transfer_pair
-                # — 写双向流水 + 库位账，①总账不动（物料没离开公司）。
-                ok, err = apply_transfer_pair(
-                    item.material, item.quantity or 0,
-                    from_warehouse=transfer.from_warehouse,
-                    to_warehouse=transfer.to_warehouse,
-                    from_location=transfer.from_location,
-                    to_location=transfer.to_location,
-                    reference_id=transfer.id,
-                    out_remark=f'调拨到 {transfer.to_location}',
-                    in_remark=f'来自 {transfer.from_location}',
-                )
-                if not ok:
-                    db.session.rollback()
-                    return api_error(err)
-
-            transfer.status = 'completed'
-            stage_stock_document_snapshot(
-                transfer, deleting=False, operation='complete_transfer', checkpoint=audit_checkpoint,
-                reference_type='transfer', target_name=transfer.transfer_no, reason='完成调拨',
-                warehouse=f'{transfer.from_warehouse} → {transfer.to_warehouse}',
-            )
+                return api_error(error)
+            log_operation('完成调拨', f'调拨单：{transfer.transfer_no}', 'transfer', transfer.id, commit=False)
+            if saved_payload is not None:
+                saved_payload.update(completed=True, msg='已保存并办理')
+                stage_document_response(saved_payload)
             db.session.commit()
-            log_operation('完成调拨', f'调拨单：{transfer.transfer_no}', 'transfer', id)
+            if saved_payload is not None:
+                return jsonify(saved_payload)
             return jsonify({'status': 'success', 'msg': '调拨完成'})
         except Exception as e:
             db.session.rollback()
