@@ -78,8 +78,8 @@ class SalesProgressMoneyContract(unittest.TestCase):
                         localcontext=localcontext, math=math, re=re, STOCK_COMPARE_EPSILON=1e-6)
         nodes = [function('app/utils.py', name) for name in ('round_to_2_decimals', 'round_money_product')]
         nodes += [function('app/app.py', name) for name in
-                  ('recalculate_sales_order', 'sync_sales_order_shipment', 'build_sales_outbound_draft',
-                   'find_pending_sales_outbound_by_source_line')]
+                  ('recalculate_sales_order', 'sync_sales_order_shipment', 'build_sales_outbound_draft')]
+        nodes += [function('app/services/document_detail.py', 'find_pending_sales_outbound_by_source_line')]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-sales-progress-functions>', 'exec'), self.env)
 

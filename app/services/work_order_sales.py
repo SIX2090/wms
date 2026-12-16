@@ -27,7 +27,7 @@ def resolve_work_order_receipt_sales_line(receipt):
 
 
 def work_order_receipt_sales_url(receipt, sales_line):
-    from app import find_pending_sales_outbound_by_source_line
+    from services.document_detail import find_pending_sales_outbound_by_source_line
 
     draft = find_pending_sales_outbound_by_source_line(sales_line.sales_order)
     if (draft and draft.business_type == '销售出库'

@@ -217,23 +217,8 @@ def parse_bounded_number(value, default=0, *, maximum=MAX_TRANSACTION_QUANTITY):
     parsed = float(parsed)
     return None if (parsed < 0 or parsed > maximum) else parsed
 
-# BUG-2026-07-29-002/009: 净化用户输入文本
-# 去除 NUL 字节 / 控制字符 / HTML 尖括号 < > / 事件属性前缀 javascript: ，
-# 防止存储型 XSS 与 NUL 静默吞掉。仅保留换行 \n / 制表符 \t / 回车 \r 等必要空白。
-def sanitize_text_input(value, max_len=500):
-    if value is None:
-        return ''
-    value = str(value).replace('\x00', '')
-    value = ''.join(
-        ch for ch in value
-        if ch == '\n' or ch == '\t' or ch == '\r' or ord(ch) >= 32
-    )
-    # 去除 HTML 尖括号：防止 <script>/<img onerror=> 等存储型 XSS
-    value = value.replace('<', '').replace('>', '')
-    # 去除 javascript: 协议前缀（不区分大小写），防止 href/src 注入
-    value = re.sub(r'(?i)\bjavascript\s*:', '', value)
-    value = value[:max_len].strip()
-    return value
+# BUG-2026-07-29-002/009: 净化用户输入文本已迁入 app/utils.py（卡片 9A），原位重导出保持兼容。
+from utils import sanitize_text_input
 
 # BUG-2026-07-29-003: 统一 API 错误响应（HTTP 400），避免业务校验错误返回 200。
 def api_error(msg, code=400):
@@ -4118,12 +4103,24 @@ from services.stock_primitives import (
     deduct_stock_atomic,
     get_active_warehouses,
     get_all_warehouses_stock_quantities,
+    get_committed_quantities,
     get_warehouse_stock_quantities,
     get_warehouse_stock_quantities_for_materials,
     get_warehouse_txn_delta_map,
     resolve_inventory_warehouse_id,
     update_location_inventory,
 )
+from services.document_detail import (
+    _release_document_push_lines,
+    find_pending_sales_outbound_by_source_line,
+)
+from services.material_lookup import (
+    _material_dedupe_expr,
+    _material_dedupe_key,
+    find_material_by_name_spec_brand,
+    material_selectable_filter,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
 
 DEFAULT_WAREHOUSES = (
     {'code': 'WH001', 'name': '材料仓', 'type': '原料仓'},
@@ -4223,49 +4220,6 @@ def resolve_request_warehouse(params, *, allow_default=True, include_inactive=Fa
         return default_wh, None
     return None, '请选择仓库'
 
-
-def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
-    """返回 {material_id: 已承诺未发数量}——销售占用账（派生值，不落库）。
-
-    STOCK-TRUTH / P1-6（D1 决策：审批通过后占用）：
-    - 口径 = status='confirmed'（已审批确认）且 shipment_status != 'shipped'
-      的销售订单，行级 max(0, quantity - shipped_quantity) 之和，按订单仓库过滤。
-      与 api_sales_order_selectable 的"可选订单"口径一致（confirmed 未发完）。
-    - 草稿（draft）不占用：下单是意向，审批才是承诺（D1）。
-    - 派生值不落库，避免制造第四套库存口径（INVENTORY_TRUTH.md 三账铁律）；
-      可用量 = get_warehouse_stock_quantities(wh) - 本函数。
-    - exclude_sales_order_id：改单/下推场景排除自身（可传 int 或 id 集合），
-      避免把本单旧量算进占用。
-    - shipped_quantity 历史行可能为 NULL，用 coalesce 归零。超发行不抵扣其他行。
-    """
-    from services.sales_report_analytics import sales_quantity
-    warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
-    if warehouse is None:
-        return {}
-    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
-    rows = (
-        db.session.query(
-            SalesOrderItem.material_id,
-            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
-        )
-        .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
-        .filter(
-            SalesOrder.status == 'confirmed',
-            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
-            warehouse_id_or_legacy_text(SalesOrder, warehouse),
-        )
-    )
-    if exclude_sales_order_id:
-        if isinstance(exclude_sales_order_id, (list, tuple, set)):
-            rows = rows.filter(SalesOrder.id.notin_(list(exclude_sales_order_id)))
-        else:
-            rows = rows.filter(SalesOrder.id != exclude_sales_order_id)
-    committed = {}
-    for material_id, total in rows.group_by(SalesOrderItem.material_id).all():
-        quantity = sales_quantity(float(total or 0))
-        if quantity > STOCK_COMPARE_EPSILON:
-            committed[material_id] = quantity
-    return committed
 
 def serialize_material_with_stock(material, warehouse, stock_map=None, *, quantity_only=False):
     """单据页物料序列化：stock 改为单据仓库口径（审计 B11/A11）。
@@ -7894,80 +7848,6 @@ def generate_material_copy_name(source_name, source_spec):
     if not base_name:
         return ''
     return base_name
-
-def _material_dedupe_key(value):
-    """物料判重键的归一化：去首尾与内部空白 + 转小写。
-
-    2026-09-25 业务口径：名称+规格+品牌在**去空格后**与**不分大小写后**都不得
-    与其他物料同时重复 —— 现场两种写法（'LA38-11 绿色' / 'LA38-11绿色'、
-    'JKDB-25I/4P 25KA' / '25kA'）几乎都是同一件东西的录入误差，生产库实测
-    6 条疑似一物多码里有 3 条正是这么进来的（created_at 相差 0~3 毫秒）。
-
-    仍**不做** NFKC：存量 88 条规格含全角字符（'SC-120-12-镀锡（C）'、
-    'JKM1－1250M/3300 1250A'），而 SQLite 无法对**列值**做 NFKC，只归一入参
-    反而让全角与半角两种写法在库里双双对不上，检出率不升反降。全角差异继续
-    由 find_similar_materials() 做软提示。
-    """
-    text = str(value or '').strip()
-    for ch in (' ', '\t', '\u3000'):
-        text = text.replace(ch, '')
-    return text.lower()
-
-
-def _material_dedupe_expr(column):
-    """与 _material_dedupe_key 等价的 SQL 表达式（WHERE 侧比较存量行）。
-
-    用 SQL 表达而不是拉到 Python 里比，是为了让数据库承担过滤、不必全表加载。
-    SQLite 的 replace 只认 ASCII 空格，故全角空格 U+3000 单独再替一次。
-    """
-    expr = func.trim(func.coalesce(column, ''))
-    expr = func.replace(expr, ' ', '')
-    expr = func.replace(expr, '\u3000', '')
-    return func.lower(expr)
-
-
-def material_selectable_filter(include_inactive=False):
-    """物料「可被选择」的过滤条件：**默认排除已停用物料**。
-
-    只用于「用户从物料库里挑一个物料」的入口（下拉、联想、候选池、自动建档
-    匹配）。历史单据、库存查询、台账、报表**一律不要加这个过滤** —— 停用一个
-    物料不等于让它的历史数据凭空消失，否则账实核对会对不上。
-
-    NULL / 空串按启用处理：存量库在补列回填完成前会有这两种值，不能因为补列
-    时序把老物料整体过滤掉。
-    """
-    if include_inactive:
-        return None
-    return db.or_(Material.status == 'active',
-                  Material.status.is_(None),
-                  Material.status == '')
-
-
-def find_material_by_name_spec_brand(name, spec=None, brand=None, exclude_id=None,
-                                     active_only=False):
-    """物料判重的**唯一实现**：名称 + 规格 + 品牌，去空格 + 不分大小写三者同时相同。
-
-    R 系列防腐：这条判据只允许存在这一份。此前它被手写了 4 遍
-    （material_name_spec_exists、_ai_material_match_one、AI 单据确认建档、
-    native_api._find_material_by_name_spec），且四份口径各不相同 —— 有的带品牌、
-    有的不带；有的区分大小写、有的不区分；有的在规格为空时退化成「只比名称」。
-    生产库实测进来的 5 组一物多码，正是这些口径不一致的产物。
-
-    active_only=True：只认启用物料。用于「自动建档命中后复用」的场景 —— 复用到
-    一个已停用的物料，等于把弃用的编码重新塞回新单据，不如不复用。
-    """
-    query = Material.query.filter(
-        _material_dedupe_expr(Material.name) == _material_dedupe_key(name),
-        _material_dedupe_expr(Material.spec) == _material_dedupe_key(spec),
-        _material_dedupe_expr(Material.brand) == _material_dedupe_key(brand),
-    )
-    if exclude_id:
-        query = query.filter(Material.id != exclude_id)
-    if active_only:
-        _sf = material_selectable_filter(False)
-        if _sf is not None:
-            query = query.filter(_sf)
-    return query.order_by(Material.id.asc()).first()
 
 
 def reuse_material_by_name_spec(code, name, spec=None, brand=None, warnings=None):
@@ -26195,19 +26075,6 @@ def _in_order_push_history(order):
         grouped[key]['quantity'] += row.pushed_quantity or 0
     return list(grouped.values())
 
-def _release_document_push_lines(target_type, target_id, reason):
-    now = datetime.now()
-    rows = DocumentPushLine.query.filter_by(
-        target_document_type=target_type,
-        target_document_id=target_id,
-        status='active',
-    ).all()
-    for row in rows:
-        row.status = 'released'
-        row.released_at = now
-        row.release_reason = reason
-    return len(rows)
-
 def _source_has_active_push(order_id):
     return _active_in_order_push_lines(order_id).first() is not None
 
@@ -30502,35 +30369,6 @@ def _filtered_check_query(filters):
 
 def _collect_check_rows(filters):
     return _sql_paged_check_report(dict(filters, export='excel', sort_field=''))[1]
-
-def _warehouse_document_match_clause(column, warehouse=None,
-                                     warehouse_name=None, warehouse_code=None):
-    """单据类表 warehouse 字段的「仓库名 OR 仓库编码」匹配条件（单一事实源）。
-
-    BUG-2026-09-22-014：InOrder/OutOrder 等单据的 warehouse 字符串字段历史上有
-    两种写法——Web 端模板 `option value="{{ warehouse.name }}"` 写**仓库名**，
-    移动端 `native_api` 取 `payload.warehouse_code` 写**仓库编码**（如 WH-TEST）。
-    此前仓库内多处过滤只做仓库名单边等值匹配，导致移动端录入的单据在按仓库筛选
-    的列表/报表/导出里一律查不到（采购类四张报表表现为恒「没有数据」）。
-
-    本函数统一返回 `db.or_(column == 名称, column == 编码)`，供全部消费点复用，
-    避免同根因再次漂移（R6）。调用方可传 warehouse 对象，也可直接传名称/编码。
-
-    `column` 为待匹配的模型列（如 InOrder.warehouse）。
-    """
-    values = []
-    if warehouse is not None:
-        for v in warehouse_aliases(warehouse):
-            v = (v or '').strip()
-            if v and v not in values:
-                values.append(v)
-    for v in (warehouse_name, warehouse_code):
-        v = (v or '').strip()
-        if v and v not in values:
-            values.append(v)
-    if not values:
-        return db.false()
-    return db.or_(*[column == v for v in values])
 
 
 def _ledger_out_order_labels(transactions):
@@ -39119,21 +38957,6 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     recalculate_sales_order(order, recalculate_amounts=False)
     return outbound, 'created'
 
-
-
-
-
-def find_pending_sales_outbound_by_source_line(order):
-    """同一销售订单只保留一张待处理草稿，兼容表头和跨单选单明细来源。"""
-    return OutOrder.query.filter(
-        OutOrder.status == 'pending',
-        db.or_(
-            OutOrder.source_sales_order_id == order.id,
-            OutOrder.purpose == f'来源销售订单 {order.order_no}',
-            OutOrder.items.any(OutOrderItem.source_sales_order_item.has(
-                SalesOrderItem.sales_order_id == order.id)),
-        ),
-    ).order_by(OutOrder.id.desc()).first()
 
 @app.route('/api/sales_order/selectable')
 @require_role('warehouse', 'purchase', 'sales')

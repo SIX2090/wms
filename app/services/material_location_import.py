@@ -62,7 +62,7 @@ def _cell_text(row, idx):
 
 
 def _load_materials_by_codes(codes):
-    from app import Material
+    from models import Material
 
     found = {}
     unique_codes = list(dict.fromkeys(codes))
@@ -78,7 +78,7 @@ def parse_and_plan_material_location_import(file_stream, *, max_rows, allow_clea
 
     返回 (plan, error_msg)：失败时 plan 为 None，error_msg 为中文原因。
     """
-    from app import sanitize_text_input
+    from utils import sanitize_text_input
 
     try:
         wb = load_workbook(file_stream, read_only=True, data_only=True)
@@ -323,7 +323,7 @@ def parse_and_plan_material_location_import(file_stream, *, max_rows, allow_clea
 
 def apply_material_location_import_plan(plan):
     """在单事务内把预检通过的库位变更批量写入 Material.storage_location。"""
-    from app import Material
+    from models import Material
 
     updates = plan.get('updates') or []
     if not updates:

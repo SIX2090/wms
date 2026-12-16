@@ -39,6 +39,7 @@ from models import (
     OutOrder,
     ProductionRequisition,
     SalesOrder,
+    SalesOrderItem,
     StockTransaction,
     SubcontractIssue,
     SubcontractOrder,
@@ -51,6 +52,7 @@ from services.warehouse_identity import (
     legacy_warehouse_location_owners,
     resolve_warehouse_text,
     warehouse_aliases,
+    warehouse_id_or_legacy_text,
 )
 from utils import (
     STOCK_COMPARE_EPSILON,
@@ -487,6 +489,44 @@ def get_warehouse_txn_delta_map(warehouse, since_dt):
     return _warehouse_ledger_quantities(warehouse, since_dt)
 
 
+def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
+    """返回 {material_id: 已承诺未发数量}——销售占用账（派生值，不落库）。
+
+    STOCK-TRUTH / P1-6（D1 决策：审批通过后占用）：
+    - 口径 = status='confirmed'（已审批确认）且 shipment_status != 'shipped'
+      的销售订单，行级 max(0, quantity - shipped_quantity) 之和，按订单仓库过滤。
+    - 草稿（draft）不占用；派生值不落库；可用量 = get_warehouse_stock_quantities(wh) - 本函数。
+    """
+    from services.sales_report_analytics import sales_quantity
+    warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
+    if warehouse is None:
+        return {}
+    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
+    rows = (
+        db.session.query(
+            SalesOrderItem.material_id,
+            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
+        )
+        .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
+        .filter(
+            SalesOrder.status == 'confirmed',
+            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
+            warehouse_id_or_legacy_text(SalesOrder, warehouse),
+        )
+    )
+    if exclude_sales_order_id:
+        if isinstance(exclude_sales_order_id, (list, tuple, set)):
+            rows = rows.filter(SalesOrder.id.notin_(list(exclude_sales_order_id)))
+        else:
+            rows = rows.filter(SalesOrder.id != exclude_sales_order_id)
+    committed = {}
+    for material_id, total in rows.group_by(SalesOrderItem.material_id).all():
+        quantity = sales_quantity(float(total or 0))
+        if quantity > STOCK_COMPARE_EPSILON:
+            committed[material_id] = quantity
+    return committed
+
+
 def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False):
     """原子扣减库存：用条件 UPDATE 保证并发安全。
     返回 (是否成功, 错误信息, material 对象)。
@@ -856,6 +896,7 @@ __all__ = [
     'get_warehouse_stock_quantities_for_materials',
     'get_all_warehouses_stock_quantities',
     'get_warehouse_txn_delta_map',
+    'get_committed_quantities',
     'deduct_stock_atomic',
     'add_stock',
     'update_location_inventory',

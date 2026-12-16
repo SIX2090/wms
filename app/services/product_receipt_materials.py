@@ -22,7 +22,8 @@ def resolve_product_receipt_materials(items):
     SQLite therefore serializes matching and allocation across both operators.
     Box numbers deliberately remain receipt-line data and never enter the key.
     """
-    from app import Material, MaterialCategory, Unit, _material_dedupe_expr, _material_dedupe_key
+    from models import Material, MaterialCategory, Unit
+    from services.material_lookup import _material_dedupe_expr, _material_dedupe_key
     resolved = []
     for index, item in enumerate(items, 1):
         try:

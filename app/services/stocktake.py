@@ -69,7 +69,7 @@ def grouped_stocktake_counts(check):
 
 
 def stocktake_quantities(first, counted):
-    from app import normalize_stock_quantity, round_to_2_decimals
+    from utils import normalize_stock_quantity, round_to_2_decimals
 
     book = normalize_stock_quantity(first.system_stock)
     total = round_to_2_decimals(sum(normalize_stock_quantity(row.actual_stock) for row in counted))
@@ -119,7 +119,7 @@ def stocktake_report_totals(base):
 
 def overlapping_stocktake_adjustment(check, material_ids, warehouse, *, posting=False, exclude_order=None):
     """Find a competing draft or a posting made after this count began."""
-    from app import _warehouse_document_match_clause
+    from services.warehouse_scope import _warehouse_document_match_clause
 
     query = (AdjustmentOrder.query.join(AdjustmentOrderItem)
              .filter(AdjustmentOrder.source_type.in_(STOCKTAKE_SOURCES),
@@ -148,7 +148,8 @@ def overlapping_stocktake_adjustment(check, material_ids, warehouse, *, posting=
 
 def validate_stocktake_adjustment(order, warehouse):
     """Verify that a pending adjustment still matches its completed source."""
-    from app import InventoryCheckScan, resolve_inventory_warehouse_id
+    from models import InventoryCheckScan
+    from services.stock_primitives import resolve_inventory_warehouse_id
 
     if order.source_type == 'check_scan':
         scan = db.session.get(InventoryCheckScan, order.source_id) if order.source_id else None

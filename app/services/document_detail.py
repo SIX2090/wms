@@ -1,7 +1,9 @@
 """Read-only business fields shared by document details and print outputs."""
+from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from db import db
+from models import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrderItem
 
 
 def document_list_return(source_url, allowed_paths):
@@ -30,7 +32,6 @@ def get_out_order_box_numbers(order):
     """Resolve cabinets by active source/target item identity, never by material alone."""
     if order.business_type != '销售出库':
         return {}
-    from models import DocumentPushLine, InOrder, InOrderItem
     target_items = {item.id: item.material_id for item in order.items}
     if not target_items:
         return {}
@@ -58,3 +59,31 @@ def get_out_order_box_numbers(order):
         if source_item.box_no and source_item.box_no not in values:
             values.append(source_item.box_no)
     return {**registered, **{item_id: '、'.join(values) for item_id, values in boxes.items()}}
+
+
+def _release_document_push_lines(target_type, target_id, reason):
+    """释放指定目标单据上的活跃下推占用记录（调用方持有事务与写锁）。"""
+    now = datetime.now()
+    rows = DocumentPushLine.query.filter_by(
+        target_document_type=target_type,
+        target_document_id=target_id,
+        status='active',
+    ).all()
+    for row in rows:
+        row.status = 'released'
+        row.released_at = now
+        row.release_reason = reason
+    return len(rows)
+
+
+def find_pending_sales_outbound_by_source_line(order):
+    """同一销售订单只保留一张待处理草稿，兼容表头和跨单选单明细来源。"""
+    return OutOrder.query.filter(
+        OutOrder.status == 'pending',
+        db.or_(
+            OutOrder.source_sales_order_id == order.id,
+            OutOrder.purpose == f'来源销售订单 {order.order_no}',
+            OutOrder.items.any(OutOrderItem.source_sales_order_item.has(
+                SalesOrderItem.sales_order_id == order.id)),
+        ),
+    ).order_by(OutOrder.id.desc()).first()

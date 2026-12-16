@@ -104,8 +104,11 @@ def kit_tree(monkeypatch):
     child = version(2,[part(3,2)])
     stock = {2:4, 3:8}
     committed = {}
+    import services.stock_primitives as stock_primitives
     monkeypatch.setattr(w,'get_warehouse_stock_quantities',lambda warehouse:stock)
     monkeypatch.setattr(w,'get_committed_quantities',lambda wid:committed)
+    monkeypatch.setattr(stock_primitives,'get_warehouse_stock_quantities',lambda warehouse:stock)
+    monkeypatch.setattr(stock_primitives,'get_committed_quantities',lambda wid:committed)
     def calculate(n):
         return calculate_bom_kitting(top, Row(id=1,name='甲仓'), n, active_boms=[top,child])
     return top, child, stock, committed, calculate

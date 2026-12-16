@@ -48,7 +48,7 @@ def _reversal_error(parent, issue):
 
 
 def _return_error(order, *, parent=None, editing=False):
-    from app import _release_document_push_lines
+    from services.document_detail import _release_document_push_lines
     from flask_login import current_user
 
     links = _links().filter_by(target_document_id=order.id).all()

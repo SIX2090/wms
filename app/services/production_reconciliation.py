@@ -31,7 +31,7 @@ def _round2(value: Decimal) -> float:
 
 def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
     """计算指定 BOM 在目标仓库按目标套数生产时的齐套、缺料与最大可产套数。"""
-    from app import get_committed_quantities, get_warehouse_stock_quantities
+    from services.stock_primitives import get_committed_quantities, get_warehouse_stock_quantities
 
     sets_dec = _to_dec(sets)
     if sets_dec <= 0:
@@ -164,7 +164,8 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
 def find_boms_using_material(*, material_id=None, keyword='', limit=100):
     """反查引用指定物料（ID 或编码/名称关键词）的全部 BOM 明细（Where-Used）。"""
     from sqlalchemy.orm import joinedload
-    from app import BOM, BOMItem, Material, Unit, db
+    from db import db
+    from models import BOM, BOMItem, Material, Unit
 
     query = (
         BOMItem.query
@@ -242,7 +243,7 @@ def freeze_subcontract_bom(product_lines, bom_nodes, default_bom_by_code):
 def build_subcontract_reconciliation(order):
     """构建委外订单详情页「委外核销汇总」（产品收货/报废/加工费 + 原材料实发/BOM耗料/余料）。"""
     from sqlalchemy.orm import joinedload, selectinload
-    from app import InOrder, InOrderItem, Material
+    from models import InOrder, InOrderItem, Material
 
     # 1. 产品级计划、已收、待收、报废、加工费汇总
     product_map = OrderedDict()

@@ -54,3 +54,24 @@ def document_warehouse_filter(model, warehouse_name=None, warehouse_code=None):
     if not match_any:
         return None
     return db.or_(*match_any)
+
+
+def _warehouse_document_match_clause(column, warehouse=None,
+                                     warehouse_name=None, warehouse_code=None):
+    """单据类表 warehouse 字段的「仓库名 OR 仓库编码」匹配条件（单一事实源）。"""
+    from db import db
+    from services.warehouse_identity import warehouse_aliases
+
+    values = []
+    if warehouse is not None:
+        for v in warehouse_aliases(warehouse):
+            v = (v or '').strip()
+            if v and v not in values:
+                values.append(v)
+    for v in (warehouse_name, warehouse_code):
+        v = (v or '').strip()
+        if v and v not in values:
+            values.append(v)
+    if not values:
+        return db.false()
+    return db.or_(*[column == v for v in values])

@@ -22,7 +22,8 @@ def inspect_import_unknown_materials(rows_meta):
       - ``unknown_count``：未知编码行数；
       - ``incomplete_count``：无独立物料名称（名称为空或名称等于编码）的未知行数。
     """
-    from app import Material, find_material_by_name_spec_brand
+    from models import Material
+    from services.material_lookup import find_material_by_name_spec_brand
 
     normalized_rows = []
     codes = set()

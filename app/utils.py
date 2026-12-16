@@ -1184,3 +1184,18 @@ def check_purchase_request_self_approval(request_order, actor):
     if actor_id is not None and op_id is not None and int(actor_id) == int(op_id):
         return False, '不能审批自己提交的采购申请单，请由管理员或其他同事审批'
     return True, None
+
+
+def sanitize_text_input(value, max_len=500):
+    """净化用户输入文本：去除 NUL / 控制字符 / HTML 尖括号及 javascript: 协议前缀。"""
+    if value is None:
+        return ''
+    value = str(value).replace('\x00', '')
+    value = ''.join(
+        ch for ch in value
+        if ch == '\n' or ch == '\t' or ch == '\r' or ord(ch) >= 32
+    )
+    value = value.replace('<', '').replace('>', '')
+    value = re.sub(r'(?i)\bjavascript\s*:', '', value)
+    value = value[:max_len].strip()
+    return value

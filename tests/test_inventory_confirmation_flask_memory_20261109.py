@@ -192,7 +192,7 @@ def main():
     assert len(input_nodes) == 1
     funcs = [('app/utils.py', 'round_to_2_decimals'), ('app/utils.py', 'normalize_stock_quantity'),
              ('app/app.py', '_acquire_order_write_lock'), ('app/app.py', '_create_adjustment_drafts_from_check'),
-             ('app/app.py', '_warehouse_document_match_clause'),
+             ('app/services/warehouse_scope.py', '_warehouse_document_match_clause'),
              ('app/services/warehouse_identity.py', 'warehouse_aliases'),
              ('app/services/stocktake.py', 'grouped_stocktake_counts'),
              ('app/services/stocktake.py', 'stocktake_quantities'),
