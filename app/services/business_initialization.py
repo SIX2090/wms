@@ -12,7 +12,14 @@ from flask import current_app
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select
 
+from core import settings
 from db import db
+from models.core import OperationAudit, SystemSetting, User
+from models.master_data import Material
+from services.initialization_tables import (
+    INIT_BUSINESS_TABLES, INIT_BUSINESS_ITEM_TABLES, INIT_INVENTORY_TABLES,
+    INIT_LOG_TABLES, INIT_AI_TABLES, INIT_MASTER_TABLES,
+)
 
 
 class InitializationRefused(RuntimeError):
@@ -34,13 +41,12 @@ def _database_identity():
 
 def _snapshot_fingerprint(include_master):
     """Hash every affected row, including retained materials whose stock is zeroed."""
-    import app as wms
-    groups = [wms.INIT_BUSINESS_TABLES, wms.INIT_BUSINESS_ITEM_TABLES,
-              wms.INIT_INVENTORY_TABLES, wms.INIT_LOG_TABLES, wms.INIT_AI_TABLES]
+    groups = [INIT_BUSINESS_TABLES, INIT_BUSINESS_ITEM_TABLES,
+              INIT_INVENTORY_TABLES, INIT_LOG_TABLES, INIT_AI_TABLES]
     if include_master:
-        groups.append(wms.INIT_MASTER_TABLES)
+        groups.append(INIT_MASTER_TABLES)
     tables = {model.__table__.name: model.__table__ for group in groups for _, model in group}
-    tables[wms.Material.__table__.name] = wms.Material.__table__
+    tables[Material.__table__.name] = Material.__table__
     digest = hashlib.sha256()
     for name, table in sorted(tables.items()):
         digest.update(name.encode())
@@ -54,13 +60,12 @@ def _snapshot_fingerprint(include_master):
 
 def prepare_preview(user_id):
     """Return signed choices from one consistent read transaction; do not write audits."""
-    import app as wms
     db.session.rollback()
     if db.engine.dialect.name != 'sqlite':
         raise InitializationRefused('当前数据库不支持网页初始化，请使用停机维护流程')
     db.session.connection().exec_driver_sql('BEGIN')
     try:
-        stats = wms._init_business_data_preview_stats()
+        stats = _init_business_data_preview_stats()
         if any(item.get('error') for value in stats.values() if isinstance(value, list) for item in value):
             raise InitializationRefused('预览数据读取失败，已禁止初始化')
         nonce = uuid4().hex
@@ -85,8 +90,8 @@ def _create_verified_backup(nonce):
             raw = db.session.connection().connection.driver_connection
             output.write(raw.serialize())
     if db.engine.url.database not in (None, '', ':memory:'):
-        from app import create_sqlite_online_backup
-        create_sqlite_online_backup(db.engine.url.database, target)
+        from sqlite_snapshot import create_snapshot
+        create_snapshot(db.engine.url.database, target)
     with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True, timeout=10) as backup:
         if backup.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise InitializationRefused('初始化前备份完整性校验失败，已中止')
@@ -96,9 +101,8 @@ def _create_verified_backup(nonce):
     return target
 
 
-def execute_initialization(token, include_master, user_id, username):
+def execute_initialization(token, include_master, user_id, username, *, clear_business_data):
     """Lock, compare, back up, clear and audit; commit exactly once."""
-    import app as wms
     try:
         expected = _serializer().loads(token, max_age=300)
     except (BadSignature, SignatureExpired):
@@ -113,18 +117,18 @@ def execute_initialization(token, include_master, user_id, username):
         db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
         db.session.connection().exec_driver_sql('PRAGMA defer_foreign_keys=ON')
         marker = 'init:' + expected['nonce']
-        if wms.OperationAudit.query.filter_by(operation='init_business_data_done', target_name=marker).first():
+        if OperationAudit.query.filter_by(operation='init_business_data_done', target_name=marker).first():
             raise InitializationRefused('这次初始化已执行，请勿重复提交')
         if _snapshot_fingerprint(include_master) != expected.get('fingerprint'):
             raise InitializationRefused('数据已变化，已中止初始化；请重新预览并确认')
         backup = _create_verified_backup(expected['nonce'])
-        stats = wms._init_business_data_preview_stats()
-        deleted = wms._init_business_data_keep_users_and_settings(include_master_data=include_master)
-        for key, definition in wms.SYSTEM_SETTING_DEFINITIONS.items():
-            db.session.add(wms.SystemSetting(key=key, value=definition.get('default', ''),
+        stats = _init_business_data_preview_stats()
+        deleted = clear_business_data(include_master_data=include_master)
+        for key, definition in settings.SYSTEM_SETTING_DEFINITIONS.items():
+            db.session.add(SystemSetting(key=key, value=definition.get('default', ''),
                                             remark=definition.get('remark', '')))
         # Preserve historical audits. A verified full backup contains all logs being cleared.
-        db.session.add(wms.OperationAudit(
+        db.session.add(OperationAudit(
             user_id=user_id, username=username, operation='init_business_data_done',
             target_type='system', target_id=0, target_name=marker, status='success',
             old_data=json.dumps(stats, ensure_ascii=False),
@@ -140,3 +144,53 @@ def execute_initialization(token, include_master, user_id, username):
     except Exception:
         db.session.rollback()
         raise
+
+
+def _init_business_data_preview_stats():
+    """统计各表记录数，用于初始化前的预览。"""
+    stats = {
+        'business': [],
+        'business_items': [],
+        'inventory': [],
+        'logs': [],
+        'ai': [],
+        'master': [],
+    }
+
+    for label, model_cls in INIT_BUSINESS_TABLES:
+        try:
+            stats['business'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['business'].append({'label': label, 'count': 0, 'error': str(exc)})
+    for label, model_cls in INIT_BUSINESS_ITEM_TABLES:
+        try:
+            stats['business_items'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['business_items'].append({'label': label, 'count': 0, 'error': str(exc)})
+    for label, model_cls in INIT_INVENTORY_TABLES:
+        try:
+            stats['inventory'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['inventory'].append({'label': label, 'count': 0, 'error': str(exc)})
+    for label, model_cls in INIT_LOG_TABLES:
+        try:
+            stats['logs'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['logs'].append({'label': label, 'count': 0, 'error': str(exc)})
+    for label, model_cls in INIT_AI_TABLES:
+        try:
+            stats['ai'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['ai'].append({'label': label, 'count': 0, 'error': str(exc)})
+    for label, model_cls in INIT_MASTER_TABLES:
+        try:
+            stats['master'].append({'label': label, 'count': model_cls.query.count()})
+        except Exception as exc:
+            stats['master'].append({'label': label, 'count': 0, 'error': str(exc)})
+
+    # 系统提示信息
+    total = sum(item.get('count', 0) for group in stats.values() for item in group)
+    stats['total'] = total
+    stats['user_count'] = User.query.count()
+    stats['system_setting_count'] = SystemSetting.query.count()
+    return stats

@@ -110,7 +110,7 @@ def test_token_is_bound_to_user_and_database(case):
     client, _ = case
     token = preview(client)
     with pytest.raises(safety.InitializationRefused):
-        safety.execute_initialization(token, False, 999, 'other')
+        safety.execute_initialization(token, False, 999, 'other', clear_business_data=wms._init_business_data_keep_users_and_settings)
     original = safety._database_identity()
     assert len(original) == 64
     assert_original()
@@ -169,14 +169,14 @@ def test_default_settings_failure_rolls_back_the_entire_clear(case, monkeypatch)
     class BrokenDefaults(dict):
         def items(self):
             raise RuntimeError('isolated default settings failure')
-    monkeypatch.setattr(wms, 'SYSTEM_SETTING_DEFINITIONS', BrokenDefaults())
+    monkeypatch.setattr(safety.settings, 'SYSTEM_SETTING_DEFINITIONS', BrokenDefaults())
     assert execute(client, token).status_code == 503
     assert_original()
 
 
 def test_preview_query_failure_never_issues_a_token(case, monkeypatch):
     client, _ = case
-    monkeypatch.setattr(wms, '_init_business_data_preview_stats',
+    monkeypatch.setattr(safety, '_init_business_data_preview_stats',
                         lambda: {'business': [{'label': 'failed', 'count': 0, 'error': 'fixture'}]})
     response = client.get('/system_settings/init_business_data/preview')
     assert response.status_code == 503
@@ -234,15 +234,15 @@ def test_file_database_backup_holds_write_lock_and_does_not_touch_another_databa
         assert stats['user_count'] == 1
         with monkeypatch.context() as patch:
             from pathlib import Path
-            patch.setattr(wms, 'create_sqlite_online_backup',
+            patch.setattr('sqlite_snapshot.create_snapshot',
                           lambda source, target: Path(target).write_bytes(b'corrupt fixture'))
             with pytest.raises(sqlite3.DatabaseError):
-                safety.execute_initialization(tokens['0'], False, 1, 'file-fixture')
+                safety.execute_initialization(tokens['0'], False, 1, 'file-fixture', clear_business_data=wms._init_business_data_keep_users_and_settings)
         assert wms.Material.query.one().stock == 3
         assert wms.OperationAudit.query.count() == 0
         # A failed attempt retains its artifact; a new preview issues a fresh recovery name.
         _, tokens = safety.prepare_preview(1)
-        result, backup = safety.execute_initialization(tokens['0'], False, 1, 'file-fixture')
+        result, backup = safety.execute_initialization(tokens['0'], False, 1, 'file-fixture', clear_business_data=wms._init_business_data_keep_users_and_settings)
         assert result['zeroed_materials'] == 1
         with sqlite3.connect(backup) as saved:
             assert saved.execute('select stock from material').fetchone() == (3,)

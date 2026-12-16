@@ -238,7 +238,7 @@ def register_system_settings_routes(app):
         from flask_login import current_user
         from pydantic import BaseModel, Field, ValidationError
         from werkzeug.security import check_password_hash
-        from app import INIT_CONFIRM_PHRASE
+        from app import INIT_CONFIRM_PHRASE, _init_business_data_keep_users_and_settings
         from services.business_initialization import (
             InitializationRefused, execute_initialization, initialization_enabled)
 
@@ -269,7 +269,8 @@ def register_system_settings_routes(app):
             return jsonify({'status': 'error', 'msg': '缺少有效初始化预览，请重新打开向导并确认'}), 409
         try:
             deleted, backup = execute_initialization(req.preview_token, req.include_master_data == '1',
-                                                     current_user.id, current_user.username)
+                                                     current_user.id, current_user.username,
+                                                     clear_business_data=_init_business_data_keep_users_and_settings)
             return jsonify({'status': 'success', 'msg': '业务数据初始化完成，账号保留，系统参数重置为默认值；初始化前完整备份已校验',
                             'data': deleted, 'backup': backup})
         except InitializationRefused as exc:
