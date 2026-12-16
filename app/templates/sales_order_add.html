@@ -219,10 +219,18 @@
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+<script type="application/json" id="sales-order-add-config">{{ {
+    "materials": materials,
+    "defaultTaxRate": default_tax_rate|default(0.13),
+    "addUrl": url_for("sales_order_add"),
+    "addPageUrl": url_for("sales_order_add_page")
+}|tojson }}</script>
 <script>
 (function() {
-    var materials = {{ materials|tojson }};
-    var defaultTaxRate = {{ default_tax_rate|default(0.13) }};
+    var _salesAddCfgEl = document.getElementById('sales-order-add-config');
+    var _salesAddCfg = _salesAddCfgEl ? JSON.parse(_salesAddCfgEl.textContent || '{}') : {};
+    var materials = Array.isArray(_salesAddCfg.materials) ? _salesAddCfg.materials : [];
+    var defaultTaxRate = _salesAddCfg.defaultTaxRate != null ? _salesAddCfg.defaultTaxRate : 0.13;
     var body = document.getElementById('materialTableBody');
     // P1-6（2026-09-25）：'warehouse' → 'warehouse_id'
     var formFields = ['order_no', 'date', 'customer_id', 'delivery_date', 'warehouse_id', 'salesperson_id', 'project_no', 'currency', 'settlement_method', 'remark'];
@@ -492,7 +500,12 @@
             salesSaveBusy = true;
             buttons.forEach(function(button) { button.disabled = true; });
             statusEl.textContent = '保存中...';
-            var result = await WMS.api.postRaw('{{ url_for("sales_order_add") }}', data);
+            var _cfgNode = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+                ? document.getElementById('sales-order-add-config') : null;
+            var _cfg = (_cfgNode && _cfgNode.textContent) ? JSON.parse(_cfgNode.textContent) : {};
+            var _addUrl = _cfg.addUrl || '/sales/add';
+            var _addPageUrl = _cfg.addPageUrl || '/sales/add';
+            var result = await WMS.api.postRaw(_addUrl, data);
             if (result && result.status === 'success') {
                 succeeded = true;
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
@@ -500,9 +513,9 @@
                     // STOCK-TRUTH-P16：库存缺口软警告（不阻断）——展示后延迟跳转
                     showToast(result.warnings[0], 'warning', 5000);
                     statusEl.textContent = '已保存，但存在库存缺口警告：' + result.warnings.join(' ');
-                    setTimeout(function() { window.location.href = saveAndNew ? '{{ url_for("sales_order_add_page") }}' : '/sales/' + result.id; }, 3000);
+                    setTimeout(function() { window.location.href = saveAndNew ? _addPageUrl : '/sales/' + result.id; }, 3000);
                 } else {
-                    window.location.href = saveAndNew ? '{{ url_for("sales_order_add_page") }}' : '/sales/' + result.id;
+                    window.location.href = saveAndNew ? _addPageUrl : '/sales/' + result.id;
                 }
             }
             else statusEl.textContent = (result && result.msg) || '保存失败，请检查明细';

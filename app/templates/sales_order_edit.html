@@ -277,14 +277,24 @@
 <script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+<script type="application/json" id="sales-order-edit-config">{{ {
+    "materials": material_list,
+    "defaultTaxRate": default_tax_rate|default(0.13),
+    "existingItems": existing_items,
+    "originalFinancialHeader": ({'included': order.total_amount, 'untaxed': order.untaxed_amount, 'tax': order.tax_amount} if price_dimension_enabled else {}),
+    "editUrl": url_for('sales_order_edit', id=order.id),
+    "orderId": order.id
+}|tojson }}</script>
 <script>
 (function() {
-    var materials = {{ material_list|tojson }};
-    var defaultTaxRate = {{ default_tax_rate|default(0.13) }};
-    var existingItems = {{ existing_items|tojson }};
-    var originalFinancialHeader = {{ ({'included': order.total_amount, 'untaxed': order.untaxed_amount, 'tax': order.tax_amount} if price_dimension_enabled else {})|tojson }};
-    var editUrl = "{{ url_for('sales_order_edit', id=order.id) }}";
-    var orderId = {{ order.id }};
+    var _salesEditCfgEl = document.getElementById('sales-order-edit-config');
+    var _salesEditCfg = _salesEditCfgEl ? JSON.parse(_salesEditCfgEl.textContent || '{}') : {};
+    var materials = Array.isArray(_salesEditCfg.materials) ? _salesEditCfg.materials : [];
+    var defaultTaxRate = _salesEditCfg.defaultTaxRate != null ? _salesEditCfg.defaultTaxRate : 0.13;
+    var existingItems = Array.isArray(_salesEditCfg.existingItems) ? _salesEditCfg.existingItems : [];
+    var originalFinancialHeader = _salesEditCfg.originalFinancialHeader || {};
+    var editUrl = _salesEditCfg.editUrl || '';
+    var orderId = _salesEditCfg.orderId;
     var body = document.getElementById('materialTableBody');
     // P1-6（2026-09-25）：'warehouse' → 'warehouse_id'
     var formFields = ['order_no', 'date', 'customer_id', 'delivery_date', 'warehouse_id', 'salesperson_id', 'project_no', 'currency', 'settlement_method', 'remark'];
@@ -1042,7 +1052,7 @@
     }
     if (window.WMS && window.WMS.DocumentDraft) {
         window.salesOrderEditDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'sales_order:edit:{{ order.id }}',
+            scope: 'sales_order:edit:' + orderId,
             form: 'editForm',
             bodyId: 'materialTableBody',
             createRow: function() { return addRow(); },

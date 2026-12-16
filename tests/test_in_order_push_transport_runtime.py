@@ -18,7 +18,7 @@ const values={targetType:p.target||'requisition',purpose:'  purpose & <literal> 
 if(p.location)values.exchangeLocation='  '+p.location+'  ';
 const nodes=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,new Control(v)]));
 const checks=[26,7].map((id,index)=>{const check=new Control();check.dataset.itemId=String(id);const quantity=new Control(index?'2.000':'0.12345678901234567890');const row={hidden:false,dataset:{search:index?'B':'A'},querySelector:selector=>{assert.equal(selector,'.line-quantity');if(buildError)throw new Error('构建载荷失败');return quantity;}};check.closest=()=>row;check.row=row;check.quantity=quantity;return check;});
-const document={title:'',getElementById:id=>nodes[id],querySelector:selector=>selector.startsWith('meta')?{content:'fixture-token'}:null,querySelectorAll:selector=>selector==='.line-check:checked'?checks.filter(c=>c.checked):selector==='.line-check:not(:disabled)'?checks.filter(c=>!c.disabled):selector==='.line-check'?checks:selector==='#pushTable tbody tr'?checks.map(c=>c.row):(()=>{throw Error(selector);})()};
+const document={title:'',getElementById:id=>id==='in-order-push-config'?(p.configJson?{textContent:p.configJson}:null):nodes[id],querySelector:selector=>selector.startsWith('meta')?{content:'fixture-token'}:null,querySelectorAll:selector=>selector==='.line-check:checked'?checks.filter(c=>c.checked):selector==='.line-check:not(:disabled)'?checks.filter(c=>!c.disabled):selector==='.line-check'?checks:selector==='#pushTable tbody tr'?checks.map(c=>c.row):(()=>{throw Error(selector);})()};
 const ctx={document,showToast:(message,type)=>messages.push({message,type}),fetch:(url,options)=>{calls.push({url,options,body:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));},Promise,location:{href:'/fixture/push'},Date,Math,confirm:()=>{sessions++;return false;},setTimeout:()=>0,FormData:class{}};ctx.window=ctx;
 if(p.action!=='fallback')ctx.crypto={randomUUID(){if(p.action==='uuid-error'&&uuidCount++===0)throw Error('UUID 构建失败');return 'fixture-request-'+(++uuidCount);}};
 vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.script,ctx);
@@ -66,14 +66,18 @@ def run(action, scenario='success', target='requisition', field='purpose', locat
     node = shutil.which('node')
     assert node, 'Node.js required to execute inbound push callbacks'
     source = (ROOT / 'app/templates/in_order_push.html').read_text(encoding='utf-8')
+    config_block = re.search(r'<script type="application/json" id="in-order-push-config">([\s\S]*?)</script>', source)
+    assert config_block
     script = re.search(r'<script>(.*?)</script>', source, re.S)
     assert script
-    rendered = Environment().from_string(script.group(1)).render(
+    render_ctx = dict(
         order=SimpleNamespace(order_no='IN-FIXTURE', id=41),
         csrf_token=lambda: 'fixture-token', url_for=lambda endpoint, id: f'/in_order/{id}/push')
+    rendered_config = Environment().from_string(config_block.group(1)).render(**render_ctx)
+    rendered = Environment().from_string(script.group(1)).render(**render_ctx)
     result = subprocess.run([node, '--max-old-space-size=64', '-e', PROGRAM],
                             input=json.dumps(dict(action=action, scenario=scenario, target=target, field=field, location=location,
-                                script=rendered, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))),
+                                configJson=rendered_config, script=rendered, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     return json.loads(result.stdout)

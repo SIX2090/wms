@@ -113,8 +113,19 @@
 {% endblock %}
 
 {% block extra_js %}
+<script type="application/json" id="in-order-push-config">{{ {
+    "isExchange": is_exchange|default(false),
+    "orderNo": order.order_no,
+    "pushUrl": url_for("create_in_order_push", id=order.id)
+}|tojson }}</script>
 <script>
 (function () {
+    const pushCfgEl = document.getElementById('in-order-push-config');
+    const pushCfg = pushCfgEl ? JSON.parse(pushCfgEl.textContent || '{}') : {};
+    const isExchange = !!pushCfg.isExchange;
+    const orderNo = pushCfg.orderNo || '';
+    const pushUrl = pushCfg.pushUrl || '';
+    const afterSaleLabel = isExchange ? '售后补发单' : '售后出库单';
     const targetType = document.getElementById('targetType');
     const customerWrap = document.getElementById('customerWrap');
     const reasonWrap = document.getElementById('reasonWrap');
@@ -124,7 +135,7 @@
     const targetLabels = {
         requisition: '下推领料单',
         other_out: '下推出库单',
-        after_sale_out: '下推{{ '售后补发单' if is_exchange else '售后出库单' }}'
+        after_sale_out: '下推' + afterSaleLabel
     };
     function refreshTargetFields() {
         const afterSale = targetType.value === 'after_sale_out';
@@ -138,7 +149,7 @@
         departmentWrap.classList.toggle('d-none', !requisition);
         pickerWrap.classList.toggle('d-none', !requisition);
         const label = targetLabels[targetType.value] || '下推领料单';
-        document.title = label + ' - {{ order.order_no }}';
+        document.title = label + ' - ' + orderNo;
     }
     targetType.addEventListener('change', refreshTargetFields);
     refreshTargetFields();
@@ -192,9 +203,7 @@
             const items = [];
             for (const check of visibleChecks) {
                 const qtyInput = check.closest('tr').querySelector('.line-quantity');
-                {% if is_exchange %}
-                const replacement = check.closest('tr').querySelector('.replacement-code');
-                {% endif %}
+                const replacement = isExchange ? check.closest('tr').querySelector('.replacement-code') : null;
                 const rawVal = qtyInput ? String(qtyInput.value || '').trim() : '';
                 const qty = Number(rawVal);
                 const maxQty = qtyInput && qtyInput.max !== '' && qtyInput.max != null ? Number(qtyInput.max) : NaN;
@@ -212,14 +221,15 @@
                     this.disabled = false;
                     return;
                 }
-                items.push({
+                const itemPayload = {
                     source_item_id: Number(check.dataset.itemId),
-                    {% if is_exchange %}
-                    replacement_code: replacement?.value.trim() || '',
-                    replacement_box_no: check.closest('tr').querySelector('.replacement-box')?.value.trim() || '',
-                    {% endif %}
                     quantity: rawVal
-                });
+                };
+                if (isExchange) {
+                    itemPayload.replacement_code = replacement?.value.trim() || '';
+                    itemPayload.replacement_box_no = check.closest('tr').querySelector('.replacement-box')?.value.trim() || '';
+                }
+                items.push(itemPayload);
             }
             const payload = {
                 target_type: targetType.value,
@@ -227,13 +237,13 @@
                 department_id: document.getElementById('departmentId').value,
                 picker: document.getElementById('picker').value.trim(),
                 customer_id: document.getElementById('customerId').value,
-                {% if is_exchange %}
-                warehouse_id: document.getElementById('exchangeWarehouse').value,
-                {% endif %}
                 location: document.getElementById('exchangeLocation')?.value.trim() || '',
                 reason: document.getElementById('reason').value.trim(),
                 items: items
             };
+            if (isExchange) {
+                payload.warehouse_id = document.getElementById('exchangeWarehouse').value;
+            }
             if (payload.target_type === 'other_out' && !payload.purpose) {
                 showToast('下推其他出库单时请填写出库原因/用途', 'warning');
                 const el = document.getElementById('purpose');
@@ -252,7 +262,7 @@
                     return;
                 }
                 if (!payload.customer_id) {
-                    showToast('下推{{ '售后补发单' if is_exchange else '售后出库单' }}时请选择售后客户', 'warning');
+                    showToast('下推' + afterSaleLabel + '时请选择售后客户', 'warning');
                     const el = document.getElementById('customerId');
                     if (el && typeof el.focus === 'function') el.focus();
                     submitting = false;
@@ -260,7 +270,7 @@
                     return;
                 }
                 if (!payload.reason) {
-                    showToast('下推{{ '售后补发单' if is_exchange else '售后出库单' }}时请填写售后原因', 'warning');
+                    showToast('下推' + afterSaleLabel + '时请填写售后原因', 'warning');
                     const el = document.getElementById('reason');
                     if (el && typeof el.focus === 'function') el.focus();
                     submitting = false;
@@ -275,7 +285,7 @@
                 requestIds.set(contentKey, requestId);
             }
             payload.request_id = requestIds.get(contentKey);
-            const result = await WMS.api.postRaw('{{ url_for("create_in_order_push", id=order.id) }}', payload);
+            const result = await WMS.api.postRaw(pushUrl, payload);
             if (!result || result.status !== 'success') throw new Error((result && result.msg) || '创建失败');
             dirty = false;
             showToast(result.msg || '草稿创建成功', 'success');
@@ -286,14 +296,14 @@
             this.disabled = false;
         }
     });
+    if (isExchange) {
+        document.querySelectorAll('.original-device').forEach(button => button.addEventListener('click', () => {
+            const row = button.closest('tr');
+            row.querySelector('.replacement-box').value = button.dataset.box;
+            row.querySelector('.replacement-code').value = '';
+            row.querySelector('.line-check').checked = true;
+        }));
+    }
 })();
-{% if is_exchange %}
-document.querySelectorAll('.original-device').forEach(button => button.addEventListener('click', () => {
-    const row = button.closest('tr');
-    row.querySelector('.replacement-box').value = button.dataset.box;
-    row.querySelector('.replacement-code').value = '';
-    row.querySelector('.line-check').checked = true;
-}));
-{% endif %}
 </script>
 {% endblock %}

@@ -359,13 +359,19 @@
     </div>
 </div>
 
+{% set _ws_printers_map = {} %}
+{% for ws in workstations %}
+{% set _ws_devices = [] %}
+{% for p in ws.print_devices %}
+{% set _ = _ws_devices.append({"id": p.id, "name": p.display_name, "enabled": 1 if p.enabled else 0}) %}
+{% endfor %}
+{% set _ = _ws_printers_map.update({ws.id: _ws_devices}) %}
+{% endfor %}
+<script type="application/json" id="print-routing-ws-printers">{{ _ws_printers_map | tojson }}</script>
 <script>
 // 打印机数据（服务端一次性下发，供规则弹窗联动）
-var WS_PRINTERS = {
-    {% for ws in workstations %}
-    {{ ws.id }}: [{% for p in ws.print_devices %}{id: {{ p.id }}, name: {{ p.display_name | tojson }}, enabled: {{ 1 if p.enabled else 0 }} }{% if not loop.last %},{% endif %}{% endfor %}],
-    {% endfor %}
-};
+var _wsPrintersEl = document.getElementById('print-routing-ws-printers');
+var WS_PRINTERS = _wsPrintersEl ? JSON.parse(_wsPrintersEl.textContent || '{}') : {};
 
 function copyToken(wsId) {
     var input = document.getElementById('token-' + wsId);
