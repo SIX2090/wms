@@ -397,6 +397,7 @@ let toasts = [];
 let reloaded = 0;
 
 const ctx = {
+  inDetailConfig: {orderId: 7}, outDetailConfig: {orderId: 7},
   Promise, Array,
   document: { querySelectorAll() { return [{ value: '101' }, { value: '102' }]; } },
   showConfirm: () => Promise.resolve(true),

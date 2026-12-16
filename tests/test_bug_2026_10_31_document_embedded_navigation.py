@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 
+from tests.template_config import read_config
 import pytest
 
 from tests.test_document_action_busy import _function
@@ -27,7 +28,7 @@ def test_shared_form_success_preserves_rendering_mode(doc, mode, embedded):
     actions = [a['onclick'] for tag,a in Controls(html).nodes if tag=='button' and a.get('onclick','').startswith(('submitForm(', 'completeDocument(', 'revertDocument('))]
     if doc == 'transfer':
         assert 'submitForm(false)' not in actions and 'submitForm(true)' in actions
-    payload = dict(doc=doc, mode=mode, scenario='success', embedded=embedded, helpers=helpers,
+    payload = dict(formConfig=read_config(html, "docFormConfigData"), doc=doc, mode=mode, scenario='success', embedded=embedded, helpers=helpers,
                    actions=actions, script=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+re.findall(r'<script>(.*?)</script>', html, re.S)[0],
                    api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))
     result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(payload),

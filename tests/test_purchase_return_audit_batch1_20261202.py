@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+from tests.template_config import read_config
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -805,9 +806,8 @@ def test_d05_return_page_uses_suppliers_and_prefills_source_warehouse(env):
     assert 'id="supplierId"' in html
     assert 'id="sourceInOrderPanel"' in html
     assert "/api/suppliers" in html
-    match = re.search(r"const suppliers = (\[.*?\]);", html)
-    assert match, "退货页未注入 suppliers JSON 数据"
-    supplier_names = {item["name"] for item in json.loads(match.group(1))}
+    assert 'const suppliers = outAddConfig.suppliers;' in html
+    supplier_names = {item["name"] for item in read_config(html, 'outAddConfigData')['suppliers']}
     assert {env.sup_a_name, env.sup_b_name} <= supplier_names
     assert env.cust_x_name not in supplier_names
 

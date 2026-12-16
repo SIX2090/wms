@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from tests.template_config import read_config
 from datetime import date
 from sqlalchemy import event
 
@@ -226,7 +227,8 @@ def test_sales_selection_availability_and_add_pages_scoped_queries():
     assert sale_add.status_code == 200
     sale_html = sale_add.get_data(as_text=True)
     assert 'C-PG' in sale_html
-    assert 'const suppliers = [];' in sale_html
+    assert read_config(sale_html, 'outAddConfigData')['suppliers'] == []
+    assert 'const suppliers = outAddConfig.suppliers;' in sale_html
     assert 'S-PG' not in sale_html
 
     in_add = client.get('/in_order/add')

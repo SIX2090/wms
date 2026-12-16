@@ -97,9 +97,13 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
     if page == 'out':
         functions += '\n' + function(source, 'bindInlineMaterialRow')
     registration = re.search(r'registerDetailRowActions\(\{[\s\S]*?\n    \}\);', source).group()
-    scripts = render_detail_fragment(env, source, functions + '\n' + registration, **context)
+    from tests.template_config import detail_globals
+    cfg = detail_globals(page, **context)
+    scripts = '\n'.join(f'const {name} = {json.dumps(value)};' for name, value in cfg.items()) + '\n'
+    scripts += render_detail_fragment(env, source, functions + '\n' + registration, **context)
     if business == '销售退货入库':
-        assert 'editable: function() { return false; }' in scripts
+        assert cfg['inGridConfig']['canEdit'] is False
+        assert 'editable: function() { return inGridConfig.canEdit; }' in scripts
         assert '原销售订单' in [cell['text'].strip() for cell in table.headers]
         return
     original = next(row for row in table.rows if row['attrs'].get('data-id') == '9')

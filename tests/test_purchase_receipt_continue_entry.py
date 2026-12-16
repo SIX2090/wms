@@ -27,7 +27,9 @@ def test_completion_navigation(page, kind, status, continuous):
     else:
         function = source.split('function completeOrder(id, force) {', 1)[1].split('\nfunction showAnomalyWarning', 1)[0]
         function = Template(function).render(order={'business_type': kind, 'auto_push_requisition': False})
-        action = 'function completeOrder(id, force) {' + function + '\ncompleteOrder(7, false);'
+        from tests.template_config import detail_script
+        config = detail_script('in', order=dict(id=7, business_type=kind, status='pending', auto_push_requisition=False))
+        action = config + 'function completeOrder(id, force) {' + function + '\ncompleteOrder(7, false);'
     helper = (ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8')
     script = '''
 let cleared = 0, reloaded = 0, warned = 0, issues = [];

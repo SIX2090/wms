@@ -159,7 +159,10 @@ def test_p0_4_import_out_order_and_detail_excel_upload_ast():
     assert "'count': len(prepared)" in batch_body
 
     detail_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
-    assert "importUrl: '/out_order/{{ order.id }}/batch_add_items'" in detail_html
+    grid = detail_html.split('id="outGridConfigData">', 1)[1].split('</script>', 1)[0]
+    assert '"orderId": {{ order.id | tojson }}' in grid
+    assert '"allowImport": ' + "{{ (order.business_type not in ['销售出库', '采购退货出库']) | tojson }}" in grid
+    assert "outGridConfig.allowImport ? {importUrl: '/out_order/' + outGridConfig.orderId + '/batch_add_items'} : {}" in detail_html
     assert "importUrl: '/import/out_order'" not in detail_html
     assert "templateUrl: '/export/template/out_order'" not in detail_html
     assert "field: 'batch'" not in detail_html

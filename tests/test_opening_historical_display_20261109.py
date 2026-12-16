@@ -18,8 +18,17 @@ def deny(*_args, **_kwargs):
 class OpeningHistoricalDisplayTests(unittest.TestCase):
     def test_page_passes_saved_values_into_existing_rows(self):
         template = (ROOT / 'app/templates/opening_stock.html').read_text(encoding='utf-8-sig')
-        for field in ('saved_quantity', 'saved_price', 'saved_amount'):
-            self.assertIn(field + ': {{ row.' + field + '|tojson }}', template)
+        from jinja2 import Environment, StrictUndefined
+        from tests.template_config import read_config
+        block = template.split('id="openingConfigData">', 1)[1].split('</script>', 1)[0]
+        row = dict(saved_quantity=1, saved_price=5, saved_amount=7.77)
+        payload = Environment(undefined=StrictUndefined).from_string(block).render(
+            editing_doc=dict(id=23, doc_no='QS23', date=None, warehouse_id=1),
+            warehouses=[], edit_rows=[row], price_dimension_enabled=False, location_management_enabled=False)
+        html = '<script type="application/json" id="openingConfigData">' + payload + '</script>'
+        self.assertEqual(read_config(html, 'openingConfigData')['rows'], [row])
+        self.assertIn('const existingRows = openingConfig.rows.map(row => ({', template)
+        self.assertIn('...row, warehouse_name:', template)
 
     def test_stored_amount_visible_only_for_the_same_unchanged_line(self):
         node = shutil.which('node')

@@ -32,6 +32,7 @@ for(const page of ['in_order_detail','out_order_detail'])test(page+' lookup rend
   getMaterialQuickDropdown:()=>menu,hideMaterialQuickDropdown(){menu.style.display='none';},setMaterialQuickActive(){},
   clearAddMaterialInfo(){},clearInlineMaterialInfo(){},fillAddMaterialInfo(){},fillInlineMaterialInfo(){}});
  c.WMS.api={getRaw:()=>Promise.resolve({status:'success',data:matches.slice(0,100),total:125,truncated:true})};
+ Object.assign(c, JSON.parse(process.argv[2]));
  vm.runInContext(fn(source(page),'renderMaterialQuickDropdown')+'\n'+fn(source(page),'lookupAddMaterial'),c);c.lookupAddMaterial();for(let i=0;i<4;i++)await new Promise(setImmediate);
  assert.equal((menu.innerHTML.match(/data-index=/g)||[]).length,100);assert(menu.innerHTML.includes('WIRE-100'));assert(menu.innerHTML.includes('100条'));assert.equal(menu.positioned,true);
 });

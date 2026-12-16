@@ -2,6 +2,7 @@
 
 import json
 import re
+from tests.template_config import read_config
 from datetime import date
 
 import pytest
@@ -38,9 +39,9 @@ def sale_draft(menu_documents):
 
 def page_variable(response, name):
     assert response.status_code == 200
-    match = re.search(rf"const {name} = ([^\r\n]*);", response.get_data(as_text=True))
-    assert match, name
-    return json.loads(match[1])
+    html = response.get_data(as_text=True)
+    assert f'const {name} = outAddConfig.{name};' in html
+    return read_config(html, 'outAddConfigData')[name]
 
 
 @pytest.mark.parametrize("show_price", [False, True])

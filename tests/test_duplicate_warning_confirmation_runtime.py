@@ -19,7 +19,8 @@ def test_anomaly_consent_does_not_repeat_the_completion_confirmation(direction, 
     handlers = '\n'.join(_function(source, name) for name in
                          ('completeOrder', 'forceCompleteOrder', 'closeAnomalyModal'))
     handlers = re.sub(r'\{\{.*?\}\}', '0', handlers)
-    payload = dict(direction=direction, scenario=scenario, handlers=handlers,
+    from tests.template_config import detail_script
+    payload = dict(direction=direction, scenario=scenario, handlers=detail_script(direction) + handlers,
                    lock=(ROOT / 'app/static/js/document-action.js').read_text(encoding='utf-8'))
     program = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(process.argv[1]);

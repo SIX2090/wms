@@ -70,7 +70,7 @@ def test_no_raw_business_fetch_outside_infrastructure():
     }
     guarded_compat = {
         'templates/report_view.html': 'WMS.api.getResponse(_reportApiUrl, { allowHttpError: true })',
-        'templates/out_order_detail.html': "WMS.api.getRaw('/api/ai/out_order/{{ order.id }}/anomaly_analysis')",
+        'templates/out_order_detail.html': "WMS.api.getRaw('/api/ai/out_order/' + outDetailConfig.orderId + '/anomaly_analysis')",
     }
     offenders = []
     for folder in ('templates', 'static/js'):

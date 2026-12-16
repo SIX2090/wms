@@ -14,7 +14,9 @@ def test_actual_system_dropdown_scripts():
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js required for actual dropdown scripts')
-    run = subprocess.run([node, '--max-old-space-size=96', str(ROOT / 'tests/frontend_system_dropdowns.cjs')],
+    from tests.template_config import detail_globals
+    configs = {**detail_globals('in'), **detail_globals('out')}
+    run = subprocess.run([node, '--max-old-space-size=96', str(ROOT / 'tests/frontend_system_dropdowns.cjs'), json.dumps(configs)],
                          cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert run.returncode == 0, run.stdout + run.stderr
     result = json.loads(run.stdout)

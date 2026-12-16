@@ -158,7 +158,21 @@ def test_p0_d1_r1_rbac_and_template_role_gating_ast():
     assert "{% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}" in in_html
     assert "{% if editable_pending %}" in in_html
     assert "{% if editable_pending %} editable-cell{% endif %}" in in_html
-    assert "editable: function() { return {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])))|tojson }}; }" in in_html
+    config = in_html.split('id="inGridConfigData">', 1)[1].split('</script>', 1)[0]
+    assert '"canEdit": ' + "{{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse']))) | tojson }}" in config
+    assert "editable: function() { return inGridConfig.canEdit; }" in in_html
+    from jinja2 import Environment, StrictUndefined
+    template = Environment(undefined=StrictUndefined).from_string(config)
+    for role in (None, 'admin', 'warehouse', 'viewer', 'finance', 'purchase'):
+        for status in ('pending', 'completed'):
+            for business in ('采购入库', '产品入库', '销售退货入库'):
+                params = {'order': {'id': 17, 'status': status, 'business_type': business}}
+                if role is not None:
+                    params['current_user'] = {'role': role}
+                rendered = json.loads(template.render(**params))
+                allowed = (role in (None, 'admin', 'warehouse') and status == 'pending'
+                           and business != '销售退货入库')
+                assert rendered['canEdit'] is allowed, (role, status, business)
 
     out_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
     assert "{% set can_edit_out = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}" in out_html

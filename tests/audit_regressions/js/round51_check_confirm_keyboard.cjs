@@ -34,7 +34,7 @@ const document={
  },
  querySelectorAll(selector){if(selector==='#docTableBody tr')return[row];
   if(selector==='.doc-header button, #forceCompleteBtn')return[...buttons,...(forceButton?[forceButton]:[])];return[];},
- getElementById(id){return id==='forceCompleteBtn'?forceButton:modals.get(id)||null;},
+ getElementById(id){return id==='docFormConfigData'?{textContent:JSON.stringify(p.formConfig)}:id==='forceCompleteBtn'?forceButton:modals.get(id)||null;},
  addEventListener(name,handler){(handlers[name]??=[]).push(handler);},createElement(){return new Modal();},
  body:{appendChild(modal){modals.set(modal.id,modal);forceButton={disabled:false,onclick:null};}}};
 const ctx={document,FormData:class{},URLSearchParams,Promise,

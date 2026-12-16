@@ -35,7 +35,9 @@ def test_completion_busy_state(page, name, scenario):
         pytest.skip('Node.js required')
     source = page_source(ROOT / ('app/templates/'+page+'.html'))
     helper = ROOT / 'app/static/js/document-action.js'
-    payload = dict(function=re.sub(r'\{\{.*?\}\}', '0', _function(source, name)),
+    from tests.template_config import detail_script
+    config = detail_script(page.split('_')[0]) if page in ('in_order_detail', 'out_order_detail') else ''
+    payload = dict(function=config + re.sub(r'\{\{.*?\}\}', '0', _function(source, name)),
         submit='\n'.join(_function(source, fn) for fn in ('adjustmentConfirmation', 'submitForm')) if page == 'adjustment_add' else '',
         helper=helper.read_text(encoding='utf-8') if helper.exists() else '',
         bound=('data-document-action="purchaseRequestDetail"' in source if page == 'purchase_request_detail' else 'data-document-action="'+name+'"' in source),

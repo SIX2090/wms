@@ -64,7 +64,9 @@ def test_order_entry_continue_keeps_business(menu_documents, kind, business, add
     if kind == 'in_order':
         return_add = in_order_add_data(entry.text)['returnAddUrl']
     else:
-        return_add = json.loads(re.search(r'const returnAddUrl = ([^;]+);', entry.text).group(1))
+        from tests.template_config import read_config
+        assert 'const returnAddUrl = outAddConfig.returnAddUrl;' in entry.text
+        return_add = read_config(entry.text, 'outAddConfigData')['returnAddUrl']
     assert_destination(return_add, add_url)
     assert business in soup(client.get(return_add)).title.text
 
@@ -84,7 +86,9 @@ def test_deleted_order_returns_to_its_business_list(menu_documents, kind, busine
     back = next(a for a in html.find_all('a') if a.get_text(strip=True) == '返回')
     shared = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     product_name = 'doDeleteIn' if kind == 'in_order' else 'deleteOrder'
-    product = function(page.text, product_name)
+    from tests.template_config import read_config
+    cfg = kind.split('_')[0] + 'DetailConfig'
+    product = f'const {cfg} = {json.dumps(read_config(page.text, cfg + "Data"))};\n' + function(page.text, product_name)
     script = r'''
 const fs = require('node:fs'), vm = require('node:vm');
 const p = JSON.parse(fs.readFileSync(0, 'utf8'));

@@ -41,7 +41,13 @@ def test_detail_modal_preserves_the_same_context_guard(page, action):
 
 def detail(page, action, error=None, modal=False):
     source = (ROOT / f'app/templates/{page}_order_detail.html').read_text(encoding='utf-8')
-    source = source.replace("{{ (order.warehouse or '')|tojson }}", json.dumps('fixture-warehouse'))
+    from jinja2 import Environment, StrictUndefined
+    config = source.split(f'id="{page}DetailConfigData">', 1)[1].split('</script>', 1)[0]
+    field = next(line.strip().rstrip(',') for line in config.splitlines() if line.strip().startswith('"warehouse":'))
+    rendered = Environment(undefined=StrictUndefined).from_string('{' + field + '}').render(
+        order={'warehouse': 'fixture-warehouse'})
+    warehouse_config = json.loads(rendered)
+    assert warehouse_config == {'warehouse': 'fixture-warehouse'}
     names = ['getMaterialQuickDropdown', 'hideMaterialQuickDropdown', 'setMaterialQuickActive',
              'selectAddMaterial', 'renderMaterialQuickDropdown', 'lookupAddMaterial', 'scheduleAddMaterialLookup']
     program = r"""
@@ -50,7 +56,7 @@ const timers=new Map(),pending=[],fills=[];let next=0;
 const dropdown=()=>({style:{display:'none'},innerHTML:'',querySelectorAll:()=>[]});
 const rows=[0,1].map(id=>{const d=dropdown(),r={id,isConnected:true,querySelector:()=>null};const input={value:'',isConnected:true,closest:s=>s==='.material-quick-search'?{querySelector:()=>d}:p.modal?null:r};return {input,dropdown:d,row:r};});
 const document={activeElement:rows[0].input,getElementById:id=>id==='code'?rows[0].input:rows[0].dropdown,querySelector:()=>({content:'token'})};
-const ctx={document,FormData:class{},URLSearchParams,WMS:{positionDropdown(){}},getMaterialUnit:m=>m.unit||'',formatStock:n=>String(n),
+const ctx={[p.page+'DetailConfig']:p.config,document,FormData:class{},URLSearchParams,WMS:{positionDropdown(){}},getMaterialUnit:m=>m.unit||'',formatStock:n=>String(n),
  setTimeout:(fn,delay)=>{const id=++next;timers.set(id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id),
  fetch:(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject})),
  fillAddMaterialInfo:(m,r)=>fills.push({code:m.code,row:r?.id}),fillInlineMaterialInfo:(r,m)=>fills.push({code:m.code,row:r.id}),clearAddMaterialInfo(){},clearInlineMaterialInfo(){}};ctx.window=ctx;
@@ -63,6 +69,7 @@ async function finish(i,code,err=null){if(err==='network')pending[i].reject(Erro
  type(0,'A');
  if(p.action==='close_timer'){ctx.hideMaterialQuickDropdown();tick();assert.equal(pending.length,0);return;}
  if(p.action==='direct'){ctx.lookupAddMaterial();tick();assert.equal(pending.length,1,'direct focus lookup must cancel the pending timer');}else tick();assert.equal(pending.length,1);
+ assert.equal(new URL(pending[0].url, 'http://fixture').searchParams.get('warehouse'),'fixture-warehouse');
  if(p.action==='typing')type(0,'B');if(p.action==='clear')type(0,'');if(p.action==='row')type(1,'B');
  if(p.action==='close')ctx.hideMaterialQuickDropdown();if(p.action==='detach')rows[0].input.isConnected=false;
  if(p.action==='selected')ctx.selectAddMaterial({code:'LOCAL'});
@@ -74,7 +81,7 @@ async function finish(i,code,err=null){if(err==='network')pending[i].reject(Erro
  assert.equal(rows[0].dropdown.style.display,p.action==='blur'?'none':'block');
 })().then(()=>process.stdout.write('ok')).catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 """
-    execute(program, dict(page=page, action=action, error=error, modal=modal, script='\n'.join(function(source, name) for name in names)))
+    execute(program, dict(page=page, action=action, error=error, modal=modal, config=warehouse_config, script='\n'.join(function(source, name) for name in names)))
 
 
 @pytest.mark.parametrize('action', ['normal', 'typing', 'clear', 'order', 'row', 'row_timer', 'manual', 'detach', 'stale_failure', 'empty'])
