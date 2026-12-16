@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from flask import current_app, g, has_app_context, has_request_context
+from flask import current_app, g, has_app_context, has_request_context, request
 from sqlalchemy.exc import OperationalError
 
 from db import db
@@ -33,25 +33,36 @@ def register_system_setting_groups(groups: list[dict]) -> dict[str, dict]:
     return _SYSTEM_SETTING_DEFINITIONS
 
 
+def _get_request_setting_cache():
+    """返回绑定到当前 Request 对象的缓存容器，避免外层 app_context 下跨请求复用 flask.g 导致脏读。"""
+    if not has_request_context():
+        return None, None
+    req = request._get_current_object()
+    cache = getattr(req, '_wms_system_setting_cache', None)
+    if cache is None:
+        cache = {}
+        req._wms_system_setting_cache = cache
+        req._wms_system_setting_cache_loaded = False
+        # 同步挂到 flask.g 保持既有代码/测试对 g._system_setting_cache 的向后兼容
+        g._system_setting_cache = cache
+    return req, cache
+
+
 def get_system_setting(key, default=''):
-    """读取系统设置项（请求内首次一次性预载全表到 flask.g 缓存，避免同请求十余次零碎查表）。"""
-    cache = None
-    if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
-        elif key in cache:
+    """读取系统设置项（每次 HTTP 请求内首次一次性预载全表到 Request 级缓存，避免同请求十余次零碎查表）。"""
+    req, cache = _get_request_setting_cache()
+    if cache is not None:
+        if key in cache:
             value = cache[key]
             return default if value is None else value
-        elif getattr(g, '_system_setting_cache_loaded', False):
+        if getattr(req, '_wms_system_setting_cache_loaded', False):
             return default
     from models import SystemSetting
 
-    # 真实 SQLAlchemy 请求上下文：1 次查全表（仅十余行）装满同请求缓存，零跨请求脏读
+    # 真实 SQLAlchemy 请求上下文：1 次查全表（仅十余行）装满本次请求缓存，零跨请求脏读
     if (
         cache is not None
-        and not getattr(g, '_system_setting_cache_loaded', False)
+        and not getattr(req, '_wms_system_setting_cache_loaded', False)
         and callable(getattr(SystemSetting.query, 'all', None))
     ):
         try:
@@ -59,7 +70,7 @@ def get_system_setting(key, default=''):
             if all(hasattr(r, 'key') and hasattr(r, 'value') for r in rows):
                 for row in rows:
                     cache[row.key] = row.value
-                g._system_setting_cache_loaded = True
+                req._wms_system_setting_cache_loaded = True
                 value = cache.get(key)
                 return default if value is None else value
         except OperationalError as exc:
@@ -86,7 +97,7 @@ def get_system_setting(key, default=''):
 
 
 def set_system_setting(key, value):
-    """写入系统设置项（加行锁防并发覆盖，并同步更新同请求级缓存）。"""
+    """写入系统设置项（加行锁防并发覆盖，并同步更新当前请求级缓存）。"""
     from models import SystemSetting
 
     try:
@@ -103,12 +114,9 @@ def set_system_setting(key, value):
         db.session.add(setting)
     setting.value = str(value)
     setting.updated_at = datetime.now()
-    # BUG-2026-08-23-002：同步请求级缓存，保证同请求写后读一致
+    # BUG-2026-08-23-002 / BUG-2026-12-16-009：同步当前 Request 级缓存，保证同请求写后读一致且跨请求隔离
     if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
+        _, cache = _get_request_setting_cache()
         cache[key] = setting.value
     return setting
 

@@ -30,14 +30,24 @@ def test_find_pending_sales_outbounds_for_orders():
             admin = wms_app.User(username='perf_draft_admin', password_hash='x', role='admin')
             wms_app.db.session.add(admin)
             wms_app.db.session.flush()
-        unit = wms_app.Unit(code='U-PRF', name='套')
-        wh = wms_app.Warehouse(code='WH-PRF', name='性能仓PRF', status='active', is_default=True)
-        cust = wms_app.Customer(code='C-PRF', name='性能客户PRF')
-        wms_app.db.session.add_all([unit, wh, cust])
+        unit = wms_app.Unit.query.filter_by(name='套').first() or wms_app.Unit.query.filter_by(code='U-PRF').first()
+        if not unit:
+            unit = wms_app.Unit(code='U-PRF', name='套')
+            wms_app.db.session.add(unit)
+        wh = wms_app.Warehouse.query.filter_by(code='WH-PRF').first()
+        if not wh:
+            wh = wms_app.Warehouse(code='WH-PRF', name='性能仓PRF', status='active', is_default=True)
+            wms_app.db.session.add(wh)
+        cust = wms_app.Customer.query.filter_by(code='C-PRF').first()
+        if not cust:
+            cust = wms_app.Customer(code='C-PRF', name='性能客户PRF')
+            wms_app.db.session.add(cust)
         wms_app.db.session.flush()
-        mat = wms_app.Material(code='M-PRF-01', name='性能配电箱', spec='XL-21', unit_id=unit.id)
-        wms_app.db.session.add(mat)
-        wms_app.db.session.flush()
+        mat = wms_app.Material.query.filter_by(code='M-PRF-01').first()
+        if not mat:
+            mat = wms_app.Material(code='M-PRF-01', name='性能配电箱', spec='XL-21', unit_id=unit.id)
+            wms_app.db.session.add(mat)
+            wms_app.db.session.flush()
 
         so1 = wms_app.SalesOrder(order_no='SO-PRF-01', customer_id=cust.id, operator_id=admin.id,
                                  warehouse=wh.name, warehouse_id=wh.id, status='confirmed', shipment_status='pending')
@@ -116,6 +126,21 @@ def test_request_scoped_system_settings_preload_uses_single_query():
 
                 set_system_setting('price_dimension_enabled', '1')
                 assert get_system_setting('price_dimension_enabled', '0') == '1'
+
+            # 回归校验：同一外层 app_context 下复用 flask.g 时，两次独立请求之间绝不读脏缓存
+            set_system_setting('location_management_enabled', '0')
+            wms_app.db.session.commit()
+            with wms_app.app.test_request_context('/req-1'):
+                assert get_system_setting('location_management_enabled', '0') == '0'
+            # 模拟请求间数据库直接变更（绕过前一请求的缓存）
+            row = wms_app.SystemSetting.query.filter_by(key='location_management_enabled').first()
+            row.value = '1'
+            wms_app.db.session.commit()
+            with wms_app.app.test_request_context('/req-2'):
+                assert get_system_setting('location_management_enabled', '0') == '1'
+            # 清理测试改写，恢复默认 0
+            row.value = '0'
+            wms_app.db.session.commit()
         finally:
             event.remove(wms_app.db.engine, 'before_cursor_execute', _before_cursor_execute)
             wms_app.db.session.rollback()
@@ -142,11 +167,22 @@ def test_sales_selection_availability_and_add_pages_scoped_queries():
             wh = wms_app.Warehouse(code='WH-PG', name='性能成品仓', status='active', is_default=True)
             wms_app.db.session.add(wh)
             wms_app.db.session.flush()
-        cust = wms_app.Customer(code='C-PG', name='性能销售客户')
-        sup = wms_app.Supplier(code='S-PG', name='不应出现在销售出库页的供应商')
-        m1 = wms_app.Material(code='M-PG-1', name='成品柜A', spec='S1', unit_id=unit.id, stock=20)
-        m2 = wms_app.Material(code='M-PG-2', name='无关原料B', spec='S2', unit_id=unit.id, stock=99)
-        wms_app.db.session.add_all([cust, sup, m1, m2])
+        cust = wms_app.Customer.query.filter_by(code='C-PG').first()
+        if not cust:
+            cust = wms_app.Customer(code='C-PG', name='性能销售客户')
+            wms_app.db.session.add(cust)
+        sup = wms_app.Supplier.query.filter_by(code='S-PG').first()
+        if not sup:
+            sup = wms_app.Supplier(code='S-PG', name='不应出现在销售出库页的供应商')
+            wms_app.db.session.add(sup)
+        m1 = wms_app.Material.query.filter_by(code='M-PG-1').first()
+        if not m1:
+            m1 = wms_app.Material(code='M-PG-1', name='成品柜A', spec='S1', unit_id=unit.id, stock=20)
+            wms_app.db.session.add(m1)
+        m2 = wms_app.Material.query.filter_by(code='M-PG-2').first()
+        if not m2:
+            m2 = wms_app.Material(code='M-PG-2', name='无关原料B', spec='S2', unit_id=unit.id, stock=99)
+            wms_app.db.session.add(m2)
         wms_app.db.session.flush()
         wms_app.db.session.add_all([
             wms_app.StockTransaction(material_id=m1.id, transaction_type='in', quantity=20,

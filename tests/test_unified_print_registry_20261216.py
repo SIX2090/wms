@@ -159,17 +159,29 @@ def test_generic_print_routes_sales_quote_and_unified_center_for_in_out(tmp_path
             admin = wms_app.User(username='uni_print_admin', password_hash='x', role='admin')
             wms_app.db.session.add(admin)
             wms_app.db.session.flush()
-        purchaser = wms_app.User(username='uni_print_purchase', password_hash='x', role='purchase')
-        wms_app.db.session.add(purchaser)
+        purchaser = wms_app.User.query.filter_by(username='uni_print_purchase').first()
+        if not purchaser:
+            purchaser = wms_app.User(username='uni_print_purchase', password_hash='x', role='purchase')
+            wms_app.db.session.add(purchaser)
+            wms_app.db.session.flush()
+        unit = wms_app.Unit.query.filter_by(name='台').first() or wms_app.Unit.query.filter_by(code='U-UNI').first()
+        if not unit:
+            unit = wms_app.Unit(code='U-UNI', name='台')
+            wms_app.db.session.add(unit)
+        wh = wms_app.Warehouse.query.filter_by(code='WH-UNI').first()
+        if not wh:
+            wh = wms_app.Warehouse(code='WH-UNI', name='统一测试仓', status='active', is_default=True)
+            wms_app.db.session.add(wh)
+        cust = wms_app.Customer.query.filter_by(code='C-UNI').first()
+        if not cust:
+            cust = wms_app.Customer(code='C-UNI', name='统一测试客户')
+            wms_app.db.session.add(cust)
         wms_app.db.session.flush()
-        unit = wms_app.Unit(code='U-UNI', name='台')
-        wh = wms_app.Warehouse(code='WH-UNI', name='统一测试仓', status='active', is_default=True)
-        cust = wms_app.Customer(code='C-UNI', name='统一测试客户')
-        wms_app.db.session.add_all([unit, wh, cust])
-        wms_app.db.session.flush()
-        mat = wms_app.Material(code='M-UNI-01', name='统一低压柜', spec='GGD-800', unit_id=unit.id)
-        wms_app.db.session.add(mat)
-        wms_app.db.session.flush()
+        mat = wms_app.Material.query.filter_by(code='M-UNI-01').first()
+        if not mat:
+            mat = wms_app.Material(code='M-UNI-01', name='统一低压柜', spec='GGD-800', unit_id=unit.id)
+            wms_app.db.session.add(mat)
+            wms_app.db.session.flush()
 
         # 1) 销售报价单样本
         from models import SalesQuotation

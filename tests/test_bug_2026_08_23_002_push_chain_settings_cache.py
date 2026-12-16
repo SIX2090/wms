@@ -144,8 +144,8 @@ class TestSystemSettingRequestCache:
                 assert get_system_setting("allow_negative_stock", "0") == "0"
             finally:
                 counter.stop()
-            # 2 个 key 各自只查一次；修复前是 11 次
-            assert counter.count == 2, f"system_setting 查询 {counter.count} 次，应为 2"
+            # 修复前为 11 次；按 key 缓存为 2 次，BUG-2026-12-16-009 升级请求内整表批量预载后仅 1 次
+            assert 1 <= counter.count <= 2, f"system_setting 查询 {counter.count} 次，应为 1~2 次"
 
     def test_set_updates_request_cache(self):
         """同请求内 set_system_setting 后 get 立即读到新值，且不额外查库。"""

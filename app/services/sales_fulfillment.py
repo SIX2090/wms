@@ -198,15 +198,19 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
     """
     scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None}) if material_ids is not None else None
     if stock is None:
+        from app import get_warehouse_stock_quantities
         if scoped_ids is not None:
             try:
-                from services.stock_primitives import get_warehouse_stock_quantities_for_materials
-                stock = get_warehouse_stock_quantities_for_materials(warehouse, material_ids=scoped_ids)
+                import services.stock_primitives as stock_primitives_mod
+                if get_warehouse_stock_quantities is stock_primitives_mod.get_warehouse_stock_quantities:
+                    stock = stock_primitives_mod.get_warehouse_stock_quantities_for_materials(
+                        warehouse, material_ids=scoped_ids,
+                    )
+                else:
+                    stock = get_warehouse_stock_quantities(warehouse)
             except ImportError:
-                from app import get_warehouse_stock_quantities
                 stock = get_warehouse_stock_quantities(warehouse)
         else:
-            from app import get_warehouse_stock_quantities
             stock = get_warehouse_stock_quantities(warehouse)
     remaining = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
     demands_q = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, db.func.sum(remaining))
