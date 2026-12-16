@@ -14,6 +14,8 @@ import re
 
 from flask import url_for
 
+from ai.legacy import report_prices_visible
+
 
 def _app():
     return import_module('app')
@@ -404,7 +406,7 @@ def read_query_response(message, context=None, history=None):
     if re.search(r'库存金额|库存价值|资金占用', message):
         if not w._ai_capability_allowed('warehouse_insights'):
             return w._ai_permission_denied_response('warehouse_insights')
-        if not w._ai_report_prices_visible():
+        if not report_prices_visible():
             return w._ai_json_response('价格显示已关闭，可按仓库查询库存数量。')
         warehouse, error = _warehouse(message)
         if error:

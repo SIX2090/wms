@@ -287,3 +287,13 @@ def test_two_table_history_round_trip(query_case, question, title, token):
     with wms.app.app_context():
         assert AIMessage.query.filter_by(role='assistant').count() == 1
         assert wms.AIRequestIdempotency.query.one().response_body.encode() == reply.data
+
+
+def test_report_prices_visible(query_case):
+    from ai.legacy import report_prices_visible
+
+    with wms.app.app_context():
+        for enabled in (False, True, False):
+            wms.set_system_setting('price_dimension_enabled', str(int(enabled)))
+            wms.db.session.commit()
+            assert report_prices_visible() is enabled

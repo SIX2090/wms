@@ -23,3 +23,9 @@ def warehouse_assistant_request(payload: dict[str, object]):
 
 def chat_stream_request(payload: dict[str, object]):
     return call_legacy_ai_function('_ai_handle_chat_stream_request', payload)
+
+
+# AI_TASK: AI-C01
+# 关价输出子修复 AI-C01-FIX-PRICE-20261216-001
+def report_prices_visible() -> bool:
+    return call_legacy_ai_function('_ai_report_prices_visible')

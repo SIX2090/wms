@@ -11,6 +11,7 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
+from ai.legacy import report_prices_visible
 from ai.policies import require_ai_role
 from ai.providers import (
     OpenAICompatibleConfig,
@@ -168,9 +169,8 @@ def v2_stock_value():
     category = request.args.get('category', '')
     # AI_TASK: AI-C01
     # 关价输出子修复 AI-C01-FIX-PRICE-20261216-001，验收见开发台账。
-    from app import _ai_report_prices_visible
     result = stock_value_analysis(category or None)
-    if not _ai_report_prices_visible():
+    if not report_prices_visible():
         result.pop('total_value', None)
         for group in result['by_category'].values():
             group.pop('value', None)
@@ -183,9 +183,8 @@ def v2_stock_value():
 def v2_purchase_insights():
     """采购工作台概览。"""
     days = _safe_int(request.args.get('days', '30'), 30, minimum=1, maximum=365)
-    from app import _ai_report_prices_visible
     result = purchase_insights(days)
-    if not _ai_report_prices_visible():
+    if not report_prices_visible():
         result.pop('total_amount', None)
         for supplier in result['suppliers'].values():
             supplier.pop('amount', None)
@@ -199,9 +198,8 @@ def v2_supplier_analysis():
     """供应商分析。"""
     days = _safe_int(request.args.get('days', '90'), 90, minimum=1, maximum=365)
     limit = _safe_int(request.args.get('limit', '12'), 12, minimum=1, maximum=50)
-    from app import _ai_report_prices_visible
     results = supplier_analysis(days, limit)
-    if not _ai_report_prices_visible():
+    if not report_prices_visible():
         for row in results:
             row.pop('total_amount', None)
     return jsonify({'status': 'success', 'data': results, 'count': len(results)})
@@ -213,9 +211,8 @@ def v2_supplier_analysis():
 def v2_pending_purchase_orders():
     """待处理采购单。"""
     limit = _safe_int(request.args.get('limit', '12'), 12, minimum=1, maximum=50)
-    from app import _ai_report_prices_visible
     results = pending_purchase_orders(limit)
-    if not _ai_report_prices_visible():
+    if not report_prices_visible():
         for row in results:
             row.pop('total_amount', None)
     return jsonify({'status': 'success', 'data': results, 'count': len(results)})
@@ -380,8 +377,7 @@ def v2_conversations():
             query = query.filter(AIConversation.title == session_id)
 
     from ai.history import visible_ai_history_content
-    from app import _ai_report_prices_visible
-    prices = _ai_report_prices_visible()
+    prices = report_prices_visible()
     rows = query.order_by(AIMessage.created_at.desc(), AIMessage.id.desc()).limit(limit).all()
     data = [
         {

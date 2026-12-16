@@ -3,6 +3,7 @@ from __future__ import annotations
 from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
 
+from ai.legacy import report_prices_visible
 from ai.handlers import handle_chat_stream, handle_draft_check, handle_warehouse_assistant
 from ai.history import clear_history, visible_ai_history_content
 from ai.idempotency import ai_idempotent_request
@@ -185,8 +186,7 @@ def conversation_detail(conversation_id):
         return jsonify({'status': 'error', 'msg': '对话不存在'}), 404
 
     limit = request.args.get('limit', 100, type=int)
-    from app import _ai_report_prices_visible
-    prices = _ai_report_prices_visible()
+    prices = report_prices_visible()
     messages = list_messages(conversation_id, limit=limit, user_id=user_id)
 
     return jsonify({
