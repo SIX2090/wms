@@ -18,9 +18,10 @@ from sqlalchemy.orm import joinedload
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
 
+from core.audit import log_operation
 from db import db
 from models import (Contract, Customer, Department, DocumentPushLine, InOrder, InOrderItem, LocationInventory, Material,
-                    MobileApiRequest, OperationAudit, OutOrder, OutOrderItem, OutOrderPrintTemplate,
+                    MobileApiRequest, OperationAudit, OperationLog, OutOrder, OutOrderItem, OutOrderPrintTemplate,
                     SalesOrder, SalesOrderItem, StockTransaction, User, Warehouse)
 from routes import out_order as outbound_routes, sales as sales_routes
 from utils import (READ_ONLY_ALLOWED_POST_ENDPOINTS, READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS, READ_ONLY_DENY_MSG,
@@ -88,7 +89,7 @@ def sales_component(monkeypatch):
                          ).filter(OutOrder.status == 'pending', SalesOrderItem.sales_order_id == order.id).first(),
                          recalculate_order_total=recalculate_order_total,
                          resolve_item_contract=lambda order, **kwargs: (None, order.contract_no, ''),
-                         log_operation=lambda *args: None)
+                         log_operation=log_operation)
     source = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
     source.body.extend(ast.parse((ROOT / 'app/services/sales_fulfillment.py').read_text(encoding='utf-8-sig')).body)
     shim.get_warehouse_stock_quantities_for_materials = lambda wh, material_ids: {
@@ -236,6 +237,8 @@ def test_manual_draft_uses_its_warehouse_and_respects_explicit_strict_mode(sales
     assert result.status_code == 200, result.json
     with app.app_context():
         assert db.session.get(Material, 1).stock == 11
+        log = OperationLog.query.filter_by(operation_type='完成销售出库', target_type='out_order').one()
+        assert (log.target_id, log.user_id) == (response.json['id'], 1)
         movement = StockTransaction.query.filter_by(transaction_type='out').one()
         assert (movement.quantity, movement.warehouse_id) == (-3, 2)
         assert db.session.get(SalesOrderItem, 1).shipped_quantity == 1
@@ -256,6 +259,8 @@ def test_linked_draft_updates_only_its_source_row_when_posted(sales_component):
         outbound = OutOrder.query.one()
         assert outbound.status == 'completed'
         assert db.session.get(Material, 1).stock == 11
+        log = OperationLog.query.filter_by(operation_type='完成销售出库', target_type='out_order').one()
+        assert (log.target_id, log.user_id) == (response.json['id'], 1)
         movement = StockTransaction.query.filter_by(transaction_type='out').one()
         assert (movement.quantity, movement.warehouse_id) == (-3, 1)
         assert db.session.get(SalesOrderItem, 1).shipped_quantity == 4

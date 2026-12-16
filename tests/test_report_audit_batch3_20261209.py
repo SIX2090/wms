@@ -125,6 +125,11 @@ def test_sync_purchase_orders_for_return_out_order():
     # 验证 out_order.py 的完成、反提交、批量完成三处均接入
     for fn_name in ('complete_out_order', 'revert_out_order', 'batch_complete_out_order'):
         body = _get_func_source('app/routes/out_order.py', fn_name)
+        if fn_name == 'complete_out_order':
+            assert '_finish_out_order(' in body
+            finish = _get_func_source('app/routes/out_order.py', '_finish_out_order')
+            assert finish.index('post_out_order_in_transaction(') < finish.index('db.session.commit()')
+            body = _get_func_source('app/services/out_order_completion.py', 'post_out_order_in_transaction')
         assert 'sync_purchase_orders_for_return_out_order' in body, f'{fn_name} 未调用来源采购单状态同步'
 
 
