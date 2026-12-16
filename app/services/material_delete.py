@@ -8,7 +8,7 @@ from db import db
 
 def delete_unused_materials(ids):
     """Commit eligible selected archives, isolating individual DELETE failures with savepoints."""
-    from app import Material, LocationInventory
+    from models import LocationInventory, Material
 
     ids = list(dict.fromkeys(ids))
     db.session.rollback()

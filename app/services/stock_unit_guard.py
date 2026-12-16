@@ -2,7 +2,8 @@
 
 
 def require_stock_unit(material, unit_id=None):
-    from app import Unit, db
+    from db import db
+    from models import Unit
     try:
         chosen = int(unit_id) if unit_id not in (None, '') else material.unit_id
     except (TypeError, ValueError):

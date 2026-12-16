@@ -30,7 +30,7 @@ def get_out_order_box_numbers(order):
     """Resolve cabinets by active source/target item identity, never by material alone."""
     if order.business_type != '销售出库':
         return {}
-    from app import DocumentPushLine, InOrder, InOrderItem
+    from models import DocumentPushLine, InOrder, InOrderItem
     target_items = {item.id: item.material_id for item in order.items}
     if not target_items:
         return {}

@@ -17,7 +17,8 @@ def subcontract_receipt_balances(order):
 
 def refresh_subcontract_receipts(order_id):
     """与收货同事务调整自动完结状态；人工或历史完结没有自动标记。"""
-    from app import SubcontractOrder, SubcontractProgress, db
+    from db import db
+    from models import SubcontractOrder, SubcontractProgress
     if not order_id:
         return
     db.session.flush()

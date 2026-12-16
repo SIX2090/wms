@@ -20,7 +20,7 @@ DEFINITION = {
 
 
 def turnover_filters(args):
-    from app import ReportFilterError
+    from services.stock_primitives import ReportFilterError
 
     standard = (args.get('standard_days') or '').strip()
     if standard and (not re.fullmatch(r'[0-9]{1,8}(?:\.[0-9]{1,2})?', standard)
@@ -31,7 +31,7 @@ def turnover_filters(args):
 
 
 def build_inventory_turnover_report(filters):
-    from app import ReportFilterError
+    from services.stock_primitives import ReportFilterError
 
     try:
         start, end_month = _month_period(filters)

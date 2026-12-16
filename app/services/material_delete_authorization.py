@@ -8,7 +8,7 @@ from rate_limit import is_rate_limited, record_failure, reset
 
 
 def authorize_material_removal(password):
-    from app import User
+    from models import User
 
     user = db.session.get(User, current_user.id, populate_existing=True)
     if not user or user.username != 'admin' or user.role != 'admin' or user.status != 'normal':

@@ -41,9 +41,7 @@ def document_warehouse_filter(model, warehouse_name=None, warehouse_code=None):
     手机端手工录入存编码、网页端存名称，故两者任一匹配（BUG-2026-08-02-014 /
     BUG-2026-08-18-004 既有口径）。名称与编码相同时不重复追加条件。
     """
-    # 延迟导入 db：app.py 加载期即导入本模块会形成循环导入
-    # （与 services/warehouse_stock_service.py 同一定式）。
-    from app import db
+    from db import db
 
     name = (warehouse_name or '').strip() if isinstance(warehouse_name, str) else (warehouse_name or '')
     code = (warehouse_code or '').strip() if isinstance(warehouse_code, str) else (warehouse_code or '')

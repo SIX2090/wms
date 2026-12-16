@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 
 def parse_report_category(args):
-    from app import ReportFilterError
+    from services.stock_primitives import ReportFilterError
 
     category_id = (args.get('category_id') or '').strip()
     if category_id and category_id != 'uncategorized' and (
@@ -15,7 +15,7 @@ def parse_report_category(args):
 
 
 def report_category_clause(category_id):
-    from app import Material, MaterialCategory
+    from models import Material, MaterialCategory
 
     if not category_id:
         return None
