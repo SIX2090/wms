@@ -113,16 +113,15 @@ def get_runtime_status():
     }
     # AUD-035：将核心业务开关安全纳入 config_fingerprint，支持机器核验运行参数一致性
     try:
-        import app as _app_mod
-        if hasattr(_app_mod, 'get_system_setting_bool'):
-            for _flag in (
-                'allow_negative_stock',
-                'location_management_enabled',
-                'batch_management_enabled',
-                'price_dimension_enabled',
-                'github_auto_update_enabled',
-            ):
-                safe[_flag] = bool(_app_mod.get_system_setting_bool(_flag, default=False))
+        from core.settings import get_system_setting_bool
+        for _flag in (
+            'allow_negative_stock',
+            'location_management_enabled',
+            'batch_management_enabled',
+            'price_dimension_enabled',
+            'github_auto_update_enabled',
+        ):
+            safe[_flag] = bool(get_system_setting_bool(_flag, default=False))
     except Exception:
         pass
     fingerprint = hashlib.sha256(json.dumps(safe, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

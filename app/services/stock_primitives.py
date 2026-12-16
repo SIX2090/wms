@@ -25,6 +25,8 @@ from sqlalchemy import case, func, select, update as sa_update
 from core.settings import (
     allow_negative_location_stock,
     allow_negative_stock,
+    get_system_setting_bool,
+    inventory_alert_enabled,
     location_management_enabled,
 )
 from db import db
@@ -48,6 +50,7 @@ from models import (
     Warehouse,
 )
 from services.warehouse_identity import (
+    WarehouseIdentityError,
     bin_warehouse_condition,
     legacy_warehouse_location_owners,
     resolve_warehouse_text,
@@ -68,6 +71,70 @@ class ReportFilterError(ValueError):
 def get_active_warehouses():
     """Return selectable warehouses from warehouse master data."""
     return Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
+
+
+def _alert_status_for(stock, min_stock, reorder_point):
+    """纯数值版两级预警判定，返回 low / danger / normal / disabled。"""
+    if not inventory_alert_enabled():
+        return 'disabled'
+    stock = stock or 0
+    min_stock = min_stock or 0
+    safety_stock = max(reorder_point or 0, min_stock)
+    if min_stock <= 0 and safety_stock <= 0:
+        return 'disabled'
+    if stock <= min_stock:
+        return 'low'
+    if stock <= safety_stock:
+        return 'danger'
+    return 'normal'
+
+
+def resolve_request_warehouse(params, *, allow_default=True, include_inactive=False):
+    """解析请求中的仓库参数，返回 (warehouse, error)。"""
+    def _text(value):
+        return str(value).strip() if value is not None else ''
+
+    warehouse = None
+    raw_id = _text(params.get('warehouse_id'))
+    raw_code = _text(params.get('warehouse_code'))
+    raw_name = _text(params.get('warehouse'))
+
+    if raw_id:
+        try:
+            warehouse_id = int(raw_id)
+            if not 0 < warehouse_id <= 2**63 - 1 or (not allow_default and not raw_id.isdecimal()):
+                return None, '仓库参数无效，请重新选择仓库'
+            warehouse = db.session.get(Warehouse, warehouse_id)
+        except (TypeError, ValueError):
+            warehouse = None
+        if not warehouse:
+            return None, f'仓库不存在（ID: {raw_id}）'
+    elif raw_code:
+        warehouse = Warehouse.query.filter_by(code=raw_code).first()
+        if not warehouse:
+            return None, f'仓库不存在（编码: {raw_code}）'
+    elif raw_name:
+        try:
+            warehouse = resolve_warehouse_text(raw_name, strict=True)
+        except WarehouseIdentityError as exc:
+            return None, str(exc)
+        if not warehouse:
+            return None, f'仓库不存在：{raw_name}'
+
+    if warehouse:
+        if not include_inactive and (warehouse.status or 'active') != 'active':
+            return None, f'仓库 [{warehouse.name}] 已停用'
+        return warehouse, None
+    if not allow_default:
+        return None, '请选择仓库'
+    default_wh = (
+        Warehouse.query.filter_by(status='active', is_default=True).first()
+        if get_system_setting_bool('prefer_default_warehouse', True)
+        else None
+    )
+    if default_wh:
+        return default_wh, None
+    return None, '请选择仓库'
 
 
 def _stock_location_from_warehouse(warehouse):
@@ -883,6 +950,8 @@ def _opening_stock_line_transaction_ids(line):
 __all__ = [
     'ReportFilterError',
     'get_active_warehouses',
+    '_alert_status_for',
+    'resolve_request_warehouse',
     '_stock_location_from_warehouse',
     'resolve_inventory_warehouse_id',
     '_warehouse_location_filter_values',

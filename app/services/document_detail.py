@@ -2,8 +2,11 @@
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from sqlalchemy import func
+
 from db import db
 from models import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrderItem
+from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
 def document_list_return(source_url, allowed_paths):
@@ -87,3 +90,42 @@ def find_pending_sales_outbound_by_source_line(order):
                 SalesOrderItem.sales_order_id == order.id)),
         ),
     ).order_by(OutOrder.id.desc()).first()
+
+
+def _sales_returned_quantity_by_source_item(source_item_ids):
+    """P1-5：按来源销售订单行聚合已完成销售退货入库量（派生聚合）。"""
+    from services.sales_report_analytics import sales_quantity
+    if not source_item_ids:
+        return {}
+    rows = db.session.query(
+        InOrderItem.source_sales_order_item_id,
+        func.coalesce(func.sum(InOrderItem.quantity), 0),
+    ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
+        InOrder.business_type == '销售退货入库',
+        InOrder.status == 'completed',
+        InOrderItem.source_sales_order_item_id.in_(source_item_ids),
+    ).group_by(InOrderItem.source_sales_order_item_id).all()
+    return {
+        sid: sales_quantity(qty)
+        for sid, qty in rows
+        if sales_quantity(qty or 0) > STOCK_COMPARE_EPSILON
+    }
+
+
+def _purchase_returned_quantity_by_source_item(source_item_ids):
+    """P1-7：按来源采购入库行聚合已完成采购退货出库量（派生聚合）。"""
+    if not source_item_ids:
+        return {}
+    rows = db.session.query(
+        OutOrderItem.source_in_order_item_id,
+        func.coalesce(func.sum(OutOrderItem.quantity), 0),
+    ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
+        OutOrder.business_type == '采购退货出库',
+        OutOrder.status == 'completed',
+        OutOrderItem.source_in_order_item_id.in_(source_item_ids),
+    ).group_by(OutOrderItem.source_in_order_item_id).all()
+    return {
+        sid: round_to_2_decimals(qty)
+        for sid, qty in rows
+        if round_to_2_decimals(qty or 0) > STOCK_COMPARE_EPSILON
+    }

@@ -34,13 +34,18 @@ def sales_audit_component():
         '_keyword_tokens', '_material_filter_clause', '_document_warehouse_scope', '_report_detail_url',
         '_report_check_row_limit', '_warn_report_row_limit', '_statement_scope_ready', '_customer_like_clause',
         '_scope_statement_query', '_append_customer_statement_row', '_customer_statement_rows',
-        '_build_customer_reconciliation_report', '_sales_returned_quantity_by_source_item',
+        '_build_customer_reconciliation_report',
         'sales_return_remaining_check', '_build_return_quality_analysis_report', '_safe_float', '_hide_report_prices',
         '_build_report_excel_download', '_iter_report_export_batches', '_report_export_truncation',
         '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
     nodes = [node for node in ast.parse(source.read_text(encoding='utf-8-sig')).body
              if isinstance(node, ast.FunctionDef) and node.name in names]
+    detail_source = ROOT / 'app' / 'services' / 'document_detail.py'
+    nodes.extend(
+        node for node in ast.parse(detail_source.read_text(encoding='utf-8-sig')).body
+        if isinstance(node, ast.FunctionDef) and node.name == '_sales_returned_quantity_by_source_item'
+    )
     scope = dict(globals(), app=app, REPORT_ROW_LIMIT=50000)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
     scope.update(

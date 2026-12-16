@@ -52,7 +52,8 @@ def resolve_purchase_return_supplier(raw_supplier_id, raw_customer_name):
     2. 若未传 ``supplier_id``（兼容旧客户端或历史手工退货）：按名称查找建档供应商，
        找到即绑定稳定 ``supplier_id``；未找到时保留原名称快照供后续无源/有源校验裁决。
     """
-    from app import Supplier, db
+    from db import db
+    from models import Supplier
 
     supplier_id, id_err = _clean_positive_int(raw_supplier_id)
     if id_err:
@@ -80,7 +81,8 @@ def resolve_purchase_return_supplier(raw_supplier_id, raw_customer_name):
 
 def _check_order_supplier_matches_source(out_order, source_in_order):
     """核对退货单供应商与来源采购入库单供应商是否一致（优先用稳定 supplier_id）。"""
-    from app import Supplier, db
+    from db import db
+    from models import Supplier
 
     has_supplier_attr = hasattr(out_order, 'supplier_id') or hasattr(out_order, 'customer')
     if not has_supplier_attr:
@@ -139,15 +141,11 @@ def validate_purchase_return_order(out_order, *, check_requires_order=False):
     5. 退货仓库必须与来源采购入库单原仓一致（按稳定仓库标识比对），且禁止混仓退货。
     """
     from sqlalchemy.orm import selectinload
-    from app import (
-        InOrder,
-        InOrderItem,
-        STOCK_COMPARE_EPSILON,
-        _purchase_returned_quantity_by_source_item,
-        db,
-        purchase_return_requires_order,
-        round_to_2_decimals,
-    )
+    from core.settings import purchase_return_requires_order
+    from db import db
+    from models import InOrder, InOrderItem
+    from services.document_detail import _purchase_returned_quantity_by_source_item
+    from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
     if not out_order:
         return True, ''

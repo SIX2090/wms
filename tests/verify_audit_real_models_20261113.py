@@ -90,6 +90,7 @@ def main():
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or (part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
                                                      'core.settings', 'utils', 'services.stock_primitives',
+                                                     'services.document_detail',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
                                                      'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
                                   and not (name == '_out_label' and part.module == 'models'))]

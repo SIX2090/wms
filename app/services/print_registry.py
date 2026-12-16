@@ -444,13 +444,9 @@ def get_doc_items(order, code: str):
 
 
 def resolve_print_model(model_name: str):
-    """优先从 models 包解析打印单据模型，兜底从 app 模块查找（新增模型无需修改 app.py）。"""
+    """从 models 包解析打印单据模型（零 app 反向依赖）。"""
     if not model_name:
         return None
     import models as models_pkg
-    model = getattr(models_pkg, model_name, None)
-    if model is not None:
-        return model
-    import app as app_module
-    return getattr(app_module, model_name, None)
+    return getattr(models_pkg, model_name, None)
 

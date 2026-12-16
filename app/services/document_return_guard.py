@@ -12,9 +12,10 @@ def completed_sales_return_check(inbound):
     Other dialects' current per-document row locks do not establish that
     cross-document guarantee; their shared-source locking remains unverified.
     """
-    from app import (SalesOrderItem, db,
-                     _sales_returned_quantity_by_source_item,
-                     STOCK_COMPARE_EPSILON)
+    from db import db
+    from models import SalesOrderItem
+    from services.document_detail import _sales_returned_quantity_by_source_item
+    from utils import STOCK_COMPARE_EPSILON
     db.session.flush()
     # FK-based deletes/additions do not refresh an already-loaded relationship.
     db.session.expire(inbound, ['items'])
@@ -45,8 +46,10 @@ def is_detached_sales_copy(outbound):
 
 
 def sales_outbound_revert_check(outbound):
-    from app import (SalesOrder, SalesOrderItem, db, _sales_returned_quantity_by_source_item,
-                     STOCK_COMPARE_EPSILON)
+    from db import db
+    from models import SalesOrder, SalesOrderItem
+    from services.document_detail import _sales_returned_quantity_by_source_item
+    from utils import STOCK_COMPARE_EPSILON
     from services.sales_returns import has_completed_shipment_return, returned_by_shipment
     if has_completed_shipment_return(outbound):
         return False, '该销售出库存在已完成退货，请先处理对应退货单'
@@ -60,7 +63,7 @@ def sales_outbound_revert_check(outbound):
     if is_detached_sales_copy(outbound) and not source and '来源销售订单' in (outbound.purpose or ''):
         return False, '历史复制单指向的销售订单无法核对，请先核对原订单'
     if source and is_detached_sales_copy(outbound):
-        from app import OutOrder, OutOrderItem
+        from models import OutOrder, OutOrderItem
         # 旧进度有订货量封顶。其他已完成、明确关联的出库已能证明全部已发时，
         # 只回冲复制件库存；剩余历史进度无法证明时交人工核对。
         for material_id in {item.material_id for item in outbound.items}:
@@ -101,7 +104,7 @@ def sales_outbound_revert_check(outbound):
 
 
 def purchase_inbound_revert_check(inbound):
-    from app import _purchase_returned_quantity_by_source_item
+    from services.document_detail import _purchase_returned_quantity_by_source_item
     returned = _purchase_returned_quantity_by_source_item([row.id for row in inbound.items])
     if returned:
         return False, '该入库单明细存在已完成采购退货，请先反提交对应退货单，再处理原入库单'

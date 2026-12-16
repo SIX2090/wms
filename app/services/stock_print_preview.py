@@ -4,7 +4,8 @@ from pathlib import Path
 
 def collect_stock_print_data(args):
     """Use the screen's full filtered query and warehouse ledger, never its page limit."""
-    from app import get_warehouse_stock_quantities, resolve_request_warehouse, inventory_alert_enabled, _alert_status_for
+    from core.settings import inventory_alert_enabled
+    from services.stock_primitives import _alert_status_for, get_warehouse_stock_quantities, resolve_request_warehouse
     from services.report_material_category import report_category_clause
     from models import master_data
     from services.stock_query_filters import build_stock_material_query, get_stock_query_filters
@@ -22,7 +23,7 @@ def collect_stock_print_data(args):
 
 def resolve_stock_print_template(args, static_folder):
     """Validate an explicit choice without silently replacing the requested template."""
-    from app import ExcelPrintTemplate
+    from models import ExcelPrintTemplate
     from print_fill import template_file_abspath
     raw_id = (args.get('template_id') or '').strip()
     query = ExcelPrintTemplate.query.filter_by(

@@ -4087,6 +4087,7 @@ from models import (
 )
 from services.stock_primitives import (
     ReportFilterError,
+    _alert_status_for,
     _filter_txn_list_by_warehouse_scope,
     _ledger_source_warehouse_getters,
     _ledger_source_warehouse_map,
@@ -4108,10 +4109,13 @@ from services.stock_primitives import (
     get_warehouse_stock_quantities_for_materials,
     get_warehouse_txn_delta_map,
     resolve_inventory_warehouse_id,
+    resolve_request_warehouse,
     update_location_inventory,
 )
 from services.document_detail import (
+    _purchase_returned_quantity_by_source_item,
     _release_document_push_lines,
+    _sales_returned_quantity_by_source_item,
     find_pending_sales_outbound_by_source_line,
 )
 from services.material_lookup import (
@@ -4119,6 +4123,10 @@ from services.material_lookup import (
     _material_dedupe_key,
     find_material_by_name_spec_brand,
     material_selectable_filter,
+)
+from services.opening_stock_legacy import (
+    _opening_stock_compat_doc,
+    _parse_opening_stock_date,
 )
 from services.warehouse_scope import _warehouse_document_match_clause
 
@@ -4168,57 +4176,6 @@ def get_default_warehouse():
     if not prefer_default_warehouse():
         return None
     return Warehouse.query.filter_by(status='active', is_default=True).first()
-
-def resolve_request_warehouse(params, *, allow_default=True, include_inactive=False):
-    """解析请求中的仓库参数，返回 (warehouse, error)。
-
-    BUG-2026-08-12-004：移动端读取接口统一仓库解析规则（AGENTS.md 仓库必填）。
-    - warehouse_id / warehouse_code / warehouse(name) 显式提供时必须存在；
-    - 默认仅接受启用仓库，历史查询可用 include_inactive 选择停用仓库；
-    - 未提供时由 allow_default 决定是否带入默认仓；
-    - 无显式仓库且无默认仓库时返回 (None, '请选择仓库')。
-    params 为 request.args 或任意带 .get 的映射。
-    """
-    def _text(value):
-        return str(value).strip() if value is not None else ''
-
-    warehouse = None
-    raw_id = _text(params.get('warehouse_id'))
-    raw_code = _text(params.get('warehouse_code'))
-    raw_name = _text(params.get('warehouse'))
-
-    if raw_id:
-        try:
-            warehouse_id = int(raw_id)
-            if not 0 < warehouse_id <= 2**63 - 1 or (not allow_default and not raw_id.isdecimal()):
-                return None, '仓库参数无效，请重新选择仓库'
-            warehouse = db.session.get(Warehouse, warehouse_id)
-        except (TypeError, ValueError):
-            warehouse = None
-        if not warehouse:
-            return None, f'仓库不存在（ID: {raw_id}）'
-    elif raw_code:
-        warehouse = Warehouse.query.filter_by(code=raw_code).first()
-        if not warehouse:
-            return None, f'仓库不存在（编码: {raw_code}）'
-    elif raw_name:
-        try:
-            warehouse = resolve_warehouse_text(raw_name, strict=True)
-        except WarehouseIdentityError as exc:
-            return None, str(exc)
-        if not warehouse:
-            return None, f'仓库不存在：{raw_name}'
-
-    if warehouse:
-        if not include_inactive and (warehouse.status or 'active') != 'active':
-            return None, f'仓库 [{warehouse.name}] 已停用'
-        return warehouse, None
-    if not allow_default:
-        return None, '请选择仓库'
-    default_wh = get_default_warehouse()
-    if default_wh:
-        return default_wh, None
-    return None, '请选择仓库'
 
 
 def serialize_material_with_stock(material, warehouse, stock_map=None, *, quantity_only=False):
@@ -6147,28 +6104,6 @@ def _material_normal_stock_filter():
         ),
     )
 
-def _alert_status_for(stock, min_stock, reorder_point):
-    """**纯数值版**两级判定，返回 low / danger / normal / disabled。
-
-    AI-CI-GREEN-005-F05：这是全系统两级口径的**唯一实现**。`_material_alert_status_values()`
-    与所有"只有三个数、没有 Material 实例"的批量场景（例如 SQL 只投影了
-    id/min_stock/reorder_point）都必须走这里，否则同一套数据又会长出第二套答案。
-    """
-    if not inventory_alert_enabled():
-        return 'disabled'
-    # BUG-2026-10-17-015-F01：stock 可能为 None（SQL 投影/新物料未初始化），
-    # 直接比较会 TypeError 500；按 0 处理并与"未设阈值→disabled"互补。
-    stock = stock or 0
-    min_stock = min_stock or 0
-    safety_stock = max(reorder_point or 0, min_stock)
-    if min_stock <= 0 and safety_stock <= 0:
-        return 'disabled'
-    if stock <= min_stock:
-        return 'low'
-    if stock <= safety_stock:
-        return 'danger'
-    return 'normal'
-
 
 def _material_alert_status_values(material, stock=None):
     """返回 (stock, min_stock, safety_stock, alert_status)。
@@ -7095,17 +7030,6 @@ def _opening_stock_payload_from_request():
     except (ArithmeticError, ValueError, OverflowError):
         return None, '数量或金额超出可处理范围'
 
-def _parse_opening_stock_date(raw, *, strict=False):
-    """解析期初建账日期；strict=True 时对非空非法格式抛 ValueError，否则缺省返回当天。"""
-    raw = (raw or '').strip()
-    if raw:
-        try:
-            return datetime.strptime(raw, '%Y-%m-%d').date()
-        except (ValueError, TypeError):
-            if strict:
-                raise ValueError('建账日期格式不正确，请使用 YYYY-MM-DD')
-    return date.today()
-
 def _apply_opening_stock_balance(opening, material, new_quantity, new_price, new_amount, remark,
                                  warehouse=None, doc_date=None, location='', doc_id=None, *, operator_id=None):
     """按差额把期初数量落到总账（ARCH-OS-DOC-01：opening 现在是单据明细行）。
@@ -7460,35 +7384,6 @@ def _opening_stock_normalize_items(items, Material, Warehouse, normalize_stock_q
     if not normalized_items:
         return None, {'msg': '请至少录入一行期初库存', 'code': 400}
     return normalized_items, None
-
-
-def _opening_stock_compat_doc(raw_date, generate_order_no_fn):
-    """取（或懒创建）期初库存的"兼容单"（ARCH-OS-DOC-01）。
-
-    存在意义：batch_save 的老调用方（粘贴导入、移动端、既有测试、外部脚本）
-    不带 doc_id。改造后所有明细行都应归属某张单据（否则用户无法打开它改日期），
-    但又不能改变老调用方的"同 (物料,仓库) 单行 upsert"语义，因此把这些写入
-    统一归入一张固定的兼容单。
-
-    单号用 QS + 日期段固定值，保证幂等：多次无 doc_id 保存始终复用同一张单，
-    不会每次保存都新建单据把列表刷爆。
-    """
-    parsed = _parse_opening_stock_date(raw_date) if raw_date else date.today()
-    doc_no = f'QSLEGACY{parsed.strftime("%y%m")}'
-    doc = OpeningStockDoc.query.filter_by(doc_no=doc_no).with_for_update().first()
-    if doc:
-        return doc
-    doc = OpeningStockDoc(
-        doc_no=doc_no,
-        date=parsed,
-        warehouse_id=None,
-        status='active',
-        remark='兼容直连写入（不含单据标识的历史保存入口自动归集）',
-        operator_id=current_user.id if current_user.is_authenticated else None,
-    )
-    db.session.add(doc)
-    db.session.flush()
-    return doc
 
 
 def _opening_stock_progress_matrix(OpeningStock, db, warehouse_ids):
@@ -38729,33 +38624,6 @@ def sales_outbound_remaining_check(outbound):
             return False, f'出库数量 {format_quantity(quantity, 2)} 超过销售订单 {number} 的未发货数量 {format_quantity(remaining, 2)}'
     return True, ''
 
-def _sales_returned_quantity_by_source_item(source_item_ids):
-    """P1-5：按来源销售订单行聚合已完成销售退货入库量。
-
-    返回 {source_sales_order_item_id: 已退总量}（round_to_2_decimals）。
-    聚合口径：InOrder.business_type='销售退货入库' 且 status='completed'。
-    已退量是**派生聚合不是状态字段**——不在 SalesOrderItem 上加
-    returned_quantity（防第四套库存口径，与 STOCK-TRUTH-P16 占用账同一决策哲学，
-    见 INVENTORY_TRUTH.md §2.1.1）。pending 单不在聚合内，天然允许保存/完成
-    阶段重复校验而不自斥。
-    """
-    from services.sales_report_analytics import sales_quantity
-    if not source_item_ids:
-        return {}
-    rows = db.session.query(
-        InOrderItem.source_sales_order_item_id,
-        func.coalesce(func.sum(InOrderItem.quantity), 0),
-    ).join(InOrder, InOrderItem.in_order_id == InOrder.id).filter(
-        InOrder.business_type == '销售退货入库',
-        InOrder.status == 'completed',
-        InOrderItem.source_sales_order_item_id.in_(source_item_ids),
-    ).group_by(InOrderItem.source_sales_order_item_id).all()
-    return {
-        sid: sales_quantity(qty)
-        for sid, qty in rows
-        if sales_quantity(qty or 0) > STOCK_COMPARE_EPSILON
-    }
-
 
 def validate_sales_return_quantity(sales_item, return_qty, material_code=''):
     """P1-5：保存退货入库行时校验退货量 ≤ 原销售行可退数量。
@@ -38841,33 +38709,6 @@ def sales_return_remaining_check(in_order, *, require_shipment=False):
             so_no = si.sales_order.order_no if si.sales_order else f'item#{sid}'
             return False, f'退货数量 {format_quantity(return_qty, 2)} 超过销售订单 {so_no} 的可退数量 {format_quantity(remaining, 2)}'
     return True, ''
-
-
-def _purchase_returned_quantity_by_source_item(source_item_ids):
-    """P1-7：按来源采购入库行聚合已完成采购退货出库量。
-
-    返回 {source_in_order_item_id: 已退总量}（round_to_2_decimals）。
-    聚合口径：OutOrder.business_type='采购退货出库' 且 status='completed'。
-    已退量是**派生聚合不是状态字段**——不在 InOrderItem 上加 returned_quantity
-    （防第四套库存口径，与 P1-5 销售退货入库、STOCK-TRUTH-P16 占用账同一决策哲学，
-    见 INVENTORY_TRUTH.md §2.1.1）。pending 单不在聚合内，天然允许保存/完成
-    阶段重复校验而不自斥。
-    """
-    if not source_item_ids:
-        return {}
-    rows = db.session.query(
-        OutOrderItem.source_in_order_item_id,
-        func.coalesce(func.sum(OutOrderItem.quantity), 0),
-    ).join(OutOrder, OutOrderItem.out_order_id == OutOrder.id).filter(
-        OutOrder.business_type == '采购退货出库',
-        OutOrder.status == 'completed',
-        OutOrderItem.source_in_order_item_id.in_(source_item_ids),
-    ).group_by(OutOrderItem.source_in_order_item_id).all()
-    return {
-        sid: round_to_2_decimals(qty)
-        for sid, qty in rows
-        if round_to_2_decimals(qty or 0) > STOCK_COMPARE_EPSILON
-    }
 
 
 def validate_purchase_return_quantity(in_item, return_qty, material_code=''):
