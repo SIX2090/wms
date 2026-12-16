@@ -379,6 +379,9 @@ def v2_conversations():
         else:
             query = query.filter(AIConversation.title == session_id)
 
+    from ai.history import visible_ai_history_content
+    from app import _ai_report_prices_visible
+    prices = _ai_report_prices_visible()
     rows = query.order_by(AIMessage.created_at.desc(), AIMessage.id.desc()).limit(limit).all()
     data = [
         {
@@ -386,7 +389,7 @@ def v2_conversations():
             'conversation_id': conv.id,
             'session_id': conv.title or str(conv.id),
             'role': msg.role,
-            'content': msg.content,
+            'content': visible_ai_history_content(msg.role, msg.content, prices=prices),
             'created_at': msg.created_at.isoformat() if msg.created_at else None,
         }
         for msg, conv in rows

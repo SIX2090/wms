@@ -33,13 +33,15 @@ class AIIdempotencyService:
         # original handler's global and tool checks are bypassed on replay.
         # Recheck recorded capabilities without executing tools or altering
         # the saved response/run/audit records.
-        from app import AIToolCall, _ai_capability_allowed, _ai_global_enabled
+        from app import AIToolCall, _ai_capability_allowed, _ai_global_enabled, _ai_report_prices_visible
         if not _ai_global_enabled():
             return self.error('AI 功能已关闭，无法读取该历史结果', 403)
         if record.ai_run_id:
             calls = AIToolCall.query.filter_by(ai_run_id=record.ai_run_id, permission_allowed=True).all()
             if any(not _ai_capability_allowed(call.tool_name, audit=False) for call in calls):
                 return self.error('当前 AI 权限已变化，无法读取该历史结果，请先核对权限', 403)
+        if not _ai_report_prices_visible() and contains_replay_price(record.response_body or ''):
+            return self.error('价格显示已关闭，无法重放含价格的历史结果，请先核对原单', 403)
         return Response(
             record.response_body or '',
             status=record.response_status or 200,
@@ -197,6 +199,31 @@ class AIIdempotencyService:
             return response
 
         return wrapped
+
+
+# AI_TASK: AI-C01
+# AI-C01-FIX-PRICE-20261216-001。按当前开关裁决，禁止重跑工具或覆盖原始回执。
+def contains_replay_price(body):
+    import json
+    from ai.history import visible_ai_history_content
+
+    chunks = []
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        raw = line.removeprefix('data:').strip()
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            chunks.append(raw)
+            continue
+        if isinstance(data, dict) and data.get('type') == 'token' and isinstance(data.get('content'), str):
+            chunks.append(data['content'])
+        else:
+            chunks.append(json.dumps(data, ensure_ascii=False))
+    text = ''.join(chunks)
+    return (visible_ai_history_content('assistant', text, prices=False) != text or
+            re.search(r'"(?:price|amount|total_amount|total_value|unit_price)"\s*:\s*"?-?\d', text) is not None)
 
 
 def create_ai_idempotency_service(db, run_model, request_model, model_name_getter: Callable[[], str]) -> AIIdempotencyService:

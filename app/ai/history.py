@@ -1,5 +1,18 @@
 from __future__ import annotations
 
+import re
+
+
+# AI_TASK: AI-C01
+# AI-C01-FIX-PRICE-20261216-001。旧会话没有价格字段标记，整段隐藏带计价的助手回复。
+def visible_ai_history_content(role, content, *, prices):
+    if prices or role != 'assistant' or not content:
+        return content
+    if re.search(r'[¥￥]|\d\s*元(?!件|素)|(?:金额|单价|总价|价值|货值|加工费)\s*[:：约为]?\s*[-+]?\d', content):
+        return '价格显示已关闭，历史计价回复已隐藏。'
+    return content
+
+
 
 AI_CHAT_HISTORY_MAX_TURNS = 10
 # (user_id, conversation_id)。不同会话不再共用一条内存。

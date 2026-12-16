@@ -81,6 +81,13 @@ def test_dashboard_completed_charts_and_warehouse_boundaries(dashboard_rows):
 
 
 def test_ai_mom_same_completed_facts(dashboard_rows):
+    wms.set_system_setting('price_dimension_enabled', '0')
+    wms.db.session.commit()
+    hidden = wms._ai_report_mom_insights()
+    assert '| 入库单数 | 4 | 1 |' in hidden
+    assert '入库金额' not in hidden and '领料金额' not in hidden and '¥' not in hidden
+    wms.set_system_setting('price_dimension_enabled', '1')
+    wms.db.session.commit()
     reply = wms._ai_report_mom_insights()
     assert '| 入库金额 | ¥44.00 | ¥6.00 |' in reply
     assert '| 入库单数 | 4 | 1 |' in reply

@@ -147,3 +147,80 @@ def test_v2_tool_amount_visibility(query_case, route, required, hidden):
             assert (f'"{key}"' in raw) == enabled, key
         if not enabled:
             assert '9876.54' not in raw
+
+
+@pytest.mark.parametrize('endpoint', ['detail', 'v2'])
+@pytest.mark.parametrize('question,amount', [
+    ('原料仓A库存金额多少', '140元'), ('资金占用多少', '1140'),
+])
+def test_price_history_reloaded_by_current_setting(query_case, endpoint, question, amount):
+    from ai.models import AIMessage
+    client = query_case[0]
+    with wms.app.app_context():
+        wms.set_system_setting('price_dimension_enabled', '1')
+        wms.db.session.commit()
+    answer = ask(query_case, question, True)['reply']
+    assert amount in answer.replace(',', '')
+    with wms.app.app_context():
+        msg = AIMessage.query.filter_by(role='assistant').one()
+        assert msg.content == answer
+        cid = msg.conversation_id
+    for visible in (True, False, True):
+        with wms.app.app_context():
+            wms.set_system_setting('price_dimension_enabled', '1' if visible else '0')
+            wms.db.session.commit()
+        response = client.get(f'/api/ai/conversations/{cid}' if endpoint == 'detail'
+                              else f'/api/ai/v2/conversations?session_id={cid}')
+        assert response.status_code == 200, response.json
+        rows = response.json['messages' if endpoint == 'detail' else 'data']
+        assert next(r['content'] for r in rows if r['role'] == 'user') == question
+        reply = next(r['content'] for r in rows if r['role'] == 'assistant')
+        if visible:
+            assert reply == answer
+        else:
+            assert amount not in json.dumps(response.json, ensure_ascii=False).replace(',', '')
+            assert '价格' in reply and '关闭' in reply
+    with wms.app.app_context():
+        assert AIMessage.query.filter_by(role='assistant').one().content == answer
+
+
+@pytest.mark.parametrize('endpoint', ['warehouse_assistant', 'chat/stream'])
+def test_ai_price_replay_rechecks_current_switch(query_case, endpoint):
+    from uuid import uuid4
+    client = query_case[0]
+    path = '/api/ai/' + endpoint
+    payload = dict(request_id=str(uuid4()), message='原料仓A库存金额多少', history=[])
+    original = None
+    for visible in (True, False, True):
+        with wms.app.app_context():
+            wms.set_system_setting('price_dimension_enabled', '1' if visible else '0')
+            wms.db.session.commit()
+        reply = client.post(path, json=payload, buffered=True)
+        if visible:
+            assert reply.status_code == 200 and b'140' in reply.data
+            if original is None:
+                original = reply.data
+            assert original == reply.data
+        else:
+            assert reply.status_code == 403 and b'140' not in reply.data
+    with wms.app.app_context():
+        assert wms.AIRequestIdempotency.query.one().response_body.encode() == original
+
+
+def test_visible_ai_history_content():
+    from ai.history import visible_ai_history_content
+    for text in ('100个元件', '库存100件', '按库存金额查询', '库存 10，物料编码 0123'):
+        assert visible_ai_history_content('assistant', text, prices=False) == text
+    for text in ('预计金额 1,234.56', '库存金额 140元', '合计 ¥1,140.00', '单价：0.00'):
+        assert visible_ai_history_content('user', text, prices=False) == text
+        assert visible_ai_history_content('assistant', text, prices=True) == text
+        assert '已隐藏' in visible_ai_history_content('assistant', text, prices=False)
+
+
+def test_contains_replay_price():
+    from ai.idempotency import contains_replay_price
+    assert contains_replay_price(json.dumps({'cards': [{'amount': 0}]}))
+    assert contains_replay_price(json.dumps({'reply': '总价 ¥1.25'}))
+    assert contains_replay_price(''.join('data: ' + json.dumps({'type': 'token', 'content': part})
+                                          + '\n\n' for part in ['1', '40', '元']))
+    assert not contains_replay_price(json.dumps({'cards': [{'quantity': 140}], 'reply': '单号 140'}))
