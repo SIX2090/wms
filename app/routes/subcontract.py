@@ -28,6 +28,7 @@ from flask import jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from db import db
+from services import price_visibility
 from services.document_stock_audit import (stage_order_audit, stage_stock_document_snapshot,
                                            stock_document_audit_checkpoint)
 from services.subcontract_completion import (
@@ -342,7 +343,8 @@ def register_subcontract_routes(app):
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material),
             selectinload(SubcontractOrder.receive_orders).selectinload(SubcontractReceive.items),
         ).filter(SubcontractOrder.status != 'cancelled').order_by(SubcontractOrder.created_at.desc()).all()
-        include_prices = price_dimension_enabled()
+        include_prices = price_visibility.can_expose_price(
+            price_visibility.PricePurpose.REPORT_DISPLAY, price_enabled=price_dimension_enabled())
         progress_data = []
         total_receive_fee = 0.0
         total_planned_ref_amount = 0.0
@@ -403,7 +405,8 @@ def register_subcontract_routes(app):
         sub_warehouse, _wh_err = validate_inventory_warehouse(order.warehouse or '')
         sub_stock_map = get_warehouse_stock_quantities(sub_warehouse) if sub_warehouse else {}
         from app import price_dimension_enabled
-        hide_prices = not price_dimension_enabled()
+        hide_prices = not price_visibility.can_expose_price(
+            price_visibility.PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled())
         materials = [serialize_material_with_stock(material, sub_warehouse, sub_stock_map, quantity_only=hide_prices)
                      for material in materials]
         from services.production_reconciliation import build_subcontract_reconciliation
@@ -418,6 +421,7 @@ def register_subcontract_routes(app):
             subcontract_order_id=id, process_type='short_close').order_by(SubcontractProgress.id.desc()).all()
         return render_template(
             'subcontract_detail.html',
+            price_dimension_enabled=not hide_prices,
             shortages=shortages, short_history=history,
             order=order,
             materials=materials,
@@ -3332,7 +3336,8 @@ def register_subcontract_routes(app):
                          _apply_status_date_filters, _apply_subcontract_receive_search,
                          _get_order_list_filters, _subcontract_receive_status_label,
                          _workbook_response, price_dimension_enabled)
-        show_price = price_dimension_enabled()
+        show_price = price_visibility.can_expose_price(
+            price_visibility.PricePurpose.EXPORT_CSV_EXCEL, price_enabled=price_dimension_enabled())
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'receive_no', 'date', 'subcontract_order_id', 'supplier_id', 'total_quantity', 'total_scrap', 'status', 'created_at'}
