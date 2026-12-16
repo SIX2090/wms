@@ -263,7 +263,11 @@ def test_cleanup_share_history(cleanup_case):
         actor = m.User.query.filter_by(username='QA27-admin').one().id
         plan = preview_share_cleanup(90, False, actor)
         assert plan['count'] == 3
-        result = cleanup_share_history(90, False, actor, plan['preview_token'])
+        def unexpected_directory_access():
+            pytest.fail('保留图片时不得读取或创建清理目录')
+
+        result = cleanup_share_history(90, False, actor, plan['preview_token'],
+                                       get_output_dir=unexpected_directory_access)
         assert result['deleted'] == 3
         assert m.WechatShareLog.query.count() == 5
     assert state() == before

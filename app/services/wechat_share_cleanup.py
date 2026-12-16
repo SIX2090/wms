@@ -141,7 +141,7 @@ def _cleanup_images(candidates, output_dir):
     return deleted, skipped, failed
 
 
-def cleanup_share_history(retention_days, delete_images, actor, preview_token=None, *, legacy_status=None):
+def cleanup_share_history(retention_days, delete_images, actor, preview_token=None, *, get_output_dir, legacy_status=None):
     cutoff = None
     if legacy_status is None:
         try:
@@ -167,7 +167,7 @@ def cleanup_share_history(retention_days, delete_images, actor, preview_token=No
     images_deleted = images_skipped = images_failed = 0
     if delete_images:
         try:
-            images_deleted, images_skipped, images_failed = _cleanup_images(candidates, output_dir=_output_dir())
+            images_deleted, images_skipped, images_failed = _cleanup_images(candidates, output_dir=get_output_dir())
         except Exception:
             current_app.logger.exception('分享记录已清理，但图片清理未完成')
             images_failed = sum(bool(raw) for raw, _ in candidates)
@@ -178,8 +178,3 @@ def cleanup_share_history(retention_days, delete_images, actor, preview_token=No
         message += '；图片文件已保留'
     return {'status': 'success', 'msg': message, 'deleted': len(candidates),
             'images_deleted': images_deleted, 'images_skipped': images_skipped, 'images_failed': images_failed}
-
-
-def _output_dir():
-    from app import _wechat_share_output_dir
-    return _wechat_share_output_dir()

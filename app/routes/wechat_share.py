@@ -295,6 +295,7 @@ def register_wechat_share_routes(app):
         from flask import current_app
         from app import (
             _wechat_share_log_status_label,
+            _wechat_share_output_dir,
             db,
             jsonify,
             log_operation,
@@ -307,7 +308,8 @@ def register_wechat_share_routes(app):
         try:
             from flask_login import current_user
             from services.wechat_share_cleanup import cleanup_share_history
-            result = cleanup_share_history(0, False, current_user.id, legacy_status=clear_status)
+            result = cleanup_share_history(0, False, current_user.id, legacy_status=clear_status,
+                                           get_output_dir=_wechat_share_output_dir)
             deleted = result['deleted']
             log_operation('清理微信分享记录', f'状态：{_wechat_share_log_status_label(clear_status)}，数量：{deleted}', 'wechat_share')
             return jsonify({'status': 'success', 'msg': f'已清理 {deleted} 条{_wechat_share_log_status_label(clear_status)}记录', 'deleted': deleted})
@@ -343,14 +345,15 @@ def register_wechat_share_routes(app):
         from flask import current_app, jsonify, request
         from flask_login import current_user
         from services.wechat_share_cleanup import CleanupChanged, cleanup_share_history
-        from app import log_operation
+        from app import _wechat_share_output_dir, log_operation
         try:
             selection = ShareCleanupInput.model_validate(request.get_json(silent=True))
         except ValidationError:
             return jsonify(status='error', msg='清理参数无效，请重新预览后确认'), 400
         try:
             result = cleanup_share_history(selection.retention_days, selection.delete_images,
-                                           current_user.id, selection.preview_token)
+                                           current_user.id, selection.preview_token,
+                                           get_output_dir=_wechat_share_output_dir)
         except CleanupChanged as error:
             return jsonify(status='error', msg=str(error)), 409
         except Exception:

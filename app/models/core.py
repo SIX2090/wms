@@ -142,8 +142,8 @@ class User(UserMixin, db.Model):
         - 仍保留按来源 IP 的计数（``login_ip_failed_count``）供展示/审计，但不再作为
           唯一锁定依据。
         """
-        # ARCH-MODELS-01：登录安全配置函数留守 app.py，运行时延迟导入避免循环依赖。
-        from app import account_lock_minutes, max_login_failures
+        # 登录阈值由 core.settings 统一读取。
+        from core.settings import account_lock_minutes, max_login_failures
         if self.locked_until and self.locked_until <= datetime.now():
             self.login_failed_count = 0
             self.locked_until = None
