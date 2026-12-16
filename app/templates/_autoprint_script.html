@@ -3,13 +3,15 @@
    页面加载完成后自动按 copies 份数循环调起 window.print()。
    kiosk-printing 模式下无打印对话框，直接出纸；普通浏览器则逐份弹对话框。
    __wmsAutoprint 幂等标记防止模板嵌套（with_html → 基础模板 include）重复打印。 #}
+{# BUG-2026-08-19-008：Jinja 模板作用域没有 Python 内建名 int（只有 |int 过滤器），
+   原 type=int 渲染即抛 UndefinedError → 代理带 autoprint=1 打开任何打印页都是 500。 #}
+<span id="wmsAutoprintConfig" hidden data-copies="{{ request.args.get('copies', 1) | int }}"></span>
 <script>
 (function () {
     if (window.__wmsAutoprint) { return; }
     window.__wmsAutoprint = true;
-    {# BUG-2026-08-19-008：Jinja 模板作用域没有 Python 内建名 int（只有 |int 过滤器），
-       原 type=int 渲染即抛 UndefinedError → 代理带 autoprint=1 打开任何打印页都是 500。 #}
-    var copies = {{ request.args.get('copies', 1) | int }};
+    var autoprintCfg = document.getElementById('wmsAutoprintConfig');
+    var copies = parseInt(autoprintCfg && autoprintCfg.getAttribute('data-copies'), 10);
     if (!copies || copies < 1 || copies > 99) { copies = 1; }
     var printed = 0;
     // Optional explicit state applies only to pages that opt in.

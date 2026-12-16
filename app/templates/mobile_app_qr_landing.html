@@ -176,9 +176,12 @@
   </div>
 </main>
 
+<script type="application/json" id="mobile-app-qr-landing-config">{{ {"apkDownloadUrl": apk_download_url} | tojson }}</script>
 <script>
 (function() {
-  var apkDownloadUrl = {{ apk_download_url | tojson }};
+  var configEl = document.getElementById('mobile-app-qr-landing-config');
+  var pageConfig = configEl ? JSON.parse(configEl.textContent || '{}') : {};
+  var apkDownloadUrl = pageConfig.apkDownloadUrl || '';
   var isWechat = /MicroMessenger/i.test(navigator.userAgent || '');
   var mask = document.getElementById('wechatMask');
   var dismissBtn = document.getElementById('dismissWechatMask');
