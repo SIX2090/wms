@@ -2537,7 +2537,14 @@ def _register_sqlite_pragma_listener(engine=None):
 
 with app.app_context():
     register_request_foreign_keys(db.engine)
-    _register_sqlite_pragma_listener()
+    # 与 register_request_foreign_keys 保持一致边界：仅对文件型 SQLite 库在引擎绑定时
+    # 立即注册 connect 期 PRAGMA；内存测试库（:memory:）不在导入期擅自开启 foreign_keys=ON，
+    # 避免破坏历史内存库测试的夹具清理顺序（显式调用 initialize_database 仍幂等注册）。
+    if (
+        getattr(getattr(db.engine, 'dialect', None), 'name', None) == 'sqlite'
+        and getattr(getattr(db.engine, 'url', None), 'database', None) not in (None, '', ':memory:')
+    ):
+        _register_sqlite_pragma_listener()
 
 _original_drop_all = getattr(db.drop_all, "_wms_original_drop_all", db.drop_all)
 

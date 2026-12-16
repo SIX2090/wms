@@ -1,17 +1,29 @@
 # -*- coding: utf-8 -*-
-"""卡片 6 隔离运行态回归：验证非 SQLite 方言跳过、initialize_database 迁移顺序及密码最小长度配置。"""
+"""卡片 6 隔离运行态回归：验证非 SQLite 方言跳过、文件/内存库边界、initialize_database 迁移顺序及密码最小长度配置。"""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
+from sqlalchemy import create_engine
+
 import app as w
 
 
-def test_runtime_pragma_listener_skips_non_sqlite_and_keeps_default_sqlite_registered():
-    """导入期已自动为默认 SQLite 引擎注册 PRAGMA，同时对非 SQLite 引擎安全跳过。"""
-    assert w._SQLITE_PRAGMA_REGISTERED is True
+def test_runtime_pragma_listener_respects_dialect_and_memory_boundary(tmp_path):
+    """非 SQLite 引擎跳过；文件型 SQLite 引擎启用 PRAGMA；内存库导入期与 register_request_foreign_keys 同边界。"""
     fake_pg = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'))
     assert w._register_sqlite_pragma_listener(engine=fake_pg) is False
+
+    file_db = tmp_path / 'card6_pragma_probe.db'
+    file_engine = create_engine('sqlite:///' + file_db.as_posix())
+    try:
+        assert w._register_sqlite_pragma_listener(engine=file_engine) is True
+        with file_engine.connect() as conn:
+            assert conn.exec_driver_sql('PRAGMA busy_timeout').fetchone()[0] == 30000
+            assert conn.exec_driver_sql('PRAGMA foreign_keys').fetchone()[0] == 1
+            assert conn.exec_driver_sql('PRAGMA synchronous').fetchone()[0] == 1
+    finally:
+        file_engine.dispose()
 
 
 def test_runtime_initialize_database_runs_auto_migrate_before_create_all(monkeypatch):
@@ -32,12 +44,14 @@ def test_runtime_initialize_database_runs_auto_migrate_before_create_all(monkeyp
         '_wechat_share_default_config',
     ):
         monkeypatch.setattr(w, fn_name, lambda *a, **kw: None)
-    monkeypatch.setattr(w.Unit, 'query', SimpleNamespace(filter_by=lambda **kw: SimpleNamespace(first=lambda: None)))
-    monkeypatch.setattr(
-        w.MaterialCategory, 'query', SimpleNamespace(filter_by=lambda **kw: SimpleNamespace(first=lambda: None))
-    )
 
     with w.app.app_context():
+        monkeypatch.setattr(
+            w.Unit, 'query', SimpleNamespace(filter_by=lambda **kw: SimpleNamespace(first=lambda: None))
+        )
+        monkeypatch.setattr(
+            w.MaterialCategory, 'query', SimpleNamespace(filter_by=lambda **kw: SimpleNamespace(first=lambda: None))
+        )
         w.initialize_database()
 
     assert events == ['pragma', 'auto_migrate', 'create_all']
