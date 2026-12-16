@@ -3,9 +3,14 @@
 {% set can_manage_template_admin = (current_user is not defined) or (current_user.is_authenticated and current_user.role in ('admin', 'warehouse')) %}
 <header class="template-page-header">
     <h1 class="h4 mb-0">{{ document_label }}打印模板</h1>
-    <a href="{{ document_list }}{% if embedded %}?embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
-        <i class="bi bi-arrow-left" aria-hidden="true"></i> 返回{{ document_label }}
-    </a>
+    <div class="d-flex gap-2">
+        <a href="/print_templates?target_type=document" class="btn btn-sm btn-primary">
+            <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> 前往 Excel打印模板中心（统一管理/上传）
+        </a>
+        <a href="{{ document_list }}{% if embedded %}?embedded=1{% endif %}" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-left" aria-hidden="true"></i> 返回{{ document_label }}
+        </a>
+    </div>
 </header>
 
 <section class="template-panel" id="template-list" aria-labelledby="templateListTitle">

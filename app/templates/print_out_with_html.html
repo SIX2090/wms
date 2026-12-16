@@ -32,7 +32,7 @@
                 <button class="btn btn-outline-dark" onclick="window.close()">
                     <i class="bi bi-x-lg"></i> 关闭
                 </button>
-                <button class="btn btn-outline-primary" onclick="window.open('/out_order_print_template', '_blank')">
+                <button class="btn btn-outline-primary" onclick="window.open('{{ '/print_templates?target_type=document&target_code=sales_out' if order is defined and order.business_type == '销售出库' else '/print_templates?target_type=document' }}', '_blank')">
                     <i class="bi bi-pencil"></i> 编辑模板
                 </button>
             </div>

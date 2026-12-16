@@ -66,7 +66,7 @@ def _document_idempotent(view, *, mobile, command=False):
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
                                                  separators=(',', ':')).encode()).hexdigest()
         if mobile and not current_user.is_authenticated:
-            from app import get_bearer_user
+            from core.auth import get_bearer_user
             user_id = get_bearer_user().id
         else:
             user_id = current_user.id

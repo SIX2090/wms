@@ -30,12 +30,19 @@ def _ops():
     tree = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
     for n in tree.body:
         if isinstance(n, ast.FunctionDef) and n.name in (
-                '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
+                '_set_sqlite_pragma', '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
                 '_remove_backup_with_sidecars', 'backup_sqlite_on_startup', '_resolve_sqlite_db_path'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
-    dispatch = next(n for n in tree.body if isinstance(n, (ast.With, ast.If))
-                    and any(isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
-                            for x in ast.walk(n)))
+    # Exercise the real backup dispatch, without executing the server or DDL.
+    main = next(n for n in tree.body if isinstance(n, ast.If)
+                and ast.unparse(n.test) == "__name__ == '__main__'"
+                and any(isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
+                        for x in ast.walk(n)))
+    context = next(n for n in ast.walk(main) if isinstance(n, ast.With)
+                   and ast.unparse(n.items[0].context_expr) == 'app.app_context()')
+    dispatch = next(n for n in context.body if any(
+        isinstance(x, ast.Call) and ast.unparse(x.func) == 'backup_sqlite_on_startup'
+        for x in ast.walk(n)))
     return ns, compile(ast.Module([dispatch], []), 'backup-dispatch', 'exec')
 
 
@@ -62,6 +69,20 @@ class StartupBoundary(unittest.TestCase):
                         engine.dispose()
                 self.assertEqual(len(connections), 2)
 
+    def test_default_engine_rebinding(self):
+        ns, _ = _ops()
+        engines = [create_engine('sqlite:///:memory:') for _ in range(2)]
+        try:
+            for engine in [*engines, engines[0]]:
+                ns['db'].engine = engine
+                ns['_register_sqlite_pragma_listener']()
+                self.assertTrue(event.contains(engine, 'connect', ns['_set_sqlite_pragma']))
+                with engine.connect() as conn:
+                    self.assertEqual(conn.exec_driver_sql('PRAGMA busy_timeout').scalar(), 30000)
+        finally:
+            for engine in engines:
+                engine.dispose()
+
     def test_non_sqlite(self):
         ns, _ = _ops()
         ns['db'].engine = Obj(dialect=Obj(name='other'))
@@ -71,7 +92,7 @@ class StartupBoundary(unittest.TestCase):
 
     def test_server_database_lease_active(self):
         guard = _load('runtime_guard')
-        # Only execute the actual top-level backup dispatch, excluding independent maintenance.
+        # No dispatch without a live lease, including in the explicit startup path.
         ns, code = _ops()
         with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules, sqlite_snapshot=_load('sqlite_snapshot')):
             local = Path(root) / 'instance'

@@ -1398,7 +1398,7 @@ const WMS_ACTION_MODULES = {
         exportUrl: '/in_order/export',
         importUrl: '/import/in_order',
         templateUrl: '/export/template/in_order',
-        printTemplateUrl: '/in_order_print_template',
+        printTemplateUrl: '/print_templates?target_type=document',
         printListUrl: '/report/inout/print'
     },
     out_order: {
@@ -1415,7 +1415,7 @@ const WMS_ACTION_MODULES = {
         exportUrl: '/out_order/export',
         importUrl: '/import/out_order',
         templateUrl: '/export/template/out_order',
-        printTemplateUrl: '/out_order_print_template',
+        printTemplateUrl: '/print_templates?target_type=document',
         printListUrl: '/report/inout/print'
     },
     after_sale_out: {
@@ -2049,8 +2049,8 @@ function showImportModalForModule(module) {
 
 function openSettings(module, evt) {
     if (module.printTemplateUrl) {
-        window.open(module.printTemplateUrl, '_blank');
-        return;
+        var tplUrl = (module.listUrl === '/out_order' && (/[?&]type=sales?(?:&|$)/i.test(window.location.search) || /销售/.test(document.title || ''))) ? '/print_templates?target_type=document&target_code=sales_out' : module.printTemplateUrl;
+        window.open(tplUrl, '_blank'); return;
     }
     var btn = document.querySelector('.cb-column-toggle-btn, [onclick*="Column"], [onclick*="Setting"], [onclick*="setting"]');
     if (btn) {
@@ -2779,8 +2779,8 @@ function insertGlobalActionBar() {
         buttons = trimWmsActionbarDividers(buttons.filter(function(item) {
             // A read-only detail is not a save target; modal forms must not be submitted.
             if (item.key === 'save' && (!isFormPage() || document.querySelector('form.readonly-mask') || pageHasOwnButton(['保存', '保存草稿'], bar))) return false;
-            // New documents have no saved record for the generic delete action.
             if (item.key === 'delete' && (/\/add\/?$/.test(window.location.pathname) || document.querySelector('form[data-wms-no-delete]'))) return false;
+            if (/\/add\/?$/.test(window.location.pathname) && (item.key === 'print' || (item.key === 'settings' && module.printTemplateUrl))) return false;
             if (item.key === 'add' && /\/\d+\/?$/.test(window.location.pathname) && pageHasOwnButton(['再建一张', '新增'], bar)) return false;
             if (/\/\d+\/?$/.test(window.location.pathname) && item.key === 'export' && pageHasOwnButton(['导出Excel', '导出 Excel', '导出'], bar)) return false;
             // 单据详情页顶栏不放无上下文的整单批量「导入」，明细导入由当前单据自身的「导入明细」承载
@@ -4194,7 +4194,4 @@ function initMobileListCards() {
     postWithPrintJobGuard.__wmsPrintJobDuplicateGuard = true;
     api.post = postWithPrintJobGuard;
 })(typeof window !== 'undefined' ? window : globalThis);
-
-
 // Excel 导入未知物料编码预览模块已拆分至 static/js/print-and-import-guards.js
-

@@ -286,6 +286,17 @@ def test_templates_autocomplete_off_and_single_braces():
     assert 'el.textContent = String(msg' in editor_js
     assert "getElementById('tbFontColor').onchange" in editor_js
 
+    app_js = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
+    assert len(app_js.splitlines()) <= 4200
+    assert "printTemplateUrl: '/in_order_print_template'" not in app_js
+    assert "printTemplateUrl: '/out_order_print_template'" not in app_js
+    assert '/print_templates?target_type=document&target_code=sales_out' in app_js
+
+    out_html = (ROOT / 'app/templates/print_out_with_html.html').read_text(encoding='utf-8')
+    assert '/print_templates?target_type=document&target_code=sales_out' in out_html
+    in_html = (ROOT / 'app/templates/print_in_with_html.html').read_text(encoding='utf-8')
+    assert '/print_templates?target_type=document' in in_html
+
 
 # ==================== 6. A9 新增业务函数直指回归用例 ====================
 
@@ -489,6 +500,14 @@ def test_sales_out_print_options_defaults_to_builtin_without_db_rows():
         prev25 = client.get(f'/out_order/{order_id}/print_preview?template_id=builtin:sales_out_25')
         assert prev25.status_code == 200
         assert 'HT-ZDDL-888' in prev25.get_data(as_text=True)
+
+        # 销售单选单页按钮改名「新增」且公开静态资源跳过无谓查库，私有模板直链匿名仍 403
+        sel_resp = client.get('/sales/outbound_selection')
+        assert sel_resp.status_code == 200
+        assert '> 新增' in sel_resp.get_data(as_text=True) or '新增' in sel_resp.get_data(as_text=True)
+        anon = wms_app.app.test_client()
+        assert anon.get('/static/js/money.js').status_code == 200
+        assert anon.get('/static/uploads/print_templates/test.xlsx').status_code == 403
     finally:
         with wms_app.app.app_context():
             for name, tt, tc, tp, ep, is_def in backup_specs:

@@ -2148,11 +2148,8 @@ env = os.environ.get('FLASK_ENV', 'production')
 validate_production_security_config(env)
 app.config.from_object(config_dict.get(env, config_dict['default']))
 
-# Run auto-migration AFTER config is loaded so it uses the correct database path.
-if startup_db_upgrade_disabled():
-    app.logger.info('[DB] Startup database upgrade skipped by environment.')
-else:
-    auto_migrate_database()
+# 历史兼容迁移（auto_migrate_database）已下沉至显式启动入口 initialize_database()，
+# 避免纯 `import app` 触发数据库 DDL/写盘。
 if not app.config.get('SECRET_KEY'):
     # 未显式配置 SECRET_KEY 时，尝试从 instance/secret_key 文件读取持久化密钥；
     # 文件不存在则随机生成并写入，避免每次重启 session 失效，同时不依赖硬编码默认值。
@@ -2490,57 +2487,65 @@ def _compute_asset_version(filename):
 
 app.config['STATIC_VERSION'] = _compute_static_version()
 
-# BUG-2026-08-24-003：connect 期 PRAGMA（WAL/synchronous/busy_timeout/foreign_keys）
-# 只关乎「连接行为」，与 schema 迁移无关，此前却放在 initialize_database() 的
-# startup_db_upgrade_disabled() 早退之后——start_wms_offline.bat/start_wms_auto.bat
-# 默认 WMS_NO_DB_TOUCH=1 时 initialize_database() 提前 return，监听器从不注册，
-# 生产 ORM 连接退回 sqlite3 默认 5s busy_timeout，打印心跳等高频写与其他写事务
-# 相撞即抛 database is locked（心跳 500）。故拆成独立函数并在早退之前无条件注册。
-_SQLITE_PRAGMA_REGISTERED = False
-
-
-def _register_sqlite_pragma_listener():
-    """为 ORM 引擎注册 SQLite connect 期 PRAGMA（幂等，与 schema 迁移开关解耦）。
-
-    SQLite 并发优化：WAL 允许读写并发，busy_timeout 避免短暂写锁直接失败。
-    PERF-2026-08-23-001：WAL 默认 synchronous=FULL，每次 commit 强制 fsync；
-    Windows + 杀软实时扫描 + 机械盘下单次 fsync 可达几十~几百毫秒，且写锁
-    在事务提交前不释放，导致"完成/下推"等写请求排队卡顿（实测：持锁 2 秒
-    期间发起的请求等待 1797ms）。改为 NORMAL（WAL 官方推荐组合）：commit
-    不再逐次强制刷盘，仅在 checkpoint 时同步；代价为掉电丢最后数百毫秒
-    事务（系统有幂等键 + 单据可重推兜底），换取慢盘写性能 5~50 倍提升。
-    """
-    global _SQLITE_PRAGMA_REGISTERED
-    engine = db.engine
-    if engine.dialect.name != 'sqlite':
-        return
-    if _SQLITE_PRAGMA_REGISTERED and getattr(engine, '_wms_pragma_registered', False):
-        return
-    from sqlalchemy import event as sa_event
-
-    @sa_event.listens_for(engine, 'connect')
-    def set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute('PRAGMA journal_mode=WAL')
-            cursor.execute('PRAGMA synchronous=NORMAL')
-            cursor.execute('PRAGMA busy_timeout=30000')
-            cursor.execute('PRAGMA foreign_keys=ON')
-        finally:
-            cursor.close()
-
-    engine._wms_pragma_registered = True
-    _SQLITE_PRAGMA_REGISTERED = True
-
-
 # Database
 import runtime_guard
 from db import db, register_request_foreign_keys
 db.init_app(app)
+
+# BUG-2026-08-24-003 + 架构治理（卡片 6）：
+# connect 期 PRAGMA（WAL/synchronous/busy_timeout/foreign_keys）只关乎 SQLite 连接行为，
+# 与 schema 迁移无关；前移至引擎初始化处按 dialect.name == 'sqlite' 方言分流注册（幂等），
+# 避免非 SQLite 连接串误发 SQLite PRAGMA，同时保证 WMS_NO_DB_TOUCH=1 时也始终生效。
+_SQLITE_PRAGMA_REGISTERED = False
+
+
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute('PRAGMA journal_mode=WAL')
+        cursor.execute('PRAGMA synchronous=NORMAL')
+        cursor.execute('PRAGMA busy_timeout=30000')
+        cursor.execute('PRAGMA foreign_keys=ON')
+    finally:
+        cursor.close()
+
+
+def _register_sqlite_pragma_listener(engine=None):
+    """为 SQLite ORM 引擎注册 connect 期 PRAGMA（幂等，按方言分流，与 schema 迁移开关解耦）。
+
+    SQLite 并发优化：WAL 允许读写并发，busy_timeout 避免短暂写锁直接失败；
+    PERF-2026-08-23-001：WAL 搭配 synchronous=NORMAL 避免每次 commit 强制 fsync。
+    """
+    global _SQLITE_PRAGMA_REGISTERED
+    use_default_engine = engine is None
+    target_engine = db.engine if use_default_engine else engine
+    dialect_name = getattr(getattr(target_engine, 'dialect', None), 'name', None)
+    if dialect_name != 'sqlite':
+        return False
+    from sqlalchemy import event as sa_event
+
+    # A different application context may select another default engine.
+    if (not use_default_engine or _SQLITE_PRAGMA_REGISTERED) and sa_event.contains(
+            target_engine, 'connect', _set_sqlite_pragma):
+        return True
+
+    sa_event.listens_for(target_engine, 'connect')(_set_sqlite_pragma)
+
+    if use_default_engine:
+        _SQLITE_PRAGMA_REGISTERED = True
+    return True
+
+
 with app.app_context():
-    if runtime_guard.server_database_lease_active():
-        _register_sqlite_pragma_listener()
     register_request_foreign_keys(db.engine)
+    # 与 register_request_foreign_keys 保持一致边界：仅对文件型 SQLite 库在引擎绑定时
+    # 立即注册 connect 期 PRAGMA；内存测试库（:memory:）不在导入期擅自开启 foreign_keys=ON，
+    # 避免破坏历史内存库测试的夹具清理顺序（显式调用 initialize_database 仍幂等注册）。
+    if (
+        getattr(getattr(db.engine, 'dialect', None), 'name', None) == 'sqlite'
+        and getattr(getattr(db.engine, 'url', None), 'database', None) not in (None, '', ':memory:')
+    ):
+        _register_sqlite_pragma_listener()
 
 _original_drop_all = getattr(db.drop_all, "_wms_original_drop_all", db.drop_all)
 
@@ -2618,10 +2623,8 @@ def backup_sqlite_on_startup():
     except Exception:
         app.logger.exception('Startup database backup failed; earlier backups preserved')
 
-# Ordinary imports do not own the server lease and must not rotate backups.
-if runtime_guard.server_database_lease_active():
-    with app.app_context():
-        backup_sqlite_on_startup()
+# 启动期防抖备份已下沉至显式启动入口（run_server.py:main / app.py __main__），
+# 避免纯 `import app` 读库写盘产生副作用。
 
 # Login management
 login_manager = LoginManager(app)
@@ -2761,18 +2764,6 @@ ACCOUNT_LOCK_MINUTES = 30
 # 用于防单 IP 扫号；WMS_LOGIN_IP_RATE_LIMIT 可覆盖，<=0 关闭。
 LOGIN_IP_RATE_LIMIT_PER_MINUTE = int(os.environ.get('WMS_LOGIN_IP_RATE_LIMIT', '20') or 20)
 
-# ==================== 系统配置常量 ====================
-SYSTEM_CONFIG = {
-    'MAX_UPLOAD_SIZE': 16 * 1024 * 1024,  # 16MB
-    'ALLOWED_EXTENSIONS': {'xlsx', 'xls', 'png', 'jpg', 'jpeg', 'gif'},
-    'PAGE_SIZE': 50,  # 默认分页大小
-    'MAX_QUERY_LIMIT': 1000,  # 最大查询限制
-    'SESSION_TIMEOUT': 3600,  # 会话超时时间（秒）
-    'PASSWORD_MIN_LENGTH': 6,  # 密码最小长度
-    'MAX_LOGIN_FAILURES': 5,  # 最大登录失败次数
-    'ACCOUNT_LOCK_MINUTES': 30,  # 账户锁定时间（分钟）
-}
-
 @app.after_request
 def apply_security_headers(response):
     for header, value in app.config.get('SECURITY_HEADERS', {}).items():
@@ -2790,10 +2781,6 @@ def apply_security_headers(response):
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
     return response
-
-# Ensure upload folder exists
-# AI-CI-GREEN-004：同上，改 exist_ok=True 消除并发导入竞态（勿退回 exists 检查写法）。
-os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 # Notifications
 notification_manager.init_app(app)
@@ -3401,178 +3388,54 @@ SYSTEM_SETTING_DEFINITIONS = {
     for setting in group['settings']
 }
 
+# 卡片 7：系统设置与开关读写已抽离至零 app 依赖底座 app/core/settings.py，
+# 此处注册分组元数据并保留全部原位重导出别名，确保历史调用方零破坏。
+from core.settings import (  # noqa: E402
+    account_lock_minutes,
+    allow_negative_location_stock,
+    allow_negative_stock,
+    ensure_default_system_settings,
+    export_max_rows,
+    get_grouped_system_settings,
+    get_system_setting,
+    get_system_setting_bool,
+    get_system_setting_float,
+    get_system_setting_int,
+    github_auto_update_enabled as _core_github_auto_update_enabled,
+    import_max_rows,
+    location_available_stock_control,
+    location_management_enabled,
+    location_required_on_save,
+    material_code_editable,
+    max_login_failures,
+    purchase_order_to_in_order_enabled,
+    purchase_over_receive_control_mode,
+    purchase_receipt_strict_order,
+    purchase_return_requires_order,
+    register_system_setting_groups,
+    resolve_document_batch_no,
+    sales_outbound_requires_order,
+    set_system_setting,
+)
+
+register_system_setting_groups(SYSTEM_SETTING_GROUPS)
+
+
+# 以下 4 处保留薄函数定义以兼容直接 AST 抽源码/正则扫描 app/app.py 的历史契约测试。
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
 
-def get_system_setting(key, default=''):
-    # BUG-2026-08-23-002：请求级缓存。库存批量操作的每条明细都会读
-    # location_management_enabled / allow_negative_stock 等开关——100 明细的
-    # “提交采购入库单+自动下推领料单”曾触发 202 次 system_setting 查询
-    # （占该请求全部 SQL 的 24%），在生产机（杀软扫盘/低配 CPU/写锁排队）上
-    # 放大为秒级卡顿。flask.g 随请求销毁，跨请求无陈旧；set_system_setting
-    # 会同步更新缓存，保证同请求内写后读一致。非请求线程（调度器/打印代理）
-    # 维持原每次查询行为。
-    cache = None
-    if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
-        elif key in cache:
-            value = cache[key]
-            return default if value is None else value
-    try:
-        setting = SystemSetting.query.filter_by(key=key).first()
-    except OperationalError as exc:
-        db.session.rollback()
-        if 'system_setting' in str(exc):
-            app.logger.warning('System settings table is missing; using default for %s.', key)
-            return default
-        raise
-    value = setting.value if setting and setting.value is not None else None
-    if cache is not None:
-        cache[key] = value
-    return default if value is None else value
-
-def set_system_setting(key, value):
-    try:
-        # SYS-AUDIT-011：加行锁防止并发保存 last-write-wins
-        # SQLite 忽略 with_for_update（no-op），MySQL/PostgreSQL 生效
-        setting = SystemSetting.query.filter_by(key=key).with_for_update().first()
-    except OperationalError as exc:
-        db.session.rollback()
-        if 'system_setting' in str(exc):
-            raise RuntimeError('系统设置表不存在；当前为不改数据库更新模式，不能保存该设置') from exc
-        raise
-    if not setting:
-        setting = SystemSetting(key=key)
-        db.session.add(setting)
-    setting.value = str(value)
-    setting.updated_at = datetime.now()
-    # BUG-2026-08-23-002：同步请求级缓存，保证同请求写后读一致
-    if has_request_context():
-        cache = getattr(g, '_system_setting_cache', None)
-        if cache is None:
-            cache = {}
-            g._system_setting_cache = cache
-        cache[key] = setting.value
-    return setting
-
-def resolve_document_batch_no(value, previous=None):
-    """停用时保留原行批号，拒绝新增或改写批号。"""
-    number = (value or '').strip() or None
-    if number == previous or get_system_setting_bool('batch_management_enabled'):
-        return number, None
-    if not number:
-        return previous, None
-    return None, '批次管理已停用，请清空批次号或先在系统设置中启用'
-
-
-def location_management_enabled():
-    return get_system_setting('location_management_enabled', '0') == '1'
 
 def github_auto_update_enabled():
     """Whether startup should pull from GitHub. Default off (AI-DEPLOY-F01-FIX-01)."""
-    return get_system_setting_bool('github_auto_update_enabled', False)
+    return _core_github_auto_update_enabled()
 
-def get_system_setting_bool(key, default=False):
-    fallback = '1' if default else '0'
-    return get_system_setting(key, fallback) == '1'
-
-def get_system_setting_int(key, default=0):
-    try:
-        value = int(get_system_setting(key, str(default)))
-    except (TypeError, ValueError):
-        return default
-    definition = SYSTEM_SETTING_DEFINITIONS.get(key) or {}
-    min_value = definition.get('min')
-    max_value = definition.get('max')
-    if min_value is not None:
-        value = max(int(min_value), value)
-    if max_value is not None:
-        value = min(int(max_value), value)
-    return value
-
-def get_system_setting_float(key, default=0.0):
-    try:
-        return float(get_system_setting(key, str(default)))
-    except (TypeError, ValueError):
-        return default
-
-def max_login_failures():
-    return get_system_setting_int('max_login_failures', MAX_LOGIN_FAILURES)
-
-def account_lock_minutes():
-    return get_system_setting_int('account_lock_minutes', ACCOUNT_LOCK_MINUTES)
-
-def material_code_editable():
-    return get_system_setting_bool('material_code_editable', True)
-
-def allow_negative_stock():
-    return get_system_setting_bool('allow_negative_stock', False)
-
-def allow_negative_location_stock():
-    return get_system_setting_bool('allow_negative_location_stock', False)
-
-def location_available_stock_control():
-    return get_system_setting_bool('location_available_stock_control', True)
-
-def location_required_on_save():
-    return get_system_setting_bool('location_required_on_save', True)
 
 def purchase_in_order_requires_order():
     # Permanent business rule: purchase orders are an optional receipt source.
     return False
 
-def purchase_return_requires_order():
-    # P1-7 采购退货出库：默认必须关联来源采购入库单（配置 purchase_return_requires_order，默认 1）。
-    return get_system_setting_bool('purchase_return_requires_order', True)
-
-def sales_outbound_requires_order():
-    # 已设置的严格模式继续约束新建和完成；关联单据始终按来源校验并回写。
-    return get_system_setting_bool('sales_outbound_requires_order')
-
-def purchase_receipt_strict_order():
-    return get_system_setting_bool('purchase_receipt_strict_order', True)
-
-def purchase_over_receive_control_mode():
-    return get_system_setting('purchase_over_receive_control_mode', 'forbid')
-
-def purchase_order_to_in_order_enabled():
-    return get_system_setting_bool('purchase_order_to_in_order_enabled', True)
-
-def import_max_rows():
-    return get_system_setting_int('import_max_rows', 3000)
-
-def export_max_rows():
-    return get_system_setting_int('export_max_rows', 5000)
-
-
-def get_grouped_system_settings():
-    grouped = []
-    for group in SYSTEM_SETTING_GROUPS:
-        items = []
-        for definition in group['settings']:
-            key = definition['key']
-            raw_value = get_system_setting(key, definition.get('default', ''))
-            item = dict(definition)
-            item['value'] = raw_value
-            if item.get('type') == 'bool':
-                item['checked'] = raw_value == '1'
-            elif item.get('type') == 'secret':
-                env_key = definition.get('config_key')
-                item['has_value'] = bool(raw_value or (env_key and app.config.get(env_key)))
-                item['value'] = ''
-            items.append(item)
-        grouped.append({
-            'key': group['key'],
-            'title': group.get('display_title', group['title']),
-            'icon': group.get('icon', 'bi-gear'),
-            'description': group.get('description', ''),
-            'settings': items,
-        })
-    return grouped
 
 def price_dimension_enabled():
     """价格/成本维度是否启用（审计 §3.6，默认关闭）。
@@ -3666,7 +3529,9 @@ def block_location_modules_when_disabled():
 
 @app.before_request
 def refresh_session_lifetime():
-    """滑动会话过期时间：每次请求时刷新会话，避免用户活跃期间突然过期"""
+    """滑动会话过期时间：每次业务请求刷新会话，公开静态资源跳过避免触发数据库 load_user。"""
+    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
+        return None
     if current_user.is_authenticated and session.permanent:
         session.permanent = True  # 触发 Flask 重新计算过期时间
 
@@ -3772,6 +3637,8 @@ _ROLE_FORBIDDEN_EXPORT_PREFIXES = {
 @app.before_request
 def enforce_read_only_role():
     """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 商业敏感域读隔离。"""
+    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
+        return None
     from flask import g
     _bearer_resolver = globals().get('_resolve_bearer_user_silent')
     try:
@@ -3861,34 +3728,7 @@ def _db_safe_rollback():
         pass
 
 
-def wants_json_error_response():
-    # BUG-2026-08-04-004: 之前只判断 /api/ 前缀，导致 /material/import 等
-    # AJAX POST 路径在 CSRF 失效或 4xx/5xx 时返回 302 重定向或 HTML 错误页，
-    # 前端 fetch().then(r => r.json()) 解析失败，丢失错误原因。
-    # 现在额外识别 X-Requested-With: XMLHttpRequest 与 Accept: application/json，
-    # 让 AJAX 请求统一拿到 JSON 错误响应。
-    # BUG-2026-08-28-003：库存台账等报表查询走 GET /report/api/<type>，浏览器 fetch
-    # 默认不带 X-Requested-With 与 application/json Accept，5xx 时回落到纯文本
-    # '服务器内部错误，请稍后重试'，前端 await response.json() 抛
-    # 'Unexpected token '服'...is not valid JSON'，错误位置被吞丢失根因。
-    # 显式识别 /report/api/ 前缀，避免误判的同时不再有 AJAX JSON 调用被遗漏。
-    if (request.path.startswith('/api/')
-            or request.path.startswith('/mobile/api/')
-            or request.path.startswith('/report/api/')):
-        return True
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return True
-    # BUG-2026-08-05-005: 前端 csrfFetch/postJsonForAction 发 JSON POST 时只带
-    # Content-Type: application/json，浏览器 fetch 默认 Accept: */* 且不带
-    # X-Requested-With，仅靠上面两个条件会漏判，导致 5xx 返回纯文本
-    # "Internal Server Error"，前端 r.json() 抛 "Unexpected token 'I'..."。
-    # 请求体本身是 JSON 即视为 AJAX JSON 调用，统一回 JSON 错误。
-    if request.is_json:
-        return True
-    accept = request.headers.get('Accept', '') or ''
-    if 'application/json' in accept and 'text/html' not in accept:
-        return True
-    return False
+from core.auth import wants_json_error_response  # noqa: E402
 
 @app.errorhandler(404)
 def not_found(e):
@@ -5092,19 +4932,7 @@ def ensure_default_warehouses():
     if changed:
         db.session.commit()
 
-def ensure_default_system_settings():
-    changed = False
-    for key, definition in SYSTEM_SETTING_DEFINITIONS.items():
-        if SystemSetting.query.filter_by(key=key).first():
-            continue
-        db.session.add(SystemSetting(
-            key=key,
-            value=definition.get('default', ''),
-            remark=definition.get('remark', '')
-        ))
-        changed = True
-    if changed:
-        db.session.commit()
+# ensure_default_system_settings 已迁入 app/core/settings.py 并由上方重导出。
 from document_evidence import DocumentEvidence
 # AI-R12: 知识库版本生命周期状态机
 # draft -> in_review -> published -> deprecated -> archived
@@ -6330,18 +6158,19 @@ def ensure_admin_user_exists():
     app.logger.warning("Admin user created with default password 'admin'. Please set WMS_BOOTSTRAP_PASSWORD for a secure password.")
     return user
 
-# no-test:reason=存量函数非新增；BUG-2026-08-24-003 改动行为由
-# tests/test_bug_2026_08_24_003_sqlite_pragma_gating.py 专项覆盖
+# no-test:reason=存量函数非新增；BUG-2026-08-24-003 与卡片 6 改动行为由专项测试覆盖
 def initialize_database():
     """Create missing tables and ensure the bootstrap admin account exists."""
     # BUG-2026-08-24-003：PRAGMA 注册与 schema 迁移解耦，WMS_NO_DB_TOUCH=1 跳过
-    # 迁移时也必须生效（否则生产连接只有 sqlite3 默认 5s busy_timeout，心跳写库 500）。
+    # 迁移时也必须生效（此处保持幂等兜底，实际引擎绑定时已前移注册）。
     _register_sqlite_pragma_listener()
 
     if startup_db_upgrade_disabled():
         app.logger.warning('Startup database initialization skipped by environment.')
         return
 
+    # 卡片 6：历史兼容迁移由显式启动初始化触发，避免纯 import app 写库。
+    auto_migrate_database()
     db.create_all()
     ensure_bootstrap_admin_user()
     ensure_admin_user_exists()
@@ -6435,30 +6264,27 @@ def get_request_ip():
         candidate = hop
     return str(candidate)
 
-def get_next_target():
-    if request.query_string:
-        return f'{request.path}?{request.query_string.decode("utf-8")}'
-    return request.path
+# 卡片 7：重定向安全校验、令牌哈希、Bearer 认证与通用角色装饰器已抽离至
+# 零 app 依赖底座 app/core/auth.py；此处保留原位重导出，且通过 lambda 薄绑定
+# get_bearer_user 以 100% 兼容历史 monkeypatch app.get_bearer_user 的测试。
+from core.auth import (  # noqa: E402
+    LAST_USED_FLUSH_SECONDS,
+    RENEW_THRESHOLD_SECONDS,
+    TOKEN_HASH_PREFIX,
+    TOKEN_TTL_DAYS,
+    get_bearer_user,
+    get_next_target,
+    hash_access_token,
+    is_hashed_access_token,
+    is_safe_redirect_target,
+    make_api_required,
+    make_api_role_required,
+    make_web_or_api_required,
+    make_web_or_api_role_required,
+    resolve_redirect_target,
+    role_required,
+)
 
-def is_safe_redirect_target(target):
-    if not target:
-        return False
-
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
-
-    if test_url.scheme not in {'http', 'https'}:
-        return False
-    if test_url.netloc != ref_url.netloc:
-        return False
-    if test_url.path in {url_for('login'), url_for('logout')}:
-        return False
-    return True
-
-def resolve_redirect_target(target, default_endpoint='index'):
-    if is_safe_redirect_target(target):
-        return target
-    return url_for(default_endpoint)
 
 def add_login_log(status, username, user=None, fail_reason=None):
     db.session.add(LoginLog(
@@ -6470,6 +6296,7 @@ def add_login_log(status, username, user=None, fail_reason=None):
         fail_reason=fail_reason
     ))
 
+
 @login_manager.unauthorized_handler
 def unauthorized():
     if wants_json_error_response():
@@ -6480,154 +6307,18 @@ def unauthorized():
     next_target = get_next_target()
     return redirect(url_for('login', next=next_target))
 
-# Bearer Token 续期与 last_used_at 刷新策略（BUG-2026-08-13-005）：
-# - LAST_USED_FLUSH_SECONDS：last_used_at 最多每 5 分钟写一次
-# - RENEW_THRESHOLD_SECONDS：仅当剩余有效期 < 1 天才顺延 7 天
-# - TOKEN_TTL_DAYS：每次续期固定 7 天
-LAST_USED_FLUSH_SECONDS = 300
-RENEW_THRESHOLD_SECONDS = 24 * 3600
-TOKEN_TTL_DAYS = 7
-
-# ==================== 访问令牌哈希存储（BUG-2026-09-19-004） ====================
-# ApiToken.token / PrintWorkstation.auth_token 统一改为 "sha256:<hex>" 前缀哈希存储，
-# 明文只在签发/重置的响应中一次性返显。校验先按哈希查，未命中再按明文兜底——
-# 命中存量明文行时原位升级为哈希（平滑迁移，客户端无感）。
-TOKEN_HASH_PREFIX = 'sha256:'
-
-
-def hash_access_token(plaintext):
-    """访问令牌 -> 数据库存储形式（sha256 哈希，带前缀标识）。"""
-    import hashlib
-    return TOKEN_HASH_PREFIX + hashlib.sha256(plaintext.encode('utf-8')).hexdigest()
-
-
-def is_hashed_access_token(stored):
-    """数据库存储值是否已是哈希格式（区分存量明文行）。"""
-    return isinstance(stored, str) and stored.startswith(TOKEN_HASH_PREFIX)
-
 
 # ==================== Permission ====================
-def get_bearer_user():
-    auth = request.headers.get('Authorization', '')
-    if not auth.startswith('Bearer '):
-        return None
-    token_value = auth.split(' ', 1)[1].strip()
-    if not token_value:
-        return None
-    token = ApiToken.query.filter_by(token=hash_access_token(token_value), revoked=False).first()
-    token_migrated = False
-    if not token:
-        legacy = ApiToken.query.filter_by(token=token_value, revoked=False).first()
-        if legacy:
-            token = legacy
-            token_migrated = True
-    if not token or token.expires_at < datetime.now():
-        return None
-    user = token.user
-    # B4: reject before migration/last-used renewal; password events revoke in their own transaction.
-    if not user or not user.is_active or getattr(user, 'must_change_password', False):
-        return None
-    if token_migrated:
-        token.token = hash_access_token(token_value)  # Eligible legacy token only; keep the existing migration.
-    now = datetime.now()
-    need_flush_last_used = (
-        token.last_used_at is None
-        or (now - token.last_used_at).total_seconds() >= LAST_USED_FLUSH_SECONDS
-    )
-    need_renew = (token.expires_at - now).total_seconds() < RENEW_THRESHOLD_SECONDS
-    if token_migrated or need_flush_last_used or need_renew:
-        try:
-            if need_flush_last_used:
-                token.last_used_at = now
-            if need_renew:
-                token.expires_at = now + timedelta(days=TOKEN_TTL_DAYS)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-    return token.user if token.user and token.user.is_active and not getattr(token.user, 'must_change_password', False) else None
+api_required = make_api_required(lambda: get_bearer_user())
+api_role_required = make_api_role_required(lambda: get_bearer_user())
+web_or_api_required = make_web_or_api_required(lambda: get_bearer_user())
+web_or_api_role_required = make_web_or_api_role_required(lambda: get_bearer_user())
 
-def api_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        user = get_bearer_user()
-        if not user:
-            return jsonify({'status': 'error', 'msg': 'Bearer Token 无效或已过期'}), 401
-        return f(user, *args, **kwargs)
-    return decorated_function
-
-def api_role_required(*roles):
-    """Require a bearer token user with one of the allowed business roles."""
-    allowed = set(roles or ())
-
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            user = get_bearer_user()
-            if not user:
-                return jsonify({'status': 'error', 'msg': 'Bearer Token 无效或已过期'}), 401
-            if user.role != 'admin' and user.role not in allowed:
-                return jsonify({'status': 'error', 'msg': '当前账号没有权限执行该操作'}), 403
-            return f(user, *args, **kwargs)
-        return decorated_function
-    return decorator
 
 def mobile_api_idempotent(endpoint):
     """Native clients share fenced content replay and atomic business/result commits."""
     from services.native_request_idempotency import native_request_idempotent
     return native_request_idempotent(endpoint)
-
-def web_or_api_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if current_user.is_authenticated:
-            from session_csrf import validate_session_write
-            error = validate_session_write()
-            if error is not None:
-                return error
-            return f(*args, **kwargs)
-        if get_bearer_user():
-            return f(*args, **kwargs)
-        return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
-    return decorated_function
-
-def web_or_api_role_required(*roles):
-    """Require a web session or bearer token user with one of the allowed business roles."""
-    allowed = set(roles or ())
-
-    # no-test:reason=装饰器工厂内部包装，由 web_or_api_role_required 的端点测试覆盖
-    def decorator(f):
-        # no-test:reason=装饰器包装函数，由 endpoint 测试覆盖
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            user = current_user if current_user.is_authenticated else None
-            if user is None:
-                user = get_bearer_user()
-            if user is None:
-                return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
-            if user.role != 'admin' and user.role not in allowed:
-                return jsonify({'status': 'error', 'success': False, 'msg': '当前账号没有权限执行该操作'}), 403
-            from session_csrf import validate_session_write
-            error = validate_session_write()
-            if error is not None:
-                return error
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator
-
-def role_required(*roles):
-    """Require one of the given roles for page access."""
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            if not current_user.is_authenticated:
-                flash('请先登录后再继续', 'warning')
-                return redirect(url_for('login', next=get_next_target()))
-            if current_user.role != 'admin' and current_user.role not in roles:
-                flash('当前账号没有权限访问该页面', 'danger')
-                return redirect(url_for('index'))
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator
 
 # 用户/认证/管理员控制台/操作审计（user_auth）域路由：register-on-app 模式，在此注册，
 # endpoint 名与 app.py 原实现一致。依赖 role_required 装饰器，须在其定义之后注册。
@@ -7529,7 +7220,8 @@ def validate_password_strength(password):
     """
     if not password:
         return False, '密码不能为空'
-    min_length = int(os.environ.get('PASSWORD_MIN_LENGTH', SYSTEM_CONFIG.get('PASSWORD_MIN_LENGTH', 6)))
+    raw_min_length = os.environ.get('PASSWORD_MIN_LENGTH')
+    min_length = int(raw_min_length) if raw_min_length not in (None, '') else int(app.config.get('PASSWORD_MIN_LENGTH', 6))
     if len(password) < min_length:
         return False, f'密码长度不能少于 {min_length} 位'
     return True, None
@@ -40599,6 +40291,8 @@ if __name__ == '__main__':
 
     try:
         with app.app_context():
+            if runtime_guard.server_database_lease_active():
+                backup_sqlite_on_startup()
             initialize_database()
         from startup_check import verify_schema_or_raise
         app.logger.info(verify_schema_or_raise(app, db))

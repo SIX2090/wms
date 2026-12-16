@@ -15,7 +15,7 @@ from waitress import serve
 
 # Repair task: AUDIT-FULL-20261016-001-F01
 # 必须在导入app（含启动DDL/回填）之前取得运行锁，恢复期间不能启动写库。
-from runtime_guard import hold_server_database_lease
+from runtime_guard import hold_server_database_lease, server_database_lease_active
 from pathlib import Path
 from services.runtime_status import preflight_runtime_identity
 
@@ -31,6 +31,7 @@ from app import (
     MaterialCategory,
     Unit,
     Supplier,
+    backup_sqlite_on_startup,
     initialize_database,
     run_due_wechat_share_jobs,
 )
@@ -193,6 +194,8 @@ def main():
     # Initialize schema and bootstrap admin during explicit server startup only.
     try:
         with app.app_context():
+            if server_database_lease_active():
+                backup_sqlite_on_startup()
             initialize_database()
             if os.environ.get("WMS_INIT_SAMPLE_DATA") == "1":
                 init_test_data()
