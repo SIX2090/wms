@@ -160,7 +160,32 @@ def test_request_scoped_system_settings_preload_uses_single_query(isolated_setti
             wms_app.db.session.rollback()
 
 
-def test_sales_selection_availability_and_add_pages_scoped_queries():
+@pytest.fixture(params=(False, True), ids=('warehouse-ledger', 'location-inventory'))
+def sales_selection_location_mode(request):
+    """每个案例设定实际使用的库存来源，不继承其他测试的全局配置。"""
+    import app as wms_app
+
+    key = 'location_management_enabled'
+    with wms_app.app.app_context():
+        wms_app.db.create_all()
+        row = wms_app.SystemSetting.query.filter_by(key=key).first()
+        previous = (row.value, row.updated_at) if row is not None else None
+        wms_app.set_system_setting(key, '1' if request.param else '0')
+        wms_app.db.session.commit()
+        assert wms_app.location_management_enabled() is request.param
+    try:
+        yield request.param
+    finally:
+        with wms_app.app.app_context():
+            row = wms_app.SystemSetting.query.filter_by(key=key).one()
+            if previous is None:
+                wms_app.db.session.delete(row)
+            else:
+                row.value, row.updated_at = previous
+            wms_app.db.session.commit()
+
+
+def test_sales_selection_availability_and_add_pages_scoped_queries(sales_selection_location_mode):
     """验证选单快照按物料过滤与全量口径等价，且新增销售出库页与入库页正常渲染不拉取无关供应商。"""
     import app as wms_app
     from services.sales_fulfillment import sales_dispatch_snapshot
@@ -176,9 +201,11 @@ def test_sales_selection_availability_and_add_pages_scoped_queries():
         if unit.id is None:
             wms_app.db.session.add(unit)
             wms_app.db.session.flush()
-        wh = wms_app.Warehouse.query.filter_by(code='WH-PG').first()
+        mode = 'BIN' if sales_selection_location_mode else 'LEDGER'
+        warehouse_code = f'WH-PG-{mode}'
+        wh = wms_app.Warehouse.query.filter_by(code=warehouse_code).first()
         if not wh:
-            wh = wms_app.Warehouse(code='WH-PG', name='性能成品仓', status='active', is_default=True)
+            wh = wms_app.Warehouse(code=warehouse_code, name=f'性能成品仓-{mode}', status='active', is_default=True)
             wms_app.db.session.add(wh)
             wms_app.db.session.flush()
         cust = wms_app.Customer.query.filter_by(code='C-PG').first()
@@ -204,8 +231,13 @@ def test_sales_selection_availability_and_add_pages_scoped_queries():
             wms_app.StockTransaction(material_id=m2.id, transaction_type='in', quantity=99,
                                      warehouse_id=wh.id, location=wh.name, operator_id=admin.id),
         ])
+        if sales_selection_location_mode:
+            wms_app.db.session.add_all([
+                wms_app.LocationInventory(material_id=m1.id, warehouse_id=wh.id, location='PG-01', quantity=20),
+                wms_app.LocationInventory(material_id=m2.id, warehouse_id=wh.id, location='PG-02', quantity=99),
+            ])
         so = wms_app.SalesOrder(
-            order_no='SO-PG-01', customer_id=cust.id, operator_id=admin.id,
+            order_no=f'SO-PG-{mode}', customer_id=cust.id, operator_id=admin.id,
             date=date(2026, 12, 16), warehouse=wh.name, warehouse_id=wh.id,
             status='confirmed', shipment_status='pending',
         )

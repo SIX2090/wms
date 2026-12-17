@@ -55,17 +55,22 @@ class CompletionBoundary(unittest.TestCase):
         session.rollback.side_effect = lambda: hit('rollback')
         query = Mock()
         query.filter_by.side_effect = lambda **kw: (hit('config'), Obj(first=lambda: Obj(id=4)))[1]
-        w = Obj(WechatShareConfig=Obj(query=query), _async_wechat_share_on_complete=lambda *a: hit('thread'))
+        def dispatch(app_ref, config_id, order_id, order_no):
+            # Exercise the registered Flask extension, not app's former module namespace.
+            self.assertIs(app_ref, app)
+            self.assertEqual((config_id, order_id, order_no), (4, 11, 'IN11'))
+            hit('thread')
+        app.extensions['wms_share_completed_receipt'] = dispatch
         order = Obj(id=11, order_no='IN11')
         ns = dict(app=app, saved_payload=None, db=Obj(session=session), order=order, id=11, force_submit=False,
                   auto_requisition=Obj(id=12, order_no='OUT12') if auto else None,
-                  WechatShareConfig=w.WechatShareConfig, completed_orders=[], skipped=[],
+                  WechatShareConfig=Obj(query=query), completed_orders=[], skipped=[],
                   log_operation=lambda *a, **kw: hit('log'), audit_checkpoint=None,
                   stage_stock_document_snapshot=lambda *a, **kw: hit('audit'),
                   g=g, json=json, jsonify=jsonify, api_error=lambda msg: (jsonify(msg=msg), 400))
         _compile_tail(ns, batch)
         stderr = patch.object(sys, 'stderr', None) if failure == 'warning' else nullcontext()
-        with app.test_request_context(), patch.dict(sys.modules, app=w), logger, stderr:
+        with app.test_request_context(), logger, stderr:
             if save:
                 receipt = Obj(response_json='')
                 g.web_document_receipt = (receipt, 'key')
@@ -90,6 +95,11 @@ class CompletionBoundary(unittest.TestCase):
                     self.assertEqual(result, (1, ['IN11'], []) if batch else 200)
                     self.assertEqual(events.count('commit'), 1)
                     self.assertLess(events.index('commit'), events.index('config'))
+                    if failure in ('thread', None):
+                        self.assertLess(events.index('config'), events.index('thread'))
+                        self.assertEqual(events.count('thread'), 1)
+                    else:
+                        self.assertNotIn('thread', events)
                     self.assertNotIn('rollback', events)
 
     def test_first_result_and_receipt(self):
