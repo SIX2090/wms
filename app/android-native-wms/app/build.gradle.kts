@@ -97,8 +97,9 @@ android {
         // 3.10.0(126)：按仓查单、分单位统计、扫码撤销与盘点草稿归属保护。
         // 3.10.1(127)：按登录会话重建首页草稿标记，修复 126 的 Compose Lint 错误。
         // 3.10.2(128)：127 已用于候选包，修正两位数版本比较后按新编号重新验收。
-        versionCode = 128
-        versionName = "3.10.2"
+        // 3.10.3(129)：128 已绑定已发布 APK 的摘要，新构建使用独立版本号。
+        versionCode = 129
+        versionName = "3.10.3"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

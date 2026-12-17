@@ -131,6 +131,27 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
             self.assertLess(workflow.index('--github-output'), workflow.index(step))
         self.assertLess(workflow.index('run: ./gradlew assembleRelease'), workflow.index('--github-output'))
 
+    def test_manual_rebuild_cannot_replace_the_reserved_v128_apk(self):
+        meta = dict(_ReleaseApi().meta, versionCode=128, versionName='3.10.2')
+        tag = 'android-apk-digest-v128'
+        tag_sha = 'd' * 40
+
+        def api(path, *, method='GET', data=None):
+            self.assertEqual('GET', method)
+            if path == '/git/ref/tags/' + tag:
+                return dict(object=dict(type='tag', sha=tag_sha))
+            if path == '/git/tags/' + tag_sha:
+                return dict(tag=tag, message='a' * 64)
+            self.fail(path)
+
+        with self.assertRaisesRegex(ValueError, r'versionCode 128.*SHA-256.*increment versionCode'):
+            _MODULE._candidate_distributable(meta, api, event='workflow_dispatch')
+
+        gradle = Path(__file__).resolve().parents[1] / 'app/android-native-wms/app/build.gradle.kts'
+        codes = re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', gradle.read_text('utf-8'), re.M)
+        self.assertEqual(1, len(codes))
+        self.assertGreater(int(codes[0]), meta['versionCode'], '已占用的版本号不能用于新包')
+
     def test_scheduled_build_skips_duplicate_release_when_version_already_reserved(self):
         meta = dict(_ReleaseApi().meta, versionCode=110, sha256='c' * 64)
         tag = 'android-apk-digest-v110'
