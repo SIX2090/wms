@@ -90,7 +90,8 @@ def test_generated_sales_number_collision_uses_same_conflict_response(sales_case
     first = post(clients[0], payload(ids, 'SO-GENERATED'), transport)
     assert first.status_code == 200
     assigned = first.get_json()['order_no']
-    monkeypatch.setattr(wms, 'generate_sales_order_no', lambda: assigned)
+    from routes import sales
+    monkeypatch.setattr(sales, 'generate_sales_order_no', lambda: assigned)
     with wms.app.app_context():
         before = snapshot()
     response = post(clients[1], payload(ids, second=True), transport)
@@ -107,7 +108,8 @@ def test_unrelated_integrity_failure_is_not_misreported_as_number_conflict(sales
     def fail_totals(order):
         raise IntegrityError('fixture unrelated constraint', {}, Exception('unrelated'))
 
-    monkeypatch.setattr(wms, 'recalculate_sales_order', fail_totals)
+    from routes import sales
+    monkeypatch.setattr(sales, 'recalculate_sales_order', fail_totals)
     response = post(clients[0], payload(ids, 'SO-UNRELATED'), 'json')
     assert response.status_code == 500
     assert response.get_json() == {'status': 'error', 'msg': '保存失败，请稍后重试'}

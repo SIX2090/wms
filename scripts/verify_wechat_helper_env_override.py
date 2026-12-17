@@ -310,7 +310,8 @@ def _static_checks(app_source: Path, route_source: Path) -> dict:
         route_text.count('_wechat_share_default_config') >= 4
         and 'config = config or _wechat_share_default_config()' in app_text
         and '    _wechat_share_default_config()' in app_text
-        and 'config = _wechat_share_default_config()' in print_alerts_text)
+        and 'config = actions.share_config()' in print_alerts_text
+        and 'share_config=lambda: _wechat_share_default_config()' in app_text)
     results['helper_configured_flag_untouched'] = (
         "bool((config.helper_url or '').strip() or os.environ.get('WMS_WECHAT_HELPER_URL', '').strip())"
         in route_text)

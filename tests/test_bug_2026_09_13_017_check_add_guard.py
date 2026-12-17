@@ -71,7 +71,8 @@ def test_rechecks_status_under_write_lock(scene, monkeypatch):
         calls.append(args)
         return None, False
 
-    monkeypatch.setattr(wms, "_acquire_order_write_lock", denied)
+    from routes import check as check_routes
+    monkeypatch.setattr(check_routes, "_acquire_order_write_lock", denied)
     result = document_post(client, f'/check/{check.id}/add_item', data={"material_id": material.id}).get_json()
     assert result["status"] == "error", result
     assert calls

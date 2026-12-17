@@ -65,12 +65,16 @@ def test_t3_smart_page_title_no_ai_claim():
 
 def test_t4_csv_export_header_matches_template():
     """T4: CSV 导出表头与模板表头必须一致（系统建议）。"""
-    src = _app_py()
-    assert "'系统建议'" in src, "app.py CSV 导出表头应为『系统建议』"
-    assert "f'近{days}天出库'" in src  # 定位导出代码块仍存在
-    # 导出列表里不得残留 'AI建议'
-    export_block = src[src.index("writer.writerow(["):]
-    assert "'AI建议'" not in export_block.split("writer.writerows")[0] or "'AI建议'" not in src
+    import ast
+
+    src = (APP_DIR / "routes" / "ai_inventory_reports.py").read_text(encoding="utf-8")
+    fn, = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef)
+           and n.name == "ai_replenishment_smart_page"]
+    export_block = ast.get_source_segment(src, fn)
+    header = export_block.split("writer.writerow([", 1)[1].split("])", 1)[0]
+    assert "'系统建议'" in header
+    assert "f'近{days}天出库'" in header
+    assert "'AI建议'" not in header
 
 
 def test_t5_document_anomaly_keeps_ai_label():

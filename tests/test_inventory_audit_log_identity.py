@@ -56,7 +56,8 @@ def test_get_recent_operation_logs(menu_documents, monkeypatch, kind, model, bus
                 options.setdefault('occurred_at', replacement.created_at + timedelta(seconds=1))
         return real_log_operation(operation_type, content, target_type, target_id, **options)
 
-    monkeypatch.setattr(w, 'log_operation', log_after_new_document)
+    from routes import in_order, out_order
+    monkeypatch.setattr(in_order if kind == 'in_order' else out_order, 'log_operation', log_after_new_document)
     response = (client.post(f'/{kind}/batch_delete', json={'ids': [reused_id]}) if batch
                 else client.post(f'/{kind}/{reused_id}/delete'))
     assert response.status_code == 200 and response.json['status'] == 'success'

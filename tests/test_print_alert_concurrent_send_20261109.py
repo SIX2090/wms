@@ -60,13 +60,20 @@ class PrintAlertConcurrentSend(unittest.TestCase):
             scope = {'db': types.SimpleNamespace(session=types.SimpleNamespace(add=logs.append, commit=lambda: None)),
                      'datetime': datetime, 'date': date, 'timedelta': timedelta,
                      '_render_alert_image': lambda _n: 'synthetic.png'}
+            models_parent = types.ModuleType('models'); models_parent.__path__ = []
+            wechat_models = types.ModuleType('models.wechat'); wechat_models.WechatShareLog = Log
+            scope.update(get_system_setting_bool=fake.get_system_setting_bool,
+                       get_system_setting_int=fake.get_system_setting_int,
+                       _print_alert_actions=lambda: types.SimpleNamespace(
+                           share_config=fake._wechat_share_default_config,
+                           share_image=lambda *args: fake._wechat_share_send_image(*args)))
             exec(compile(ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[])),
                          '<synthetic-alert-race>', 'exec'), scope)
             def worker():
                 try: scope['push_print_alert_wechat'](types.SimpleNamespace(id=1, title='synthetic'))
                 except Exception as exc: errors.append(exc)
             with patch.dict(sys.modules, {'app': fake, 'services': parent,
-                                         'services.print_alert_reserve': reserve_service}), \
+                                         'services.print_alert_reserve': reserve_service, 'models': models_parent, 'models.wechat': wechat_models}), \
                  patch('os.path.exists', return_value=False), patch('os.path.isfile', return_value=True), \
                  patch('os.path.getsize', return_value=1):
                 threads = [threading.Thread(target=worker) for _ in range(2)]

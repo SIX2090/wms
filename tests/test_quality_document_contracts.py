@@ -34,7 +34,8 @@ def test_subcontract_transition_rejects_concurrent_status_change(monkeypatch, ac
         order_id = order.id
         wms.db.session.add(wms.SubcontractProgress(subcontract_order_id=order_id, process_type="auto_receipt_close"))
         wms.db.session.commit()
-    lock = wms._acquire_order_write_lock
+    from routes import subcontract
+    lock = subcontract._acquire_order_write_lock
 
     def interleave(model, record_id, expected):
         assert model is wms.SubcontractOrder and record_id == order_id
@@ -42,7 +43,7 @@ def test_subcontract_transition_rejects_concurrent_status_change(monkeypatch, ac
         wms.db.session.commit()
         return lock(model, record_id, expected)
 
-    monkeypatch.setattr(wms, "_acquire_order_write_lock", interleave)
+    monkeypatch.setattr(subcontract, "_acquire_order_write_lock", interleave)
     response = _make_client().post(f"/subcontract/{order_id}/{action}")
     assert response.status_code == 409 and response.json["status"] == "error"
     with wms.app.app_context():

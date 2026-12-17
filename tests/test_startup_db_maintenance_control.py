@@ -137,3 +137,30 @@ def test_legacy_subprocess_fixture_explicitly_selects_upgrade_only_mode(filename
     assert flags=={'WMS_NO_DB_TOUCH':'0','WMS_SKIP_STARTUP_DB_UPGRADE':'1'}
     assert any(isinstance(n, ast.Constant) and isinstance(n.value, str)
                and 'app._run_explicit_startup_maintenance()' in n.value for n in ast.walk(tree))
+def test_material_route_registration_only_passes_existing_maintenance_reference():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / 'app' / 'app.py'
+    tree = ast.parse(source.read_text(encoding='utf-8-sig'))
+    call, = [n.value for n in tree.body if isinstance(n, ast.Expr)
+             and isinstance(n.value, ast.Call)
+             and isinstance(n.value.func, ast.Name)
+             and n.value.func.id == 'register_material_routes']
+    events, captured = [], {}
+
+    def ensure_index():
+        events.append('explicit call')
+        return True, []
+
+    def capture(_app, **bindings):
+        captured.update(bindings)
+
+    scope = dict(app=object(), register_material_routes=capture,
+                 ensure_material_dedupe_unique_index=ensure_index,
+                 MAX_REASONABLE_PRICE=1, MAX_REASONABLE_STOCK=1)
+    eval(compile(ast.Expression(call), '<actual material registration>', 'eval'), scope)
+    assert events == []
+    assert captured['ensure_material_dedupe_unique_index'] is ensure_index
+    assert captured['ensure_material_dedupe_unique_index']() == (True, [])
+    assert events == ['explicit call']

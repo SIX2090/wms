@@ -14,7 +14,8 @@ def test_failed_work_order_audit(engineering_case, monkeypatch):
     def fail(*args, **kwargs):
         reached.append(True)
         raise RuntimeError('synthetic audit failure')
-    monkeypatch.setattr(w, 'log_audit', fail)
+    from routes import work_order
+    monkeypatch.setattr(work_order, 'log_audit', fail)
     result = client.post('/work_order/add', json=_inputs(keys), headers={'X-Idempotency-Key':'create-wo'})
     assert reached and result.status_code >= 400
     with w.app.app_context():

@@ -2490,7 +2490,8 @@ register_material_routes(
     MAX_REASONABLE_STOCK=MAX_REASONABLE_STOCK,
     _save_material_image_from_url=lambda *a, **kw: _save_material_image_from_url(*a, **kw),
     _search_material_images_online=lambda *a, **kw: _search_material_images_online(*a, **kw),
-    ensure_material_dedupe_unique_index=lambda *a, **kw: ensure_material_dedupe_unique_index(*a, **kw),
+    # Route registration takes an operation reference; index work belongs to confirmed merge.
+    ensure_material_dedupe_unique_index=ensure_material_dedupe_unique_index,
     find_material_dedupe_conflicts=lambda *a, **kw: find_material_dedupe_conflicts(*a, **kw),
     merge_material_duplicates=lambda *a, **kw: merge_material_duplicates(*a, **kw),
 )

@@ -286,10 +286,10 @@ def test_product_receipt_keeps_its_fixed_twenty_line_pages(print_case):
 
 
 @pytest.mark.parametrize('priced', [False, True])
-def test_opening_stock_prints_only_the_selected_document_and_warehouse(print_case, monkeypatch, priced):
-    monkeypatch.setattr(w, 'price_dimension_enabled', lambda: priced)
+def test_opening_stock_prints_only_the_selected_document_and_warehouse(print_case, priced):
     client,docs,_=print_case
     with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1' if priced else '0')
         other=w.OpeningStockDoc(doc_no='QS-OTHER',warehouse_id=2);w.db.session.add(other);w.db.session.flush()
         w.db.session.add_all([w.OpeningStock(doc_id=other.id,material_id=1,warehouse_id=2,quantity=991),
                              w.OpeningStock(material_id=1,warehouse_id=None,quantity=888),

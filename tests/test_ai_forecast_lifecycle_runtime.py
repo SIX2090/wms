@@ -192,7 +192,7 @@ def test_real_isolated_backend_empty_envelope_is_accepted(monkeypatch):
         wms.db.drop_all(); wms.db.create_all()
         monkeypatch.setattr(wms, '_ai_capability_allowed', lambda capability, **kwargs: True)
         with wms.app.test_request_context('/api/ai/demand_forecast', method='POST', json={'forecast_days': 30}):
-            response = wms.api_demand_forecast.__wrapped__()
+            response = wms.app.view_functions['api_demand_forecast'].__wrapped__()
             assert response.status_code == 200
             body = response.get_json()
             assert body == {

@@ -239,7 +239,8 @@ class TestBugP16CompletedInOrderCannotDeleteDirectly:
             # mock update_purchase_order_status 抛异常，模拟 PO 状态更新失败
             def _boom(_po):
                 raise RuntimeError("模拟采购订单状态更新失败")
-            monkeypatch.setattr(app_module, "update_purchase_order_status", _boom)
+            from routes import in_order
+            monkeypatch.setattr(in_order, "update_purchase_order_status", _boom)
 
             client = _make_client()
             r = client.post("/in_order/batch_delete", json={"ids": [order_id]})

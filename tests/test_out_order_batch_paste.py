@@ -285,7 +285,8 @@ def test_database_exception_rolls_back_every_line(case, monkeypatch, point):
 
 def test_state_race_guard(case, monkeypatch):
     before = document_snapshot(case)
-    monkeypatch.setattr(app_module, '_acquire_order_write_lock', lambda *args: (None, False))
+    from routes import out_order
+    monkeypatch.setattr(out_order, '_acquire_order_write_lock', lambda *args: (None, False))
     assert post(case).status_code == 409
     assert document_snapshot(case) == before
 

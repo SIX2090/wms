@@ -111,7 +111,8 @@ def test_bom_item_changes_rollback_when_cost_recalculation_fails(bom_case, monke
     item_id = db.session.get(BOM, ids['bom']).items[0].id
     def fail_cost(*args, **kwargs):
         raise RuntimeError('isolated cost failure')
-    monkeypatch.setattr(app_module, 'calculate_bom_cost_value', fail_cost)
+    from routes import bom as bom_routes
+    monkeypatch.setattr(bom_routes, 'calculate_bom_cost_value', fail_cost)
     if action == 'add':
         response = document_post(client, f"/bom/{ids['bom']}/add_item",
                                data={'material_code':'B-M','quantity':'1','unit_id':ids['unit']})

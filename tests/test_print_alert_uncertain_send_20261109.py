@@ -103,6 +103,13 @@ class PrintAlertUncertainSend(unittest.TestCase):
             'datetime': datetime, 'date': date, 'timedelta': timedelta,
             '_render_alert_image': lambda _notification: str(self.image),
         }
+        self.models_parent = types.ModuleType('models'); self.models_parent.__path__ = []
+        self.wechat_models = types.ModuleType('models.wechat'); self.wechat_models.WechatShareLog = Log
+        namespace.update(get_system_setting_bool=self.fake_app.get_system_setting_bool,
+                   get_system_setting_int=self.fake_app.get_system_setting_int,
+                   _print_alert_actions=lambda: types.SimpleNamespace(
+                       share_config=self.fake_app._wechat_share_default_config,
+                       share_image=lambda *args: self.fake_app._wechat_share_send_image(*args)))
         exec(compile(ast.fix_missing_locations(ast.Module(body=[func], type_ignores=[])),
                      '<synthetic-alert>', 'exec'), namespace)
         self.push = namespace['push_print_alert_wechat']
@@ -110,7 +117,7 @@ class PrintAlertUncertainSend(unittest.TestCase):
     def run_case(self, status, code, message):
         self.fake_app._wechat_share_send_image = lambda *_args: (status, code, message)
         notification = types.SimpleNamespace(id=101, title='synthetic alert')
-        with patch.dict(sys.modules, {'app': self.fake_app}):
+        with patch.dict(sys.modules, {'app': self.fake_app, 'models': self.models_parent, 'models.wechat': self.wechat_models}):
             self.assertTrue(self.push(notification))
         with Session(self.engine) as session:
             logs = session.query(Log).all()

@@ -1723,7 +1723,6 @@ def register_out_order_routes(app):
         try:
             validate_command_body()
         except (ValidationError, ValueError):
-            from core.responses import api_error
             return api_error('此操作不接受额外参数', 400)
         locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending')
         if not ok:

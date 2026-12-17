@@ -194,12 +194,14 @@ def test_opening_delete_query_driver_error_does_not_undo_valid_reversal(audit_sc
         calls.append(True)
         return w.db.session.execute(text('SELECT * FROM synthetic_missing_balance_table')).all()
     # Page/revision reads also use balance queries, so arm only at the hint helper.
-    original_hint = w._opening_stock_negative_hint
+    from routes import opening_stock
+    from services import opening_lines
+    original_hint = opening_stock._opening_stock_negative_hint
     def failing_hint(lines):
         with monkeypatch.context() as scoped:
-            scoped.setattr(w, 'get_warehouse_stock_quantities', broken_balance)
+            scoped.setattr(opening_lines, 'get_warehouse_stock_quantities', broken_balance)
             return original_hint(lines)
-    monkeypatch.setattr(w, '_opening_stock_negative_hint', failing_hint)
+    monkeypatch.setattr(opening_stock, '_opening_stock_negative_hint', failing_hint)
     if mode == 'doc':
         response = document_post(audit_scene['client'], f'/opening_stock/{doc_id}/delete')
     elif mode == 'lines':

@@ -971,3 +971,4 @@ POST_SPLIT_BUGS['BUG-2026-12-17-003'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-17-004'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-17-005'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-17-006'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-17-007'] = 'fixed'  # code fix; production acceptance is tracked separately

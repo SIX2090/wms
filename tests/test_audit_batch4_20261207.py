@@ -198,7 +198,8 @@ def test_aud024_opening_stock_import_rejects_rows_over_limit(isolated_app, monke
     db.session.add(admin)
     db.session.commit()
 
-    monkeypatch.setattr(app_mod, 'import_max_rows', lambda: 2)
+    from routes import batch_import
+    monkeypatch.setattr(batch_import, 'import_max_rows', lambda: 2)
 
     wb = openpyxl.Workbook()
     ws = wb.active

@@ -27,7 +27,9 @@ def test_quick_actions_use_current_parent_warehouse(file_accounts, monkeypatch, 
         count = w.StockTransaction.query.count()
 
     locked = []
-    original_lock = w._acquire_order_write_lock
+    from routes import subcontract, subcontract_quick
+    owner = subcontract_quick if legacy else subcontract
+    original_lock = owner._acquire_order_write_lock
     def change_then_lock(*args, **kwargs):
         table = w.Warehouse.__table__ if change == 'disable' else w.SubcontractOrder.__table__
         key = ids['a'] if change == 'disable' else oid
@@ -37,7 +39,7 @@ def test_quick_actions_use_current_parent_warehouse(file_accounts, monkeypatch, 
         return original_lock(*args, **kwargs)
 
     if change != 'already_inactive':
-        monkeypatch.setattr(w, '_acquire_order_write_lock', change_then_lock)
+        monkeypatch.setattr(owner, '_acquire_order_write_lock', change_then_lock)
     if legacy:
         body = {'order_id': oid, 'material_id': mid, 'quantity': 1}
         if direction == 'issue':

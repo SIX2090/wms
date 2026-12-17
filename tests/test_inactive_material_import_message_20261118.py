@@ -35,7 +35,8 @@ def test_unexpected_import_error_does_not_expose_internal_details(import_state, 
     before = snapshot(ids)
     def fail(*args, **kwargs):
         raise ValueError('synthetic-internal-detail')
-    monkeypatch.setattr(w, '_find_or_create_material', fail)
+    from routes import after_sale_out
+    monkeypatch.setattr(after_sale_out, '_find_or_create_material', fail)
     response = post_file(client, [{}])
     assert response.status_code == 400
     assert response.json['status'] == 'error'

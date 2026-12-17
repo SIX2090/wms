@@ -39,7 +39,8 @@ def main():
 
     root = Path(__file__).resolve().parents[1]
     trees = {name: ast.parse((root / name).read_text(encoding='utf-8-sig'))
-             for name in ('app/app.py', 'app/core/audit.py', 'app/routes/in_order.py', 'app/routes/mobile.py')}
+             for name in ('app/core/audit.py', 'app/routes/in_order.py', 'app/routes/mobile.py',
+                          'app/services/inventory_checks.py')}
 
     def function(filename, name):
         found = [n for n in ast.walk(trees[filename]) if isinstance(n, ast.FunctionDef) and n.name == name]

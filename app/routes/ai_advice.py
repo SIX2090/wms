@@ -50,7 +50,6 @@ def register_ai_advice_routes(app, *,
         try:
             validate_command_body()
         except (ValidationError, ValueError):
-            from core.responses import api_error
             return api_error('此操作不接受额外参数', 400)
         from services.ai_report_analytics import compute_supplier_evaluation_metrics
 

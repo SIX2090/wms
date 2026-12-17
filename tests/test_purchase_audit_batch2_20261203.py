@@ -603,7 +603,8 @@ def test_d04_concurrent_close_and_complete_mutually_exclusive(monkeypatch, reque
             complete_committed = threading.Event()
             crit_results, crit_errors = {}, []
             orig_find_pending = find_pending_in_orders_for_purchase_order
-            orig_acquire_lock = w._acquire_order_write_lock
+            from routes import purchase_order
+            orig_acquire_lock = purchase_order._acquire_order_write_lock
             precheck_calls = {'n': 0}
 
             def _sim_find_pending(target_po_id):
@@ -620,7 +621,7 @@ def test_d04_concurrent_close_and_complete_mutually_exclusive(monkeypatch, reque
                 return orig_acquire_lock(model, record_id, *args, **kwargs)
 
             monkeypatch.setattr('services.in_order_completion.find_pending_in_orders_for_purchase_order', _sim_find_pending)
-            monkeypatch.setattr(w, '_acquire_order_write_lock', _sim_acquire_lock)
+            monkeypatch.setattr(purchase_order, '_acquire_order_write_lock', _sim_acquire_lock)
 
             def _crit_close():
                 try:

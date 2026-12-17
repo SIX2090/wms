@@ -236,7 +236,10 @@ def test_scan_rechecks_warehouse_after_batch_lock(monkeypatch, platform):
     client = _make_client()
     headers = _bearer(client)
     batch = _seed_check_order(source.name, 'CK-STALE-SCAN')
-    acquire = app_module._acquire_order_write_lock
+    from routes import mobile
+    from services import stock_primitives
+    lock_owner = stock_primitives if platform == "native" else mobile
+    acquire = lock_owner._acquire_order_write_lock
 
     def lock_after_warehouse_change(model, order_id, *args, **kwargs):
         locked, ok = acquire(model, order_id, *args, **kwargs)
@@ -245,7 +248,7 @@ def test_scan_rechecks_warehouse_after_batch_lock(monkeypatch, platform):
             locked.warehouse = target.name
         return locked, ok
 
-    monkeypatch.setattr(app_module, '_acquire_order_write_lock', lock_after_warehouse_change)
+    monkeypatch.setattr(lock_owner, '_acquire_order_write_lock', lock_after_warehouse_change)
     if platform == 'native':
         response = _post_stocktake(client, headers, source.name,
                                    [{'material_code': 'M001', 'actual_stock': 58}], batch.id)

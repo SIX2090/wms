@@ -464,3 +464,64 @@ def test_merge_then_unique_index_becomes_possible(tmp_path):
         con.commit()
         con.close()
     assert ensure_material_dedupe_unique_index(str(db_file))[0]
+def test_merge_invokes_index_only_after_authorized_commit_and_not_on_rollback(monkeypatch):
+    from sqlalchemy import event
+    from app import StockTransaction
+
+    client = _reset()
+    target = _seed('SYN-INDEX-KEEP', stock=28)
+    source = _seed('SYN-INDEX-MERGE', stock=2)
+    with app_module.app.app_context():
+        assert db.engine.url.database == ':memory:'
+        db.session.add_all([
+            StockTransaction(material_id=target, transaction_type='in', quantity=28),
+            StockTransaction(material_id=source, transaction_type='in', quantity=2),
+        ])
+        db.session.commit()
+        session_cls = type(db.session())
+
+    phases, index_calls = [], []
+    path = f'/material/{source}/merge'
+    payload = {'target_code': 'SYN-INDEX-KEEP', 'confirm': True, 'keep_alias': True}
+
+    def record_commit(_session):
+        phases.append('commit')
+
+    def observe_index_path():
+        assert db.engine.url.database == ':memory:'
+        index_calls.append((list(phases), db.session.get(Material, source) is None,
+                            db.session.get(Material, target).stock))
+        return None  # No index file or external database is opened by this probe.
+
+    def fail_after_write(*_args, **_kwargs):
+        db.session.get(Material, target).stock = 999
+        db.session.flush()
+        raise ValueError('synthetic rollback after write')
+
+    monkeypatch.setattr(app_module, '_resolve_sqlite_db_path', observe_index_path)
+    event.listen(session_cls, 'after_commit', record_commit)
+    try:
+        anonymous = app_module.app.test_client()
+        denied = anonymous.post(path, json=payload, headers=AJAX_HEADERS)
+        assert denied.status_code in (302, 401, 403)
+        preview = client.post(path, json=dict(payload, confirm=False), headers=AJAX_HEADERS)
+        assert preview.get_json()['status'] == 'preview'
+        assert index_calls == []
+
+        with monkeypatch.context() as patches:
+            patches.setattr(app_module, 'merge_material_duplicates', fail_after_write)
+            failed = _post_merge_with_preview(client, path, json=dict(payload), headers=AJAX_HEADERS)
+        assert failed.status_code == 400 and 'synthetic rollback after write' in failed.get_json()['msg']
+        assert index_calls == []
+        with app_module.app.app_context():
+            assert db.session.get(Material, source).stock == 2
+            assert db.session.get(Material, target).stock == 28
+
+        phases.clear()
+        completed = _post_merge_with_preview(client, path, json=dict(payload), headers=AJAX_HEADERS)
+        assert completed.get_json()['status'] == 'success', completed.get_json()
+        assert len(index_calls) == 1
+        commits, source_gone, stock = index_calls[0]
+        assert 'commit' in commits and source_gone and stock == 30
+    finally:
+        event.remove(session_cls, 'after_commit', record_commit)

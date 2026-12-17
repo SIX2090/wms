@@ -43,6 +43,16 @@ app_module.app.config["TESTING"] = True
 app_module.app.config["WTF_CSRF_ENABLED"] = False
 
 
+def _synthetic_png():
+    from io import BytesIO
+    from PIL import Image
+
+    result = BytesIO()
+    Image.new("RGB", (2, 2), "white").save(result, format="PNG")
+    result.seek(0)
+    return result
+
+
 def _seed_user(role: str) -> User:
     u = User(username=f"imgrole_{role}", role=role,
              password_hash=generate_password_hash("x"),
@@ -96,11 +106,10 @@ class TestMobileImageRole(unittest.TestCase):
             mat_id = mat.id
             tok_val = tok.token
 
-        from io import BytesIO
         with patch.object(app_module, "save_upload_image", return_value=("path/to/img.png", None)):
             with app_module.app.test_client() as c:
                 rv = c.post(f"/mobile/api/material_archive/{mat_id}/images",
-                            data={"image": (BytesIO(b"fakebytes"), "a.png")},
+                            data={"image": (_synthetic_png(), "a.png")},
                             headers={"Authorization": f"Bearer {tok_val}"},
                             content_type="multipart/form-data")
         # 允许 200 或 201
@@ -185,14 +194,13 @@ class TestMobileImageRole(unittest.TestCase):
             mat = _seed_material()
             mat_id = mat.id
 
-        from io import BytesIO
         with app_module.app.test_client() as c:
             with c.session_transaction() as sess:
                 sess["_user_id"] = str(admin_id)
             # 上传
             with patch.object(app_module, "save_upload_image", return_value=("path/b.png", None)):
                 rv_post = c.post(f"/mobile/api/material_archive/{mat_id}/images",
-                                 data={"image": (BytesIO(b"fake"), "b.png")},
+                                 data={"image": (_synthetic_png(), "b.png")},
                                  content_type="multipart/form-data")
             self.assertIn(rv_post.status_code, (200, 201), rv_post.get_json())
             self.assertTrue(rv_post.get_json().get("success"))

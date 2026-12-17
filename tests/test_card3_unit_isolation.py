@@ -245,6 +245,7 @@ def test_in_order_complete_wechat_share_isolated_from_commit_try():
                                       and n.name == "_finish_in_order")
 
     notify = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_notify_completed_in_order")
+    share_dispatch = "app_ref.extensions['wms_share_completed_receipt']"
     for fname, fnode in funcs.items():
         # 找到直接语句（不含嵌套 Try 内部）包含 db.session.commit() 的最内层 Try，
         # 以及直接语句包含 _async_wechat_share_on_complete 的最内层 Try，两者必须是不同 Try 块。
@@ -262,7 +263,7 @@ def test_in_order_complete_wechat_share_isolated_from_commit_try():
         ]
         share_try_nodes = [
             node for node in ast.walk(notify)
-            if isinstance(node, ast.Try) and _direct_contains(node.body, "_async_wechat_share_on_complete")
+            if isinstance(node, ast.Try) and _direct_contains(node.body, share_dispatch)
         ]
         assert commit_try_nodes, f"{fname} 未找到直接包含 db.session.commit() 的 try 块"
         assert share_try_nodes, f"{fname} 未找到独立的微信即时分享 try 块"
@@ -271,10 +272,12 @@ def test_in_order_complete_wechat_share_isolated_from_commit_try():
         dispatches = [n for n in calls if ast.unparse(n.func) == "_notify_completed_in_order"]
         assert len(commits) == len(dispatches) == 1
         assert commits[0].lineno < dispatches[0].lineno
+        assert share_dispatch not in ast.unparse(fnode)
         assert "_async_wechat_share_on_complete" not in ast.unparse(fnode)
         assert "WechatShareConfig" not in ast.unparse(fnode)
         for c_try in commit_try_nodes:
-            assert not _direct_contains(c_try.body, "_async_wechat_share_on_complete"), f"{fname} 提交 try 块内仍混入即时分享"
+            assert not _direct_contains(c_try.body, share_dispatch), f"{fname} 提交 try 块内仍混入即时分享"
+            assert not _direct_contains(c_try.body, "_async_wechat_share_on_complete")
             assert not _direct_contains(c_try.body, "WechatShareConfig"), f"{fname} 提交 try 块内仍混入即时分享配置查询"
         for s_try in share_try_nodes:
             assert _direct_contains(s_try.body, "WechatShareConfig")

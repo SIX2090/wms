@@ -132,7 +132,8 @@ def test_t2_scope_all_over_limit_rejected(monkeypatch):
     _client()
     _seed_material("A001", stock_in_wh=1.0, warehouse=wh)
     _seed_material("B002")
-    monkeypatch.setattr(app_module, "import_max_rows", lambda: 1)
+    from routes import check as check_routes
+    monkeypatch.setattr(check_routes, "import_max_rows", lambda: 1)
     client = app_module.app.test_client()
     client.post("/login", data={"username": "admin", "password": "admin"})
     before = InventoryCheck.query.count()

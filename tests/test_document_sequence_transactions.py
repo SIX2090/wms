@@ -110,7 +110,8 @@ def test_reserve_document_number_keeps_each_month_sequence(sequence_case, monkey
         def now(cls, tz=None):
             return datetime(2026, cls.month, 10, tzinfo=tz)
 
-    monkeypatch.setattr(w, 'datetime', Clock)
+    from services import order_numbering
+    monkeypatch.setattr(order_numbering, 'datetime', Clock)
     assert w.generate_order_no('IN') == 'IN26110001'
     w.db.session.commit()
     Clock.month = 12

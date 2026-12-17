@@ -233,7 +233,8 @@ def test_export_and_print_consume_recorded_amount_after_note_save(money_case,mon
     values=list(load_workbook(io.BytesIO(response.data),data_only=True).active.values)
     assert len(values)==2 and values[1][10:13]==(1.15,3.5,4.02)
     captured=[]
-    monkeypatch.setattr(w,'_render_generic_document_print',lambda data:captured.append(data) or w.jsonify({'status':'success'}))
+    from routes import after_sale_out
+    monkeypatch.setattr(after_sale_out,'_render_generic_document_print',lambda data:captured.append(data) or w.jsonify({'status':'success'}))
     response=c.client.get(f'/after_sale_out/{oid}/print')
     assert response.status_code==200 and len(captured)==1
     assert captured[0]['rows'][0]['amount']==4.02

@@ -190,7 +190,8 @@ def test_bom_commands_fail_atomically_when_existing_short_lock_fails(money_case,
     c = money_case
     seed(c)
     before = snapshot(c)
-    monkeypatch.setattr(c.w, '_acquire_order_write_lock', lambda *args: (None, False))
+    from routes import bom as bom_routes
+    monkeypatch.setattr(bom_routes, '_acquire_order_write_lock', lambda *args: (None, False))
     response = c.client.post(f'/bom/{c.ids["bom"]}/{command}', json={'warehouse_id': c.wh1})
     assert response.status_code == 409, response.json
     assert snapshot(c) == before

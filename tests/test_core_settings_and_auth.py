@@ -104,8 +104,8 @@ def test_get_system_setting(monkeypatch):
             cls.calls += 1
             return SimpleNamespace(first=lambda: _FakeRow(store[key]) if key in store else None)
 
-    import models
-    monkeypatch.setattr(models, 'SystemSetting', SimpleNamespace(query=_FakeQuery))
+    from core import setting_record
+    monkeypatch.setattr(setting_record, 'SystemSetting', SimpleNamespace(query=_FakeQuery))
 
     with mini.test_request_context('/'):
         assert core_settings.get_system_setting('k1', 'd') == 'v1'
@@ -132,8 +132,8 @@ def test_set_system_setting(monkeypatch):
                 with_for_update=lambda: SimpleNamespace(first=lambda: existing.get(key))
             )
 
-    import models
-    monkeypatch.setattr(models, 'SystemSetting', type('FakeSetting', (_FakeRow,), {'query': _FakeQuery}))
+    from core import setting_record
+    monkeypatch.setattr(setting_record, 'SystemSetting', type('FakeSetting', (_FakeRow,), {'query': _FakeQuery}))
     monkeypatch.setattr(core_settings.db.session, 'add', lambda obj: added.append(obj))
 
     with mini.test_request_context('/'):
@@ -313,8 +313,8 @@ def test_ensure_default_system_settings(monkeypatch):
         def __init__(self, key, value, remark):
             self.key, self.value, self.remark = key, value, remark
 
-    import models
-    monkeypatch.setattr(models, 'SystemSetting', _FakeSetting)
+    from core import setting_record
+    monkeypatch.setattr(setting_record, 'SystemSetting', _FakeSetting)
     monkeypatch.setattr(core_settings.db.session, 'add', lambda obj: added.append(obj))
     monkeypatch.setattr(core_settings.db.session, 'commit', lambda: committed.append(True))
 

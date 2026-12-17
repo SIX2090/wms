@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 check = runpy.run_path(str(ROOT / 'scripts/verify_wms_bugs.py'))['check_numbering_complete_suffix']
-SOURCE = (ROOT / 'app/app.py').read_text(encoding='utf-8-sig')
+SOURCE = (ROOT / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig')
 
 
 def test_check_numbering_complete_suffix():

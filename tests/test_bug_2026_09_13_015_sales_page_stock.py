@@ -105,7 +105,7 @@ def test_analysis_cache_reuses_warehouse_id_across_aliases(scene, monkeypatch):
         calls.append(warehouse.id)
         return original(warehouse)
 
-    monkeypatch.setattr(wms, "get_warehouse_stock_quantities", counted)
+    monkeypatch.setattr(sales, "get_warehouse_stock_quantities", counted)
     with wms.app.test_request_context():
         cache = {}
         stock = sales._sales_analysis_stock(orders[0], cache)

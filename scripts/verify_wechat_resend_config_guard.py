@@ -236,7 +236,9 @@ def _static_checks(found: ast.FunctionDef, source: Path) -> dict:
     app_py = (ROOT / 'app' / 'app.py').read_text(encoding='utf-8')
     print_alerts = (ROOT / 'app' / 'routes' / 'print_alerts.py').read_text(encoding='utf-8')
     results['app_py_default_config_untouched'] = 'config = config or _wechat_share_default_config()' in app_py
-    results['print_alert_default_config_untouched'] = 'config = _wechat_share_default_config()' in print_alerts
+    results['print_alert_default_config_untouched'] = (
+        'config = actions.share_config()' in print_alerts
+        and 'share_config=lambda: _wechat_share_default_config()' in app_py)
     return results
 
 

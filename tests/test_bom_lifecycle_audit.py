@@ -84,7 +84,8 @@ def test_bom_draft_location_required_only_when_enabled(bom_case, monkeypatch):
     import app as app_module
     client, ids = bom_case
     warehouse()
-    monkeypatch.setattr(app_module, 'location_management_enabled', lambda:True)
+    from routes import bom as bom_routes
+    monkeypatch.setattr(bom_routes, 'location_management_enabled', lambda: True)
     assert client.post(f"/bom/{ids['bom']}/create_requisition", json={}).status_code == 400
     response = client.post(f"/bom/{ids['bom']}/create_requisition", json={'location':'A-01'})
     assert response.status_code == 200

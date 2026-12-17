@@ -172,8 +172,8 @@ class TestFixDidNotWeakenTheGate:
                 % (code, offenders)
             )
 
-    def test_t3b_non_model_assertions_still_target_app_py(self):
-        """非模型判据（路由/helper/模板）仍只查 app_py —— 不得被顺手放宽。
+    def test_t3b_non_model_assertions_still_target_exact_owners(self):
+        """非模型判据指向实际路由/业务模块，不能放宽到无关源码。
 
         注意：路由类断言在源码里用**双引号**包裹（因为内含单引号），
         这里按源码原样匹配。
@@ -181,11 +181,11 @@ class TestFixDidNotWeakenTheGate:
         src = SCRIPT.read_text(encoding="utf-8")
         probes = {
             "AI-DOCUMENT-JOB-MODELS-001": [
-                '''"@app.route('/ai/document_jobs')" in app_py''',
+                '''"@app.route('/ai/document_jobs')" in job_routes''',
                 '''"def _ai_record_document_job" in app_py''',
             ],
             "AI-CONTROLLED-AGENTS-001": [
-                '''"@app.route('/ai/agent_tasks')" in app_py''',
+                '''"@app.route('/ai/agent_tasks')" in agent_routes''',
                 "'def _ai_run_warehouse_patrol_agent' in app_py",
             ],
             "AI-IDEMPOTENCY-001": [

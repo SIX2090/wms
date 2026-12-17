@@ -99,7 +99,7 @@ def test_backend_order_payload_field_names():
     DTO 与后端靠字段名对齐，不靠类型系统——后端改名而前端不改，
     Gson 会把字段静默填成 null，界面只是空白、日志里啥也看不到。
     """
-    src = _read(ROOT / "app" / "app.py")
+    src = _read(ROOT / "app" / "services" / "mobile_payloads.py")
 
     m = re.search(r"def _in_order_payload\(order\):([\s\S]*?)\ndef ", src)
     assert m, "未找到 _in_order_payload"

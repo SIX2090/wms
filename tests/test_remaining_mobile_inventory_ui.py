@@ -29,7 +29,8 @@ def test_saved_document_rows_use_warehouse_facts(scene, monkeypatch, kind, legac
         wms.db.session.add(wms.TransferOrderItem(transfer_order_id=order.id,material_id=material.id,quantity=1))
         renderer=wms._render_transfer_form
     wms.db.session.commit()
-    monkeypatch.setattr(wms, 'render_template', lambda name, **data:data)
+    from services import document_forms
+    monkeypatch.setattr(document_forms, 'render_template', lambda name, **data:data)
     with wms.app.test_request_context():
         login_user(wms.User.query.filter_by(username='reviewer').one())
         data=renderer(order)
@@ -132,7 +133,8 @@ def test_transfer_display_prefers_warehouse_over_bin(scene,monkeypatch):
     wms.db.session.add(order);wms.db.session.flush()
     wms.db.session.add(wms.TransferOrderItem(transfer_order_id=order.id,material_id=material.id,quantity=1))
     wms.db.session.commit()
-    monkeypatch.setattr(wms,'render_template',lambda name,**data:data)
+    from services import document_forms
+    monkeypatch.setattr(document_forms,'render_template',lambda name,**data:data)
     with wms.app.test_request_context():
         login_user(wms.User.query.filter_by(username='reviewer').one())
         data=wms._render_transfer_form(order)

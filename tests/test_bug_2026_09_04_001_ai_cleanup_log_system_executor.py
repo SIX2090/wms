@@ -157,4 +157,6 @@ def test_notifications_preview_no_longer_writes_zero(app_ctx):
     assert "executed_by=0,  # 系统自动执行" not in src
     # 执行代码必须引用解析函数取值
     assert "executed_by=executor_id" in src
-    assert "_ai_dr_resolve_system_executor_id" in src
+    assert "executor_id = retention_executor_id()" in src
+    app_source = (ROOT / "app" / "app.py").read_text(encoding="utf-8")
+    assert "retention_executor_id=lambda: _ai_dr_resolve_system_executor_id()" in app_source

@@ -361,7 +361,20 @@ def test_native_voice_llm_success_and_redirect_stop(monkeypatch):
     fake_app._ai_llm_model = lambda: 'synthetic-model'
     fake_app._ai_llm_timeout_seconds = lambda: 9
     monkeypatch.setitem(sys.modules, 'app', fake_app)
-    call = extracted_app_function('_voice_llm_chat', {'safe_ai_post': safe_http.post}, 'app/routes/native_api.py')
+    def native_api_bindings():
+        from types import SimpleNamespace
+
+        return SimpleNamespace(**{
+            field: getattr(fake_app, '_' + field)
+            for field in ('ai_llm_configured', 'ai_llm_endpoint', 'ai_llm_headers',
+                          'ai_llm_model', 'ai_llm_timeout_seconds')
+        })
+
+    call = extracted_app_function(
+        '_voice_llm_chat',
+        {'safe_ai_post': safe_http.post, 'native_api_bindings': native_api_bindings},
+        'app/routes/native_api.py',
+    )
     assert call('synthetic prompt') == 'synthetic result'
     assert call('synthetic prompt') is None
     assert len(adapter.requests) == 2 and adapter.options[0]['timeout'] == 9

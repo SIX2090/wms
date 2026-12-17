@@ -88,7 +88,8 @@ def test_second_subcontract_can_be_created(audit_case, monkeypatch, year, month)
         def now(cls, tz=None):
             return cls(year, month, 15, 12, 0, 0, tzinfo=tz)
 
-    monkeypatch.setattr(m, 'datetime', FixedDateTime)
+    from services import order_numbering
+    monkeypatch.setattr(order_numbering, 'datetime', FixedDateTime)
     prefix = f'SC{year % 100:02d}{month:02d}'
     with m.app.app_context():
         m.db.session.get(m.SubcontractOrder, ids['order']).order_no = prefix + '0001'

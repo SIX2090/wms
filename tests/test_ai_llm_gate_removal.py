@@ -48,7 +48,7 @@ app_module.app.config["WTF_CSRF_ENABLED"] = False
 class TestAiLlmGateRemoval:
     def test_t1_no_hard_llm_gate_in_stats_endpoints(self):
         """T1：统计型端点的「请先配置大模型」硬门禁必须清零。"""
-        src = APP_PY.read_text(encoding="utf-8")
+        src = (APP_DIR / "routes" / "ai_advice.py").read_text(encoding="utf-8")
         assert "请先在系统设置中配置大模型API" not in src, (
             "统计型端点仍存在 _ai_llm_configured 硬门禁（WMS-AI-GATE-001 回退）"
         )
