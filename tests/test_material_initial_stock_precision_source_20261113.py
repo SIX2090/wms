@@ -28,7 +28,7 @@ def source_function(filename, name):
     initial_source_functions[key] = node
     return node
 extras = [source_function('app/utils.py', 'parse_float_value'),
-          source_function('app/app.py', 'parse_bounded_number'),
+          source_function('app/services/mobile_lines.py', 'parse_bounded_number'),
           source_function('app/services/stock_primitives.py', '_stock_location_from_warehouse'),
           source_function('app/services/stock_primitives.py', 'resolve_inventory_warehouse_id'),
           source_function('app/services/stock_primitives.py', 'add_stock_transaction'),

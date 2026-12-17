@@ -13,7 +13,7 @@ def synthetic_user_loader(user_id):
     return db.session.get(ns['User'],int(user_id))
 extract('app/services/stock_primitives.py','get_default_warehouse')
 extract('app/core/responses.py','api_error')
-extract('app/app.py','resolve_item_contract')
+extract('app/services/document_line_values.py','resolve_item_contract')
 extract('app/services/document_stock_audit.py','stage_order_audit')
 extract('app/services/document_stock_audit.py','snapshot_audit_row')
 extract('app/services/document_stock_audit.py','stage_stock_document_snapshot')

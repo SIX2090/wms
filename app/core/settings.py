@@ -70,7 +70,7 @@ def get_system_setting(key, default=''):
             return default if value is None else value
         if getattr(req, '_wms_system_setting_cache_loaded', False):
             return default
-    from models import SystemSetting
+    from core.setting_record import SystemSetting
 
     # 真实 SQLAlchemy 请求上下文：1 次查全表（仅十余行）装满本次请求缓存，零跨请求脏读
     if (
@@ -111,7 +111,7 @@ def get_system_setting(key, default=''):
 
 def set_system_setting(key, value):
     """写入系统设置项（加行锁防并发覆盖，并同步更新当前请求级缓存）。"""
-    from models import SystemSetting
+    from core.setting_record import SystemSetting
 
     try:
         # SYS-AUDIT-011：加行锁防止并发保存 last-write-wins
@@ -292,7 +292,7 @@ def get_grouped_system_settings():
 
 def ensure_default_system_settings():
     """为缺失的已注册系统设置补齐默认值（幂等）。"""
-    from models import SystemSetting
+    from core.setting_record import SystemSetting
 
     changed = False
     for key, definition in _SYSTEM_SETTING_DEFINITIONS.items():

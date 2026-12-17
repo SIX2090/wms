@@ -44,8 +44,8 @@ def test_route_permission_and_chain():
     """权限与 document_ocr 一致；识别复用 _ai_call_llm_vision。"""
     body = _read(ROUTE_PY)
     assert "_web_or_api_role_required('warehouse', 'purchase')" in body
-    assert "from app import (" in body or "_ai_call_llm_vision" in body
-    assert "_ai_call_llm_vision" in body, "必须复用视觉调用链路"
+    assert "call_vision=actions.call_vision" in body
+    assert "call_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw)" in _read(APP_PY), "必须复用视觉调用链路"
     # 不做草稿创建（导出场景跳过建单）
     assert "_ai_create_draft_from_extracted" not in body
 
@@ -119,4 +119,5 @@ def test_decorator():
     """A9：本地权限装饰器存在（web session / Bearer 双通道）。"""
     body = _read(ROUTE_PY)
     assert "def _web_or_api_role_required(" in body
-    assert "get_bearer_user" in body
+    assert "_excel_actions().bearer_user()" in body
+    assert "bearer_user=lambda: get_bearer_user()" in _read(APP_PY)

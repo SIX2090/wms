@@ -291,18 +291,20 @@ class _FakeQuery:
 
 
 def test_resolve_excel_template(monkeypatch):
+    import models
+
     sentinel = SimpleNamespace(id=1, name='模板')
     fake_module = SimpleNamespace(
         ExcelPrintTemplate=SimpleNamespace(
             query=_FakeQuery(result=sentinel), updated_at=None))
-    monkeypatch.setitem(sys.modules, 'app', fake_module)
+    monkeypatch.setattr(models, 'ExcelPrintTemplate', fake_module.ExcelPrintTemplate)
     assert dpe.resolve_excel_template('document', 'transfer') is sentinel
     # ORM 查询异常（无应用上下文/表缺失）→ 回退 None 而非抛错
     broken_module = SimpleNamespace(
         ExcelPrintTemplate=SimpleNamespace(
             query=_FakeQuery(exc=RuntimeError('no app context')),
             updated_at=None))
-    monkeypatch.setitem(sys.modules, 'app', broken_module)
+    monkeypatch.setattr(models, 'ExcelPrintTemplate', broken_module.ExcelPrintTemplate)
     assert dpe.resolve_excel_template('document', 'transfer') is None
 
 

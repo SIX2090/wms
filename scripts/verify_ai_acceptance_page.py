@@ -6,7 +6,7 @@ from pathlib import Path
 
 # AI_TASK: AI-R18-F02
 ROOT = Path(__file__).resolve().parents[1]
-APP = (ROOT / "app" / "app.py").read_text(encoding="utf-8")
+APP = (ROOT / "app/routes/ai_overview.py").read_text(encoding="utf-8")
 PAGE = (ROOT / "app" / "templates" / "ai_acceptance.html").read_text(encoding="utf-8")
 
 

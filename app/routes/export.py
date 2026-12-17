@@ -7,8 +7,7 @@
 # （如 export_in_order），与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（模型、_workbook_response、_get_order_list_filters 等）在各路由
-#   函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -23,10 +22,25 @@ from routes.batch_import import IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES
 from services.price_visibility import PricePurpose, can_expose_price
 from utils import require_role
 
+from core.responses import api_error
+from core.settings import get_system_setting_bool, price_dimension_enabled
+from models import (
+    AfterSaleOutOrder, AfterSaleOutOrderItem, InOrder, InOrderItem, Material, PurchaseRequest,
+    PurchaseRequestItem, Warehouse,
+)
+from services.document_filters import (
+    _apply_header_or_item_contract_filters, _apply_in_order_search, _apply_order_partner_text_filter,
+    _apply_purchase_request_search, _apply_status_date_filters, _get_order_list_filters,
+    _status_from_search_keyword,
+)
+from services.import_rows import _workbook_response
+from services.report_catalog import _status_label
+from services.stock_primitives import resolve_request_warehouse
+from services.warehouse_scope import _warehouse_document_match_clause
+
 
 def _other_order_paste_template(*, inbound):
     from openpyxl import Workbook
-    from app import get_system_setting_bool
 
     workbook = Workbook()
     sheet = workbook.active
@@ -66,7 +80,6 @@ def register_export_routes(app):
     @app.route('/export/template/requisition')
     @login_required
     def export_requisition_template():
-        from app import _workbook_response
         return _workbook_response(
             'requisition_template.xlsx',
             '工单领料导入模板',
@@ -78,7 +91,6 @@ def register_export_routes(app):
     @app.route('/subcontract/download_template')
     @login_required
     def export_subcontract_template():
-        from app import _workbook_response
         return _workbook_response(
             'subcontract_template.xlsx',
             '委外加工导入模板',
@@ -90,7 +102,6 @@ def register_export_routes(app):
     @app.route('/subcontract_issue/download_template')
     @login_required
     def export_subcontract_issue_template():
-        from app import _workbook_response
         return _workbook_response(
             'subcontract_issue_template.xlsx',
             '委外发料导入模板',
@@ -102,7 +113,6 @@ def register_export_routes(app):
     @app.route('/subcontract_receive/download_template')
     @login_required
     def export_subcontract_receive_template():
-        from app import _workbook_response
         return _workbook_response(
             'subcontract_receive_template.xlsx',
             '委外入库导入模板',
@@ -113,7 +123,6 @@ def register_export_routes(app):
     @app.route('/export/template/adjustment')
     @login_required
     def export_adjustment_template():
-        from app import _workbook_response
         return _workbook_response(
             'adjustment_template.xlsx',
             '库存调整导入模板',
@@ -124,7 +133,6 @@ def register_export_routes(app):
     @app.route('/export/template/check')
     @login_required
     def export_check_template():
-        from app import _workbook_response
         return _workbook_response(
             'check_template.xlsx',
             '库存盘点导入模板',
@@ -135,7 +143,6 @@ def register_export_routes(app):
     @app.route('/export/template/purchase_request')
     @login_required
     def export_purchase_request_template():
-        from app import _workbook_response
         return _workbook_response(
             'purchase_request_template.xlsx',
             '采购申请导入模板',
@@ -146,7 +153,6 @@ def register_export_routes(app):
     @app.route('/export/template/purchase_order')
     @login_required
     def export_purchase_order_template():
-        from app import _workbook_response
         return _workbook_response(
             'purchase_order_template.xlsx',
             '采购单导入模板',
@@ -161,19 +167,6 @@ def register_export_routes(app):
     def export_in_order():
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload
-        from app import (
-            InOrder,
-            InOrderItem,
-            Material,
-            _apply_header_or_item_contract_filters,
-            _apply_order_partner_text_filter,
-            _apply_in_order_search,
-            _apply_status_date_filters,
-            _get_order_list_filters,
-            _warehouse_document_match_clause,
-            price_dimension_enabled,
-            resolve_request_warehouse,
-        )
         from db import db
         from utils import _sanitize_excel_cell
         show_price = can_expose_price(
@@ -223,7 +216,6 @@ def register_export_routes(app):
         )
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error and request.args.get('warehouse_id'):
-            from app import api_error
             return api_error(warehouse_error, 400)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）
@@ -267,16 +259,6 @@ def register_export_routes(app):
     def export_purchase_request():
         from openpyxl import Workbook
         from sqlalchemy.orm import selectinload
-        from app import (
-            Material,
-            PurchaseRequest,
-            PurchaseRequestItem,
-            _apply_purchase_request_search,
-            _apply_status_date_filters,
-            _get_order_list_filters,
-            _status_label,
-            price_dimension_enabled,
-        )
         from utils import _sanitize_excel_cell
         show_price = can_expose_price(
             PricePurpose.EXPORT_CSV_EXCEL,
@@ -352,20 +334,10 @@ def register_export_routes(app):
     def export_after_sale_out():
         from openpyxl import Workbook
         from sqlalchemy.orm import selectinload
-        from app import (
-            AfterSaleOutOrder,
-            AfterSaleOutOrderItem,
-            Material,
-            Warehouse,
-            _apply_status_date_filters,
-            _get_order_list_filters,
-            _status_from_search_keyword,
-        )
         from db import db
         from utils import _sanitize_excel_cell
         wb = Workbook()
         ws = wb.active
-        from app import price_dimension_enabled
         from models import DocumentPushLine
         from services.sales_returns import original_return_boxes
         from services.document_contracts import line_terms

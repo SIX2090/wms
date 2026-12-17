@@ -30,14 +30,10 @@ from doc_print_excel import (
     render_doc_excel_print,
 )
 from routes.purchase_order import purchase_order_read_required
-from services.print_registry import build_doc_print_role_map, build_doc_route_models, resolve_print_model
+from services.print_registry import DOC_PRINT_ROLE_MAP, DOC_ROUTE_MODELS as _DOC_ROUTE_MODELS, resolve_print_model
 from utils import require_role
 
-# AUD-010：单据动态 Excel 打印与预览统一由唯一注册表按业务域派生最小读角色与模型映射
-DOC_PRINT_ROLE_MAP = build_doc_print_role_map()
-
-# target_code → (URL 前缀, app 模块中的模型名)
-_DOC_ROUTE_MODELS = build_doc_route_models()
+from models import ExcelPrintTemplate
 
 _XLSX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -45,7 +41,7 @@ _XLSX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 def _make_doc_print_excel_view(flask_app, target_code, model_name):
     """生成单据 Excel 模板打印视图（闭包绑定 target_code/模型名）。"""
     def _view(id):
-        import app as app_module
+        from core.responses import api_error
         model = resolve_print_model(model_name)
         if model is None:
             abort(404)
@@ -64,12 +60,12 @@ def _make_doc_print_excel_view(flask_app, target_code, model_name):
                 **extra_kwargs,
             )
         except PrintFieldError as exc:
-            return app_module.api_error(str(exc), 400)
+            return api_error(str(exc), 400)
         except Exception as exc:
             if target_code != 'purchase_request':
                 raise
             flask_app.logger.warning('采购申请Excel模板无法读取：%s', exc)
-            return app_module.api_error('Excel模板无法读取，请在模板中心重新保存，或使用网页打印', 400)
+            return api_error('Excel模板无法读取，请在模板中心重新保存，或使用网页打印', 400)
         if result is None:
             abort(404)
         output, filename = result
@@ -113,7 +109,6 @@ def register_doc_print_excel_routes(app):
             target_type = 'report'
         else:
             abort(404)
-        from app import ExcelPrintTemplate
         from print_fill import template_file_abspath
         import os
         rows = ExcelPrintTemplate.query.filter_by(

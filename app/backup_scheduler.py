@@ -53,9 +53,8 @@ def run_daily_backup(app) -> Path:
     任何失败都抛异常（由调度器 job 包装层记录 logger.exception）——
     备份失败必须可见，绝不能静默跳过。
     """
-    # 延迟导入：避免模块加载期循环依赖（app.py 在导入本模块前尚未就绪）。
-    from app import get_database_file_path
-    return run_backup_for_source(get_database_file_path())
+    paths = app.extensions['wms_maintenance_paths']
+    return run_backup_for_source(paths.backup_source())
 
 
 def _read_daily_record():

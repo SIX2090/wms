@@ -133,6 +133,7 @@ def main():
 
     root = Path(__file__).resolve().parents[1]
     app_tree = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    line_helpers = ast.parse((root / 'app/services/document_line_values.py').read_text(encoding='utf-8-sig'))
     route_tree = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
     service_tree = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
     utils_tree = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
@@ -210,7 +211,7 @@ db.session.flush()
     exec(compile(ast.Module(body=[find(app_tree, 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
     duplicate = runpy.run_path(str(root / 'app/services/document_duplicate.py'))
     env.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
-    code = ast.fix_missing_locations(ast.Module(body=[find(app_tree, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
+    code = ast.fix_missing_locations(ast.Module(body=[find(line_helpers, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
                                 RemoveImports().visit(find(route_tree, 'resolve_purchase_receipt_contract')),
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
                                 find(utils_tree, 'round_money_product'), find(service_tree, '_document_idempotent'),

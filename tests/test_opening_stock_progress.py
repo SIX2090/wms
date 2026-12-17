@@ -394,13 +394,13 @@ class TestOpeningStockProgress:
         assert "_opening_stock_progress_cells" in route_src
         # 路由内不得再自己写 SUM 聚合或 0 判定（各自一套 = 漂移温床）
         assert "func.sum(OpeningStock.quantity)" not in route_src, \
-            "SUM 聚合只应存在于 app.py 的 _opening_stock_progress_matrix"
+            "SUM 聚合只应存在于期初服务的 _opening_stock_progress_matrix"
         assert "abs(qty) > 1e-9" not in route_src, \
-            "0 判定只应存在于 app.py 的 _opening_stock_progress_cells"
+            "0 判定只应存在于期初服务的 _opening_stock_progress_cells"
 
-        app_src = (APP_DIR / "app.py").read_text(encoding="utf-8")
-        assert "def _opening_stock_progress_matrix(" in app_src
-        assert "def _opening_stock_progress_cells(" in app_src
+        service_src = (APP_DIR / "services" / "opening_lines.py").read_text(encoding="utf-8")
+        assert "def _opening_stock_progress_matrix(" in service_src
+        assert "def _opening_stock_progress_cells(" in service_src
 
     def test_r6_page_and_export_agree_on_same_data(self):
         """端到端：同一份数据下，页面判定与导出判定必须一致（不漂移）。"""

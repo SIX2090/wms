@@ -15,6 +15,15 @@ from services.document_stock_audit import stage_order_audit
 from services.sales_equipment import save_sales_equipment, shipment_device_counts, stamp_device_on_outbound
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 
+from services.document_detail import (
+    _release_document_push_lines, find_pending_sales_outbound_by_source_line,
+)
+from services.document_line_values import resolve_item_contract
+from services.sales_dispatch import build_sales_outbound_draft, sales_outbound_remaining_check
+from services.stock_primitives import _acquire_order_write_lock
+from services.warehouse_validation import validate_sales_warehouse
+from utils import recalculate_order_total, round_money_product
+
 
 class EquipmentInput(BaseModel):
     line_id: PositiveInt
@@ -43,7 +52,6 @@ def _device_data(device):
 
 
 def _apply_devices_to_draft(outbound, selected):
-    from app import _release_document_push_lines, recalculate_order_total, resolve_item_contract, round_money_product
 
     _release_document_push_lines('sales_out', outbound.id, '更新逐台出库草稿')
     request_id = uuid4().hex
@@ -82,7 +90,6 @@ def register_sales_equipment_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_equipment_page(id):
-        from app import find_pending_sales_outbound_by_source_line
 
         order = SalesOrder.query.get_or_404(id)
         lines = {line.id: dict(id=line.id, code=line.material.code if line.material else '',
@@ -128,7 +135,6 @@ def register_sales_equipment_routes(app):
     @login_required
     @web_document_command_idempotent
     def save_sales_equipment_list(id):
-        from app import _acquire_order_write_lock
         from pydantic import ValidationError
 
         try:
@@ -157,11 +163,8 @@ def register_sales_equipment_routes(app):
     @login_required
     @web_document_command_idempotent
     def create_sales_equipment_draft(id):
-        from app import (_acquire_order_write_lock, build_sales_outbound_draft,
-                         find_pending_sales_outbound_by_source_line, sales_outbound_remaining_check,
-                         validate_sales_warehouse)
         from pydantic import ValidationError
-        from routes.sales import _sales_push_shortages
+        from services.sales_dispatch import _sales_push_shortages
 
         try:
             payload = EquipmentListInput.model_validate(request.get_json(silent=True) or {})
@@ -223,7 +226,6 @@ def register_sales_equipment_routes(app):
     @login_required
     @web_document_command_idempotent
     def remove_sales_equipment(id):
-        from app import _acquire_order_write_lock
         from pydantic import ValidationError
 
         try:

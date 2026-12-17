@@ -88,7 +88,9 @@ class NotificationManager:
 
     def check_low_stock(self, db, Material, User):
         """检查低库存物料并发送通知"""
-        from app import Notification, _material_low_stock_filter, inventory_alert_enabled
+        from core.settings import inventory_alert_enabled
+        from models.core import Notification
+        from services.stock_predicates import _material_low_stock_filter
 
         # AI-CI-GREEN-005-F02：总开关未启用时一律不发预警通知。
         # 此前本函数直接查 `stock <= min_stock`，与列表/页面侧口径不一致 ——
@@ -230,7 +232,7 @@ class NotificationManager:
     
     def check_expiring_materials(self, db, Material, User):
         """检查即将过期物料"""
-        from app import Notification
+        from models.core import Notification
         today = date.today()
         today_start = datetime.combine(today, datetime.min.time())
         expiring_materials = Material.query.filter(Material.expiry_date >= today).yield_per(500)
@@ -281,7 +283,8 @@ class NotificationManager:
     def check_inventory_ledgers(self):
         """记录当日全仓账簿核对结果。同日重跑更新同一条站内通知；差异触发高优未读及管理员邮件。"""
         import html as _html
-        from app import Notification, User, db
+        from db import db
+        from models.core import Notification, User
         from services.warehouse_stock_service import inventory_reconciliation_summary
 
         title, content = inventory_reconciliation_summary()
@@ -327,7 +330,8 @@ class NotificationManager:
         """AUD-036：每日运维就绪度巡检（接入 services/operations_readiness.py），备份失败/超36h/低空间自动写管理员告警。"""
         import os as _os
         import shutil as _shutil
-        from app import Notification, db
+        from db import db
+        from models.core import Notification
         from services.operations_readiness import MESSAGES, assess_readiness
 
         backup_state = 'unknown'
@@ -411,7 +415,10 @@ def reschedule_low_stock_digest_job(hour=None, minute=None):
         return False
 
 
-def init_notification_scheduler(app, db, Material, User):
+def init_notification_scheduler(
+        app, db, Material, User, *,
+        retention_query, retention_executor_id, retention_save_log,
+        ai_enabled, execute_warehouse_patrol):
     """初始化定时通知任务"""
     global _active_scheduler
     from apscheduler.schedulers.background import BackgroundScheduler
@@ -462,19 +469,12 @@ def init_notification_scheduler(app, db, Material, User):
                 # 使用默认配置
                 config = default_retention_config(dry_run=True)
                 
-                # 依赖注入函数（从app.py导入）
-                # 注意：这里需要延迟导入避免循环依赖
+                # Policy callbacks are bound by the application before scheduling.
                 try:
-                    from app import (
-                        _ai_dr_query_expired,
-                        _ai_dr_resolve_system_executor_id,
-                        _ai_dr_save_log,
-                    )
-                    
                     # 执行预览
                     preview_result = preview_cleanup(
                         config=config,
-                        query_expired=_ai_dr_query_expired,
+                        query_expired=retention_query,
                     )
                     
                     logging.getLogger(__name__).info(
@@ -488,7 +488,7 @@ def init_notification_scheduler(app, db, Material, User):
                     # 保存预览日志（dry_run=True）
                     # BUG-2026-09-04-001：历史写 executed_by=0（无对应用户，外键必失败，
                     # 每日 02:00 日志复现）。改为解析真实系统归属账号，无账号可归时跳过落库。
-                    executor_id = _ai_dr_resolve_system_executor_id()
+                    executor_id = retention_executor_id()
                     if executor_id is None:
                         logging.getLogger(__name__).warning(
                             'AI-R14-F01: 库中无可用账号，跳过保存自动预览日志（不影响清理预览）')
@@ -508,7 +508,7 @@ def init_notification_scheduler(app, db, Material, User):
                             executed_at=datetime.now().isoformat(),
                             notes='系统自动预览（未实际删除）',
                         )
-                        _ai_dr_save_log(log_entry)
+                        retention_save_log(log_entry)
                     
                 except ImportError as e:
                     logging.getLogger(__name__).warning(f'AI-R14-F01: 依赖注入函数未找到，跳过清理预览: {e}')
@@ -538,9 +538,9 @@ def init_notification_scheduler(app, db, Material, User):
     def daily_agent_patrol():
         with app.app_context():
             from flask_login import login_user
-            from app import (Notification, User, _ai_global_enabled,
-                             _ai_run_warehouse_patrol_agent)
-            if not _ai_global_enabled():
+            from models.core import Notification
+
+            if not ai_enabled():
                 return
             try:
                 with app.test_request_context():
@@ -552,7 +552,7 @@ def init_notification_scheduler(app, db, Material, User):
                             'AI-ASSISTANT-PATROL-001 无可用管理员，跳过巡检')
                         return
                     login_user(sys_user)
-                    task, error = _ai_run_warehouse_patrol_agent()
+                    task, error = execute_warehouse_patrol()
             except Exception:  # noqa: BLE001
                 logging.getLogger(__name__).exception(
                     'AI-ASSISTANT-PATROL-001 巡检执行失败')

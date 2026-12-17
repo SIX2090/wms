@@ -114,7 +114,7 @@ class TestOpeningStockDocNoGeneration:
 
         这是 R6 的回归防护——只登记一处会导致取号静默从 0001 开始。
         """
-        src = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+        src = (APP_DIR / 'services/order_numbering.py').read_text(encoding='utf-8')
         module = ast.parse(src)
         generator = next(node for node in module.body
                          if isinstance(node, ast.FunctionDef) and node.name == '_generate_order_no_locked')

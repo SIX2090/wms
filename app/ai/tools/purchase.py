@@ -24,7 +24,8 @@ def purchase_insights(days: int = 30) -> dict[str, Any]:
         包含 pending_count / completed_count / total_amount / suppliers 的字典
     """
     from sqlalchemy.orm import joinedload
-    from app import db, PurchaseOrder
+    from db import db
+    from models import PurchaseOrder
 
     result = {
         'pending_count': 0,
@@ -71,7 +72,8 @@ def supplier_analysis(days: int = 90, limit: int = 12) -> list[dict[str, Any]]:
         供应商列表，包含 name/order_count/total_amount/avg_lead_time
     """
     from sqlalchemy.orm import joinedload
-    from app import db, PurchaseOrder
+    from db import db
+    from models import PurchaseOrder
 
     results = []
     try:
@@ -128,7 +130,8 @@ def pending_purchase_orders(limit: int = 12) -> list[dict[str, Any]]:
         待处理采购单列表
     """
     from sqlalchemy.orm import joinedload
-    from app import db, PurchaseOrder
+    from db import db
+    from models import PurchaseOrder
 
     results = []
     try:

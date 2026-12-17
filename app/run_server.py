@@ -35,9 +35,9 @@ from app import (
     _run_explicit_startup_maintenance,
     backup_sqlite_on_startup,
     initialize_database,
+    init_notification_scheduler,
     run_due_wechat_share_jobs,
 )
-from notifications import init_notification_scheduler
 
 # AI_TASK: AI-DEPLOY-F01
 # AI_TASK: AI-DEPLOY-F01-FIX-01

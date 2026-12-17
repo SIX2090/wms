@@ -19,6 +19,20 @@ from services.mobile_requisition_service import (
 from services.web_document_idempotency import mobile_document_idempotent, stage_document_response
 from utils import require_role
 
+from core.audit import log_operation
+from core.auth import get_bearer_user
+from core.settings import location_management_enabled
+from models import (
+    LocationInventory, Material, ProductionRequisition, ProductionRequisitionItem, Warehouse,
+    WorkOrder, WorkOrderMaterial,
+)
+from services.order_numbering import generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_warehouse_stock_quantities,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import round_to_2_decimals
+
 
 class MobileRequisitionPushItem(BaseModel):
     material_id: int = Field(gt=0)
@@ -31,7 +45,6 @@ class MobileRequisitionCompleteItemOverride(BaseModel):
 
 
 def _current_actor():
-    from app import get_bearer_user
     if current_user.is_authenticated:
         return current_user
     return get_bearer_user()
@@ -92,15 +105,6 @@ def _serialize_requisition_summary(req, *, actor_id):
 
 
 def _build_requisition_detail_payload(req):
-    from app import (
-        LocationInventory,
-        ProductionRequisition,
-        Warehouse,
-        WorkOrder,
-        get_warehouse_stock_quantities,
-        location_management_enabled,
-        validate_inventory_warehouse,
-    )
     from sqlalchemy.orm import selectinload
     from services.document_edit_guard import document_row_revision
 
@@ -209,16 +213,6 @@ def _build_requisition_detail_payload(req):
 
 def _create_requisition_from_work_order_tx(wo_id: int, req_payload, *, actor, lock_mode: bool = True):
     from sqlalchemy.orm import selectinload
-    from app import (
-        Material,
-        ProductionRequisition,
-        ProductionRequisitionItem,
-        WorkOrder,
-        _acquire_order_write_lock,
-        generate_order_no,
-        log_operation,
-        round_to_2_decimals,
-    )
     from services.work_order_service import (
         compute_work_order_pushable_issue_lines,
         validate_work_order_issue_request,
@@ -380,8 +374,7 @@ def _create_requisition_from_work_order_tx(wo_id: int, req_payload, *, actor, lo
 
 
 # no-test:reason=路由注册辅助函数，能力由 mobile_requisition_* 各路由测试覆盖
-def register_mobile_requisition_routes(app):
-    from routes.mobile import _web_or_api_role_required, find_mobile_material
+def register_mobile_requisition_routes(app, *, _web_or_api_role_required, find_mobile_material):
 
     @app.route('/mobile/requisition')
     @login_required
@@ -393,7 +386,6 @@ def register_mobile_requisition_routes(app):
             forwarded = {k: v for k, v in request.args.items() if k != 'mobile'}
             forwarded['mobile'] = '1'
             return redirect(url_for('mobile_requisition_page', **forwarded))
-        from app import get_active_warehouses, location_management_enabled
         return render_template(
             'mobile_requisition.html',
             location_enabled=bool(location_management_enabled()),
@@ -409,15 +401,6 @@ def register_mobile_requisition_routes(app):
     @_web_or_api_role_required('warehouse', 'production')
     def mobile_api_requisition_tasks():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (
-            Material,
-            ProductionRequisition,
-            ProductionRequisitionItem,
-            WorkOrder,
-            WorkOrderMaterial,
-            get_active_warehouses,
-            location_management_enabled,
-        )
         from services.work_order_service import compute_work_order_progress, work_order_status_label
 
         q = (request.args.get('q') or '').strip()
@@ -561,7 +544,6 @@ def register_mobile_requisition_routes(app):
     @_web_or_api_role_required('warehouse', 'production')
     def mobile_api_requisition_detail(req_id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import Material, ProductionRequisition, ProductionRequisitionItem, WorkOrder
 
         req = ProductionRequisition.query.options(
             joinedload(ProductionRequisition.work_order).joinedload(WorkOrder.material),
@@ -586,15 +568,6 @@ def register_mobile_requisition_routes(app):
             current_req_id: Optional[int] = Field(default=None, gt=0)
 
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (
-            Material,
-            ProductionRequisition,
-            ProductionRequisitionItem,
-            WorkOrder,
-            WorkOrderMaterial,
-            get_warehouse_stock_quantities,
-            validate_inventory_warehouse,
-        )
 
         raw_payload = request.get_json(silent=True) or {}
         try:
@@ -755,7 +728,6 @@ def register_mobile_requisition_routes(app):
             remark: str = Field(default='', max_length=500)
             items: list[MobileRequisitionPushItem] = Field(default_factory=list)
 
-        from app import log_operation
         raw_payload = request.get_json(silent=True) or {}
         try:
             req_payload = FromWorkOrderRequest.model_validate(raw_payload)
@@ -801,7 +773,6 @@ def register_mobile_requisition_routes(app):
             unscanned_count: int = Field(default=0, ge=0)
 
         from sqlalchemy.orm import selectinload
-        from app import ProductionRequisition, log_operation
         from services.document_edit_guard import HEADER as DOC_REV_HEADER
         from services.requisition_completion import complete_requisition_in_tx
 
@@ -886,7 +857,6 @@ def register_mobile_requisition_routes(app):
             auto_complete: bool = True
             items: list[MobileRequisitionPushItem] = Field(default_factory=list)
 
-        from app import log_operation
         from services.requisition_completion import complete_requisition_in_tx
 
         raw_payload = request.get_json(silent=True) or {}
@@ -951,7 +921,7 @@ def register_mobile_requisition_routes(app):
             app.logger.error(f'手机端按工单快捷领料失败: {exc}')
             return jsonify({'status': 'error', 'success': False, 'msg': '快捷领料失败，请稍后重试'}), 400
 
-    from app import csrf
+    csrf = app.extensions['csrf']
     for _endpoint in (
         'mobile_api_requisition_resolve_scan',
         'mobile_api_requisition_from_work_order',

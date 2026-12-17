@@ -132,10 +132,11 @@ def main() -> int:
                 if copper is None or copper.stock != 0:
                     failures.append('other-inbound draft changed stock before manual completion')
 
-        app_source = (ROOT / 'app' / 'app.py').read_text(encoding='utf-8')
-        route_start = app_source.index('def api_document_ocr():')
-        route_end = app_source.index("@app.route('/api/ai/document_feedback'", route_start)
-        route_source = app_source[route_start:route_end]
+        import ast
+        app_source = (ROOT / 'app/routes/ai_document_ocr.py').read_text(encoding='utf-8')
+        handler, = (node for node in ast.walk(ast.parse(app_source))
+                    if isinstance(node, ast.FunctionDef) and node.name == 'api_document_ocr')
+        route_source = ast.get_source_segment(app_source, handler) or ''
         if "'confirmation': confirmation_action" not in route_source:
             failures.append('photo OCR response does not expose confirmation URL')
         if '_ai_create_in_order_draft(draft_message)' in route_source:

@@ -103,12 +103,12 @@ def test_material_entity_supported_by_options_api():
 def test_backend_search_covers_material_fields():
     """后端搜索条件必须覆盖物料四字段，否则前端了候选也筛不出结果。
 
-    直接读 app.py 源码文本（该函数定义在 app.py 模块级，不在 Flask 实例上）。
+    检查实际执行的单据筛选服务，而非入口文件里的兼容导入。
     """
     app_py = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "app.py")
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "services", "document_filters.py")
     src = open(app_py, encoding="utf-8").read()
-    m = re.search(r"def _apply_in_order_search\(.*?(?=\ndef )", src, re.S)
+    m = re.search(r"def _apply_in_order_search\(.*?(?=\ndef |\Z)", src, re.S)
     assert m, "未找到 _apply_in_order_search 定义"
     body = m.group(0)
     for field in ("Material.code", "Material.name", "Material.spec", "Material.brand"):

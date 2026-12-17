@@ -72,16 +72,18 @@ def main():
 
     root = Path(__file__).resolve().parents[1]
     tree = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    numbering = ast.parse((root / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig'))
     names = ('generate_order_no', '_generate_order_no_locked', 'generate_sales_order_no',
              '_next_opening_stock_doc_no')
     nodes = []
     for name in names:
-        found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+        owner = tree if name == '_next_opening_stock_doc_no' else numbering
+        found = [n for n in owner.body if isinstance(n, ast.FunctionDef) and n.name == name]
         if len(found) != 1:
             raise AssertionError('missing or ambiguous numbering function: ' + name)
         nodes.append(found[0])
     # Production helper functions, if added, are extracted directly rather than mocked.
-    nodes += [n for n in tree.body if isinstance(n, ast.FunctionDef)
+    nodes += [n for n in numbering.body if isinstance(n, ast.FunctionDef)
               and n.name == '_numbering_existing_max']
     class Clock(datetime.datetime):
         @classmethod

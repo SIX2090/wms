@@ -20,7 +20,11 @@ os.environ.setdefault("WMS_DEBUG", "0")
 os.environ.setdefault("WMS_SKIP_AUTO_UPDATE", "1")
 # 使用真实库：不设置 DATABASE_URL，走 app 默认 instance/inventory.db
 
-import app as app_module  # noqa: E402
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app_module = load_synthetic_test_app()
 from app import (  # noqa: E402
     Material, Warehouse, get_warehouse_stock_quantities,
 )

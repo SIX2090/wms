@@ -1,6 +1,7 @@
 """Exercise the extracted report endpoint with real SQLAlchemy and a memory DB."""
 import ast
 import hashlib
+import json
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
@@ -68,12 +69,13 @@ class ReportQuerySQLAlchemy(unittest.TestCase):
         self.after_read = None
         self.payload = {'status': 'ready', 'msg': 'synthetic'}
         scope = {'_wechat_helper_authorized': lambda: True, 'WechatShareLog': Log,
-                 'request': types.SimpleNamespace(get_json=lambda **_kw: self.payload, headers={'X-Wechat-Task-Claim':'a'*64}),
+                 'request': types.SimpleNamespace(get_json=lambda **_kw: self.payload,
+                                                      get_data=lambda: json.dumps(self.payload).encode("utf-8"), headers={'X-Wechat-Task-Claim':'a'*64}),
                  'db': types.SimpleNamespace(session=self.session), 'jsonify': lambda obj: obj,
                  'datetime': datetime,
                  'app': types.SimpleNamespace(logger=types.SimpleNamespace(error=lambda *_a: None))}
-        tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8'))
-        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+        tree = ast.parse((ROOT / 'app/routes/wechat_helper_api.py').read_text(encoding='utf-8'))
+        node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                     and n.name == 'wechat_helper_report_task')
         node.decorator_list = []
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<synthetic-orm>', 'exec'), scope)

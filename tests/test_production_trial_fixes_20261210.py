@@ -83,7 +83,7 @@ def test_allocate_work_order_returns_to_requisitions():
 def test_part_a_document_table_form_over_issue_reason_contract():
     """缺陷 1 契约：关联工单领料表展示 over_issue_reason，且仅在存在控件时收集，兼容历史沙箱契约。"""
     doc_form = (APP_DIR / 'templates/document_table_form.html').read_text(encoding='utf-8')
-    app_py = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+    forms_py = (APP_DIR / 'services/document_forms.py').read_text(encoding='utf-8')
     req_py = (APP_DIR / 'routes/requisition.py').read_text(encoding='utf-8')
 
     # 模板条件显示与只读控制
@@ -97,7 +97,9 @@ def test_part_a_document_table_form_over_issue_reason_contract():
     assert "res.over_issue_reason = get('over_issue_reason')" in collect_block
 
     # 后端 _render_requisition_form 透传关联字段；save_requisition_table 读取 header.over_issue_reason
-    render_block = app_py.split('def _render_requisition_form(')[1].split('def requisition_detail(')[0]
+    render = next(node for node in ast.parse(forms_py).body
+                  if isinstance(node, ast.FunctionDef) and node.name == '_render_requisition_form')
+    render_block = ast.get_source_segment(forms_py, render)
     assert "'work_order_id':" in render_block
     assert "'requisition_kind':" in render_block
     assert "'over_issue_reason':" in render_block

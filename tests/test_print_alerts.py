@@ -484,8 +484,8 @@ def test_email_push_sends_to_admin_when_enabled(client, monkeypatch):
         def _setting_int(key, default=0):
             return 10
 
-        monkeypatch.setattr(app_module, "get_system_setting_bool", _setting_bool)
-        monkeypatch.setattr(app_module, "get_system_setting_int", _setting_int)
+        monkeypatch.setattr(alerts_module, "get_system_setting_bool", _setting_bool)
+        monkeypatch.setattr(alerts_module, "get_system_setting_int", _setting_int)
 
         n = Notification(type="print_pending_timeout", target_id=7,
                          title="打印任务滞留：领料单 B", content="超时未认领", is_read=False)
@@ -510,8 +510,8 @@ def test_email_push_rate_limited(client, monkeypatch):
     with app_module.app.app_context():
         User.query.filter_by(username="admin").first().email = "boss@example.com"
         db.session.commit()
-        monkeypatch.setattr(app_module, "get_system_setting_bool", lambda k, d=False: True)
-        monkeypatch.setattr(app_module, "get_system_setting_int", lambda k, d=0: 10)
+        monkeypatch.setattr(alerts_module, "get_system_setting_bool", lambda k, d=False: True)
+        monkeypatch.setattr(alerts_module, "get_system_setting_int", lambda k, d=0: 10)
         alerts_module._email_last_sent_at["ts"] = None
         n1 = Notification(type="print_failed", target_id=11, title="告警1", content="c", is_read=False)
         n2 = Notification(type="print_failed", target_id=12, title="告警2", content="c", is_read=False)
@@ -526,8 +526,8 @@ def test_email_push_no_recipient_returns_false(client, monkeypatch):
     """无任何带邮箱的 admin：不发且不抛异常。"""
     import routes.print_alerts as alerts_module
     with app_module.app.app_context():
-        monkeypatch.setattr(app_module, "get_system_setting_bool", lambda k, d=False: True)
-        monkeypatch.setattr(app_module, "get_system_setting_int", lambda k, d=0: 10)
+        monkeypatch.setattr(alerts_module, "get_system_setting_bool", lambda k, d=False: True)
+        monkeypatch.setattr(alerts_module, "get_system_setting_int", lambda k, d=0: 10)
         alerts_module._email_last_sent_at["ts"] = None
         n = Notification(type="print_failed", target_id=99, title="x", content="y", is_read=False)
         db.session.add(n)

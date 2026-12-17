@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REFS = [
     ("def deduct_stock_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::deduct_stock_atomic"),
     ("def add_stock(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_stock"),
-    ("def _apply_opening_stock_balance(", "app/app.py", None, "app/app.py::_apply_opening_stock_balance"),
+    ("def _apply_opening_stock_balance(", "app/services/opening_lines.py", None, "app/services/opening_lines.py::_apply_opening_stock_balance"),
     ("def add_stock_transaction(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_stock_transaction"),
     ("def add_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_location_inventory_atomic"),
     ("def deduct_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::deduct_location_inventory_atomic"),

@@ -69,6 +69,7 @@ def main():
                                                   rollback=lambda: None)
             self.user = types.SimpleNamespace(is_authenticated=False)
             query = types.SimpleNamespace(filter_by=lambda **_kw: types.SimpleNamespace(first=lambda: None))
+            rate = lambda: 2
             ns = {
                 'request': request, 'current_app': current_app, 'ipaddress': ipaddress,
                 'db': types.SimpleNamespace(session=self.session),
@@ -76,7 +77,7 @@ def main():
                 'LoginLog': lambda **values: ('login', values),
                 'OperationAudit': lambda **values: ('audit', values),
                 'User': types.SimpleNamespace(query=query),
-                'LOGIN_IP_RATE_LIMIT_PER_MINUTE': 2,
+                'login_ip_rate_limit_per_minute': rate,
                 '_LOCK': threading.Lock(), '_BUCKETS': {}, 'deque': deque, 'time': time,
                 'flash': lambda *_args: None,
                 'render_template': lambda *_args, **_kwargs: 'synthetic login',
@@ -85,12 +86,18 @@ def main():
             }
             compile_into(ns, extract('app/core/audit.py', 'get_request_ip'),
                          extract('app/app.py', 'add_login_log'),
-                         extract('app/app.py', 'log_audit'),
+                         extract('app/services/operation_history.py', 'log_audit'),
                          extract('app/rate_limit.py', '_prune'),
                          extract('app/rate_limit.py', 'is_rate_limited'),
                          extract('app/rate_limit.py', 'record_failure'),
                          extract('app/routes/user_auth.py', 'login', strip_imports=('app', 'rate_limit', 'flask_login', 'werkzeug.security')),
-                         extract('app/routes/native_api.py', 'native_api_login', strip_imports=('app', 'rate_limit', 'werkzeug.security')))
+                         extract('app/routes/native_api.py', 'native_api_login',
+                                 strip_imports=('app', 'rate_limit', 'werkzeug.security', 'models',
+                                                'core.responses', 'services.mobile_payloads', 'core.audit')))
+            # Both handlers use the real rate limiter and the same synthetic policy callback.
+            ns['native_api_bindings'] = lambda: types.SimpleNamespace(
+                add_login_log=ns['add_login_log'], login_ip_rate_limit_per_minute=rate,
+            )
             self.functions = ns
             self.app.add_url_rule('/login', 'login', ns['login'], methods=['POST'])
             self.app.add_url_rule('/api/login', 'native_login', ns['native_api_login'], methods=['POST'])

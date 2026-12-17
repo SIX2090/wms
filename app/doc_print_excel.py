@@ -32,77 +32,14 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
 
+from services.print_excel_specs import DOC_EXCEL_PRINT_TYPES, LABEL_EXCEL_PRINT_TYPES, TABLE_EXCEL_PRINT_TYPES
+from services.print_report_values import _report_print_quantity
+
 from services.print_registry import (
     PRINT_DOC_SPECS,
-    build_doc_excel_print_types,
     get_doc_items,
     get_doc_number,
 )
-
-# ==================== 单据注册表（由 services.print_registry 唯一派生） ====================
-DOC_EXCEL_PRINT_TYPES = build_doc_excel_print_types()
-
-# 标签注册表（PRINT-TEMPLATE-F04）：物料标签 Excel 模板，每物料一行，
-# 条码列用 {img_barcode:item.<路径>} 图片占位符（填充时嵌入 600DPI 条码 PNG）。
-# columns: [(列名, 行属性, 列宽)]；barcode_column: (列名, 行属性, 列宽)
-LABEL_EXCEL_PRINT_TYPES = {
-    'material_label': {
-        'label': '物料标签',
-        'columns': [('物料编码', 'code', 14), ('物料名称', 'name', 22),
-                    ('品牌', 'brand', 14), ('规格型号', 'spec', 16),
-                    ('库位', 'storage_location', 12), ('单位', 'unit_name', 8),
-                    ('分类', 'category_name', 12), ('供应商', 'supplier_name', 18),
-                    ('单价', 'price', 10), ('当前库存', 'stock', 10)],
-        'barcode_column': ('条码', 'barcode', 20),
-        'qrcode_column': ('二维码', 'code', 18),
-    },
-}
-
-# 列表/报表注册表：行数据为平铺命名空间，{item.<列key>} 逐行填充。
-# sheets: [{name, columns:[(列名, 行属性, 列宽)]}]（报表可多工作表）
-TABLE_EXCEL_PRINT_TYPES = {
-    'stock_query': {
-        'target_type': 'list',
-        'label': '库存查询列表',
-        'sheets': [{
-            'name': '库存查询',
-            'columns': [('仓库', 'warehouse', 12), ('物料编码', 'code', 12),
-                        ('品牌', 'brand', 10), ('物料名称', 'name', 20),
-                        ('规格', 'spec', 14), ('单位', 'unit', 6),
-                        ('当前库存', 'stock', 10), ('单价', 'price', 10),
-                        ('库存金额', 'amount', 12)],
-        }],
-    },
-    'report_stock': {
-        'target_type': 'report',
-        'label': '库存报表',
-        'sheets': [{
-            'name': '库存报表',
-            'columns': [('仓库', 'warehouse', 12), ('物料编码', 'code', 12),
-                        ('物料名称', 'name', 20), ('规格', 'spec', 14),
-                        ('单位', 'unit', 6), ('库存数量', 'stock', 10),
-                        ('单价', 'price', 10), ('库存金额', 'amount', 12)],
-        }],
-    },
-    'report_inout': {
-        'target_type': 'report',
-        'label': '出入库统计报表',
-        'sheets': [
-            {'name': '入库统计',
-             'columns': [('单据编号', 'order_no', 14), ('日期', 'date', 12),
-                         ('供应商', 'supplier', 16), ('合同编号', 'contract_no', 12),
-                         ('工程名称', 'project_name', 14), ('物料编码', 'material_code', 12),
-                         ('物料名称', 'material_name', 18), ('数量', 'quantity', 8),
-                         ('金额', 'amount', 10)]},
-            {'name': '领料统计',
-             'columns': [('单据编号', 'order_no', 14), ('日期', 'date', 12),
-                         ('领料部门', 'supplier', 16), ('合同编号', 'contract_no', 12),
-                         ('工程名称', 'project_name', 14), ('物料编码', 'material_code', 12),
-                         ('物料名称', 'material_name', 18), ('数量', 'quantity', 8),
-                         ('金额', 'amount', 10)]},
-        ],
-    },
-}
 
 # Sales report scopes are independent template targets; a customer layout must
 # never be silently substituted for a material or detail layout.
@@ -461,8 +398,8 @@ def _default_static_folder():
 def _default_db_path():
     """只返回应用已解析的 SQLite 文件；未知配置或非文件库不启动维护。"""
     try:
-        from app import _resolve_sqlite_db_path
-        return _resolve_sqlite_db_path()
+        from services.maintenance_paths import _current_sqlite_path
+        return _current_sqlite_path()
     except Exception:  # noqa: BLE001 - 应用未就绪时保留现场，不猜数据库路径
         return None
 
@@ -675,7 +612,7 @@ def resolve_excel_template(target_type, target_code, template_id=None):
     保证打印路由在任何环境下不 500。
     """
     try:
-        from app import ExcelPrintTemplate
+        from models import ExcelPrintTemplate
         query = ExcelPrintTemplate.query.filter_by(
             target_type=target_type, target_code=target_code
         )
@@ -722,7 +659,7 @@ def resolve_template_file_for_read(template, static_folder):
 
 def purchase_request_print_rows(items):
     """Adapt both master materials and manually entered request lines without writes."""
-    from app import purchase_request_item_has_material
+    from services.purchase_line_checks import purchase_request_item_has_material
     rows = []
     for item in items or []:
         if not purchase_request_item_has_material(item):
@@ -821,7 +758,8 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
     item_fields = _field_paths('item', document=target_code)
     overrides = {}
     if target_code == 'sales_quote':
-        from app import User, db as wms_db
+        from db import db as wms_db
+        from models import User
         status_map = {'draft': '草稿', 'confirmed': '已确认', 'converted': '已转订单', 'superseded': '已修订'}
         overrides['status'] = status_map.get(getattr(order, 'status', ''), getattr(order, 'status', ''))
         op_id = getattr(order, 'operator_id', None)
@@ -856,11 +794,13 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         kind = getattr(order, 'adjustment_type', None)
         overrides['adjustment_type'] = {'surplus': '盘盈', 'loss': '盘亏'}.get(kind, kind)
     if target_code in ('transfer', 'check', 'requisition', 'adjustment'):
-        from app import _print_status_label
+        from services.document_print_context import _print_status_label
         status = getattr(order, 'status', None)
         overrides['status'] = '已撤回' if target_code == 'adjustment' and status == 'cancelled' else _print_status_label(status)
     if target_code in ('subcontract', 'subcontract_issue', 'subcontract_receive'):
-        from app import _subcontract_status_label, _subcontract_issue_status_label, _subcontract_receive_status_label
+        from services.document_print_context import (
+            _subcontract_issue_status_label, _subcontract_receive_status_label, _subcontract_status_label,
+        )
         status_label = {
             'subcontract': _subcontract_status_label,
             'subcontract_issue': _subcontract_issue_status_label,
@@ -881,7 +821,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
                                 'replacement_box_no': getattr(item, 'replacement_box_no', None) or missing}) for item in (print_items or [])]
         status = getattr(order, 'status', None)
         overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
-    from app import price_dimension_enabled
+    from core.settings import price_dimension_enabled
     show_price = price_dimension_enabled()
     _HIDE_ORDER_PRICE_FIELDS = (
         'total_amount', 'total_cost', 'untaxed_amount', 'tax_amount',
@@ -914,7 +854,7 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
             'tax_rate': f"{(item.tax_rate or 0) * 100:.4f}".rstrip('0').rstrip('.') + '%'
         }) for item in (print_items or [])]
     if target_code == 'purchase_order':
-        from app import build_purchase_order_execution
+        from services.purchase_monitor import build_purchase_order_execution
         execution = build_purchase_order_execution(order)
         print_items = [_project(item, item_fields, {'received_quantity': execution.get(item.id, {}).get('completed_quantity', 0)})
                        for item in (print_items or [])]
@@ -977,7 +917,7 @@ def render_table_excel_print(target_code, sheet_rows, template_id=None,
     )
     wb = load_workbook(path)
     if target_code == 'stock_query' and not include_prices:
-        from services.stock_print_preview import remove_builtin_stock_price_columns
+        from services.stock_print_columns import remove_builtin_stock_price_columns
         remove_builtin_stock_price_columns(wb, path)
     filler_rows = sheet_rows or {}
     for ws in wb.worksheets:
@@ -1031,16 +971,6 @@ def generate_report_builtin_template(title, columns):
     return output
 
 
-def _report_print_quantity(rows):
-    """明细模板的数量合计沿用报表行的单位，单单位仍是 Excel 数值。"""
-    from decimal import Decimal
-    totals = {}
-    for row in rows:
-        unit = row.get('unit') or '未设单位'
-        totals[unit] = totals.get(unit, Decimal(0)) + Decimal(str(row.get('quantity') or 0))
-    if len(totals) <= 1:
-        return float(next(iter(totals.values()), 0))
-    return ' / '.join(f'{format(totals[u].normalize(), "f")} {u}' for u in sorted(totals))
 
 
 _STATEMENT_PRINT_REPORT_TYPES = (
@@ -1090,7 +1020,7 @@ def _dynamic_report_template(report_type, template):
 
 def resolve_report_print_layout(report_type, raw_id, static_folder):
     from pathlib import Path
-    from app import ExcelPrintTemplate
+    from models import ExcelPrintTemplate
     from print_fill import template_file_abspath
     query = ExcelPrintTemplate.query.filter_by(
         target_type='report', target_code=report_target_code(report_type),
@@ -1172,7 +1102,7 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
 def report_print_item_fields(report_type, columns):
     from print_display import _field_paths
     if report_type == 'warehouse_monthly':
-        from app import _warehouse_monthly_columns
+        from services.warehouse_monthly_report import _warehouse_monthly_columns
         columns = _warehouse_monthly_columns()
     fields = [column['field'] for column in columns or []]
     if report_type in ('inventory', 'inventory_analysis'):
@@ -1194,7 +1124,7 @@ def render_report_excel_print(report_type, title, columns, rows,
     from datetime import datetime
     from openpyxl import load_workbook
     from print_fill import _Filler, template_file_abspath  # 同包私有工具复用
-    from services.report_print_preview import (strip_price_placeholders_from_sheet,
+    from services.print_report_values import (strip_price_placeholders_from_sheet,
                                                visible_report_data)
     full_columns = list(columns or [])
     columns, rows = visible_report_data(full_columns, list(rows or []), include_prices)
@@ -1212,7 +1142,7 @@ def render_report_excel_print(report_type, title, columns, rows,
                 path = candidate
     using_builtin = path is None
     if using_builtin:
-        from app import _get_report_definition
+        from services.report_catalog import _get_report_definition
         base_title = (_get_report_definition(report_type) or {}).get('title') or title
         base_columns = columns
         if report_type in ('requisition', 'subcontract'):
@@ -1344,7 +1274,7 @@ def render_label_excel_print(target_code, rows, template_id=None,
         return None
     if show_price is None:
         try:
-            from app import price_dimension_enabled
+            from core.settings import price_dimension_enabled
             show_price = bool(price_dimension_enabled())
         except Exception:
             show_price = False

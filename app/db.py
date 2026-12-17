@@ -11,15 +11,14 @@ class _NativeRequestSession(Session):
     def flush(self, objects=None):
         state = self.info.get('native_request')
         if state and not state['atomic'] and (self.new or self.dirty or self.deleted):
-            from services.native_request_idempotency import activate_native_business_transaction
-            activate_native_business_transaction()
+            # The request owner supplies its fence. The database layer need not load its policy.
+            state['activate']()
         return super().flush(objects)
 
     def commit(self):
         state = self.info.get('native_request')
         if state and not state['finalizing']:
-            from services.native_request_idempotency import activate_native_business_transaction
-            activate_native_business_transaction()
+            state['activate']()
             self.flush()
             return
         return super().commit()

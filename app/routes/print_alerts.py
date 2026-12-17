@@ -21,14 +21,32 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Callable
 
-from flask import jsonify, render_template, request
+from flask import current_app, jsonify, render_template, request
 from flask_login import current_user, login_required
 from pydantic import BaseModel
 
+from core.settings import get_system_setting_bool, get_system_setting_int
 from db import db
 from utils import require_role
+
+
+@dataclass(frozen=True)
+class PrintAlertActions:
+    share_config: Callable
+    share_image: Callable
+    share_font: Callable
+    share_output_dir: Callable
+
+
+_PRINT_ALERT_ACTIONS_KEY = 'wms.print_alert.actions'
+
+
+def _print_alert_actions():
+    return current_app.extensions[_PRINT_ALERT_ACTIONS_KEY]
 
 
 # ==================== pydantic 输入模型（A8） ====================
@@ -62,7 +80,6 @@ JOB_TYPE_LABELS = {
 
 
 def _print_alert_enabled():
-    from app import get_system_setting_bool
     return get_system_setting_bool('print_alert_enabled', True)
 
 
@@ -76,11 +93,11 @@ def _job_brief(job):
     order_no = None
     try:
         if job.job_type == 'in_order' and job.target_id:
-            from app import InOrder
+            from models.documents import InOrder
             order = db.session.get(InOrder, job.target_id)
             order_no = order.order_no if order else None
         elif job.job_type == 'out_order' and job.target_id:
-            from app import OutOrder
+            from models.documents import OutOrder
             order = db.session.get(OutOrder, job.target_id)
             order_no = order.order_no if order else None
     except Exception:
@@ -101,7 +118,7 @@ def create_print_alert(alert_type, target_id, title, content):
     try:
         if not _print_alert_enabled():
             return None
-        from app import Notification
+        from models.core import Notification
         existing = Notification.query.filter(
             Notification.type == alert_type,
             Notification.target_id == (target_id or 0),
@@ -167,7 +184,7 @@ def check_print_health():
       手动建的任务（source_event='manual'）与阈值内的新任务不动。
     返回 {'pending_timeout': n, 'workstation_offline': m, 'auto_cancelled': k} 供测试断言。
     """
-    from app import PrintJob, PrintWorkstation, get_system_setting_int
+    from models.print import PrintJob, PrintWorkstation
 
     stats = {'pending_timeout': 0, 'workstation_offline': 0, 'auto_cancelled': 0}
     timeout_min = get_system_setting_int('print_alert_pending_timeout_min', 10)
@@ -175,8 +192,7 @@ def check_print_health():
 
     # 自动打印已停用 → 滞留自动任务作废（在告警开关判断之前执行：
     # 即便告警也关了，队列卫生仍要维持，且作废后自然不再产生滞留告警）
-    from routes.print_queue import (AUTO_PRINT_SOURCE_EVENTS,
-                                    auto_print_on_submit_enabled)
+    from services.print_submit_policy import AUTO_PRINT_SOURCE_EVENTS, auto_print_on_submit_enabled
     if not auto_print_on_submit_enabled():
         stale_auto = PrintJob.query.filter(
             PrintJob.status == 'pending',
@@ -213,7 +229,7 @@ def check_print_health():
             stats['pending_timeout'] += 1
 
     # 离线工作站仍有定向 pending 任务（心跳超窗即离线，与派发判定同口径）
-    from routes.print_queue import workstation_is_online
+    from services.print_workstation import workstation_is_online
     directed = db.session.query(PrintJob.workstation_id).filter(
         PrintJob.status == 'pending',
         PrintJob.workstation_id.isnot(None),
@@ -251,20 +267,19 @@ def push_print_alert_wechat(notification):
       直推时可交由助手轮询，发送结果不确定时保留结果并提示人工核对。
     - 返回 True=已建分享任务（含 pending），False=未推送（关开关/限流/渲染失败）。
     """
-    from app import get_system_setting_bool, get_system_setting_int
     if not get_system_setting_bool('print_alert_wechat_enabled', False):
         return False
 
-    from app import WechatShareLog
+    from models.wechat import WechatShareLog
     interval_min = max(1, get_system_setting_int('print_alert_wechat_interval_min', 10))
     notification_id = getattr(notification, 'id', None)
     if not isinstance(notification_id, int) or isinstance(notification_id, bool) or notification_id <= 0:
         return False
 
     import os as _os
-    from app import _wechat_share_default_config, _wechat_share_send_image
+    actions = _print_alert_actions()
     from services.print_alert_reserve import reserve_alert, attach_alert_image, finish_alert
-    config = _wechat_share_default_config()
+    config = actions.share_config()
     metadata = dict(
         config_id=config.id if config else None, module_key='print_alert', order_id=notification_id,
         order_no=(notification.title or '')[:80], share_date=date.today(), trigger_type='auto',
@@ -291,7 +306,7 @@ def push_print_alert_wechat(notification):
     except Exception:
         return False
     try:
-        status, result_code, message = _wechat_share_send_image(config, image_path)
+        status, result_code, message = actions.share_image(config, image_path)
     except Exception:
         status, result_code, message = 'uncertain', 'unknown', '发送结果待人工核对'
     # 只有确定请求尚未发出的配置错误才可交给轮询。ConnectionError 也可能
@@ -328,16 +343,16 @@ def _render_alert_image(notification):
     try:
         import os
         from PIL import Image, ImageDraw
-        from app import _share_image_font, _wechat_share_output_dir
+        actions = _print_alert_actions()
 
         width, height = 800, 420
         image = Image.new('RGB', (width, height), '#fff8f6')
         draw = ImageDraw.Draw(image)
         draw.rectangle([0, 0, width, 84], fill='#c0392b')
 
-        title_font = _share_image_font(34, bold=True)
-        body_font = _share_image_font(24)
-        small_font = _share_image_font(20)
+        title_font = actions.share_font(34, bold=True)
+        body_font = actions.share_font(24)
+        small_font = actions.share_font(20)
 
         type_label = ALERT_TYPE_LABELS.get(notification.type, notification.type)
         now_text = datetime.now().strftime('%Y-%m-%d %H:%M')
@@ -369,7 +384,7 @@ def _render_alert_image(notification):
             y += 46
         draw.text((30, height - 44), type_label, fill='#c0392b', font=small_font)
 
-        output_dir = _wechat_share_output_dir()
+        output_dir = actions.share_output_dir()
         os.makedirs(output_dir, exist_ok=True)
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         path = os.path.join(output_dir, f'{stamp}_print_alert_{notification.id}.png')
@@ -401,7 +416,6 @@ def push_print_alert_email(notification):
       MAIL_PASSWORD / MAIL_FROM（见 app/notifications.py init_app）。
     - 返回 True=已向至少一名 admin 发出，False=未推送。
     """
-    from app import get_system_setting_bool, get_system_setting_int
     if not get_system_setting_bool('print_alert_email_enabled', False):
         return False
 
@@ -410,7 +424,7 @@ def push_print_alert_email(notification):
     if last and datetime.now() - last < timedelta(minutes=interval_min):
         return False
 
-    from app import User
+    from models.core import User
     from notifications import notification_manager
     recipients = [
         u.email for u in User.query.filter_by(role='admin').all()
@@ -445,8 +459,9 @@ def push_print_alert_email(notification):
 # ==================== 路由注册 ====================
 
 # no-test:reason=路由注册辅助函数，能力由 tests/test_print_alerts.py 各路由测试覆盖
-def register_print_alert_routes(app):
+def register_print_alert_routes(app, *, actions: PrintAlertActions):
     """打印告警列表页 + 标记已读 + 铃铛未读数（context processor）。"""
+    app.extensions[_PRINT_ALERT_ACTIONS_KEY] = actions
 
     @app.context_processor
     # no-test:reason=模板注入辅助，已由 test_print_alerts.py 页面渲染断言（铃铛/未读徽标）覆盖
@@ -457,7 +472,7 @@ def register_print_alert_routes(app):
                 return {}
             if current_user.role not in ('admin', 'warehouse'):
                 return {}
-            from app import Notification
+            from models.core import Notification
             window = datetime.now() - timedelta(days=30)
             count = Notification.query.filter(
                 Notification.type.in_(PRINT_ALERT_TYPES),
@@ -472,7 +487,7 @@ def register_print_alert_routes(app):
     @login_required
     @require_role('admin', 'warehouse')
     def print_alerts_page():
-        from app import Notification
+        from models.core import Notification
         show_all = request.args.get('all') == '1'
         query = Notification.query.filter(
             Notification.type.in_(PRINT_ALERT_TYPES),
@@ -493,7 +508,7 @@ def register_print_alert_routes(app):
     @login_required
     @require_role('admin', 'warehouse')
     def print_alerts_mark_read():
-        from app import Notification
+        from models.core import Notification
         payload = request.get_json(silent=True) or {}
         try:
             req = MarkReadRequest.model_validate(payload)

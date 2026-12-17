@@ -64,7 +64,7 @@ from models import (
     User,
     Warehouse,
 )
-from notifications import NotificationManager, init_notification_scheduler
+from notifications import NotificationManager
 from services.document_edit_guard import HEADER as EDIT_REV_HEADER, document_row_revision
 from services.production_reconciliation import build_subcontract_reconciliation
 from services.warehouse_stock_service import apply_stock_delta
@@ -490,7 +490,7 @@ def test_aud016_ledger_check_read_state_email_and_scheduler_isolation(env, monke
     monkeypatch.setattr('notifications.notification_manager.check_low_stock', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('boom')))
     monkeypatch.setattr('notifications.notification_manager.check_expiring_materials', lambda *a, **kw: calls.append('exp'))
     monkeypatch.setattr('notifications.notification_manager.check_inventory_ledgers', lambda *a, **kw: calls.append('ledger'))
-    sched = init_notification_scheduler(app_module.app, db, Material, User)
+    sched = app_module.init_notification_scheduler(app_module.app, db, Material, User)
     job = sched.get_job('daily_stock_check')
     job.func()
     assert calls == ['exp', 'ledger']

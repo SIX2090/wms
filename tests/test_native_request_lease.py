@@ -9,7 +9,8 @@ from tests.test_native_request_atomicity import native_case
 _REAL_BEARER_USER = w.get_bearer_user
 
 
-def test_activate_native_business_transaction(native_case):
+@pytest.mark.parametrize('trigger', ('explicit', 'flush', 'commit'))
+def test_activate_native_business_transaction(native_case, trigger):
     from services.native_request_idempotency import (
         _claim, _release, activate_native_business_transaction,
     )
@@ -24,10 +25,15 @@ def test_activate_native_business_transaction(native_case):
     assert replacement['id'] == first['id']
     assert replacement['pending'] != first['pending']
     session = w.db.session()
+    material = w.Material.query.one()
     session.info['native_request'] = first
     try:
+        if trigger == 'flush':
+            material.stock = 5
+        action = {'explicit': activate_native_business_transaction,
+                  'flush': session.flush, 'commit': session.commit}[trigger]
         with pytest.raises(RuntimeError, match='ownership changed'):
-            activate_native_business_transaction()
+            action()
     finally:
         session.info.pop('native_request', None)
         session.rollback()

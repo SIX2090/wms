@@ -108,6 +108,8 @@ def main():
     service.reserve_alert, service.attach_alert_image, service.finish_alert = (
         env['reserve_alert'], env['attach_alert_image'], env['finish_alert'])
     parent = types.ModuleType('services'); parent.__path__ = []
+    models_parent = types.ModuleType('models'); models_parent.__path__ = []
+    wechat_models = types.ModuleType('models.wechat'); wechat_models.WechatShareLog = AlertLog
 
     def wait_for_memory_begin(operation, *args):
         # Shared-cache memory SQLite returns SQLITE_LOCKED immediately, unlike
@@ -217,12 +219,17 @@ def main():
             # The copied entry uses date.today(); synthesize a proper date provider.
             from datetime import date
             entry_env['date'] = date
+            entry_env.update(get_system_setting_bool=fake_app.get_system_setting_bool,
+                       get_system_setting_int=fake_app.get_system_setting_int,
+                       _print_alert_actions=lambda: types.SimpleNamespace(
+                           share_config=fake_app._wechat_share_default_config,
+                           share_image=lambda *args: fake_app._wechat_share_send_image(*args)))
             exec(compile(ast.fix_missing_locations(ast.Module(body=alert_entry, type_ignores=[])),
                          '<copied-alert-entry>', 'exec'), entry_env)
             def worker():
                 try: entry_env['push_print_alert_wechat'](types.SimpleNamespace(id=1, title='合成告警'))
                 except Exception as exc: errors.append(exc)
-            with patch.dict(sys.modules, {'app': fake_app, 'services': parent, 'services.print_alert_reserve': service}), \
+            with patch.dict(sys.modules, {'app': fake_app, 'services': parent, 'services.print_alert_reserve': service, 'models': models_parent, 'models.wechat': wechat_models}), \
                  patch('os.path.isfile', return_value=True), patch('os.path.getsize', return_value=1):
                 threads = [threading.Thread(target=worker) for _ in range(2)]
                 for thread in threads: thread.start()

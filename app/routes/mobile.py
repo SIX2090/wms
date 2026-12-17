@@ -9,15 +9,54 @@ from collections import defaultdict
 from flask_login import login_required
 from sqlalchemy.exc import OperationalError
 
-from utils import sync_material_primary_image
+from utils import MAX_MATERIAL_IMAGES, sync_material_primary_image
 from utils import round_money_product
 from services.material_label import material_scan_code
 from services.web_document_idempotency import mobile_document_idempotent, stage_document_response
 
+from datetime import date
+
+from flask import jsonify, redirect, render_template, request, send_file, url_for
+from flask_login import current_user
+from sqlalchemy.orm import joinedload, selectinload
+
+from core.audit import get_request_ip, log_operation
+from core.auth import get_bearer_user
+from core.settings import (
+    allow_negative_location_stock, allow_negative_stock, location_available_stock_control,
+    location_management_enabled, location_required_on_save, price_dimension_enabled,
+)
+from db import db
+from models import (
+    Department, InOrder, InOrderItem, InventoryCheck, InventoryCheckItem, InventoryCheckScan,
+    InventoryCheckScanItem, LocationInventory, Material, MaterialImage, OutOrder, OutOrderItem,
+    PurchaseOrderItem, StockTransaction, Warehouse,
+)
+from services.document_line_values import is_future_date
+from services.inventory_checks import (
+    _apply_scan_to_batch, _create_adjustment_drafts_from_check_scan, _find_active_check_batch,
+    _list_pending_check_orders, _void_check_scan,
+)
+from services.order_numbering import generate_order_no
+from services.purchase_line_checks import (
+    purchase_return_remaining_check, validate_purchase_in_order_source,
+)
+from services.sales_dispatch import (
+    sales_outbound_remaining_check, sales_return_remaining_check, sync_sales_order_shipment,
+)
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_default_warehouse,
+    get_warehouse_stock_quantities, resolve_inventory_warehouse_id, resolve_request_warehouse,
+)
+from services.warehouse_validation import validate_inventory_warehouse, validate_sales_outbound_warehouse
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
+    save_upload_image,
+)
+
 # A2白名单：@_web_or_api_required / @_web_or_api_role_required 会在 lint_wms_rules.py KNOWN_DECORATOR_HINTS 注册
 
 # 物料档案：每个物料最多归档 5 张图片（移动端上传数量上限）
-MAX_MATERIAL_IMAGES = 5
 
 # F2.6 / S7：APK 下载重定向白名单。
 # 允许三类目标：① 同源 host；② GitHub 发布域（release 直链）；③ 私网/回环地址
@@ -149,7 +188,6 @@ def _web_or_api_required(f):
     # no-test:reason=装饰器包装函数，由 endpoint 测试覆盖
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        from app import get_bearer_user
         if current_user.is_authenticated:
             from session_csrf import validate_session_write
             error = validate_session_write()
@@ -177,7 +215,6 @@ def _web_or_api_role_required(*roles):
         def decorated_function(*args, **kwargs):
             from flask import jsonify
             from flask_login import current_user
-            from app import get_bearer_user
             user = current_user if current_user.is_authenticated else get_bearer_user()
             if user is None:
                 return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
@@ -219,16 +256,6 @@ def _recognize_rate_limited(key):
 
 # no-test:reason=从 app.py 原样迁移的辅助函数，能力由 mobile_* 各路由测试覆盖
 def mobile_material_payload(material, warehouse=None):
-    from app import price_dimension_enabled
-    from app import (
-        LocationInventory,
-        db,
-        get_warehouse_stock_quantities,
-        location_management_enabled,
-        normalize_stock_quantity,
-        round_to_2_decimals,
-        validate_inventory_warehouse,
-    )
     # BUG-2026-09-03-002：展示口径支持仓库上下文——手机盘点/查询/扫码结果
     # 展示的"系统库存"应为所选仓库的账面库存，而非全局 Material.stock。
     # 调用方在已选仓库时传入 warehouse（Warehouse 对象或仓库名/编码字符串）；
@@ -286,7 +313,6 @@ def _match_material_by_description(description, query):
     Material 的 code/spec/name 字段。返回匹配到的 Material 列表（最多 5 条）。
     query 为已带 joinedload 的 Material 查询基座，需用 db.or_ 构造新查询。
     """
-    from app import Material, db
     description = (description or '').strip()
     if not description:
         return []
@@ -328,7 +354,6 @@ def _match_material_by_description(description, query):
 
 # no-test:reason=从 app.py 原样迁移的辅助函数，能力由 mobile_* 各路由测试覆盖
 def find_mobile_material(keyword):
-    from app import Material, db, joinedload
     keyword = material_scan_code(keyword)
     if not keyword:
         return None, []
@@ -360,7 +385,15 @@ def find_mobile_material(keyword):
 
 
 # no-test:reason=路由注册辅助函数，能力由 mobile_* 各路由测试覆盖
-def register_mobile_routes(app):
+def register_mobile_routes(
+    app, *,
+    _ai_call_llm_vision,
+    _ai_llm_configured,
+    _ai_llm_vision_enabled,
+    _asr_call_tokenhub,
+    get_android_apk_paths,
+    get_mobile_scan_modes,
+):
     @app.route('/mobile')
     @app.route('/mobile/')
     @login_required
@@ -380,7 +413,6 @@ def register_mobile_routes(app):
     @login_required
     def mobile_material_detail():
         from flask import abort, render_template, request
-        from app import Material, Warehouse, get_default_warehouse, validate_inventory_warehouse
         code = (request.args.get('code') or '').strip()
         material = Material.query.filter_by(code=code).first_or_404()
         warehouses = Warehouse.query.filter_by(status='active').order_by(Warehouse.code).all()
@@ -408,7 +440,6 @@ def register_mobile_routes(app):
 
     @app.route('/mobile/app')
     def mobile_app_download():
-        from app import ANDROID_APK_PATHS, os, send_file, render_template, redirect
         # BUG-2026-08-27-008：此前 APK 文件不在仓库（git 从未提交二进制）、CI 只构建
         # debug 上传 artifact 不落部署机，两个候选路径永远不存在 → abort(404)，
         # 用户点"下载扫码APP"看到裸 404 页，即"下载地址不正确"。
@@ -424,7 +455,7 @@ def register_mobile_routes(app):
                 'F2.6：WMS_ANDROID_APK_URL 指向非白名单域，拒绝重定向：%s', apk_url
             )
         # 2. 本地 APK 文件（仓库根 app-release.apk 或构建输出）→ 直接发送；
-        apk_path = next((path for path in ANDROID_APK_PATHS if os.path.isfile(path)), None)
+        apk_path = next((path for path in get_android_apk_paths() if os.path.isfile(path)), None)
         if apk_path:
             return send_file(
                 apk_path,
@@ -438,7 +469,6 @@ def register_mobile_routes(app):
     @app.route('/mobile/app/download')
     @login_required
     def mobile_app_download_page():
-        from app import render_template, request, url_for
         download_url = _resolve_app_download_qr_url(request.host)
         return render_template(
             'mobile_app_download.html',
@@ -450,7 +480,6 @@ def register_mobile_routes(app):
     @app.route('/mobile/app/get')
     def mobile_app_qr_landing():
         """免登录手机微信扫码落地页：微信内引导在浏览器中打开，浏览器内直接拉起下载。"""
-        from app import render_template, request, url_for
         ua = (request.headers.get('User-Agent') or '').lower()
         is_wechat = 'micromessenger' in ua
         configured = (os.environ.get('WMS_ANDROID_APK_URL') or '').strip()
@@ -468,7 +497,6 @@ def register_mobile_routes(app):
     @app.route('/mobile/connect')
     @login_required
     def mobile_connect():
-        from app import render_template, request, url_for
         base_url = request.url_root.rstrip('/')
         return render_template(
             'mobile_connect.html',
@@ -479,26 +507,16 @@ def register_mobile_routes(app):
     @app.route('/mobile/scan')
     @login_required
     def mobile_scan():
-        from app import (
-            Department,
-            get_default_warehouse,
-            MOBILE_SCAN_MODES,
-            Warehouse,
-            current_user,
-            render_template,
-            request,
-            validate_inventory_warehouse,
-        )
         mode = (request.args.get('mode') or 'query').strip()
-        if mode not in MOBILE_SCAN_MODES:
+        if mode not in get_mobile_scan_modes():
             mode = 'query'
         warehouses = Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
         departments = Department.query.filter(Department.status.in_(('active', '启用'))).order_by(Department.code.asc(), Department.id.asc()).all()
         return render_template(
             'mobile_scan.html',
             mode=mode,
-            modes=MOBILE_SCAN_MODES,
-            mode_config={**MOBILE_SCAN_MODES[mode], 'title': {
+            modes=get_mobile_scan_modes(),
+            mode_config={**get_mobile_scan_modes()[mode], 'title': {
                 'in': '入库', 'out': '出库', 'query': '查库存',
                 'check': '盘点', 'confirm': '待确认',
             }[mode]},
@@ -514,10 +532,8 @@ def register_mobile_routes(app):
     @app.route('/mobile/api/material_lookup')
     @login_required
     def mobile_material_lookup():
-        from app import jsonify, request
         keyword = (request.args.get('code') or request.args.get('q') or '').strip()
         # BUG-2026-09-03-002：查询支持可选 warehouse（仓库名/编码），返回该仓库级账面库存
-        from app import validate_inventory_warehouse
         _lk_wh, _lk_wh_raw = None, (request.args.get('warehouse') or '').strip()
         if request.endpoint == 'mobile_stock_lookup':
             _lk_wh, _lk_err = validate_inventory_warehouse(_lk_wh_raw)
@@ -550,45 +566,6 @@ def register_mobile_routes(app):
     @mobile_document_idempotent
     def mobile_scan_submit():
         from flask import current_app, g
-        from app import (
-            Department,
-            InOrder,
-            InOrderItem,
-            InventoryCheck,
-            InventoryCheckScan,
-            InventoryCheckScanItem,
-            LocationInventory,
-            MOBILE_SCAN_MODES,
-            Material,
-            OutOrder,
-            OutOrderItem,
-            _acquire_order_write_lock,
-            _apply_scan_to_batch,
-            _find_active_check_batch,
-            allow_negative_location_stock,
-            allow_negative_stock,
-            current_user,
-            date,
-            db,
-            generate_order_no,
-            get_bearer_user,
-            get_warehouse_stock_quantities,
-            is_stock_sufficient,
-            joinedload,
-            jsonify,
-            location_available_stock_control,
-            location_management_enabled,
-            location_required_on_save,
-            log_operation,
-            normalize_stock_quantity,
-            parse_float_value,
-            request,
-            resolve_request_warehouse,
-            validate_inventory_warehouse,
-            round_to_2_decimals,
-            selectinload,
-            _create_adjustment_drafts_from_check_scan,
-        )
         from services.document_stock_audit import stage_stock_document_snapshot
         from services.warehouse_stock_service import apply_stock_delta
         from pydantic import BaseModel, Field, field_validator
@@ -606,7 +583,7 @@ def register_mobile_routes(app):
             @classmethod
             def _norm_mode(cls, v):
                 v = (v or '').strip()
-                if v not in MOBILE_SCAN_MODES:
+                if v not in get_mobile_scan_modes():
                     raise ValueError('扫码类型不正确')
                 return v
 
@@ -889,7 +866,6 @@ def register_mobile_routes(app):
                     return jsonify({'status': 'error', 'success': False,
                                     'msg': f'盘点单 {batch.check_no} 正被其他操作占用（可能正在完成/反提交），请稍后重试'}), 400
                 batch = locked_batch
-                from app import resolve_inventory_warehouse_id
                 if resolve_inventory_warehouse_id(batch.warehouse) != warehouse.id:
                     message = (f'盘点单 {batch.check_no} 属于仓库「{batch.warehouse}」，'
                                f'与当前盘点仓库「{warehouse.name}」不一致，请重新选择')
@@ -981,8 +957,6 @@ def register_mobile_routes(app):
     @app.route('/mobile/api/check_scan/<int:check_id>/void', methods=['POST'])
     @_web_or_api_role_required('warehouse')
     def mobile_check_scan_void(check_id):
-        from app import (_void_check_scan, current_user, get_bearer_user,
-                          jsonify)
         actor = current_user if current_user.is_authenticated else get_bearer_user()
         check, deleted_nos, error, error_code = _void_check_scan(check_id, actor=actor)
         if error:
@@ -1008,8 +982,6 @@ def register_mobile_routes(app):
     @app.route('/mobile/api/check_orders')
     @_web_or_api_role_required('warehouse')
     def mobile_check_orders():
-        from app import (_list_pending_check_orders, jsonify, request,
-                         validate_inventory_warehouse)
         wh = (request.args.get('warehouse')
               or request.args.get('warehouse_code') or '').strip()
         if not wh:
@@ -1030,7 +1002,6 @@ def register_mobile_routes(app):
     @_web_or_api_role_required('warehouse')
     def mobile_check_order_items(check_id):
         from sqlalchemy.orm import selectinload
-        from app import InventoryCheck, InventoryCheckItem, db, jsonify
         check = db.session.get(
             InventoryCheck,
             check_id,
@@ -1089,12 +1060,6 @@ def register_mobile_routes(app):
         from flask import current_app
         from typing import Optional
         from pydantic import BaseModel, Field, field_validator
-        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-                         current_user, date, db, generate_order_no,
-                         get_bearer_user, jsonify, location_management_enabled,
-                         location_required_on_save, request,
-                         resolve_request_warehouse, round_to_2_decimals,
-                         parse_float_value)
 
         class DraftLine(BaseModel):
             material_code: str = Field(min_length=1)
@@ -1242,12 +1207,6 @@ def register_mobile_routes(app):
         from pydantic import BaseModel, Field
         from sqlalchemy.orm import selectinload
         from flask import current_app
-        from app import (InOrder, InOrderItem, OutOrder, OutOrderItem, PurchaseOrderItem, StockTransaction,
-                         assert_warehouse_active, current_user, db, generate_order_no, get_bearer_user,
-                         get_default_warehouse, is_future_date, jsonify, location_management_enabled, log_operation,
-                         normalize_stock_quantity, request, round_to_2_decimals,
-                         validate_purchase_in_order_source, validate_sales_outbound_warehouse,
-                         _acquire_order_write_lock)
         from services.document_stock_audit import stage_stock_document_snapshot
         from services.in_order_completion import (
             check_purchase_order_not_closed_for_inbound,
@@ -1352,7 +1311,6 @@ def register_mobile_routes(app):
                     return jsonify({'status': 'error', 'success': False, 'msg': over_msg}), 400
                 # This endpoint accepts existing PC drafts as well as scan drafts.
                 if order.business_type == '销售退货入库':
-                    from app import sales_return_remaining_check
                     valid, message = sales_return_remaining_check(order, require_shipment=True)
                     if not valid:
                         db.session.rollback()
@@ -1411,13 +1369,11 @@ def register_mobile_routes(app):
                     db.session.rollback()
                     return jsonify({'status': 'error', 'success': False, 'msg': '出库草稿没有明细，无法确认'}), 400
                 if order.business_type == '销售出库':
-                    from app import sales_outbound_remaining_check
                     valid, message = sales_outbound_remaining_check(order)
                     if not valid:
                         db.session.rollback()
                         return jsonify({'status': 'error', 'success': False, 'msg': message}), 400
                 elif order.business_type == '采购退货出库':
-                    from app import purchase_return_remaining_check
                     valid, message = purchase_return_remaining_check(order, check_requires_order=True)
                     if not valid:
                         db.session.rollback()
@@ -1446,7 +1402,6 @@ def register_mobile_routes(app):
                 order.status = 'completed'
                 order.total_amount = round_to_2_decimals(sum((item.amount or 0) for item in order.items))
                 if order.business_type == '销售出库':
-                    from app import sync_sales_order_shipment
                     sync_sales_order_shipment(order, quantity_sign=1)
                 elif order.business_type == '采购退货出库':
                     from services.report_detail_summary import sync_purchase_orders_for_return_out_order
@@ -1481,8 +1436,6 @@ def register_mobile_routes(app):
     @_web_or_api_required
     def mobile_recognize_material():
         from flask import current_app
-        from app import Material, db, joinedload, jsonify, request
-        from app import _ai_call_llm_vision, _ai_llm_configured, _ai_llm_vision_enabled
         from services.mobile_ai_access import _media_access_error
         denied = _media_access_error('material_recognition')
         if denied is not None:
@@ -1492,7 +1445,6 @@ def register_mobile_routes(app):
 
         # 识图限流：按当前用户（web 会话或 Bearer token）限流，每分钟最多 5 次
         from flask_login import current_user
-        from app import get_bearer_user, get_request_ip
         _user = current_user if current_user.is_authenticated else get_bearer_user()
         rate_key = f'user:{_user.id}' if _user else f"ip:{get_request_ip() or 'unknown'}"
         wait = _recognize_rate_limited(rate_key)
@@ -1662,7 +1614,6 @@ def register_mobile_routes(app):
         audio_bytes = file.read()
         # AUD-022：用户级滑动窗口限流（每分钟最多 20 次），防止恶意刷爆第三方 ASR 费用
         from flask_login import current_user
-        from app import get_bearer_user, get_request_ip
         from rate_limit import is_rate_limited, record_failure
         _user = current_user if current_user.is_authenticated else get_bearer_user()
         asr_rate_key = f'mobile_asr:{getattr(_user, "id", 0) or get_request_ip() or "anon"}'
@@ -1711,7 +1662,6 @@ def register_mobile_routes(app):
         # 无腾讯云专用密钥时不再直接报错，改用 LLM 网关（TokenHub）的
         # wand-asr-v1 模型识别；识别结果同样过领域词纠正兜底。
         try:
-            from app import _asr_call_tokenhub
             from tencent_asr import correct_voice_asr_text
             text, asr_error = _asr_call_tokenhub(audio_bytes, voice_format=ext)
             if asr_error:
@@ -1747,7 +1697,6 @@ def register_mobile_routes(app):
     # count 缺表回退 0，与现有 _archive_material_payload 行为一致。
     def _has_material_image_table():
         from sqlalchemy import inspect as sa_inspect
-        from app import db
         try:
             return bool(sa_inspect(db.engine).has_table('material_image'))
         except Exception:
@@ -1755,7 +1704,6 @@ def register_mobile_routes(app):
 
     # no-test:reason=helper 函数，能力由 _archive_material_payload 已有 T12 + 本次新加 T13/T14 测试覆盖
     def _safe_material_image_count(material_id):
-        from app import MaterialImage
         try:
             return MaterialImage.query.filter_by(material_id=material_id).count()
         except Exception:
@@ -1769,7 +1717,6 @@ def register_mobile_routes(app):
         BUG-2026-09-14-035：搜索取全（空关键字返回全部物料）时，若仍逐物料
         COUNT 会产生 N+1（数千次 SQL）。改为一次分组聚合；缺表回退空 dict（count 视为 0）。
         """
-        from app import MaterialImage, db
         if not material_ids:
             return {}
         try:
@@ -1788,7 +1735,6 @@ def register_mobile_routes(app):
 
     # no-test:reason=helper 函数，能力由 mobile_material_archive_images T13 测试覆盖
     def _safe_material_image_list(material_id):
-        from app import MaterialImage
         try:
             return (
                 MaterialImage.query.filter_by(material_id=material_id)
@@ -1812,7 +1758,6 @@ def register_mobile_routes(app):
         if _has_material_image_table():
             return True
         try:
-            from app import MaterialImage, db
             MaterialImage.__table__.create(db.engine, checkfirst=True)
             return _has_material_image_table()
         except Exception:
@@ -1838,7 +1783,6 @@ def register_mobile_routes(app):
     def mobile_material_archive_search():
         """按关键字搜索物料（编码/名称/规格/品牌），供物料档案定位目标物料。"""
         from flask import jsonify, request
-        from app import Material, db
         keyword = (request.args.get('keyword') or '').strip()
         # BUG-2026-09-14-035：预加载 unit/category，避免取全时逐物料惰性加载的二次 N+1
         from sqlalchemy.orm import joinedload as _joinedload
@@ -1874,7 +1818,6 @@ def register_mobile_routes(app):
     def mobile_material_archive_images(id):
         """列出某物料的全部档案图片。"""
         from flask import jsonify
-        from app import Material, db
         material = db.session.get(Material, id)
         if not material:
             return jsonify({'status': 'error', 'success': False, 'msg': '物料不存在'}), 404
@@ -1895,7 +1838,6 @@ def register_mobile_routes(app):
     def mobile_material_archive_upload(id):
         """上传一张物料档案图片，超过 MAX_MATERIAL_IMAGES 拒绝。"""
         from flask import current_app, jsonify, request
-        from app import Material, MaterialImage, db, save_upload_image
         material = db.session.get(Material, id)
         if not material:
             return jsonify({'status': 'error', 'success': False, 'msg': '物料不存在'}), 404
@@ -1945,7 +1887,6 @@ def register_mobile_routes(app):
     def mobile_material_archive_delete_image(image_id):
         """删除一张物料档案图片。"""
         from flask import current_app, jsonify
-        from app import MaterialImage, db
         img = db.session.get(MaterialImage, image_id)
         if not img:
             return jsonify({'status': 'error', 'success': False, 'msg': '图片不存在'}), 404
@@ -1962,4 +1903,7 @@ def register_mobile_routes(app):
         return jsonify({'status': 'success', 'success': True, 'msg': '图片已删除'})
 
     from routes.mobile_requisition import register_mobile_requisition_routes
-    register_mobile_requisition_routes(app)
+    register_mobile_requisition_routes(
+        app, _web_or_api_role_required=_web_or_api_role_required,
+        find_mobile_material=lambda code: find_mobile_material(code),
+    )

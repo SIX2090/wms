@@ -42,10 +42,11 @@ import threading
 import time
 from datetime import datetime
 
+from services.print_workstation import BUILTIN_WS_CODE, builtin_local_assignment
+
 log = logging.getLogger('wms.local_print_agent')
 
 # 内置工作站的固定标识（ensure_builtin_print_workstation 幂等键）。
-BUILTIN_WS_CODE = 'LOCAL-SERVER'
 BUILTIN_WS_NAME = '本机打印工作站（内置）'
 BUILTIN_WS_DEVICE_ID = 'local-server'
 
@@ -369,8 +370,8 @@ def ensure_builtin_print_workstation(db_path: str | None = None):
     conn = None
     try:
         if db_path is None:
-            from app import _resolve_sqlite_db_path
-            db_path = _resolve_sqlite_db_path()
+            from services.maintenance_paths import _current_sqlite_path
+            db_path = _current_sqlite_path()
         if not db_path or not os.path.exists(db_path):
             return  # 全新部署：库文件未建，交给 initialize_database/create_all + 本函数下次启动
         import sqlite3
@@ -423,25 +424,6 @@ def ensure_builtin_print_workstation(db_path: str | None = None):
 
 # ==================== 代理主循环 ====================
 
-def builtin_local_assignment():
-    """内置本机代理可用时返回 (workstation_id, printer_id)，否则 None。
-
-    「可用」= 内置工作站启用且心跳在线 + 至少一台启用的在线打印机
-    （优先 Windows 默认打印机）。供 enqueue_auto_print_job 零配置兜底调用。
-    """
-    from app import PrintDevice, PrintWorkstation
-    from routes.print_queue import workstation_is_online
-    ws = PrintWorkstation.query.filter_by(code=BUILTIN_WS_CODE, enabled=True).first()
-    if not workstation_is_online(ws):
-        return None
-    printers = [d for d in PrintDevice.query.filter_by(
-        workstation_id=ws.id, enabled=True).all() if d.status == 'online']
-    if not printers:
-        return None
-    default = next((d for d in printers if d.is_default), printers[0])
-    return ws.id, default.id
-
-
 def _is_db_locked(exc):
     """判断异常是否为 SQLite `database is locked`（含 SQLAlchemy ORM 包装形态）。
 
@@ -466,7 +448,8 @@ def _heartbeat(state):
     工作站行缺失时（如全新部署首启：ensure 跑在库文件创建之前）当场补建，
     避免「必须重启第二次内置代理才可用」。
     """
-    from app import PrintWorkstation, db
+    from db import db
+    from models import PrintWorkstation
     from routes.print_queue import sync_workstation_printers
     ws = PrintWorkstation.query.filter_by(code=BUILTIN_WS_CODE).first()
     if ws is None:
@@ -518,7 +501,7 @@ def _heartbeat(state):
 
 def _claim_and_print(base_url, browser):
     """认领一条定向到内置工作站的任务并静默打印，返回处理信息（无任务返回 None）。"""
-    from app import PrintJob, PrintWorkstation
+    from models import PrintJob, PrintWorkstation
     from routes.print_queue import (
         _claim_pending_job,
         _recover_zombie_printing_jobs,

@@ -28,7 +28,7 @@ class OpeningAmountTests(unittest.TestCase):
             env = {'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'localcontext': localcontext, 'math': math,
                    'STOCK_COMPARE_EPSILON': 1e-6}
             exec(compile(ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[])), '<utils>', 'exec'), env)
-            tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+            tree = ast.parse((ROOT / 'app/services/opening_lines.py').read_text(encoding='utf-8-sig'))
             for name in ('_opening_stock_payload_from_request', '_opening_stock_normalize_items'):
                 fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
                 amounts = [value for node in ast.walk(fn) if isinstance(node, ast.Dict)

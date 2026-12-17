@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（SubcontractOrder、SubcontractItem、SubcontractIssue、
-#   SubcontractIssueItem、SubcontractReceive、SubcontractReceiveItem、Material、
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   Supplier、Unit 及各辅助函数 _get_order_list_filters / _apply_subcontract_search /
 #   _apply_subcontract_issue_search / _apply_subcontract_receive_search /
 #   _subcontract_status_label / _subcontract_issue_status_label /
@@ -40,6 +39,40 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import require_role
 from utils import round_money_product
+
+from core.audit import get_request_ip, log_operation
+from core.responses import api_error
+from core.settings import allow_negative_stock, location_management_enabled, price_dimension_enabled
+from models import (
+    InOrder, InOrderItem, Material, OperationLog, StockTransaction, SubcontractIssue,
+    SubcontractIssueItem, SubcontractItem, SubcontractOrder, SubcontractProgress, SubcontractReceive,
+    SubcontractReceiveItem, Supplier, Unit, Warehouse,
+)
+from services.document_filters import (
+    _apply_status_date_filters, _apply_subcontract_issue_search, _apply_subcontract_receive_search,
+    _apply_subcontract_search, _get_order_list_filters,
+)
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
+    _subcontract_issue_status_label, _subcontract_receive_status_label, _subcontract_status_label,
+)
+from services.import_rows import (
+    _find_or_create_material, _find_or_create_supplier, _get_excel_cell, _get_excel_number,
+    _import_result, _parse_excel_date, _read_import_sheet, _workbook_response,
+)
+from services.material_lookup import material_selectable_filter
+from services.material_payloads import serialize_material_with_stock
+from services.operation_history import get_recent_operation_logs, log_audit
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, parse_date_value, parse_float_value,
+    round_to_2_decimals, validate_excel_extension, validate_excel_size,
+)
 
 
 class SubcontractProductImportRow(BaseModel):
@@ -89,12 +122,6 @@ def _subcontract_material_error(material, unit_id=None, code=None):
 
 def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom_ids=()):
     """汇总委外加工单按启用 BOM 展开后的原料应发、已发、待发草稿与仓存上下文。"""
-    from app import (
-        Material,
-        get_warehouse_stock_quantities,
-        material_selectable_filter,
-        validate_inventory_warehouse,
-    )
     from routes.mrp import _load_active_bom_nodes
     from services.production_reconciliation import freeze_subcontract_bom
     from services.work_order_service import compute_subcontract_bom_issue_plan
@@ -186,7 +213,6 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom
 
 def resolve_subcontract_import_warehouse(value, parent=None):
     """Resolve file warehouse without silently routing explicit errors to a default."""
-    from app import get_default_warehouse, validate_inventory_warehouse, assert_warehouse_active
     if not value:
         value = parent.warehouse if parent else ''
     if not value:
@@ -203,7 +229,6 @@ def resolve_subcontract_import_warehouse(value, parent=None):
 
 def _complete_subcontract_location(document):
     """在原单写锁内补录库位，随本次过账一并提交。"""
-    from app import location_management_enabled
     from request_input import json_object_body
     if not location_management_enabled():
         return None
@@ -232,9 +257,6 @@ def register_subcontract_routes(app):
     @login_required
     def import_subcontract_products(id):
         from pydantic import ValidationError
-        from app import (Material, SubcontractItem, SubcontractOrder, _read_import_sheet,
-                         _get_excel_cell, api_error, round_to_2_decimals,
-                         _acquire_order_write_lock, log_operation)
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有草稿状态的委外单可以导入产品明细')
@@ -292,10 +314,6 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractItem, SubcontractOrder, Supplier,
-                         _apply_status_date_filters, _apply_subcontract_search,
-                         _get_order_list_filters, parse_date_value,
-                         get_active_warehouses, get_default_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'processing', 'completed', 'cancelled'))
         deadline_start = parse_date_value(request.args.get('deadline_start'))
         deadline_end = parse_date_value(request.args.get('deadline_end'))
@@ -337,7 +355,6 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_progress_page():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import SubcontractOrder, SubcontractItem, SubcontractReceive, price_dimension_enabled
         orders = SubcontractOrder.query.options(
             joinedload(SubcontractOrder.supplier), selectinload(SubcontractOrder.issue_orders),
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material),
@@ -380,12 +397,6 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractIssue, SubcontractIssueItem,
-                         SubcontractOrder, SubcontractItem, SubcontractReceive,
-                         SubcontractReceiveItem, Supplier, Unit,
-                         get_recent_operation_logs, get_warehouse_stock_quantities,
-                         serialize_material_with_stock, validate_inventory_warehouse,
-                         get_active_warehouses, material_selectable_filter)
         # F2.16：详情页预加载，消除 order.items / issue_orders / receive_orders
         # 三重懒加载 N+1（对齐同文件 print_subcontract 的 .options 写法）。
         order = SubcontractOrder.query.options(
@@ -404,14 +415,12 @@ def register_subcontract_routes(app):
         # BUG-2026-10-17-015-F07：委外详情页库存按委外单仓库口径展示。
         sub_warehouse, _wh_err = validate_inventory_warehouse(order.warehouse or '')
         sub_stock_map = get_warehouse_stock_quantities(sub_warehouse) if sub_warehouse else {}
-        from app import price_dimension_enabled
         hide_prices = not price_visibility.can_expose_price(
             price_visibility.PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled())
         materials = [serialize_material_with_stock(material, sub_warehouse, sub_stock_map, quantity_only=hide_prices)
                      for material in materials]
         from services.production_reconciliation import build_subcontract_reconciliation
         reconciliation = build_subcontract_reconciliation(order)
-        from app import SubcontractProgress
         from services.subcontract_receipts import subcontract_receipt_balances
         balances = subcontract_receipt_balances(order)
         products = {p.material_id: p.material for p in order.items}
@@ -441,11 +450,6 @@ def register_subcontract_routes(app):
         from datetime import date as _date
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InOrder, InOrderItem, Material, SubcontractIssue,
-                         SubcontractIssueItem, SubcontractItem, SubcontractOrder,
-                         SubcontractReceive, SubcontractReceiveItem, api_error,
-                         generate_order_no, log_operation, round_to_2_decimals,
-                         validate_inventory_warehouse)
         from services.production_reconciliation import build_subcontract_reconciliation
 
         try:
@@ -454,7 +458,6 @@ def register_subcontract_routes(app):
         except ValidationError as exc:
             return api_error(f'退料参数无效：{exc}')
 
-        from app import _acquire_order_write_lock
         order, ok = _acquire_order_write_lock(SubcontractOrder, id, ('pending', 'processing', 'partial', 'completed'))
         if not ok:
             return api_error('委外退料来源已变化，请刷新核对', 409)
@@ -598,7 +601,6 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_bom_issue_plan(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import Material, SubcontractIssue, SubcontractIssueItem, SubcontractItem, SubcontractOrder
 
         order = SubcontractOrder.query.options(
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
@@ -634,24 +636,6 @@ def register_subcontract_routes(app):
         from datetime import date as _date
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (
-            Material,
-            SubcontractIssue,
-            SubcontractIssueItem,
-            SubcontractItem,
-            SubcontractOrder,
-            Warehouse,
-            _acquire_order_write_lock,
-            api_error,
-            assert_warehouse_active,
-            generate_order_no,
-            get_default_warehouse,
-            location_management_enabled,
-            log_audit,
-            log_operation,
-            round_to_2_decimals,
-            validate_inventory_warehouse,
-        )
 
         raw_payload = request.get_json(silent=True) or {}
         try:
@@ -813,8 +797,6 @@ def register_subcontract_routes(app):
     @login_required
     def print_subcontract(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractItem, SubcontractOrder, _fmt_date,
-                         _material_row_common, _operator_name, _render_generic_document_print)
         order = SubcontractOrder.query.options(
             joinedload(SubcontractOrder.supplier),
             joinedload(SubcontractOrder.operator),
@@ -873,9 +855,6 @@ def register_subcontract_routes(app):
     @web_document_idempotent
     def add_subcontract():
         from flask_login import current_user
-        from app import (SubcontractOrder, api_error, assert_warehouse_active,
-                         generate_order_no, get_default_warehouse, log_operation,
-                         parse_date_value, validate_inventory_warehouse)
         try:
             supplier_id = request.form.get('supplier_id')
             order_no = (request.form.get('order_no') or '').strip()
@@ -933,8 +912,6 @@ def register_subcontract_routes(app):
     @require_role('production')
     @login_required
     def add_subcontract_item(id):
-        from app import (Material, SubcontractItem, SubcontractOrder, api_error,
-                         parse_float_value, round_to_2_decimals)
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有草稿状态的委外单可以添加明细')
@@ -986,7 +963,6 @@ def register_subcontract_routes(app):
     @require_role('production')
     @login_required
     def delete_subcontract_item(id, item_id):
-        from app import (SubcontractItem, SubcontractOrder, api_error, round_to_2_decimals)
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有草稿状态的委外单可以删除明细')
@@ -1016,14 +992,6 @@ def register_subcontract_routes(app):
     @web_document_command_idempotent
     def quick_issue_subcontract(id):
         from flask_login import current_user
-        from app import (Material, SubcontractIssue, SubcontractIssueItem,
-                         SubcontractOrder, _acquire_order_write_lock,
-                         allow_negative_stock, api_error,
-                         assert_warehouse_active, generate_order_no,
-                         get_warehouse_stock_quantities, is_stock_sufficient, location_management_enabled,
-                         validate_inventory_warehouse,
-                         log_operation, normalize_stock_quantity,
-                         parse_float_value, round_to_2_decimals)
         # P2-3 收敛：库存三账（总账+流水+库位账）写入唯一入口。
         from services.warehouse_stock_service import apply_stock_delta
         order = SubcontractOrder.query.get_or_404(id)
@@ -1131,12 +1099,6 @@ def register_subcontract_routes(app):
     @web_document_command_idempotent
     def quick_receive_subcontract(id):
         from flask_login import current_user
-        from app import (Material, SubcontractOrder, SubcontractReceive,
-                         SubcontractReceiveItem, _acquire_order_write_lock,
-                         api_error,
-                         assert_warehouse_active, generate_order_no,
-                         location_management_enabled, log_operation,
-                         parse_float_value, round_to_2_decimals)
         # P2-3 收敛：库存三账写入唯一入口。
         from services.warehouse_stock_service import apply_stock_delta
         order = SubcontractOrder.query.get_or_404(id)
@@ -1246,9 +1208,6 @@ def register_subcontract_routes(app):
     @login_required
     def edit_subcontract_header(id):
         """编辑委外单基础信息（仅 pending 状态可编辑）"""
-        from app import (SubcontractOrder, Supplier, api_error, log_operation, parse_date_value,
-                         validate_inventory_warehouse, assert_warehouse_active,
-                         _acquire_order_write_lock)
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有待处理状态的委外单可以编辑')
@@ -1307,9 +1266,6 @@ def register_subcontract_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractItem, SubcontractOrder, api_error, generate_order_no,
-                         log_operation, round_to_2_decimals, validate_inventory_warehouse,
-                         get_default_warehouse, assert_warehouse_active)
         source = SubcontractOrder.query.options(
             selectinload(SubcontractOrder.items),
         ).get_or_404(id)
@@ -1380,7 +1336,6 @@ def register_subcontract_routes(app):
     @login_required
     def submit_subcontract(id):
         """提交委外单（pending -> processing）"""
-        from app import SubcontractOrder, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('只有待处理状态的委外单可以提交')
@@ -1402,7 +1357,6 @@ def register_subcontract_routes(app):
     def revert_subcontract_to_pending(id):
         """反提交委外单（processing/cancelled -> pending）"""
         from sqlalchemy.orm import selectinload
-        from app import SubcontractOrder, _acquire_order_write_lock, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status == 'completed':
             return api_error('已完结的委外单请使用「反完结」按钮')
@@ -1443,8 +1397,6 @@ def register_subcontract_routes(app):
     @require_role('production')
     @login_required
     def delete_subcontract(id):
-        from app import (SubcontractItem, SubcontractOrder, _acquire_order_write_lock,
-                         api_error, log_operation)
         from sqlalchemy.orm import selectinload
         order = SubcontractOrder.query.get_or_404(id)
         # 仅待处理状态可删除，避免删除已发料/已收货/进行中的委外单造成库存与单据不一致
@@ -1494,8 +1446,6 @@ def register_subcontract_routes(app):
     @require_role('production')
     @login_required
     def batch_delete_subcontract():
-        from app import (SubcontractItem, SubcontractOrder, _acquire_order_write_lock,
-                         api_error, log_operation)
         from sqlalchemy.orm import selectinload
         data = request.get_json(silent=True) or {}
         ids = data.get('ids') or request.form.getlist('ids')
@@ -1555,7 +1505,6 @@ def register_subcontract_routes(app):
     @login_required
     def batch_update_subcontract_status():
         from sqlalchemy.orm import selectinload
-        from app import OperationLog, SubcontractOrder, SubcontractProgress, api_error, get_request_ip
         data = request.get_json(silent=True)
         if isinstance(data, dict):
             ids = data.get('ids', [])
@@ -1651,10 +1600,6 @@ def register_subcontract_routes(app):
     @login_required
     def export_subcontract():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractItem, SubcontractOrder,
-                         _apply_status_date_filters, _apply_subcontract_search,
-                         _get_order_list_filters, _subcontract_status_label,
-                         _workbook_response, parse_date_value)
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'processing', 'completed', 'cancelled'))
         deadline_start = parse_date_value(request.args.get('deadline_start'))
@@ -1713,11 +1658,6 @@ def register_subcontract_routes(app):
     @login_required
     def import_subcontract():
         from flask_login import current_user
-        from app import (SubcontractItem, SubcontractOrder, _find_or_create_material,
-                         _find_or_create_supplier, _get_excel_cell, _get_excel_number,
-                         _import_result, _order_no_from_row, _parse_excel_date,
-                         _read_import_sheet, api_error, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的委外加工文件')
@@ -1744,7 +1684,7 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '委外订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -1841,7 +1781,6 @@ def register_subcontract_routes(app):
     @login_required
     def complete_subcontract_order(id):
         """完结委外单"""
-        from app import SubcontractOrder, _acquire_order_write_lock, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status == 'completed':
             return api_error('该委外单已完结', 409)
@@ -1859,7 +1798,6 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error(reason)
             # AUD-030：存在待处理的委外发料单或收货单草稿时禁止直接完结主单
-            from app import SubcontractIssue, SubcontractReceive
             pending_issue = SubcontractIssue.query.filter_by(subcontract_order_id=order.id, status='pending').first()
             if pending_issue:
                 db.session.rollback()
@@ -1868,7 +1806,6 @@ def register_subcontract_routes(app):
             if pending_receive:
                 db.session.rollback()
                 return api_error(f'存在待处理的委外收货单 {pending_receive.receive_no}，请先完成或删除后再完结委外单')
-            from app import SubcontractProgress
             from services.subcontract_receipts import subcontract_receipt_balances
             inputs = request.get_json(silent=True) if request.is_json else request.form
             if not isinstance(inputs, dict) and request.is_json:
@@ -1905,7 +1842,6 @@ def register_subcontract_routes(app):
     @login_required
     def revert_subcontract_order(id):
         """反完结委外单"""
-        from app import SubcontractOrder, SubcontractProgress, _acquire_order_write_lock, api_error, log_operation
         order = SubcontractOrder.query.get_or_404(id)
         if order.status != 'completed':
             return api_error('只有已完结的委外单可以反完结', 409)
@@ -1933,10 +1869,6 @@ def register_subcontract_routes(app):
         """委外发料单列表"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (SubcontractIssue, SubcontractIssueItem, SubcontractOrder,
-                         Supplier, Unit, _apply_status_date_filters,
-                         _apply_subcontract_issue_search, _get_order_list_filters,
-                         get_active_warehouses, get_default_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         page = max(1, request.args.get('page', default=1, type=int))
         per_page = request.args.get('per_page', default=20, type=int)
@@ -1993,12 +1925,6 @@ def register_subcontract_routes(app):
     def add_subcontract_issue():
         """新增委外发料单"""
         from flask_login import current_user
-        from app import (Material, SubcontractIssue, SubcontractIssueItem,
-                         SubcontractOrder, api_error, assert_warehouse_active,
-                         generate_order_no, get_default_warehouse,
-                         location_management_enabled, log_operation,
-                         parse_float_value, round_to_2_decimals,
-                         validate_inventory_warehouse)
         try:
             subcontract_order_id = request.form.get('subcontract_order_id')
             issue_no = (request.form.get('issue_no') or '').strip()
@@ -2117,7 +2043,6 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue/<int:id>')
     @login_required
     def subcontract_issue_detail_fragment(id):
-        from app import SubcontractIssue
         from markupsafe import escape as html_escape
         issue = SubcontractIssue.query.get_or_404(id)
         rows = [
@@ -2147,8 +2072,6 @@ def register_subcontract_routes(app):
     @login_required
     def print_subcontract_issue(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractIssue, SubcontractIssueItem, _fmt_date,
-                         _material_row_common, _operator_name, _render_generic_document_print)
         issue = SubcontractIssue.query.options(
             joinedload(SubcontractIssue.subcontract_order),
             joinedload(SubcontractIssue.supplier),
@@ -2194,10 +2117,6 @@ def register_subcontract_routes(app):
     @login_required
     def add_subcontract_issue_item(id):
         """添加委外发料明细"""
-        from app import (Material, SubcontractIssue, SubcontractIssueItem,
-                         allow_negative_stock, api_error, get_warehouse_stock_quantities,
-                         is_stock_sufficient, normalize_stock_quantity, parse_float_value,
-                         validate_inventory_warehouse)
         issue = SubcontractIssue.query.get_or_404(id)
         if issue.status != 'pending':
             return api_error('只有待发料状态可以添加明细')
@@ -2266,8 +2185,6 @@ def register_subcontract_routes(app):
 
     def _finish_subcontract_issue(issue, *, saved_payload=None):
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractIssue, _acquire_order_write_lock, api_error, assert_warehouse_active,
-                         log_operation, validate_inventory_warehouse)
         if issue.status != 'pending':
             return api_error('只有待发料状态可以完成发料')
 
@@ -2289,7 +2206,6 @@ def register_subcontract_routes(app):
             issue = locked
             parent_order = None
             if issue.subcontract_order_id:
-                from app import SubcontractOrder
                 parent_order = SubcontractOrder.query.filter_by(id=issue.subcontract_order_id).with_for_update().first()
                 if not parent_order or parent_order.status not in ('pending', 'processing'):
                     db.session.rollback()
@@ -2335,8 +2251,6 @@ def register_subcontract_routes(app):
     def revert_subcontract_issue(id):
         """反提交委外发料"""
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractIssue, _acquire_order_write_lock,
-                         api_error, log_operation)
         # P2-3 收敛：反提交经同一入口，delta 取正与发料严格对称。
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
         issue = SubcontractIssue.query.get_or_404(id)
@@ -2349,7 +2263,6 @@ def register_subcontract_routes(app):
                 return api_error('该委外发料单已反提交，不能重复操作')
             issue = locked
             if issue.subcontract_order_id:
-                from app import SubcontractOrder
                 parent_order = SubcontractOrder.query.filter_by(id=issue.subcontract_order_id).with_for_update().first()
                 if parent_order and parent_order.status in ('completed', 'cancelled'):
                     db.session.rollback()
@@ -2405,8 +2318,6 @@ def register_subcontract_routes(app):
     def delete_subcontract_issue(id):
         """删除委外发料单"""
         from services.draft_stock_guard import DraftStockConflict
-        from app import (SubcontractIssue, SubcontractIssueItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
         issue = SubcontractIssue.query.get_or_404(id)
         if issue.status != 'pending':
@@ -2450,8 +2361,6 @@ def register_subcontract_routes(app):
     @login_required
     def batch_delete_subcontract_issue():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (SubcontractIssue, SubcontractIssueItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
         data = request.get_json(silent=True) or {}
         ids = data.get('ids') or request.form.getlist('ids')
@@ -2503,10 +2412,6 @@ def register_subcontract_routes(app):
     @login_required
     def export_subcontract_issue():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractIssue, SubcontractIssueItem,
-                         _apply_status_date_filters, _apply_subcontract_issue_search,
-                         _get_order_list_filters, _subcontract_issue_status_label,
-                         _workbook_response)
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'issue_no', 'date', 'subcontract_order_id', 'supplier_id', 'status', 'created_at'}
@@ -2559,12 +2464,6 @@ def register_subcontract_routes(app):
     @login_required
     def import_subcontract_issue():
         from flask_login import current_user
-        from app import location_management_enabled
-        from app import (SubcontractIssue, SubcontractIssueItem, SubcontractOrder,
-                         _find_or_create_material, _find_or_create_supplier,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         api_error, validate_excel_extension, validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的委外发料文件')
@@ -2590,7 +2489,7 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '委外发料单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -2697,10 +2596,6 @@ def register_subcontract_routes(app):
         """委外收货单列表"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (SubcontractOrder, SubcontractReceive, SubcontractReceiveItem,
-                         Supplier, Unit, _apply_status_date_filters,
-                         _apply_subcontract_receive_search, _get_order_list_filters,
-                         get_active_warehouses, get_default_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         page = max(1, request.args.get('page', default=1, type=int))
         per_page = request.args.get('per_page', default=20, type=int)
@@ -2755,12 +2650,6 @@ def register_subcontract_routes(app):
     def add_subcontract_receive():
         """新增委外收货单"""
         from flask_login import current_user
-        from app import (Material, SubcontractOrder, SubcontractReceive,
-                         SubcontractReceiveItem, api_error, assert_warehouse_active,
-                         generate_order_no, get_default_warehouse,
-                         location_management_enabled, log_operation,
-                         parse_float_value, round_to_2_decimals,
-                         validate_inventory_warehouse)
         try:
             subcontract_order_id = request.form.get('subcontract_order_id')
             receive_no = (request.form.get('receive_no') or '').strip()
@@ -2910,7 +2799,6 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive/<int:id>')
     @login_required
     def subcontract_receive_detail_fragment(id):
-        from app import SubcontractReceive, price_dimension_enabled
         from markupsafe import escape as html_escape
         from services.price_visibility import PricePurpose, can_expose_price
         receive = SubcontractReceive.query.get_or_404(id)
@@ -2950,8 +2838,6 @@ def register_subcontract_routes(app):
     @login_required
     def print_subcontract_receive(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractReceive, SubcontractReceiveItem, _fmt_date,
-                         _material_row_common, _operator_name, _render_generic_document_print)
         receive = SubcontractReceive.query.options(
             joinedload(SubcontractReceive.subcontract_order),
             joinedload(SubcontractReceive.supplier),
@@ -3012,13 +2898,10 @@ def register_subcontract_routes(app):
     @login_required
     def add_subcontract_receive_item(id):
         """添加委外收货明细"""
-        from app import (Material, SubcontractReceive, SubcontractReceiveItem,
-                         api_error, parse_float_value, round_to_2_decimals)
         receive = SubcontractReceive.query.get_or_404(id)
         if receive.status != 'pending':
             return api_error('只有待收货状态可以添加明细')
         if receive.subcontract_order_id:
-            from app import SubcontractOrder
             parent_order = db.session.get(SubcontractOrder, receive.subcontract_order_id)
             if not parent_order or parent_order.status not in ('pending', 'processing'):
                 return api_error('关联委外加工单已完结或已取消，不能添加收货明细')
@@ -3095,7 +2978,6 @@ def register_subcontract_routes(app):
 
     def _finish_subcontract_receive(receive, *, saved_payload=None):
         from sqlalchemy.orm import selectinload
-        from app import SubcontractReceive, _acquire_order_write_lock, api_error, assert_warehouse_active, log_operation
         if receive.status != 'pending':
             return api_error('只有待收货状态可以完成收货')
 
@@ -3110,7 +2992,6 @@ def register_subcontract_routes(app):
             receive = locked
             parent_order = None
             if receive.subcontract_order_id:
-                from app import SubcontractOrder
                 parent_order = SubcontractOrder.query.filter_by(id=receive.subcontract_order_id).with_for_update().first()
                 if not parent_order or parent_order.status not in ('pending', 'processing'):
                     db.session.rollback()
@@ -3163,8 +3044,6 @@ def register_subcontract_routes(app):
     def revert_subcontract_receive(id):
         """反提交委外收货"""
         from sqlalchemy.orm import selectinload
-        from app import (SubcontractReceive, _acquire_order_write_lock, api_error,
-                         log_operation)
         # P2-3 收敛：反提交经同一入口，delta 取负与收货严格对称。
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
         receive = SubcontractReceive.query.get_or_404(id)
@@ -3177,7 +3056,6 @@ def register_subcontract_routes(app):
                 return api_error('该委外收货单已反提交，不能重复操作')
             receive = locked
             if receive.subcontract_order_id:
-                from app import SubcontractOrder, SubcontractProgress
                 parent = db.session.get(SubcontractOrder, receive.subcontract_order_id)
                 if not parent or parent.status == 'cancelled' or (
                     parent.status == 'completed' and not SubcontractProgress.query.filter_by(
@@ -3232,8 +3110,6 @@ def register_subcontract_routes(app):
     def delete_subcontract_receive(id):
         """删除委外收货单"""
         from services.draft_stock_guard import DraftStockConflict
-        from app import (SubcontractReceive, SubcontractReceiveItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
         receive = SubcontractReceive.query.get_or_404(id)
         if receive.status != 'pending':
@@ -3279,8 +3155,6 @@ def register_subcontract_routes(app):
     @login_required
     def batch_delete_subcontract_receive():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (SubcontractReceive, SubcontractReceiveItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from sqlalchemy.orm import selectinload
         data = request.get_json(silent=True) or {}
         ids = data.get('ids') or request.form.getlist('ids')
@@ -3332,10 +3206,6 @@ def register_subcontract_routes(app):
     @login_required
     def export_subcontract_receive():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SubcontractReceive, SubcontractReceiveItem,
-                         _apply_status_date_filters, _apply_subcontract_receive_search,
-                         _get_order_list_filters, _subcontract_receive_status_label,
-                         _workbook_response, price_dimension_enabled)
         show_price = price_visibility.can_expose_price(
             price_visibility.PricePurpose.EXPORT_CSV_EXCEL, price_enabled=price_dimension_enabled())
         rows = []
@@ -3393,13 +3263,6 @@ def register_subcontract_routes(app):
     @login_required
     def import_subcontract_receive():
         from flask_login import current_user
-        from app import location_management_enabled
-        from app import (SubcontractOrder, SubcontractReceive, SubcontractReceiveItem,
-                         _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         api_error, round_to_2_decimals, validate_excel_extension,
-                         validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的委外入库文件')
@@ -3427,7 +3290,7 @@ def register_subcontract_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '委外收货单')
             if problem:
                 return jsonify(status='error', msg=problem), 400

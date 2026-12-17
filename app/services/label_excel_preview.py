@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 
 from print_fill import _Filler, _match_image_cell, _render_placeholder_image, _resolve_path, validate_template_file
 from services.material_label import material_label_qr
-from services.report_print_preview import _cell_css, _display_value, _print_bounds
+from services.excel_cell_presentation import _cell_css, _display_value, _print_bounds
 from services.excel_print_layout import fit_print_rows, print_cell_width, print_column_width, print_row_height
 
 

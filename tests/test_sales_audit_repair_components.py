@@ -39,7 +39,8 @@ def sales_audit_component():
         '_build_report_excel_download', '_iter_report_export_batches', '_report_export_truncation',
         '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
-    nodes = [node for path in (source, source.parent / 'services/report_filters.py')
+    nodes = [node for path in (source, source.parent / 'services/report_filters.py',
+                             source.parent / 'services/sales_dispatch.py')
              for node in ast.parse(path.read_text(encoding='utf-8-sig')).body
              if isinstance(node, ast.FunctionDef) and node.name in names]
     detail_source = ROOT / 'app' / 'services' / 'document_detail.py'

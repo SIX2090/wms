@@ -66,7 +66,7 @@ def test_real_sales_copy_failure_leaves_no_document_or_receipt(source_scene,monk
     original=[(r.id,r.quantity,r.price,r.amount) for r in source.items]
     def reject(*args,**kwargs):raise RuntimeError('owned synthetic '+failure+' failure')
     with monkeypatch.context() as local:
-        if failure=='recalculate':local.setattr(w,'recalculate_sales_order',reject)
+        if failure=='recalculate':local.setattr('routes.sales.recalculate_sales_order',reject)
         else:local.setattr('routes.sales.stage_document_response',reject)
         response=specimen.command_call('sales',source,'same-failed-sales-intent')
     assert response[0]==500,response

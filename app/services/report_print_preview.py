@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import io
-import math
 import re
 from copy import copy, deepcopy
 from datetime import date, datetime
@@ -10,206 +9,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from openpyxl import load_workbook
-from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils import get_column_letter, range_boundaries
 
 from doc_print_excel import generate_report_builtin_template, report_print_item_fields
-from print_fill import _Filler, _color_to_hex, _has_item_placeholder, validate_template_file
+from print_fill import _Filler, _fill_sheet, validate_template_file
+from services.excel_cell_presentation import _cell_css, _display_value, _number, _print_bounds
+from services.print_report_values import (
+    _PRICE_PLACEHOLDER_RE, _report_print_quantity, strip_price_placeholders_from_sheet, visible_report_data,
+)
 from services.excel_print_layout import (print_cell_width, print_column_width, print_row_height,
                                          worksheet_fixed_print_scale, worksheet_print_paper)
 
 MAX_PREVIEW_ROWS = 5000
 MAX_PREVIEW_CELLS = 150000
-_MONEY = re.compile(r'price|amount|value|cost', re.I)
-_PRICE_PLACEHOLDER_RE = re.compile(
-    r'\{(?:item|order)\.[^{}]*(?:price|amount|value|cost|tax)[^{}]*\}|\{total_amount\}',
-    re.I,
-)
-
-
-def strip_price_placeholders_from_sheet(sheet):
-    """Strip price/amount/cost placeholders from a worksheet copy when prices are disabled."""
-    for cells in sheet.iter_rows():
-        for cell in cells:
-            if isinstance(cell.value, str):
-                cell.value = _PRICE_PLACEHOLDER_RE.sub('', cell.value)
-
-
-def visible_report_data(columns, rows, include_prices=True):
-    """Hide price dimensions in both default and user-supplied template inputs."""
-    if include_prices:
-        return columns, rows
-    columns = [column for column in columns if column.get('type') != 'money'
-               and not _MONEY.search(column.get('field', ''))]
-    rows = [{key: value for key, value in row.items() if not _MONEY.search(key)}
-            for row in rows]
-    return columns, rows
-
-
-def _number(value, default=0, minimum=0, maximum=1000):
-    try:
-        result = float(value)
-        return min(maximum, max(minimum, result)) if math.isfinite(result) else default
-    except (ValueError, TypeError):
-        return default
-
-
-def _cell_css(cell):
-    font, alignment = cell.font, cell.alignment
-    # Font names are data from uploaded workbooks; allow names, never CSS syntax.
-    font_name = re.sub(r'[^\w \-]', '', str(font.name or 'Arial'))[:80]
-    parts = ['font-family:"%s",Arial,"Microsoft YaHei",sans-serif' % font_name,
-             'font-size:%gpt' % _number(font.sz, 11, 6, 72),
-             'font-weight:' + ('bold' if font.bold else 'normal'),
-             'font-style:' + ('italic' if font.italic else 'normal')]
-    if font.underline:
-        parts.append('text-decoration:underline')
-    for prop, color in (('color', font.color),
-                        ('background-color', cell.fill.fgColor if cell.fill.patternType == 'solid' else None)):
-        value = _color_to_hex(color)
-        if value:
-            parts.append('%s:%s' % (prop, value))
-    horizontal = alignment.horizontal
-    if horizontal not in ('left', 'center', 'right', 'justify'):
-        horizontal = 'right' if isinstance(cell.value, (int, float)) else 'left'
-    parts.append('text-align:' + horizontal)
-    parts.append('vertical-align:' + {'center': 'middle', 'top': 'top', 'bottom': 'bottom'}.get(alignment.vertical, 'middle'))
-    parts.append('--excel-vertical-align:' + {'top': 'flex-start', 'bottom': 'flex-end'}.get(alignment.vertical, 'center'))
-    parts.append('white-space:' + ('pre-wrap' if alignment.wrap_text else 'pre'))
-    for edge in ('top', 'bottom', 'left', 'right'):
-        side = getattr(cell.border, edge)
-        if side is not None and side.style:
-            style = 'dashed' if 'dash' in side.style.lower() else ('dotted' if side.style == 'dotted' else 'solid')
-            width = 2 if side.style in ('medium', 'thick', 'double') else 1
-            parts.append('border-%s:%dpx %s %s' % (edge, width, style, _color_to_hex(side.color) or '#333333'))
-    return ';'.join(parts)
-
-
-def _display_value(cell):
-    value = cell.value
-    if value is None:
-        return ''
-    if isinstance(value, (datetime, date)):
-        return value.isoformat(sep=' ') if isinstance(value, datetime) else value.isoformat()
-    if isinstance(value, bool):
-        return '是' if value else '否'
-    if not isinstance(value, (int, float)):
-        return str(value)
-    if not math.isfinite(value):
-        raise ValueError('模板数据包含无效数值，无法打印')
-    fmt = cell.number_format or 'General'
-    if fmt in ('General', '@'):
-        # Excel General displays at most 15 significant digits, hiding binary tails.
-        return format(value, '.15g') if isinstance(value, float) else str(value)
-    if is_date_format(fmt):
-        raise ValueError('模板日期格式与数值数据不匹配，请修正模板')
-    section = fmt.split(';')[1 if value < 0 and ';' in fmt else 0]
-    section = re.sub(r'\[[^]]*\]', '', section)
-    decimals = re.search(r'\.([0#]+)', section)
-    if not re.search(r'[0#]', section) or re.search(r'[Ee][+-]|[?]|/', section):
-        raise ValueError('模板包含浏览器暂不支持的数字格式，请使用 Excel 模板文件打印')
-    number = value * (100 if '%' in section else 1)
-    digits = len(decimals.group(1)) if decimals else 0
-    rendered = format(abs(number) if '(' in section and value < 0 else number,
-                      (',' if ',' in section else '') + '.' + str(digits) + 'f')
-    if value < 0 and '(' in section:
-        rendered = '(' + rendered + ')'
-    if '%' in section:
-        rendered += '%'
-    if '¥' in section or '￥' in section:
-        rendered = '¥' + rendered
-    elif '$' in section:
-        rendered = '$' + rendered
-    return rendered
-
-
-def _print_bounds(sheet):
-    # openpyxl 3.0 returns a list, 3.1 returns a sheet-qualified string.
-    area = sheet.print_area
-    if not area:
-        return []
-    refs = re.findall(r'\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+', str(area))
-    if not refs:
-        raise ValueError('模板打印区域无法识别，请检查模板')
-    return [range_boundaries(ref) for ref in refs]
-
-
-def _fill_sheet(sheet, filler):
-    """Retain merges and styles when the shared filler expands detail rows."""
-    detail = next((row[0].row for row in sheet.iter_rows()
-                   if any(_has_item_placeholder(cell.value) for cell in row)), None)
-    merges = list(sheet.merged_cells.ranges)
-    new_merges = []
-    if detail is not None:
-        boundary = filler._find_boundary(sheet, detail, sheet.max_row, sheet.max_column)
-        capacity = boundary - detail if boundary else 1
-        count = max(1, len(filler.items))
-        delta = count - capacity
-        source = [(cell.value, copy(cell._style)) for cell in sheet[detail]]
-        dimensions = {row: copy(dimension) for row, dimension in sheet.row_dimensions.items() if row >= detail}
-        images = [(image, deepcopy(image.anchor)) for image in sheet._images]
-        for merged in merges:
-            if merged.min_row < detail <= merged.max_row or (merged.min_row == detail and merged.max_row > detail):
-                raise ValueError('明细行跨行合并暂不支持浏览器预览，请使用 Excel 模板文件打印')
-            if merged.min_row == merged.max_row == detail:
-                new_merges.extend((merged.min_col, detail + offset, merged.max_col, detail + offset)
-                                  for offset in range(count))
-            elif detail < merged.min_row < detail + capacity:
-                if merged.max_row >= detail + capacity:
-                    raise ValueError('明细示例区跨行合并到页脚，请调整模板后打印')
-            else:
-                shift = delta if merged.min_row > detail else 0
-                new_merges.append((merged.min_col, merged.min_row + shift,
-                                   merged.max_col, merged.max_row + shift))
-        for merged in merges:
-            sheet.unmerge_cells(str(merged))
-        # openpyxl does not update print areas on insert_rows; expand them explicitly.
-        original_areas = _print_bounds(sheet)
-        filler.fill(sheet)
-        if not filler.items and capacity > 1:
-            sheet.delete_rows(detail + 1, capacity - 1)
-        for image, anchor in images:
-            if isinstance(anchor, str):
-                match = re.fullmatch(r'([A-Z]+)(\d+)', anchor)
-                if match and int(match[2]) >= detail + capacity:
-                    anchor = f'{match[1]}{int(match[2]) + delta}'
-            else:
-                for marker in (getattr(anchor, '_from', None), getattr(anchor, 'to', None)):
-                    if marker is not None and marker.row + 1 >= detail + capacity:
-                        marker.row += delta
-            image.anchor = anchor
-        # openpyxl moves cell values, but not row dimensions, on insert/delete.
-        for row in list(sheet.row_dimensions):
-            if row >= detail:
-                del sheet.row_dimensions[row]
-        for row, dimension in dimensions.items():
-            targets = range(detail, detail + count) if row == detail else (
-                [row + delta] if row >= detail + capacity else [])
-            for target in targets:
-                moved = copy(dimension)
-                moved.index = target
-                sheet.row_dimensions[target] = moved
-        for offset in range(count):
-            for index, (value, style) in enumerate(source, 1):
-                cell = sheet.cell(detail + offset, index)
-                cell._style = copy(style)
-                if not _has_item_placeholder(value):
-                    filler._set_filled_cell(cell, value, filler.order_value)
-        for left, top, right, bottom in new_merges:
-            sheet.merge_cells(start_row=top, start_column=left, end_row=bottom, end_column=right)
-        if original_areas:
-            areas = []
-            for left, top, right, bottom in original_areas:
-                if top > detail:
-                    top += delta
-                if bottom >= detail:
-                    bottom += delta
-                areas.append('%s%d:%s%d' % (get_column_letter(left), top, get_column_letter(right), bottom))
-            sheet.print_area = areas
-    else:
-        filler.fill(sheet)
-    from services.excel_print_layout import fit_print_rows
-    fit_print_rows(sheet)
 
 
 def build_report_print_preview(title, columns, rows, template_path=None, include_prices=True, report_type=None):
@@ -238,7 +50,7 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
         raise ValueError(error)
     workbook = load_workbook(io.BytesIO(raw), keep_links=False)
     if not include_prices:
-        from services.stock_print_preview import remove_builtin_stock_price_columns
+        from services.stock_print_columns import remove_builtin_stock_price_columns
         remove_builtin_stock_price_columns(workbook, template_path)
     try:
         if len(workbook.worksheets) > 10:
@@ -253,7 +65,6 @@ def build_report_print_preview(title, columns, rows, template_path=None, include
             total_amount=report_print_amount(rows, amount_field if include_prices else None,
                 by_currency=report_type in ('customer_reconciliation', 'sales_execution')))
         items = [SimpleNamespace(**{'quantity': row.get('quantity', 0), **row}) for row in rows]
-        from doc_print_excel import _report_print_quantity
         total_qty = (
             _report_print_quantity(rows)
             if report_type in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') or report_type in (

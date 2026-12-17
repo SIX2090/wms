@@ -1,6 +1,7 @@
 """Synthetic status checks: no network, database, files or WMS imports."""
 import ast
 import hashlib
+import json
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -31,14 +32,19 @@ class ReadyConfirmation(unittest.TestCase):
             self.addCleanup(guard.stop)
         tree = ast.parse(SOURCE.read_text(encoding='utf-8-sig'))
         names = {'_wechat_share_send_image', 'wechat_helper_report_task'}
-        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        routes = ast.parse((SOURCE.parent / 'routes/wechat_helper_api.py').read_text(encoding='utf-8-sig'))
+        functions = [n for n in (*tree.body, *ast.walk(routes))
+                     if isinstance(n, ast.FunctionDef) and n.name in names]
         self.assertEqual(len(functions), len(names))
         for function in functions:
             function.decorator_list = []
         self.original_message=chr(10)+'[claim-sha256:'+hashlib.sha256(('a'*64).encode()).hexdigest()+']'
         self.log = types.SimpleNamespace(status='sending', message=self.original_message, sent_at=None)
         self.payload = {'status': 'ready', 'msg': '已粘贴，请人工确认'}
-        self.request = types.SimpleNamespace(get_json=lambda **_kwargs: self.payload,headers={'X-Wechat-Task-Claim':'a'*64})
+        self.request = types.SimpleNamespace(
+            get_data=lambda: json.dumps(self.payload).encode('utf-8'),
+            headers={'X-Wechat-Task-Claim': 'a' * 64},
+        )
         self.session = types.SimpleNamespace(commit=lambda: None, rollback=lambda: None)
         self.config = types.SimpleNamespace(helper_url='http://synthetic.invalid/send',
             sender_name='', sender_wechat_id='', receiver_name='synthetic', receiver_wechat_id='',

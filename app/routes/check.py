@@ -11,17 +11,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（InventoryCheck 模型、InventoryCheckItem、Material、
-#   AdjustmentOrder、AdjustmentOrderItem、StockTransaction、get_default_warehouse、
-#   get_active_warehouses、generate_order_no、log_operation、api_error、
-#   round_to_2_decimals、parse_float_value、_clean_int、_parse_form_date、
-#   _material_from_payload、_render_check_form、_acquire_order_write_lock、
-#   _create_adjustment_drafts_from_check、normalize_stock_quantity、
-#   deduct_stock_atomic、add_stock、_workbook_response、validate_excel_extension、
-#   validate_excel_size、_read_import_sheet、_get_excel_cell、_order_no_from_row、
-#   _parse_excel_date、_find_or_create_material、_get_excel_number、_import_result、
-#   _get_order_list_filters、_apply_status_date_filters、_status_from_search_keyword 等）
-#   在各路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_check_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -43,6 +33,36 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import STOCK_COMPARE_EPSILON, require_role
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import import_max_rows, location_management_enabled
+from models import (
+    AdjustmentOrder, InventoryCheck, InventoryCheckItem, InventoryCheckScan, InventoryCheckScanItem,
+    Material, MaterialCategory, StockTransaction, Warehouse,
+)
+from services.document_filters import (
+    _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword,
+)
+from services.document_forms import _render_check_form
+from services.document_line_values import _clean_int, _material_from_payload
+from services.import_rows import (
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _parse_form_date, _read_import_sheet, _workbook_response,
+)
+from services.inventory_checks import _create_adjustment_drafts_from_check
+from services.material_lookup import material_selectable_filter
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities, resolve_request_warehouse,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
+from services.warehouse_validation import get_warehouse_query_options, validate_inventory_warehouse
+from utils import (
+    normalize_stock_quantity, parse_float_value, round_to_2_decimals, validate_excel_extension,
+    validate_excel_size,
+)
+
 
 # no-test:reason=纯查询展开辅助，能力由 test_check_add_category_generate 测试覆盖
 def _expand_check_category_ids(root_id):
@@ -51,7 +71,6 @@ def _expand_check_category_ids(root_id):
     分类为树形（MaterialCategory.parent_id），BFS 逐层取子级；
     seen 集合防 parent_id 脏数据成环导致死循环。
     """
-    from app import MaterialCategory
     seen = {root_id}
     frontier = [root_id]
     while frontier:
@@ -83,7 +102,6 @@ def _check_uncounted_alerts(check):
 
 def _resolve_check_warehouse(value):
     """Resolve a check warehouse without guessing across name/code collisions."""
-    from app import Warehouse
     if not value:
         return None
     matches = (Warehouse.query.filter_by(name=value).all()
@@ -123,7 +141,6 @@ def _check_period_movement_alerts(check):
     # run_server.py，app 目录在 sys.path）下必然 ModuleNotFoundError——pytest
     # 因 rootdir 插入把 app 当命名空间包而掩盖此错。仓库统一写法是
     # `from app import X`（app.py 已从 utils 转导出 normalize_stock_quantity）。
-    from app import StockTransaction, normalize_stock_quantity
 
     # 完成校验同时接受仓库名称与编码；两种匹配指向不同仓库时不能猜测。
     wh = _resolve_check_warehouse(check.warehouse)
@@ -181,7 +198,6 @@ def _check_complete_snapshot(check, warehouse_id):
     Call only inside the short, isolated write transaction used to complete the check.
     Unknown warehouse/time are reported separately and never assigned to this warehouse.
     """
-    from app import StockTransaction, Warehouse, normalize_stock_quantity, location_management_enabled
 
     digest = hashlib.sha256()
 
@@ -354,7 +370,6 @@ def _check_warehouse_snapshot(check, items):
 
 
 def _check_delete_errors(check_ids):
-    from app import AdjustmentOrder, InventoryCheckScan, StockTransaction
 
     if not check_ids:
         return {}
@@ -388,7 +403,6 @@ def _check_delete_errors(check_ids):
 
 def _stage_check_delete(check):
     """在盘点单写锁内核验依赖，解除历史调整指向后删除盘点单。"""
-    from app import AdjustmentOrder, InventoryCheckItem
     from services.document_stock_audit import stage_order_audit
 
     error = _check_delete_errors({check.id}).get(check.id)
@@ -413,11 +427,6 @@ def register_check_routes(app):
     @login_required
     def check_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InventoryCheck, InventoryCheckItem, Material,
-                         _apply_status_date_filters, _get_order_list_filters,
-                         _status_from_search_keyword, _warehouse_document_match_clause,
-                         get_active_warehouses,
-                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         page = max(1, request.args.get('page', default=1, type=int))
         per_page = request.args.get('per_page', default=20, type=int)
@@ -485,14 +494,12 @@ def register_check_routes(app):
     @app.route('/check/add', methods=['GET'])
     @login_required
     def check_legacy_page():
-        from app import _render_check_form
         return _render_check_form()
 
     @app.route('/check/<int:id>')
     @login_required
     def check_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InventoryCheck, InventoryCheckItem, Material, _render_check_form)
         # INV-BATCH-001-D：行级盘点归属（counted_by_user）随 items 一并加载，
         # 避免 _build_check_batch_meta 逐行 lazy 查 User 造成 N+1。
         check = InventoryCheck.query.options(
@@ -511,14 +518,6 @@ def register_check_routes(app):
         from datetime import date, datetime
         from flask_login import current_user
         from sqlalchemy.orm import selectinload
-        from app import (AdjustmentOrder, InventoryCheck, InventoryCheckItem, InventoryCheckScan,
-                         InventoryCheckScanItem, StockTransaction,
-                         _acquire_order_write_lock, _clean_int,
-                         _material_from_payload, _parse_form_date, api_error,
-                         generate_order_no, get_default_warehouse,
-                         get_warehouse_stock_quantities, log_operation,
-                         location_management_enabled, parse_float_value, round_to_2_decimals,
-                         validate_inventory_warehouse)
         from services.document_stock_audit import stage_order_audit
         data = request.get_json(silent=True) or {}
         order_id = _clean_int(data.get('order_id'))
@@ -779,11 +778,6 @@ def register_check_routes(app):
     def add_check():
         from datetime import datetime
         from flask_login import current_user
-        from app import (InventoryCheck, InventoryCheckItem, Material,
-                         MaterialCategory, api_error, generate_order_no,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         import_max_rows, log_operation,
-                         normalize_stock_quantity, validate_inventory_warehouse)
         try:
             remark = (request.form.get('remark') or '').strip()
             # BUG-2026-08-02-013：仓库必填，未填写时自动带入默认仓库
@@ -813,7 +807,6 @@ def register_check_routes(app):
             scope_raw = (request.form.get('scope') or '').strip()
             scope_all = scope_raw == 'all'
             category_id = request.form.get('category_id', type=int) or 0
-            from app import material_selectable_filter
             active_filter = material_selectable_filter(False)
             if scope_all:
                 scope_label = '整仓全部物料'
@@ -902,9 +895,6 @@ def register_check_routes(app):
     @login_required
     def complete_check(id):
         from sqlalchemy.orm import selectinload
-        from app import (InventoryCheck, InventoryCheckItem,
-                         _acquire_order_write_lock,
-                         _create_adjustment_drafts_from_check, api_error, log_operation)
         # 完成前校验需要逐行读 material / counted_at，预加载消除 N+1
         check = InventoryCheck.query.options(
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material)
@@ -955,7 +945,6 @@ def register_check_routes(app):
             if locked_wh is None or locked_wh.id != reviewed_warehouse_id:
                 db.session.rollback()
                 return api_error('盘点仓库归属已发生变化或存在歧义，请重新核对后再完成')
-            from app import assert_warehouse_active
             warehouse_ok, warehouse_message = assert_warehouse_active(check.warehouse, allow_empty=False)
             if not warehouse_ok:
                 db.session.rollback()
@@ -1030,7 +1019,6 @@ def register_check_routes(app):
 
             check.status = 'completed'
             if complete_input.post_differences and drafts:
-                from app import validate_inventory_warehouse
                 from services.adjustment_completion import post_adjustment_in_transaction
                 db.session.flush()
                 for order in drafts:
@@ -1069,8 +1057,6 @@ def register_check_routes(app):
     @login_required
     def revert_check(id):
         from sqlalchemy.orm import selectinload
-        from app import (AdjustmentOrder, InventoryCheck,
-                         _acquire_order_write_lock, api_error, log_operation)
         from services.stocktake import stocktake_adjustment_history
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'completed':
@@ -1117,10 +1103,6 @@ def register_check_routes(app):
     def add_check_item(id):
         """添加盘点明细"""
         from datetime import datetime
-        from app import (InventoryCheck, InventoryCheckItem, Material,
-                         _acquire_order_write_lock, api_error, get_default_warehouse,
-                         get_warehouse_stock_quantities, location_management_enabled,
-                         log_operation, validate_inventory_warehouse)
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'pending':
             return api_error('只有草稿状态的盘点单可以添加明细')
@@ -1164,7 +1146,6 @@ def register_check_routes(app):
             if area and existing_item:
                 db.session.rollback()
                 return api_error('该物料在此区域已存在，请修改现有明细')
-            from app import round_to_2_decimals
             system_stock = round_to_2_decimals(get_warehouse_stock_quantities(wh_obj).get(material_id, 0) or 0)
             if not area and existing_item:
                 system_stock = existing_item.system_stock
@@ -1191,8 +1172,6 @@ def register_check_routes(app):
         """更新盘点明细的实际库存"""
         from datetime import datetime
         from flask_login import current_user
-        from app import (InventoryCheck, InventoryCheckItem, InventoryCheckScanItem,
-                         _acquire_order_write_lock, api_error, log_operation)
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'pending':
             return api_error('只有草稿状态的盘点单可以修改明细')
@@ -1223,7 +1202,6 @@ def register_check_routes(app):
             if not ok:
                 return api_error('该盘点单状态已变更，请刷新后重试')
             InventoryCheckScanItem.query.filter_by(batch_item_id=item.id).update({'batch_item_id': None})
-            from app import round_to_2_decimals
             item.actual_stock = round_to_2_decimals(actual_stock) if actual_stock is not None else item.system_stock
             item.difference = round_to_2_decimals(item.actual_stock - item.system_stock)
             # INV-BATCH-001-B：行级盘点归属（多人协作批次下谁改的、何时改的）
@@ -1242,7 +1220,6 @@ def register_check_routes(app):
     @require_role('warehouse')
     @login_required
     def update_check(id):
-        from app import InventoryCheck, api_error, log_operation
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'pending':
             return api_error('只有草稿状态的盘点单可以修改')
@@ -1264,9 +1241,6 @@ def register_check_routes(app):
     def copy_check(id):
         from datetime import datetime
         from flask_login import current_user
-        from app import (InventoryCheck, InventoryCheckItem, api_error,
-                         generate_order_no, get_warehouse_stock_quantities,
-                         log_operation, validate_inventory_warehouse)
         check = InventoryCheck.query.get_or_404(id)
         warehouse = (check.warehouse or '').strip()
         if not warehouse:
@@ -1286,7 +1260,6 @@ def register_check_routes(app):
             db.session.add(new_check)
             db.session.flush()
             stock_map = get_warehouse_stock_quantities(warehouse_obj)
-            from app import round_to_2_decimals
             for item in check.items:
                 system_stock = round_to_2_decimals(stock_map.get(item.material_id, 0) or 0)
                 new_item = InventoryCheckItem(
@@ -1316,7 +1289,6 @@ def register_check_routes(app):
     @login_required
     def delete_check(id):
         """删除盘点单"""
-        from app import InventoryCheck, _acquire_order_write_lock, api_error, log_operation
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'pending':
             return api_error('只有草稿状态的盘点单可以删除')
@@ -1345,7 +1317,6 @@ def register_check_routes(app):
     @login_required
     def batch_delete_check():
         """批量删除盘点单"""
-        from app import InventoryCheck, _acquire_order_write_lock, api_error, log_operation
         try:
             data = request.get_json(silent=True) or {}
             ids = data.get('ids')
@@ -1397,8 +1368,6 @@ def register_check_routes(app):
     @login_required
     def delete_check_item(id, item_id):
         """删除盘点明细"""
-        from app import (InventoryCheck, InventoryCheckItem, InventoryCheckScanItem,
-                         _acquire_order_write_lock, api_error, log_operation)
         check = InventoryCheck.query.get_or_404(id)
         if check.status != 'pending':
             return api_error('只有草稿状态的盘点单可以删除明细')
@@ -1433,11 +1402,6 @@ def register_check_routes(app):
     @login_required
     def export_check():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InventoryCheck, InventoryCheckItem, Material,
-                         _apply_status_date_filters, _get_order_list_filters,
-                         _status_from_search_keyword, _warehouse_document_match_clause,
-                         _workbook_response,
-                         resolve_request_warehouse)
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'check_no', 'date', 'status', 'created_at'}
@@ -1449,7 +1413,6 @@ def register_check_routes(app):
         query = _apply_status_date_filters(query, InventoryCheck, status_filter, date_start, date_end)
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
-            from app import api_error
             return api_error(warehouse_error, 400)
         query = query.filter(
             _warehouse_document_match_clause(InventoryCheck.warehouse, warehouse))
@@ -1508,13 +1471,6 @@ def register_check_routes(app):
     @login_required
     def import_check():
         from flask_login import current_user
-        from app import (InventoryCheck, InventoryCheckItem, _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         api_error, get_default_warehouse,
-                         get_warehouse_stock_quantities, normalize_stock_quantity,
-                         location_management_enabled, parse_float_value, round_to_2_decimals, validate_excel_extension,
-                         validate_excel_size, validate_inventory_warehouse)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的库存盘点文件')
@@ -1541,7 +1497,7 @@ def register_check_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '盘点单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -1690,7 +1646,6 @@ def register_check_routes(app):
         )
         import io
         from openpyxl import Workbook
-        from app import InventoryCheck
         from utils import _sanitize_excel_cell
         check = InventoryCheck.query.get_or_404(id)
         sort_mode = 'location' if (request.args.get('sort') or '').strip().lower() == 'location' else 'original'
@@ -1735,7 +1690,6 @@ def register_check_routes(app):
             stocktake_item_display_location,
         )
         from sqlalchemy.orm import joinedload
-        from app import InventoryCheck, InventoryCheckItem, Material
         check = InventoryCheck.query.options(
             joinedload(InventoryCheck.items).joinedload(InventoryCheckItem.material).joinedload(Material.unit),
             joinedload(InventoryCheck.operator)

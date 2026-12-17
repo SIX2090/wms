@@ -16,11 +16,30 @@ from __future__ import annotations
 import base64
 import io
 
+from dataclasses import dataclass
 from functools import wraps
+from typing import Callable
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 ai_excel_bp = Blueprint('ai_excel', __name__)
+_ACTIONS_KEY = 'wms.ocr_excel.actions'
+
+
+@dataclass(frozen=True)
+class OcrExcelActions:
+    bearer_user: Callable
+    llm_configured: Callable[[], bool]
+    vision_enabled: Callable[[], bool]
+    call_vision: Callable
+
+
+def configure_ocr_excel_actions(app, actions: OcrExcelActions):
+    app.extensions[_ACTIONS_KEY] = actions
+
+
+def _excel_actions():
+    return current_app.extensions[_ACTIONS_KEY]
 
 
 def _web_or_api_role_required(*roles):
@@ -37,8 +56,7 @@ def _web_or_api_role_required(*roles):
             from flask_login import current_user
             user = current_user if current_user.is_authenticated else None
             if user is None:
-                from app import get_bearer_user
-                user = get_bearer_user()
+                user = _excel_actions().bearer_user()
             if user is None:
                 return jsonify({'status': 'error', 'success': False, 'msg': '未登录或 Bearer Token 无效'}), 401
             if user.role != 'admin' and user.role not in allowed:
@@ -109,18 +127,13 @@ def _to_float_or_none(value):
 @_web_or_api_role_required('warehouse', 'purchase')
 def api_document_ocr_excel():
     """单据图片 OCR 提取 → Excel 下载。App「识别单据」页提供导出按钮。"""
-    # 延迟导入：识别链路辅助函数在 app.py（避免启动期循环导入）
-    from app import (
-        _ai_call_llm_vision,
-        _ai_llm_configured,
-        _ai_llm_vision_enabled,
-    )
+    actions = _excel_actions()
 
     from services.mobile_ai_access import _media_access_error, _media_vision_attempt
     denied = _media_access_error('document_recognition')
     if denied is not None:
         return denied
-    if not _ai_llm_configured() or not _ai_llm_vision_enabled():
+    if not actions.llm_configured() or not actions.vision_enabled():
         return jsonify({'status': 'error', 'msg': '请先在系统设置中启用大模型和图片识别'}), 400
     if 'image' not in request.files:
         return jsonify({'status': 'error', 'msg': '请上传图片'}), 400
@@ -163,7 +176,7 @@ def api_document_ocr_excel():
         denied_responses = []
         reply, extracted, error = _media_vision_attempt(
             'document_recognition', denied_responses, prompt, [{'data_url': data_url}],
-            call_vision=_ai_call_llm_vision)
+            call_vision=actions.call_vision)
         if denied_responses:
             return denied_responses[-1]
         if error:

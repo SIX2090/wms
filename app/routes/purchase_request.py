@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（PurchaseRequest、PurchaseRequestItem、PurchaseOrder、
-#   PurchaseOrderItem、Material、Unit、Supplier、各辅助函数 _get_order_list_filters /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   _apply_status_date_filters / _apply_purchase_request_search / _apply_header_or_item_contract_filters /
 #   round_to_2_decimals / purchase_request_item_has_material / purchase_request_item_data_has_material /
 #   build_purchase_request_execution / generate_order_no / parse_date_value / parse_float_value /
@@ -41,6 +40,34 @@ from services.web_document_idempotency import (
 from utils import parse_non_negative_price, require_role
 from utils import round_money_product
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import price_dimension_enabled
+from models import (
+    Contract, Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem,
+    Supplier, Unit,
+)
+from services.document_filters import (
+    _apply_purchase_request_search, _apply_status_date_filters, _get_order_list_filters,
+)
+from services.document_print_context import _fmt_date, _material_row_common
+from services.import_rows import (
+    _find_or_create_material, _find_or_create_supplier, _get_excel_cell, _get_excel_number,
+    _import_result, _parse_excel_date, _read_import_sheet, _workbook_response,
+)
+from services.material_payloads import serialize_material_without_stock
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.purchase_execution import build_purchase_request_execution
+from services.purchase_fulfillment import update_purchase_order_status
+from services.purchase_line_checks import (
+    purchase_request_item_data_has_material, purchase_request_item_has_material,
+)
+from services.stock_primitives import _acquire_order_write_lock
+from utils import (
+    parse_date_value, parse_float_value, round_to_2_decimals, serialize_supplier, serialize_unit,
+    STOCK_COMPARE_EPSILON, validate_excel_extension, validate_excel_size,
+)
+
 
 class PurchaseRequestContractFields(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -51,7 +78,6 @@ class PurchaseRequestContractFields(BaseModel):
 
 def resolve_purchase_request_line_fields(data):
     """Resolve line contract text from the master and keep the manual remark."""
-    from app import Contract
     fields = PurchaseRequestContractFields.model_validate(data)
     if fields.contract_no:
         contract = Contract.query.filter_by(contract_no=fields.contract_no).first()
@@ -79,7 +105,6 @@ def _request_edit_line_id(value):
 
 
 def _request_edit_has_purchase(request_order):
-    from app import PurchaseOrder, PurchaseOrderItem
     if PurchaseOrder.query.filter_by(purchase_request_id=request_order.id).first():
         return True
     item_ids = [item.id for item in request_order.items]
@@ -93,10 +118,6 @@ def register_purchase_request_routes(app):
     @login_required
     def purchase_request_list():
         from sqlalchemy.orm import joinedload
-        from app import (PurchaseRequest, STOCK_COMPARE_EPSILON,
-                         _apply_purchase_request_search, _apply_status_date_filters,
-                         _get_order_list_filters, build_purchase_request_execution,
-                         purchase_request_item_has_material)
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -160,9 +181,6 @@ def register_purchase_request_routes(app):
     @login_required
     def export_purchase_request_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseRequest, PurchaseRequestItem, _workbook_response,
-                         build_purchase_request_execution, price_dimension_enabled,
-                         purchase_request_item_has_material)
         order = PurchaseRequest.query.options(
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material).joinedload(Material.unit),
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.unit),
@@ -191,8 +209,6 @@ def register_purchase_request_routes(app):
     @app.route('/purchase_request/<int:id>')
     @login_required
     def purchase_request_detail(id):
-        from app import (PurchaseOrder, PurchaseRequest, Supplier, build_purchase_request_execution,
-                         purchase_request_item_has_material)
         request_order = PurchaseRequest.query.get_or_404(id)
         valid_items = [item for item in request_order.items if purchase_request_item_has_material(item)]
         related_purchase_orders = PurchaseOrder.query.filter_by(purchase_request_id=request_order.id).order_by(PurchaseOrder.id.asc()).all()
@@ -223,8 +239,6 @@ def register_purchase_request_routes(app):
         from flask import send_file
         from doc_print_excel import render_doc_excel_print, resolve_excel_template
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, PurchaseRequest, PurchaseRequestItem,
-                         _fmt_date, _material_row_common, purchase_request_item_has_material)
         request_order = PurchaseRequest.query.options(
             joinedload(PurchaseRequest.operator),
             selectinload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material).joinedload(Material.unit),
@@ -270,11 +284,6 @@ def register_purchase_request_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
-                         PurchaseRequestItem, Supplier, STOCK_COMPARE_EPSILON, _acquire_order_write_lock,
-                         api_error, build_purchase_request_execution, generate_order_no,
-                         log_operation, parse_float_value, purchase_request_item_has_material,
-                         round_to_2_decimals, update_purchase_order_status)
         payload = request.get_json(silent=True) or {}
         request_order = PurchaseRequest.query.options(
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material),
@@ -501,8 +510,6 @@ def register_purchase_request_routes(app):
     def purchase_request_add_page():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import (Material, Supplier, Unit, generate_order_no, serialize_material_without_stock,
-                         serialize_supplier, serialize_unit)
         materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
         suppliers = Supplier.query.all()
@@ -521,11 +528,8 @@ def register_purchase_request_routes(app):
     @app.route('/purchase_request/<int:id>/edit')
     @login_required
     def purchase_request_edit_page(id):
-        from app import price_dimension_enabled
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseRequest, PurchaseRequestItem, Supplier, Unit,
-                         serialize_material_without_stock, serialize_supplier, serialize_unit)
         request_order = PurchaseRequest.query.options(
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material).joinedload(Material.unit),
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.unit),
@@ -583,9 +587,6 @@ def register_purchase_request_routes(app):
     def add_purchase_request():
         from datetime import date
         from flask_login import current_user
-        from app import (Material, PurchaseRequest, PurchaseRequestItem, Supplier,
-                         api_error, generate_order_no, log_operation, parse_date_value,
-                         parse_float_value, purchase_request_item_data_has_material)
         try:
             payload = request.get_json(silent=True)
             data = payload if isinstance(payload, dict) else request.form
@@ -761,7 +762,6 @@ def register_purchase_request_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {material_code or item_data.get("material_name", "")} 的数量必须大于0')
 
-                from app import price_dimension_enabled
                 raw_price = item_data.get('estimated_price')
                 if not price_dimension_enabled() and old_item is not None:
                     raw_price = old_item.estimated_price
@@ -881,7 +881,6 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def approve_purchase_request(id):
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         request_order = PurchaseRequest.query.get_or_404(id)
         from flask_login import current_user
         from utils import check_purchase_request_self_approval
@@ -908,7 +907,6 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def reject_purchase_request(id):
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         request_order = PurchaseRequest.query.get_or_404(id)
         from flask_login import current_user
         from utils import check_purchase_request_self_approval
@@ -942,7 +940,6 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def revert_purchase_request(id):
-        from app import PurchaseOrder, PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         request_order = PurchaseRequest.query.get_or_404(id)
         from flask_login import current_user
         from utils import check_purchase_request_self_approval
@@ -977,7 +974,6 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def complete_purchase_request(id):
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         request_order = PurchaseRequest.query.get_or_404(id)
         try:
             if request_order.status != 'approved':
@@ -1000,7 +996,6 @@ def register_purchase_request_routes(app):
     @login_required
     def delete_purchase_request(id):
         from sqlalchemy.orm import selectinload
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         request_order = PurchaseRequest.query.get_or_404(id)
         try:
             if request_order.status not in ('pending', 'rejected'):
@@ -1041,7 +1036,6 @@ def register_purchase_request_routes(app):
     @require_role('purchase')
     @login_required
     def batch_delete_purchase_request():
-        from app import PurchaseRequest, PurchaseRequestItem, _acquire_order_write_lock, api_error, log_operation
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
@@ -1088,11 +1082,6 @@ def register_purchase_request_routes(app):
     @login_required
     def import_purchase_request():
         from flask_login import current_user
-        from app import (PurchaseRequest, PurchaseRequestItem, _find_or_create_material,
-                         _find_or_create_supplier, _get_excel_cell, _get_excel_number,
-                         _import_result, _order_no_from_row, _parse_excel_date,
-                         _read_import_sheet, api_error, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的采购申请文件')
@@ -1135,7 +1124,7 @@ def register_purchase_request_routes(app):
                 or request.args.get('confirm_create_materials') or ''
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '采购申请单')
             if problem:
                 return jsonify(status='error', msg=problem), 400

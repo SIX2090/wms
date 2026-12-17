@@ -57,6 +57,7 @@ def main():
 
     root = Path(__file__).resolve().parents[1]
     core = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    order_numbers = ast.parse((root / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig'))
     route = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
     web_service = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
     native_service = ast.parse((root / 'app/services/native_request_idempotency.py').read_text(encoding='utf-8-sig'))
@@ -193,7 +194,7 @@ def main():
                                                  get_json=lambda **_kwargs: {}),
                 'jsonify': lambda payload: payload,
             }
-            helpers = [node for node in core.body if isinstance(node, ast.FunctionDef)
+            helpers = [node for node in order_numbers.body if isinstance(node, ast.FunctionDef)
                        and node.name == '_numbering_existing_max']
             # The merged numbering path also activates native transaction ownership.
             # Execute that real function against this synthetic session, not the
@@ -213,15 +214,15 @@ def main():
                          '<real-numbering-service-synthetic-db>', 'exec'), numbering_scope)
             self.env.update({name: numbering_scope[name] for name in
                              ('preview_document_number', 'reserve_document_number')})
-            allocator = find(core, '_generate_order_no_locked')
+            allocator = find(order_numbers, '_generate_order_no_locked')
             allocator.body = [node for node in allocator.body if not (
                 isinstance(node, ast.ImportFrom) and node.module == 'services.document_numbering')]
-            generation = find(core, 'generate_order_no')
+            generation = find(order_numbers, 'generate_order_no')
             generation.body = [node for node in generation.body if not (
                 isinstance(node, ast.ImportFrom) and node.module == 'services.native_request_idempotency')]
             module = ast.fix_missing_locations(ast.Module(body=[*helpers,
                 generation, allocator,
-                find(core, 'generate_sales_order_no'),
+                find(order_numbers, 'generate_sales_order_no'),
                 BindSyntheticNativeService().visit(find(core, 'mobile_api_idempotent')),
                 *failure_helpers, wrapper], type_ignores=[]))
             exec(compile(module, '<synthetic-numbering-source>', 'exec'), self.env)

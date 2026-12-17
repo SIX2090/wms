@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（ProductionRequisition 模型、ProductionRequisitionItem、
-#   各辅助函数 _render_requisition_form / _get_order_list_filters /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   _apply_status_date_filters / api_error / _workbook_response /
 #   validate_excel_extension / validate_excel_size / _read_import_sheet /
 #   _get_excel_cell / _get_excel_number / _order_no_from_row 等）
@@ -30,6 +29,33 @@ from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent,
                                                web_document_command_idempotent, stage_document_response)
 from utils import require_role
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import allow_negative_stock, location_management_enabled
+from models import (
+    BOM, InOrder, InOrderItem, Material, ProductionRequisition, ProductionRequisitionItem,
+    StockTransaction,
+)
+from services.document_filters import (
+    _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword,
+)
+from services.document_forms import _render_requisition_form
+from services.document_line_values import _clean_int, _material_from_payload
+from services.import_rows import (
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _parse_form_date, _read_import_sheet, _workbook_response,
+)
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
+    validate_excel_extension, validate_excel_size,
+)
 
 
 class RequisitionReturnDraftItem(BaseModel):
@@ -56,11 +82,6 @@ def register_requisition_routes(app):
     @app.route('/requisition')
     @login_required
     def requisition_list():
-        from app import (BOM, Material, ProductionRequisition,
-                         ProductionRequisitionItem, _apply_status_date_filters,
-                         _get_order_list_filters, _status_from_search_keyword,
-                         get_active_warehouses, get_default_warehouse,
-                         location_management_enabled)
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'req_no', 'date', 'production_order', 'purpose', 'status', 'created_at'}
@@ -119,15 +140,12 @@ def register_requisition_routes(app):
     @app.route('/requisition/add', methods=['GET'])
     @login_required
     def requisition_legacy_page():
-        from app import _render_requisition_form
         return _render_requisition_form()
 
     @app.route('/requisition/<int:id>')
     @login_required
     def requisition_detail(id):
         from flask import g
-        from app import (Material, ProductionRequisition,
-                         ProductionRequisitionItem, _render_requisition_form)
         from sqlalchemy.orm import joinedload, selectinload
         requisition = ProductionRequisition.query.options(
             joinedload(ProductionRequisition.operator),
@@ -155,15 +173,6 @@ def register_requisition_routes(app):
     def save_requisition_table():
         from datetime import date
         from flask_login import current_user
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         _clean_int, _material_from_payload, _parse_form_date,
-                         allow_negative_stock, api_error,
-                         assert_warehouse_active, generate_order_no,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         is_stock_sufficient, validate_inventory_warehouse,
-                         location_management_enabled, log_operation,
-                         normalize_stock_quantity, parse_float_value,
-                         round_to_2_decimals)
         data = request.get_json(silent=True) or {}
         order_id = _clean_int(data.get('order_id'))
         req_no = (data.get('order_no') or data.get('req_no') or '').strip()
@@ -338,10 +347,6 @@ def register_requisition_routes(app):
     @web_document_idempotent
     def add_requisition():
         from flask_login import current_user
-        from app import (ProductionRequisition, api_error,
-                         assert_warehouse_active, generate_order_no,
-                         get_default_warehouse, location_management_enabled,
-                         log_operation, validate_inventory_warehouse)
         try:
             bom_id = request.form.get('bom_id')
             production_order = (request.form.get('production_order') or '').strip()
@@ -402,10 +407,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def update_requisition(id):
-        from app import (BOM, ProductionRequisition, allow_negative_stock, api_error,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         is_stock_sufficient, location_management_enabled, log_operation,
-                         validate_inventory_warehouse)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以修改')
@@ -473,10 +474,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def add_requisition_item(id):
-        from app import (Material, ProductionRequisition,
-                         ProductionRequisitionItem, allow_negative_stock, api_error,
-                         get_warehouse_stock_quantities, is_stock_sufficient,
-                         parse_float_value, round_to_2_decimals, validate_inventory_warehouse)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以添加明细')
@@ -546,10 +543,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def update_requisition_item(id, item_id):
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         allow_negative_stock, api_error, get_warehouse_stock_quantities,
-                         is_stock_sufficient, parse_float_value, round_to_2_decimals,
-                         validate_inventory_warehouse)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以修改明细')
@@ -606,8 +599,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def delete_requisition_item(id, item_id):
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         api_error)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以删除明细')
@@ -628,8 +619,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def batch_delete_requisition_items(id):
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         api_error)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以删除明细')
@@ -660,11 +649,6 @@ def register_requisition_routes(app):
     @require_role('production', 'warehouse')
     @login_required
     def batch_add_requisition_items(id):
-        from app import (Material, ProductionRequisition,
-                         ProductionRequisitionItem, allow_negative_stock,
-                         api_error, get_warehouse_stock_quantities, is_stock_sufficient, parse_float_value,
-                         validate_inventory_warehouse,
-                         round_to_2_decimals)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以添加明细')
@@ -750,7 +734,6 @@ def register_requisition_routes(app):
     @login_required
     def complete_requisition(id):
         # P1-7②：库存写入经 apply_stock_delta 单点入口，共享逻辑收敛于 complete_requisition_in_tx
-        from app import ProductionRequisition, api_error
         from services.requisition_completion import complete_requisition_in_tx
 
         ProductionRequisition.query.get_or_404(id)
@@ -769,8 +752,6 @@ def register_requisition_routes(app):
         # P1-7②（2026-09-25）：库存写入改经 apply_stock_delta 单点入口
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
-        from app import (InOrder, ProductionRequisition, _acquire_order_write_lock,
-                         api_error, log_operation)
         requisition = ProductionRequisition.query.get_or_404(id)
         if requisition.status != 'completed':
             return api_error('只有已完成的工单领料单可以撤销')
@@ -850,9 +831,6 @@ def register_requisition_routes(app):
     @login_required
     def delete_requisition(id):
         from services.draft_stock_guard import DraftStockConflict
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         StockTransaction, _acquire_order_write_lock, api_error,
-                         log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         requisition = ProductionRequisition.query.get_or_404(id)
@@ -896,9 +874,6 @@ def register_requisition_routes(app):
     @login_required
     def batch_delete_requisition():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (ProductionRequisition, ProductionRequisitionItem,
-                         StockTransaction, _acquire_order_write_lock, api_error,
-                         log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         data = request.get_json(silent=True) or {}
@@ -953,10 +928,6 @@ def register_requisition_routes(app):
     @login_required
     def export_requisition():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (BOM, Material, ProductionRequisition,
-                         ProductionRequisitionItem, _apply_status_date_filters,
-                         _get_order_list_filters, _status_from_search_keyword,
-                         _workbook_response)
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'req_no', 'date', 'production_order', 'purpose', 'status', 'created_at'}
@@ -1029,14 +1000,6 @@ def register_requisition_routes(app):
     @login_required
     def import_requisition():
         from flask_login import current_user
-        from app import (BOM, ProductionRequisition,
-                         ProductionRequisitionItem, _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date,
-                         _read_import_sheet, api_error, get_default_warehouse,
-                         location_management_enabled, validate_inventory_warehouse,
-                         validate_excel_extension,
-                         validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的工单领料文件')
@@ -1067,7 +1030,7 @@ def register_requisition_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '工单领料单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -1182,7 +1145,6 @@ def register_requisition_routes(app):
     def export_single_requisition(id):
         from openpyxl import Workbook
         import io
-        from app import ProductionRequisition
         from utils import _sanitize_excel_cell
         order = ProductionRequisition.query.get_or_404(id)
         wb = Workbook()
@@ -1215,8 +1177,6 @@ def register_requisition_routes(app):
     @login_required
     def print_single_requisition(id):
         from sqlalchemy.orm import joinedload
-        from app import (Material, ProductionRequisition,
-                         ProductionRequisitionItem)
         requisition = ProductionRequisition.query.options(
             joinedload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
             joinedload(ProductionRequisition.operator),
@@ -1234,9 +1194,6 @@ def register_requisition_routes(app):
         from flask_login import current_user
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, InOrderItem, Material, ProductionRequisition,
-                         ProductionRequisitionItem, api_error, generate_order_no,
-                         log_operation, round_to_2_decimals, validate_inventory_warehouse)
         from services.document_stock_audit import stage_order_audit
 
         try:
@@ -1245,7 +1202,6 @@ def register_requisition_routes(app):
         except ValidationError as exc:
             return api_error(f'退料参数无效：{exc}')
 
-        from app import _acquire_order_write_lock
         from services.work_order_sync import _direct_return_filter
         order, locked = _acquire_order_write_lock(
             ProductionRequisition, id, 'completed',

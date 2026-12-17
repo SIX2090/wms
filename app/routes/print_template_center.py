@@ -24,6 +24,14 @@ from pydantic import BaseModel, Field, field_validator
 from db import db
 from print_template_files import _discard_unreferenced_template_file
 
+from core.audit import log_operation
+from models import ExcelPrintTemplate
+from services.operation_history import log_audit
+from services.print_template_locks import _get_template_edit_lock
+from services.report_catalog import REPORT_DEFINITIONS
+from services.report_template_columns import _report_columns_for_blank
+from utils import save_print_template_file
+
 TARGET_TYPES = {
     'document': '单据打印',
     'list': '列表打印',
@@ -35,7 +43,6 @@ _TARGET_CODE_RE = re.compile(r'^[a-z0-9_]{1,80}$')
 
 
 def _model():
-    from app import ExcelPrintTemplate
     return ExcelPrintTemplate
 
 
@@ -53,7 +60,6 @@ def _code_options():
     for code, spec in LABEL_EXCEL_PRINT_TYPES.items():
         options['label'].append({'code': code, 'label': spec['label']})
     try:
-        from app import REPORT_DEFINITIONS
         for rtype, definition in REPORT_DEFINITIONS.items():
             options['report'].append({
                 'code': f'report_{rtype}', 'label': definition['title']})
@@ -129,31 +135,7 @@ class TemplateNameRequest(BaseModel):
         return v
 
 
-def _report_columns_for_blank(report_type):
-    """取报表列定义用于生成内置模板；失败返回 None。"""
-    try:
-        from app import (REPORT_DEFINITIONS, Warehouse, _build_report_payload,
-                         get_default_warehouse)
-        if report_type not in REPORT_DEFINITIONS:
-            return None
-        warehouse = get_default_warehouse() or Warehouse.query.filter_by(
-            status='active').first()
-        filters = {
-            'start_date': None, 'end_date': None,
-            'warehouse_id': warehouse.id if warehouse else 0,
-            'warehouse': warehouse.name if warehouse else '',
-            'warehouse_code': '', 'business_type': '', 'material_code': '',
-            'supplier_id': 0, 'supplier': '', 'customer': '', 'status': '',
-            'sort_field': '', 'sort_order': 'asc', 'page': 1, 'page_size': 1,
-            'hide_zero': False, 'export': '',
-        }
-        payload = _build_report_payload(report_type, filters)
-        return payload['title'], payload['columns']
-    except Exception:  # noqa: BLE001 列定义不可达时由调用方给指引
-        return None
-
-
-def _blank_source_path(target_type, target_code, static_folder):
+def _blank_source_path(target_type, target_code, static_folder, build_report_payload):
     """在线新建的源模板绝对路径；无法生成返回 None。"""
     from doc_print_excel import (DOC_EXCEL_PRINT_TYPES,
                                  LABEL_EXCEL_PRINT_TYPES,
@@ -170,7 +152,7 @@ def _blank_source_path(target_type, target_code, static_folder):
                                  _builtin_filename(target_code))
         if os.path.exists(candidate):
             return candidate
-        meta = _report_columns_for_blank(report_type)
+        meta = _report_columns_for_blank(report_type, build_report_payload)
         if not meta:
             return None
         title, columns = meta
@@ -185,7 +167,6 @@ def _blank_source_path(target_type, target_code, static_folder):
 
 
 def _apply_template_name(app, req):
-    from app import log_audit, log_operation
     from doc_print_excel import generate_builtin_template, resolve_template_file_for_read
     from print_fill import template_file_abspath
 
@@ -268,7 +249,10 @@ def _apply_template_name(app, req):
     return jsonify(status='success', template_id=result_id)
 
 
-def register_print_template_center_routes(app):
+def register_print_template_center_routes(
+    app, *,
+    build_report_payload,
+):
     @app.before_request
     def _block_anonymous_print_template_static():
         from flask_login import current_user
@@ -335,7 +319,7 @@ def register_print_template_center_routes(app):
                 'status': 'error',
                 'msg': '该分类下未注册此业务编码，请从下拉建议中选择'}), 400
         source = _blank_source_path(req.target_type, req.target_code,
-                                    app.static_folder)
+                                    app.static_folder, build_report_payload)
         if not source or not os.path.exists(source):
             return jsonify({
                 'status': 'error',
@@ -356,7 +340,6 @@ def register_print_template_center_routes(app):
                 is_default=False)
             db.session.add(template)
             db.session.commit()
-            from app import log_audit, log_operation
             log_operation('新建打印模板', f'{template.target_type}/{template.target_code}: {template.name}', 'print_template', template.id)
             log_audit('create_print_template', 'print_template', template.id,
                       target_name=template.name,
@@ -374,7 +357,6 @@ def register_print_template_center_routes(app):
     def print_template_name_action():
         """2026-12-15 用户确认：允许所有已登录用户另存为和重命名打印模板（仅设默认/停用/删除限管理员和仓管）。"""
         from pydantic import ValidationError
-        from routes.print_template_editor import _get_template_edit_lock
 
         try:
             req = TemplateNameRequest.model_validate(request.get_json(silent=True))
@@ -390,10 +372,20 @@ def register_print_template_center_routes(app):
     @login_required
     def upload_print_template():
         model = _model()
-        name = (request.form.get('name') or '').strip()
-        target_type = (request.form.get('target_type') or '').strip()
-        target_code = (request.form.get('target_code') or '').strip()
-        upload = request.files.get('excel_file')
+        from pydantic import ValidationError
+        from services.route_inputs import TemplateUploadInput
+        try:
+            if len(request.files.getlist('excel_file')) > 1:
+                raise ValueError('expected one file')
+            form = TemplateUploadInput.model_validate({
+                **request.form.to_dict(), 'excel_file': request.files.get('excel_file'),
+            })
+        except (ValidationError, ValueError):
+            return jsonify({'status': 'error', 'msg': '请一次上传一个有效模板'}), 400
+        name = form.name.strip()
+        target_type = form.target_type.strip()
+        target_code = form.target_code.strip()
+        upload = form.excel_file
         if not name or target_type not in TARGET_TYPES or not target_code:
             return jsonify({'status': 'error', 'msg': '请完整填写模板名称、模板分类和业务编码'}), 400
         # PC-P2-03：上传模板同样校验 target_code 合法性，防止任意未注册编码写入模板表
@@ -410,14 +402,13 @@ def register_print_template_center_routes(app):
         if error:
             return jsonify({'status': 'error', 'msg': error}), 400
         upload.stream.seek(0)
-        from app import save_print_template_file, log_audit, log_operation
         from flask_login import current_user
         path = ''
         try:
             path = save_print_template_file(upload, 'global', app.static_folder)
             # AUD-021：仅 admin/warehouse 允许上传时直接设为默认模板
             can_manage_default = getattr(current_user, 'role', None) in ('admin', 'warehouse')
-            is_default = (request.form.get('is_default') == '1') and can_manage_default
+            is_default = (form.is_default == '1') and can_manage_default
             if is_default:
                 model.query.filter_by(target_type=target_type, target_code=target_code, is_default=True).update({'is_default': False})
             template = model(name=name, target_type=target_type, target_code=target_code, template_type='excel', excel_template_path=path, is_default=is_default)
@@ -438,9 +429,15 @@ def register_print_template_center_routes(app):
     @login_required
     def set_print_template_default(template_id):
         from flask_login import current_user
-        from app import log_audit, log_operation
         if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可设置默认打印模板'}), 403
+        from pydantic import ValidationError
+        from services.route_inputs import validate_command_body
+        try:
+            validate_command_body()
+        except (ValidationError, ValueError):
+            from core.responses import api_error
+            return api_error('此操作不接受额外参数', 400)
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:
@@ -487,7 +484,6 @@ def register_print_template_center_routes(app):
     def toggle_print_template_active(template_id):
         from flask_login import current_user
         from pydantic import BaseModel as _PydanticBaseModel, ValidationError as _PydanticValidationError
-        from app import log_audit, log_operation
         if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可停用或启用打印模板'}), 403
 
@@ -522,10 +518,16 @@ def register_print_template_center_routes(app):
     @login_required
     def delete_print_template_center(template_id):
         from flask_login import current_user
-        from app import log_audit, log_operation
         from doc_print_excel import is_builtin_template_record
         if getattr(current_user, 'role', None) not in ('admin', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '仅管理员或仓管员可删除打印模板'}), 403
+        from pydantic import ValidationError
+        from services.route_inputs import validate_command_body
+        try:
+            validate_command_body()
+        except (ValidationError, ValueError):
+            from core.responses import api_error
+            return api_error('此操作不接受额外参数', 400)
         model = _model()
         template = db.session.get(model, template_id)
         if template is None:

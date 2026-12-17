@@ -84,7 +84,7 @@ def test_p0_1_rbac_on_list_document_print_and_ai_anomaly_ast():
         for d in _decorator_calls(list_fn)
     ), "out_order_list missing @require_role"
 
-    ai_fn, _ = _get_func(APP_PY, "api_ai_out_order_anomaly_analysis")
+    ai_fn, _ = _get_func(APP_PY.parent / "routes/ai_sales_checks.py", "api_ai_out_order_anomaly_analysis")
     assert any(
         "require_role('warehouse', 'purchase', 'production', 'sales')" in d
         for d in _decorator_calls(ai_fn)

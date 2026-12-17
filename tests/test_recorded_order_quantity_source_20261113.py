@@ -27,8 +27,8 @@ for name in ('_purchase_returned_quantity_by_source_item', '_sales_returned_quan
 extract('app/services/stock_primitives.py','_acquire_order_write_lock')
 for name in ('_active_in_order_push_lines','_source_has_active_push'):
     extract('app/services/in_order_completion.py',name)
-for name in ('sync_sales_order_shipment','log_audit'):
-    extract('app/app.py',name)
+extract('app/services/sales_dispatch.py','sync_sales_order_shipment')
+extract('app/services/operation_history.py','log_audit')
 extract('app/utils.py','is_stock_sufficient')
 for name in ('three_ledger_guard_enabled','three_ledger_guard_strict','verify_material_three_ledgers',
              'guard_three_ledgers','apply_stock_delta'):

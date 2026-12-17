@@ -145,7 +145,7 @@ def test_original_return_boxes():
 
 
 def test_import_quantity_error():
-    from services.device_quantities import import_quantity_error
+    from services.device_import_quantities import import_quantity_error
     from openpyxl import Workbook
     sheet = Workbook().active
     sheet.append(['物料编码', '数量'])
@@ -155,7 +155,7 @@ def test_import_quantity_error():
 
 
 def test_cell(monkeypatch):
-    from services.device_quantities import import_quantity_error
+    from services.device_import_quantities import import_quantity_error
     from openpyxl import Workbook
     import models
     from sqlalchemy.orm import Session

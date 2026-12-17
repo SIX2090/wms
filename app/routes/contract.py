@@ -7,8 +7,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Contract 模型、_contract_delete_blockers、_format_delete_blockers、
-#   api_error、validate_excel_extension、validate_excel_size 等）在各路由函数内
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
@@ -23,13 +22,18 @@ from flask_login import login_required
 from db import db
 from utils import require_role
 
+from core.responses import api_error
+from models import Contract
+from services.contract_references import _contract_delete_blockers, sync_contract_project_name
+from services.master_references import _format_delete_blockers
+from utils import validate_excel_extension, validate_excel_size
+
 
 _CONTRACT_STATUS_VALUES = {'': 'active', '启用': 'active', 'active': 'active',
                            '停用': 'inactive', 'inactive': 'inactive'}
 
 
 def _contract_listing_query(search, status, sort_by, sort_order):
-    from app import Contract
 
     query = Contract.query
     if search:
@@ -110,7 +114,6 @@ def register_contract_routes(app):
     @require_role('warehouse')
     @login_required
     def add_contract():
-        from app import Contract, api_error
         contract_no = request.form.get('contract_no', '').strip()
         if not contract_no:
             return api_error('请输入合同编号')
@@ -140,7 +143,6 @@ def register_contract_routes(app):
     @app.route('/contract/<int:id>')
     @login_required
     def get_contract(id):
-        from app import Contract
         from utils import compute_master_edit_revision
         contract = db.session.get(Contract, id)
         if not contract:
@@ -163,7 +165,6 @@ def register_contract_routes(app):
     @require_role('warehouse')
     @login_required
     def edit_contract(id):
-        from app import Contract, api_error
         from utils import check_master_edit_revision
         contract = db.session.get(Contract, id)
         if not contract:
@@ -193,7 +194,6 @@ def register_contract_routes(app):
         try:
             sync_counts = {}
             if project_name != old_project_name or contract_no != old_contract_no:
-                from app import sync_contract_project_name
                 sync_counts = sync_contract_project_name(
                     contract.id, old_contract_no, contract_no, project_name)
             db.session.commit()
@@ -212,7 +212,6 @@ def register_contract_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_contract(id):
-        from app import Contract, _contract_delete_blockers, _format_delete_blockers, api_error
         contract = db.session.get(Contract, id)
         if not contract:
             return jsonify({'status': 'error', 'msg': '合同不存在'}), 404
@@ -236,7 +235,6 @@ def register_contract_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_contract_master():
-        from app import Contract, _contract_delete_blockers, _format_delete_blockers
         ids = (request.get_json(silent=True) or {}).get('ids', [])
         deleted = 0
         blocked = []
@@ -269,7 +267,6 @@ def register_contract_routes(app):
     @login_required
     def contract_api_list():
         # 合同列表API - 只返回启用的合同（给下拉用）
-        from app import Contract
         contracts = Contract.query.filter_by(status='active').order_by(Contract.contract_no).all()
         return jsonify({
             'contracts': [{
@@ -283,7 +280,6 @@ def register_contract_routes(app):
     @login_required
     def api_contracts_search():
         # 单据候选只显示启用档案，历史列表的筛选建议仍能查找停用档案。
-        from app import Contract
         keyword = (request.args.get('keyword') or request.args.get('q') or '').strip()
         active_only = request.args.get('active_only') == '1'
         query = Contract.query
@@ -367,7 +363,6 @@ def register_contract_routes(app):
     def import_contract():
         # F-03：按合同编号新增或更新。状态、备注未提供时保留已有值。
         from openpyxl import load_workbook
-        from app import Contract, validate_excel_extension, validate_excel_size
         f = request.files.get('file')
         if not f or not f.filename:
             return jsonify({'status': 'error', 'msg': '请选择文件'}), 400
@@ -435,7 +430,6 @@ def register_contract_routes(app):
             # 同事务同步历史单据：任一失败整体回滚，不留"档案已改、单据半同步"
             sync_total = 0
             if renamed:
-                from app import sync_contract_project_name
                 for cid, cno, pname in renamed:
                     sync_total += sum(sync_contract_project_name(cid, cno, cno, pname).values())
             db.session.commit()

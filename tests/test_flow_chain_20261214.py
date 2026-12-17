@@ -128,7 +128,7 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
     with w.app.app_context():
         src = w.db.session.get(w.InOrder, ret['id']).items[0].id
     with monkeypatch.context() as location:
-        location.setattr(w, 'location_management_enabled', lambda: True)
+        location.setattr('routes.in_order.location_management_enabled', lambda: True)
         invalid = client.post(f"/in_order/{ret['id']}/push", json=dict(
             target_type='after_sale_out', warehouse_id=wh, reason='更换', location=' ',
             request_id='missing-location', items=[dict(source_item_id=src, quantity=1)]))

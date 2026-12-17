@@ -170,7 +170,7 @@ def _line_count(text, width, size, bold, font_name):
 
 def fit_print_rows(sheet, *, strict=False):
     """Grow generated rows for complete text; preserve values, merges and hidden data."""
-    from services.report_print_preview import _display_value
+    from services.excel_cell_presentation import _display_value
     references = re.findall(r'\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+', str(sheet.print_area or ''))
     bounds = [range_boundaries(reference) for reference in references] or [(1, 1, sheet.max_column, sheet.max_row)]
     merges = {(merged.min_row, merged.min_col): merged for merged in sheet.merged_cells.ranges}

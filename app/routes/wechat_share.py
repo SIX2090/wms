@@ -7,6 +7,24 @@ from typing import Literal
 
 from utils import require_role
 
+import os
+from datetime import date, datetime
+
+from flask import abort, jsonify, render_template, request, send_file
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import set_system_setting
+from core.wecom import _wechat_share_wecom_webhook, _wechat_share_wecom_webhook_allowed
+from db import db
+from models import WechatShareLog
+from services.wechat_config import (
+    _wechat_share_default_config,
+    _wechat_share_log_message_summary, _wechat_share_log_status_label,
+    _wechat_share_log_trigger_label, _wechat_share_master_enabled, _wechat_share_time_is_valid,
+    _wechat_share_today_in_orders,
+)
+
 
 class ShareCleanupInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -23,28 +41,21 @@ class ShareCleanupInput(BaseModel):
 
 
 # no-test:reason=路由注册辅助函数，能力由 wechat_share_* 各路由测试覆盖
-def register_wechat_share_routes(app):
+def register_wechat_share_routes(
+    app, *,
+    _wechat_share_helper_url_allowed,
+    _wechat_share_get_helper_health,
+    _wechat_share_output_dir,
+    _wechat_share_send_image,
+    _wechat_share_send_wecom,
+    format_file_size,
+    run_wechat_share_for_today,
+):
     @app.route('/wechat_share')
     @login_required
     @require_role('admin')
     def wechat_share_page():
         from services.wechat_poll_claim import visible_message
-        from app import (
-            WechatShareLog,
-            _wechat_share_default_config,
-            _wechat_share_get_helper_health,
-            _wechat_share_log_message_summary,
-            _wechat_share_log_status_label,
-            _wechat_share_log_trigger_label,
-            _wechat_share_master_enabled,
-            _wechat_share_today_in_orders,
-            _wechat_share_wecom_webhook,
-            date,
-            format_file_size,
-            os,
-            render_template,
-            request,
-        )
         config = _wechat_share_default_config()
         master_enabled = _wechat_share_master_enabled()
         status_filter = (request.args.get('status') or '').strip()
@@ -102,19 +113,6 @@ def register_wechat_share_routes(app):
     @require_role('admin')
     def save_wechat_share_config():
         from flask import current_app
-        from app import (
-            _wechat_share_default_config,
-            _wechat_share_helper_url_allowed,
-            _wechat_share_time_is_valid,
-            _wechat_share_wecom_webhook_allowed,
-            api_error,
-            datetime,
-            db,
-            jsonify,
-            log_operation,
-            request,
-            set_system_setting,
-        )
         config = _wechat_share_default_config()
         # 总开关（2026-09-04）：一键整体停用微信分享（含定时/立即/手动）
         master_enabled = request.form.get('master_enabled') == '1'
@@ -174,7 +172,6 @@ def register_wechat_share_routes(app):
     def run_wechat_share_now():
         from flask import current_app
         from services.wechat_share_dispatch import DispatchUnavailable
-        from app import db, jsonify, log_operation, request, run_wechat_share_for_today
         force = request.form.get('force') == '1'
         try:
             result = run_wechat_share_for_today(trigger_type='manual', force=force)
@@ -195,19 +192,6 @@ def register_wechat_share_routes(app):
     def resend_wechat_share_log(log_id):
         from flask import current_app
         from services.wechat_share_dispatch import DispatchUnavailable, execute_share
-        from app import (
-            WechatShareLog,
-            _wechat_share_output_dir,
-            _wechat_share_send_image,
-            _wechat_share_send_wecom,
-            _wechat_share_wecom_webhook,
-            datetime,
-            db,
-            jsonify,
-            log_operation,
-            os,
-            request,
-        )
         log = WechatShareLog.query.get_or_404(log_id)
         # BUG-2026-11-11-002：重发必须沿用该记录自己的历史配置。配置被删除或
         # config_id 悬空时，旧逻辑会调 _wechat_share_default_config()：库里没配置就
@@ -293,14 +277,6 @@ def register_wechat_share_routes(app):
     @require_role('admin')
     def clear_wechat_share_logs():
         from flask import current_app
-        from app import (
-            _wechat_share_log_status_label,
-            _wechat_share_output_dir,
-            db,
-            jsonify,
-            log_operation,
-            request,
-        )
         clear_status = (request.form.get('status') or '').strip()
         if clear_status not in {'failed', 'skipped'}:
             return jsonify({'status': 'error', 'msg': '只能清理失败或跳过的分享记录'}), 400
@@ -345,7 +321,6 @@ def register_wechat_share_routes(app):
         from flask import current_app, jsonify, request
         from flask_login import current_user
         from services.wechat_share_cleanup import CleanupChanged, cleanup_share_history
-        from app import _wechat_share_output_dir, log_operation
         try:
             selection = ShareCleanupInput.model_validate(request.get_json(silent=True))
         except ValidationError:
@@ -370,13 +345,6 @@ def register_wechat_share_routes(app):
     @login_required
     @require_role('admin')
     def download_wechat_share_log_image(log_id):
-        from app import (
-            WechatShareLog,
-            _wechat_share_output_dir,
-            abort,
-            os,
-            send_file,
-        )
         log = WechatShareLog.query.get_or_404(log_id)
         if not log.image_path:
             abort(404)

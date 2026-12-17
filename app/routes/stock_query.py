@@ -131,7 +131,13 @@ def register_stock_query_routes(app):
     @login_required
     def api_query_search():
         """模糊查询物料"""
-        keyword = request.form.get('keyword', '').strip()
+        from pydantic import ValidationError
+        from services.route_inputs import SearchStockInput
+        try:
+            form = SearchStockInput.model_validate(request.form.to_dict())
+        except ValidationError:
+            return api_error('物料查询参数格式不正确', 400)
+        keyword = form.keyword.strip()
         if not keyword:
             return api_error('请输入搜索关键词')
 
@@ -146,7 +152,7 @@ def register_stock_query_routes(app):
         # 现按 limit+1 探测式分页：默认 100、上限 500、下限 1，has_more 告知
         # 调用方"仅取前 N 条"，免 COUNT 全表扫描。
         try:
-            limit = int(request.form.get('limit', 100))
+            limit = int(form.limit)
         except (TypeError, ValueError):
             limit = 100
         limit = max(1, min(500, limit))

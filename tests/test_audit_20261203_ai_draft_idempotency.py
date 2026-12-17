@@ -52,7 +52,10 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
     assert '_ai_draft_identity_extra(' in in_draft_src
     assert '_ai_commit_draft_with_idempotency(' in in_draft_src
 
-    confirm_src = ast.get_source_segment(app_src, funcs['ai_document_confirm']) or ''
+    route_src = (APP_PY.parent / 'routes/ai_document_confirmation.py').read_text(encoding='utf-8')
+    confirm, = (n for n in ast.walk(ast.parse(route_src))
+                if isinstance(n, ast.FunctionDef) and n.name == 'ai_document_confirm')
+    confirm_src = ast.get_source_segment(route_src, confirm) or ''
     assert 'confirm_new_arrival' in confirm_src
     assert '_ai_find_same_content_draft(' in confirm_src
 

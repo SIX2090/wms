@@ -43,7 +43,7 @@ class AfterSaleHistoryContract(unittest.TestCase):
             assert_warehouse_active=lambda *args,**kwargs:(True,''),location_management_enabled=lambda:False,
             get_default_warehouse=lambda:NS(id=5,name='合成仓'),validate_inventory_warehouse=lambda *args:(NS(id=5,name='合成仓'),''))
         nodes=extract('app/utils.py',('parse_non_negative_price','parse_float_value','parse_date_value','round_to_2_decimals','round_money_product'))
-        nodes+=extract('app/app.py',('_clean_int',))
+        nodes+=extract('app/services/document_line_values.py',('_clean_int',))
         nodes+=extract('app/routes/after_sale_out.py',('_after_sale_edit_line_id','add_after_sale_out_order'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.
         import runpy

@@ -73,7 +73,7 @@ class StatusConsumers(unittest.TestCase):
             service = types.ModuleType('services.wechat_poll_claim')
             service.visible_message = lambda _status, message: message
             parent = types.ModuleType('services'); parent.__path__ = []
-            scope = {}
+            scope = dict(vars(fake))
             exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                          '<copied-wechat-status-page>', 'exec'), scope)
             with patch.dict(sys.modules, {'app': fake, 'services': parent, 'services.wechat_poll_claim': service}):

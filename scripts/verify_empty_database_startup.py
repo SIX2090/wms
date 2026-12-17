@@ -24,7 +24,11 @@ def main() -> None:
     sys.path.insert(0, str(ROOT / "app"))
     os.environ.setdefault("FLASK_ENV", "testing")
     os.environ.setdefault("WMS_SKIP_DB_UPGRADE", "1")
-    import app as wms
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms = load_synthetic_test_app()
 
     wms.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
     with wms.app.app_context():

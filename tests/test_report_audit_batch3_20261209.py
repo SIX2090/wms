@@ -146,7 +146,9 @@ def test_batch3_purchase_reports_backend_contracts():
         'get_purchase_in_transit_by_material',
         'build_purchase_order_todo_summary',
     ):
-        body = _get_func_source('app/app.py', fn_name)
+        owner = ('app/app.py' if fn_name == 'get_purchase_in_transit_by_material'
+                 else 'app/services/purchase_monitor.py')
+        body = _get_func_source(owner, fn_name)
         assert 'deduct_returns=True' in body, f'{fn_name} 必须扣除采购退货'
 
     # 3. _purchase_completed_receipts_subquery 支持 end_date 截断退货子查询

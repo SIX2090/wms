@@ -165,8 +165,8 @@ class SalesReconciliationAmounts(unittest.TestCase):
         self.assertTrue(any('人工核对' in value for value in result.details))
 
     def test_orm_adapter_keeps_real_decimal_and_none(self):
-        tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
-        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+        tree = ast.parse((ROOT / 'app/routes/ai_sales_checks.py').read_text(encoding='utf-8-sig'))
+        nodes = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
                  and node.name == 'api_ai_sales_draft_check']
         self.assertEqual(len(nodes), 1)
         function = nodes[0]
@@ -210,20 +210,25 @@ class SalesReconciliationAmounts(unittest.TestCase):
               'datetime': datetime, 'uuid': uuid, 'jsonify': lambda value: value}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])),
                      '<synthetic-adapter>', 'exec'), ns)
-        result = ns['api_ai_sales_draft_check'](1)
+        from flask import Flask
+        request_context = Flask('synthetic_sales_draft_check', static_folder=None)
+        def draft_check():
+            with request_context.test_request_context('/synthetic-sales-draft-check', method='POST', json={}):
+                return ns['api_ai_sales_draft_check'](1)
+        result = draft_check()
         self.assertEqual(captured['order'].shipped_amount, Decimal('9999999999999999.99'))
         self.assertEqual(result['sales_order']['shipped_amount_exact'], '9999999999999999.99')
         self.assertEqual(captured['outbound'].lines[0]['amount'], Decimal('9999999999999999.97'))
         self.assertEqual(result['outbound_drafts'][0]['lines'][0]['amount'], '9999999999999999.97')
         visible = False
-        hidden = ns['api_ai_sales_draft_check'](1)
+        hidden = draft_check()
         self.assertNotIn('shipped_amount_exact', hidden['sales_order'])
         self.assertNotIn('amount', hidden['outbound_drafts'][0]['lines'][0])
         self.assertEqual(captured['order'].shipped_amount, Decimal('9999999999999999.99'))
         visible = True
         order.shipped_amount = None
         out_line.amount = None
-        result = ns['api_ai_sales_draft_check'](1)
+        result = draft_check()
         self.assertIsNone(captured['order'].shipped_amount)
         self.assertIsNone(result['outbound_drafts'][0]['lines'][0]['amount'])
         self.assertEqual(result['sales_order']['shipped_amount'], 0.0)
@@ -233,7 +238,7 @@ class SalesReconciliationAmounts(unittest.TestCase):
         item.quantity = None
         item.shipped_quantity = float('inf')
         out_line.quantity = None
-        result = ns['api_ai_sales_draft_check'](1)
+        result = draft_check()
         self.assertIsNone(captured['order'].lines[0].quantity)
         self.assertIsNone(result['sales_order']['lines'][0]['quantity'])
         self.assertIsNone(result['sales_order']['lines'][0]['shipped_quantity'])

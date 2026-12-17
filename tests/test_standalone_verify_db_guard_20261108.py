@@ -108,6 +108,9 @@ def test_batch_limit_dynamic_app_import_guarded_without_blocking_static_helpers(
     tree = parsed(SCRIPTS / 'verify_batch_limit.py')
     app_imports = [n for n in ast.walk(tree) if isinstance(n, ast.Import)
                    and any(alias.name == 'app' for alias in n.names)]
+    assert not app_imports
+    app_imports = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                   and isinstance(n.func, ast.Name) and n.func.id == 'load_synthetic_test_app']
     assert len(app_imports) == 1
     guard_calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
                    and isinstance(n.func, ast.Name) and n.func.id == 'require_synthetic_memory_database']

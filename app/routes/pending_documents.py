@@ -7,15 +7,17 @@
 # （如 pending_documents），与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login），不导入 app，避免循环导入。
-# - app.py 内部定义（PENDING_DOCUMENT_MODULES、_build_pending_document_rows、
-#   PurchaseRequest、SubcontractOrder 等）在路由函数内延迟导入（请求期才执行），
-#   避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
 from flask import render_template, request
 from flask_login import login_required
+
+from models import PurchaseRequest, SubcontractOrder
+from models.ai import AIDraftIdempotency
+from services.document_watch import _build_pending_document_rows, PENDING_DOCUMENT_MODULES
 
 
 # no-test:reason=路由注册辅助函数，能力由该路由测试覆盖
@@ -25,7 +27,6 @@ def register_pending_documents_routes(app):
     @app.route('/ai/drafts')
     @login_required
     def ai_processing_drafts():
-        from app import AIDraftIdempotency
         from flask_login import current_user
         from flask import abort
         if current_user.role not in ('admin', 'warehouse'):
@@ -39,12 +40,6 @@ def register_pending_documents_routes(app):
     @app.route('/pending_documents')
     @login_required
     def pending_documents():
-        from app import (
-            PENDING_DOCUMENT_MODULES,
-            _build_pending_document_rows,
-            PurchaseRequest,
-            SubcontractOrder,
-        )
         module_filter = (request.args.get('module') or '').strip()
         status_filter = (request.args.get('status') or '').strip()
         search = (request.args.get('search') or '').strip()

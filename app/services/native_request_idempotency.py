@@ -71,8 +71,10 @@ def _claim(user_id, endpoint, key, fingerprint, compatible_fingerprints=()):
             db.session.rollback()
             return None, _busy()
         db.session.commit()
+    # This activation callback only lives in the request session, never in the stored receipt.
     return {'id': receipt_id, 'pending': pending, 'fingerprint': fingerprint,
-            'atomic': False, 'finalizing': False, 'invalid': False}, None
+            'atomic': False, 'finalizing': False, 'invalid': False,
+            'activate': lambda: activate_native_business_transaction()}, None
 
 
 def activate_native_business_transaction():

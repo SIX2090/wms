@@ -52,7 +52,7 @@ class ProductionPages(unittest.TestCase):
 
     def test_purchase_execution_preserves_fractional_remainder(self):
         purchase = (TEMPLATES.parent / 'services/purchase_execution.py').read_text(encoding='utf-8')
-        app = (TEMPLATES.parent / 'app.py').read_text(encoding='utf-8')
+        app = (TEMPLATES.parent / 'services/purchase_monitor.py').read_text(encoding='utf-8')
         utils = (TEMPLATES.parent / 'utils.py').read_text(encoding='utf-8')
         env = dict(math=math, Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP,
                    InvalidOperation=InvalidOperation, STOCK_COMPARE_EPSILON=1e-6)

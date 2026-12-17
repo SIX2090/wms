@@ -1,6 +1,6 @@
 # 备份（backup）域路由：register-on-app 模式，endpoint 名与 app.py 原实现一致。
-# 共享辅助函数（get_database_file_path / create_sqlite_online_backup 等）仍留在 app.py，
-# 各路由函数内部延迟导入，避免模块加载期循环导入。
+# 路径只从当前应用获取；与定时备份使用同一来源。
+from flask import current_app
 from flask_login import login_required
 from pydantic import BaseModel, Field, ValidationError
 from typing import Literal
@@ -12,8 +12,8 @@ from backup_scheduler import get_daily_backup_status
 # Repair task: AUDIT-FULL-20261016-001-F08
 
 def _backup_context():
-    from app import BACKUP_DIR, get_database_file_path
-    return get_backup_sources(BACKUP_DIR), (get_database_file_path(),)
+    paths = current_app.extensions['wms_maintenance_paths']
+    return get_backup_sources(paths.backup_directory()), (paths.backup_source(),)
 
 
 def _registered_backup(filename, source):
@@ -28,19 +28,15 @@ def _registered_backup(filename, source):
 
 
 # no-test:reason=路由注册辅助函数，能力由 backup_* 各路由测试覆盖
-def register_backup_routes(app):
+def register_backup_routes(app, *, format_file_size, create_sqlite_online_backup):
     @app.route('/backup')
     @login_required
     @require_role('admin')
     def backup_page():
         """显示备份列表"""
-        from app import (
-            datetime,
-            format_file_size,
-            render_template,
-            request,
-            url_for,
-        )
+        from datetime import datetime
+
+        from flask import render_template, request, url_for
         search = (request.args.get('search') or '').strip()
         source = (request.args.get('source') or '').strip()
         sources, protected = _backup_context()
@@ -87,24 +83,22 @@ def register_backup_routes(app):
     @require_role('admin')
     def create_backup():
         """创建数据库备份"""
-        from app import (
-            BACKUP_DIR,
-            api_error,
-            create_sqlite_online_backup,
-            datetime,
-            get_database_file_path,
-            jsonify,
-            log_operation,
-            os,
-        )
+        import os
+        from datetime import datetime
+
+        from flask import jsonify
+
+        from core.audit import log_operation
+        from core.responses import api_error
         try:
-            db_path = get_database_file_path()
+            paths = app.extensions['wms_maintenance_paths']
+            db_path = paths.backup_source()
             if not os.path.exists(db_path):
                 return api_error('数据库文件不存在')
 
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
             backup_filename = f'wms_backup_{timestamp}.db'
-            backup_path = os.path.join(BACKUP_DIR, backup_filename)
+            backup_path = os.path.join(paths.backup_directory(), backup_filename)
 
             create_sqlite_online_backup(db_path, backup_path)
 
@@ -141,7 +135,10 @@ def register_backup_routes(app):
     @require_role('admin')
     def delete_backup():
         """删除备份文件"""
-        from app import api_error, jsonify, log_operation, request
+        from flask import jsonify, request
+
+        from core.audit import log_operation
+        from core.responses import api_error
 
         class BackupSelection(BaseModel):
             filename: str = Field(min_length=1, max_length=255)
@@ -171,5 +168,5 @@ def register_backup_routes(app):
     @require_role('admin')
     def restore_backup():
         """Disable online database restore in production."""
-        from app import jsonify
+        from flask import jsonify
         return jsonify({'status': 'error', 'msg': '线上系统已禁用页面恢复数据库，请走停机维护流程'}), 403

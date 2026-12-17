@@ -133,10 +133,10 @@ def main():
                  '_opening_stock_line_transaction_ids'):
         extract('app/services/stock_primitives.py', name)
     extract('app/core/audit.py', 'log_operation')
-    for name in ('_clean_int',
-                 '_opening_stock_negative_hint',
-                 '_reverse_opening_stock_line', '_apply_scan_to_batch'):
-        extract('app/app.py', name)
+    extract('app/services/document_line_values.py', '_clean_int')
+    for name in ('_opening_stock_negative_hint', '_reverse_opening_stock_line'):
+        extract('app/services/opening_lines.py', name)
+    extract('app/services/inventory_checks.py', '_apply_scan_to_batch')
     for name in ('delete_in_order_item', 'in_order_item_delete_alias'):
         extract('app/routes/in_order.py', name)
     for name in ('_check_uncounted_alerts', '_check_complete_snapshot',

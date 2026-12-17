@@ -37,6 +37,20 @@ from services.web_document_idempotency import (
     web_document_idempotent,
 )
 
+from core.audit import log_operation
+from core.responses import api_error
+from models import (
+    BOM, BOMItem, Department, InOrder, InOrderItem, Material, ProductionRequisition,
+    ProductionRequisitionItem, SalesOrder, SalesOrderItem, Warehouse, WorkOrder, WorkOrderMaterial,
+)
+from services.document_print_context import _fmt_date, _render_generic_document_print
+from services.operation_history import log_audit
+from services.order_numbering import generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+)
+from utils import round_money_product, round_to_2_decimals
+
 
 class WorkOrderSaveRequest(BaseModel):
     model_config = ConfigDict(extra='ignore')
@@ -131,7 +145,6 @@ def _parse_optional_date(raw_value, field_label='日期'):
 def _load_active_bom_nodes():
     """加载启用 BOM 与子阶索引，供多级展开和默认匹配使用。"""
     from sqlalchemy.orm import joinedload
-    from app import BOM, BOMItem, Material
 
     boms = (
         BOM.query.options(
@@ -183,7 +196,6 @@ def _load_active_bom_nodes():
 
 
 def _work_order_has_linked_docs(wo_id):
-    from app import InOrder, ProductionRequisition, WorkOrder
     return (
         ProductionRequisition.query.filter_by(work_order_id=wo_id).first() is not None
         or InOrder.query.filter_by(source_work_order_id=wo_id).first() is not None
@@ -228,7 +240,6 @@ def _excel_safe_text(value):
 
 def _build_filtered_work_orders(args):
     from sqlalchemy.orm import joinedload
-    from app import Material, SalesOrder, WorkOrder
 
     search = (args.get('search') or '').strip()
     status = (args.get('status') or '').strip()
@@ -325,7 +336,6 @@ def register_work_order_routes(app):
     @require_role('warehouse', 'production', 'finance', 'sales')
     @login_required
     def work_order_list():
-        from app import get_active_warehouses
 
         rows, filters = _build_filtered_work_orders(request.args)
         summary = {
@@ -413,7 +423,6 @@ def register_work_order_routes(app):
     @require_role('warehouse', 'production')
     @login_required
     def work_order_add_page():
-        from app import BOM, Department, get_active_warehouses, get_default_warehouse
 
         boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.bom_no.asc()).all()
         warehouses = get_active_warehouses()
@@ -433,8 +442,6 @@ def register_work_order_routes(app):
     @web_document_idempotent
     def work_order_add():
         from pydantic import ValidationError
-        from app import (BOM, Department, Material, Warehouse, WorkOrder, api_error,
-                         generate_order_no, log_audit, log_operation)
 
         raw_payload = request.get_json(silent=True)
         if raw_payload is None:
@@ -536,8 +543,6 @@ def register_work_order_routes(app):
     @login_required
     def work_order_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (BOM, Department, InOrder, Material, ProductionRequisition,
-                         Warehouse, WorkOrder, WorkOrderMaterial, get_active_warehouses)
 
         wo = WorkOrder.query.options(
             joinedload(WorkOrder.material).joinedload(Material.unit),
@@ -732,13 +737,6 @@ def register_work_order_routes(app):
     @login_required
     def work_order_print(id):
         from sqlalchemy.orm import joinedload
-        from app import (
-            Material,
-            WorkOrder,
-            WorkOrderMaterial,
-            _fmt_date,
-            _render_generic_document_print,
-        )
 
         wo = WorkOrder.query.options(
             joinedload(WorkOrder.material).joinedload(Material.unit),
@@ -888,17 +886,6 @@ def register_work_order_routes(app):
     def create_child_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (
-            BOM,
-            Material,
-            Warehouse,
-            WorkOrder,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-        )
 
         try:
             req_payload = WorkOrderCreateChildRequest.model_validate(request.get_json(silent=True) or {})
@@ -1053,7 +1040,6 @@ def register_work_order_routes(app):
     def work_order_update(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import BOM, Department, SalesOrderItem, Warehouse, WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         wo = WorkOrder.query.get_or_404(id)
         if wo.status != 'draft':
@@ -1183,7 +1169,6 @@ def register_work_order_routes(app):
     def work_order_release(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload, selectinload
-        from app import WorkOrder, WorkOrderMaterial, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1211,7 +1196,6 @@ def register_work_order_routes(app):
             return api_error('工单状态已变化或正在被并发下达，请刷新后重试', 409)
 
         if wo.source_sales_order_item_id:
-            from app import SalesOrder, SalesOrderItem
             sale, linked = _acquire_order_write_lock(SalesOrder, wo.source_sales_order_id, 'confirmed')
             line = db.session.get(SalesOrderItem, wo.source_sales_order_item_id, populate_existing=True)
             if (not linked or not line or sale.shipment_status in ('shipped', 'closed')
@@ -1287,7 +1271,6 @@ def register_work_order_routes(app):
     def work_order_unrelease(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1318,7 +1301,6 @@ def register_work_order_routes(app):
     @login_required
     def work_order_close(id):
         from pydantic import ValidationError
-        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             req = WorkOrderActionRequest.model_validate(request.get_json(silent=True) or request.form.to_dict() or {})
@@ -1343,7 +1325,6 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
-        from app import InOrder, ProductionRequisition
         pending = ProductionRequisition.query.filter_by(work_order_id=wo.id, status='pending').first()
         if pending:
             number = pending.req_no
@@ -1378,7 +1359,6 @@ def register_work_order_routes(app):
     @login_required
     def work_order_reopen(id):
         from pydantic import ValidationError
-        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1404,7 +1384,6 @@ def register_work_order_routes(app):
             return api_error(msg, 400)
 
         if next_status != 'completed' and (wo.source_sales_order_id or wo.source_sales_order_item_id):
-            from app import SalesOrderItem
             from services.sales_fulfillment import sales_production_dependencies
             source = db.session.get(SalesOrderItem, wo.source_sales_order_item_id) if wo.source_sales_order_item_id else None
             if (not source or not source.sales_order or source.sales_order.status != 'confirmed'
@@ -1430,7 +1409,6 @@ def register_work_order_routes(app):
     @login_required
     def work_order_delete(id):
         from pydantic import ValidationError
-        from app import WorkOrder, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1471,9 +1449,6 @@ def register_work_order_routes(app):
     def create_work_order_from_sales(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (BOM, Department, Material, SalesOrder, SalesOrderItem, Warehouse,
-                         WorkOrder, _acquire_order_write_lock, api_error, generate_order_no,
-                         get_default_warehouse, log_audit, log_operation)
 
         raw_payload = request.get_json(silent=True) or {}
         try:
@@ -1648,18 +1623,6 @@ def register_work_order_routes(app):
     def create_requisition_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (
-            Material,
-            ProductionRequisition,
-            ProductionRequisitionItem,
-            WorkOrder,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-            round_to_2_decimals,
-        )
 
         try:
             req_payload = WorkOrderPushRequisitionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1850,18 +1813,6 @@ def register_work_order_routes(app):
     def create_return_in_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (
-            InOrder,
-            InOrderItem,
-            Material,
-            WorkOrder,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-            round_to_2_decimals,
-        )
 
         try:
             req_payload = WorkOrderPushReturnRequest.model_validate(request.get_json(silent=True) or {})
@@ -2016,18 +1967,6 @@ def register_work_order_routes(app):
     def create_finished_in_from_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (
-            InOrder,
-            InOrderItem,
-            WorkOrder,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-            round_money_product,
-            round_to_2_decimals,
-        )
 
         try:
             req_payload = WorkOrderPushFinishedInRequest.model_validate(request.get_json(silent=True) or {})

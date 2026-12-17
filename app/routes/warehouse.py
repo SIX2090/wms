@@ -7,8 +7,7 @@
 # 原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Warehouse 模型、SalesOrder 等模型、辅助函数等）在各路由函数内
-#   延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -26,13 +25,22 @@ from utils import require_role
 from services.warehouse_identity import WarehouseIdentityError, lock_warehouse_namespace
 from sqlalchemy.exc import OperationalError
 
+from core.responses import api_error
+from models import (
+    AfterSaleOutOrder, InOrder, OutOrder, ProductionRequisition, SalesOrder, SubcontractOrder,
+    TransferOrder, Warehouse,
+)
+from services.master_filters import _warehouse_query_from_args
+from services.options_cache import invalidate_options_pool
+from services.master_references import _format_delete_blockers, _warehouse_delete_blockers
+from utils import validate_excel_extension, validate_excel_size
+
 
 # no-test:reason=路由注册辅助函数，能力由 warehouse_* 各路由测试覆盖
 def register_warehouse_routes(app):
     @app.route('/warehouse')
     @login_required
     def warehouse_list():
-        from app import Warehouse, _warehouse_query_from_args
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -49,7 +57,6 @@ def register_warehouse_routes(app):
     @require_role('warehouse')
     @login_required
     def add_warehouse():
-        from app import Warehouse, api_error
         code = request.form.get('code', '').strip()
         if not code:
             return api_error('请输入仓库编码')
@@ -90,7 +97,6 @@ def register_warehouse_routes(app):
     @app.route('/warehouse/<int:id>')
     @login_required
     def get_warehouse(id):
-        from app import Warehouse
         from utils import compute_master_edit_revision
         warehouse = db.session.get(Warehouse, id)
         if not warehouse:
@@ -115,9 +121,6 @@ def register_warehouse_routes(app):
     @require_role('warehouse')
     @login_required
     def edit_warehouse(id):
-        from app import (AfterSaleOutOrder, InOrder, OutOrder, ProductionRequisition,
-                         SalesOrder, SubcontractOrder, TransferOrder,
-                         Warehouse, api_error)
         from utils import check_master_edit_revision
         from models.documents import (
             InventoryCheck, InventoryCheckScan, AdjustmentOrder,
@@ -213,11 +216,11 @@ def register_warehouse_routes(app):
                         synchronize_session=False
                     )
             db.session.commit()
+            # 更名和改码不会改变行数或最大 ID，必须显式清理当前进程的候选池。
             try:
-                from app import invalidate_options_pool
                 invalidate_options_pool('warehouse')
             except Exception:
-                pass
+                current_app.logger.exception('仓库已保存，候选列表缓存刷新失败')
         except WarehouseIdentityError as exc:
             db.session.rollback()
             return api_error(str(exc))
@@ -232,7 +235,6 @@ def register_warehouse_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_warehouse(id):
-        from app import Warehouse, _format_delete_blockers, _warehouse_delete_blockers, api_error
         warehouse = db.session.get(Warehouse, id)
         if not warehouse:
             return jsonify({'status': 'error', 'msg': '仓库不存在'}), 404
@@ -255,7 +257,6 @@ def register_warehouse_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_warehouse_master():
-        from app import Warehouse, _format_delete_blockers, _warehouse_delete_blockers
         ids = (request.get_json(silent=True) or {}).get('ids', [])
         deleted = 0
         blocked = []
@@ -287,7 +288,6 @@ def register_warehouse_routes(app):
     @login_required
     def warehouse_set_default(warehouse_id):
         """M-03：设为默认仓。同一事务内先把所有 is_default=True 置 False，再把当前行置 True。"""
-        from app import Warehouse
         warehouse = db.session.get(Warehouse, warehouse_id)
         if not warehouse:
             return jsonify({'status': 'error', 'msg': '仓库不存在'}), 404
@@ -307,7 +307,6 @@ def register_warehouse_routes(app):
     @login_required
     def warehouse_api_list():
         """仓库列表API - 只返回启用的仓库"""
-        from app import Warehouse
         warehouses = Warehouse.query.filter_by(status='active').order_by(Warehouse.code).all()
         return jsonify({
             'warehouses': [{
@@ -336,7 +335,6 @@ def register_warehouse_routes(app):
     @login_required
     def export_warehouse():
         from openpyxl import Workbook
-        from app import Warehouse, _warehouse_query_from_args
         wb = Workbook()
         ws = wb.active
         ws.title = '仓库数据'
@@ -356,7 +354,6 @@ def register_warehouse_routes(app):
     @require_role('warehouse')
     @login_required
     def import_warehouse():
-        from app import Warehouse, api_error, validate_excel_extension, validate_excel_size
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的仓库文件')

@@ -28,7 +28,7 @@ class HistoricalOpeningAmountTests(unittest.TestCase):
             guard.start()
             self.addCleanup(guard.stop)
         self.flushes = []
-        tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+        tree = ast.parse((ROOT / 'app/services/opening_lines.py').read_text(encoding='utf-8-sig'))
         functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_apply_opening_stock_balance', '_opening_stock_saved_number', '_opening_stock_preserve_validated_line')]
         self.assertEqual(len(functions), 3)
         utils = ast.parse((ROOT / 'app/utils.py').read_text(encoding='utf-8-sig'))

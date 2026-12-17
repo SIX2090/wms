@@ -41,6 +41,8 @@ class CandidatePrintAlert(unittest.TestCase):
             fake._wechat_share_default_config = lambda: types.SimpleNamespace(id=1, receiver_name='', receiver_wechat_id='')
             session = types.SimpleNamespace(add=captured.append, commit=lambda: None)
             parent = types.ModuleType('services'); parent.__path__ = []
+            models_parent = types.ModuleType('models'); models_parent.__path__ = []
+            wechat_models = types.ModuleType('models.wechat'); wechat_models.WechatShareLog = Log
             service = types.ModuleType('services.print_alert_reserve')
             def reserve(_db, _log, metadata, _interval):
                 captured.append(Log(**metadata, status='sending'))
@@ -52,6 +54,11 @@ class CandidatePrintAlert(unittest.TestCase):
             service.reserve_alert, service.attach_alert_image, service.finish_alert = reserve, (lambda *_a: True), finish
             env = {'db': types.SimpleNamespace(session=session), 'datetime': datetime, 'date': date,
                    'timedelta': timedelta, '_render_alert_image': lambda _n: 'synthetic.png'}
+            env.update(get_system_setting_bool=fake.get_system_setting_bool,
+                       get_system_setting_int=fake.get_system_setting_int,
+                       _print_alert_actions=lambda: types.SimpleNamespace(
+                           share_config=fake._wechat_share_default_config,
+                           share_image=lambda *args: fake._wechat_share_send_image(*args)))
             exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<copied-print-alert>', 'exec'), env)
             cases = [('pending', 'helper_not_configured', 'queued_v2'),
                      ('failed', 'invalid_helper_url', 'queued_v2'),
@@ -63,7 +70,7 @@ class CandidatePrintAlert(unittest.TestCase):
                 with self.subTest(code=code):
                     fake._wechat_share_send_image = lambda *_a: (status, code, '合成信息')
                     with patch.dict(sys.modules, {'app': fake, 'services': parent,
-                                                 'services.print_alert_reserve': service}), \
+                                                 'services.print_alert_reserve': service, 'models': models_parent, 'models.wechat': wechat_models}), \
                          patch('os.path.isfile', return_value=True), patch('os.path.getsize', return_value=1):
                         self.assertTrue(env['push_print_alert_wechat'](types.SimpleNamespace(id=1, title='合成告警')))
                     self.assertEqual(captured[-1].status, expected)

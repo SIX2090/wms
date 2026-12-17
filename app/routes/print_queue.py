@@ -41,8 +41,17 @@ from pydantic import BaseModel, field_validator
 
 from db import db
 from services.native_request_idempotency import native_request_idempotent
+from services.print_submit_policy import AUTO_PRINT_SOURCE_EVENTS, auto_print_on_submit_enabled
 from services.print_workstation import WORKSTATION_ONLINE_WINDOW, workstation_is_online
 from utils import format_quantity, print_token_or_login_required, require_role
+
+from core.auth import get_bearer_user, hash_access_token
+from core.settings import get_system_setting_bool
+from models import (
+    InOrder, LabelTemplate, Material, MaterialImage, OutOrder, PrintDevice, PrintJob, PrintRouteRule,
+    PrintWorkstation,
+)
+from services.print_layout_defaults import _normalize_label_template_layout
 
 
 # ==================== pydantic 输入模型（A8） ====================
@@ -143,7 +152,6 @@ def _recover_zombie_printing_jobs(workstation_id=None):
     created_at 近似。未达 MAX_ATTEMPTS 重置 pending，达到则 failed。
     workstation_id 限定只回收该工作站的僵尸（各代理只管自家任务）。
     """
-    from app import PrintJob
     cutoff = datetime.now() - PRINTING_TIMEOUT
     query = PrintJob.query.filter_by(status='printing')
     if workstation_id is not None:
@@ -224,7 +232,6 @@ def _claim_pending_job(PrintJob, workstation_id=None):
 
 
 def _resolve_print_route(job_type, warehouse_name, include_unavailable=False):
-    from app import PrintRouteRule
     from services.warehouse_identity import resolve_warehouse_text
     warehouse = None
     if warehouse_name:
@@ -261,7 +268,7 @@ def _resolve_job_assignment(job_type, warehouse_name):
     if offline_route:
         return {'workstation_id': offline_route.workstation_id,
                 'printer_id': offline_route.printer_id, 'route_rule_id': offline_route.id}
-    from local_print_agent import builtin_local_assignment
+    from services.print_workstation import builtin_local_assignment
     builtin = builtin_local_assignment()
     if builtin:
         return {'workstation_id': builtin[0], 'printer_id': builtin[1],
@@ -277,7 +284,6 @@ def sync_workstation_printers(ws, printers):
     printers 元素支持 pydantic 对象（.system_name/.status/.is_default）或
     同键 dict（内置代理本机枚举结果）。
     """
-    from app import PrintDevice
 
     def _payload(p):
         if isinstance(p, dict):
@@ -328,7 +334,6 @@ def mark_job_printed(job, ok, error_msg=None):
     实际写入仍核对读到的 printing 租约和认领时间，返回是否成功保存。
     失败时在 commit 后挂 PRINT-ROUTING-F01-P7 告警（独立事务，绝不阻断回写）。
     """
-    from app import PrintJob
     if job.status != 'printing':
         db.session.rollback()
         return False
@@ -411,7 +416,6 @@ def _build_label_tspl_payload(target_ids, dpi=203):
     """
     import json as _json
     from sqlalchemy.orm import joinedload
-    from app import LabelTemplate, Material, _normalize_label_template_layout
     import tspl_render
 
     ids = [int(i) for i in str(target_ids or '').split(',') if i.strip().isdigit()]
@@ -447,32 +451,6 @@ def _job_tspl_view(job):
     return {'print_method': 'html', 'payload': None}
 
 
-# 自动打印来源事件：enqueue_auto_print_job 各调用点使用的 source_event 取值
-# （mobile 扫码提交/草稿确认、native App 入出库）。手动建任务（/print_queue/jobs）
-# 走模型默认值 'manual'，不在此列——「提交后自动打印」总开关关闭时，巡检
-# 只作废自动来源的滞留任务，手动任务不受影响（BUG-2026-09-16-008）。
-AUTO_PRINT_SOURCE_EVENTS = (
-    'auto',
-    'scan_draft_confirm_in', 'scan_draft_confirm_out',
-    'scan_inbound', 'scan_outbound',
-    'scan_submit_in', 'scan_submit_out',
-)
-
-
-def auto_print_on_submit_enabled():
-    """「提交后自动打印」总开关（BUG-2026-09-16-008）。
-
-    默认开启（保持既有行为：提交入/出库自动建打印任务）；系统设置 → 打印参数
-    可关闭。关闭后：enqueue_auto_print_job 不再建任务；check_print_health
-    巡检把滞留的自动来源 pending 任务自动作废。
-    """
-    from app import get_system_setting_bool
-    from services.runtime_status import external_operations_paused
-    if external_operations_paused():
-        return False
-    return get_system_setting_bool('auto_print_on_submit', True)
-
-
 def enqueue_auto_print_job(job_type, target_id, warehouse_name, target_ids=None,
                            copies=1, created_by=None, source_event='auto'):
     """扫码/手工入库出库成功后自动创建打印任务，供桌面打印工作站或定向代理出纸。
@@ -491,7 +469,6 @@ def enqueue_auto_print_job(job_type, target_id, warehouse_name, target_ids=None,
     """
     if not auto_print_on_submit_enabled():
         return None
-    from app import PrintJob
     from datetime import datetime, timedelta
     recent_cutoff = datetime.now() - timedelta(seconds=60)
     existing_auto = PrintJob.query.filter(
@@ -525,7 +502,6 @@ def enqueue_auto_print_job(job_type, target_id, warehouse_name, target_ids=None,
 
 def _workstation_from_token():
     """从 Authorization: Bearer <token> 解析工作站；无效返回 None。"""
-    from app import PrintWorkstation, hash_access_token
     auth = request.headers.get('Authorization', '')
     if not auth.startswith('Bearer '):
         return None
@@ -563,7 +539,7 @@ def _workstation_token_required(f):
 # no-test:reason=路由注册辅助函数，能力由各 print_queue_* 路由测试覆盖
 def register_print_queue_routes(app):
     # pydantic:reason=本模块所有 POST 路由均使用 pydantic BaseModel 校验输入
-    from app import csrf  # agent API v1 走工作站令牌鉴权，豁免 CSRF（无 Web 会话）
+    csrf = app.extensions['csrf']  # agent API v1 走工作站令牌鉴权，豁免 CSRF（无 Web 会话）
 
     @app.route('/print_queue/jobs', methods=['POST'])
     # pydantic:reason=请求体经 CreatePrintJobRequest（BaseModel）校验
@@ -575,7 +551,6 @@ def register_print_queue_routes(app):
         桌面端 Web 走会话鉴权；移动端走 Bearer 令牌（无 Web 会话，故豁免 CSRF，
         与 native_api 各移动写接口 @csrf.exempt 一致）。
         """
-        from app import get_bearer_user
         # 显式 Authorization 必须校验令牌，失败不回落 Cookie 会话。
         bearer_channel = bool(request.headers.get('Authorization'))
         user = get_bearer_user() if bearer_channel else (
@@ -596,7 +571,6 @@ def register_print_queue_routes(app):
     @native_request_idempotent('print_queue_create_job')
     def _create_print_job(user):
         """Commit the queue entry and its retry receipt in one transaction."""
-        from app import PrintJob
 
         try:
             payload = request.get_json(silent=True) or {}
@@ -610,24 +584,20 @@ def register_print_queue_routes(app):
 
         warehouse_name = ''
         if req.job_type == 'out_order':
-            from app import OutOrder
             target = db.session.get(OutOrder, req.target_id)
             if not target:
                 return jsonify({'status': 'error', 'msg': '领料单不存在'}), 404
             warehouse_name = target.warehouse or ''
         elif req.job_type == 'in_order':
-            from app import InOrder
             target = db.session.get(InOrder, req.target_id)
             if not target:
                 return jsonify({'status': 'error', 'msg': '采购入库单不存在'}), 404
             warehouse_name = target.warehouse or ''
         elif req.job_type == 'material_archive':
-            from app import Material
             target = db.session.get(Material, req.target_id)
             if not target:
                 return jsonify({'status': 'error', 'msg': '物料不存在'}), 404
         else:
-            from app import Material
             ids = [int(value) for value in req.target_ids.split(',') if value.strip().isdigit()]
             if not ids or Material.query.filter(Material.id.in_(ids)).count() != len(set(ids)):
                 return jsonify({'status': 'error', 'msg': '标签物料不存在或格式无效'}), 400
@@ -680,7 +650,6 @@ def register_print_queue_routes(app):
         同时回收 printing 超过 5 分钟的僵尸任务（BUG-2026-08-19-010：
         按 printing_started_at 判定，不再按 created_at 误回收积压任务）。
         """
-        from app import PrintJob
         from pydantic import ValidationError
         from request_input import EmptyActionInput
 
@@ -721,7 +690,6 @@ def register_print_queue_routes(app):
     @login_required
     @require_role('admin')
     def print_queue_workstation_next(workstation_id):
-        from app import PrintJob, PrintWorkstation
         from pydantic import ValidationError
         from request_input import EmptyActionInput
 
@@ -755,12 +723,12 @@ def register_print_queue_routes(app):
     @require_role('warehouse')
     def print_queue_complete(job_id):
         """桌面端标记任务完成。"""
-        from app import PrintJob
+        from pydantic import ValidationError
+        from request_input import json_object_body
         try:
-            payload = request.get_json(silent=True) or {}
-            req = JobStatusRequest(**payload)
-        except Exception as e:
-            return jsonify({'status': 'error', 'msg': f'参数错误：{e}'}), 400
+            req = JobStatusRequest.model_validate(json_object_body())
+        except (ValidationError, ValueError):
+            return jsonify({'status': 'error', 'msg': '打印任务回报参数错误'}), 400
 
         job = PrintJob.query.get_or_404(job_id)
         if job.status != 'printing' or (req.lease_token and not _claim_result_matches(job, req.lease_token)):
@@ -786,12 +754,12 @@ def register_print_queue_routes(app):
     @require_role('warehouse')
     def print_queue_fail(job_id):
         """桌面端标记任务失败。"""
-        from app import PrintJob
+        from pydantic import ValidationError
+        from request_input import json_object_body
         try:
-            payload = request.get_json(silent=True) or {}
-            req = JobStatusRequest(**payload)
-        except Exception as e:
-            return jsonify({'status': 'error', 'msg': f'参数错误：{e}'}), 400
+            req = JobStatusRequest.model_validate(json_object_body())
+        except (ValidationError, ValueError):
+            return jsonify({'status': 'error', 'msg': '打印任务回报参数错误'}), 400
 
         job = PrintJob.query.get_or_404(job_id)
         if job.status != 'printing' or (req.lease_token and not _claim_result_matches(job, req.lease_token)):
@@ -828,7 +796,6 @@ def register_print_queue_routes(app):
         """
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import Material, MaterialImage
         material = Material.query.options(
             joinedload(Material.unit),
             joinedload(Material.category),
@@ -854,7 +821,6 @@ def register_print_queue_routes(app):
     @require_role('warehouse')
     def print_queue_stats():
         """打印队列统计（守护页面展示用）。"""
-        from app import PrintJob
         pending = PrintJob.query.filter_by(status='pending').count()
         printing = PrintJob.query.filter_by(status='printing').count()
         done = PrintJob.query.filter_by(status='done').count()
@@ -872,7 +838,6 @@ def register_print_queue_routes(app):
     @_workstation_token_required
     def print_queue_api_v1_claim():
         """打印代理认领本工作站最早的 pending 任务（认领即置 printing）。"""
-        from app import PrintJob
         try:
             AgentClaimRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -916,7 +881,6 @@ def register_print_queue_routes(app):
     @_workstation_token_required
     def print_queue_api_v1_complete(job_id):
         """打印代理上报打印完成（仅允许本工作站的任务）。"""
-        from app import PrintJob
         try:
             req = JobStatusRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -940,7 +904,6 @@ def register_print_queue_routes(app):
     @_workstation_token_required
     def print_queue_api_v1_fail(job_id):
         """打印代理上报打印失败（仅允许本工作站的任务）。"""
-        from app import PrintJob
         try:
             req = JobStatusRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:

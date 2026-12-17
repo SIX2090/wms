@@ -141,7 +141,11 @@ def _bootstrap_app():
     os.environ.setdefault("FLASK_ENV", "testing")
     os.environ.setdefault("WMS_SKIP_DB_UPGRADE", "1")
 
-    import app as wms_app  # type: ignore
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms_app = load_synthetic_test_app()
     wms_app.app.config["WTF_CSRF_ENABLED"] = False
     wms_app.app.config["TESTING"] = True
     return wms_app

@@ -62,6 +62,9 @@ def static_check(check_id: str, ok: bool, msg: str) -> tuple[str, bool, str]:
 # ==================== 静态检查 ====================
 def run_static_checks() -> list[tuple[str, bool, str]]:
     app_py = read_text("app/app.py")
+    dispatch = read_text("app/services/sales_dispatch.py")
+    sales_routes = read_text("app/routes/sales.py")
+    warehouse_validation = read_text("app/services/warehouse_validation.py")
     results: list[tuple[str, bool, str]] = []
 
     # SALES-STC-001: auto_migrate_database 含新字段迁移
@@ -98,11 +101,11 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
 
     # SALES-STC-003: build_sales_outbound_draft 含重复草稿防护
     draft_section = ""
-    if "def build_sales_outbound_draft(order" in app_py:
-        start = app_py.index("def build_sales_outbound_draft(order")
-        next_def = app_py.find("\ndef ", start + 10)
-        draft_section = app_py[start:next_def if next_def > 0 else len(app_py)]
-    pending_section = app_py.partition("def find_pending_sales_outbound_by_source_line(order):")[2].split("\ndef ", 1)[0]
+    if "def build_sales_outbound_draft(order" in dispatch:
+        start = dispatch.index("def build_sales_outbound_draft(order")
+        next_def = dispatch.find("\ndef ", start + 10)
+        draft_section = dispatch[start:next_def if next_def > 0 else len(dispatch)]
+    pending_section = read_text("app/services/document_detail.py").partition("def find_pending_sales_outbound_by_source_line(order):")[2].split("\ndef ", 1)[0]
     has_pending_check = (
         "pending_draft = find_pending_sales_outbound_by_source_line(order)" in draft_section
         and "OutOrder.status == 'pending'" in pending_section
@@ -117,20 +120,20 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
     # SALES-STC-007: 行级来源必须贯穿模型、迁移、下推和回写
     has_source_column = "source_sales_order_item_id" in app_py
     has_source_migration = "ALTER TABLE out_order_item ADD COLUMN source_sales_order_item_id" in app_py
-    has_source_write = "source_sales_order_item_id=item.id" in app_py
-    has_source_sync = "outbound_item.source_sales_order_item_id" in app_py
+    has_source_write = "source_sales_order_item_id=item.id" in dispatch
+    has_source_sync = "outbound_item.source_sales_order_item_id" in dispatch
     ok = has_source_column and has_source_migration and has_source_write and has_source_sync
     results.append(static_check("SALES-STC-007", ok,
         "销售出库行级来源外键贯穿迁移、下推和完成/反提交回写"))
 
-    has_selection_api = "def api_sales_order_selectable():" in app_py and "def create_sales_outbound_from_selection():" in app_py
+    has_selection_api = "def api_sales_order_selectable():" in read_text("app/routes/sales_order_lookup.py") and "def create_sales_outbound_from_selection():" in sales_routes
     has_selection_template = (ROOT / "app" / "templates" / "sales_outbound_selection.html").exists()
     results.append(static_check("SALES-STC-008", has_selection_api and has_selection_template,
         "销售出库选单页面、查询接口和生成接口存在"))
 
     has_warehouse_migration = "ALTER TABLE sales_order ADD COLUMN warehouse_id INTEGER" in app_py
     has_warehouse_fk = "warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))" in app_py
-    has_warehouse_validation = "def validate_sales_warehouse" in app_py and "请选择有效且启用的发货仓库" in app_py
+    has_warehouse_validation = "def validate_sales_warehouse" in warehouse_validation and "请选择有效且启用的发货仓库" in warehouse_validation
     results.append(static_check("SALES-STC-009", has_warehouse_migration and has_warehouse_fk and has_warehouse_validation,
         "销售订单仓库外键、历史迁移和启用状态校验存在"))
 
@@ -255,10 +258,10 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
 
     # SALES-STC-006: 导入模板含新字段列头
     template_section = ""
-    if "def download_sales_order_template():" in app_py:
-        start = app_py.index("def download_sales_order_template():")
-        next_def = app_py.find("\n@app.route", start + 10)
-        template_section = app_py[start:next_def if next_def > 0 else len(app_py)]
+    if "def download_sales_order_template():" in sales_routes:
+        start = sales_routes.index("def download_sales_order_template():")
+        next_def = sales_routes.find("\n    @app.route", start + 10)
+        template_section = sales_routes[start:next_def if next_def > 0 else len(sales_routes)]
     required_headers = ["业务员", "项目号", "币别", "结算方式", "税率", "批次号", "序列号"]
     missing_headers = [h for h in required_headers if h not in template_section]
     ok = not missing_headers
@@ -280,7 +283,12 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     try:
         # 延迟导入，确保环境变量先生效
-        from app import app, db, initialize_database
+        if __package__:
+            from .verify_db_guard import load_synthetic_test_app
+        else:
+            from verify_db_guard import load_synthetic_test_app
+        wms = load_synthetic_test_app()
+        app, db, initialize_database = wms.app, wms.db, wms.initialize_database
 
         if not app.testing or app.config['SQLALCHEMY_DATABASE_URI'] != 'sqlite:///:memory:':
             raise SystemExit('安全阻断：仅允许隔离内存库')

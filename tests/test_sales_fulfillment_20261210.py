@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'app'))
 from db import db
 from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, Customer, DocumentPushLine, InOrder,
                     InOrderItem, Material, OperationAudit, OutOrder, OutOrderItem, SalesOrder,
-                    SalesOrderItem, User, Warehouse)
+                    SalesOrderItem, SystemSetting, User, Warehouse)
 from routes.sales_fulfillment import register_sales_fulfillment_routes
 from services.document_edit_guard import HEADER, document_row_revision
 from services.sales_fulfillment import contract_fulfillment_rows, sales_warehouse_availability
@@ -46,7 +46,6 @@ def fulfillment_component(monkeypatch):
     shim.STOCK_COMPARE_EPSILON = STOCK_COMPARE_EPSILON
     shim.db, shim.SalesOrder, shim.OperationAudit = db, SalesOrder, OperationAudit
     shim.get_request_ip = lambda: '127.0.0.1'
-    shim.price_dimension_enabled = lambda: True
     shim.get_active_warehouses = lambda: Warehouse.query.all()
     shim.validate_sales_warehouse = lambda value=None, warehouse_id=None: (
         (db.session.get(Warehouse, warehouse_id), None) if warehouse_id in (1, 2) else (None, '请选择有效仓库'))
@@ -91,6 +90,7 @@ def fulfillment_component(monkeypatch):
             Material(id=1, code='M1', name='物料'),
             Material(id=2, code='M2', name='替换物料'),
             Warehouse(id=1, code='WA', name='A仓'), Warehouse(id=2, code='WB', name='B仓'),
+            SystemSetting(key='price_dimension_enabled', value='1'),
         ])
         db.session.flush()
         order = SalesOrder(id=1, order_no='SO1', customer_id=1, warehouse='A仓', warehouse_id=1,
@@ -326,7 +326,7 @@ def test_statement_return_source(fulfillment_component):
         assert statement_return_source(detail, [])[3] == ''
 
 
-def test_amend_quantity_preserves_unset_delivery_date(fulfillment_component, monkeypatch):
+def test_amend_quantity_preserves_unset_delivery_date(fulfillment_component):
     app = fulfillment_component
     with app.app_context():
         db.session.get(OutOrder, 2).status = 'cancelled'
@@ -349,6 +349,8 @@ def test_amend_quantity_preserves_unset_delivery_date(fulfillment_component, mon
     with app.app_context():
         assert db.session.get(SalesOrder, 1).delivery_date is None
         assert db.session.get(SalesOrderItem, 1).quantity == 9
-    monkeypatch.setattr('app.price_dimension_enabled', lambda: False)
+    with app.app_context():
+        SystemSetting.query.filter_by(key='price_dimension_enabled').one().value = '0'
+        db.session.commit()
     html = client.get(path).get_data(as_text=True)
     assert '部分发货后改价' not in html and '含税单价' not in html

@@ -47,7 +47,7 @@ def _ai_inventory_alert_status(material, qty: int, use_switch: bool = False) -> 
     dashboard/alert 页同语义，须读开关（关闭时统计口径同 dashboard=disabled）。
     """
     if use_switch:
-        from app import inventory_alert_enabled
+        from core.settings import inventory_alert_enabled
         if not inventory_alert_enabled():
             return 'disabled'
     min_stock = material.min_stock or 0
@@ -71,7 +71,9 @@ def material_query(keyword: str, limit: int = 8) -> list[dict[str, Any]]:
     Returns:
         物料列表，每项包含 id/code/name/spec/warehouse/quantity/alert_status
     """
-    from app import db, Material, get_all_warehouses_stock_quantities
+    from db import db
+    from models import Material
+    from services.stock_primitives import get_all_warehouses_stock_quantities
 
     results = []
     try:
@@ -125,7 +127,8 @@ def stock_transactions(material_id: int, limit: int = 8) -> list[dict[str, Any]]
     Returns:
         流水列表，每项包含 date/type/quantity/related_order/remark
     """
-    from app import db, StockTransaction
+    from db import db
+    from models import StockTransaction
 
     results = []
     try:
@@ -156,8 +159,10 @@ def stock_transactions(material_id: int, limit: int = 8) -> list[dict[str, Any]]
 def all_warehouse_activity(days):
     """按物料返回启用仓合计库存、窗口内出库次数和呆滞判定。日期边界与经营分析一致。"""
     from sqlalchemy import case, func
-    from app import (Material, StockTransaction, _outbound_txn_condition, db,
-                     get_all_warehouses_stock_quantities)
+    from db import db
+    from models import Material, StockTransaction
+    from services.stock_predicates import _outbound_txn_condition
+    from services.stock_primitives import get_all_warehouses_stock_quantities
 
     boundary = date.today() - timedelta(days=days)
     movements = (db.session.query(
@@ -256,7 +261,9 @@ def low_stock_report() -> list[dict[str, Any]]:
     Returns:
         低库存物料列表
     """
-    from app import db, Material, get_all_warehouses_stock_quantities
+    from db import db
+    from models import Material
+    from services.stock_primitives import get_all_warehouses_stock_quantities
 
     results = []
     try:
@@ -300,7 +307,8 @@ def stock_value_analysis(category: Optional[str] = None) -> dict[str, Any]:
     Returns:
         包含 total_value / material_count / by_category 的字典
     """
-    from app import db, Material, MaterialCategory
+    from db import db
+    from models import Material, MaterialCategory
 
     result = {
         'total_value': 0.0,

@@ -15,6 +15,33 @@ from services.price_visibility import (
 from services.web_document_idempotency import stage_document_response, web_document_idempotent
 from utils import is_read_only_role, require_role
 
+from datetime import date, datetime
+
+from flask import jsonify, render_template, request
+from sqlalchemy.orm import joinedload
+
+from core.audit import log_operation
+from core.responses import api_json_error
+from core.settings import location_management_enabled, price_dimension_enabled
+from db import db
+from models import Material, OpeningStock, OpeningStockDoc, Warehouse
+from services.document_line_values import is_future_date
+from services.mobile_payloads import api_json_success, api_material_payload
+from services.opening_lines import (
+    _apply_opening_stock_balance, _opening_stock_negative_hint, _opening_stock_normalize_items,
+    _opening_stock_payload_from_request, _opening_stock_preserve_validated_line,
+    _opening_stock_progress_cells, _opening_stock_progress_matrix,
+    _opening_stock_progress_unbuilt_clause, _opening_stock_reverse_all_lines,
+    _opening_stock_saved_number, _reverse_opening_stock_line,
+)
+from services.opening_stock_legacy import _opening_stock_compat_doc, _parse_opening_stock_date
+from services.order_numbering import generate_order_no
+from services.stock_primitives import (
+    get_active_warehouses, get_default_warehouse, resolve_request_warehouse,
+)
+from services.warehouse_validation import get_warehouse_query_options
+from utils import normalize_stock_quantity, parse_float_value, round_to_2_decimals, STOCK_COMPARE_EPSILON
+
 # G-16（2026-11-11 体检缺口）：一键清空全部期初库存是**全库级不可逆**动作，
 # 原保护只有前端连点两次 confirm + 服务端 confirm=true，等于"手滑两下就清库"。
 # 服务端要求手输确认短语：点击可以连点，手输不能。
@@ -38,7 +65,6 @@ def _opening_stock_deleted_lines_audit(lines):
 
 def opening_stock_lines_query(warehouse_id, keyword):
     """电脑与手机共用按仓库、物料筛选的期初明细，包含未归单的历史行。"""
-    from app import Material, OpeningStock, db, joinedload
     query = OpeningStock.query.options(
         joinedload(OpeningStock.material).joinedload(Material.unit),
         joinedload(OpeningStock.warehouse),
@@ -68,15 +94,6 @@ def register_opening_stock_routes(app):
         才进单据编辑页（/opening_stock/<id>）；不再同页堆叠"台账查询 + 录入网格"
         ——那是用户说的"乱七八糟"。新建走 /opening_stock/add（纯单据编辑页）。
         """
-        from app import (
-            OpeningStock,
-            OpeningStockDoc,
-            Warehouse,
-            db,
-            get_warehouse_query_options,
-            render_template,
-            request,
-        )
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -86,7 +103,6 @@ def register_opening_stock_routes(app):
         warehouse_id = request.args.get('warehouse_id', type=int)
 
         if is_read_only_role():
-            from app import resolve_request_warehouse
             warehouse, error = resolve_request_warehouse(request.args, include_inactive=True)
             pagination = None
             if warehouse:
@@ -157,15 +173,6 @@ def register_opening_stock_routes(app):
     @login_required
     def add_opening_stock():
         """新增期初库存"""
-        from app import (
-            OpeningStock,
-            _apply_opening_stock_balance,
-            _opening_stock_payload_from_request,
-            app,
-            db,
-            jsonify,
-            log_operation,
-        )
         payload, error = _opening_stock_payload_from_request()
         if error:
             return jsonify({'status': 'error', 'msg': error}), 400
@@ -213,21 +220,6 @@ def register_opening_stock_routes(app):
         首/上/下/末 导航与"保存到该单据"都依赖它。改成别的形态会让导航
         静默失效。
         """
-        from app import (
-            Material,
-            OpeningStock,
-            OpeningStockDoc,
-            _opening_stock_saved_number,
-            date,
-            get_active_warehouses,
-            get_default_warehouse,
-            joinedload,
-            location_management_enabled,
-            normalize_stock_quantity,
-            price_dimension_enabled,
-            render_template,
-            round_to_2_decimals,
-        )
         doc = OpeningStockDoc.query.options(
             joinedload(OpeningStockDoc.warehouse),
             joinedload(OpeningStockDoc.lines).joinedload(OpeningStock.material).joinedload(Material.unit),
@@ -296,13 +288,6 @@ def register_opening_stock_routes(app):
         role = current_user.role
         if role not in OPENING_PRICE_MAINTENANCE_ROLES or not can_maintain_opening_price(role):
             abort(403)
-        from app import (
-            date,
-            get_active_warehouses,
-            get_default_warehouse,
-            location_management_enabled,
-            render_template,
-        )
         # BUG-2026-09-16-012：不再整库内嵌物料（同单据编辑页），联想走服务端搜索。
         return render_template(
             'opening_stock.html',
@@ -328,7 +313,6 @@ def register_opening_stock_routes(app):
         路径从 /opening_stock/<id> 改为 /opening_stock/line/<id>——
         前者已让给单据编辑页（导航需要末段数字指向单据）。
         """
-        from app import Material, OpeningStock, joinedload, jsonify, price_dimension_enabled
         opening = OpeningStock.query.options(
             joinedload(OpeningStock.material).joinedload(Material.unit),
             joinedload(OpeningStock.warehouse),
@@ -370,18 +354,6 @@ def register_opening_stock_routes(app):
     @login_required
     def edit_opening_stock(id):
         """编辑期初库存（按差额调整）"""
-        from app import (
-            Material,
-            OpeningStock,
-            _apply_opening_stock_balance,
-            _opening_stock_preserve_validated_line,
-            _opening_stock_payload_from_request,
-            app,
-            db,
-            joinedload,
-            jsonify,
-            log_operation,
-        )
         opening = OpeningStock.query.options(joinedload(OpeningStock.material)).filter_by(id=id).with_for_update().first()
         if not opening:
             return jsonify({'status': 'error', 'msg': '期初库存记录不存在'}), 404
@@ -432,30 +404,6 @@ def register_opening_stock_routes(app):
         - 有 doc_id：单据内按 (doc_id, 物料, 仓库) 行级 upsert，并把提交集中
           不存在的旧行回冲后删除——这就是用户要的「导入的单据可改明细」。
         """
-        from app import (
-            Material,
-            OpeningStock,
-            OpeningStockDoc,
-            STOCK_COMPARE_EPSILON,
-            Warehouse,
-            _apply_opening_stock_balance,
-            _opening_stock_compat_doc,
-            _opening_stock_normalize_items,
-            _opening_stock_preserve_validated_line,
-            _parse_opening_stock_date,
-            _reverse_opening_stock_line,
-            app,
-            date,
-            datetime,
-            db,
-            generate_order_no,
-            jsonify,
-            log_operation,
-            normalize_stock_quantity,
-            parse_float_value,
-            request,
-            round_to_2_decimals,
-        )
         data = request.get_json(silent=True) or {}
 
         # 单据头字段：doc_id 缺省即走兼容路径
@@ -518,7 +466,6 @@ def register_opening_stock_routes(app):
 
                 header_date = data.get('date')
                 if header_date:
-                    from app import is_future_date
                     try:
                         parsed_header_date = _parse_opening_stock_date(header_date, strict=True)
                     except ValueError as date_err:
@@ -636,30 +583,6 @@ def register_opening_stock_routes(app):
         与 batch_save 的区别：本路由**只走单据路径**，不产生兼容单；
         老调用方继续用 batch_save。前端新页面统一走这里。
         """
-        from app import (
-            Material,
-            OpeningStock,
-            OpeningStockDoc,
-            STOCK_COMPARE_EPSILON,
-            Warehouse,
-            _apply_opening_stock_balance,
-            _opening_stock_normalize_items,
-            _opening_stock_preserve_validated_line,
-            _parse_opening_stock_date,
-            _reverse_opening_stock_line,
-            app,
-            current_user,
-            date,
-            datetime,
-            db,
-            generate_order_no,
-            jsonify,
-            log_operation,
-            normalize_stock_quantity,
-            parse_float_value,
-            request,
-            round_to_2_decimals,
-        )
         from pydantic import BaseModel, Field, StrictInt, ValidationError
 
         class OpeningStockItemIn(BaseModel):
@@ -737,7 +660,6 @@ def register_opening_stock_routes(app):
             return jsonify({'status': 'error', 'msg': error['msg']}), error['code']
 
         try:
-            from app import is_future_date
             header_date_raw = (data.get('date') or '').strip()
             if header_date_raw:
                 try:
@@ -878,15 +800,6 @@ def register_opening_stock_routes(app):
         用户确认：物理删除 + 库存回冲；若回冲后库存变负，**照常删除**并在
         返回消息里给出中文提示（不阻断，由用户核对后续出库单据）。
         """
-        from app import (
-            OpeningStockDoc,
-            _opening_stock_negative_hint,
-            _opening_stock_reverse_all_lines,
-            app,
-            db,
-            jsonify,
-            log_operation,
-        )
         from sqlalchemy.exc import OperationalError
         try:
             # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
@@ -960,17 +873,6 @@ def register_opening_stock_routes(app):
         - 回冲后库存为负**照常删除**，仅在返回消息里给中文提示（不阻断，
           与 delete_opening_stock_doc 同规则）。
         """
-        from app import (
-            OpeningStock,
-            OpeningStockDoc,
-            _opening_stock_negative_hint,
-            _reverse_opening_stock_line,
-            app,
-            db,
-            jsonify,
-            log_operation,
-            request,
-        )
         from pydantic import BaseModel, Field, ValidationError
 
         class OpeningStockLineIdsRequest(BaseModel):
@@ -1093,17 +995,6 @@ def register_opening_stock_routes(app):
         仅在返回消息里中文提示（不阻断）。doc_id 为 NULL 的历史直连台账行也
         逐行回冲后删除，保证清空后 Material.stock / 库位账都不留期初残影。
         """
-        from app import (
-            OpeningStock,
-            OpeningStockDoc,
-            _opening_stock_negative_hint,
-            _reverse_opening_stock_line,
-            app,
-            db,
-            jsonify,
-            log_operation,
-            request,
-        )
         from pydantic import BaseModel, ValidationError
 
         if current_user.username != 'admin':
@@ -1204,16 +1095,6 @@ def register_opening_stock_routes(app):
         用户诉求核心：Excel 导入进来的期初数据要能"改日期"。单头日期是权威值，
         改单头即整单生效；单改日期不动账（不涉及 quantity/amount）。
         """
-        from app import (
-            OpeningStockDoc,
-            _parse_opening_stock_date,
-            app,
-            datetime,
-            db,
-            jsonify,
-            log_operation,
-            request,
-        )
         from pydantic import BaseModel, ValidationError
 
         class OpeningStockDateRequest(BaseModel):
@@ -1250,7 +1131,6 @@ def register_opening_stock_routes(app):
             return jsonify({'status': 'error', 'msg': '请选择建账日期'}), 400
 
         try:
-            from app import is_future_date
             try:
                 new_date = _parse_opening_stock_date(raw, strict=True)
             except ValueError as date_err:
@@ -1291,14 +1171,6 @@ def register_opening_stock_routes(app):
         与 /api/material/search 同一 payload 构造器（api_material_payload），
         避免两处字段各自漂移（R6）。
         """
-        from app import (
-            Material,
-            api_json_error,
-            api_json_success,
-            api_material_payload,
-            db,
-            request,
-        )
         from pydantic import BaseModel, Field, ValidationError
 
         class OpeningStockMaterialLookupRequest(BaseModel):
@@ -1354,17 +1226,6 @@ def register_opening_stock_routes(app):
         （本页按 warehouse_id 精确聚合，不走 get_warehouse_stock_quantities
         的单仓全量回落，避免把全局库存误标成该仓已建账）。
         """
-        from app import (
-            Material,
-            OpeningStock,
-            Warehouse,
-            _opening_stock_progress_cells,
-            _opening_stock_progress_matrix,
-            _opening_stock_progress_unbuilt_clause,
-            db,
-            render_template,
-            request,
-        )
 
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 50, type=int)
@@ -1470,15 +1331,6 @@ def register_opening_stock_routes(app):
         而不是报错，让用户能明确知道"确实全建完了"。
         """
         from flask import send_file
-        from app import (
-            Material,
-            OpeningStock,
-            Warehouse,
-            _opening_stock_progress_cells,
-            _opening_stock_progress_matrix,
-            db,
-            request,
-        )
 
         search = (request.args.get('search') or '').strip()
         only_gap = (request.args.get('only_gap') or '1') == '1'

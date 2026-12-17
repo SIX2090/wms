@@ -17,8 +17,8 @@ def _functions():
     for path, names in (
         ('utils.py', ('round_money_product', 'round_to_2_decimals', 'normalize_stock_quantity',
                       'read_only_path_denied', 'is_read_only_role')),
-        ('app.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line',
-                    'price_dimension_enabled', 'enforce_read_only_role')),
+        ('services/opening_lines.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line')),
+        ('app.py', ('price_dimension_enabled', 'enforce_read_only_role')),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf8'))
         for n in tree.body:

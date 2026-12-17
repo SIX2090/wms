@@ -22,7 +22,7 @@ for name in ('resolve_inventory_warehouse_id','add_stock_transaction','_stock_lo
              'update_location_inventory','add_location_inventory_atomic','deduct_location_inventory_atomic',
              '_acquire_order_write_lock','is_warehouse_active','assert_warehouse_active'):
     extract('app/services/stock_primitives.py',name)
-extract('app/app.py','log_audit')
+extract('app/services/operation_history.py','log_audit')
 extract('app/services/warehouse_identity.py','resolve_warehouse_text')
 for name in ('_transfer_quantity_net','apply_transfer_pair','_recorded_transfer_phases','_check_recorded_transfer_completion','_reverse_recorded_transfer_stock'):
     extract('app/services/warehouse_stock_service.py',name)

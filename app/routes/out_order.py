@@ -8,16 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（OutOrder / OutOrderItem 模型、OutOrderPrintTemplate、
-#   DocumentPushLine、各辅助函数 _get_order_list_filters / _apply_status_date_filters /
-#   _apply_out_order_search / _apply_header_or_item_contract_filters / api_error /
-#   _check_out_order_anomalies / _acquire_order_write_lock / _release_document_push_lines /
-#   recalculate_order_total / is_future_date / parse_date_value /
-#   validate_sales_warehouse / validate_sales_outbound_warehouse /
-#   sync_sales_order_shipment / deduct_stock_atomic / deduct_location_inventory_atomic /
-#   create_print_template / set_default_print_template / delete_print_template /
-#   _render_html_print_content 等）
-#   在各路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_out_order_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -44,6 +35,52 @@ from services.web_document_idempotency import (web_document_idempotent,
 from utils import get_default_print_template, print_token_or_login_required, require_role
 from utils import round_money_product
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import (
+    allow_negative_stock, import_max_rows, location_management_enabled, price_dimension_enabled,
+    purchase_return_requires_order, sales_outbound_requires_order,
+)
+from models import (
+    Contract, Customer, Department, DocumentPushLine, InOrder, InOrderItem, Material, OutOrder,
+    OutOrderItem, OutOrderPrintTemplate, SalesOrder, SalesOrderItem, StockTransaction, Supplier,
+    Unit, Warehouse, WorkOrder,
+)
+from services.document_detail import _release_document_push_lines
+from services.document_filters import (
+    _apply_header_or_item_contract_filters, _apply_out_order_search, _apply_status_date_filters,
+    _get_order_list_filters,
+)
+from services.document_line_values import is_future_date, resolve_item_contract
+from services.import_rows import _get_excel_cell, _read_import_sheet
+from services.material_payloads import serialize_material_with_stock
+from services.operation_history import get_recent_operation_logs, log_audit
+from services.order_anomalies import _check_out_order_anomalies
+from services.order_numbering import generate_order_no
+from services.purchase_line_checks import (
+    purchase_return_remaining_check, validate_purchase_return_quantity,
+)
+from services.sales_dispatch import sales_outbound_remaining_check, sync_sales_order_shipment
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities, get_warehouse_stock_quantities_for_materials,
+    resolve_inventory_warehouse_id, resolve_request_warehouse,
+)
+from services.template_actions import (
+    _print_template_query_from_args, create_print_template, delete_print_template,
+    set_default_print_template,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
+from services.warehouse_validation import (
+    get_warehouse_query_options, validate_inventory_warehouse, validate_sales_outbound_warehouse,
+    validate_sales_warehouse,
+)
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, parse_date_value, parse_float_value,
+    recalculate_order_total, round_to_2_decimals, serialize_customer, serialize_supplier,
+    serialize_unit,
+)
+
 
 _OUT_ORDER_URLS = {
     '领料单': ('/out_order/add', '/out_order'),
@@ -56,7 +93,6 @@ _OUT_ORDER_URLS = {
 def _load_out_order_for_print(order_id):
     """预加载出库单打印/导出常用关联对象，避免逐行触发 N+1 查询。"""
     from sqlalchemy.orm import joinedload, selectinload
-    from app import Material, OutOrder, OutOrderItem
     return OutOrder.query.options(
         joinedload(OutOrder.department),
         joinedload(OutOrder.operator),
@@ -66,7 +102,6 @@ def _load_out_order_for_print(order_id):
 
 
 def _out_order_departments(order):
-    from app import Department
 
     eligible = Department.status.in_(('active', '启用'))
     if order and order.department_id:
@@ -75,7 +110,6 @@ def _out_order_departments(order):
 
 
 def _issue_department_id(value, order=None):
-    from app import Department
 
     raw = str(value if value is not None else '').strip()
     if raw.lower() in ('', 'null', 'none'):
@@ -89,7 +123,6 @@ def _issue_department_id(value, order=None):
 
 
 def _out_order_detail_ordering(sort_by, sort_order):
-    from app import Department, OutOrder, OutOrderItem
 
     if sort_by == 'total_amount':
         column = db.func.coalesce(OutOrderItem.amount, OutOrder.total_amount)
@@ -105,7 +138,6 @@ def _out_order_detail_ordering(sort_by, sort_order):
 
 
 def _active_outbound_allocations(order):
-    from app import DocumentPushLine
     return DocumentPushLine.query.filter_by(target_document_id=order.id, status='active').filter(
         DocumentPushLine.target_document_type.in_(('requisition', 'other_out', 'sales_out')))
 
@@ -138,9 +170,6 @@ def _out_order_stock_error(order):
     quantity_error = equipment_document_error(order)
     if quantity_error:
         return quantity_error
-    from app import (DocumentPushLine, InOrderItem, allow_negative_stock, get_warehouse_stock_quantities,
-                     is_stock_sufficient, normalize_stock_quantity,
-                     validate_inventory_warehouse)
 
     warehouse, error = validate_inventory_warehouse(order.warehouse)
     if error:
@@ -160,7 +189,6 @@ def _out_order_stock_error(order):
                     or source.material_id != items[link.target_item_id].material_id):
                 return _PUSH_EDIT_MESSAGE
             if equipment_order and link.source_document_type == 'product_in_order':
-                from app import WorkOrder, resolve_inventory_warehouse_id
                 target = items[link.target_item_id]
                 original_box = (source.box_no or '').strip()
                 work_id = source.in_order.source_work_order_id
@@ -235,7 +263,6 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
 
     if show_price is None:
         if has_app_context():
-            from app import price_dimension_enabled
             show_price = price_dimension_enabled()
         else:
             show_price = True
@@ -428,10 +455,6 @@ def register_out_order_routes(app):
     def copy_out_order(id):
         """复制独立出库单；关联销售订单的后续发货从订单下推。"""
         from datetime import date
-        from app import (OutOrder, OutOrderItem, api_error, generate_order_no,
-                         log_operation, purchase_return_requires_order,
-                         recalculate_order_total, round_to_2_decimals,
-                         validate_inventory_warehouse, validate_sales_warehouse)
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         source = OutOrder.query.options(
@@ -442,7 +465,6 @@ def register_out_order_routes(app):
                 or (source.business_type == '销售出库' and ('来源销售订单' in (source.purpose or '') or source.purpose == '选单生成销售出库'))):
             return api_error('请从原销售订单下推剩余发货数量', 409)
         if source.business_type == '销售出库':
-            from app import sales_outbound_requires_order
             if _active_outbound_allocations(source).first() or sales_outbound_requires_order():
                 return api_error('销售出库单不能直接复制；请从原销售订单下推剩余发货数量，无来源发货请使用「其他出库」', 409)
         elif _active_outbound_allocations(source).first():
@@ -533,11 +555,6 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def out_order_list():
-        from app import (Material, OutOrder, OutOrderItem,
-                         _apply_header_or_item_contract_filters,
-                         _apply_out_order_search, _apply_status_date_filters,
-                         _get_order_list_filters, _warehouse_document_match_clause,
-                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         from sqlalchemy.orm import joinedload, selectinload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -690,12 +707,6 @@ def register_out_order_routes(app):
     @login_required
     def out_order_detail(id):
         from datetime import date
-        from app import (DocumentPushLine, Material, OutOrder,
-                         OutOrderItem, Supplier, get_active_warehouses,
-                         get_default_warehouse, get_recent_operation_logs,
-                         location_management_enabled, serialize_supplier,
-                         validate_inventory_warehouse,
-                         get_warehouse_stock_quantities_for_materials)
         from sqlalchemy.orm import joinedload
         order = OutOrder.query.options(
             joinedload(OutOrder.department),
@@ -748,11 +759,6 @@ def register_out_order_routes(app):
     @login_required
     def update_out_order(id):
         """Update the header fields of a draft out/requisition order (items untouched)."""
-        from app import (Department, InOrder, OutOrder, _acquire_order_write_lock, api_error, assert_warehouse_active,
-                         get_default_warehouse, is_future_date,
-                         location_management_enabled, log_operation,
-                         parse_date_value, purchase_return_remaining_check, sales_outbound_remaining_check,
-                         validate_inventory_warehouse)
         from services.purchase_return_validation import resolve_purchase_return_supplier
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
@@ -907,14 +913,6 @@ def register_out_order_routes(app):
     def out_order_add_page():
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (Customer, InOrder, Material, OutOrder, OutOrderItem, Supplier, Unit,
-                         generate_order_no, get_active_warehouses,
-                         get_default_warehouse, get_warehouse_stock_quantities_for_materials,
-                         location_management_enabled, price_dimension_enabled, purchase_return_requires_order,
-                         sales_outbound_requires_order,
-                         serialize_customer, serialize_material_with_stock,
-                         serialize_supplier, serialize_unit,
-                         validate_inventory_warehouse)
         from sqlalchemy.orm import joinedload
         order_type = 'other_out' if request.path == '/other_out_order/add' else (request.args.get('type') or '').strip().lower()
         order_id = request.args.get('order_id', type=int)
@@ -1073,7 +1071,6 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'production')
     @login_required
     def out_order_save_result():
-        from app import OutOrder
         return web_document_save_result('add_out_order', OutOrder)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1083,16 +1080,6 @@ def register_out_order_routes(app):
     @web_document_idempotent
     def add_out_order():
         from datetime import date
-        from app import (Contract, Department, InOrder, InOrderItem, Material,
-                         OutOrder, OutOrderItem, SalesOrder, api_error,
-                         generate_order_no, get_default_warehouse, is_future_date,
-                         location_management_enabled, log_operation,
-                         parse_date_value, parse_float_value, price_dimension_enabled,
-                         purchase_return_requires_order,
-                         recalculate_order_total, resolve_item_contract,
-                         round_to_2_decimals, validate_inventory_warehouse,
-                         validate_purchase_return_quantity,
-                         validate_sales_outbound_warehouse, validate_sales_warehouse)
         from flask_login import current_user
         try:
             payload = request.get_json(silent=True)
@@ -1503,7 +1490,6 @@ def register_out_order_routes(app):
                     user_contract_id=line_cid,
                 )
                 if preserved_source_id:
-                    from app import SalesOrderItem
                     source_line = db.session.get(SalesOrderItem, preserved_source_id)
                     if not source_line or source_line.material_id != material.id:
                         db.session.rollback()
@@ -1549,7 +1535,6 @@ def register_out_order_routes(app):
                     order.source_in_order_id = None
                     order.source_in_order_no = None
             # Aggregate all current rows by their actual source line before saving.
-            from app import sales_outbound_remaining_check, purchase_return_remaining_check
             db.session.flush()
             db.session.expire(order, ['items'])
             if is_purchase_return:
@@ -1611,12 +1596,15 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def add_out_order_item(id):
-        from app import (_acquire_order_write_lock, Material, OutOrder, OutOrderItem, api_error,
-                         log_operation, parse_float_value, price_dimension_enabled, recalculate_order_total,
-                         resolve_item_contract, round_to_2_decimals)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以添加明细')
+        from pydantic import ValidationError
+        from services.route_inputs import OutboundLineForm
+        try:
+            form = OutboundLineForm.model_validate(request.form.to_dict())
+        except ValidationError:
+            return api_error('出库明细参数格式不正确', 400)
         locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending')
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
@@ -1637,7 +1625,6 @@ def register_out_order_routes(app):
                         '请使用编辑页维护退货明细')
         # PC-P1-04 / BUG-2026-11-26-009：销售出库开启强制来源或已关联销售订单时，禁止裸新增无来源明细
         if order.business_type == '销售出库':
-            from app import sales_outbound_requires_order
             if (
                     sales_outbound_requires_order()
                     or order.source_sales_order_id
@@ -1647,7 +1634,7 @@ def register_out_order_routes(app):
             ):
                 return fail('销售出库单不能直接追加无来源明细，请从原销售订单重新下推或使用编辑页维护')
 
-        material_code = (request.form.get('material_code') or request.form.get('code') or '').strip()
+        material_code = (form.material_code or form.code or '').strip()
         if not material_code:
             return fail('请选择物料后再添加')
 
@@ -1660,14 +1647,14 @@ def register_out_order_routes(app):
 
         from services.device_quantities import check_device_quantity
         try:
-            check_device_quantity(material, request.form.get('quantity'))
+            check_device_quantity(material, form.quantity)
         except ValueError as error:
             return fail(str(error))
-        quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
+        quantity = round_to_2_decimals(parse_float_value(form.quantity, 0))
         if quantity <= 0:
             return fail('数量必须大于0')
 
-        raw_price = request.form.get('price')
+        raw_price = form.price
         if order.business_type == '销售出库' and not price_dimension_enabled():
             raw_price = None
             if 'copy_source_item_id' in request.form:
@@ -1691,9 +1678,9 @@ def register_out_order_routes(app):
         # 因此按「用户本行输入 > 表头」解析；出库侧本就不合并同物料，本次只补字段。
         item_contract_id, item_contract_no, item_project_name = resolve_item_contract(
             order,
-            user_contract_no=request.form.get('contract_no'),
-            user_project_name=request.form.get('project_name'),
-            user_contract_id=request.form.get('contract_id'),
+            user_contract_no=form.contract_no,
+            user_project_name=form.project_name,
+            user_contract_id=form.contract_id,
         )
 
         try:
@@ -1706,7 +1693,7 @@ def register_out_order_routes(app):
                 contract_id=item_contract_id,
                 contract_no=item_contract_no,
                 project_name=item_project_name,
-                remark=(request.form.get('remark') or '').strip() or None
+                remark=(form.remark or '').strip() or None
             )
             db.session.add(item)
             recalculate_order_total(order)
@@ -1728,11 +1715,16 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_out_order_item(id, item_id):
-        from app import (_acquire_order_write_lock, OutOrder, OutOrderItem, api_error,
-                         log_operation, recalculate_order_total)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error(f'只有待处理的{_out_order_title(order.business_type)}可以删除明细')
+        from pydantic import ValidationError
+        from services.route_inputs import validate_command_body
+        try:
+            validate_command_body()
+        except (ValidationError, ValueError):
+            from core.responses import api_error
+            return api_error('此操作不接受额外参数', 400)
         locked, ok = _acquire_order_write_lock(OutOrder, id, 'pending')
         if not ok:
             return api_error('出库单状态已变更，请刷新后重试', 409)
@@ -1768,10 +1760,6 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def update_out_order_item():
-        from app import (_acquire_order_write_lock, InOrderItem, Material, OutOrder, OutOrderItem, api_error,
-                         log_operation, purchase_return_remaining_check,
-                         purchase_return_requires_order, recalculate_order_total, round_to_2_decimals,
-                         sales_outbound_remaining_check, validate_purchase_return_quantity)
         item_id = request.form.get('id', type=int)
         if not item_id:
             return api_error('缺少明细ID')
@@ -1898,8 +1886,6 @@ def register_out_order_routes(app):
     @login_required
     def check_out_order_anomalies(id):
         """检查出库单异常，返回异常列表供前端确认。"""
-        from app import (OutOrder, _ai_call_llm_chat, _ai_llm_configured,
-                         _check_out_order_anomalies, api_error)
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('该出库单已提交，不能检查异常')
@@ -1907,7 +1893,7 @@ def register_out_order_routes(app):
         anomalies = _check_out_order_anomalies(order)
 
         # 如果有异常且启用了AI，添加AI原因分析
-        if anomalies and _ai_llm_configured():
+        if anomalies and app.extensions['wms_order_ai_configured']():
             for anomaly in anomalies:
                 # 生成AI分析提示（FEAT-2026-10-03-001：异常检测仅保留重复单据，
                 # anomaly 只有 type/material/msg 等通用键；原 current/average/
@@ -1919,7 +1905,7 @@ def register_out_order_routes(app):
                 prompt += f"可能原因和建议："
 
                 try:
-                    ai_suggestion = _ai_call_llm_chat(prompt)
+                    ai_suggestion = app.extensions['wms_order_ai_chat'](prompt)
                     if ai_suggestion:
                         anomaly['ai_suggestion'] = ai_suggestion.strip()
                 except Exception as e:
@@ -1949,9 +1935,6 @@ def register_out_order_routes(app):
         return _finish_out_order(order, saved_payload=payload)
 
     def _finish_out_order(order, *, saved_payload=None):
-        from app import (_check_out_order_anomalies, api_error, is_future_date, log_operation,
-                         purchase_return_remaining_check, sales_outbound_remaining_check,
-                         sync_sales_order_shipment, validate_sales_outbound_warehouse)
         from models.documents import OutOrder
         from services.stock_primitives import _acquire_order_write_lock, get_default_warehouse
         from sqlalchemy.orm import selectinload
@@ -2026,10 +2009,6 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def revert_out_order(id):
-        from app import (OutOrder, _acquire_order_write_lock,
-                         api_error,
-                         log_operation, recalculate_order_total,
-                         sync_sales_order_shipment)
         # P2-3 收敛：反提交经同一入口，delta 取正与 complete 严格对称。
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
@@ -2108,9 +2087,6 @@ def register_out_order_routes(app):
     @login_required
     def delete_out_order(id):
         from services.draft_stock_guard import DraftStockConflict
-        from app import (OutOrder, StockTransaction, _acquire_order_write_lock,
-                         _release_document_push_lines, api_error,
-                         log_operation)
         from sqlalchemy.orm import selectinload
         order = OutOrder.query.get_or_404(id)
         if order.status != 'pending':
@@ -2179,9 +2155,6 @@ def register_out_order_routes(app):
     @login_required
     def batch_delete_out_order():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (OutOrder, StockTransaction, _acquire_order_write_lock,
-                         _release_document_push_lines, api_error,
-                         log_operation)
         from sqlalchemy.orm import joinedload, selectinload
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
@@ -2281,17 +2254,6 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_complete_out_order():
-        from app import (OutOrder, Warehouse, _acquire_order_write_lock,
-                         _check_out_order_anomalies, allow_negative_stock,
-                         api_error, assert_warehouse_active, get_default_warehouse,
-                         get_warehouse_stock_quantities, is_future_date,
-                         is_stock_sufficient, location_management_enabled,
-                         log_operation, normalize_stock_quantity,
-                         purchase_return_remaining_check,
-                         recalculate_order_total,
-                         sales_outbound_remaining_check,
-                         sync_sales_order_shipment,
-                         validate_sales_outbound_warehouse)
         # P2-3 收敛：批量完成与 complete_out_order 共用同一写入入口。
         from services.document_edit_guard import verify_document_revision
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
@@ -2484,7 +2446,6 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def preview_out_order_template(id):
-        from app import OutOrderPrintTemplate
         order = _load_out_order_for_print(id)
         box_numbers = get_out_order_box_numbers(order)
         template = None if box_numbers else get_default_print_template(OutOrderPrintTemplate)
@@ -2504,7 +2465,6 @@ def register_out_order_routes(app):
     def _render_out_order_print(id):
         # PRINT-ROUTING-F01-P3：抽出的未装饰实现，供 /print（ptoken 免登录）复用，
         # 避免直接调用带 @login_required 的视图函数导致 ptoken 通过外层仍被内层重定向。
-        from app import OutOrderPrintTemplate
         order = _load_out_order_for_print(id)
         box_numbers = {} if request.args.get('show_box') == '0' else get_out_order_box_numbers(order)
         template = None if box_numbers else get_default_print_template(OutOrderPrintTemplate)
@@ -2532,7 +2492,6 @@ def register_out_order_routes(app):
     @login_required
     def print_out_order_excel(id):
         """按用户选定（或默认）Excel 打印模板填充并下载；销售出库支持 6行短版/A4整页25行 送货单自由切换。"""
-        from app import OutOrderPrintTemplate, api_error, price_dimension_enabled
         from models.print import ExcelPrintTemplate
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
@@ -2666,7 +2625,6 @@ def register_out_order_routes(app):
     @login_required
     def out_order_print_templates_json():
         """返回可选的 Excel 打印模板列表（用于打印时选择模板）。"""
-        from app import OutOrderPrintTemplate
         templates = OutOrderPrintTemplate.query.filter_by(template_type='excel').order_by(
             OutOrderPrintTemplate.is_default.desc(), OutOrderPrintTemplate.updated_at.desc()
         ).all()
@@ -2686,7 +2644,6 @@ def register_out_order_routes(app):
     def download_out_order_print_template(template_id):
         """下载指定打印模板的 Excel 文件。"""
         import os
-        from app import OutOrderPrintTemplate, api_error
         from print_fill import template_file_abspath
         template = OutOrderPrintTemplate.query.get_or_404(template_id)
         if not template.excel_template_path:
@@ -2714,7 +2671,6 @@ def register_out_order_routes(app):
             if (request.args.get('embedded') or '').strip() == '1':
                 params['embedded'] = '1'
             return redirect(url_for('print_templates', **params))
-        from app import OutOrderPrintTemplate, _print_template_query_from_args
         from utils import get_default_print_template
         query, filters, sort_by, sort_order = _print_template_query_from_args(OutOrderPrintTemplate)
         templates = query.all()
@@ -2725,7 +2681,6 @@ def register_out_order_routes(app):
     @app.route('/out_order_print_template/add', methods=['POST'])
     @login_required
     def add_out_order_print_template():
-        from app import OutOrderPrintTemplate, create_print_template
         return create_print_template(OutOrderPrintTemplate, 'out_order_template')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -2733,7 +2688,6 @@ def register_out_order_routes(app):
     @login_required
     @require_role('warehouse')
     def set_default_out_order_print_template(template_id):
-        from app import OutOrderPrintTemplate, log_audit, log_operation, set_default_print_template
         tpl = db.session.get(OutOrderPrintTemplate, template_id)
         resp = set_default_print_template(OutOrderPrintTemplate, template_id)
         if tpl is not None:
@@ -2746,7 +2700,6 @@ def register_out_order_routes(app):
     @login_required
     @require_role('warehouse')
     def delete_out_order_print_template(template_id):
-        from app import OutOrderPrintTemplate, delete_print_template, log_audit, log_operation
         tpl = db.session.get(OutOrderPrintTemplate, template_id)
         tpl_name = tpl.name if tpl else str(template_id)
         resp = delete_print_template(OutOrderPrintTemplate, template_id)
@@ -2759,11 +2712,6 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'sales', 'purchase')
     @login_required
     def export_out_order():
-        from app import (Material, OutOrder, OutOrderItem,
-                         _apply_header_or_item_contract_filters,
-                         _apply_out_order_search, _apply_status_date_filters,
-                         _get_order_list_filters, _warehouse_document_match_clause,
-                         resolve_request_warehouse)
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload
         from utils import _sanitize_excel_cell
@@ -2811,7 +2759,6 @@ def register_out_order_routes(app):
             (request.args.get('type') or '').strip().lower(), export_bt)
         if export_bt not in ('领料单', '其他出库', '销售出库', '采购退货出库'):
             export_bt = ''
-        from app import price_dimension_enabled
         show_price = price_dimension_enabled()
         ws.title = _out_order_title(export_bt)
         ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '退货经办' if export_bt == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
@@ -2865,7 +2812,6 @@ def register_out_order_routes(app):
                 )
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
-            from app import api_error
             return api_error(warehouse_error, 400)
         query = query.filter(
             _warehouse_document_match_clause(OutOrder.warehouse, warehouse))
@@ -2933,7 +2879,6 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'sales', 'purchase')
     @login_required
     def export_single_out_order(id):
-        from app import Material, OutOrder, OutOrderItem, price_dimension_enabled
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
         from utils import _sanitize_excel_cell
@@ -2983,12 +2928,6 @@ def register_out_order_routes(app):
         import zipfile
         from openpyxl.utils.exceptions import InvalidFileException
         from pydantic import BaseModel, Field, ValidationError, field_validator
-        from app import (Material, OutOrder, OutOrderItem, _acquire_order_write_lock,
-                         _get_excel_cell, _read_import_sheet,
-                         api_error, get_default_warehouse, import_max_rows,
-                         location_management_enabled, log_operation,
-                         recalculate_order_total, resolve_item_contract,
-                         round_to_2_decimals, validate_inventory_warehouse)
         from utils import validate_excel_extension, validate_excel_size
 
         class BatchPasteRequest(BaseModel):

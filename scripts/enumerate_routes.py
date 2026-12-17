@@ -10,8 +10,11 @@ require_isolated_test_runtime()
 import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
 # 直接读取 run_server 的启动方式，导入 app 对象
-import app as appmod
-from app import app
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app = load_synthetic_test_app().app
 
 rules = []
 for rule in app.url_map.iter_rules():

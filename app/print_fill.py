@@ -28,11 +28,14 @@ import io
 import os
 import re
 import zipfile
-from copy import copy
+from copy import copy, deepcopy
 from datetime import datetime
 
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from print_display import PrintFieldError, _PrintFields, _field_paths, _project
+from services.excel_cell_presentation import _color_to_hex, _print_bounds
+from services.print_report_values import _report_print_quantity
 
 _PLACEHOLDER_RE = re.compile(r'\{([^{}]+)\}')
 # 明细扩展时判断"明细块结束边界"用到的订单级占位符前缀
@@ -362,7 +365,6 @@ class _Filler:
             if not self.items:
                 return 0
             # 仅使用模板已获准的快照字段。报表显式传入的合计仍优先。
-            from doc_print_excel import _report_print_quantity
             units = ('unit.name', 'unit_name', 'unit', 'material.unit.name')
             return _report_print_quantity({
                 'unit': next((item.resolve(key) for key in units
@@ -569,7 +571,6 @@ def _shift_rows_safely(ws, start_row, delta):
     if not delta:
         return
     from openpyxl.utils import get_column_letter
-    from services.report_print_preview import _print_bounds
 
     saved_merges = []
     for rng in list(ws.merged_cells.ranges):
@@ -675,7 +676,6 @@ def build_filled_print_excel(template_path, order, items=None, date_str=None, *,
             if hide_item_brand_column:
                 _hide_item_brand_column(ws)
             if preserve_layout:
-                from services.report_print_preview import _fill_sheet
                 _fill_sheet(ws, filler)
             else:
                 filler.fill(ws)
@@ -722,24 +722,9 @@ def _sheet_merge_anchors(ws):
 
 # ==================== 网格样式序列化（PRINT-TEMPLATE-F05-A1） ====================
 
-_GRID_COLOR_RE = re.compile(r'^[0-9A-Fa-f]{6}$')
 _GRID_H_ALIGN = ('left', 'center', 'right')
 _GRID_V_ALIGN = ('top', 'center', 'bottom')
 _GRID_BORDER_EDGES = ('top', 'right', 'bottom', 'left')
-
-
-def _color_to_hex(color):
-    """openpyxl Color → '#RRGGBB'；theme/indexed/非法值返回 None。"""
-    if color is None or getattr(color, 'type', None) != 'rgb':
-        return None
-    rgb = color.rgb
-    if not isinstance(rgb, str):
-        return None
-    if len(rgb) == 8:
-        rgb = rgb[2:]
-    if not _GRID_COLOR_RE.match(rgb):
-        return None
-    return '#' + rgb.upper()
 
 
 def _cell_style_to_json(cell):
@@ -818,7 +803,7 @@ def _sheet_page_setup(ws):
 
 def _apply_sheet_page_setup(ws, data):
     # Revalidate at the engine boundary too; invalid input must never reach disk.
-    from routes.print_template_editor import _PageSetupModel
+    from services.print_page_setup import _PageSetupModel
     cfg = _PageSetupModel.model_validate(data)
     ws.page_setup.orientation = cfg.orient
     ws.page_setup.paperSize = {'A4':'9', 'A5':'11', 'B5':'13'}.get(cfg.size)
@@ -866,7 +851,6 @@ def _sheet_dimensions_to_json(ws):
 def _sheet_print_area_str(ws):
     """返回工作表单区域打印范围（如 A1:B3）；无或多区域返回 None。"""
     from openpyxl.utils import get_column_letter
-    from services.report_print_preview import _print_bounds
     bounds = _print_bounds(ws)
     if len(bounds) != 1:
         return None
@@ -899,7 +883,6 @@ def _normalize_print_area(raw):
 def _expand_print_area_if_needed(ws):
     """工作表存在单区域 print_area 时，自动扩展以覆盖所有非空单元格与合并区，防截断/报错。"""
     from openpyxl.utils import get_column_letter
-    from services.report_print_preview import _print_bounds
     bounds = _print_bounds(ws)
     if len(bounds) != 1:
         return
@@ -1406,7 +1389,6 @@ def apply_print_template_grid(template_path, sheets_data):
                 if msg:
                     raise ValueError(f'第{r}行：{msg}')
                 ws.row_dimensions[r].height = float(height)
-            from services.report_print_preview import _print_bounds
             _orig_pa_bounds = _print_bounds(ws)
             _orig_pa = _orig_pa_bounds[0] if len(_orig_pa_bounds) == 1 else None
             for r in del_rows:
@@ -1453,3 +1435,81 @@ def apply_print_template_grid(template_path, sheets_data):
         return output
     finally:
         workbook.close()
+
+
+def _fill_sheet(sheet, filler):
+    """Retain merges and styles when the shared filler expands detail rows."""
+    detail = next((row[0].row for row in sheet.iter_rows()
+                   if any(_has_item_placeholder(cell.value) for cell in row)), None)
+    merges = list(sheet.merged_cells.ranges)
+    new_merges = []
+    if detail is not None:
+        boundary = filler._find_boundary(sheet, detail, sheet.max_row, sheet.max_column)
+        capacity = boundary - detail if boundary else 1
+        count = max(1, len(filler.items))
+        delta = count - capacity
+        source = [(cell.value, copy(cell._style)) for cell in sheet[detail]]
+        dimensions = {row: copy(dimension) for row, dimension in sheet.row_dimensions.items() if row >= detail}
+        images = [(image, deepcopy(image.anchor)) for image in sheet._images]
+        for merged in merges:
+            if merged.min_row < detail <= merged.max_row or (merged.min_row == detail and merged.max_row > detail):
+                raise ValueError('明细行跨行合并暂不支持浏览器预览，请使用 Excel 模板文件打印')
+            if merged.min_row == merged.max_row == detail:
+                new_merges.extend((merged.min_col, detail + offset, merged.max_col, detail + offset)
+                                  for offset in range(count))
+            elif detail < merged.min_row < detail + capacity:
+                if merged.max_row >= detail + capacity:
+                    raise ValueError('明细示例区跨行合并到页脚，请调整模板后打印')
+            else:
+                shift = delta if merged.min_row > detail else 0
+                new_merges.append((merged.min_col, merged.min_row + shift,
+                                   merged.max_col, merged.max_row + shift))
+        for merged in merges:
+            sheet.unmerge_cells(str(merged))
+        # openpyxl does not update print areas on insert_rows; expand them explicitly.
+        original_areas = _print_bounds(sheet)
+        filler.fill(sheet)
+        if not filler.items and capacity > 1:
+            sheet.delete_rows(detail + 1, capacity - 1)
+        for image, anchor in images:
+            if isinstance(anchor, str):
+                match = re.fullmatch(r'([A-Z]+)(\d+)', anchor)
+                if match and int(match[2]) >= detail + capacity:
+                    anchor = f'{match[1]}{int(match[2]) + delta}'
+            else:
+                for marker in (getattr(anchor, '_from', None), getattr(anchor, 'to', None)):
+                    if marker is not None and marker.row + 1 >= detail + capacity:
+                        marker.row += delta
+            image.anchor = anchor
+        # openpyxl moves cell values, but not row dimensions, on insert/delete.
+        for row in list(sheet.row_dimensions):
+            if row >= detail:
+                del sheet.row_dimensions[row]
+        for row, dimension in dimensions.items():
+            targets = range(detail, detail + count) if row == detail else (
+                [row + delta] if row >= detail + capacity else [])
+            for target in targets:
+                moved = copy(dimension)
+                moved.index = target
+                sheet.row_dimensions[target] = moved
+        for offset in range(count):
+            for index, (value, style) in enumerate(source, 1):
+                cell = sheet.cell(detail + offset, index)
+                cell._style = copy(style)
+                if not _has_item_placeholder(value):
+                    filler._set_filled_cell(cell, value, filler.order_value)
+        for left, top, right, bottom in new_merges:
+            sheet.merge_cells(start_row=top, start_column=left, end_row=bottom, end_column=right)
+        if original_areas:
+            areas = []
+            for left, top, right, bottom in original_areas:
+                if top > detail:
+                    top += delta
+                if bottom >= detail:
+                    bottom += delta
+                areas.append('%s%d:%s%d' % (get_column_letter(left), top, get_column_letter(right), bottom))
+            sheet.print_area = areas
+    else:
+        filler.fill(sheet)
+    from services.excel_print_layout import fit_print_rows
+    fit_print_rows(sheet)

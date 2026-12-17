@@ -25,6 +25,9 @@ class AIIdempotencyService:
     run_model: type
     request_model: type
     model_name_getter: Callable[[], str]
+    tool_call_model: type
+    global_enabled: Callable[[], bool]
+    capability_allowed: Callable[..., bool]
 
     def error(self, message: str, status_code: int = 409):
         return jsonify({'status': 'error', 'msg': message}), status_code
@@ -34,12 +37,11 @@ class AIIdempotencyService:
         # original handler's global and tool checks are bypassed on replay.
         # Recheck recorded capabilities without executing tools or altering
         # the saved response/run/audit records.
-        from app import AIToolCall, _ai_capability_allowed, _ai_global_enabled
-        if not _ai_global_enabled():
+        if not self.global_enabled():
             return self.error('AI 功能已关闭，无法读取该历史结果', 403)
         if record.ai_run_id:
-            calls = AIToolCall.query.filter_by(ai_run_id=record.ai_run_id, permission_allowed=True).all()
-            if any(not _ai_capability_allowed(call.tool_name, audit=False) for call in calls):
+            calls = self.tool_call_model.query.filter_by(ai_run_id=record.ai_run_id, permission_allowed=True).all()
+            if any(not self.capability_allowed(call.tool_name, audit=False) for call in calls):
                 return self.error('当前 AI 权限已变化，无法读取该历史结果，请先核对权限', 403)
         if not report_prices_visible() and contains_replay_price(record.response_body or ''):
             return self.error('价格显示已关闭，无法重放含价格的历史结果，请先核对原单', 403)
@@ -227,18 +229,32 @@ def contains_replay_price(body):
             re.search(r'"(?:price|amount|total_amount|total_value|unit_price)"\s*:\s*"?-?\d', text) is not None)
 
 
-def create_ai_idempotency_service(db, run_model, request_model, model_name_getter: Callable[[], str]) -> AIIdempotencyService:
+def create_ai_idempotency_service(
+        db, run_model, request_model, model_name_getter: Callable[[], str], *,
+        tool_call_model, global_enabled: Callable[[], bool],
+        capability_allowed: Callable[..., bool]) -> AIIdempotencyService:
     return AIIdempotencyService(
         db=db,
         run_model=run_model,
         request_model=request_model,
         model_name_getter=model_name_getter,
+        tool_call_model=tool_call_model,
+        global_enabled=global_enabled,
+        capability_allowed=capability_allowed,
     )
 
 
-def configure_ai_idempotency_service(db, run_model, request_model, model_name_getter: Callable[[], str]) -> AIIdempotencyService:
+def configure_ai_idempotency_service(
+        db, run_model, request_model, model_name_getter: Callable[[], str], *,
+        tool_call_model, global_enabled: Callable[[], bool],
+        capability_allowed: Callable[..., bool]) -> AIIdempotencyService:
     global _CONFIGURED_SERVICE
-    _CONFIGURED_SERVICE = create_ai_idempotency_service(db, run_model, request_model, model_name_getter)
+    _CONFIGURED_SERVICE = create_ai_idempotency_service(
+        db, run_model, request_model, model_name_getter,
+        tool_call_model=tool_call_model,
+        global_enabled=global_enabled,
+        capability_allowed=capability_allowed,
+    )
     return _CONFIGURED_SERVICE
 
 

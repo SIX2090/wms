@@ -1,0 +1,202 @@
+"""采购执行、在途及待办查询。"""
+
+from datetime import date
+
+from sqlalchemy import case, func, select
+
+from db import db
+from models import InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem
+from services.purchase_execution import (
+    _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
+    _purchase_pending_receipt_line_expr,
+)
+from utils import round_to_2_decimals, STOCK_COMPARE_EPSILON
+
+
+def has_inbound_reference(purchase_order_id):
+    """检查采购订单是否被任意采购入库单（表头或行级来源）引用。
+
+    PUR-AUDIT-002：多订单选单生成入库时 InOrder.source_purchase_order_id=None，
+    真实来源仅保存在 InOrderItem.source_purchase_order_item_id。删除采购订单前
+    必须同时检查两层引用，否则可删除仍被入库明细引用的订单，破坏来源追溯
+    和 received_quantity 执行进度。
+
+    返回 True 表示存在引用（不可删除），False 表示无引用。
+    """
+    # 表头级来源：单来源下推入库
+    if InOrder.query.filter_by(source_purchase_order_id=purchase_order_id).first():
+        return True
+    # 行级来源：多来源选单入库
+    referenced = db.session.query(InOrderItem.id).join(
+        PurchaseOrderItem,
+        InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id
+    ).filter(
+        PurchaseOrderItem.purchase_order_id == purchase_order_id
+    ).first()
+    return referenced is not None
+
+
+def build_purchase_order_execution(order):
+    items = list(order.items or [])
+    item_ids = [item.id for item in items if item.id]
+    completed_by_item = {}
+    if item_ids:
+        receipts = _purchase_completed_receipts_subquery(order_ids=[order.id], deduct_returns=True)
+        rows = db.session.query(
+            receipts.c.item_id, receipts.c.received_quantity, receipts.c.returned_quantity,
+            receipts.c.terminated_quantity, receipts.c.replacement_quantity,
+        ).filter(receipts.c.item_id.in_(item_ids)).all()
+        for item_id, net_qty, returned_qty, terminated_qty, replaced_qty in rows:
+            completed_by_item[item_id] = (net_qty, returned_qty, terminated_qty, replaced_qty)
+
+    execution = {}
+    for item in items:
+        order_qty = round(item.quantity or 0, 4)
+        pushed_qty = round(item.received_quantity or 0, 4)
+        net_qty, returned_qty, terminated_qty, replaced_qty = completed_by_item.get(item.id) or (0, 0, 0, 0)
+        completed_qty = round(net_qty + returned_qty, 4)
+        fulfilled_qty = round(net_qty + terminated_qty, 4)
+        pending_receive_qty = round(max(pushed_qty - completed_qty + replaced_qty, 0), 4)
+        remaining_to_push = 0 if order.status == 'closed' else round(max(order_qty - pushed_qty, 0), 4)
+        if order.status == 'closed':
+            status = 'closed'
+        elif fulfilled_qty + STOCK_COMPARE_EPSILON >= order_qty and order_qty > 0:
+            status = 'completed'
+        elif completed_qty > 0:
+            status = 'partial_completed'
+        elif pushed_qty > 0:
+            status = 'pushed'
+        else:
+            status = 'pending'
+        execution[item.id] = {
+            'order_quantity': order_qty,
+            'pushed_quantity': round(pushed_qty + replaced_qty, 4),
+            'completed_quantity': completed_qty,
+            'net_quantity': net_qty,
+            'fulfilled_quantity': fulfilled_qty,
+            'returned_quantity': returned_qty,
+            'pending_receive_quantity': pending_receive_qty,
+            'remaining_to_push': remaining_to_push,
+            'status': status,
+        }
+    return execution
+
+
+def purchase_order_status_label(status):
+    return {
+        'pending': '未入库',
+        'partial': '部分入库',
+        'completed': '已入库',
+        'closed': '已关闭',
+    }.get(status, status or '-')
+
+
+def _purchase_in_transit_line_expr():
+    """行级未下推数量表达式：max(quantity − coalesce(received_quantity, 0), 0)。"""
+    quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
+    received = func.coalesce(PurchaseOrderItem.received_quantity, 0)
+    return case((quantity <= received, 0), else_=quantity - received)
+
+
+def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial'),
+                            include_draft_as_pending=True):
+    """采购待收数量（单值版，默认口径为有效采购订单尚未完成实收的数量）。
+
+    Args:
+        material_id: 按物料过滤（可选）。
+        supplier_id: 按供应商过滤（可选）。
+        statuses: 采购单状态过滤。补货/缺料/待办链路一律用默认值；
+            仅当语义确需含 completed 尾差时显式传入（如供应商档案卡
+            沿用原 != 'closed' 语义时传 ('pending','partial','completed')）。
+        include_draft_as_pending: 默认 True 返回尚未完成实收的采购待收量；
+            传入 False 时返回扣除草稿占用后的未下推量。
+
+    Returns:
+        float: 待收按收货精度，未下推按订单精度，无匹配行时为 0。
+    """
+    if not include_draft_as_pending:
+        query = db.session.query(
+            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0)
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
+            PurchaseOrder.status.in_(statuses)
+        )
+    else:
+        open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
+        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
+        line_expr = _purchase_pending_receipt_line_expr(
+            receipts.c.received_quantity + receipts.c.terminated_quantity,
+            drafts.c.draft_quantity, receipts.c.returned_quantity,
+        )
+        query = db.session.query(
+            func.coalesce(func.sum(line_expr), 0)
+        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
+            receipts, receipts.c.item_id == PurchaseOrderItem.id
+        ).outerjoin(
+            drafts, drafts.c.item_id == PurchaseOrderItem.id
+        ).filter(
+            PurchaseOrder.status.in_(statuses)
+        )
+    if material_id is not None:
+        query = query.filter(PurchaseOrderItem.material_id == material_id)
+    if supplier_id is not None:
+        query = query.filter(PurchaseOrder.supplier_id == supplier_id)
+    row = query.first()
+    if not include_draft_as_pending:
+        return round(float(row[0] or 0), 4) if row else 0
+    return round_to_2_decimals(row[0] if row else 0)
+
+
+def purchase_order_overdue_filter(today):
+    open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
+    receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
+    fulfilled = func.coalesce(receipts.c.received_quantity + receipts.c.terminated_quantity, 0)
+    overdue_order_ids = select(PurchaseOrderItem.purchase_order_id).join(
+        PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
+    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).where(
+        PurchaseOrder.id.in_(open_order_ids), PurchaseOrderItem.quantity - fulfilled > STOCK_COMPARE_EPSILON,
+        func.coalesce(PurchaseOrderItem.confirmed_receipt_date, PurchaseOrder.expected_date) < today,
+    )
+    return PurchaseOrder.id.in_(overdue_order_ids)
+
+
+def build_purchase_order_todo_summary():
+    summary_rows = db.session.query(
+        PurchaseOrder.status,
+        func.count(PurchaseOrder.id),
+        func.coalesce(func.sum(PurchaseOrder.total_amount), 0)
+    ).group_by(PurchaseOrder.status).all()
+    summary = {
+        'pending_count': 0,
+        'partial_count': 0,
+        'completed_count': 0,
+        'closed_count': 0,
+        'pending_amount': 0,
+        'partial_amount': 0,
+        'completed_amount': 0,
+        'closed_amount': 0,
+        'open_count': 0,
+        'open_amount': 0,
+        'overdue_count': 0,
+        'remaining_qty': 0,
+    }
+    for status, count, amount in summary_rows:
+        summary[f'{status}_count'] = count or 0
+        summary[f'{status}_amount'] = round_to_2_decimals(amount or 0)
+    # P2-9 收口：未下推量扣除草稿占用，行级 max(0) 防超收行拉低汇总
+    summary['remaining_qty'] = get_purchase_in_transit(include_draft_as_pending=False)
+    # 首页待收货按已完成入库事实计算；remaining_qty 仍表示未下推量。
+    summary['pending_receipt_qty'] = 0
+    if summary['pending_count'] + summary['partial_count']:
+        open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
+        remaining = (func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(receipts.c.received_quantity, 0)
+                     - func.coalesce(receipts.c.terminated_quantity, 0))
+        summary['pending_receipt_qty'] = float(db.session.query(
+            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0)
+        ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).filter(
+            PurchaseOrderItem.purchase_order_id.in_(open_orders)).scalar() or 0)
+    summary['overdue_count'] = PurchaseOrder.query.filter(purchase_order_overdue_filter(date.today())).count()
+    summary['open_count'] = summary['pending_count'] + summary['partial_count']
+    summary['open_amount'] = round_to_2_decimals(summary['pending_amount'] + summary['partial_amount'])
+    return summary

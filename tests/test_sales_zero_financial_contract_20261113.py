@@ -36,10 +36,10 @@ class SalesZeroFinancialContract(unittest.TestCase):
         export = next(n for n in ast.walk(route_tree) if isinstance(n, ast.FunctionDef) and n.name == 'export_sales_outflow_report')
         assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                    and node.func.id == 'sales_outflow_context' for node in ast.walk(export))
-        tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+        tree = ast.parse((ROOT / 'app/routes/ai_sales_checks.py').read_text(encoding='utf-8-sig'))
         fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'api_ai_sales_draft_check')
         node = next(n for n in ast.walk(fn) if isinstance(n, ast.keyword) and n.arg == 'tax_rate')
-        cls.expressions.append(('app/app.py', 'tax_rate', compile(ast.Expression(node.value), '<real-ai-tax-projection>', 'eval')))
+        cls.expressions.append(('app/routes/ai_sales_checks.py', 'tax_rate', compile(ast.Expression(node.value), '<real-ai-tax-projection>', 'eval')))
         tree = ast.parse((ROOT / 'app/utils.py').read_text(encoding='utf-8-sig'))
         helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'round_money_product')
         namespace = dict(Decimal=Decimal, InvalidOperation=InvalidOperation, ROUND_HALF_UP=ROUND_HALF_UP,
@@ -62,7 +62,9 @@ class SalesZeroFinancialContract(unittest.TestCase):
                          round_money_product=self.product, line_amount_d=Decimal(str(amount or 0)),
                          sales_outflow_tax_amounts=sales_outflow_tax_amounts)
         for path, name, expression in self.expressions:
-            if name == field and (source_present or path != 'app/app.py'):
+            # The AI checks a real drafted sales row. Only the outflow report can
+            # project an outbound row that has no source sales item.
+            if name == field and (source_present or path != 'app/routes/ai_sales_checks.py'):
                 with self.subTest(path=path, field=field, amount=amount, rate=rate):
                     actual = eval(expression, namespace)
                     if isinstance(actual, dict):

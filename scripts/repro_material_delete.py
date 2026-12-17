@@ -23,7 +23,11 @@ os.chdir(APP_DIR)
 os.environ.setdefault("WMS_BOOTSTRAP_PASSWORD", "admin")
 os.environ.setdefault("WMS_DEBUG", "0")
 
-import app as app_module  # noqa: E402
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app_module = load_synthetic_test_app()
 from app import db, User, Material, MaterialCategory, Unit, Supplier  # noqa: E402
 
 app_module.app.config["TESTING"] = True

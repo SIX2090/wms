@@ -20,6 +20,11 @@ from flask_login import login_required
 
 from utils import require_role
 
+from ai.models import AIFeedback
+from db import db
+from models.ai import AIDocumentFeedback
+from services.ai_feedback_labels import AI_FEEDBACK_ERROR_TYPE_LABELS, AI_FEEDBACK_RATING_LABELS
+
 ai_feedback_bp = Blueprint('ai_feedback', __name__)
 
 
@@ -30,13 +35,6 @@ def ai_feedback_review_page():
     """AI 反馈待修清单：差评按 error_type 聚合 + 最近样例（只读）。"""
     from sqlalchemy import func as sa_func
 
-    from app import (
-        AI_FEEDBACK_ERROR_TYPE_LABELS,
-        AI_FEEDBACK_RATING_LABELS,
-        AIDocumentFeedback,
-        AIFeedback,
-        db,
-    )
 
     def _aggregate(model, join_user=False):
         q = db.session.query(

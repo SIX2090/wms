@@ -68,7 +68,13 @@ def register_unit_supplier_import_routes(app):
     @require_role('warehouse')
     @login_required
     def import_unit():
-        file = request.files.get('file')
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
+        try:
+            upload = read_upload_input()
+        except (ValidationError, ValueError):
+            return api_error('请一次上传一个 Excel 文件', 400)
+        file = upload.file
         if not file:
             return api_error('请选择要导入的单位文件')
         _ext_ok, _ext_msg = validate_excel_extension(file.filename)
@@ -157,7 +163,13 @@ def register_unit_supplier_import_routes(app):
     @require_role('warehouse')
     @login_required
     def import_supplier():
-        file = request.files.get('file')
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
+        try:
+            upload = read_upload_input()
+        except (ValidationError, ValueError):
+            return api_error('请一次上传一个 Excel 文件', 400)
+        file = upload.file
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return api_error('请选择要导入的供应商文件')

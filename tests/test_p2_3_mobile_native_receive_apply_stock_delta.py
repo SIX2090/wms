@@ -200,9 +200,11 @@ def test_converged_routes_import_apply_stock_delta():
 def test_quick_receive_routes_use_apply_stock_delta():
     """委外快速收货两套实现（老 API + 网页版）都必须经唯一入口。"""
     # app.py 老 API
-    start = APP_SRC.index("def api_subcontract_quick_receive(")
-    nxt = APP_SRC.find("\ndef validate_password_strength", start)
-    body = APP_SRC[start:nxt]
+    import ast
+    quick = (APP_DIR / "routes/subcontract_quick.py").read_text(encoding="utf-8")
+    receive, = (n for n in ast.walk(ast.parse(quick))
+                if isinstance(n, ast.FunctionDef) and n.name == "api_subcontract_quick_receive")
+    body = ast.get_source_segment(quick, receive)
     assert "apply_stock_delta(" in body, (
         "api_subcontract_quick_receive 未改道 apply_stock_delta")
     assert "add_stock(" not in body, (

@@ -94,7 +94,7 @@ def _patrol_job_callable():
     _real = bgmod.BackgroundScheduler
     bgmod.BackgroundScheduler = _FakeScheduler
     try:
-        notifications.init_notification_scheduler(
+        app_module.init_notification_scheduler(
             app_module.app, db, app_module.Material, app_module.User)
     finally:
         bgmod.BackgroundScheduler = _real

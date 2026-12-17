@@ -91,7 +91,12 @@ def sales_component(monkeypatch):
                          resolve_item_contract=lambda order, **kwargs: (None, order.contract_no, ''),
                          log_operation=log_operation)
     source = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
-    source.body.extend(ast.parse((ROOT / 'app/services/sales_fulfillment.py').read_text(encoding='utf-8-sig')).body)
+    for rel in ('app/services/sales_fulfillment.py', 'app/services/sales_dispatch.py',
+                'app/services/warehouse_validation.py'):
+        source.body.extend(ast.parse((ROOT / rel).read_text(encoding='utf-8-sig')).body)
+    lookup = ast.parse((ROOT / 'app/routes/sales_order_lookup.py').read_text(encoding='utf-8-sig'))
+    source.body.extend(n for n in ast.walk(lookup)
+                       if isinstance(n, ast.FunctionDef) and n.name == 'api_sales_order_selectable')
     shim.get_warehouse_stock_quantities_for_materials = lambda wh, material_ids: {
         key: qty for key, qty in canonical_stock(wh).items() if key in material_ids
     }
@@ -116,6 +121,11 @@ def sales_component(monkeypatch):
     app.before_request(shim.enforce_read_only_role)
     app.add_url_rule('/api/sales_order/selectable', view_func=shim.api_sales_order_selectable)
     monkeypatch.setitem(sys.modules, 'app', shim)
+    # 路由现在直接导入服务；测试替身绑定在实际取值的位置。
+    for module in (sales_routes, outbound_routes):
+        for name, value in vars(shim).items():
+            if not name.startswith('__') and name in vars(module):
+                monkeypatch.setattr(module, name, value)
     monkeypatch.setitem(sys.modules, 'services.stock_primitives', shim)
     import core.settings as _core_settings
     monkeypatch.setattr(_core_settings, 'location_management_enabled', lambda: settings['location'])

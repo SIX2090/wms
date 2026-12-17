@@ -110,8 +110,8 @@ def check_warehouse_namespace(session, flush_context, instances):
                 inspect(record).attrs.code.history.has_changes() or
                 inspect(record).attrs.name.history.has_changes())]
     if changed:
-        from services.warehouse_identity import validate_warehouse_namespace
-        validate_warehouse_namespace(session, changed)
+        from services.warehouse_namespace import validate_warehouse_namespace
+        validate_warehouse_namespace(session, changed, warehouse_model=Warehouse)
 
 
 class Department(db.Model):

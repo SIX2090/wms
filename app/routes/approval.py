@@ -5,6 +5,16 @@ from flask_login import login_required
 
 from utils import require_role
 
+from flask import render_template, request, url_for
+
+from core.audit import log_operation
+from core.responses import api_error
+from models import PurchaseRequest
+from services.document_filters import (
+    _apply_purchase_request_search, _apply_status_date_filters, _get_order_list_filters,
+)
+from services.stock_primitives import _acquire_order_write_lock
+
 
 # no-test:reason=路由注册辅助函数，能力由 approval_* 各路由测试覆盖
 def register_approval_routes(app):
@@ -12,15 +22,6 @@ def register_approval_routes(app):
     @login_required
     @require_role('admin', 'purchase')
     def approval_list():
-        from app import (
-            PurchaseRequest,
-            _apply_purchase_request_search,
-            _apply_status_date_filters,
-            _get_order_list_filters,
-            render_template,
-            request,
-            url_for,
-        )
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -76,7 +77,6 @@ def register_approval_routes(app):
     def approve_from_approval_center(id):
         # 原实现调用共享辅助函数 approve_purchase_request；该函数已随 purchase_request
         # 域拆分为独立路由，不再位于 app。此处内联复现原逻辑，并加写锁防止并发重复审批（PC-P1-02）。
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         from db import db
         from flask import jsonify
         request_order = PurchaseRequest.query.get_or_404(id)
@@ -107,7 +107,6 @@ def register_approval_routes(app):
     def reject_from_approval_center(id):
         # 原实现调用共享辅助函数 reject_purchase_request；该函数已随 purchase_request
         # 域拆分为独立路由，不再位于 app。此处内联复现原逻辑，并加写锁防止并发状态覆盖（PC-P1-02）。
-        from app import PurchaseRequest, _acquire_order_write_lock, api_error, log_operation
         from db import db
         from flask import jsonify, request
         request_order = PurchaseRequest.query.get_or_404(id)

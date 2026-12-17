@@ -64,14 +64,14 @@ def _read_text(rel: str) -> str:
 
 
 def _extract_report_definitions() -> dict:
-    src = _read_text('app/app.py')
+    src = _read_text('app/services/report_catalog.py')
     tree = ast.parse(src)
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == 'REPORT_DEFINITIONS':
                     return ast.literal_eval(node.value)
-    raise AssertionError('app/app.py 缺少 REPORT_DEFINITIONS')
+    raise AssertionError('app/services/report_catalog.py 缺少 REPORT_DEFINITIONS')
 
 
 def _func_source(rel: str, fn_name: str) -> str:

@@ -6,7 +6,7 @@ def get_disabled_print_template_ids():
     """读取已停用的 ExcelPrintTemplate ID 集合（复用现有 SystemSetting，零 DDL）。"""
     import json
     try:
-        from models.core import SystemSetting
+        from core.setting_record import SystemSetting
         row = SystemSetting.query.filter_by(key=DISABLED_PRINT_TEMPLATE_SETTING_KEY).first()
         if not row or not (row.value or '').strip():
             return set()

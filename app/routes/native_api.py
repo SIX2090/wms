@@ -29,6 +29,8 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
+from services.native_api_bindings import NATIVE_API_BINDINGS_KEY, NativeApiBindings, native_api_bindings
+
 from utils import round_money_product
 from services.web_document_idempotency import begin_native_document_write, stage_document_response
 import base64
@@ -93,12 +95,10 @@ def _mobile_capability_allowed(user, capability, drafts=False):
     from ai.ops.rollout_control import evaluate_rollout_access
     from ai.policies import is_ai_capability_allowed_for_role
     from ai.tools.registry import get_ai_tool_spec
-    from app import (
-        AI_CAPABILITY_BUSINESS_ENDPOINTS,
-        _ai_feature_enabled,
-        _ai_global_enabled,
-        _ai_rollout_mode,
-    )
+    from ai.policies import AI_CAPABILITY_BUSINESS_ENDPOINTS
+    _ai_feature_enabled = native_api_bindings().ai_feature_enabled
+    _ai_global_enabled = native_api_bindings().ai_global_enabled
+    _ai_rollout_mode = native_api_bindings().ai_rollout_mode
 
     spec = get_ai_tool_spec(capability)
     endpoint_name = AI_CAPABILITY_BUSINESS_ENDPOINTS.get(capability, '')
@@ -127,7 +127,9 @@ def _mobile_media_capability_allowed(user, capability):
     """只读评估媒体类 AI 能力（与 mobile_ai_access._media_access_error 同源，不扩大授权、不写拒绝审计）。"""
     from ai.ops.rollout_control import evaluate_rollout_access
     from ai.policies import is_ai_capability_allowed_for_role
-    from app import _ai_allowed_user_ids, _ai_global_enabled, _ai_rollout_mode
+    _ai_allowed_user_ids = native_api_bindings().ai_allowed_user_ids
+    _ai_global_enabled = native_api_bindings().ai_global_enabled
+    _ai_rollout_mode = native_api_bindings().ai_rollout_mode
 
     role = getattr(user, 'role', None)
     decision = evaluate_rollout_access(
@@ -143,7 +145,7 @@ def _mobile_media_capability_allowed(user, capability):
 
 
 def _recognized_inbound_draft_allowed(user):
-    from app import _ai_feature_enabled
+    _ai_feature_enabled = native_api_bindings().ai_feature_enabled
     return (getattr(user, 'role', None) in ('admin', 'warehouse', 'purchase')
             and _mobile_media_capability_allowed(user, 'document_recognition')
             and _ai_feature_enabled('ai_feature_drafts_enabled', True))
@@ -154,7 +156,7 @@ def _recognized_inbound_draft_required(view):
 
     @wraps(view)
     def recognized_draft_access(user, *args, **kwargs):
-        from app import api_json_error
+        from core.responses import api_json_error
         if not _recognized_inbound_draft_allowed(user):
             return api_json_error('当前账号未开放识别入库草稿功能', 403)
         return view(user, *args, **kwargs)
@@ -195,7 +197,7 @@ def _mobile_account_instance(user):
 
 def _mobile_user_capabilities(user):
     """AND-DEF-08：按当前账号角色与真实 AI 灰度/开关计算客户端可见能力（只读，绝不放宽后端门禁）。"""
-    from app import _ai_global_enabled
+    _ai_global_enabled = native_api_bindings().ai_global_enabled
 
     role = (getattr(user, 'role', None) or '').strip().lower()
     is_warehouse_writer = role in ('admin', 'warehouse')
@@ -259,7 +261,7 @@ def _append_crash_report(report, username):
 
 
 def _native_document_location(parsed):
-    from app import location_management_enabled
+    from core.settings import location_management_enabled
     if not location_management_enabled():
         return '', None
     locations = set()
@@ -274,8 +276,9 @@ def _native_document_location(parsed):
 
 
 def _native_outbound_stock_error(parsed, warehouse):
-    from app import (allow_negative_stock, get_warehouse_stock_quantities,
-                     location_management_enabled, normalize_stock_quantity)
+    from core.settings import allow_negative_stock, location_management_enabled
+    from services.stock_primitives import get_warehouse_stock_quantities
+    from utils import normalize_stock_quantity
     location, error = _native_document_location(parsed)
     if error:
         return error
@@ -294,7 +297,8 @@ def _native_outbound_stock_error(parsed, warehouse):
             if quantity > available:
                 return f'{material.code} 库存不足：本仓可用 {available:g}，本次 {quantity:g}'
     if location:
-        from app import LocationInventory, allow_negative_location_stock
+        from models import LocationInventory
+        from core.settings import allow_negative_location_stock
         if not allow_negative_location_stock():
             rows = LocationInventory.query.filter(
                 LocationInventory.warehouse_id == warehouse.id,
@@ -320,16 +324,16 @@ def _ensure_login_schema():
     本函数在首次登录请求时补建缺失的表/列，确保登录功能正常。
     """
     from sqlalchemy import inspect as sa_inspect, text
-    from app import db as _db
+    from db import db as _db
     try:
         inspector = sa_inspect(_db.engine)
         # 1. 确保 api_token 表存在
         if not inspector.has_table('api_token'):
-            from app import ApiToken
+            from models import ApiToken
             ApiToken.__table__.create(_db.engine, checkfirst=True)
         # 2. 确保 login_log 表存在
         if not inspector.has_table('login_log'):
-            from app import LoginLog
+            from models import LoginLog
             LoginLog.__table__.create(_db.engine, checkfirst=True)
         # 3. 确保 user 表缺失的列存在
         if inspector.has_table('user'):
@@ -374,7 +378,7 @@ def _ensure_login_schema():
 def _resolve_material_unit(unit_name):
     """解析单位：优先按 name/code 精确匹配，其次忽略大小写，最后回退默认单位。"""
     from sqlalchemy import func
-    from app import Unit
+    from models import Unit
     name = (unit_name or '').strip()
     if name:
         unit = Unit.query.filter(
@@ -398,7 +402,7 @@ def _find_material_by_name_spec(name, spec=None):
     与网页端建档的口径不一致 —— 手机端建出来的物料和网页端判重认定的物料对不上。
     active_only=True：已停用物料不参与自动匹配，避免把弃用编码带回新单据。
     """
-    from app import find_material_by_name_spec_brand
+    from services.material_lookup import find_material_by_name_spec_brand
     name = (name or '').strip()
     if not name:
         return None
@@ -407,7 +411,7 @@ def _find_material_by_name_spec(name, spec=None):
 
 def _generate_auto_material_code(prefix='M'):
     """为自动建档生成唯一物料编码：{prefix}{四位流水号}（如 M0001）。"""
-    from app import Material
+    from models import Material
     max_number = 0
     for (code,) in Material.query.with_entities(Material.code).filter(
         Material.code.like(f'{prefix}%')
@@ -626,13 +630,11 @@ def _voice_llm_chat(prompt, force_model=None):
     force_model: 强制使用指定模型（如 'cn:deepseek-v4-pro'），用于特定场景。
     """
     try:
-        from app import (
-            _ai_llm_configured,
-            _ai_llm_endpoint,
-            _ai_llm_headers,
-            _ai_llm_model,
-            _ai_llm_timeout_seconds,
-        )
+        _ai_llm_configured = native_api_bindings().ai_llm_configured
+        _ai_llm_endpoint = native_api_bindings().ai_llm_endpoint
+        _ai_llm_headers = native_api_bindings().ai_llm_headers
+        _ai_llm_model = native_api_bindings().ai_llm_model
+        _ai_llm_timeout_seconds = native_api_bindings().ai_llm_timeout_seconds
     except Exception:
         return None
     try:
@@ -796,7 +798,9 @@ def _match_voice_material(keyword, spec_hint='', warehouse=None, limit=10):
         'strategies_tried': [str, ...],       # 试过哪些层（诊断用，便于向用户解释）
       }
     """
-    from app import Material, db, joinedload
+    from models import Material
+    from db import db
+    from sqlalchemy.orm import joinedload
 
     kw = (keyword or '').strip()
     spec = (spec_hint or '').strip()
@@ -816,7 +820,8 @@ def _match_voice_material(keyword, spec_hint='', warehouse=None, limit=10):
     # 第 1 层：别名表直查（用户上次纠正过的说法——"越用越聪明"）
     tried.append('alias')
     try:
-        from app import AIMaterialAlias, _ai_material_alias_key
+        from models.ai import AIMaterialAlias
+        _ai_material_alias_key = native_api_bindings().ai_material_alias_key
         for candidate in [c for c in (kw, root, f'{spec}{root}', f'{root}{spec}') if c]:
             alias_key = _ai_material_alias_key(candidate)
             if not alias_key:
@@ -906,7 +911,7 @@ def _match_voice_material(keyword, spec_hint='', warehouse=None, limit=10):
     # 第 6 层：AI 四级匹配（精确→name+spec→别名→唯一模糊）
     tried.append('ai_match')
     try:
-        from app import _ai_material_match_one
+        _ai_material_match_one = native_api_bindings().ai_material_match_one
         mat, reason = _ai_material_match_one(name=root or kw, spec=spec)
         if mat is not None:
             return {'status': 'success', 'material': mat,
@@ -928,12 +933,13 @@ def _mobile_alert_warehouse_scoped_ids(warehouse):
 
 
 # no-test:reason=路由注册辅助函数，能力由 native_api_* 与 mobile_api_* 各路由测试覆盖
-def register_native_api_routes(app):
-    # 装饰器为 app.py 内部定义（csrf / api_role_required / mobile_api_idempotent /
-    # web_or_api_required），需在函数定义期（注册期）可用，故在 register 内延迟导入，
-    # 避免 app.py 模块加载期触发循环导入。
-    from app import (api_role_required, csrf, mobile_api_idempotent,
-                     web_or_api_required, web_or_api_role_required)
+def register_native_api_routes(app, *, bindings: NativeApiBindings):
+    app.extensions[NATIVE_API_BINDINGS_KEY] = bindings
+    api_role_required = bindings.api_role_required
+    csrf = bindings.csrf
+    mobile_api_idempotent = bindings.mobile_api_idempotent
+    web_or_api_required = bindings.web_or_api_required
+    web_or_api_role_required = bindings.web_or_api_role_required
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/api/csrf_refresh', methods=['POST'])
@@ -960,8 +966,12 @@ def register_native_api_routes(app):
         from datetime import datetime, timedelta
         import secrets
         from werkzeug.security import check_password_hash
-        from app import (ApiToken, User, add_login_log, api_json_error,
-                         api_json_success, get_request_ip, LOGIN_IP_RATE_LIMIT_PER_MINUTE)
+        from models import ApiToken, User
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from core.audit import get_request_ip
+        add_login_log = native_api_bindings().add_login_log
+        LOGIN_IP_RATE_LIMIT_PER_MINUTE = native_api_bindings().login_ip_rate_limit_per_minute()
         from rate_limit import is_rate_limited, record_failure
         # BUG-2026-08-11-001: WMS_NO_DB_TOUCH=1 时 auto_migrate_database 和
         # db.create_all 均被跳过，老数据库可能缺 user 登录安全列 / api_token 表 /
@@ -1031,7 +1041,7 @@ def register_native_api_routes(app):
                 return api_json_error('账号已锁定，请稍后重试', 423)
 
             # BUG-2026-09-19-004：令牌哈希存储，明文仅在本响应一次性返显
-            from app import hash_access_token
+            from core.auth import hash_access_token
             plaintext_token = secrets.token_urlsafe(48)
             token = ApiToken(
                 token=hash_access_token(plaintext_token),
@@ -1072,12 +1082,15 @@ def register_native_api_routes(app):
     def native_api_inbound(user):
         from document_evidence import _decode_evidence, _save_evidence
         from datetime import date
-        from app import (InOrder, InOrderItem, api_json_error,
-                         api_json_success, generate_order_no, location_management_enabled,
-                         location_required_on_save, parse_api_lines, parse_float_value,
-                         purchase_in_order_requires_order, resolve_item_contract,
-                         resolve_request_warehouse,
-                         round_to_2_decimals)
+        from models import InOrder, InOrderItem
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success, parse_api_lines
+        from services.order_numbering import generate_order_no
+        from core.settings import location_management_enabled, location_required_on_save
+        from utils import parse_float_value, round_to_2_decimals
+        from services.document_line_values import resolve_item_contract
+        from services.stock_primitives import resolve_request_warehouse
+        purchase_in_order_requires_order = native_api_bindings().purchase_in_order_requires_order
         from services.warehouse_stock_service import apply_stock_delta
         from services.mobile_inbound_service import (
             compose_other_in_remark,
@@ -1133,7 +1146,7 @@ def register_native_api_routes(app):
         # 注意 InOrder **没有**供应商文本列（只有 supplier_id 外键，见
         # models/documents.py），所以"未建档供应商"无法保留原文——不臆造 Supplier
         # 主数据，也不假装存下了，现场请先在主数据建档。
-        from app import Contract, Department, Employee, Supplier
+        from models import Contract, Department, Employee, Supplier
         supplier = None
         if business_type != '其他入库':
             supplier_id_input = payload.get('supplier_id')
@@ -1298,7 +1311,9 @@ def register_native_api_routes(app):
     @api_role_required('warehouse')
     def native_api_outbound_preflight(user):
         from pydantic import BaseModel, Field, ValidationError
-        from app import api_json_error, api_json_success, parse_api_lines, resolve_request_warehouse
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success, parse_api_lines
+        from services.stock_primitives import resolve_request_warehouse
 
         class PreflightLine(BaseModel):
             material_code: str = Field(min_length=1)
@@ -1333,11 +1348,17 @@ def register_native_api_routes(app):
     def native_api_outbound(user):
         from document_evidence import _decode_evidence, _save_evidence
         from datetime import date
-        from app import (OutOrder, OutOrderItem, allow_negative_stock, api_json_error,
-                         api_json_success,
-                         generate_order_no, location_management_enabled,
-                         location_required_on_save, parse_api_lines, parse_float_value,
-                         resolve_request_warehouse, round_to_2_decimals)
+        from models import OutOrder, OutOrderItem
+        from core.settings import (
+            allow_negative_stock,
+            location_management_enabled,
+            location_required_on_save,
+        )
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success, parse_api_lines
+        from services.order_numbering import generate_order_no
+        from utils import parse_float_value, round_to_2_decimals
+        from services.stock_primitives import resolve_request_warehouse
         from services.warehouse_stock_service import apply_stock_delta
         from services.outbound_qr_confirm import (
             MOBILE_OUTBOUND_PREFIX_MAP,
@@ -1347,7 +1368,14 @@ def register_native_api_routes(app):
             validate_direct_fallback_reason,
         )
         from routes.print_queue import enqueue_auto_print_job
-        payload = request.get_json(silent=True) or {}
+        from pydantic import ValidationError
+        from request_input import json_object_body
+        from services.route_inputs import MobileOutboundInput
+        try:
+            payload = json_object_body()
+            MobileOutboundInput.model_validate(payload)
+        except (ValidationError, ValueError):
+            return api_json_error('出库请求参数格式不正确', 400)
         business_type, bt_error = normalize_mobile_outbound_type(
             payload.get('business_type') or payload.get('type'),
             allow_legacy_fallback=True,
@@ -1385,7 +1413,7 @@ def register_native_api_routes(app):
         if location_error:
             return api_json_error(location_error, 400)
         # 未命中仍保留用户输入文本（与 Web 端单据头口径一致）。
-        from app import Contract
+        from models import Contract
         contract_no_input = (payload.get('contract_no') or '').strip()
         contract = None
         if contract_no_input:
@@ -1418,7 +1446,8 @@ def register_native_api_routes(app):
             # 按 code/name 查询兜底（与 PC 领料单 routes/mobile.py 口径一致），
             # 命中 → department_id + customer=部门名；picker → OutOrder.picker
             # 专用字段。部门不再借用 purpose 文本（purpose 固定来源标记）。
-            from app import Department, Employee, get_request_ip
+            from models import Department, Employee
+            from core.audit import get_request_ip
             preset_emp = None
             raw_emp_id = payload.get('employee_id')
             if raw_emp_id not in (None, ''):
@@ -1565,15 +1594,24 @@ def register_native_api_routes(app):
     @mobile_api_idempotent('stocktake')
     def native_api_stocktake(user):
         from datetime import date
-        from app import (InventoryCheck, InventoryCheckScan, InventoryCheckScanItem,
-                         Material, _acquire_order_write_lock, _apply_scan_to_batch,
-                         _create_adjustment_drafts_from_check_scan,
-                         _find_active_check_batch, api_json_error,
-                         api_json_success, generate_order_no, get_default_warehouse,
-                         get_warehouse_stock_quantities, parse_float_value,
-                         location_management_enabled,
-                         round_to_2_decimals, selectinload,
-                         validate_inventory_warehouse)
+        from models import InventoryCheck, InventoryCheckScan, InventoryCheckScanItem, Material
+        from services.stock_primitives import (
+            _acquire_order_write_lock,
+            get_default_warehouse,
+            get_warehouse_stock_quantities,
+        )
+        from services.inventory_checks import (
+            _apply_scan_to_batch,
+            _create_adjustment_drafts_from_check_scan,
+            _find_active_check_batch,
+        )
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.order_numbering import generate_order_no
+        from utils import parse_float_value, round_to_2_decimals
+        from core.settings import location_management_enabled
+        from sqlalchemy.orm import selectinload
+        from services.warehouse_validation import validate_inventory_warehouse
         payload = request.get_json(silent=True) or {}
         lines = payload.get('lines') if isinstance(payload, dict) else None
         if not isinstance(lines, list) or not lines:
@@ -1633,7 +1671,9 @@ def register_native_api_routes(app):
                 return api_json_error(
                     f'盘点单 {batch.check_no} 正被其他操作占用（可能正在完成/反提交），请稍后重试', 409)
             batch = locked_batch
-            from app import OperationLog, get_request_ip, resolve_inventory_warehouse_id
+            from models import OperationLog
+            from core.audit import get_request_ip
+            from services.stock_primitives import resolve_inventory_warehouse_id
             if resolve_inventory_warehouse_id(batch.warehouse) != wh_obj.id:
                 message = (f'盘点单 {batch.check_no} 属于仓库「{batch.warehouse}」，'
                            f'与所选盘点仓库「{warehouse}」不一致，请重新选择')
@@ -1743,8 +1783,10 @@ def register_native_api_routes(app):
     @api_role_required('warehouse')
     def native_api_stocktake_void(user):
         from pydantic import BaseModel, Field, field_validator
-        from app import (InventoryCheckScan, _void_check_scan, api_json_error,
-                         api_json_success)
+        from models import InventoryCheckScan
+        from services.inventory_checks import _void_check_scan
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
 
         # A8：提交参数用 pydantic 输入校验（对齐 scan_submit 的契约模式）
         class StocktakeVoidRequest(BaseModel):
@@ -1792,8 +1834,10 @@ def register_native_api_routes(app):
         过滤（支持名称或编码），不带则返回全部。App 扫码/识物盘点先经此接口
         选单，提交时携带所选 check_id。
         """
-        from app import (_list_pending_check_orders, api_json_error,
-                         api_json_success, validate_inventory_warehouse)
+        from services.inventory_checks import _list_pending_check_orders
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.warehouse_validation import validate_inventory_warehouse
         wh = (request.args.get('warehouse')
               or request.args.get('warehouse_code') or '').strip()
         if not wh:
@@ -1836,11 +1880,14 @@ def register_native_api_routes(app):
           尚未生成调整草稿）。INV-BATCH-001-E 后手机盘点不再独立生成草稿，
           故状态取批次（InventoryCheck）维度，与 PC「完成盘点」的口径一致。
         """
-        from app import (STOCK_COMPARE_EPSILON, AdjustmentOrder, InventoryCheck,
-                         InventoryCheckScan, api_json_error,
-                         api_json_success, _mobile_paginate,
-                         MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         validate_inventory_warehouse)
+        from models import AdjustmentOrder, InventoryCheck, InventoryCheckScan
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.warehouse_validation import validate_inventory_warehouse
+        STOCK_COMPARE_EPSILON = native_api_bindings().stock_compare_epsilon()
+        _mobile_paginate = native_api_bindings().mobile_paginate
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
         page = request.args.get('page', 1, type=int)
         page_size = request.args.get('page_size', MOBILE_API_PAGE_SIZE_DEFAULT,
                                      type=int)
@@ -1851,7 +1898,7 @@ def register_native_api_routes(app):
         # 仓库筛选：提供参数时才过滤（含历史 warehouse 为空的脏数据不丢，
         # 缺省展示本人全部经手记录）
         from sqlalchemy.orm import selectinload
-        from app import _warehouse_document_match_clause
+        from services.warehouse_scope import _warehouse_document_match_clause
         wh_name = (request.args.get('warehouse')
                    or request.args.get('warehouse_code') or '').strip()
         raw_wh_id = (request.args.get('warehouse_id') or '').strip()
@@ -1979,8 +2026,10 @@ def register_native_api_routes(app):
         历史独立扫码记录可回看该记录当时保存的账面与差异。
         """
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (STOCK_COMPARE_EPSILON, InventoryCheckScan, InventoryCheckScanItem,
-                         Material, api_json_error, api_json_success)
+        from models import InventoryCheckScan, InventoryCheckScanItem, Material
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        STOCK_COMPARE_EPSILON = native_api_bindings().stock_compare_epsilon()
         scan_id = request.args.get('id', type=int)
         if not scan_id:
             return api_json_error('缺少参数 id', 400)
@@ -2044,11 +2093,17 @@ def register_native_api_routes(app):
         """
         from datetime import date
         from sqlalchemy import func
-        from app import (InOrder, InOrderItem, Material, OutOrder, OutOrderItem, Unit,
-                         _material_alert_status_values, _warehouse_document_match_clause,
-                         api_json_error, api_json_success,
-                         db, get_warehouse_stock_quantities,
-                         inventory_alert_enabled, resolve_request_warehouse)
+        from models import InOrder, InOrderItem, Material, OutOrder, OutOrderItem, Unit
+        from services.stock_primitives import (
+            _material_alert_status_values,
+            get_warehouse_stock_quantities,
+            resolve_request_warehouse,
+        )
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from db import db
+        inventory_alert_enabled = native_api_bindings().inventory_alert_enabled
         from services.aging_return_reports import format_mobile_unit_totals
         # 全部仓库汇总模式：显式 all 才跨仓，否则仍按仓库必填规则解析
         raw_wh_param = str(request.args.get('warehouse_id')
@@ -2155,7 +2210,7 @@ def register_native_api_routes(app):
             if all_warehouses:
                 # 全部仓库汇总：逐仓判定，任一仓告警即计一次
                 # （同一物料在多仓告警只算一条，避免重复计数）
-                from app import Warehouse as _Warehouse
+                from models import Warehouse as _Warehouse
                 alert_material_ids = set()
                 for wh in _Warehouse.query.filter_by(status='active').all():
                     quantities = get_warehouse_stock_quantities(wh)
@@ -2200,7 +2255,9 @@ def register_native_api_routes(app):
     @api_role_required('warehouse', 'production')
     def native_api_document_evidence(user, document_type, order_id):
         import base64
-        from app import InOrder, OutOrder, api_json_error, api_json_success
+        from models import InOrder, OutOrder
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
         from document_evidence import DocumentEvidence
         model = {'in_order': InOrder, 'out_order': OutOrder}.get(document_type)
         if model is None:
@@ -2218,7 +2275,11 @@ def register_native_api_routes(app):
     @csrf.exempt
     @api_role_required('warehouse', 'production')
     def native_api_location_options(user):
-        from app import LocationInventory, api_json_error, api_json_success, location_management_enabled, resolve_request_warehouse
+        from models import LocationInventory
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from core.settings import location_management_enabled
+        from services.stock_primitives import resolve_request_warehouse
         warehouse, error = resolve_request_warehouse(request.args)
         if error:
             return api_json_error(error, 400)
@@ -2245,14 +2306,23 @@ def register_native_api_routes(app):
         """移动端库存查询：多条件模糊搜索 + 分页（按仓库级数量）"""
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         STOCK_COMPARE_EPSILON,
-                         Material, OpeningStock, _material_alert_status_values, _mobile_paginate,
-                         _warehouse_ledger_quantities, _OUTBOUND_TXN_TYPES,
-                         api_json_error, api_json_success, build_material_locations_map,
-                         get_warehouse_stock_quantities, location_management_enabled,
-                         normalize_stock_quantity, price_dimension_enabled, resolve_request_warehouse,
-                         round_to_2_decimals)
+        from models import Material, OpeningStock
+        from services.stock_primitives import (
+            _material_alert_status_values,
+            _warehouse_ledger_quantities,
+            get_warehouse_stock_quantities,
+            resolve_request_warehouse,
+        )
+        from services.stock_predicates import _OUTBOUND_TXN_TYPES
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success, build_material_locations_map
+        from core.settings import location_management_enabled
+        from utils import normalize_stock_quantity, round_to_2_decimals
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
+        STOCK_COMPARE_EPSILON = native_api_bindings().stock_compare_epsilon()
+        _mobile_paginate = native_api_bindings().mobile_paginate
+        price_dimension_enabled = native_api_bindings().price_dimension_enabled
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
@@ -2446,11 +2516,19 @@ def register_native_api_routes(app):
     def mobile_api_alert_list():
         """移动端库存告警列表：仓库级库存需要预警的物料（两级：low/danger）。"""
         from sqlalchemy.orm import joinedload
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX, Material,
-                         _material_alert_status_values, api_json_error, api_json_success,
-                         db, get_warehouse_stock_quantities,
-                         inventory_alert_enabled, normalize_stock_quantity,
-                         resolve_request_warehouse)
+        from models import Material
+        from services.stock_primitives import (
+            _material_alert_status_values,
+            get_warehouse_stock_quantities,
+            resolve_request_warehouse,
+        )
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from db import db
+        from utils import normalize_stock_quantity
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
+        inventory_alert_enabled = native_api_bindings().inventory_alert_enabled
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
@@ -2539,10 +2617,13 @@ def register_native_api_routes(app):
     def mobile_api_in_order_list():
         """移动端入库单列表：分页 + 状态筛选（按仓库隔离）"""
         from sqlalchemy.orm import joinedload
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, InOrder, InOrderItem, Material,
-                         _in_order_payload, _mobile_paginate,
-                         _warehouse_document_match_clause, api_json_error,
-                         api_json_success, resolve_request_warehouse)
+        from models import InOrder, InOrderItem, Material
+        from services.mobile_payloads import _in_order_payload, api_json_success
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.stock_primitives import resolve_request_warehouse
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        _mobile_paginate = native_api_bindings().mobile_paginate
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
         if wh_err:
@@ -2570,7 +2651,8 @@ def register_native_api_routes(app):
         result = _mobile_paginate(query, page, page_size)
         orders = result['items']
         from flask_login import current_user
-        from app import get_bearer_user, round_to_2_decimals
+        from utils import round_to_2_decimals
+        get_bearer_user = native_api_bindings().get_bearer_user
         from services.document_edit_guard import document_row_revision
         actor = current_user if current_user.is_authenticated else get_bearer_user()
         actor_id = actor.id if actor and getattr(actor, 'id', None) else None
@@ -2597,9 +2679,13 @@ def register_native_api_routes(app):
         """移动端入库单详情（按仓库隔离，跨仓返回 404）"""
         from sqlalchemy.orm import joinedload
         from flask_login import current_user
-        from app import (InOrder, InOrderItem, Material, Unit, _in_order_detail_payload,
-                         _warehouse_document_match_clause, api_json_error, api_json_success,
-                         get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from models import InOrder, InOrderItem, Material, Unit
+        from services.mobile_payloads import _in_order_detail_payload, api_json_success
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.stock_primitives import resolve_request_warehouse
+        from utils import round_to_2_decimals
+        get_bearer_user = native_api_bindings().get_bearer_user
         from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
@@ -2629,10 +2715,15 @@ def register_native_api_routes(app):
         """移动端出库单列表：分页 + 状态筛选（按仓库隔离）"""
         from sqlalchemy.orm import joinedload
         from flask_login import current_user
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, OutOrder, OutOrderItem, Material,
-                         _mobile_paginate, _out_order_payload,
-                         _warehouse_document_match_clause, api_json_error,
-                         api_json_success, get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from models import OutOrder, OutOrderItem, Material
+        from services.mobile_payloads import _out_order_payload, api_json_success
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.stock_primitives import resolve_request_warehouse
+        from utils import round_to_2_decimals
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        _mobile_paginate = native_api_bindings().mobile_paginate
+        get_bearer_user = native_api_bindings().get_bearer_user
         from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
@@ -2686,9 +2777,13 @@ def register_native_api_routes(app):
         """移动端出库单详情（按仓库隔离，跨仓返回 404）"""
         from sqlalchemy.orm import joinedload
         from flask_login import current_user
-        from app import (OutOrder, OutOrderItem, Material, Unit, _out_order_detail_payload,
-                         _warehouse_document_match_clause, api_json_error, api_json_success,
-                         get_bearer_user, resolve_request_warehouse, round_to_2_decimals)
+        from models import OutOrder, OutOrderItem, Material, Unit
+        from services.mobile_payloads import _out_order_detail_payload, api_json_success
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.stock_primitives import resolve_request_warehouse
+        from utils import round_to_2_decimals
+        get_bearer_user = native_api_bindings().get_bearer_user
         from services.document_edit_guard import document_row_revision
         # BUG-2026-08-12-004：仓库必填
         warehouse, wh_err = resolve_request_warehouse(request.args)
@@ -2720,7 +2815,8 @@ def register_native_api_routes(app):
         keyword 片段大小写不敏感包含匹配 contract_no / project_name：
         如输入 0709 可匹配 HD260709。仅返回启用状态合同，最多 20 条。
         """
-        from app import Contract, api_json_success
+        from models import Contract
+        from services.mobile_payloads import api_json_success
         keyword = (request.args.get('keyword') or request.args.get('q') or '').strip()
         query = Contract.query.filter(Contract.status == 'active')
         if keyword:
@@ -2755,12 +2851,15 @@ def register_native_api_routes(app):
         from datetime import date as _date, datetime as _dt
         from sqlalchemy import func
         from sqlalchemy.orm import joinedload
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, InOrder, InOrderItem, Material,
-                         OutOrder, OutOrderItem, Unit, _mobile_paginate,
-                         _warehouse_document_match_clause, api_json_error,
-                         api_json_success, normalize_stock_quantity,
-                         price_dimension_enabled,
-                         resolve_request_warehouse, round_to_2_decimals)
+        from models import InOrder, InOrderItem, Material, OutOrder, OutOrderItem, Unit
+        from services.warehouse_scope import _warehouse_document_match_clause
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from utils import normalize_stock_quantity, round_to_2_decimals
+        from services.stock_primitives import resolve_request_warehouse
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        _mobile_paginate = native_api_bindings().mobile_paginate
+        price_dimension_enabled = native_api_bindings().price_dimension_enabled
         from services.aging_return_reports import format_mobile_unit_totals
         # BUG-2026-09-10-009：多仓用户（4 个以上仓库）反馈日报"查不到今天的记录"——
         # 手机报表页此前没有仓库参数，服务端一律回退默认仓库，录在其他仓的单据全部
@@ -2988,17 +3087,22 @@ def register_native_api_routes(app):
         from decimal import Decimal
         from datetime import date as _date, datetime as _dt, timedelta as _td
         from sqlalchemy.orm import joinedload
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         Material, StockTransaction, Warehouse,
-                         ReportFilterError, _begin_report_read,
-                         _filter_txn_list_by_warehouse_scope,
-                         _ledger_document_date_map,
-                         _warehouse_scoped_txn_condition,
-                         api_json_error, api_json_success,
-                         get_warehouse_stock_quantities,
-                         location_management_enabled,
-                         normalize_stock_quantity,
-                         resolve_request_warehouse, round_to_2_decimals)
+        from models import Material, StockTransaction, Warehouse
+        from services.stock_primitives import (
+            ReportFilterError,
+            _filter_txn_list_by_warehouse_scope,
+            get_warehouse_stock_quantities,
+            resolve_request_warehouse,
+        )
+        from services.ledger_references import _ledger_document_date_map
+        from services.report_filters import _warehouse_scoped_txn_condition
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from core.settings import location_management_enabled
+        from utils import normalize_stock_quantity, round_to_2_decimals
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
+        _begin_report_read = native_api_bindings().begin_report_read
         from services.aging_return_reports import format_mobile_unit_totals
 
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
@@ -3194,14 +3298,22 @@ def register_native_api_routes(app):
         from sqlalchemy.orm import joinedload
         from services.stock_report_flow import stock_report_flow
         from services.aging_return_reports import format_mobile_unit_totals
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         StockTransaction, Material, api_json_error, api_json_success,
-                         round_to_2_decimals, resolve_request_warehouse,
-                         _begin_report_read, REPORT_REFERENCE_LINKS,
-                         _warehouse_scoped_txn_condition, _filter_txn_list_by_warehouse_scope,
-                         _ledger_document_date_map,
-                         _material_filter_clause,
-                         LEDGER_ROW_LIMIT, REFERENCE_TYPE_LABELS, _ledger_out_order_labels)
+        from models import StockTransaction, Material
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from utils import round_to_2_decimals
+        from services.stock_primitives import (
+            resolve_request_warehouse,
+            _filter_txn_list_by_warehouse_scope,
+        )
+        from services.ledger_references import REPORT_REFERENCE_LINKS, _ledger_document_date_map
+        from services.report_filters import _warehouse_scoped_txn_condition, _material_filter_clause
+        from services.report_catalog import REFERENCE_TYPE_LABELS
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
+        _begin_report_read = native_api_bindings().begin_report_read
+        LEDGER_ROW_LIMIT = native_api_bindings().ledger_row_limit()
+        _ledger_out_order_labels = native_api_bindings().ledger_out_order_labels
 
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
@@ -3331,9 +3443,9 @@ def register_native_api_routes(app):
         page_rows = [e[0] for e in page_entries]
         total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
 
-        from app import TRANSACTION_TYPE_LABELS
+        from services.report_catalog import TRANSACTION_TYPE_LABELS
         out_order_labels = _ledger_out_order_labels(page_rows)
-        from app import location_management_enabled
+        from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
         documents = {}
         groups = {}
@@ -3447,10 +3559,18 @@ def register_native_api_routes(app):
         """
         from datetime import date as _date, datetime as _dt
         from sqlalchemy import func
-        from app import (MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-                         Material, api_json_error, api_json_success,
-                         resolve_request_warehouse,
-                         get_warehouse_stock_quantities, _collect_ledger_rows, _begin_report_read, ReportFilterError)
+        from models import Material
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.stock_primitives import (
+            resolve_request_warehouse,
+            get_warehouse_stock_quantities,
+            ReportFilterError,
+        )
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        MOBILE_API_PAGE_SIZE_MAX = native_api_bindings().mobile_api_page_size_max()
+        _collect_ledger_rows = native_api_bindings().collect_ledger_rows
+        _begin_report_read = native_api_bindings().begin_report_read
 
         _begin_report_read()
 
@@ -3529,7 +3649,7 @@ def register_native_api_routes(app):
         page_rows = txn_rows[(page - 1) * page_size: page * page_size]
         total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
 
-        from app import location_management_enabled
+        from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
         items = []
         for row in page_rows:
@@ -3593,7 +3713,9 @@ def register_native_api_routes(app):
     def mobile_api_profile():
         """移动端个人中心：用户信息"""
         from flask_login import current_user
-        from app import api_json_error, api_json_success, get_bearer_user
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        get_bearer_user = native_api_bindings().get_bearer_user
         user = get_bearer_user() or current_user
         if not user or not user.is_authenticated:
             return api_json_error('未登录', 401)
@@ -3626,7 +3748,10 @@ def register_native_api_routes(app):
         A8：新增 POST 路由用 pydantic 输入校验；任一字段超限一律 400，不写盘。
         """
         from pydantic import BaseModel, Field, ValidationError
-        from app import api_json_error, api_json_success, get_bearer_user, get_request_ip
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from core.audit import get_request_ip
+        get_bearer_user = native_api_bindings().get_bearer_user
         from rate_limit import CRASH_REPORT_WINDOW_SECONDS, allow_crash_report
 
         if not allow_crash_report(get_request_ip()):
@@ -3659,7 +3784,8 @@ def register_native_api_routes(app):
     @web_or_api_required
     def native_api_warehouses():
         """移动端仓库列表：返回启用的仓库，供期初建账等场景选择"""
-        from app import Warehouse, api_json_success
+        from models import Warehouse
+        from services.mobile_payloads import api_json_success
         warehouses = Warehouse.query.filter_by(status='active').order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()
         return api_json_success({
             'items': [
@@ -3672,7 +3798,8 @@ def register_native_api_routes(app):
     @web_or_api_required
     def native_api_departments():
         """移动端部门列表（2026-09-12）：返回启用部门，供出库领料部门下拉选择"""
-        from app import Department, api_json_success
+        from models import Department
+        from services.mobile_payloads import api_json_success
         departments = Department.query.filter(Department.status.in_(('active', '启用'))).order_by(
             Department.code.asc(), Department.id.asc()).all()
         return api_json_success({
@@ -3698,7 +3825,8 @@ def register_native_api_routes(app):
 
         排序按 code 升序、id 升序（与部门/员工接口一致），保证下拉顺序稳定。
         """
-        from app import Supplier, api_json_success
+        from models import Supplier
+        from services.mobile_payloads import api_json_success
         suppliers = Supplier.query.order_by(
             Supplier.code.asc(), Supplier.id.asc()).all()
         return api_json_success({
@@ -3716,7 +3844,8 @@ def register_native_api_routes(app):
         支持 ?department_id= 过滤（选了领料部门后 App 联动只显示该部门员工；
         不传则返回全部员工，含无部门员工）。
         """
-        from app import Employee, api_json_success
+        from models import Employee
+        from services.mobile_payloads import api_json_success
         query = Employee.query
         department_id = (request.args.get('department_id') or '').strip()
         if department_id.isdigit():
@@ -3757,11 +3886,14 @@ def register_native_api_routes(app):
         from routes.opening_stock import opening_stock_lines_query
         from flask_login import current_user
         from services.document_edit_guard import opening_line_revision
-        from app import (OpeningStock, _mobile_paginate, api_json_error,
-                         api_json_success, MOBILE_API_PAGE_SIZE_DEFAULT,
-                         get_bearer_user,
-                         normalize_stock_quantity, resolve_request_warehouse,
-                         round_to_2_decimals)
+        from models import OpeningStock
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from utils import normalize_stock_quantity, round_to_2_decimals
+        from services.stock_primitives import resolve_request_warehouse
+        _mobile_paginate = native_api_bindings().mobile_paginate
+        MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
+        get_bearer_user = native_api_bindings().get_bearer_user
         # BUG-2026-08-12-004：仓库必填——查询缺少仓库参数时返回 400
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False)
         if wh_err:
@@ -3781,7 +3913,7 @@ def register_native_api_routes(app):
             db.func.coalesce(db.func.sum(OpeningStock.quantity), 0)
         ).scalar()
 
-        from app import price_dimension_enabled
+        price_dimension_enabled = native_api_bindings().price_dimension_enabled
         prices_visible = price_dimension_enabled()
         query = opening_stock_lines_query(warehouse.id, keyword)
         page_data = _mobile_paginate(query, page, page_size)
@@ -3831,10 +3963,14 @@ def register_native_api_routes(app):
         请求体：{quantity?, price?, remark?} —— 三个字段都可选，
         缺省的按原值保留（PATCH 语义）。至少给一个，否则 400。
         """
-        from app import (Material, OpeningStock, _apply_opening_stock_balance,
-                         _opening_stock_preserve_validated_line,
-                         api_json_error, api_json_success, normalize_stock_quantity,
-                         parse_float_value, round_to_2_decimals)
+        from models import Material, OpeningStock
+        from services.opening_lines import (
+            _apply_opening_stock_balance,
+            _opening_stock_preserve_validated_line,
+        )
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from utils import normalize_stock_quantity, parse_float_value, round_to_2_decimals
         from services.document_stock_audit import snapshot_audit_row, stage_order_audit
         if line_id >= 2**63:
             return api_json_error('期初库存记录标识超出范围', 400)
@@ -3895,7 +4031,7 @@ def register_native_api_routes(app):
                 raw_quantity_for_compare = quantity
 
             # 单价：缺省保留原值，允许 0
-            from app import price_dimension_enabled
+            price_dimension_enabled = native_api_bindings().price_dimension_enabled
             prices_visible = price_dimension_enabled()
             if 'price' in payload and prices_visible:
                 raw_price = payload.get('price')
@@ -3965,12 +4101,13 @@ def register_native_api_routes(app):
     @mobile_api_idempotent('opening_stock')
     def native_api_opening_stock_submit(user):
         """移动端期初建账提交：选择日期+仓库，扫码录入物料行"""
-        from app import (Material, OpeningStock, Warehouse,
-                         _apply_opening_stock_balance, _opening_stock_compat_doc,
-                         _parse_opening_stock_date,
-                         api_json_error, api_json_success, generate_order_no,
-                         normalize_stock_quantity,
-                         parse_float_value, round_to_2_decimals)
+        from models import Material, OpeningStock, Warehouse
+        from services.opening_lines import _apply_opening_stock_balance
+        from services.opening_stock_legacy import _opening_stock_compat_doc, _parse_opening_stock_date
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.order_numbering import generate_order_no
+        from utils import normalize_stock_quantity, parse_float_value, round_to_2_decimals
         from services.document_stock_audit import snapshot_audit_row, stage_order_audit
         payload = request.get_json(silent=True) or {}
         lines = payload.get('lines') if isinstance(payload, dict) else None
@@ -3996,7 +4133,7 @@ def register_native_api_routes(app):
             _OpeningOwnershipError, _begin_legacy_opening_write, _resolve_legacy_opening)
 
         try:
-            from app import price_dimension_enabled
+            price_dimension_enabled = native_api_bindings().price_dimension_enabled
             _begin_legacy_opening_write()
             prices_visible = price_dimension_enabled()
             saved = []
@@ -4071,28 +4208,31 @@ def register_native_api_routes(app):
     @app.route('/api/categories')
     @web_or_api_required
     def api_categories():
-        from app import MaterialCategory
+        from models import MaterialCategory
         cats = MaterialCategory.query.all()
         return jsonify([{'id': c.id, 'code': c.code, 'name': c.name} for c in cats])
 
     @app.route('/api/units')
     @web_or_api_required
     def api_units():
-        from app import Unit, serialize_unit
+        from models import Unit
+        from utils import serialize_unit
         units = Unit.query.order_by(Unit.code.asc(), Unit.id.asc()).all()
         return jsonify([serialize_unit(unit) for unit in units])
 
     @app.route('/api/suppliers')
     @web_or_api_required
     def api_suppliers():
-        from app import Supplier, serialize_supplier
+        from models import Supplier
+        from utils import serialize_supplier
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         return jsonify([serialize_supplier(supplier) for supplier in suppliers])
 
     @app.route('/api/customers')
     @web_or_api_required
     def api_customers():
-        from app import Customer, serialize_customer
+        from models import Customer
+        from utils import serialize_customer
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         return jsonify([serialize_customer(customer) for customer in customers])
 
@@ -4110,12 +4250,15 @@ def register_native_api_routes(app):
         """
         from datetime import date
         from pydantic import BaseModel, Field, field_validator
-        from app import (InOrder, InOrderItem, Material, Supplier, Warehouse,
-                         api_json_error, api_json_success, generate_order_no,
-                         get_default_warehouse, location_management_enabled,
-                         location_required_on_save, purchase_in_order_requires_order,
-                         resolve_item_contract,
-                         round_to_2_decimals)
+        from models import InOrder, InOrderItem, Material, Supplier, Warehouse
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.order_numbering import generate_order_no
+        from services.stock_primitives import get_default_warehouse
+        from core.settings import location_management_enabled, location_required_on_save
+        from services.document_line_values import resolve_item_contract
+        from utils import round_to_2_decimals
+        purchase_in_order_requires_order = native_api_bindings().purchase_in_order_requires_order
 
         class InboundDraftLine(BaseModel):
             material_code: str = Field(min_length=1)
@@ -4380,10 +4523,13 @@ def register_native_api_routes(app):
         """
         from datetime import date
         from pydantic import BaseModel, Field
-        from app import (Material, OutOrder, OutOrderItem, Warehouse,
-                         api_json_error, api_json_success, generate_order_no,
-                         get_default_warehouse, location_management_enabled,
-                         location_required_on_save, round_to_2_decimals)
+        from models import Material, OutOrder, OutOrderItem, Warehouse
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
+        from services.order_numbering import generate_order_no
+        from services.stock_primitives import get_default_warehouse
+        from core.settings import location_management_enabled, location_required_on_save
+        from utils import round_to_2_decimals
 
         # AI-VOICE-OUT-F01 / AI_PERMISSION_MATRIX.md「维护要求 1」：
         # 语音建单是按能力键 voice_out_draft 注册的 AI 草稿能力，必须经能力矩阵校验，
@@ -4394,9 +4540,11 @@ def register_native_api_routes(app):
         # Flask-Login 的 current_user，而本端点走 @api_role_required 的 Bearer Token
         # 通道（get_bearer_user() 不会写 current_user），一定拿到 AnonymousUser 而误拒。
         # 正确做法是用已解析出的 user 直接问角色矩阵，并叠加灰度/总开关/草稿开关。
-        from app import (AI_CAPABILITY_BUSINESS_ENDPOINTS, _ai_feature_enabled,
-                         _ai_global_enabled, _ai_permission_denied_text,
-                         _ai_rollout_mode)
+        from ai.policies import AI_CAPABILITY_BUSINESS_ENDPOINTS
+        _ai_feature_enabled = native_api_bindings().ai_feature_enabled
+        _ai_global_enabled = native_api_bindings().ai_global_enabled
+        _ai_permission_denied_text = native_api_bindings().ai_permission_denied_text
+        _ai_rollout_mode = native_api_bindings().ai_rollout_mode
         from ai.ops.rollout_control import evaluate_rollout_access
         from ai.tools.registry import get_ai_tool_spec
         # BUG-2026-09-06-003：app 不是包，`from app.ai.policies import` 在生产
@@ -4490,7 +4638,7 @@ def register_native_api_routes(app):
         # 数量：用户确认值优先，其次语音解析值；都没有则 None（人工填，不猜）
         quantity = req.quantity if req.quantity is not None else parsed['quantity']
 
-        from app import price_dimension_enabled
+        price_dimension_enabled = native_api_bindings().price_dimension_enabled
         prices_visible = price_dimension_enabled()
 
         def _match_to_json(item):
@@ -4616,7 +4764,8 @@ def register_native_api_routes(app):
     @mobile_api_idempotent('voice_intent')
     def native_api_voice_intent(user):
         from pydantic import BaseModel, Field
-        from app import api_json_error, api_json_success
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
 
         class VoiceIntentRequest(BaseModel):
             text: str = Field(min_length=1, max_length=300)
@@ -4629,7 +4778,9 @@ def register_native_api_routes(app):
         text = req.text.strip()
 
         # AUD-037：高危业务指令前置拦截（不耗 LLM、不回退本地执行）
-        from app import _ai_call_llm_intent, _ai_global_enabled, _ai_high_risk_denied_response
+        _ai_call_llm_intent = native_api_bindings().ai_call_llm_intent
+        _ai_global_enabled = native_api_bindings().ai_global_enabled
+        _ai_high_risk_denied_response = native_api_bindings().ai_high_risk_denied_response
         denied_resp = _ai_high_risk_denied_response(text)
         if denied_resp is not None:
             denied_body = denied_resp.get_json(silent=True) or {}
@@ -4708,7 +4859,8 @@ def register_native_api_routes(app):
         # AUD-009 & AUD-037：无页面映射的 intent 执行前先拦截高危指令词；
         # 仅在当前请求上下文绑定 g._login_user，绝不调 login_user(user) 签发全站 Web Session Cookie。
         from flask import g
-        from app import _ai_execute_intent, _ai_high_risk_denied_response
+        _ai_execute_intent = native_api_bindings().ai_execute_intent
+        _ai_high_risk_denied_response = native_api_bindings().ai_high_risk_denied_response
         denied_resp = _ai_high_risk_denied_response(text)
         if denied_resp is not None:
             denied_body = denied_resp.get_json(silent=True) or {}
@@ -4785,7 +4937,8 @@ def register_native_api_routes(app):
     def native_api_assistant_chat(user):
         from pydantic import BaseModel, Field
 
-        from app import api_json_error, api_json_success
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
 
         class AssistantChatRequest(BaseModel):
             # AUDIT-2026-10-07-009-P2：有附件时允许空文本（纯图/纯文件直接发送）
@@ -4805,7 +4958,8 @@ def register_native_api_routes(app):
         if not text and not req.image and not (req.file and req.file_name):
             return api_json_error('消息内容不能为空', 400)
 
-        from app import _ai_handle_warehouse_assistant_request, _ai_global_enabled
+        _ai_handle_warehouse_assistant_request = native_api_bindings().ai_handle_warehouse_assistant_request
+        _ai_global_enabled = native_api_bindings().ai_global_enabled
 
         if not _ai_global_enabled():
             return api_json_success({
@@ -4886,8 +5040,3 @@ def register_native_api_routes(app):
             'actions': body.get('actions') or [],
             'conversation_id': conversation_id,
         }, 'AI 助手回复')
-
-    from services.outbound_qr_confirm import register_outbound_qr_system_settings
-    from routes.outbound_qr_confirm import register_outbound_qr_confirm_routes
-    register_outbound_qr_system_settings()
-    register_outbound_qr_confirm_routes(app)

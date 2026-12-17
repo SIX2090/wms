@@ -19,7 +19,11 @@ def fill_route(r):
     return r
 
 def main():
-    from app import app  # 本地导入拿路由表
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    app = load_synthetic_test_app().app
     routes = sorted({str(r) for r in app.url_map.iter_rules()
                      if '<' not in str(r) or 'int:' in str(r)})
     # 只测 GET 页面路由（排除 api/static/动作类）

@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（AfterSaleOutOrder 模型、AfterSaleOutOrderItem、
-#   各辅助函数 _get_order_list_filters / _apply_status_date_filters / api_error /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   _workbook_response / validate_excel_extension / validate_excel_size /
 #   _read_import_sheet / _get_excel_cell / _get_excel_number / _order_no_from_row 等）
 #   在各路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
@@ -31,6 +30,38 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import require_role
 from utils import round_money_product
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import location_management_enabled, price_dimension_enabled
+from models import (
+    AfterSaleOutOrder, AfterSaleOutOrderItem, Customer, DocumentPushLine, Material, OutOrder,
+    SalesOrder, StockTransaction, Unit,
+)
+from services.document_detail import _release_document_push_lines
+from services.document_filters import (
+    _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword,
+)
+from services.document_line_values import _clean_int
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
+)
+from services.import_rows import (
+    _find_or_create_customer, _find_or_create_material, _get_excel_cell, _get_excel_number,
+    _import_result, _parse_excel_date, _read_import_sheet, _workbook_response,
+)
+from services.material_payloads import serialize_material_with_stock
+from services.operation_history import get_recent_operation_logs
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities, resolve_request_warehouse,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    parse_date_value, parse_float_value, round_to_2_decimals, serialize_customer, serialize_unit,
+    validate_excel_extension, validate_excel_size,
+)
 
 
 def _after_sale_edit_line_id(value):
@@ -61,7 +92,6 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def after_sale_source_options():
-        from app import SalesOrder, OutOrder, Customer, api_error
         from sqlalchemy.orm import joinedload
         kind = request.args.get('type', 'sales')
         search = (request.args.get('search') or '').strip()
@@ -93,9 +123,6 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out')
     @login_required
     def after_sale_out_list():
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, Material,
-                         _apply_status_date_filters, _get_order_list_filters,
-                         _status_from_search_keyword)
         from sqlalchemy.orm import selectinload, joinedload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -152,8 +179,6 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/<int:id>')
     @login_required
     def after_sale_out_detail(id):
-        from app import (AfterSaleOutOrder, DocumentPushLine, get_recent_operation_logs,
-                         validate_inventory_warehouse, get_warehouse_stock_quantities)
         order = AfterSaleOutOrder.query.get_or_404(id)
         push_links = DocumentPushLine.query.filter_by(
             target_document_type='after_sale_out', target_document_id=order.id, status='active'
@@ -169,9 +194,6 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/<int:id>/print')
     @login_required
     def print_after_sale_out(id):
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, Material,
-                         _fmt_date, _material_row_common, _operator_name,
-                         _render_generic_document_print)
         from sqlalchemy.orm import selectinload, joinedload
         order = AfterSaleOutOrder.query.options(
             joinedload(AfterSaleOutOrder.operator),
@@ -228,17 +250,12 @@ def register_after_sale_out_routes(app):
     @login_required
     def after_sale_out_add_page():
         from datetime import datetime
-        from app import (Customer, Material, Unit, generate_order_no,
-                         get_active_warehouses, get_default_warehouse,
-                         get_warehouse_stock_quantities, location_management_enabled,
-                         serialize_customer, serialize_material_with_stock, serialize_unit)
         from sqlalchemy.orm import joinedload
         materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc()).limit(500).all()
         units = Unit.query.all()
         customers = Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all()
         order_no = generate_order_no('ASO')
         order_date = datetime.now().strftime('%Y-%m-%d')
-        from app import price_dimension_enabled
         prices_visible = price_dimension_enabled()
         as_add_wh = get_default_warehouse()
         as_add_stock_map = get_warehouse_stock_quantities(as_add_wh) if as_add_wh else None
@@ -260,14 +277,8 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/<int:id>/edit')
     @login_required
     def after_sale_out_edit_page(id):
-        from app import price_dimension_enabled
         prices_visible = price_dimension_enabled()
         from datetime import date
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, Customer,
-                         Material, Unit, get_active_warehouses, get_default_warehouse,
-                         get_warehouse_stock_quantities, location_management_enabled, serialize_customer,
-                         serialize_material_with_stock, serialize_unit,
-                         validate_inventory_warehouse, SalesOrder, OutOrder)
         from sqlalchemy.orm import joinedload
         order = AfterSaleOutOrder.query.options(
             joinedload(AfterSaleOutOrder.items).joinedload(AfterSaleOutOrderItem.material).joinedload(Material.unit)
@@ -326,13 +337,6 @@ def register_after_sale_out_routes(app):
     @web_document_idempotent
     def add_after_sale_out_order():
         from datetime import date
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine,
-                         Material, OutOrder, SalesOrder, _clean_int,
-                         assert_warehouse_active, api_error,
-                         generate_order_no, get_default_warehouse, location_management_enabled,
-                         log_operation,
-                         parse_date_value, parse_float_value, round_to_2_decimals,
-                         validate_inventory_warehouse)
         from flask_login import current_user
         try:
             payload = request.get_json(silent=True)
@@ -497,7 +501,6 @@ def register_after_sale_out_routes(app):
                 if quantity <= 0:
                     db.session.rollback()
                     return api_error(f'物料 {material_code} 的数量必须大于0')
-                from app import price_dimension_enabled
                 from utils import parse_non_negative_price
                 price, price_err = parse_non_negative_price(
                     item_data.get('price') if price_dimension_enabled() else None,
@@ -567,7 +570,6 @@ def register_after_sale_out_routes(app):
         return _finish_after_sale(AfterSaleOutOrder.query.get_or_404(id))
 
     def _finish_after_sale(order, *, saved_payload=None):
-        from app import api_error, log_operation
         try:
             error = post_after_sale_in_transaction(order)
             if error:
@@ -594,8 +596,6 @@ def register_after_sale_out_routes(app):
     @login_required
     def revert_after_sale_out_order(id):
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from app import (AfterSaleOutOrder, _acquire_order_write_lock, api_error,
-                         log_operation)
         # P2-3 收敛：反提交经同一入口，delta 取正与 complete 严格对称。
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
         from sqlalchemy.orm import selectinload
@@ -656,8 +656,6 @@ def register_after_sale_out_routes(app):
     def delete_after_sale_out_order(id):
         from services.draft_stock_guard import DraftStockConflict
         from datetime import datetime
-        from app import (AfterSaleOutOrder, StockTransaction, _acquire_order_write_lock,
-                         _release_document_push_lines, api_error, log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         order = AfterSaleOutOrder.query.get_or_404(id)
@@ -705,8 +703,6 @@ def register_after_sale_out_routes(app):
     def copy_after_sale_out_order(id):
         # Copy an after-sale outbound order into a new draft order.
         from datetime import date
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, api_error,
-                         assert_warehouse_active, generate_order_no, log_operation, round_to_2_decimals)
         from sqlalchemy.orm import joinedload
         from flask_login import current_user
         source = AfterSaleOutOrder.query.options(
@@ -791,9 +787,6 @@ def register_after_sale_out_routes(app):
     @login_required
     def batch_delete_after_sale_out():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, StockTransaction,
-                         _acquire_order_write_lock, api_error,
-                         _release_document_push_lines, log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot
         from sqlalchemy.orm import selectinload
         payload = request.get_json(silent=True) or {}
@@ -853,7 +846,6 @@ def register_after_sale_out_routes(app):
     @app.route('/export/template/after_sale_out')
     @login_required
     def export_after_sale_out_template():
-        from app import _workbook_response
         return _workbook_response(
             'after_sale_out_template.xlsx',
             '售后出库导入模板',
@@ -864,7 +856,6 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/download_template')
     @login_required
     def download_after_sale_out_template():
-        from app import _workbook_response
         return _workbook_response(
             'after_sale_out_template.xlsx',
             '售后出库导入模板',
@@ -877,12 +868,6 @@ def register_after_sale_out_routes(app):
     @require_role('warehouse')
     @login_required
     def import_after_sale_out():
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, _find_or_create_customer,
-                         _find_or_create_material, _get_excel_cell, _get_excel_number,
-                         _import_result, _order_no_from_row, _parse_excel_date,
-                         _read_import_sheet, api_error, location_management_enabled,
-                         resolve_request_warehouse, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size)
         from flask_login import current_user
         file = request.files.get('file')
         if not file:
@@ -912,7 +897,7 @@ def register_after_sale_out_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '售后出库单')
             if problem:
                 return jsonify(status='error', msg=problem), 400

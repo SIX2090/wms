@@ -8,29 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（InOrder 模型、InOrderItem、InOrderPrintTemplate、Material、
-#   Supplier、Customer、PurchaseOrder、PurchaseOrderItem、OutOrder、OutOrderItem、
-#   AfterSaleOutOrder、AfterSaleOutOrderItem、OperationLog、DocumentPushLine、
-#   WechatShareConfig、Unit、INBOUND_PUSH_TARGETS、STOCK_COMPARE_EPSILON、
-#   各辅助函数 api_error / generate_order_no / log_operation / parse_float_value /
-#   round_to_2_decimals / normalize_stock_quantity / get_active_warehouses /
-#   get_default_warehouse / validate_purchase_receive_quantity /
-#   purchase_in_order_requires_order /
-#   is_purchase_in_order /
-#   should_block_purchase_over_receive / update_purchase_order_status /
-#   assert_warehouse_active / is_future_date / parse_date_value / _clean_int /
-#   _acquire_order_write_lock / _source_has_active_push / _in_order_push_quantities /
-#   _in_order_push_source_type / _in_order_push_history / _push_target_url /
-#   _check_in_order_anomalies / _ai_llm_configured / _ai_call_llm_chat /
-#   _wechat_share_order / add_stock / deduct_stock / deduct_stock_atomic /
-#   update_location_inventory / location_management_enabled / allow_negative_stock /
-#   check_stock_sufficient / is_stock_sufficient / recalculate_order_total /
-#   get_default_print_template / _render_html_print_content / create_print_template /
-#   set_default_print_template / delete_print_template /
-#   _print_template_query_from_args / build_purchase_order_execution /
-#   get_recent_operation_logs / serialize_material / serialize_unit /
-#   serialize_customer / serialize_supplier 等）在各路由函数内延迟导入
-#   （请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_in_order_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -55,6 +33,64 @@ from services.web_document_idempotency import web_document_idempotent, web_docum
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
 
+from core.audit import get_request_ip, log_operation
+from core.responses import api_error
+from core.settings import (
+    allow_negative_stock, get_system_setting_bool, import_max_rows, location_management_enabled,
+    price_dimension_enabled, purchase_in_order_requires_order, resolve_document_batch_no,
+)
+from models import (
+    AfterSaleOutOrder, AfterSaleOutOrderItem, Contract, Customer, Department, DocumentPushLine,
+    ExcelPrintTemplate, InOrder, InOrderItem, InOrderPrintTemplate, Material, OperationLog, OutOrder,
+    OutOrderItem, PurchaseOrder, PurchaseOrderItem, SalesOrder, SalesOrderItem, StockTransaction,
+    Supplier, Unit, Warehouse, WechatShareConfig,
+)
+from services.document_detail import (
+    _purchase_returned_quantity_by_source_item, _release_document_push_lines,
+)
+from services.document_filters import (
+    _apply_header_or_item_contract_filters, _apply_in_order_search, _apply_order_partner_text_filter,
+    _apply_status_date_filters, _get_order_list_filters,
+)
+from services.document_line_values import _clean_int, is_future_date, resolve_item_contract
+from services.import_rows import _get_excel_cell, _read_import_sheet
+from services.in_order_completion import _active_in_order_push_lines, _source_has_active_push
+from services.incoming_links import (
+    _in_order_push_history, _in_order_push_quantities, _in_order_push_source_type, _push_target_url,
+    INBOUND_PUSH_TARGETS,
+)
+from services.material_payloads import serialize_material_with_stock
+from services.operation_history import get_recent_operation_logs, log_audit
+from services.order_anomalies import _check_in_order_anomalies
+from services.order_numbering import generate_order_no
+from services.purchase_fulfillment import (
+    _locked_purchase_push_items, _purchase_reservation_error, should_block_purchase_over_receive,
+    update_purchase_order_status,
+)
+from services.purchase_line_checks import (
+    is_purchase_in_order, validate_purchase_in_order_source, validate_purchase_receive_quantity,
+)
+from services.purchase_monitor import build_purchase_order_execution, purchase_order_status_label
+from services.sales_dispatch import sales_return_remaining_check, validate_sales_return_quantity
+from services.stock_primitives import (
+    _acquire_order_write_lock, _material_stock_unattributed, assert_warehouse_active,
+    get_active_warehouses, get_default_warehouse, get_warehouse_stock_quantities,
+    get_warehouse_stock_quantities_for_materials, resolve_request_warehouse,
+)
+from services.template_actions import (
+    _print_template_query_from_args, create_print_template, delete_print_template,
+    set_default_print_template,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
+from services.warehouse_validation import (
+    get_warehouse_query_options, validate_inventory_warehouse, validate_sales_warehouse,
+)
+from utils import (
+    get_default_print_template, is_stock_sufficient, normalize_stock_quantity, parse_date_value,
+    parse_float_value, recalculate_order_total, round_to_2_decimals, serialize_customer,
+    serialize_supplier, serialize_unit, STOCK_COMPARE_EPSILON,
+)
+
 
 _IN_ORDER_LIST_URLS = {
     '采购入库': '/in_order?type=purchase_in',
@@ -67,7 +103,6 @@ _IN_ORDER_LIST_URLS = {
 def _load_in_order_for_print(order_id):
     """预加载入库单打印/导出常用关联对象，避免逐行触发 N+1 查询。"""
     from sqlalchemy.orm import joinedload, selectinload
-    from app import InOrder, InOrderItem, Material, SalesOrderItem
     return InOrder.query.options(
         joinedload(InOrder.supplier),
         joinedload(InOrder.customer),
@@ -83,10 +118,6 @@ def _build_batch_in_order_select_all_query(payload, *, forced_status=None):
 
     多仓库环境下禁止无仓库条件的 select_all，避免跨仓批量审核/反审误伤其他仓库单据。
     """
-    from app import (
-        InOrder, Warehouse, _apply_in_order_search,
-        _warehouse_document_match_clause, parse_date_value,
-    )
     from services.warehouse_identity import resolve_warehouse_text
 
     query = InOrder.query
@@ -201,7 +232,6 @@ def get_reverted_in_order_ids(order_ids):
 
     回归测试：tests/test_reverted_in_order_badge.py。
     """
-    from app import StockTransaction
     ids = [i for i in (order_ids or []) if i is not None]
     if not ids:
         return set()
@@ -219,7 +249,6 @@ def get_reverted_in_order_ids(order_ids):
 
 def get_in_order_purchase_reservation_ids(order_ids):
     """批量找出关联有效采购明细且仍有收货预留的入库单，仅用于显示提示。"""
-    from app import InOrderItem, PurchaseOrder, PurchaseOrderItem
     ids = {i for i in (order_ids or []) if i is not None}
     if not ids:
         return set()
@@ -248,7 +277,6 @@ def _resolve_item_batch_no(value, previous=None):
     number, error = _parse_item_batch_no(value)
     if error or (not number and not previous):
         return number, error
-    from app import resolve_document_batch_no
     return resolve_document_batch_no(number, previous)
 
 
@@ -291,14 +319,12 @@ def _product_header_project(business_type, contract_no, project_name):
     """Fill a missing product-header project from an exact contract master match."""
     if business_type != '产品入库' or project_name or not contract_no:
         return project_name
-    from app import Contract
     contract = Contract.query.filter_by(contract_no=contract_no).first()
     return contract.project_name if contract else project_name
 
 
 def resolve_purchase_receipt_contract(number, project, contract_id=None, *, original_contract=None):
     """Resolve an entered receipt line in the document's existing write transaction."""
-    from app import Contract
 
     if not isinstance(number or '', str) or not isinstance(project or '', str):
         raise ValueError('合同编号和工程名称必须是文本')
@@ -412,7 +438,6 @@ def _build_in_order_excel(order, show_price=None):
 
     if show_price is None:
         if has_app_context():
-            from app import price_dimension_enabled
             show_price = price_dimension_enabled()
         else:
             show_price = True
@@ -534,13 +559,12 @@ def _notify_completed_in_order(order_id, order_no):
     from flask import current_app
     app_ref = current_app._get_current_object()
     try:
-        from app import WechatShareConfig, _async_wechat_share_on_complete
         with app_ref.app_context():
             config = WechatShareConfig.query.filter_by(
                 enabled=True, immediate_on_complete=True, share_in_order=True,
             ).first()
             if config:
-                _async_wechat_share_on_complete(app_ref, config.id, order_id, order_no)
+                app_ref.extensions['wms_share_completed_receipt'](app_ref, config.id, order_id, order_no)
     except Exception as exc:
         try:
             app_ref.logger.warning('入库已完成，即时分享未启动 order_id=%s error=%s',
@@ -563,9 +587,6 @@ def _finish_in_order(id, *, saved_payload=None):
     from flask_login import current_user
     from sqlalchemy.orm import selectinload
     from models import InOrder, InOrderItem, PurchaseOrderItem
-    from app import (_acquire_order_write_lock, _check_in_order_anomalies, api_error,
-                     generate_order_no, get_default_warehouse, is_future_date,
-                     log_operation, sales_return_remaining_check, validate_purchase_in_order_source)
     from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
     from services.in_order_completion import post_in_order_in_transaction
     # 预加载 items + material，消除 _check_in_order_anomalies 中的 N+1 查询
@@ -684,7 +705,11 @@ def _finish_saved_in_order(order, payload):
     return _finish_in_order(order.id, saved_payload=payload)
 
 
-def register_in_order_routes(app):
+def register_in_order_routes(
+    app, *,
+    _ai_call_llm_chat,
+    _ai_llm_configured,
+):
     @app.route('/debug/in_order/<order_no>')
     @login_required
     def debug_in_order(order_no):
@@ -696,7 +721,6 @@ def register_in_order_routes(app):
     @require_role('warehouse', 'purchase')
     @login_required
     def api_purchase_in_order_selectable():
-        from app import price_dimension_enabled
         prices_visible = price_dimension_enabled()
         """P1-7 采购退货出库：按单号/供应商搜索**已完成**的采购入库单，供退货选源。
 
@@ -706,9 +730,6 @@ def register_in_order_routes(app):
         后端在保存/完成时还会再校验一次（真闸）。
         """
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, InOrderItem, Material, Supplier,
-                         STOCK_COMPARE_EPSILON, _purchase_returned_quantity_by_source_item,
-                         round_to_2_decimals)
         from services.warehouse_identity import resolve_warehouse_text
         in_order_id = request.args.get('in_order_id', type=int) or 0
         supplier_id = request.args.get('supplier_id', type=int) or 0
@@ -788,13 +809,6 @@ def register_in_order_routes(app):
     @login_required
     def in_order_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InOrder, InOrderItem, Material, PurchaseOrderItem, SalesOrderItem, Supplier,
-                         _apply_header_or_item_contract_filters, _apply_in_order_search,
-                         _apply_order_partner_text_filter,
-                         _apply_status_date_filters, _get_order_list_filters,
-                         _warehouse_document_match_clause,
-                         get_default_warehouse, get_warehouse_query_options,
-                         purchase_order_status_label, resolve_request_warehouse)
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -959,12 +973,6 @@ def register_in_order_routes(app):
     def in_order_detail(id):
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (Customer, InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem,
-                         SalesOrderItem, Supplier, _in_order_push_history, _in_order_push_source_type,
-                         _in_order_push_quantities, build_purchase_order_execution, get_active_warehouses,
-                         get_default_warehouse, get_recent_operation_logs,
-                         location_management_enabled, validate_inventory_warehouse,
-                         get_warehouse_stock_quantities_for_materials)
         order = InOrder.query.options(
             joinedload(InOrder.supplier),
             joinedload(InOrder.customer),
@@ -1047,9 +1055,6 @@ def register_in_order_routes(app):
     @login_required
     def in_order_push_page(id):
         from sqlalchemy.orm import joinedload
-        from app import (Customer, Department, INBOUND_PUSH_TARGETS, InOrder, InOrderItem, Material,
-                         _in_order_push_quantities, _in_order_push_source_type,
-                         get_active_warehouses, normalize_stock_quantity)
         order = InOrder.query.options(
             joinedload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit)
         ).get_or_404(id)
@@ -1104,13 +1109,6 @@ def register_in_order_routes(app):
         import math
         from flask_login import current_user
         from sqlalchemy.orm import selectinload
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, Customer,
-                         Department, DocumentPushLine, INBOUND_PUSH_TARGETS,
-                         InOrder, OperationLog, OutOrder, OutOrderItem,
-                         _acquire_order_write_lock, _clean_int,
-                         _in_order_push_quantities, _in_order_push_source_type,
-                         _push_target_url, generate_order_no, get_request_ip, Material, normalize_stock_quantity,
-                         round_to_2_decimals, validate_inventory_warehouse, location_management_enabled)
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({'status': 'error', 'msg': '请求数据格式不正确'}), 400
@@ -1386,10 +1384,6 @@ def register_in_order_routes(app):
     @login_required
     def update_in_order(id):
         """Update the header fields of a draft inbound order."""
-        from app import (Customer, InOrder, Supplier, _clean_int, api_error, assert_warehouse_active,
-                         get_default_warehouse, is_future_date, location_management_enabled,
-                         log_operation, parse_date_value, recalculate_order_total,
-                         validate_inventory_warehouse)
         def fail(message, code=400):
             db.session.rollback()
             return api_error(message, code)
@@ -1503,12 +1497,6 @@ def register_in_order_routes(app):
     def in_order_add_page():
         from datetime import date, datetime
         from sqlalchemy.orm import joinedload
-        from app import (Contract, Customer, Material, Supplier, Unit, generate_order_no,
-                         get_active_warehouses, get_default_warehouse,
-                         get_warehouse_stock_quantities_for_materials, location_management_enabled,
-                         serialize_customer, serialize_material_with_stock, serialize_supplier,
-                         serialize_unit, validate_inventory_warehouse)
-        from app import InOrder, InOrderItem
         # P2 物料选择改服务端搜索：首屏不再把全部物料内联进页面（物料上万时
         # 首屏 HTML 体积与解析耗时随物料数线性增长）。只内联「初始缓存」：
         #   ① 编辑草稿单时，单据已有明细引用的物料必须在内（否则渲染不出名称）；
@@ -1573,7 +1561,6 @@ def register_in_order_routes(app):
             if stock_warehouse else None
         )
         order_date = datetime.now().strftime('%Y-%m-%d')
-        from app import price_dimension_enabled
         prices_visible = price_dimension_enabled()
         return render_template('in_order_add.html',
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
@@ -1640,7 +1627,6 @@ def register_in_order_routes(app):
     @require_role('warehouse')
     @login_required
     def in_order_save_result():
-        from app import InOrder
         return web_document_save_result('add_in_order', InOrder)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -1651,17 +1637,6 @@ def register_in_order_routes(app):
     def add_in_order():
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (_clean_int, _purchase_reservation_error, Customer, InOrder, InOrderItem, Material, PurchaseOrder,
-                         PurchaseOrderItem, SalesOrder, SalesOrderItem,
-                         api_error, assert_warehouse_active,
-                         generate_order_no, get_default_warehouse,
-                         is_future_date,
-                         location_management_enabled, log_operation,
-                         purchase_in_order_requires_order, recalculate_order_total,
-                         round_to_2_decimals, update_purchase_order_status,
-                         validate_inventory_warehouse,
-                         validate_purchase_receive_quantity,
-                         validate_sales_return_quantity)
         def fail(message, code=400):
             db.session.rollback()
             return api_error(message, code)
@@ -1850,7 +1825,6 @@ def register_in_order_routes(app):
                     parsed_supplier_id = int(supplier_id)
                 except (TypeError, ValueError):
                     return fail('请选择有效的供应商')
-                from app import Supplier
                 supplier_cls = locals().get('Supplier') or globals().get('Supplier')
                 if supplier_cls is not None:
                     supplier = db.session.get(supplier_cls, parsed_supplier_id)
@@ -1923,7 +1897,6 @@ def register_in_order_routes(app):
             source_sales_order_ids = set()
             existing_affected_purchase_order_ids = set()
             existing_material_counts = Counter(item.material_id for item in order.items) if order_id else Counter()
-            from app import price_dimension_enabled
             prices_visible = price_dimension_enabled()
             previous_prices = {str(row.id): (row.material_id, row.price, row.source_purchase_order_item_id)
                                for row in order.items} if order_id and not prices_visible else {}
@@ -2061,7 +2034,6 @@ def register_in_order_routes(app):
                         old_key = (material.id, item_data.get('batch_no'))
                         line_id = next((key for key, pair in original_batches.items() if pair == old_key), '')
                         if not line_id and not item_data.get('batch_no') and 'line_id' not in item_data:
-                            from app import get_system_setting_bool
                             if any(mid == material.id for mid, _ in original_batches.values()) and not get_system_setting_bool('batch_management_enabled'):
                                 return fail('原入库明细有批次号，请刷新后再保存', 409)
                     old_material, old_batch = original_batches.pop(line_id, (None, None))
@@ -2129,7 +2101,6 @@ def register_in_order_routes(app):
                 else:
                     order.purpose = '客供料入库' if all(supplied) else '含客供料的其他入库'
             if business_type == '销售退货入库':
-                from app import sales_return_remaining_check
                 db.session.flush()
                 db.session.expire(order, ['items'])
                 valid, message = sales_return_remaining_check(order)
@@ -2193,10 +2164,6 @@ def register_in_order_routes(app):
     @login_required
     def add_in_order_item(id):
         """Add a detail row to a pending inbound order."""
-        from app import (_acquire_order_write_lock, _purchase_reservation_error, InOrder, InOrderItem, Material,
-                         PurchaseOrderItem, api_error, is_purchase_in_order, log_operation,
-                         purchase_in_order_requires_order, recalculate_order_total, resolve_item_contract,
-                         round_to_2_decimals, update_purchase_order_status, validate_purchase_receive_quantity)
         order = InOrder.query.get_or_404(id)
         if order.business_type == '销售退货入库':
             return api_error('销售退货请从原出库明细编辑', 409)
@@ -2233,7 +2200,6 @@ def register_in_order_routes(app):
         if quantity <= 0:
             return api_error('数量必须大于0')
 
-        from app import price_dimension_enabled
         raw_price = request.form.get('price', 0) if price_dimension_enabled() else material.price or 0
         if raw_price in (None, ''):
             parsed_price = 0.0
@@ -2360,9 +2326,6 @@ def register_in_order_routes(app):
         """Batch add inbound detail rows. Format per line: code,quantity,price."""
         import zipfile
         from openpyxl.utils.exceptions import InvalidFileException
-        from app import (_acquire_order_write_lock, InOrder, InOrderItem, Material, api_error, is_purchase_in_order,
-                         log_operation, parse_float_value, purchase_in_order_requires_order,
-                         recalculate_order_total, round_to_2_decimals, resolve_item_contract)
         order = InOrder.query.get_or_404(id)
         if order.business_type == '销售退货入库':
             return api_error('销售退货请从原出库明细编辑', 409)
@@ -2381,7 +2344,6 @@ def register_in_order_routes(app):
         errors = []
         try:
             if file:
-                from app import _read_import_sheet, _get_excel_cell, import_max_rows
                 fields = ('code', 'quantity', 'price', 'batch', 'expiry', 'remark', 'box_no')
                 try:
                     sheet, columns, _ = _read_import_sheet(file, {
@@ -2513,8 +2475,6 @@ def register_in_order_routes(app):
     @login_required
     def delete_in_order_item(id, item_id):
         """Delete a detail row from a pending inbound order."""
-        from app import (_acquire_order_write_lock, _purchase_reservation_error, InOrder, InOrderItem, api_error,
-                         log_operation, recalculate_order_total, round_to_2_decimals, update_purchase_order_status)
         order = InOrder.query.get_or_404(id)
         if order.business_type == '销售退货入库':
             return api_error('销售退货请从原出库明细编辑', 409)
@@ -2583,10 +2543,6 @@ def register_in_order_routes(app):
     @login_required
     def update_in_order_item():
         """Update an inbound order item."""
-        from app import (_acquire_order_write_lock, _purchase_reservation_error, InOrder, InOrderItem,
-                         STOCK_COMPARE_EPSILON, api_error, is_purchase_in_order, log_operation,
-                         purchase_in_order_requires_order, recalculate_order_total, round_to_2_decimals,
-                         should_block_purchase_over_receive, update_purchase_order_status)
         from services.warehouse_stock_service import _recorded_quantity_matches
         item_id = request.form.get('id', type=int)
         if not item_id:
@@ -2621,7 +2577,6 @@ def register_in_order_routes(app):
             except ValueError as error:
                 return fail(str(error))
             requested_quantity = float(request.form.get('quantity', old_quantity))
-            from app import price_dimension_enabled
             requested_price = float(request.form.get('price', old_price)) if price_dimension_enabled() else old_price
             if not math.isfinite(requested_quantity) or not math.isfinite(requested_price):
                 return fail('数量和单价必须是有限数字')
@@ -2647,7 +2602,6 @@ def register_in_order_routes(app):
             return fail('采购入库必须关联采购订单，请从采购订单下推或选单生成入库单')
         source_item = item.source_purchase_order_item
         if source_item and quantity_changed:
-            from app import PurchaseOrder
             source_po = (
                 db.session.get(PurchaseOrder, source_item.purchase_order_id, populate_existing=True)
                 if source_item.purchase_order_id else None
@@ -2696,8 +2650,6 @@ def register_in_order_routes(app):
     def copy_in_order_to_out(id):
         """Copy an inbound order into a draft outbound order."""
         from datetime import date
-        from app import (InOrder, OutOrder, OutOrderItem, api_error, generate_order_no,
-                         log_operation, recalculate_order_total)
         in_order = InOrder.query.get_or_404(id)
         if in_order.business_type == '产品入库':
             return convert_in_order_to_out_order(id)
@@ -2761,15 +2713,9 @@ def register_in_order_routes(app):
     @web_document_command_idempotent
     def copy_in_order(id):
         """Copy an inbound order into a new draft inbound order."""
-        from app import get_system_setting_bool
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (_locked_purchase_push_items, _purchase_reservation_error,
-                         InOrder, InOrderItem, Material, PurchaseOrderItem, api_error,
-                         assert_warehouse_active, generate_order_no, log_operation,
-                         recalculate_order_total, round_to_2_decimals,
-                         update_purchase_order_status, validate_purchase_receive_quantity)
         source = InOrder.query.options(
             joinedload(InOrder.items).joinedload(InOrderItem.material),
             joinedload(InOrder.items).joinedload(InOrderItem.source_purchase_order_item).joinedload(PurchaseOrderItem.purchase_order),
@@ -2916,8 +2862,6 @@ def register_in_order_routes(app):
     @login_required
     def check_in_order_anomalies(id):
         """检查入库单异常，返回异常列表供前端确认。"""
-        from app import (InOrder, _ai_call_llm_chat, _ai_llm_configured,
-                         _check_in_order_anomalies, api_error)
         order = InOrder.query.get_or_404(id)
         if order.status != 'pending':
             return api_error('该入库单已提交，不能检查异常')
@@ -2963,17 +2907,6 @@ def register_in_order_routes(app):
     def update_completed_in_order(id):
         """Update a completed inbound order and adjust stock differences."""
         from sqlalchemy.orm import selectinload
-        from app import (DocumentPushLine, InOrder, InOrderItem, Material, OutOrderItem, PurchaseOrder, PurchaseOrderItem,
-                         STOCK_COMPARE_EPSILON, Warehouse, _acquire_order_write_lock,
-                         _active_in_order_push_lines, _material_stock_unattributed,
-                         _purchase_returned_quantity_by_source_item,
-                         allow_negative_stock, api_error,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         is_stock_sufficient,
-                         log_operation,
-                         recalculate_order_total, resolve_item_contract,
-                         normalize_stock_quantity, round_to_2_decimals,
-                         update_purchase_order_status)
         # P2-3 收敛：库存三账写入唯一入口（新增/减量/删除明细三路统一）。
         from services.warehouse_stock_service import apply_stock_delta, _recorded_quantity_matches
         order = InOrder.query.get_or_404(id)
@@ -3181,7 +3114,6 @@ def register_in_order_routes(app):
                     quantity = normalize_stock_quantity(quantity)
                     if quantity <= 0:
                         return fail(f'物料 {material_code} 的数量按两位小数计算后必须大于0')
-                    from app import price_dimension_enabled
                     raw_new_price = item_data.get('price', 0) if price_dimension_enabled() else material.price or 0
                     if raw_new_price in (None, ''):
                         price = 0.0
@@ -3291,7 +3223,6 @@ def register_in_order_routes(app):
                             # a tiny delta to zero inside the inventory write service.
                             new_qty = old_qty
                         old_price = float(item.price or 0)
-                        from app import price_dimension_enabled
                         raw_edit_price = item_data.get('price', old_price) if price_dimension_enabled() else old_price
                         if raw_edit_price in (None, ''):
                             new_price = 0.0
@@ -3482,10 +3413,6 @@ def register_in_order_routes(app):
     def delete_in_order(id):
         from services.draft_stock_guard import DraftStockConflict
         from sqlalchemy.orm import selectinload
-        from app import (_purchase_reservation_error, InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem, StockTransaction,
-                         _acquire_order_write_lock,
-                         _source_has_active_push, api_error, log_operation,
-                         round_to_2_decimals, update_purchase_order_status)
         order = InOrder.query.get_or_404(id)
         if _source_has_active_push(id):
             return jsonify({'status': 'error', 'msg': '该入库单存在有效下推单据，不能删除；请先处理下游草稿。'}), 409
@@ -3541,10 +3468,8 @@ def register_in_order_routes(app):
                     in_order_id=order.id
                 ).delete(synchronize_session=False)
             if order.business_type == '销售退货入库':
-                from app import _release_document_push_lines
                 _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
             if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
-                from app import _release_document_push_lines
                 _release_document_push_lines('subcontract_return', order.id, '删除委外退料草稿')
             db.session.delete(order)
             for purchase_order in PurchaseOrder.query.filter(PurchaseOrder.id.in_(affected_purchase_order_ids)).all():
@@ -3567,13 +3492,6 @@ def register_in_order_routes(app):
     @login_required
     def revert_in_order(id):
         from sqlalchemy.orm import selectinload
-        from app import (InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem, StockTransaction,
-                         Warehouse, _acquire_order_write_lock, _material_stock_unattributed,
-                         _source_has_active_push, allow_negative_stock, api_error,
-                         get_warehouse_stock_quantities,
-                         is_stock_sufficient,
-                         log_operation, normalize_stock_quantity, recalculate_order_total,
-                         update_purchase_order_status)
         # P2-3 收敛：反提交经同一入口，delta 取负与 complete 严格对称。
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
@@ -3738,10 +3656,6 @@ def register_in_order_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import selectinload
-        from app import (DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem,
-                         _acquire_order_write_lock, api_error, generate_order_no,
-                         get_default_warehouse, location_management_enabled,
-                         log_operation, round_to_2_decimals, validate_sales_warehouse)
         in_order = InOrder.query.get_or_404(id)
 
         if in_order.status != 'completed':
@@ -3875,9 +3789,6 @@ def register_in_order_routes(app):
     def batch_delete_in_order():
         from services.draft_stock_guard import DraftStockConflict
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (_purchase_reservation_error, InOrder, PurchaseOrder, StockTransaction, _acquire_order_write_lock,
-                         _source_has_active_push, api_error, log_operation,
-                         round_to_2_decimals, update_purchase_order_status)
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]
@@ -3955,10 +3866,8 @@ def register_in_order_routes(app):
                         in_order_id=order.id
                     ).delete(synchronize_session=False)
                 if order.business_type == '销售退货入库':
-                    from app import _release_document_push_lines
                     _release_document_push_lines('sales_return', order.id, '删除销售退货草稿')
                 if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 '):
-                    from app import _release_document_push_lines
                     _release_document_push_lines('subcontract_return', order.id, '删除委外退料草稿')
                 db.session.delete(order)
                 # 每张单据独立提交，保证单点失败仅回滚自身
@@ -4024,15 +3933,6 @@ def register_in_order_routes(app):
     def batch_complete_in_order():
         from sqlalchemy.orm import joinedload, selectinload
         from flask_login import current_user
-        from app import (InOrder, InOrderItem, PurchaseOrder,
-                         _acquire_order_write_lock, _check_in_order_anomalies,
-                         _wechat_share_order, api_error, assert_warehouse_active,
-                         generate_order_no, get_default_warehouse, is_future_date,
-                         location_management_enabled, log_operation, round_to_2_decimals,
-                         sales_return_remaining_check,
-                         update_purchase_order_status,
-                         validate_purchase_in_order_source,
-                         validate_purchase_receive_quantity)
         # P2-3 收敛：批量完成与 complete_in_order 共用同一写入入口。
         from services.document_edit_guard import verify_document_revision
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
@@ -4306,12 +4206,6 @@ def register_in_order_routes(app):
     @login_required
     def batch_revert_in_order():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InOrder, PurchaseOrder, StockTransaction, Warehouse,
-                         _acquire_order_write_lock, _material_stock_unattributed,
-                         _source_has_active_push, allow_negative_stock, api_error,
-                         get_warehouse_stock_quantities, is_stock_sufficient,
-                         log_operation, normalize_stock_quantity, recalculate_order_total,
-                         update_purchase_order_status)
         # P2-3 收敛：批量反审与 revert_in_order 共用同一写入入口。
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock
@@ -4504,7 +4398,6 @@ def register_in_order_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_print_in_order():
-        from app import api_error
         from pydantic import ValidationError
         from services.lookup_input import InboundSelection
         payload = request.get_json(silent=True) if request.is_json else {'ids': request.form.getlist('ids')}
@@ -4522,7 +4415,6 @@ def register_in_order_routes(app):
             return api_error('请选择要打印的入库单')
         if len(ids) > 100:
             return api_error('单次批量打印不能超过 100 条')
-        from app import InOrder
         orders = InOrder.query.filter(InOrder.id.in_(ids)).all()
         if not orders:
             return api_error('未找到符合条件的入库单')
@@ -4551,7 +4443,6 @@ def register_in_order_routes(app):
         import io
         from openpyxl import Workbook
         from flask import send_file
-        from app import api_error
         from pydantic import ValidationError
         from services.lookup_input import InboundSelection
         payload = request.get_json(silent=True) if request.is_json else {'ids': request.form.getlist('ids')}
@@ -4566,7 +4457,6 @@ def register_in_order_routes(app):
         if len(ids) > 1000:
             return api_error('单次批量导出不能超过 1000 条')
         from sqlalchemy.orm import joinedload
-        from app import InOrder, InOrderItem, Material, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         query = db.session.query(InOrder, InOrderItem).outerjoin(
@@ -4634,11 +4524,8 @@ def register_in_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def preview_in_order_template(id):
-        from app import (InOrderPrintTemplate,
-                         get_default_print_template)
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
-            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
             return jsonify({'status': 'success', 'type': 'html', 'content': render_template(
                 'product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))})
@@ -4662,11 +4549,8 @@ def register_in_order_routes(app):
     def _render_in_order_print(id):
         # PRINT-ROUTING-F01-P3：抽出的未装饰实现，供 /print（ptoken 免登录）复用，
         # 避免直接调用带 @login_required 的视图函数导致 ptoken 通过外层仍被内层重定向。
-        from app import (InOrderPrintTemplate,
-                         get_default_print_template)
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
-            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
             return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))
         template = get_default_print_template(InOrderPrintTemplate)
@@ -4693,7 +4577,6 @@ def register_in_order_routes(app):
     @login_required
     def print_in_order_excel(id):
         """按用户选定（或默认）Excel 打印模板填充并下载；无模板时回退内置版式。"""
-        from app import ExcelPrintTemplate, InOrderPrintTemplate, api_error, price_dimension_enabled
         from doc_print_excel import get_disabled_print_template_ids
         from print_display import PrintFieldError, _field_paths, _project
         from utils import resolve_print_template
@@ -4766,7 +4649,6 @@ def register_in_order_routes(app):
     @login_required
     def in_order_print_templates_json():
         """返回可选的 Excel 打印模板列表（用于打印时选择模板）。"""
-        from app import InOrderPrintTemplate
         templates = InOrderPrintTemplate.query.filter_by(template_type='excel').order_by(
             InOrderPrintTemplate.is_default.desc(), InOrderPrintTemplate.updated_at.desc()
         ).all()
@@ -4786,7 +4668,6 @@ def register_in_order_routes(app):
     def download_in_order_print_template(template_id):
         """下载指定打印模板的 Excel 文件。"""
         import os
-        from app import InOrderPrintTemplate, api_error
         from print_fill import template_file_abspath
         template = InOrderPrintTemplate.query.get_or_404(template_id)
         if not template.excel_template_path:
@@ -4809,7 +4690,6 @@ def register_in_order_routes(app):
     def print_in_order_direct(id):
         order = _load_in_order_for_print(id)
         if order.business_type == '产品入库':
-            from app import price_dimension_enabled
             from services.product_receipt_print import product_receipt_pages
             return render_template('product_receipt_print.html', order=order, pages=product_receipt_pages(order, show_price=price_dimension_enabled()))
         return render_template('print_in.html', order=order, sales_return_sources=_in_order_sales_sources(order))
@@ -4820,7 +4700,6 @@ def register_in_order_routes(app):
     def print_in_order_labels():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import InOrderItem, Material, price_dimension_enabled
         from services.material_label import material_label_qr
         from routes.label import _label_stock_context
         show_price = price_dimension_enabled()
@@ -4878,7 +4757,6 @@ def register_in_order_routes(app):
             if (request.args.get('embedded') or '').strip() == '1':
                 params['embedded'] = '1'
             return redirect(url_for('print_templates', **params))
-        from app import InOrderPrintTemplate, _print_template_query_from_args
         from utils import get_default_print_template
         query, filters, sort_by, sort_order = _print_template_query_from_args(InOrderPrintTemplate)
         templates = query.all()
@@ -4889,7 +4767,6 @@ def register_in_order_routes(app):
     @app.route('/in_order_print_template/add', methods=['POST'])
     @login_required
     def add_in_order_print_template():
-        from app import InOrderPrintTemplate, create_print_template
         return create_print_template(InOrderPrintTemplate, 'in_order_template')
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -4897,7 +4774,6 @@ def register_in_order_routes(app):
     @login_required
     @require_role('warehouse')
     def set_default_in_order_print_template(template_id):
-        from app import InOrderPrintTemplate, log_audit, log_operation, set_default_print_template
         tpl = db.session.get(InOrderPrintTemplate, template_id)
         resp = set_default_print_template(InOrderPrintTemplate, template_id)
         if tpl is not None:
@@ -4910,7 +4786,6 @@ def register_in_order_routes(app):
     @login_required
     @require_role('warehouse')
     def delete_in_order_print_template(template_id):
-        from app import InOrderPrintTemplate, delete_print_template, log_audit, log_operation
         tpl = db.session.get(InOrderPrintTemplate, template_id)
         tpl_name = tpl.name if tpl else str(template_id)
         resp = delete_print_template(InOrderPrintTemplate, template_id)
@@ -4927,7 +4802,6 @@ def register_in_order_routes(app):
         import io
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
-        from app import InOrder, InOrderItem, Material, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         order = InOrder.query.options(

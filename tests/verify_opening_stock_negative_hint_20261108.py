@@ -57,7 +57,7 @@ def main():
     backend = (root / 'app/routes/opening_stock.py').read_text(encoding='utf-8-sig')
     if f"OPENING_STOCK_PURGE_PHRASE = '{PURGE_PHRASE}'" not in backend:
         raise AssertionError('后端确认短语已变更，请同步本合成夹具的 PURGE_PHRASE')
-    source = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    source = ast.parse((root / 'app/services/opening_lines.py').read_text(encoding='utf-8-sig'))
     stock_primitives = ast.parse((root / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
     opening_routes = ast.parse(backend)
     utils = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))

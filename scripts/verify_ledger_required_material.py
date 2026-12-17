@@ -127,12 +127,11 @@ try:
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
 
-    import importlib
-    for mod_name in list(sys.modules):
-        if mod_name == 'app' or mod_name.startswith('app.'):
-            del sys.modules[mod_name]
-
-    import app as wms_app
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms_app = load_synthetic_test_app()
     flask_app = wms_app.app
     flask_app.config['TESTING'] = True
     flask_app.config['WTF_CSRF_ENABLED'] = False

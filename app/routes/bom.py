@@ -10,8 +10,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（BOM、BOMItem、ProductionRequisition、ProductionRequisitionItem、
-#   各辅助函数 _bom_query_from_args / _render_bom_form / serialize_bom /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   calculate_bom_cost_value / _material_from_payload / _clean_int /
 #   _material_row_common / _render_generic_document_print / _fmt_date / api_error /
 #   generate_order_no / log_operation 等）在各路由函数内延迟导入（请求期才执行），
@@ -32,6 +31,29 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import require_role
 from utils import round_money_product
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import location_management_enabled, price_dimension_enabled
+from models import (
+    BOM, BOMItem, Material, ProductionRequisition, ProductionRequisitionItem, Unit, WorkOrder,
+)
+from services.bom_values import _bom_query_from_args, calculate_bom_cost_value
+from services.document_forms import _render_bom_form
+from services.document_line_values import _clean_int, _material_from_payload
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _render_generic_document_print,
+)
+from services.import_rows import reuse_material_by_name_spec
+from services.order_numbering import generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+    resolve_request_warehouse,
+)
+from utils import (
+    parse_float_value, round_to_2_decimals, serialize_bom, validate_excel_extension,
+    validate_excel_size,
+)
 
 
 class BomSaveRequest(BaseModel):
@@ -66,7 +88,6 @@ class BomHeaderRequest(BaseModel):
 
 
 def _bom_deletion_error(bom):
-    from app import BOM, ProductionRequisition, WorkOrder
     if ProductionRequisition.query.filter_by(bom_id=bom.id).first():
         return f'BOM {bom.bom_no} 已被领料单引用，不能删除，请停用'
     if BOM.query.filter_by(parent_bom_id=bom.id).first():
@@ -91,14 +112,10 @@ def _bom_line_id(value):
     return identity
 
 
-def _bom_recorded_values_known(item):
-    values = (item.quantity, item.unit_cost, item.total_cost)
-    return (all(value is not None and math.isfinite(value) for value in values)
-            and item.quantity > 0 and item.unit_cost >= 0 and item.total_cost >= 0)
+from services.bom_values import _bom_recorded_values_known
 
 
 def _bom_lock_current(bom):
-    from app import BOM, _acquire_order_write_lock
     from sqlalchemy.orm import selectinload
     locked, ok = _acquire_order_write_lock(BOM, bom.id, bom.status, selectinload(BOM.items))
     return locked if ok else None
@@ -148,7 +165,6 @@ def _check_bom_cycle_for_product(product_code, direct_child_codes, *, exclude_bo
     for child_code in clean_children:
         if child_code == norm_product:
             raise ValueError(f'物料 {child_code} 不能引用成品自身')
-    from app import BOM
     if not hasattr(BOM.query, 'all'):
         return
     active_boms = BOM.query.filter(db.or_(BOM.status == 'active', BOM.status.is_(None))).all()
@@ -181,7 +197,6 @@ def _check_bom_cycle_for_product(product_code, direct_child_codes, *, exclude_bo
 
 
 def _ordinary_kit(bom, warehouse, sets):
-    from app import BOM, BOMItem, Material
     from sqlalchemy.orm import joinedload, selectinload
     from services.production_reconciliation import calculate_bom_kitting
     active = BOM.query.filter_by(status='active').options(
@@ -191,7 +206,6 @@ def _ordinary_kit(bom, warehouse, sets):
 
 
 def _prepare_bom_items(items, *, existing_items=None, product_code=None):
-    from app import Unit, _material_from_payload, round_to_2_decimals
     norm_product = (product_code or '').strip().lower()
     prepared = []
     for index, raw in enumerate(items, 1):
@@ -285,8 +299,6 @@ def register_bom_routes(app):
     @app.route('/bom')
     @login_required
     def bom_list():
-        from app import (Unit, _bom_query_from_args, get_active_warehouses,
-                         get_default_warehouse, location_management_enabled, serialize_bom)
         query, filters, sort_by, sort_order = _bom_query_from_args()
         boms = query.all()
         units = Unit.query.all()
@@ -306,7 +318,6 @@ def register_bom_routes(app):
     @login_required
     def api_bom_kitting(bom_id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import BOM, BOMItem, Material, api_error, resolve_request_warehouse
         bom = BOM.query.options(
             selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
             selectinload(BOM.items).joinedload(BOMItem.unit),
@@ -332,7 +343,6 @@ def register_bom_routes(app):
     @app.route('/api/bom/where_used', methods=['GET'])
     @login_required
     def api_bom_where_used():
-        from app import api_error
         from services.production_reconciliation import find_boms_using_material
         raw_mid = (request.args.get('material_id') or '').strip()
         keyword = (request.args.get('keyword') or '').strip()
@@ -350,7 +360,6 @@ def register_bom_routes(app):
     @login_required
     def bom_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import BOM, BOMItem, Material, _render_bom_form
         bom = BOM.query.options(
             selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
             selectinload(BOM.items).joinedload(BOMItem.unit)
@@ -362,8 +371,6 @@ def register_bom_routes(app):
     def print_bom(id):
         from datetime import datetime
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (BOM, BOMItem, Material, _fmt_date, _material_row_common,
-                         _render_generic_document_print)
         bom = BOM.query.options(
             selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
             selectinload(BOM.items).joinedload(BOMItem.unit)
@@ -413,7 +420,6 @@ def register_bom_routes(app):
     @app.route('/bom/add', methods=['GET'])
     @login_required
     def bom_add_page():
-        from app import _render_bom_form
         return _render_bom_form()
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
@@ -422,9 +428,6 @@ def register_bom_routes(app):
     @login_required
     @web_document_idempotent
     def save_bom_table():
-        from app import (BOM, BOMItem, _clean_int, _material_from_payload,
-                         api_error, calculate_bom_cost_value, generate_order_no,
-                         log_operation, parse_float_value, round_to_2_decimals)
         data = request.get_json(silent=True)
         try:
             if isinstance(data, dict) and data.get('order_id') == '':
@@ -556,7 +559,6 @@ def register_bom_routes(app):
     @login_required
     @web_document_idempotent
     def add_bom():
-        from app import BOM, api_error, generate_order_no, log_operation
         try:
             product_code = (request.form.get('product_code') or '').strip()
             product_name = (request.form.get('product_name') or '').strip()
@@ -597,7 +599,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def update_bom(id):
-        from app import BOM, api_error
         bom = BOM.query.get_or_404(id)
         try:
             data = BomHeaderRequest.model_validate(
@@ -643,8 +644,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def add_bom_item(id):
-        from app import (BOM, BOMItem, Material, Unit, api_error,
-                         calculate_bom_cost_value, parse_float_value, round_to_2_decimals)
         bom = BOM.query.get_or_404(id)
         try:
             material_code = (request.form.get('material_code') or '').strip()
@@ -709,7 +708,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def delete_bom_item(id, item_id):
-        from app import BOM, BOMItem, api_error, calculate_bom_cost_value
         item = BOMItem.query.get_or_404(item_id)
         if item.bom_id != id:
             return api_error('BOM')
@@ -739,7 +737,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def delete_bom(id):
-        from app import BOM, BOMItem, api_error
         bom = BOM.query.get_or_404(id)
         bom = _bom_lock_current(bom)
         if bom is None:
@@ -769,7 +766,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def batch_delete_bom():
-        from app import BOM, BOMItem, api_error
         try:
             ids = list(dict.fromkeys(BomDeleteRequest.model_validate(request.get_json(silent=True)).ids))
         except ValidationError:
@@ -804,7 +800,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def calculate_bom_cost(id):
-        from app import BOM, api_error, calculate_bom_cost_value
         bom = BOM.query.get_or_404(id)
         bom = _bom_lock_current(bom)
         if bom is None:
@@ -823,7 +818,6 @@ def register_bom_routes(app):
     def export_bom():
         import io
         from openpyxl import Workbook
-        from app import _bom_query_from_args, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         wb = Workbook()
@@ -857,10 +851,6 @@ def register_bom_routes(app):
     @require_role('production')
     @login_required
     def import_bom():
-        from app import (BOM, BOMItem, Material, Unit, api_error,
-                         calculate_bom_cost_value, generate_order_no,
-                         round_to_2_decimals, reuse_material_by_name_spec,
-                         validate_excel_extension, validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的 BOM 文件')
@@ -1128,8 +1118,6 @@ def register_bom_routes(app):
     @web_document_command_idempotent
     def create_requisition_from_bom(bom_id):
         from flask_login import current_user
-        from app import (BOM, ProductionRequisition, ProductionRequisitionItem, api_error,
-                         generate_order_no, resolve_request_warehouse, location_management_enabled)
         bom = BOM.query.get_or_404(bom_id)
         bom = _bom_lock_current(bom)
         if bom is None:

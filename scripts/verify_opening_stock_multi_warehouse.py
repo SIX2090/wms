@@ -121,7 +121,7 @@ require(
 )
 
 # 2. _opening_stock_payload_from_request
-payload_body = extract_function(APP_PY, "_opening_stock_payload_from_request")
+payload_body = extract_function((ROOT / "app/services/opening_lines.py").read_text(encoding="utf-8"), "_opening_stock_payload_from_request")
 require(
     "warehouse_id = request.form.get('warehouse_id'" in payload_body,
     "payload 解析 warehouse_id"
@@ -140,7 +140,7 @@ require(
 )
 
 # 3. _apply_opening_stock_balance
-apply_body = extract_function(APP_PY, "_apply_opening_stock_balance")
+apply_body = extract_function((ROOT / "app/services/opening_lines.py").read_text(encoding="utf-8"), "_apply_opening_stock_balance")
 require(
     "warehouse=None" in apply_body,
     "_apply_opening_stock_balance 接收 warehouse 参数"
@@ -236,14 +236,12 @@ try:
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
 
-    # 重置模块加载，强制使用内存库
-    import importlib
-    for mod_name in list(sys.modules):
-        if mod_name == 'app' or mod_name.startswith('app.'):
-            del sys.modules[mod_name]
-
     # import app/app.py 模块（其内含 Flask 实例 app）
-    import app as wms_app  # noqa: E402
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms_app = load_synthetic_test_app()
     flask_app = wms_app.app
     flask_app.config['TESTING'] = True
     flask_app.config['WTF_CSRF_ENABLED'] = False

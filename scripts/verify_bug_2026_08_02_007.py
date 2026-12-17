@@ -30,7 +30,11 @@ APP_DIR = ROOT / "app"
 sys.path.insert(0, str(APP_DIR))
 os.chdir(APP_DIR)
 
-import app as app_module  # noqa: E402
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app_module = load_synthetic_test_app()
 from app import db  # noqa: E402
 
 flask_app = app_module.app
@@ -96,14 +100,14 @@ record(
 )
 
 # 3. _create_adjustment_drafts_from_check 传递 warehouse
-body_cdf = _func_body("_create_adjustment_drafts_from_check")
+body_cdf = _func_body("_create_adjustment_drafts_from_check", "app/services/inventory_checks.py")
 record(
     "S5-check-draft-warehouse",
     "warehouse=getattr(check, 'warehouse', None)" in body_cdf,
     "_create_adjustment_drafts_from_check 传递 warehouse 到调整草稿",
 )
 
-body_cds = _func_body("_create_adjustment_drafts_from_check_scan")
+body_cds = _func_body("_create_adjustment_drafts_from_check_scan", "app/services/inventory_checks.py")
 record(
     "S6-check-scan-draft-warehouse",
     "warehouse=getattr(check, 'warehouse', None)" in body_cds,

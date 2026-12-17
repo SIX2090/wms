@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（AdjustmentOrder 模型、AdjustmentOrderItem、Material、Unit、
-#   Warehouse、各辅助函数 _get_order_list_filters / _apply_status_date_filters /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   _status_from_search_keyword / generate_order_no / serialize_material /
 #   get_active_warehouses / get_default_warehouse / _serialize_adjustment_item_for_form /
 #   _material_row_common / _render_generic_document_print / _fmt_date / _operator_name /
@@ -34,6 +33,42 @@ from services.import_validation import InactiveMaterialImportError
 from services.stocktake import STOCKTAKE_SOURCES, stocktake_adjustment_history
 from services.web_document_idempotency import web_document_idempotent, stage_document_response
 from utils import require_role
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import (
+    allow_negative_location_stock, allow_negative_stock, location_management_enabled,
+)
+from models import (
+    AdjustmentOrder, AdjustmentOrderItem, InventoryCheck, InventoryCheckScan, LocationInventory,
+    Material, StockTransaction, Unit, Warehouse,
+)
+from services.document_filters import (
+    _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword,
+)
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
+)
+from services.import_rows import (
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _read_import_sheet, _workbook_response,
+)
+from services.material_payloads import (
+    _serialize_adjustment_item_for_form, serialize_material_with_stock,
+    serialize_material_without_stock,
+)
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, _material_stock_unattributed, get_active_warehouses,
+    get_default_warehouse, get_warehouse_stock_quantities, resolve_inventory_warehouse_id,
+    resolve_request_warehouse,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
+from services.warehouse_validation import get_warehouse_query_options, validate_inventory_warehouse
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, round_to_2_decimals, validate_excel_extension,
+    validate_excel_size,
+)
 
 
 _DELETABLE_ADJUSTMENT_STATUSES = ('pending', 'cancelled')
@@ -73,10 +108,6 @@ def register_adjustment_routes(app):
     @login_required
     def adjustment_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (AdjustmentOrder, AdjustmentOrderItem, Material,
-                         _apply_status_date_filters, _get_order_list_filters,
-                         _status_from_search_keyword, _warehouse_document_match_clause,
-                         get_default_warehouse, get_warehouse_query_options, resolve_request_warehouse)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed', 'cancelled'))
         adjustment_type = (request.args.get('adjustment_type') or '').strip()
         page = max(1, request.args.get('page', default=1, type=int))
@@ -128,7 +159,6 @@ def register_adjustment_routes(app):
             'adjustment_type': adjustment_type,
             'warehouse_id': warehouse.id if warehouse else '',
         }
-        from app import StockTransaction
         posted_ids = {row.reference_id for row in db.session.query(StockTransaction.reference_id).filter(
             StockTransaction.reference_type == 'adjustment',
             StockTransaction.reference_id.in_([order.id for order in adjustments])).distinct()}
@@ -143,9 +173,6 @@ def register_adjustment_routes(app):
         """库存调整表格编辑页面"""
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (AdjustmentOrder, Material, Unit, generate_order_no, get_active_warehouses,
-                         get_default_warehouse, location_management_enabled,
-                         serialize_material_without_stock)
         adjustment_no = generate_order_no('ADJ')
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         # BUG-2026-10-17-015-F07：新增调整单尚未选仓，按用户决定不展示库存。
@@ -178,11 +205,6 @@ def register_adjustment_routes(app):
         """库存调整单详情和草稿编辑页面"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (AdjustmentOrder, AdjustmentOrderItem, Material, Unit,
-                         _serialize_adjustment_item_for_form, get_active_warehouses,
-                         get_default_warehouse, get_warehouse_stock_quantities,
-                         location_management_enabled, resolve_inventory_warehouse_id,
-                         serialize_material_with_stock, validate_inventory_warehouse)
         adjustment = AdjustmentOrder.query.options(
             joinedload(AdjustmentOrder.operator),
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.material).joinedload(Material.unit),
@@ -198,7 +220,6 @@ def register_adjustment_routes(app):
         # BUG-2026-08-02-015：调整单仓库必填，仅列出启用仓库并预选默认仓库
         warehouses = get_active_warehouses()
         source_locked = adjustment.source_type in STOCKTAKE_SOURCES
-        from app import InventoryCheck, InventoryCheckScan
         source_check = None
         source_scan = None
         if adjustment.source_id and adjustment.source_type == 'check':
@@ -234,9 +255,6 @@ def register_adjustment_routes(app):
     @login_required
     def print_adjustment(id):
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (AdjustmentOrder, AdjustmentOrderItem, Material,
-                         _fmt_date, _material_row_common, _operator_name,
-                         _render_generic_document_print)
         adjustment = AdjustmentOrder.query.options(
             joinedload(AdjustmentOrder.operator),
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.material).joinedload(Material.unit),
@@ -301,12 +319,6 @@ def register_adjustment_routes(app):
     def add_adjustment():
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (AdjustmentOrder, AdjustmentOrderItem, Material, allow_negative_stock,
-                         api_error, generate_order_no, get_default_warehouse,
-                         get_warehouse_stock_quantities, is_stock_sufficient,
-                         location_management_enabled, log_operation,
-                         normalize_stock_quantity, round_to_2_decimals,
-                         validate_inventory_warehouse, _material_stock_unattributed)
         # Support both JSON and form data
         if request.is_json:
             from request_input import AdjustmentSaveInput, json_object_body
@@ -438,7 +450,6 @@ def register_adjustment_routes(app):
                     return api_error('调整日期不能晚于今天')
 
             if order_id and stocktake_adjustment_history(adjustment.id):
-                from app import resolve_inventory_warehouse_id
                 old_wh_id = resolve_inventory_warehouse_id(adjustment.warehouse)
                 if parsed_date is not None and adjustment.date and parsed_date != adjustment.date:
                     db.session.rollback()
@@ -460,7 +471,6 @@ def register_adjustment_routes(app):
             if not adjustment.operator_id:
                 adjustment.operator_id = current_user.id
 
-            from app import LocationInventory, allow_negative_location_stock
             use_location = location_management_enabled()
             wh_stock_map = get_warehouse_stock_quantities(wh_obj)
 
@@ -633,7 +643,6 @@ def register_adjustment_routes(app):
         return _finish_adjustment(AdjustmentOrder.query.get_or_404(id))
 
     def _finish_adjustment(adjustment, *, saved_payload=None):
-        from app import api_error, log_operation, validate_inventory_warehouse
         try:
             error = complete_pending_adjustment(
                 adjustment, validate_inventory_warehouse=validate_inventory_warehouse)
@@ -659,8 +668,6 @@ def register_adjustment_routes(app):
     @login_required
     def revert_adjustment(id):
         from sqlalchemy.orm import selectinload
-        from app import (AdjustmentOrder, _acquire_order_write_lock, api_error,
-                         log_operation)
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_adjustment_stock
         adjustment = AdjustmentOrder.query.get_or_404(id)
@@ -681,7 +688,6 @@ def register_adjustment_routes(app):
                 db.session.rollback()
                 return api_error(recorded_result[1])
             if recorded_result is None:
-                from app import StockTransaction, Warehouse, resolve_inventory_warehouse_id
                 revert_warehouse = adjustment.warehouse
                 txns = (StockTransaction.query.filter_by(reference_type='adjustment', reference_id=adjustment.id)
                         .order_by(StockTransaction.id).all())
@@ -753,7 +759,6 @@ def register_adjustment_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_adjustment(id):
-        from app import AdjustmentOrder, _acquire_order_write_lock, api_error, log_operation
 
         adjustment = AdjustmentOrder.query.get_or_404(id)
         if adjustment.status not in _DELETABLE_ADJUSTMENT_STATUSES:
@@ -784,7 +789,6 @@ def register_adjustment_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_adjustment():
-        from app import AdjustmentOrder, _acquire_order_write_lock, api_error, log_operation
 
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
@@ -838,10 +842,6 @@ def register_adjustment_routes(app):
     @login_required
     def export_adjustment():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (AdjustmentOrder, AdjustmentOrderItem, Material, _apply_status_date_filters,
-                         _get_order_list_filters, _status_from_search_keyword,
-                         _warehouse_document_match_clause, _workbook_response,
-                         resolve_request_warehouse)
         rows = []
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed', 'cancelled'))
         adjustment_type_filter = (request.args.get('adjustment_type') or '').strip()
@@ -855,7 +855,6 @@ def register_adjustment_routes(app):
         query = _apply_status_date_filters(query, AdjustmentOrder, status_filter, date_start, date_end)
         warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
         if warehouse_error:
-            from app import api_error
             return api_error(warehouse_error, 400)
         query = query.filter(
             _warehouse_document_match_clause(AdjustmentOrder.warehouse, warehouse))
@@ -916,14 +915,6 @@ def register_adjustment_routes(app):
     @login_required
     def import_adjustment():
         from flask_login import current_user
-        from app import (AdjustmentOrder, AdjustmentOrderItem, _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result, _order_no_from_row,
-                         _parse_excel_date, _read_import_sheet, allow_negative_stock, api_error,
-                         get_warehouse_stock_quantities, is_stock_sufficient,
-                         location_management_enabled, normalize_stock_quantity,
-                         resolve_request_warehouse, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size,
-                         validate_inventory_warehouse, _material_stock_unattributed)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的库存调整文件')
@@ -949,7 +940,7 @@ def register_adjustment_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '调整单')
             if problem:
                 return jsonify(status='error', msg=problem), 400

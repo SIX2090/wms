@@ -96,7 +96,7 @@ class XffTrustBoundary(unittest.TestCase):
                               current_user=types.SimpleNamespace(is_authenticated=False),
                               app=types.SimpleNamespace(logger=MagicMock()))
         add_log = _source_function(ROOT / 'app' / 'app.py', 'add_login_log', self.namespace)
-        audit_log = _source_function(ROOT / 'app' / 'app.py', 'log_audit', self.namespace)
+        audit_log = _source_function(ROOT / 'app' / 'services/operation_history.py', 'log_audit', self.namespace)
         add_log('failed', 'synthetic')
         audit_log('synthetic', 'synthetic', 1)
         self.assertEqual(login_log.call_args.kwargs['login_ip'], '203.0.113.7')

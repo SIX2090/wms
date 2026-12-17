@@ -98,10 +98,10 @@ def _function_body(src: str, name: str) -> str:
 def test_opening_stock_balance_uses_entry():
     """期初建账函数必须经建账入口，不得再手写 StockTransaction / 库位账。
 
-    app.py 太大（3.4 万行、全库原语都在里面），按文件粒度做门禁必然误报，
+    同一模块内还有冲销逻辑，按文件粒度做门禁会误报，
     所以这条按**函数体**粒度卡住 _apply_opening_stock_balance 一处。
     """
-    src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    src = (APP_DIR / "services/opening_lines.py").read_text(encoding="utf-8")
     body = _strip_comments(_function_body(src, "_apply_opening_stock_balance"))
     assert "apply_opening_balance" in body, "期初建账未使用建账入口"
     for primitive in ("StockTransaction(", "update_location_inventory("):

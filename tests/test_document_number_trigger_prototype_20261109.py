@@ -284,7 +284,7 @@ def main():
                     self.assertIn(field, columns, f'{model}.{field}')
 
         def test_real_generator_normalizes_out_alias(self):
-            source = (Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8-sig')
+            source = (Path(__file__).resolve().parents[1] / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig')
             matches = [node for node in ast.parse(source).body
                        if isinstance(node, ast.FunctionDef) and node.name == 'generate_order_no']
             self.assertEqual(len(matches), 1)

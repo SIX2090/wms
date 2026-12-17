@@ -89,7 +89,7 @@ def main():
                 self.assertEqual(eval(expr, self.ns), self.ns['get_request_ip']())
 
         def test_bearer_scan_operation_log_uses_resolved_client(self):
-            expr = operation_ip('app/app.py', '_void_check_scan')
+            expr = operation_ip('app/services/inventory_checks.py', '_void_check_scan')
             with self.context():
                 self.assertEqual(eval(expr, self.ns), self.ns['get_request_ip']())
 

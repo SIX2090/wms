@@ -184,10 +184,14 @@ def test_no_inline_in_transit_aggregation_left():
     src = (APP_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")
     assert "func.sum(PurchaseOrderItem.quantity - PurchaseOrderItem.received_quantity)" not in src
     # 统一函数存在且被主要消费点调用
-    assert "def get_purchase_in_transit(" in src
-    for caller in ("build_purchase_order_todo_summary", "_ai_stage4_shortage_report",
-                   "_ai_purchase_replenishment_candidates", "_ai_replenishment_open_qty"):
-        m = src.index(f"def {caller}(")
-        nxt = src.find("\ndef ", m + 1)
-        body = src[m:nxt if nxt > 0 else len(src)]
+    monitor = (APP_DIR / "services" / "purchase_monitor.py").read_text(encoding="utf-8")
+    assert "func.sum(PurchaseOrderItem.quantity - PurchaseOrderItem.received_quantity)" not in monitor
+    assert "def get_purchase_in_transit(" in monitor
+    for caller, source in (("build_purchase_order_todo_summary", monitor),
+                           ("_ai_stage4_shortage_report", src),
+                           ("_ai_purchase_replenishment_candidates", src),
+                           ("_ai_replenishment_open_qty", src)):
+        m = source.index(f"def {caller}(")
+        nxt = source.find("\ndef ", m + 1)
+        body = source[m:nxt if nxt > 0 else len(source)]
         assert "get_purchase_in_transit" in body, f"{caller} 未接线统一在途函数"

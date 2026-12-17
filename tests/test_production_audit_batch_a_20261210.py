@@ -319,8 +319,12 @@ def test_part_a_execution_gates_rbac_and_requisition_masking_contracts():
     assert "def add_subcontract():" in sub_py
     assert "def complete_subcontract_issue(id):" in sub_py
 
-    # app.py requisition 报表价格开关与编辑权限
-    assert "current_user.role in ('admin', 'production', 'warehouse')" in app_py
+    # 领料表单与报表各自保有编辑权限和价格开关。
+    forms_py = (APP_DIR / 'services/document_forms.py').read_text(encoding='utf-8')
+    form_tree = ast.parse(forms_py)
+    form = next(node for node in form_tree.body
+                if isinstance(node, ast.FunctionDef) and node.name == '_render_requisition_form')
+    assert "current_user.role in ('admin', 'production', 'warehouse')" in ast.get_source_segment(forms_py, form)
     sec_report_req = app_py.split('def _sql_paged_requisition_report(filters):')[1].split('def _subcontract_extra_return_map')[0]
     assert '_hide_report_prices' in sec_report_req
     assert "filters.get('include_prices', True)" in sec_report_req

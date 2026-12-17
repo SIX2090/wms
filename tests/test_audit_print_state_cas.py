@@ -283,7 +283,7 @@ def test_health_cancellation_rechecks_current_conditions(case, monkeypatch, chan
     values = {'status': 'printing', 'lease_token': 'synthetic-claimed',
               'printing_started_at': datetime.now()} if change == 'claim' else (
               {'source_event': 'manual'} if change == 'manual' else {'created_at': datetime.now()})
-    monkeypatch.setattr(queue, 'auto_print_on_submit_enabled', lambda: False)
+    monkeypatch.setattr('services.print_submit_policy.auto_print_on_submit_enabled', lambda: False)
     monkeypatch.setattr(alerts, '_print_alert_enabled', lambda: False)
     fired = _after_job_list(monkeypatch, lambda rows: _write_other(job_id, **values))
     assert alerts.check_print_health()['auto_cancelled'] == 0

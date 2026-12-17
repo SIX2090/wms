@@ -547,7 +547,8 @@ def test_T20_all_in_order_item_creations_use_resolve_helper():
     防止日后有人新增录入路径时又各自决定要不要带合同号（这正是本 BUG 的成因）。
     """
     checks = {
-        "app/app.py": 2,              # 采购下推 + resolve_item_contract 定义本身所在文件
+        "app/services/document_line_values.py": 1,  # 共享定义
+        "app/services/purchase_receipt_draft.py": 2,  # 明确导入和采购下推的实际调用
         "app/routes/batch_import.py": 1,
         "app/routes/native_api.py": 2,
     }

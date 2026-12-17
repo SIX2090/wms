@@ -214,7 +214,7 @@ def test_t4_over_limit_rejected(monkeypatch):
     """分类物料数超过 import_max_rows → 报错提示细分，不落单。"""
     from app import InventoryCheck
     _seed_scene()
-    monkeypatch.setattr(app_module, "import_max_rows", lambda: 1)
+    monkeypatch.setattr("routes.check.import_max_rows", lambda: 1)
     client = _make_client()
     _web_login(client)
     before = InventoryCheck.query.count()

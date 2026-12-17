@@ -1,6 +1,7 @@
 """Actual extracted report function against a private synthetic SQLite memory DB."""
 import ast
 import hashlib
+import json
 from datetime import datetime
 from pathlib import Path
 import socket
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'app/app.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'app/routes/wechat_helper_api.py'
 
 
 def refuse(*_args, **_kwargs):
@@ -74,12 +75,13 @@ class ReportCAS(unittest.TestCase):
         self.payload = {'status': 'ready', 'msg': 'synthetic ready'}
         self.scope = {'_wechat_helper_authorized': lambda: True,
                       'WechatShareLog': types.SimpleNamespace(query=Query(),id=Field('id'),status=Field('status'),message=Field('message')),
-                      'request': types.SimpleNamespace(get_json=lambda **_kw: self.payload,headers={'X-Wechat-Task-Claim':'a'*64}),
+                      'request': types.SimpleNamespace(get_json=lambda **_kw: self.payload,
+                                                      get_data=lambda: json.dumps(self.payload).encode("utf-8"),headers={'X-Wechat-Task-Claim':'a'*64}),
                       'db': types.SimpleNamespace(session=self.session),
                       'jsonify': lambda obj: obj, 'datetime': datetime,
                       'app': types.SimpleNamespace(logger=types.SimpleNamespace(error=lambda *_a: None))}
         tree = ast.parse(SOURCE.read_text(encoding='utf-8-sig'))
-        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+        function = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                         and n.name == 'wechat_helper_report_task')
         function.decorator_list = []
         exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])),

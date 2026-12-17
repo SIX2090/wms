@@ -7,9 +7,7 @@
 # 原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils / sqlalchemy），不导入 app，避免循环导入。
-# - app.py 内部定义（Material 模型、_material_low_stock_filter、api_error、
-#   sanitize_text_input、validate_excel_extension、validate_excel_size 等）在各路由
-#   函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -28,6 +26,41 @@ from sqlalchemy.orm import joinedload
 
 from db import db
 from utils import require_role
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import (
+    export_max_rows, import_max_rows, inventory_alert_enabled, material_code_editable,
+    price_dimension_enabled,
+)
+from models import (
+    BOM, BOMItem, InOrderItem, InventoryCheckItem, Material, MaterialCategory, MaterialImage,
+    OutOrderItem, PurchaseRequestItem, SubcontractItem, Supplier, Unit,
+)
+from services.master_filters import build_category_tree_rows
+from services.material_copy import (
+    find_similar_materials, generate_material_copy_code, generate_material_copy_name,
+    material_name_spec_exists,
+)
+from services.material_lookup import (
+    _material_dedupe_expr, _material_dedupe_key, material_selectable_filter,
+)
+from services.material_merge_preview import (
+    _material_merge_check_pair, material_merge_preview as _preview,
+)
+from services.material_payloads import serialize_material_with_stock
+from services.mobile_lines import parse_bounded_number
+from services.operation_history import log_audit
+from services.stock_predicates import _material_low_stock_filter
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_default_warehouse, get_warehouse_stock_quantities,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    normalize_stock_quantity, parse_date_value, parse_float_value, parse_int_value,
+    round_to_2_decimals, sanitize_text_input, save_upload_image, serialize_material,
+    serialize_supplier, serialize_unit, validate_excel_extension, validate_excel_size,
+)
 
 
 # BUG-2026-09-18-002：统一「最低库存 / 安全库存」写入口径，与批量设置
@@ -76,7 +109,6 @@ def build_material_import_template_stream():
     表头叫法遵循 Material 模型 docstring 的「库存阈值命名约定」：
     reorder_point 对外一律叫「安全库存」，min_stock 对外一律叫「最低库存」。
     """
-    from app import inventory_alert_enabled
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -158,7 +190,16 @@ def _parse_lead_time_days(raw):
 
 
 # no-test:reason=路由注册辅助函数，能力由 material_* 各路由测试覆盖
-def register_material_routes(app):
+def register_material_routes(
+    app, *,
+    MAX_REASONABLE_PRICE,
+    MAX_REASONABLE_STOCK,
+    _save_material_image_from_url,
+    _search_material_images_online,
+    ensure_material_dedupe_unique_index,
+    find_material_dedupe_conflicts,
+    merge_material_duplicates,
+):
     from services.material_form_policy import material_page_uses_strict_scripts
 
     @app.context_processor
@@ -169,15 +210,6 @@ def register_material_routes(app):
     @require_role('warehouse')
     @login_required
     def material_list():
-        from app import (
-            Material,
-            MaterialCategory,
-            Supplier,
-            Unit,
-            _material_low_stock_filter,
-            build_category_tree_rows,
-            inventory_alert_enabled,
-        )
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -268,7 +300,6 @@ def register_material_routes(app):
     @login_required
     def material_api_list():
         """物料列表API - 支持分页，按需加载关联数据优化性能"""
-        from app import Material
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 100, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -278,7 +309,6 @@ def register_material_routes(app):
         include_relations = request.args.get('include_relations', '0') in ('1', 'true', 'yes')
 
         # 2026-09-25：下拉数据源默认排除停用物料（历史单据要显示时传 include_inactive=1）
-        from app import material_selectable_filter
         _sf = material_selectable_filter(
             (request.args.get('include_inactive') or '').strip() in ('1', 'true', 'yes'))
         _q = Material.query
@@ -313,9 +343,6 @@ def register_material_routes(app):
     @login_required
     def material_api_by_codes():
         """Resolve a bounded batch of exact material codes for document paste imports."""
-        from app import (Material, material_selectable_filter, serialize_material,
-                         serialize_material_with_stock, validate_inventory_warehouse,
-                         get_warehouse_stock_quantities, api_error)
         warehouse_name = (request.args.get('warehouse') or '').strip()
         warehouse = None
         stock_map = None
@@ -333,7 +360,6 @@ def register_material_routes(app):
         if selectable is not None:
             query = query.filter(selectable)
         rows = query.options(joinedload(Material.unit)).order_by(Material.code).all()
-        from app import price_dimension_enabled
         quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify(status='success', data=[
                            serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
@@ -346,9 +372,6 @@ def register_material_routes(app):
     @login_required
     def material_api_all():
         """分页返回物料完整数据，避免旧接口静默截断。"""
-        from app import (Material, material_selectable_filter, serialize_material,
-                         serialize_material_with_stock, validate_inventory_warehouse,
-                         get_warehouse_stock_quantities, api_error)
         warehouse_name = (request.args.get('warehouse') or '').strip()
         warehouse = None
         stock_map = None
@@ -369,7 +392,6 @@ def register_material_routes(app):
         pagination = _q.options(joinedload(Material.unit)).order_by(
             Material.code.asc()
         ).paginate(page=page, per_page=per_page, error_out=False)
-        from app import price_dimension_enabled
         quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify({
             'status': 'success',
@@ -391,27 +413,6 @@ def register_material_routes(app):
     @require_role('warehouse')
     @login_required
     def add_material():
-        from app import (
-            Material,
-            MaterialCategory,
-            MAX_REASONABLE_PRICE,
-            MAX_REASONABLE_STOCK,
-            Supplier,
-            Unit,
-            api_error,
-            find_similar_materials,
-            get_default_warehouse,
-            log_audit,
-            material_name_spec_exists,
-            normalize_stock_quantity,
-            parse_bounded_number,
-            parse_float_value,
-            parse_int_value,
-            sanitize_text_input,
-            save_upload_image,
-            serialize_supplier,
-            serialize_unit,
-        )
         from utils import sync_material_primary_image
         # P1-7③（2026-09-25）：建账（③流水 + ②库位账、①不动）经专用入口
         from services.warehouse_stock_service import apply_opening_balance
@@ -572,13 +573,11 @@ def register_material_routes(app):
             # 统一多图：新增物料上传的图片写入 material_image 表（与手机端同目录/同表），
             # 并同步 Material.image 为该图作为 Web 列表主图。
             if image_path:
-                from app import MaterialImage
                 db.session.add(MaterialImage(material_id=material.id, image=image_path, sort_order=0))
                 sync_material_primary_image(material)
             # BUG-2026-08-04-009 / AUD-015: 新增物料带初始库存时必须归属有效启用仓库，
             # 严禁在无显式仓库且无默认仓库时落入 warehouse_id=NULL 孤儿流水。
             if initial_stock and initial_stock > 0:
-                from app import validate_inventory_warehouse
                 raw_init_wh = (request.form.get('warehouse') or '').strip()
                 raw_init_wh_id = request.form.get('warehouse_id')
                 if raw_init_wh or raw_init_wh_id not in (None, ''):
@@ -641,7 +640,6 @@ def register_material_routes(app):
     @login_required
     def get_material(id):
         """Return a material record as JSON."""
-        from app import Material, api_error
         material = db.session.get(Material, id)
         if not material:
             return api_error('物料不存在')
@@ -678,7 +676,6 @@ def register_material_routes(app):
     @login_required
     def material_image_candidates(id):
         from flask_login import current_user
-        from app import Material, _search_material_images_online
         from rate_limit import is_rate_limited, record_failure
         rate_key = f'material_image_candidates:{getattr(current_user, "id", "anon")}'
         if is_rate_limited(rate_key, 20, 60):
@@ -701,7 +698,6 @@ def register_material_routes(app):
     @require_role('warehouse')
     @login_required
     def material_image_select(id):
-        from app import Material, _save_material_image_from_url, log_operation
         material = Material.query.get_or_404(id)
         from request_input import MaterialImageInput, json_object_body
         try:
@@ -719,8 +715,7 @@ def register_material_routes(app):
         if error:
             return jsonify({'status': 'error', 'msg': error}), 400
 
-        from app import MaterialImage, _acquire_order_write_lock
-        from routes.mobile import MAX_MATERIAL_IMAGES
+        from utils import MAX_MATERIAL_IMAGES
         from utils import sync_material_primary_image
         saved = False
         try:
@@ -766,7 +761,6 @@ def register_material_routes(app):
     @login_required
     def copy_material(id):
         """Return a material draft for user review before creating a new record."""
-        from app import Material, generate_material_copy_code, generate_material_copy_name
         try:
             source = db.session.get(Material, id)
             if not source:
@@ -816,36 +810,11 @@ def register_material_routes(app):
     @login_required
     def edit_material(id):
         """Update a material record."""
-        from app import (
-            BOM,
-            BOMItem,
-            InOrderItem,
-            InventoryCheckItem,
-            Material,
-            MAX_REASONABLE_PRICE,
-            MAX_REASONABLE_STOCK,
-            OutOrderItem,
-            PurchaseRequestItem,
-            SubcontractItem,
-            api_error,
-            find_similar_materials,
-            inventory_alert_enabled,
-            log_audit,
-            material_code_editable,
-            material_name_spec_exists,
-            parse_bounded_number,
-            parse_date_value,
-            parse_float_value,
-            parse_int_value,
-            sanitize_text_input,
-            save_upload_image,
-        )
         from utils import MAX_MATERIAL_IMAGES, sync_material_primary_image
         material = db.session.get(Material, id)
         if not material:
             return api_error('物料不存在')
 
-        from app import _acquire_order_write_lock
         material, locked = _acquire_order_write_lock(Material, id, ('active', 'inactive', None, ''))
         if not locked or request.form.get('edit_revision') != _material_edit_revision(material):
             db.session.rollback()
@@ -983,7 +952,6 @@ def register_material_routes(app):
         new_image_path = None
         current_img_count = 0
         if image_file and image_file.filename:
-            from app import MaterialImage
             current_img_count = MaterialImage.query.filter_by(material_id=id).count()
             if current_img_count >= MAX_MATERIAL_IMAGES:
                 return _reject(f'每个物料最多保存 {MAX_MATERIAL_IMAGES} 张图片，请先移除一张')
@@ -1070,7 +1038,6 @@ def register_material_routes(app):
 
         # 统一多图：新图片写入 material_image 并同步主图，纳入同一事务原子提交
         if new_image_path:
-            from app import MaterialImage
             db.session.add(MaterialImage(material_id=id, image=new_image_path, sort_order=current_img_count))
             db.session.flush()
             sync_material_primary_image(material)
@@ -1112,7 +1079,7 @@ def register_material_routes(app):
         # 全部提交成功后显式失效物料候选池，让全系统筛选下拉立即按新名称/
         # 新规格命中，不再等 300 秒 TTL。新增/删除/停启用/导入/合并均会改变
         # 行数或最大 id，已由 _entity_pool_signature 自动探测，无需再手工失效。
-        from routes.options_api import invalidate_options_pool
+        from services.options_cache import invalidate_options_pool
         invalidate_options_pool('material')
 
         msg = '物料更新成功'
@@ -1131,19 +1098,6 @@ def register_material_routes(app):
         from typing import Annotated, Any
         from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
         from sqlalchemy.exc import IntegrityError
-        from app import (
-            MAX_REASONABLE_STOCK,
-            Material,
-            MaterialCategory,
-            Unit,
-            _material_dedupe_expr,
-            _material_dedupe_key,
-            api_error,
-            log_audit,
-            log_operation,
-            round_to_2_decimals,
-            sanitize_text_input,
-        )
 
         class BatchEditMaterialUpdates(BaseModel):
             model_config = ConfigDict(extra='forbid')
@@ -1351,7 +1305,7 @@ def register_material_routes(app):
             f'批量修改 {len(materials)} 条物料（{field_labels}）',
             'material',
         )
-        from routes.options_api import invalidate_options_pool
+        from services.options_cache import invalidate_options_pool
         invalidate_options_pool('material')
 
         return jsonify({
@@ -1380,7 +1334,6 @@ def register_material_routes(app):
         单据与报表** —— 停用一个物料绝不能让它的历史数据凭空消失，否则账就对不上。
         与 Warehouse/Department/Contract 同一套 active/inactive 口径。
         """
-        from app import Material, log_audit
         # A8：新增 POST 路由必须走 pydantic 输入模型（范式见 routes/category.py:143）
         from pydantic import BaseModel, Field
 
@@ -1423,7 +1376,6 @@ def register_material_routes(app):
     @login_required
     def material_merge_candidates():
         """MATERIAL-MERGE-HUMAN-001: 人工搜索候选；包含停用档案，不判定可合并性。"""
-        from app import Material
         from sqlalchemy import or_
 
         page = max(1, request.args.get('page', 1, type=int))
@@ -1452,7 +1404,6 @@ def register_material_routes(app):
         合并是不可逆的数据变更 —— 历史单据上显示的物料编号会变成保留的那一个，
         所以必须先预览、后执行，绝不许一键合并。
         """
-        from app import Material, material_merge_preview as _preview
         # A8：新增 POST 路由必须走 pydantic 输入模型（范式见 routes/category.py:143）
         from pydantic import BaseModel, Field
 
@@ -1499,9 +1450,6 @@ def register_material_routes(app):
         把单据、流水、库位账全部改指并删除被并掉的档案，库里只剩一个编号。
         被并掉的编码会转存为物料别名，扫码/搜索旧编码仍能命中。
         """
-        from app import (Material, log_audit,
-                         material_merge_preview as _preview,
-                         merge_material_duplicates as _merge)
         # A8：新增 POST 路由必须走 pydantic 输入模型（范式见 routes/category.py:143）
         from pydantic import BaseModel, Field
 
@@ -1540,13 +1488,12 @@ def register_material_routes(app):
         if denied:
             return denied
         try:
-            from app import _material_merge_check_pair
             from services.material_merge_preview import require_merge_preview, MergePreviewChanged
             from sqlalchemy.exc import OperationalError
             # Preserve the existing unit/identity rejection before taking any write lock.
             _material_merge_check_pair(target.id, source.id, req.identity_confirmed)
             require_merge_preview(req.preview_token, target.id, source.id, req.keep_alias, req.identity_confirmed)
-            stats = _merge(target.id, source.id, keep_alias=req.keep_alias, identity_confirmed=req.identity_confirmed)
+            stats = merge_material_duplicates(target.id, source.id, keep_alias=req.keep_alias, identity_confirmed=req.identity_confirmed)
             if stats.get('ledger_regressed'):
                 raise ValueError('合并后库存校验不通过，已撤销本次合并，请核对库存。')
             db.session.commit()
@@ -1584,8 +1531,6 @@ def register_material_routes(app):
         # 每合并掉一组就试着补建一次判重唯一索引：存量全部清完的那一刻，
         # 数据库层的一物一码硬保证就自动生效了。
         try:
-            from app import (ensure_material_dedupe_unique_index,
-                             find_material_dedupe_conflicts)
             _ok, _conflicts = ensure_material_dedupe_unique_index()
             if _ok:
                 _msg += '\n已启用数据库级「一物一码」唯一约束'
@@ -1603,7 +1548,6 @@ def register_material_routes(app):
     @login_required
     def fix_empty_fields():
         """使用已有基础资料修复空分类/单位，缺少必要资料时整批拒绝。"""
-        from app import Material, MaterialCategory, Unit, log_audit, log_operation
         count = 0
         try:
             materials = Material.query.filter(
@@ -1661,7 +1605,6 @@ def register_material_routes(app):
         import json
         from typing import Annotated
         from pydantic import BaseModel, Field, ValidationError, field_validator
-        from app import api_error, log_audit, log_operation
         from services.material_delete import delete_unused_materials
 
         class DeleteMaterialsInput(BaseModel):
@@ -1718,15 +1661,6 @@ def register_material_routes(app):
     @require_role('warehouse', 'finance')
     @login_required
     def export_material():
-        from app import (
-            Material,
-            MaterialCategory,
-            _material_low_stock_filter,
-            build_category_tree_rows,
-            export_max_rows,
-            inventory_alert_enabled,
-            price_dimension_enabled,
-        )
         from openpyxl import Workbook
         include_price = price_dimension_enabled()
         wb = Workbook()
@@ -1832,24 +1766,6 @@ def register_material_routes(app):
     @login_required
     def import_material():
         from zipfile import BadZipFile
-        from app import (
-            Material,
-            MaterialCategory,
-            MAX_REASONABLE_PRICE,
-            MAX_REASONABLE_STOCK,
-            Supplier,
-            Unit,
-            api_error,
-            find_similar_materials,
-            import_max_rows,
-            inventory_alert_enabled,
-            log_audit,
-            log_operation,
-            material_name_spec_exists,
-            sanitize_text_input,
-            validate_excel_extension,
-            validate_excel_size,
-        )
         file = request.files.get('file')
         if not file:
             if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -2184,15 +2100,6 @@ def register_material_routes(app):
     @login_required
     def import_material_locations():
         from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
-        from app import (
-            api_error,
-            import_max_rows,
-            log_audit,
-            log_operation,
-            sanitize_text_input,
-            validate_excel_extension,
-            validate_excel_size,
-        )
         from services.material_location_import import (
             apply_material_location_import_plan,
             parse_and_plan_material_location_import,
@@ -2291,7 +2198,7 @@ def register_material_routes(app):
                 f'批量更新 {updated} 条物料存放库位（新增 {outcome["assign_count"]}，变更 {outcome["change_count"]}，清空 {outcome["clear_count"]}，未变化 {plan["unchanged_count"]}，跳过 {plan["skipped_count"]}）',
                 'material',
             )
-            from routes.options_api import invalidate_options_pool
+            from services.options_cache import invalidate_options_pool
             invalidate_options_pool('material')
 
         parts = [f'共更新 {updated} 条物料库位']
@@ -2325,5 +2232,4 @@ def register_material_routes(app):
     @app.route('/material/print_label')
     @login_required
     def material_print_label_not_implemented():
-        from app import api_error
         return api_error('物料标签打印功能未实现，请联系系统管理员', code=404)

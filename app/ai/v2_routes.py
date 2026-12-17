@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
 
 from ai.legacy import report_prices_visible
@@ -43,6 +43,13 @@ from ai.tools.navigation import (
 logger = logging.getLogger(__name__)
 
 v2_bp = Blueprint('ai_v2', __name__, url_prefix='/api/ai/v2')
+_DECRYPT_SETTING_KEY = 'wms.ai_v2.decrypt_setting'
+
+
+def register_ai_v2_routes(app, *, decrypt_setting):
+    app.extensions[_DECRYPT_SETTING_KEY] = decrypt_setting
+    app.register_blueprint(v2_bp)
+
 
 # BUG-2026-08-12-002：调试接口自定义 system_prompt 长度上限
 _DEBUG_SYSTEM_PROMPT_MAX_LEN = 2000
@@ -91,14 +98,16 @@ def _safe_int(value, default: int, minimum: int | None = None, maximum: int | No
 
 def _get_llm_config() -> OpenAICompatibleConfig:
     """从系统设置构建 LLM 配置。"""
-    from app import SystemSetting, _secret_decrypt
+    from models.core import SystemSetting
+
+    decrypt_setting = current_app.extensions[_DECRYPT_SETTING_KEY]
 
     def _get(key, default=''):
         s = SystemSetting.query.filter_by(key=key).first()
         value = s.value if s and s.value else default
         # BUG-2026-08-16-019：API Key 为加密存储，读取时解密
         if key == 'ai_llm_api_key':
-            return _secret_decrypt(value)
+            return decrypt_setting(value)
         return value
 
     return OpenAICompatibleConfig(
@@ -330,7 +339,9 @@ def v2_feedback():
     if rating not in ('thumbs_up', 'thumbs_down'):
         return jsonify({'status': 'error', 'msg': 'rating must be thumbs_up or thumbs_down'}), 400
 
-    from app import db, AIFeedback, AIRun
+    from db import db
+    from ai.models import AIFeedback
+    from models.ai import AIRun
     raw_run_id = payload.get('ai_run_id')
     ai_run_id = _safe_int(raw_run_id, 0, minimum=0) or None if raw_run_id not in (None, '') else None
     if ai_run_id is not None:
@@ -359,7 +370,8 @@ def v2_feedback():
 @login_required
 def v2_conversations():
     """获取当前用户的对话历史。"""
-    from app import db, AIConversation, AIMessage
+    from db import db
+    from ai.models import AIConversation, AIMessage
 
     session_id = (request.args.get('session_id') or '').strip()
     limit = _safe_int(request.args.get('limit', '50'), 50, minimum=1, maximum=200)
@@ -397,7 +409,8 @@ def v2_conversations():
 @login_required
 def v2_save_conversation():
     """保存对话记录。"""
-    from app import db, AIConversation, AIMessage
+    from db import db
+    from ai.models import AIConversation, AIMessage
 
     payload = request.get_json(silent=True) or {}
     session_id = str(payload.get('session_id') or f'session-{current_user.id}-{datetime.now().strftime("%Y%m%d%H%M%S")}').strip()[:200]

@@ -8,22 +8,7 @@
 # create_in_order_from_purchase_order 等），与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（PurchaseOrder 模型、PurchaseOrderItem、Supplier、Material、
-#   InOrder、InOrderItem、PurchaseRequest、Unit、STOCK_COMPARE_EPSILON、
-#   各辅助函数 api_error / generate_order_no / log_operation / parse_date_value /
-#   parse_float_value / round_to_2_decimals / _get_order_list_filters /
-#   _apply_status_date_filters / _apply_header_or_item_contract_filters /
-#   _find_or_create_supplier / _find_or_create_material / _read_import_sheet /
-#   _get_excel_cell / _get_excel_number / _order_no_from_row / _parse_excel_date /
-#   validate_excel_extension / validate_excel_size / _import_result /
-#   _workbook_response / _render_generic_document_print / _material_row_common /
-#   _fmt_date / _operator_name / serialize_material / serialize_supplier /
-#   get_active_warehouses / get_recent_operation_logs / build_purchase_order_execution /
-#   build_purchase_order_todo_summary / update_purchase_order_status /
-#   validate_purchase_receive_quantity / recalculate_order_total /
-#   purchase_order_status_label / purchase_order_to_in_order_enabled /
-#   _create_in_order_from_purchase_order_core 等）在各路由函数内延迟导入
-#   （请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_purchase_order_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -45,6 +30,48 @@ from services.web_document_idempotency import web_document_idempotent, web_docum
 from utils import parse_non_negative_price, require_role
 from utils import round_money_product
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import price_dimension_enabled, purchase_order_to_in_order_enabled
+from models import (
+    Contract, InOrder, InOrderItem, Material, OperationAudit, OutOrder, OutOrderItem, PurchaseOrder,
+    PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem, Supplier, Warehouse,
+)
+from services.document_filters import (
+    _apply_header_or_item_contract_filters, _apply_status_date_filters, _get_order_list_filters,
+)
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
+)
+from services.import_rows import (
+    _find_or_create_material, _find_or_create_supplier, _get_excel_cell, _get_excel_number,
+    _import_result, _parse_excel_date, _read_import_sheet, _workbook_response,
+)
+from services.material_payloads import serialize_material_without_stock
+from services.operation_history import get_recent_operation_logs
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.purchase_execution import (
+    _purchase_completed_receipts_subquery, build_purchase_request_execution,
+)
+from services.purchase_fulfillment import (
+    _locked_purchase_push_items, _purchase_reservation_error, update_purchase_order_status,
+)
+from services.purchase_line_checks import validate_purchase_receive_quantity
+from services.purchase_monitor import (
+    build_purchase_order_execution, build_purchase_order_todo_summary, has_inbound_reference,
+    purchase_order_overdue_filter, purchase_order_status_label,
+)
+from services.purchase_receipt_draft import _create_in_order_from_purchase_order_core
+from services.stock_primitives import (
+    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    resolve_request_warehouse,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    parse_date_value, parse_float_value, recalculate_order_total, round_to_2_decimals,
+    serialize_supplier, STOCK_COMPARE_EPSILON, validate_excel_extension, validate_excel_size,
+)
+
 
 purchase_order_read_required = require_role('warehouse', 'purchase')
 _PURCHASE_ORDER_SORT_FIELDS = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
@@ -62,7 +89,6 @@ class PurchaseLineChange(BaseModel):
 
 
 def _apply_purchase_order_status_date_filters(query, status, date_start, date_end, today):
-    from app import PurchaseOrder, _apply_status_date_filters, purchase_order_overdue_filter
 
     if status == 'overdue':
         query = query.filter(purchase_order_overdue_filter(today))
@@ -107,7 +133,6 @@ def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_no
     跳过并给出各自提示，不改变原有错误文案。
     仅做解析与求和，不校验明细存在性/数量上限（由调用方各自把关）。
     """
-    from app import parse_float_value, round_to_2_decimals
 
     result = {}
     for row in rows or []:
@@ -150,7 +175,6 @@ def register_purchase_order_routes(app):
     @require_role('warehouse', 'purchase', 'production')
     @login_required
     def purchase_work_order_followup():
-        from app import Warehouse, get_active_warehouses
         from services.purchase_followup import work_order_purchase_followup
 
         warehouse_id = request.args.get('warehouse_id', type=int)
@@ -164,13 +188,6 @@ def register_purchase_order_routes(app):
     @login_required
     def purchase_order_list():
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
-                         Supplier, STOCK_COMPARE_EPSILON,
-                         _apply_header_or_item_contract_filters,
-                         _get_order_list_filters,
-                         build_purchase_order_execution,
-                         build_purchase_order_todo_summary,
-                         purchase_order_status_label, round_to_2_decimals)
         # BUG-2026-07-28-003 修复：直接访问 /purchase_order 必须落到列表页；
         # 不再无脑重定向到新增页。保留 ?view=add/new 显式跳新增的兼容行为，
         # 同时支持嵌入式调用（embedded=1）保持原语义。
@@ -257,7 +274,6 @@ def register_purchase_order_routes(app):
         summary = build_purchase_order_todo_summary()
         # 已下推草稿仍未入库；不得把未下推数量当成待收货数量。
         from sqlalchemy import case, func, select
-        from app import _purchase_completed_receipts_subquery
         open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
         receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
         fulfilled_reservation = func.coalesce(
@@ -300,11 +316,6 @@ def register_purchase_order_routes(app):
     def export_purchase_order():
         from services.document_contracts import line_terms
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, PurchaseRequest,
-                         Supplier, _apply_header_or_item_contract_filters,
-                         _get_order_list_filters,
-                         _workbook_response, build_purchase_order_execution, price_dimension_enabled,
-                         purchase_order_status_label, round_to_2_decimals)
         show_price = price_dimension_enabled()
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(
             _PURCHASE_ORDER_STATUS_FILTERS
@@ -385,12 +396,6 @@ def register_purchase_order_routes(app):
     @login_required
     def import_purchase_order():
         from flask_login import current_user
-        from app import (Contract, Material, PurchaseOrder, PurchaseOrderItem,
-                         _find_or_create_material, _find_or_create_supplier,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         api_error, round_to_2_decimals, validate_excel_extension,
-                         validate_excel_size)
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的采购单文件')
@@ -429,7 +434,7 @@ def register_purchase_order_routes(app):
                 or request.args.get('confirm_create_materials') or ''
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '采购订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -571,8 +576,6 @@ def register_purchase_order_routes(app):
     def purchase_order_add_page():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import (Material, Supplier, generate_order_no, serialize_material_without_stock,
-                         serialize_supplier)
         materials = Material.query.options(joinedload(Material.unit)).filter(Material.status != 'inactive').order_by(Material.code.asc(), Material.id.asc()).limit(500).all()
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         order_no = generate_order_no('PO')
@@ -595,8 +598,6 @@ def register_purchase_order_routes(app):
     def purchase_order_edit_page(id):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, Supplier,
-                         serialize_material_without_stock, serialize_supplier)
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
@@ -631,11 +632,6 @@ def register_purchase_order_routes(app):
         from datetime import date
         from sqlalchemy.orm import joinedload
         from flask_login import current_user
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, Supplier,
-                         _acquire_order_write_lock, _find_or_create_supplier,
-                         api_error, generate_order_no, has_inbound_reference,
-                         log_operation, parse_date_value, parse_float_value,
-                         round_to_2_decimals)
         try:
             payload = request.get_json(silent=True)
             data = payload if isinstance(payload, dict) else request.form
@@ -807,7 +803,6 @@ def register_purchase_order_routes(app):
                     db.session.rollback()
                     return api_error('采购明细物料与原行不一致，请删除旧行后新增')
                 raw_quantity = parse_float_value(item_data.get('quantity'), None)
-                from app import price_dimension_enabled
                 from services.device_quantities import check_device_quantity
                 try:
                     check_device_quantity(material, item_data.get('quantity'))
@@ -887,8 +882,6 @@ def register_purchase_order_routes(app):
     @login_required
     def export_purchase_order_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, _workbook_response,
-                         build_purchase_order_execution, price_dimension_enabled)
         from services.document_contracts import line_terms
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit)
@@ -921,10 +914,6 @@ def register_purchase_order_routes(app):
     @login_required
     def purchase_order_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, InOrderItem, Material, OperationAudit, OutOrder, OutOrderItem,
-                         PurchaseOrder, PurchaseOrderItem,
-                         build_purchase_order_execution, get_active_warehouses, get_default_warehouse,
-                         get_recent_operation_logs, purchase_order_status_label, round_to_2_decimals)
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.purchase_request),
@@ -1035,10 +1024,6 @@ def register_purchase_order_routes(app):
     def print_purchase_order(id):
         from services.document_contracts import line_terms
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, PurchaseOrder, PurchaseOrderItem, _fmt_date,
-                         _material_row_common, _operator_name,
-                         _render_generic_document_print, build_purchase_order_execution, purchase_order_status_label,
-                         round_to_2_decimals)
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.purchase_request),
@@ -1104,12 +1089,6 @@ def register_purchase_order_routes(app):
     def create_in_order_from_purchase_order_selection():
         from datetime import date
         from flask_login import current_user
-        from app import (_purchase_reservation_error, InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem, api_error,
-                         assert_warehouse_active, generate_order_no, get_default_warehouse,
-                         log_operation,
-                         purchase_order_to_in_order_enabled, recalculate_order_total,
-                         round_to_2_decimals, update_purchase_order_status,
-                         validate_purchase_receive_quantity)
         if not purchase_order_to_in_order_enabled():
             return api_error('系统已关闭采购订单下推入库单')
         payload = request.get_json(silent=True) or {}
@@ -1122,7 +1101,6 @@ def register_purchase_order_routes(app):
         # 传 ID 时用 validate_inventory_warehouse 解析出规范化仓库名再落库。
         raw_warehouse_id = payload.get('warehouse_id')
         if raw_warehouse_id:
-            from app import validate_inventory_warehouse
             wh_obj, wh_err = validate_inventory_warehouse(warehouse, raw_warehouse_id)
             if wh_err:
                 return api_error(wh_err)
@@ -1151,7 +1129,6 @@ def register_purchase_order_routes(app):
             return api_error('请选择大于 0 的转换数量')
 
         from sqlalchemy.exc import OperationalError
-        from app import _locked_purchase_push_items
         try:
             source_items = _locked_purchase_push_items(PurchaseOrderItem.id.in_(selected_qty_by_item_id.keys()))
         except OperationalError:
@@ -1258,8 +1235,6 @@ def register_purchase_order_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (PurchaseOrder, PurchaseOrderItem, api_error, generate_order_no,
-                         log_operation, round_to_2_decimals)
         source = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material),
         ).get_or_404(id)
@@ -1334,8 +1309,6 @@ def register_purchase_order_routes(app):
     @web_document_command_idempotent
     def create_in_order_from_purchase_order(id):
         from sqlalchemy.orm import joinedload
-        from app import (PurchaseOrder, PurchaseOrderItem, _create_in_order_from_purchase_order_core,
-                         api_error)
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material),
             joinedload(PurchaseOrder.supplier),
@@ -1344,7 +1317,6 @@ def register_purchase_order_routes(app):
         payload = request.get_json(silent=True) or request.form
         warehouse = (payload.get('warehouse') or '').strip()
         if payload.get('warehouse_id') or payload.get('warehouse_code'):
-            from app import resolve_request_warehouse
             selected, error = resolve_request_warehouse(payload)
             if error:
                 return api_error(error)
@@ -1390,9 +1362,6 @@ def register_purchase_order_routes(app):
     @login_required
     def change_purchase_order_line(id, item_id):
         from sqlalchemy.orm import selectinload
-        from app import (PurchaseOrder, PurchaseRequestItem, Warehouse, _acquire_order_write_lock,
-                         _purchase_reservation_error, api_error, build_purchase_order_execution,
-                         build_purchase_request_execution, update_purchase_order_status)
         from services.document_stock_audit import stage_order_audit
         from services.purchase_fulfillment import purchase_change_quantity, purchase_receipt_totals_in_warehouse
 
@@ -1490,7 +1459,6 @@ def register_purchase_order_routes(app):
     @require_role('purchase')
     @login_required
     def close_purchase_order(id):
-        from app import PurchaseOrder, _acquire_order_write_lock, api_error, log_operation
         from services.in_order_completion import (
             find_pending_in_orders_for_purchase_order,
             get_purchase_order_completed_receipt_signature,
@@ -1507,8 +1475,14 @@ def register_purchase_order_routes(app):
                 'pending_in_order_nos': draft_nos,
             }), 400
         before_receipt_sig = get_purchase_order_completed_receipt_signature(id)
-        payload = request.get_json(silent=True) or request.form
-        reason = (payload.get('reason') or '').strip()
+        from pydantic import ValidationError
+        from request_input import json_object_body
+        from services.route_inputs import CloseOrderInput
+        try:
+            payload = json_object_body() if request.is_json else request.form.to_dict()
+            reason = (CloseOrderInput.model_validate(payload).reason or '').strip()
+        except (ValidationError, ValueError):
+            return api_error('关闭原因格式不正确', 400)
         try:
             locked, ok = _acquire_order_write_lock(PurchaseOrder, id, order.status)
             if not ok or not locked:
@@ -1542,8 +1516,6 @@ def register_purchase_order_routes(app):
     @require_role('purchase')
     @login_required
     def reopen_purchase_order(id):
-        from app import (PurchaseOrder, _acquire_order_write_lock, api_error,
-                         log_operation, update_purchase_order_status)
         order = PurchaseOrder.query.get_or_404(id)
         if order.status != 'closed':
             return api_error('只有已关闭的采购单可以重新打开')
@@ -1570,8 +1542,6 @@ def register_purchase_order_routes(app):
     @login_required
     def delete_purchase_order(id):
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, PurchaseOrder, PurchaseOrderItem, _acquire_order_write_lock,
-                         api_error, has_inbound_reference, log_operation)
         order = PurchaseOrder.query.options(joinedload(PurchaseOrder.items)).get_or_404(id)
         if order.status != 'pending':
             return api_error('只有未入库的采购单可以删除')
@@ -1606,9 +1576,6 @@ def register_purchase_order_routes(app):
     @login_required
     def batch_delete_purchase_order():
         from sqlalchemy.orm import joinedload
-        from app import (InOrder, PurchaseOrder, PurchaseOrderItem, _acquire_order_write_lock,
-                         api_error, has_inbound_reference, log_operation,
-                         purchase_order_status_label)
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(item_id) for item_id in ids if str(item_id).isdigit()]

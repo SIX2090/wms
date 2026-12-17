@@ -241,12 +241,13 @@ def test_more_than_ledger_limit_is_never_silently_truncated(movement):
 
 
 def test_template_center_registers_and_can_create_material_report_template(movement):
-    from routes.print_template_center import _code_options, _report_columns_for_blank
+    from routes.print_template_center import _code_options
+    from services.report_template_columns import _report_columns_for_blank
     with m.app.app_context():
         options = {item['code']: item['label'] for item in _code_options()['report']}
         assert 'report_material_movement' in options
         assert options['report_material_movement'] != options['report_summary']
-        title, columns = _report_columns_for_blank('material_movement')
+        title, columns = _report_columns_for_blank('material_movement', m._build_report_payload)
         assert '收发存' in title
         assert {col['field'] for col in columns}.issuperset({'opening_quantity', 'balance_quantity'})
     response = movement['client'].post('/print_templates/create_blank', data={
@@ -257,3 +258,34 @@ def test_template_center_registers_and_can_create_material_report_template(movem
         from print_fill import template_file_abspath
         path = Path(template_file_abspath(template.excel_template_path, m.app.static_folder)).resolve()
         assert path.is_file() and ROOT not in path.parents
+
+
+def test_report_template_editor_wires_current_report_builder(movement):
+    import json
+    import re
+    from print_preview import build_field_catalog
+    from services.report_template_columns import _report_columns_for_blank
+
+    client = movement['client']
+    created = client.post('/print_templates/create_blank', data={
+        'name': '隔离报表模板编辑回归', 'target_type': 'report',
+        'target_code': 'report_material_movement',
+    })
+    assert created.status_code == 302
+    with m.app.app_context():
+        template_id = m.ExcelPrintTemplate.query.filter_by(name='隔离报表模板编辑回归').one().id
+        _, columns = _report_columns_for_blank('material_movement', m._build_report_payload)
+        expected = build_field_catalog('report', 'report_material_movement', report_columns=columns)
+    assert {'opening_quantity', 'balance_quantity'} <= {column['field'] for column in columns}
+    edit = client.get(f'/global_print_template/{template_id}/edit')
+    assert edit.status_code == 200
+    match = re.search(r'id="print-editor-config">(.+?)</script>', edit.get_data(as_text=True), re.S)
+    assert match
+    assert json.loads(match.group(1))['fields'] == expected
+    dynamic = [field['value'][6:-1] for field in expected if field.get('value', '').startswith('{item.')]
+    assert dynamic  # The fixture must exercise an actual dynamic report field, not an empty catalog.
+    preview = client.get(f'/global_print_template/{template_id}/preview_data')
+    assert preview.status_code == 200
+    info = preview.get_json()
+    assert info['status'] == 'success'
+    assert set(dynamic) <= set(info['context']['items'][0])

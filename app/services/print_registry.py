@@ -417,6 +417,11 @@ def build_doc_print_role_map() -> dict:
     }
 
 
+# 动态单据打印与网页预览共同读取同一份角色约束和模型映射。
+DOC_PRINT_ROLE_MAP = build_doc_print_role_map()
+DOC_ROUTE_MODELS = build_doc_route_models()
+
+
 def get_doc_number(order, code: str | None = None, fallback: str = '') -> str:
     """按注册表 number_attr 优先获取单据编号，避免各处重复硬编码属性列表。"""
     if order is None:

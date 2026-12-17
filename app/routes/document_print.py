@@ -2,11 +2,13 @@
 from pathlib import Path
 import io
 
-from flask import abort, g, render_template, request, url_for
+from flask import abort, current_app, g, render_template, request, url_for
+from db import db
+from models import ExcelPrintTemplate, InOrderPrintTemplate, OutOrderPrintTemplate
 from flask_login import current_user, login_required
 from werkzeug.exceptions import HTTPException
 
-from routes.doc_print_excel import DOC_PRINT_ROLE_MAP, _DOC_ROUTE_MODELS
+from services.print_registry import DOC_PRINT_ROLE_MAP
 from routes.purchase_order import purchase_order_read_required
 from services.print_registry import PRINT_DOC_SPECS, doc_url_prefix, get_doc_number, print_doc_options_url, resolve_print_model
 from utils import require_role
@@ -48,13 +50,12 @@ def _base_context(code, oid):
 
 
 def _print_context(code, oid):
-    import app as w
     from doc_print_excel import DOC_EXCEL_PRINT_TYPES, get_disabled_print_template_ids
     from print_fill import template_file_abspath
     disabled_ids = get_disabled_print_template_ids()
     _, model_name, _ = _DOCUMENTS[code]
     model_cls = resolve_print_model(model_name)
-    order = w.db.session.get(model_cls, oid) if model_cls is not None else None
+    order = db.session.get(model_cls, oid) if model_cls is not None else None
     if order is None or (code == 'adjustment' and order.status == 'deleted'):
         abort(404)
     is_sales_out = (code == 'out_order' and getattr(order, 'business_type', None) == '销售出库')
@@ -79,17 +80,17 @@ def _print_context(code, oid):
         except Exception:
             result['has_box_numbers'] = False
         result['settings_url'] = url_for('print_templates', target_type='document', target_code='sales_out')
-        sales_query = w.ExcelPrintTemplate.query.filter_by(
+        sales_query = ExcelPrintTemplate.query.filter_by(
             target_type='document', target_code='sales_out', template_type='excel'
         )
         if disabled_ids:
-            sales_query = sales_query.filter(~w.ExcelPrintTemplate.id.in_(disabled_ids))
+            sales_query = sales_query.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
         records = sales_query.order_by(
-            w.ExcelPrintTemplate.is_default.desc(), w.ExcelPrintTemplate.id.asc()
+            ExcelPrintTemplate.is_default.desc(), ExcelPrintTemplate.id.asc()
         ).all()
         if records:
             for record in records:
-                path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+                path = template_file_abspath(record.excel_template_path, current_app.static_folder)
                 result['templates'].append(dict(
                     id=record.id, name=record.name, is_default=bool(record.is_default),
                     available=bool(path and Path(path).is_file()),
@@ -98,14 +99,14 @@ def _print_context(code, oid):
             # 只读兜底：未预先初始化数据库记录时直接提供双送货单内置样式选择（不写库）
             result['templates'].append(dict(id='builtin:sales_out_6', name='送货单（6行短版）', is_default=True, available=True))
             result['templates'].append(dict(id='builtin:sales_out_25', name='送货单（A4整页25行）', is_default=False, available=True))
-        legacy_records = w.OutOrderPrintTemplate.query.filter_by(template_type='excel').order_by(
-            w.OutOrderPrintTemplate.is_default.desc(), w.OutOrderPrintTemplate.updated_at.desc()
+        legacy_records = OutOrderPrintTemplate.query.filter_by(template_type='excel').order_by(
+            OutOrderPrintTemplate.is_default.desc(), OutOrderPrintTemplate.updated_at.desc()
         ).all()
         for record in legacy_records:
             fname = (record.excel_template_path or '').replace('\\', '/').split('/')[-1]
             if fname == 'builtin_out_order_default_v2.xlsx':
                 continue
-            path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+            path = template_file_abspath(record.excel_template_path, current_app.static_folder)
             result['templates'].append(dict(
                 id=f'legacy:{record.id}', name=f'{record.name}（旧自定义）', is_default=False,
                 available=bool(path and Path(path).is_file()),
@@ -113,17 +114,17 @@ def _print_context(code, oid):
     elif code in ('in_order', 'out_order'):
         # 统一优先合并读取模板中心 ExcelPrintTemplate，同时兼容历史旧表模板
         result['settings_url'] = url_for('print_templates', target_type='document', target_code=code)
-        center_q = w.ExcelPrintTemplate.query.filter_by(
+        center_q = ExcelPrintTemplate.query.filter_by(
             target_type='document', target_code=code, template_type='excel'
         )
         if disabled_ids:
-            center_q = center_q.filter(~w.ExcelPrintTemplate.id.in_(disabled_ids))
+            center_q = center_q.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
         center_records = center_q.order_by(
-            w.ExcelPrintTemplate.is_default.desc(), w.ExcelPrintTemplate.updated_at.desc()
+            ExcelPrintTemplate.is_default.desc(), ExcelPrintTemplate.updated_at.desc()
         ).all()
         center_has_default = False
         for record in center_records:
-            path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+            path = template_file_abspath(record.excel_template_path, current_app.static_folder)
             avail = bool(path and Path(path).is_file())
             if record.is_default and avail:
                 center_has_default = True
@@ -131,12 +132,12 @@ def _print_context(code, oid):
                 id=f'center:{record.id}', name=record.name, is_default=bool(record.is_default),
                 available=avail,
             ))
-        legacy_model = w.InOrderPrintTemplate if code == 'in_order' else w.OutOrderPrintTemplate
+        legacy_model = InOrderPrintTemplate if code == 'in_order' else OutOrderPrintTemplate
         records = legacy_model.query.filter_by(template_type='excel').order_by(
             legacy_model.is_default.desc(), legacy_model.updated_at.desc()
         ).all()
         for record in records:
-            path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+            path = template_file_abspath(record.excel_template_path, current_app.static_folder)
             result['templates'].append(dict(
                 id=record.id,
                 name=record.name,
@@ -144,12 +145,12 @@ def _print_context(code, oid):
                 available=bool(path and Path(path).is_file()),
             ))
     else:
-        query = w.ExcelPrintTemplate.query.filter_by(target_type='document', target_code=code, template_type='excel')
+        query = ExcelPrintTemplate.query.filter_by(target_type='document', target_code=code, template_type='excel')
         if disabled_ids:
-            query = query.filter(~w.ExcelPrintTemplate.id.in_(disabled_ids))
-        records = query.order_by(w.ExcelPrintTemplate.is_default.desc(), w.ExcelPrintTemplate.updated_at.desc()).all()
+            query = query.filter(~ExcelPrintTemplate.id.in_(disabled_ids))
+        records = query.order_by(ExcelPrintTemplate.is_default.desc(), ExcelPrintTemplate.updated_at.desc()).all()
         for record in records:
-            path = template_file_abspath(record.excel_template_path, w.app.static_folder)
+            path = template_file_abspath(record.excel_template_path, current_app.static_folder)
             result['templates'].append(dict(
                 id=record.id, name=record.name, is_default=bool(record.is_default),
                 available=bool(path and Path(path).is_file()),
@@ -169,7 +170,7 @@ def _print_context(code, oid):
                 raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
             result['template_name'] = chosen['name']
             selected = next(t for t in center_records if t.id == int(raw[7:]))
-            result['selected_path'] = template_file_abspath(selected.excel_template_path, w.app.static_folder)
+            result['selected_path'] = template_file_abspath(selected.excel_template_path, current_app.static_folder)
             return result
         if is_sales_out and raw.startswith('legacy:') and raw[7:].isdigit():
             chosen = next((t for t in result['templates'] if str(t['id']) == raw), None)
@@ -178,17 +179,17 @@ def _print_context(code, oid):
             if not chosen['available']:
                 raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
             result['template_name'] = chosen['name']
-            leg = w.db.session.get(w.OutOrderPrintTemplate, int(raw[7:]))
-            result['selected_path'] = template_file_abspath(leg.excel_template_path, w.app.static_folder) if leg else None
+            leg = db.session.get(OutOrderPrintTemplate, int(raw[7:]))
+            result['selected_path'] = template_file_abspath(leg.excel_template_path, current_app.static_folder) if leg else None
             return result
         if not raw.isdigit() or int(raw) <= 0:
             raise ValueError('打印模板参数不正确，请重新选择')
         chosen = next((t for t in result['templates'] if str(t['id']) == raw), None)
         if chosen is None:
             if is_sales_out:
-                leg = w.OutOrderPrintTemplate.query.filter_by(id=int(raw), template_type='excel').first()
+                leg = OutOrderPrintTemplate.query.filter_by(id=int(raw), template_type='excel').first()
                 if leg is not None:
-                    path = template_file_abspath(leg.excel_template_path, w.app.static_folder)
+                    path = template_file_abspath(leg.excel_template_path, current_app.static_folder)
                     if not (path and Path(path).is_file()):
                         raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
                     result['template_name'] = leg.name
@@ -199,7 +200,7 @@ def _print_context(code, oid):
             raise ValueError('所选模板文件不可用，请在模板设置中修复后重试')
         result['template_name'] = chosen['name']
         selected = next(t for t in records if t.id == int(raw))
-        result['selected_path'] = template_file_abspath(selected.excel_template_path, w.app.static_folder)
+        result['selected_path'] = template_file_abspath(selected.excel_template_path, current_app.static_folder)
     else:
         default_tpl = next((t for t in result['templates'] if t['is_default'] and t['available']), None)
         result['template_name'] = default_tpl['name'] if default_tpl else '默认版式'

@@ -24,7 +24,7 @@ RULE_TYPE_SLOW_MOVING = 'slow_moving'
 
 def run_patrol(app, db, models: dict[str, Any]) -> dict[str, Any]:
     """执行一次完整巡检，返回巡检结果摘要"""
-    from app import AIPatrolRule, AIPatrolAlert
+    from models.ai import AIPatrolAlert, AIPatrolRule
 
     started_at = datetime.now()
     summary = {
@@ -71,7 +71,9 @@ def _evaluate_rule(rule, db, models: dict[str, Any]) -> list[dict[str, Any]]:
     alerts = []
 
     if rule.rule_type == RULE_TYPE_NEGATIVE_STOCK:
-        from app import get_active_warehouses, get_all_warehouses_stock_quantities, get_warehouse_stock_quantities
+        from services.stock_primitives import (
+            get_active_warehouses, get_all_warehouses_stock_quantities, get_warehouse_stock_quantities,
+        )
         negative_ids = set()
         for wh in get_active_warehouses():
             for mid, qty in get_warehouse_stock_quantities(wh).items():
@@ -96,7 +98,8 @@ def _evaluate_rule(rule, db, models: dict[str, Any]) -> list[dict[str, Any]]:
             })
 
     elif rule.rule_type == RULE_TYPE_LOW_STOCK:
-        from app import get_all_warehouses_stock_quantities, inventory_alert_enabled
+        from core.settings import inventory_alert_enabled
+        from services.stock_primitives import get_all_warehouses_stock_quantities
         if not inventory_alert_enabled():
             return alerts
         threshold = rule.threshold_value or 0
@@ -160,7 +163,7 @@ def _evaluate_rule(rule, db, models: dict[str, Any]) -> list[dict[str, Any]]:
     elif rule.rule_type == RULE_TYPE_PURCHASE_DELAY:
         PurchaseOrderItem = models.get('PurchaseOrderItem')
         if PurchaseOrderItem is None:
-            from app import PurchaseOrderItem
+            from models import PurchaseOrderItem
         threshold_days = rule.threshold_days or 30
         cutoff_date = date.today() - timedelta(days=threshold_days)
         delayed_materials = (
@@ -206,7 +209,8 @@ def _evaluate_rule(rule, db, models: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _create_alert(rule, alert_data: dict[str, Any]):
     """创建告警记录"""
-    from app import AIPatrolAlert, db
+    from db import db
+    from models.ai import AIPatrolAlert
 
     # 检查是否已存在相同规则的活跃告警（避免重复）
     existing = AIPatrolAlert.query.filter_by(
@@ -301,7 +305,7 @@ def get_default_rules() -> list[dict[str, Any]]:
 
 def initialize_default_rules(db, admin_user_id: int) -> None:
     """初始化默认巡检规则（如果不存在）"""
-    from app import AIPatrolRule
+    from models.ai import AIPatrolRule
 
     existing_count = AIPatrolRule.query.count()
     if existing_count > 0:

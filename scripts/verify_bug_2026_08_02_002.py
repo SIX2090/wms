@@ -33,7 +33,11 @@ APP_DIR = ROOT / "app"
 sys.path.insert(0, str(APP_DIR))
 os.chdir(APP_DIR)
 
-import app as app_module  # noqa: E402
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app_module = load_synthetic_test_app()
 from app import db  # noqa: E402
 
 flask_app = app_module.app

@@ -156,7 +156,11 @@ def check_web_login_csrf() -> tuple[bool, str]:
 
     from werkzeug.security import generate_password_hash
 
-    import app as wms_app
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms_app = load_synthetic_test_app()
 
     wms_app.app.config["WTF_CSRF_ENABLED"] = True
     wms_app.app.config["TESTING"] = False
@@ -269,6 +273,10 @@ def check_mobile_archive_spec_wrap_source(content: str) -> tuple[bool, str]:
 def main() -> int:
     require_test_runtime()
     app_py = read_text("app/app.py")
+    opening_lines = read_text("app/services/opening_lines.py")
+    job_routes = read_text("app/routes/ai_document_jobs.py")
+    agent_routes = read_text("app/routes/ai_agent_tasks.py")
+    confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
     utils_py = read_text("app/utils.py")
     app_js = read_text("app/static/js/app.js")
@@ -305,7 +313,7 @@ def main() -> int:
         "add_stock() 应使用数据库原子增量更新",
     ))
 
-    opening_body = function_body(app_py, "_apply_opening_stock_balance")
+    opening_body = function_body(opening_lines, "_apply_opening_stock_balance")
     checks.append((
         "BUG-006",
         "sa_update(Material)" in opening_body and "Material.stock + quantity_delta" in opening_body,
@@ -449,7 +457,7 @@ def main() -> int:
         ".with_for_update().first()" in opening_add_body
         and ".with_for_update().first()" in opening_edit_body
         and ".with_for_update().first()" in opening_batch_body
-        and "Material.stock + quantity_delta" in function_body(app_py, "_apply_opening_stock_balance"),
+        and "Material.stock + quantity_delta" in function_body(opening_lines, "_apply_opening_stock_balance"),
         "期初库存调整应锁定读取记录并使用原子增量更新库存",
     ))
 
@@ -512,7 +520,7 @@ def main() -> int:
 
     checks.append((
         "BUG-NEW-015",
-        check_numbering_complete_suffix(app_py),
+        check_numbering_complete_suffix(read_text("app/services/order_numbering.py")),
         "单号生成不能固定截取末尾 4 位序列",
     ))
 
@@ -1159,20 +1167,20 @@ def main() -> int:
         and 'class AIDocumentItem' in ai_models_src
         and 'class AIDocumentAttempt' in ai_models_src
         and 'class AIDocumentFeedback' in ai_models_src
-        and "@app.route('/ai/document_jobs')" in app_py
-        and "@app.route('/ai/document_jobs/<int:id>')" in app_py
-        and "@app.route('/ai/document_jobs/<int:id>/confirm', methods=['POST'])" in app_py
-        and "@app.route('/ai/document_jobs/<int:id>/retry', methods=['POST'])" in app_py
-        and "@app.route('/ai/document_jobs/<int:id>/feedback', methods=['POST'])" in app_py
+        and "@app.route('/ai/document_jobs')" in job_routes
+        and "@app.route('/ai/document_jobs/<int:id>')" in job_routes
+        and "@app.route('/ai/document_jobs/<int:id>/confirm', methods=['POST'])" in job_routes
+        and "@app.route('/ai/document_jobs/<int:id>/retry', methods=['POST'])" in job_routes
+        and "@app.route('/ai/document_jobs/<int:id>/feedback', methods=['POST'])" in job_routes
         and "def _ai_record_document_job" in app_py
         and "def _ai_record_document_attempt" in app_py
         and "def _ai_update_document_job" in app_py
         and "def _ai_mark_document_job_draft_created" in app_py
         and "def _ai_document_job_confirmation_payload" in app_py
         and "_ai_record_document_job(" in function_body(app_py, '_ai_create_draft_from_extracted')
-        and "_ai_mark_document_job_draft_created(" in function_body(app_py, 'ai_document_confirm')
-        and 'ai_document_jobs.html' in app_py
-        and 'ai_document_job_detail.html' in app_py,
+        and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')
+        and 'ai_document_jobs.html' in job_routes
+        and 'ai_document_job_detail.html' in job_routes,
         'AI document recognition must be tracked in durable job/item/attempt/feedback records with list/detail visibility, retry, recovery, and draft result updates',
     ))
 
@@ -1194,12 +1202,12 @@ def main() -> int:
         and 'class AIAgentStep' in ai_models_src
         and 'def _ai_run_warehouse_patrol_agent' in app_py
         and 'def _ai_run_purchase_followup_agent' in app_py
-        and "@app.route('/ai/agent_tasks')" in app_py
-        and "@app.route('/ai/agent_tasks/<int:id>')" in app_py
-        and "@app.route('/ai/agent_tasks/run/warehouse_patrol', methods=['POST'])" in app_py
-        and "@app.route('/ai/agent_tasks/run/purchase_followup', methods=['POST'])" in app_py
-        and 'ai_agent_tasks.html' in app_py
-        and 'ai_agent_task_detail.html' in app_py
+        and "@app.route('/ai/agent_tasks')" in agent_routes
+        and "@app.route('/ai/agent_tasks/<int:id>')" in agent_routes
+        and "@app.route('/ai/agent_tasks/run/warehouse_patrol', methods=['POST'])" in agent_routes
+        and "@app.route('/ai/agent_tasks/run/purchase_followup', methods=['POST'])" in agent_routes
+        and 'ai_agent_tasks.html' in agent_routes
+        and 'ai_agent_task_detail.html' in agent_routes
         and "risk_level='draft'" in function_body(app_py, '_ai_run_purchase_followup_agent')
         and '.submit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()
         and '.audit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()

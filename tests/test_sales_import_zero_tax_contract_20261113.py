@@ -47,7 +47,7 @@ class SalesImportZeroTaxContract(unittest.TestCase):
                         localcontext=localcontext, math=math)
         helpers = [extract('app/utils.py', name) for name in
                    ('round_to_2_decimals', 'round_money_product', 'parse_float_value')]
-        helpers.append(extract('app/app.py', '_get_excel_number'))
+        helpers.append(extract('app/services/import_rows.py', '_get_excel_number'))
         route = extract('app/routes/sales.py', 'import_sales_orders')
         blocks = [node.body for node in ast.walk(route) if isinstance(node, ast.For)
                   and any(isinstance(stmt, ast.Assign) and any(isinstance(target, ast.Name)

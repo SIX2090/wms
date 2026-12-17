@@ -87,7 +87,7 @@ def main():
     sys.modules['services'] = parent
     sys.modules['services.warehouse_stock_service'] = service
     root = Path(__file__).resolve().parents[1]
-    source = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    source = ast.parse((root / 'app/services/opening_lines.py').read_text(encoding='utf-8-sig'))
     funcs = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in ('_apply_opening_stock_balance', '_opening_stock_saved_number', '_opening_stock_preserve_validated_line')]
     utils = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
     funcs += [n for n in utils.body if isinstance(n, ast.FunctionDef)

@@ -182,7 +182,7 @@ def test_bug_2026_11_26_007_read_only_roles_include_viewer_and_user():
 
 
 def test_bug_2026_11_26_007_closed_po_and_sqlite_coalesce_source_contracts():
-    src = (APP_DIR / "app.py").read_text(encoding="utf-8-sig")
+    src = (APP_DIR / "services/sales_dispatch.py").read_text(encoding="utf-8-sig")
     src += '\n' + (APP_DIR / 'services/purchase_execution.py').read_text(encoding='utf-8')
     tree = ast.parse(src)
     targets = {"build_purchase_request_execution", "sync_sales_order_shipment"}

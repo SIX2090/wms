@@ -86,7 +86,9 @@ def main():
              'wechat_helper_task_image', 'wechat_helper_report_task'}
     responses = ast.parse((CANDIDATE / 'app/core/responses.py').read_text(encoding='utf-8-sig'))
     error_fn, = (n for n in responses.body if isinstance(n, ast.FunctionDef) and n.name == 'api_error')
-    funcs = [error_fn] + [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    routes = ast.parse((CANDIDATE / 'app/routes/wechat_helper_api.py').read_text(encoding='utf-8-sig'))
+    funcs = [error_fn] + [n for n in (*source.body, *ast.walk(routes))
+                          if isinstance(n, ast.FunctionDef) and n.name in names]
     if len(funcs) != len(names): raise AssertionError('duplicate copied handler')
     if {n.name for n in funcs} != names: raise AssertionError('copied source list incomplete')
     for fn in funcs: fn.decorator_list = []

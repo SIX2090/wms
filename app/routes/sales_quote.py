@@ -16,6 +16,15 @@ from models import Contract, Customer, DocumentPushLine, Material, OperationLog,
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role, round_money_product
 
+from core.audit import get_request_ip
+from services.material_lookup import material_selectable_filter
+from services.order_numbering import generate_order_no
+from services.sales_fulfillment import recalculate_sales_order
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+)
+from services.warehouse_validation import validate_sales_warehouse
+
 
 class QuoteLineInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -85,7 +94,6 @@ def register_sales_quote_routes(app):
     @require_role('warehouse', 'sales', 'finance')
     @login_required
     def sales_quote_detail(id=None):
-        from app import get_active_warehouses, get_default_warehouse
 
         quote = db.get_or_404(SalesQuotation, id) if id else None
         can_manage = current_user.role in ('admin', 'warehouse', 'sales')
@@ -108,7 +116,6 @@ def register_sales_quote_routes(app):
     @web_document_command_idempotent
     def save_sales_quote(id=None):
         from pydantic import ValidationError
-        from app import _acquire_order_write_lock, generate_order_no, material_selectable_filter
 
         try:
             payload = QuoteInput.model_validate(request.get_json(silent=True))
@@ -156,8 +163,6 @@ def register_sales_quote_routes(app):
     @web_document_command_idempotent
     def sales_quote_action(id):
         from pydantic import ValidationError
-        from app import (_acquire_order_write_lock, generate_order_no, material_selectable_filter,
-                         recalculate_sales_order, validate_sales_warehouse)
 
         try:
             payload = QuoteActionInput.model_validate(request.get_json(silent=True))
@@ -258,7 +263,6 @@ def register_sales_quote_routes(app):
 
 
 def _commit_quote(quote, action, destination=None):
-    from app import get_request_ip
 
     db.session.add(OperationLog(user_id=current_user.id, operation_type=action, operation_content=quote.quote_no,
                                 target_type='sales_quote', target_id=quote.id, ip_address=get_request_ip()))

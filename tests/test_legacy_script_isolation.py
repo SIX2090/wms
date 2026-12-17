@@ -49,7 +49,12 @@ def test_script_refuses_unverified_runtime_before_application(filename):
     imports = [n.lineno for n in ast.walk(tree)
                if (isinstance(n, ast.ImportFrom) and n.module == 'app')
                or (isinstance(n, ast.Import) and any(a.name == 'app' for a in n.names))]
-    assert imports and runtime.lineno < min(imports)
+    loaders = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+               and isinstance(n.func, ast.Name) and n.func.id == 'load_synthetic_test_app']
+    assert len(loaders) == 1 and runtime.lineno < loaders[0].lineno
+    assert all(loaders[0].lineno < line for line in imports)
+    assert not any(isinstance(n, ast.Import) and any(a.name == 'app' for a in n.names)
+                   for n in ast.walk(tree))
     prefix = compile(ast.Module([memory, runtime], []), filename, 'exec')
 
     def reject_runtime():

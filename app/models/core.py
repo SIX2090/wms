@@ -6,6 +6,7 @@ ARCH-MODELS-01（2026-09-15）自 app/app.py 模型区迁入，类定义逐字�
 统一平铺导入 ``from db import db``（与 document_evidence.py 先例一致）。
 """
 
+from core.setting_record import SystemSetting
 from db import db
 from datetime import datetime
 from datetime import timedelta
@@ -273,18 +274,6 @@ class UserFieldConfig(db.Model):
     __table_args__ = (
         db.UniqueConstraint('user_id', 'page_type', 'field_key', name='uix_user_field_config'),
     )
-
-
-class SystemSetting(db.Model):
-    """System-level settings stored in the database."""
-    __tablename__ = 'system_setting'
-
-    id = db.Column(db.Integer, primary_key=True)
-    key = db.Column(db.String(100), unique=True, nullable=False)
-    value = db.Column(db.String(500), default='')
-    remark = db.Column(db.String(200))
-    created_at = db.Column(db.DateTime, default=datetime.now)
-    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
 
 USER_ID_HIGH_WATER = 'identity:user_id_high_water'

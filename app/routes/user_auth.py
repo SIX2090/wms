@@ -9,14 +9,7 @@
 # delete_user、reset_user_password 等），与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（User、ApiToken、LoginLog、OperationLog、OperationAudit、
-#   AIAcceptanceDailySnapshot、AIAcceptanceEvidencePackage、validate_password_strength、
-#   add_login_log、get_request_ip、resolve_redirect_target、account_lock_minutes、
-#   max_login_failures、log_operation、api_error、_get_master_list_filters、
-#   _apply_master_order、_normalize_user_status、_user_status_label、
-#   _has_other_active_admin、DISABLED_USER_STATUSES、_audit_date_arg、
-#   _audit_datetime_bounds、_audit_risk_condition、_audit_iter_pages 等）
-#   在各路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_user_auth_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -32,6 +25,23 @@ from db import db
 # 避免「新增角色只改一处白名单」导致建号 / 列表筛选 / 编辑三处行为不一致。
 from utils import require_role, ASSIGNABLE_ROLES
 
+from core.audit import get_request_ip, log_operation
+from core.auth import resolve_redirect_target, role_required
+from core.responses import api_error
+from core.settings import account_lock_minutes, max_login_failures
+from models import (
+    AdjustmentOrder, AfterSaleOutOrder, ApiToken, InOrder, InventoryCheck, InventoryCheckItem,
+    InventoryCheckScan, LoginLog, Material, MobileApiRequest, OperationAudit, OperationLog, OutOrder,
+    ProductionRequisition, StockTransaction, TransferOrder, User, Warehouse,
+)
+from models.ai import AIAcceptanceDailySnapshot, AIAcceptanceEvidencePackage
+from services.account_queries import (
+    _audit_date_arg, _audit_datetime_bounds, _audit_iter_pages, _audit_risk_condition,
+    _has_other_active_admin, _normalize_user_status, _user_status_label, DISABLED_USER_STATUSES,
+)
+from services.master_filters import _apply_master_order, _get_master_list_filters
+from services.operation_history import log_audit, log_audit as _log_audit_reset
+
 
 STOCK_AUDIT_TARGETS = {
     'in_order', 'out_order', 'adjustment', 'transfer', 'check', 'inventory_check_scan',
@@ -42,7 +52,6 @@ OPENING_STOCK_DELETE_AUDITS = {'delete_opening_stock_doc', 'delete_opening_stock
 
 def stock_audit_detail(audit):
     """Present only the stock fields recorded in this audit, including legacy snapshots."""
-    from app import Material, Warehouse
 
     snapshots = []
     material_ids = set()
@@ -86,10 +95,14 @@ def stock_audit_detail(audit):
 
 
 # no-test:reason=路由注册辅助函数，能力由 user_auth_* 各路由测试覆盖
-def register_user_auth_routes(app):
+def register_user_auth_routes(
+    app, *,
+    login_ip_rate_limit_per_minute,
+    add_login_log,
+    validate_password_strength,
+):
     # 装饰器 role_required 为 app.py 内部定义（utils 仅提供 require_role），
     # 需在函数定义期（注册期）可用，故在 register 内延迟导入，避免 app.py 模块加载期触发循环导入。
-    from app import role_required
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/user/change_password', methods=['GET', 'POST'])
@@ -97,7 +110,6 @@ def register_user_auth_routes(app):
     def change_own_password():
         from flask_login import current_user
         from werkzeug.security import check_password_hash, generate_password_hash
-        from app import ApiToken, validate_password_strength
         if request.method == 'GET':
             return render_template('change_password.html')
         current_password = request.form.get('current_password') or ''
@@ -135,9 +147,6 @@ def register_user_auth_routes(app):
         from datetime import date, datetime
         from flask_login import current_user, login_user
         from werkzeug.security import check_password_hash
-        from app import (User, add_login_log, get_request_ip, resolve_redirect_target,
-                         account_lock_minutes, max_login_failures,
-                         LOGIN_IP_RATE_LIMIT_PER_MINUTE)
         from rate_limit import is_rate_limited, record_failure
         next_page = (request.values.get('next') or '').strip()
         login_date = date.today().strftime('%Y-%m-%d')
@@ -162,7 +171,7 @@ def register_user_auth_routes(app):
         # F2.2 / S3：单 IP 全局失败限流（跨账号），防单 IP 扫号。
         request_ip = get_request_ip()
         rate_key = f'login_fail:{request_ip}'
-        if is_rate_limited(rate_key, LOGIN_IP_RATE_LIMIT_PER_MINUTE, 60):
+        if is_rate_limited(rate_key, login_ip_rate_limit_per_minute(), 60):
             app.logger.warning('F2.2：IP %s 登录失败频率超限，拒绝本次登录请求', request_ip)
             flash('尝试过于频繁，请稍后再试', 'danger')
             return render_template('login.html', **login_ctx), 429
@@ -323,7 +332,6 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def admin_console():
         from datetime import date, datetime, time
-        from app import (User, LoginLog, AIAcceptanceDailySnapshot, AIAcceptanceEvidencePackage)
         # 管理员统一工作台：只聚合管理入口，不绕过既有权限页面。
         today_start = datetime.combine(date.today(), time.min)
         return render_template(
@@ -340,7 +348,6 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def admin_mobile_tokens():
         from datetime import datetime
-        from app import ApiToken, User
         tokens = ApiToken.query.join(User).order_by(ApiToken.created_at.desc()).limit(200).all()
         return render_template('admin_mobile_tokens.html', tokens=tokens, now=datetime.now())
 
@@ -349,7 +356,6 @@ def register_user_auth_routes(app):
     @login_required
     @role_required('admin')
     def revoke_mobile_token(token_id):
-        from app import ApiToken, log_operation
         token = db.session.get(ApiToken, token_id)
         if not token:
             flash('移动 Token 不存在', 'warning')
@@ -365,7 +371,6 @@ def register_user_auth_routes(app):
     @login_required
     @role_required('admin')
     def user_list():
-        from app import User, _get_master_list_filters, _apply_master_order
         search, status_filter, sort_by, sort_order = _get_master_list_filters('created_at')
         role_filter = (request.args.get('role') or '').strip()
         allowed_roles = ASSIGNABLE_ROLES
@@ -428,9 +433,6 @@ def register_user_auth_routes(app):
     def operation_audit_page():
         from datetime import date, datetime, time, timedelta
         from sqlalchemy.orm import joinedload
-        from app import (OperationLog, OperationAudit, User, LoginLog,
-                         _audit_date_arg, _audit_datetime_bounds,
-                         _audit_risk_condition, _audit_iter_pages)
         search = (request.args.get('search') or '').strip()
         username = (request.args.get('username') or '').strip()
         operation = (request.args.get('operation') or '').strip()
@@ -614,7 +616,6 @@ def register_user_auth_routes(app):
     def add_user():
         from datetime import datetime
         from werkzeug.security import generate_password_hash
-        from app import User, api_error, validate_password_strength
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '').strip()
         role = (request.form.get('role', 'user') or 'user').strip()
@@ -656,8 +657,6 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def edit_user(user_id):
         from flask_login import current_user
-        from app import (User, DISABLED_USER_STATUSES, _normalize_user_status,
-                         _has_other_active_admin, log_audit, log_operation)
         # Edit non-password user profile fields with last-admin protection.
         target = db.session.get(User, user_id)
         if not target:
@@ -683,7 +682,6 @@ def register_user_auth_routes(app):
         target.username, target.role, target.status = username, role, status
         # AUD-008：角色变更或账号禁用时同步递增 session_version 并吊销全部移动令牌
         if role != old_role or status in DISABLED_USER_STATUSES:
-            from app import ApiToken
             target.bump_session_version()
             ApiToken.query.filter_by(user_id=target.id, revoked=False).update(
                 {'revoked': True}, synchronize_session='fetch')
@@ -714,7 +712,6 @@ def register_user_auth_routes(app):
     def edit_my_profile():
         import re
         from flask_login import current_user
-        from app import log_operation
         user = current_user
         if request.method == 'GET':
             return render_template('my_profile.html', profile_user=user)
@@ -755,8 +752,6 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def update_user_status():
         from flask_login import current_user
-        from app import (User, DISABLED_USER_STATUSES, _normalize_user_status,
-                         _user_status_label, _has_other_active_admin, log_audit, log_operation, api_error)
         data = request.get_json(silent=True) if request.is_json else request.form
         data = data or {}
         user_id = data.get('user_id') or data.get('id')
@@ -786,7 +781,6 @@ def register_user_auth_routes(app):
             user.locked_until = None
         elif new_status in DISABLED_USER_STATUSES:
             # AUD-008：禁用账号立即递增 session_version 并级联吊销移动端 ApiToken，防止启用后旧令牌复活
-            from app import ApiToken
             user.bump_session_version()
             ApiToken.query.filter_by(user_id=user.id, revoked=False).update(
                 {'revoked': True}, synchronize_session='fetch')
@@ -817,8 +811,6 @@ def register_user_auth_routes(app):
     @role_required('admin')
     def delete_user():
         from flask_login import current_user
-        from app import (User, ApiToken, MobileApiRequest, OperationLog, DISABLED_USER_STATUSES,
-                         _normalize_user_status, log_operation, api_error)
         data = request.get_json(silent=True) or {}
         ids = data.get('ids', [])
         if not ids:
@@ -847,9 +839,6 @@ def register_user_auth_routes(app):
             if related_logs > 0:
                 return jsonify({'status': 'error', 'msg': f'选中的用户有 {related_logs} 条操作记录，无法删除。账号已禁用即可阻止登录'}), 400
 
-            from app import (AdjustmentOrder, AfterSaleOutOrder, InOrder, InventoryCheck,
-                             InventoryCheckItem, InventoryCheckScan, OperationAudit,
-                             OutOrder, ProductionRequisition, StockTransaction, TransferOrder)
             doc_refs = [
                 ('盘点单', InventoryCheck.query.filter(InventoryCheck.operator_id.in_(ids)).count()),
                 ('盘点明细', InventoryCheckItem.query.filter(InventoryCheckItem.counted_by.in_(ids)).count()),
@@ -893,11 +882,9 @@ def register_user_auth_routes(app):
         import os
         from flask_login import current_user
         from werkzeug.security import generate_password_hash
-        from app import User, ApiToken, api_error, validate_password_strength
         user_id = request.form.get('user_id')
         new_password = request.form.get('new_password', '').strip()
         # BUG-2026-07-28-004 修复：禁止自助重置自己密码；重置 admin 目标必须二次确认
-        from app import log_audit as _log_audit_reset
         if not user_id or not new_password:
             return api_error('缺少用户 ID 或新密码')
         # 重置密码必须复用 validate_password_strength，避免管理员重置出弱密码

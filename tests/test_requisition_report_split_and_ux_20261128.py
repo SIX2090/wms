@@ -83,8 +83,9 @@ def test_a1_dedicated_report_definitions_menu_and_csp_hashes():
     app_src = APP_PY.read_text(encoding="utf-8")
     assert "'requisition_detail':" in app_src
     assert "'other_out_detail':" in app_src
-    assert "'title': '领料明细报表'" in app_src
-    assert "'title': '其他出库明细报表'" in app_src
+    report_catalog_src = (ROOT / 'app/services/report_catalog.py').read_text(encoding='utf-8')
+    assert "'title': '领料明细报表'" in report_catalog_src
+    assert "'title': '其他出库明细报表'" in report_catalog_src
     assert "'requisition_detail': _build_requisition_detail_report" in app_src
     assert "'other_out_detail': _build_other_out_detail_report" in app_src
     assert "'requisition_detail': _sql_paged_requisition_detail_report" in app_src

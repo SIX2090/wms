@@ -356,7 +356,8 @@ def test_part_a_print_qrcode_templates_and_route():
 def test_part_a_mobile_requisition_routes_rbac_and_wiring():
     src = _read_text('app/routes/mobile_requisition.py')
     mobile_src = _read_text('app/routes/mobile.py')
-    assert 'register_mobile_requisition_routes(app)' in mobile_src
+    assert 'register_mobile_requisition_routes(\n        app, _web_or_api_role_required=_web_or_api_role_required,' in mobile_src
+    assert 'find_mobile_material=lambda code: find_mobile_material(code)' in mobile_src
     assert "if current_user.role not in ('admin', 'warehouse', 'production'):" in src
     assert 'abort(403)' in src
 

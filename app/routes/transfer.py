@@ -7,8 +7,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（TransferOrder 模型、TransferOrderItem、
-#   各辅助函数 _get_order_list_filters / _apply_status_date_filters / api_error /
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   _render_transfer_form / _workbook_response / validate_excel_extension 等）
 #   在各路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
 # - 日志复用 register_transfer_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
@@ -30,6 +29,30 @@ from services.web_document_idempotency import (web_document_idempotent,
 from utils import require_role
 from utils import round_money_product
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import allow_negative_stock, location_management_enabled, price_dimension_enabled
+from models import Material, StockTransaction, TransferOrder, TransferOrderItem, Warehouse
+from services.document_filters import (
+    _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword,
+)
+from services.document_forms import _render_transfer_form
+from services.document_line_values import _clean_int, _material_from_payload
+from services.import_rows import (
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _parse_form_date, _read_import_sheet, _workbook_response,
+)
+from services.order_numbering import _order_no_from_row, generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities, resolve_inventory_warehouse_id,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
+    validate_excel_extension, validate_excel_size,
+)
+
 
 _TRANSFER_SORT_FIELDS = {'transfer_no', 'date', 'from_location', 'to_location', 'from_warehouse', 'to_warehouse', 'status', 'created_at'}
 
@@ -40,7 +63,6 @@ def register_transfer_routes(app):
     @app.route('/transfer')
     @login_required
     def transfer_list():
-        from app import (Material, TransferOrder, TransferOrderItem, _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword, get_active_warehouses, get_default_warehouse, location_management_enabled)
         from sqlalchemy.orm import joinedload, selectinload
         from flask import render_template, request
         """库存调拨单列表"""
@@ -96,13 +118,11 @@ def register_transfer_routes(app):
     @login_required
     @require_role('warehouse')
     def transfer_add_page():
-        from app import (_render_transfer_form)
         return _render_transfer_form()
 
     @app.route('/transfer/<int:id>')
     @login_required
     def transfer_detail(id):
-        from app import (Material, TransferOrder, TransferOrderItem, _render_transfer_form)
         from sqlalchemy.orm import joinedload, selectinload
         """库存调拨单详情"""
         transfer = TransferOrder.query.options(
@@ -118,7 +138,6 @@ def register_transfer_routes(app):
     @login_required
     @web_document_idempotent
     def save_transfer_table():
-        from app import (TransferOrder, TransferOrderItem, _clean_int, _material_from_payload, _parse_form_date, allow_negative_stock, api_error, generate_order_no, get_warehouse_stock_quantities, is_stock_sufficient, location_management_enabled, log_operation, normalize_stock_quantity, parse_float_value, round_to_2_decimals, validate_inventory_warehouse)
         from flask import jsonify, request
         data = request.get_json(silent=True) or {}
         order_id = _clean_int(data.get('order_id'))
@@ -257,7 +276,6 @@ def register_transfer_routes(app):
     @login_required
     @web_document_idempotent
     def add_transfer():
-        from app import (TransferOrder, api_error, generate_order_no, location_management_enabled, log_operation, validate_inventory_warehouse)
         from flask import jsonify, request
         """新增库存调拨单"""
         try:
@@ -328,7 +346,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def add_transfer_item(id):
-        from app import (Material, TransferOrder, TransferOrderItem, allow_negative_stock, api_error, get_warehouse_stock_quantities, is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals, validate_inventory_warehouse)
         from flask import jsonify, request
         """添加调拨明细"""
         transfer = TransferOrder.query.get_or_404(id)
@@ -393,7 +410,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_transfer_item(id, item_id):
-        from app import (TransferOrder, TransferOrderItem, api_error)
         from flask import jsonify
         """删除调拨明细"""
         transfer = TransferOrder.query.get_or_404(id)
@@ -417,10 +433,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def update_transfer_item(id, item_id):
-        from app import (TransferOrder, TransferOrderItem, allow_negative_stock,
-                         api_error, get_warehouse_stock_quantities,
-                         is_stock_sufficient, parse_float_value,
-                         round_to_2_decimals, validate_inventory_warehouse)
         from flask import jsonify, request
         """修改调拨明细"""
         transfer = TransferOrder.query.get_or_404(id)
@@ -438,7 +450,6 @@ def register_transfer_routes(app):
             except ValueError as error:
                 return api_error(str(error))
             quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), item.quantity))
-            from app import price_dimension_enabled
             price = (round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
                      if price_dimension_enabled() else item.price or 0)
             if quantity <= 0:
@@ -471,7 +482,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_transfer_items(id):
-        from app import (TransferOrder, TransferOrderItem, api_error)
         from flask import jsonify, request
         """批量删除调拨明细"""
         transfer = TransferOrder.query.get_or_404(id)
@@ -505,11 +515,9 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def complete_transfer(id):
-        from app import TransferOrder
         return _finish_transfer(TransferOrder.query.get_or_404(id))
 
     def _finish_transfer(transfer, *, saved_payload=None):
-        from app import api_error, log_operation
         try:
             error = post_transfer_in_transaction(transfer)
             if error:
@@ -536,7 +544,6 @@ def register_transfer_routes(app):
         # P1-7（2026-09-25）：库存写入改经 apply_transfer_pair 单点入口
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
         from services.warehouse_stock_service import apply_transfer_pair, _reverse_recorded_transfer_stock
-        from app import (TransferOrder, Warehouse, _acquire_order_write_lock, api_error, get_warehouse_stock_quantities, location_management_enabled, log_operation, normalize_stock_quantity, resolve_inventory_warehouse_id)
         from sqlalchemy.orm import selectinload
         from flask import jsonify
         """反提交调拨单"""
@@ -613,7 +620,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def update_transfer(id):
-        from app import (TransferOrder, api_error, log_operation)
         from flask import jsonify, request
         transfer = TransferOrder.query.get_or_404(id)
         if transfer.status != 'pending':
@@ -634,10 +640,8 @@ def register_transfer_routes(app):
     @login_required
     @web_document_command_idempotent
     def copy_transfer(id):
-        from app import (TransferOrder, TransferOrderItem, api_error, generate_order_no, log_operation)
         from flask import jsonify
         transfer = TransferOrder.query.get_or_404(id)
-        from app import validate_inventory_warehouse
         _, source_error = validate_inventory_warehouse(transfer.from_warehouse)
         _, target_error = validate_inventory_warehouse(transfer.to_warehouse)
         if source_error or target_error:
@@ -685,8 +689,6 @@ def register_transfer_routes(app):
     @login_required
     def delete_transfer(id):
         from services.draft_stock_guard import DraftStockConflict
-        from app import (TransferOrder, TransferOrderItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify
         from services.document_stock_audit import stage_stock_document_snapshot
         """删除调拨单"""
@@ -734,8 +736,6 @@ def register_transfer_routes(app):
     @login_required
     def batch_delete_transfer():
         from services.draft_stock_guard import DraftStockConflict
-        from app import (TransferOrder, TransferOrderItem, StockTransaction,
-                         _acquire_order_write_lock, api_error, log_operation)
         from flask import jsonify, request
         from services.document_stock_audit import stage_stock_document_snapshot
         """批量删除草稿调拨单"""
@@ -804,7 +804,6 @@ def register_transfer_routes(app):
     @app.route('/transfer/export')
     @login_required
     def export_transfer():
-        from app import (Material, TransferOrder, TransferOrderItem, _apply_status_date_filters, _get_order_list_filters, _status_from_search_keyword, _workbook_response, price_dimension_enabled)
         from sqlalchemy.orm import selectinload
         show_price = price_dimension_enabled()
         rows = []
@@ -873,7 +872,6 @@ def register_transfer_routes(app):
     @app.route('/export/template/transfer')
     @login_required
     def export_transfer_template():
-        from app import (_workbook_response)
         return _workbook_response(
             'transfer_template.xlsx',
             '库存调拨导入模板',
@@ -886,12 +884,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def import_transfer():
-        from app import (TransferOrder, TransferOrderItem, _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         api_error, location_management_enabled, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size,
-                         validate_inventory_warehouse)
         from flask import request
         file = request.files.get('file')
         if not file:
@@ -919,7 +911,7 @@ def register_transfer_routes(app):
         }
         try:
             ws, col_map, header_row = _read_import_sheet(file, aliases)
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '调拨单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -1046,7 +1038,6 @@ def register_transfer_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_add_transfer_items(id):
-        from app import (Material, TransferOrder, TransferOrderItem, allow_negative_stock, api_error, get_warehouse_stock_quantities, is_stock_sufficient, parse_float_value, round_to_2_decimals, validate_inventory_warehouse)
         from flask import jsonify, request
         """批量粘贴添加调拨明细，格式：编码,数量,单价"""
         transfer = TransferOrder.query.get_or_404(id)
@@ -1124,7 +1115,6 @@ def register_transfer_routes(app):
     @app.route('/transfer/<int:id>/export')
     @login_required
     def export_single_transfer(id):
-        from app import (TransferOrder)
         from flask import send_file
         from openpyxl import Workbook
         from utils import _sanitize_excel_cell
@@ -1155,7 +1145,6 @@ def register_transfer_routes(app):
     @app.route('/transfer/<int:id>/print')
     @login_required
     def print_single_transfer(id):
-        from app import (Material, TransferOrder, TransferOrderItem)
         from sqlalchemy.orm import joinedload
         from flask import render_template
         """调拨单打印页"""

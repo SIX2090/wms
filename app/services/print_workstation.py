@@ -15,3 +15,24 @@ def workstation_is_online(ws):
     if ws.last_heartbeat is None:
         return True
     return (datetime.now() - ws.last_heartbeat) <= WORKSTATION_ONLINE_WINDOW
+
+
+BUILTIN_WS_CODE = 'LOCAL-SERVER'
+
+
+def builtin_local_assignment():
+    """内置本机代理可用时返回 (workstation_id, printer_id)，否则 None。
+
+    「可用」= 内置工作站启用且心跳在线 + 至少一台启用的在线打印机
+    （优先 Windows 默认打印机）。供 enqueue_auto_print_job 零配置兜底调用。
+    """
+    from models import PrintDevice, PrintWorkstation
+    ws = PrintWorkstation.query.filter_by(code=BUILTIN_WS_CODE, enabled=True).first()
+    if not workstation_is_online(ws):
+        return None
+    printers = [d for d in PrintDevice.query.filter_by(
+        workstation_id=ws.id, enabled=True).all() if d.status == 'online']
+    if not printers:
+        return None
+    default = next((d for d in printers if d.is_default), printers[0])
+    return ws.id, default.id

@@ -256,7 +256,8 @@ def test_a2_mrp_menu_models_routes_and_schema_upgrade():
     merge_preview_src = _read_text('app/services/material_merge_preview.py')
     assert "'mrp_run_item'" in merge_preview_src
     assert "register_mrp_routes(app)" in app_src
-    assert "'MRP': ((MrpRun, 'run_no'),)" in app_src
+    numbering_src = _read_text('app/services/order_numbering.py')
+    assert "'MRP': ((MrpRun, 'run_no'),)" in numbering_src
 
     # 2. base.html 菜单顺序与 /mrp 入口及 CSP Hash 严格不变性
     env = _jinja_env()

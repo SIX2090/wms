@@ -18,6 +18,10 @@ from services.sales_fulfillment import amend_confirmed_sale, contract_fulfillmen
 from services.warehouse_identity import warehouse_id_or_legacy_text
 from utils import _sanitize_excel_cell, require_role, round_to_2_decimals
 
+from core.settings import price_dimension_enabled
+from services.stock_primitives import get_active_warehouses, get_committed_quantities
+from services.warehouse_validation import validate_sales_warehouse
+
 
 class AmendmentLine(BaseModel):
     id: int = Field(gt=0, lt=2**63)
@@ -93,7 +97,6 @@ def register_sales_fulfillment_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_order_amend_page(id):
-        from app import price_dimension_enabled
 
         order = SalesOrder.query.options(selectinload(SalesOrder.items).joinedload(SalesOrderItem.material)).get_or_404(id)
         audits = OperationAudit.query.filter_by(
@@ -108,7 +111,6 @@ def register_sales_fulfillment_routes(app):
     @login_required
     def sales_order_amend(id):
         from pydantic import ValidationError
-        from app import price_dimension_enabled
 
         order = SalesOrder.query.get_or_404(id)
         try:
@@ -134,7 +136,6 @@ def register_sales_fulfillment_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_availability():
-        from app import validate_sales_warehouse
 
         warehouse_id = request.args.get('warehouse_id', type=int)
         order_id = request.args.get('order_id', type=int)
@@ -161,7 +162,6 @@ def register_sales_fulfillment_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_selection_availability():
-        from app import get_committed_quantities, validate_sales_warehouse
         from services.document_detail import find_pending_sales_outbounds_for_orders
         from services.sales_fulfillment import sales_dispatch_snapshot
 
@@ -219,7 +219,6 @@ def register_sales_fulfillment_routes(app):
     @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_contract_fulfillment():
-        from app import get_active_warehouses, validate_sales_warehouse
 
         format_name = request.args.get('format', '')
         filters = {key: request.args.get(key, '').strip()[:200] for key in (

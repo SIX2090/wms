@@ -318,8 +318,19 @@ def test_register_options_routes_fail_close_when_auth_unavailable(monkeypatch):
     from flask import Flask
     flask_app = Flask(__name__)
     options_api.register_options_routes(flask_app)
-    monkeypatch.delattr(app_module, "web_or_api_required", raising=False)
+    monkeypatch.delattr(options_api, "web_or_api_required")
     resp = flask_app.test_client().get("/api/options/material")
     assert resp.status_code == 500, (
         "认证不可用时未 fail-close，实际 %s" % resp.status_code
     )
+
+
+def test_invalidate_options_pool():
+    from services.options_cache import invalidate_options_pool
+
+    cache = options_api._POOL_CACHE
+    cache.update(material=object(), material_all=object(), warehouse=object())
+    invalidate_options_pool('material')
+    assert set(cache) == {'warehouse'}
+    invalidate_options_pool()
+    assert not cache

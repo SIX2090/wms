@@ -27,7 +27,7 @@ def nodes(path,names):
 
 @lru_cache(maxsize=1)
 def print_code():
-    selected=nodes('app/app.py',('_operator_name','_material_unit_name','_material_row_common',
+    selected=nodes('app/services/document_print_context.py',('_operator_name','_material_unit_name','_material_row_common',
                                 '_fmt_date','_print_status_label','_render_generic_document_print'))
     selected+=nodes('app/routes/after_sale_out.py',('print_after_sale_out',))
     selected+=nodes('app/app.py',('price_dimension_enabled',))

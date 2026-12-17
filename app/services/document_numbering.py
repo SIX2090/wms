@@ -4,7 +4,7 @@ import re
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from models.core import SystemSetting
+from core.setting_record import SystemSetting
 
 
 KEY_PREFIX = 'document_sequence:'

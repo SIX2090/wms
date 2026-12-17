@@ -44,7 +44,7 @@ def _validate_ai_run_owner(ai_run_id, user_id: int) -> bool:
         return False
     try:
         # 延迟导入：app.py 在加载 ai.routes 时尚未定义 AIRun
-        from app import AIRun
+        from models.ai import AIRun
     except ImportError:
         return False
     run = AIRun.query.get(ai_run_id_int)

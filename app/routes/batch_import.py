@@ -8,8 +8,7 @@
 # url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（InOrder、Material、Supplier、api_error 等）在各路由函数内
-#   延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -23,8 +22,32 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
 from db import db
+from services.import_rows import DocumentImportRow
 from utils import require_role, validate_excel_extension, validate_excel_size, round_to_2_decimals
 from utils import round_money_product
+
+from flask import current_app
+from flask_login import current_user
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import import_max_rows, location_management_enabled, resolve_document_batch_no
+from models import (
+    Customer, Department, InOrder, InOrderItem, Material, OpeningStock, OpeningStockDoc, OutOrder,
+    OutOrderItem, Supplier, Unit, Warehouse,
+)
+from services.document_line_values import is_future_date, resolve_item_contract
+from services.import_rows import reuse_material_by_name_spec
+from services.opening_lines import _apply_opening_stock_balance
+from services.opening_stock_legacy import _parse_opening_stock_date
+from services.operation_history import log_audit
+from services.order_numbering import generate_order_no
+from services.stock_primitives import assert_warehouse_active, get_default_warehouse
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import (
+    normalize_stock_quantity, parse_float_value, recalculate_order_total, sanitize_text_input,
+    STOCK_COMPARE_EPSILON,
+)
 
 
 IN_ORDER_IMPORT_TYPES = ('采购入库', '产品入库', '其他入库')
@@ -98,33 +121,19 @@ def register_batch_import_routes(app):
     @require_role('warehouse', 'purchase')
     @login_required
     def import_out_order():
-        from app import (
-            Department,
-            Material,
-            OutOrder,
-            OutOrderItem,
-            Unit,
-            api_error,
-            current_user,
-            get_default_warehouse,
-            import_max_rows,
-            is_future_date,
-            location_management_enabled,
-            log_audit,
-            log_operation,
-            recalculate_order_total,
-            resolve_item_contract,
-            sanitize_text_input,
-            validate_inventory_warehouse,
-            reuse_material_by_name_spec,
-        )
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
         business_type = (request.args.get('business_type') or '').strip() or '领料单'
         if business_type not in OUT_ORDER_IMPORT_TYPES:
             return api_error(f'{business_type}不支持从 Excel 批量导入整单，请使用原业务入口')
         if business_type == '其他出库' and current_user.role not in ('admin', 'warehouse'):
             return api_error('当前账号无权导入其他出库单', 403)
         label = '其他出库单' if business_type == '其他出库' else '领料单'
-        file = request.files.get('file')
+        try:
+            upload = read_upload_input()
+        except (ValidationError, ValueError):
+            return api_error('请一次上传一个 Excel 文件', 400)
+        file = upload.file
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return api_error(f'请选择要导入的{label}文件')
@@ -224,23 +233,8 @@ def register_batch_import_routes(app):
             current_order = None
             current_items = []
             for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-                def get_val(key):
-                    if key not in col_map:
-                        return ''
-                    idx = col_map[key]
-                    if idx >= len(row):
-                        return ''
-                    return str(row[idx]).strip() if row[idx] is not None else ''
-                def get_num(key):
-                    if key not in col_map:
-                        return 0
-                    idx = col_map[key]
-                    if idx >= len(row) or row[idx] is None:
-                        return 0
-                    try:
-                        return round_to_2_decimals(row[idx])
-                    except (ValueError, TypeError):
-                        return 0
+                values = DocumentImportRow(row, col_map)
+                get_val, get_num = values.get_val, values.get_num
                 order_no = get_val('order_no')
                 if not order_no:
                     skip += 1
@@ -489,36 +483,18 @@ def register_batch_import_routes(app):
     @require_role('warehouse', 'purchase')
     @login_required
     def import_in_order():
-        from app import resolve_document_batch_no
-        from app import (
-            InOrder,
-            InOrderItem,
-            Customer,
-            Material,
-            Supplier,
-            Unit,
-            Warehouse,
-            api_error,
-            assert_warehouse_active,
-            current_user,
-            get_default_warehouse,
-            import_max_rows,
-            is_future_date,
-            location_management_enabled,
-            log_audit,
-            log_operation,
-            recalculate_order_total,
-            resolve_item_contract,
-            reuse_material_by_name_spec,
-            sanitize_text_input,
-            validate_inventory_warehouse,
-        )
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
         expected_type = (request.args.get('business_type') or '').strip()
         if expected_type and expected_type not in IN_ORDER_IMPORT_TYPES:
             return api_error(f'{expected_type}不支持从 Excel 批量导入整单，请使用原业务入口')
         label = f'{expected_type}单' if expected_type else '入库单'
         default_type = expected_type or '采购入库'
-        file = request.files.get('file')
+        try:
+            upload = read_upload_input()
+        except (ValidationError, ValueError):
+            return api_error('请一次上传一个 Excel 文件', 400)
+        file = upload.file
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return api_error('请选择要导入的入库单文件')
@@ -699,23 +675,8 @@ def register_batch_import_routes(app):
             current_order = None
             current_items = []
             for row_idx, row in enumerate(data_rows, start=2):
-                def get_val(key):
-                    if key not in col_map:
-                        return ''
-                    idx = col_map[key]
-                    if idx >= len(row):
-                        return ''
-                    return str(row[idx]).strip() if row[idx] is not None else ''
-                def get_num(key):
-                    if key not in col_map:
-                        return 0
-                    idx = col_map[key]
-                    if idx >= len(row) or row[idx] is None:
-                        return 0
-                    try:
-                        return round_to_2_decimals(row[idx])
-                    except (ValueError, TypeError):
-                        return 0
+                values = DocumentImportRow(row, col_map)
+                get_val, get_num = values.get_val, values.get_num
                 order_no = get_val('order_no')
                 if not order_no:
                     skip += 1
@@ -1029,6 +990,13 @@ def register_batch_import_routes(app):
     @login_required
     @require_role('admin')
     def user_import_stub():
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
+        try:
+            read_upload_input()
+        except (ValidationError, ValueError):
+            from core.responses import api_error
+            return api_error('请一次上传一个 Excel 文件', 400)
         return redirect(url_for('batch_import_page', type='user'))
 
     @app.route('/user/export')
@@ -1041,6 +1009,13 @@ def register_batch_import_routes(app):
     @login_required
     @require_role('admin')
     def label_template_import_stub():
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
+        try:
+            read_upload_input()
+        except (ValidationError, ValueError):
+            from core.responses import api_error
+            return api_error('请一次上传一个 Excel 文件', 400)
         return redirect('/print_templates?target_type=label&target_code=material_label')
 
     @app.route('/label_template/export')
@@ -1070,31 +1045,18 @@ def register_batch_import_routes(app):
         绝不为了预检另写一套校验——两套校验必然漂移，出现"预检说没问题、
         正式导入却跳过"（或反之）是最坏结果，比没有预检更伤信任（R6）。
         """
-        from app import (
-            Material,
-            OpeningStock,
-            OpeningStockDoc,
-            STOCK_COMPARE_EPSILON,
-            Warehouse,
-            _apply_opening_stock_balance,
-            _parse_opening_stock_date,
-            api_error,
-            current_app,
-            current_user,
-            db,
-            generate_order_no,
-            jsonify,
-            log_operation,
-            normalize_stock_quantity,
-            parse_float_value,
-            round_to_2_decimals,
-        )
+        from pydantic import ValidationError
+        from services.route_inputs import read_upload_input
 
         # 预检开关：只接受 true/false/1/0 等常见真值写法，其余按正式导入处理
-        _dry_raw = (request.form.get('dry_run') or '').strip().lower()
+        try:
+            upload = read_upload_input()
+        except (ValidationError, ValueError):
+            return api_error('请一次上传一个 Excel 文件', 400)
+        _dry_raw = upload.dry_run.strip().lower()
         dry_run = _dry_raw in ('1', 'true', 'yes', 'on')
 
-        file = request.files.get('file')
+        file = upload.file
         if not file:
             return api_error('请选择要导入的期初库存文件')
         _ext_ok, _ext_msg = validate_excel_extension(file.filename)
@@ -1106,7 +1068,6 @@ def register_batch_import_routes(app):
 
         try:
             from openpyxl import load_workbook
-            from app import import_max_rows
             wb = load_workbook(file, read_only=True, data_only=True)
             ws = wb.active
             if (ws.max_row or 1) - 1 > import_max_rows():

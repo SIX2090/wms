@@ -27,7 +27,11 @@ os.environ.setdefault("WMS_BOOTSTRAP_PASSWORD", "admin")
 os.environ.setdefault("WMS_DEBUG", "0")
 os.environ.setdefault("WMS_SKIP_AUTO_UPDATE", "1")
 
-import app as app_module  # noqa: E402
+if __package__:
+    from .verify_db_guard import load_synthetic_test_app
+else:
+    from verify_db_guard import load_synthetic_test_app
+app_module = load_synthetic_test_app()
 from app import (  # noqa: E402
     db, Material, MaterialCategory, StockTransaction, Unit, Warehouse,
     add_stock, deduct_stock_atomic, get_warehouse_stock_quantities,

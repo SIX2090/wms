@@ -20,6 +20,17 @@ from services.sales_returns import (RETURN_KIND, SHIPMENT_KIND, check_shipment_r
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role, round_money_product
 
+from core.audit import get_request_ip
+from core.settings import location_management_enabled, price_dimension_enabled
+from services.document_detail import _release_document_push_lines
+from services.order_numbering import generate_order_no
+from services.sales_dispatch import sales_return_remaining_check
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+)
+from services.warehouse_validation import validate_inventory_warehouse
+from utils import recalculate_order_total
+
 
 class SalesReturnRowInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -46,7 +57,6 @@ def register_sales_return_routes(app):
     @require_role('warehouse')
     @login_required
     def sales_return_new():
-        from app import get_active_warehouses, get_default_warehouse, location_management_enabled, price_dimension_enabled
 
         order_id = request.args.get('order_id', type=int)
         shipment_id = request.args.get('shipment_id', type=int)
@@ -118,9 +128,6 @@ def register_sales_return_routes(app):
     @web_document_command_idempotent
     def save_sales_return():
         from pydantic import ValidationError
-        from app import (_acquire_order_write_lock, _release_document_push_lines,
-                         generate_order_no, get_request_ip, location_management_enabled, recalculate_order_total,
-                         sales_return_remaining_check, validate_inventory_warehouse)
 
         try:
             payload = SalesReturnInput.model_validate(request.get_json(silent=True))

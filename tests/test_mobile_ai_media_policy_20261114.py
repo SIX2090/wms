@@ -99,7 +99,8 @@ def _post(scene, kind, role='warehouse', channel='bearer', *, valid_csrf=True, b
                               status='failed', source_text_summary='合成可重试文本')
         w.db.session.add(job)
         w.db.session.commit()
-        endpoint = f'/ai/document_jobs/{job.id}/retry'
+        # On the document detail page retry is a bodyless submit, not a new upload.
+        return client.post(f'/ai/document_jobs/{job.id}/retry', headers=headers)
     # AUD-022：vision/ocr/excel 上传路径已强制校验真实图片魔数与可解码性，测试使用合法 1x1 PNG
     _valid_png = (
         b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'

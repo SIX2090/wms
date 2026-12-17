@@ -36,6 +36,21 @@ from services.web_document_idempotency import (
     web_document_command_idempotent,
 )
 
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import price_dimension_enabled
+from models import (
+    BOM, BOMItem, Department, Material, MrpRun, MrpRunItem, PurchaseRequest, PurchaseRequestItem,
+    SalesOrder, SalesOrderItem, SubcontractItem, SubcontractOrder, Supplier, Warehouse, WorkOrder,
+    WorkOrderMaterial,
+)
+from services.operation_history import log_audit
+from services.order_numbering import generate_order_no
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_warehouse_stock_quantities,
+)
+from utils import round_money_product, round_to_2_decimals
+
 
 class MrpManualDemandItem(BaseModel):
     model_config = ConfigDict(extra='ignore')
@@ -124,7 +139,6 @@ def _parse_optional_date(raw_value, field_label='日期'):
 def _load_active_bom_nodes():
     """加载启用 BOM 与子阶索引，供轻 MRP 逐阶展开。"""
     from sqlalchemy.orm import joinedload
-    from app import BOM, BOMItem, Material
 
     boms = (
         BOM.query.options(
@@ -175,7 +189,6 @@ def _load_active_bom_nodes():
 
 def _build_material_profiles(default_bom_by_code):
     from sqlalchemy.orm import joinedload
-    from app import Material
 
     materials = Material.query.options(joinedload(Material.unit)).all()
     profiles = {}
@@ -274,7 +287,6 @@ def register_mrp_routes(app):
     @login_required
     def mrp_workbench():
         from sqlalchemy.orm import joinedload
-        from app import MrpRun, WorkOrder, get_active_warehouses
         from models import Warehouse
 
         if 'candidate_kind' in request.args:
@@ -309,7 +321,6 @@ def register_mrp_routes(app):
         sales_page = _candidate_page('sales_order')
         work_page = _candidate_page('work_order')
         warehouses = get_active_warehouses()
-        from app import BOM, SubcontractOrder
         receipts = [
             (f'wo:{wo.id}', '在制', wo.work_order_no, wo.material.code if wo.material else '')
             for wo in WorkOrder.query.options(joinedload(WorkOrder.material)).filter(
@@ -340,22 +351,6 @@ def register_mrp_routes(app):
     def mrp_run_create():
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (
-            Material,
-            MrpRun,
-            MrpRunItem,
-            SalesOrder,
-            SalesOrderItem,
-            SubcontractOrder,
-            Warehouse,
-            WorkOrder,
-            WorkOrderMaterial,
-            api_error,
-            generate_order_no,
-            get_warehouse_stock_quantities,
-            log_audit,
-            log_operation,
-        )
         from services.purchase_followup import purchase_followup_supply
         from services.subcontract_receipts import subcontract_receipt_balances
 
@@ -791,15 +786,6 @@ def register_mrp_routes(app):
     @login_required
     def mrp_detail(id):
         from sqlalchemy.orm import joinedload
-        from app import (
-            Department,
-            Material,
-            MrpRun,
-            MrpRunItem,
-            Supplier,
-            get_active_warehouses,
-            price_dimension_enabled,
-        )
 
         run = MrpRun.query.options(
             joinedload(MrpRun.warehouse),
@@ -907,20 +893,6 @@ def register_mrp_routes(app):
     def mrp_push_purchase_request(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (
-            Material,
-            MrpRun,
-            MrpRunItem,
-            PurchaseRequest,
-            PurchaseRequestItem,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-            round_money_product,
-            round_to_2_decimals,
-        )
 
         run = MrpRun.query.options(
             joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
@@ -1087,19 +1059,6 @@ def register_mrp_routes(app):
     def mrp_push_work_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (
-            Department,
-            Material,
-            MrpRun,
-            MrpRunItem,
-            Warehouse,
-            WorkOrder,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-        )
 
         run = MrpRun.query.options(
             joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
@@ -1160,7 +1119,6 @@ def register_mrp_routes(app):
                 )
                 for (bom_id, sales_id, sales_line_id), quantity in plans:
                     if sales_line_id:
-                        from app import SalesOrder, SalesOrderItem
                         sale, locked = _acquire_order_write_lock(SalesOrder, sales_id, 'confirmed')
                         if not locked or sale.shipment_status in ('shipped', 'closed'):
                             raise ValueError('来源销售订单已变化，请重新核对')
@@ -1256,20 +1214,6 @@ def register_mrp_routes(app):
     def mrp_push_subcontract(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (
-            Material,
-            MrpRun,
-            MrpRunItem,
-            SubcontractItem,
-            SubcontractOrder,
-            Supplier,
-            Warehouse,
-            _acquire_order_write_lock,
-            api_error,
-            generate_order_no,
-            log_audit,
-            log_operation,
-        )
 
         run = MrpRun.query.options(
             joinedload(MrpRun.items).joinedload(MrpRunItem.material).joinedload(Material.unit),
@@ -1398,7 +1342,6 @@ def register_mrp_routes(app):
     @login_required
     def mrp_export(id):
         from sqlalchemy.orm import joinedload
-        from app import Material, MrpRun, MrpRunItem, price_dimension_enabled
 
         run = MrpRun.query.options(
             joinedload(MrpRun.warehouse),
@@ -1499,7 +1442,6 @@ def register_mrp_routes(app):
     def mrp_delete(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import MrpRun, _acquire_order_write_lock, api_error, log_audit, log_operation
 
         try:
             MrpActionRequest.model_validate(request.get_json(silent=True) or {})
@@ -1532,15 +1474,6 @@ def register_mrp_routes(app):
     def mrp_override_item_supply_type(id, item_id):
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload
-        from app import (
-            Material,
-            MrpRun,
-            MrpRunItem,
-            _acquire_order_write_lock,
-            api_error,
-            log_audit,
-            log_operation,
-        )
 
         try:
             req = MrpOverrideSupplyRequest.model_validate(request.get_json(silent=True) or {})

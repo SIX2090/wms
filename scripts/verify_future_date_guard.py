@@ -103,7 +103,7 @@ def check_backend_guard() -> None:
         )
 
     # 同时校验 is_future_date helper 本体使用 date.today() + > 比较
-    helper_block = extract_function(APP_PY, "is_future_date")
+    helper_block = extract_function((ROOT / "app/services/document_line_values.py").read_text(encoding="utf-8"), "is_future_date")
     require(
         bool(helper_block) and "date.today()" in helper_block and ">" in helper_block,
         "is_future_date helper 使用 date.today() + > 比较",
@@ -158,7 +158,11 @@ def _bootstrap_app():
         sys.path.insert(0, app_dir)
     os.environ.setdefault("FLASK_ENV", "testing")
     os.environ.setdefault("WMS_SKIP_DB_UPGRADE", "1")
-    import app as wms_app  # type: ignore
+    if __package__:
+        from .verify_db_guard import load_synthetic_test_app
+    else:
+        from verify_db_guard import load_synthetic_test_app
+    wms_app = load_synthetic_test_app()
     wms_app.app.config["WTF_CSRF_ENABLED"] = False
     wms_app.app.config["TESTING"] = True
     return wms_app

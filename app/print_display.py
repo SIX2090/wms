@@ -40,7 +40,7 @@ def _public_path(path):
 
 @lru_cache(maxsize=1)
 def _registered_fields():
-    from doc_print_excel import DOC_EXCEL_PRINT_TYPES, TABLE_EXCEL_PRINT_TYPES, LABEL_EXCEL_PRINT_TYPES
+    from services.print_excel_specs import DOC_EXCEL_PRINT_TYPES, TABLE_EXCEL_PRINT_TYPES, LABEL_EXCEL_PRINT_TYPES
     order, item = set(_ORDER_LEGACY), set(_ITEM_LEGACY)
     for spec in DOC_EXCEL_PRINT_TYPES.values():
         order.update(field for _, field in spec['header'])
@@ -56,7 +56,7 @@ def _registered_fields():
 
 def _field_paths(scope, *, document=None, columns=None):
     if document:
-        from doc_print_excel import DOC_EXCEL_PRINT_TYPES
+        from services.print_excel_specs import DOC_EXCEL_PRINT_TYPES
         spec = DOC_EXCEL_PRINT_TYPES[document]
         fields = set(_ORDER_LEGACY if scope == 'order' else _ITEM_LEGACY)
         if scope == 'order':

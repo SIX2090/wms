@@ -10,13 +10,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（REPORT_DEFINITIONS / REPORT_TYPE_ORDER /
-#   build_report_dashboard_context / _get_report_definition / _build_report_filters /
-#   _build_report_payload / _build_report_excel_download / _ai_llm_configured /
-#   _ai_call_llm_chat / api_error / get_active_warehouses / get_default_warehouse /
-#   inventory_alert_enabled / _material_alert_status_values / Supplier / Material /
-#   InOrder / OutOrder 等）在各路由函数内延迟导入（请求期才执行），
-#   避免 app.py 模块加载期触发循环导入。
+# - 模型和服务使用各自的实现，应用自定义行为由路由注册时传入。
 # - 日志复用 register_report_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -32,6 +26,25 @@ from flask_login import current_user, login_required
 from db import db
 from services.price_visibility import PricePurpose, can_expose_price
 from utils import inventory_alert_status_label, require_role
+
+from core.responses import api_error
+from core.settings import get_system_setting, inventory_alert_enabled, price_dimension_enabled
+from models import (
+    Department, ExcelPrintTemplate, InOrder, InOrderItem, Material, MaterialCategory, Notification,
+    OutOrder, OutOrderItem, Warehouse,
+)
+from services.document_filters import (
+    _apply_header_or_item_contract_filters, _apply_in_order_search, _apply_order_partner_text_filter,
+    _apply_out_order_search, _apply_status_date_filters,
+)
+from services.master_filters import build_category_tree_rows
+from services.report_catalog import _get_report_definition, REPORT_DEFINITIONS, REPORT_TYPE_ORDER
+from services.stock_primitives import (
+    get_active_warehouses, get_default_warehouse, ReportFilterError, resolve_request_warehouse,
+)
+from services.warehouse_scope import _warehouse_document_match_clause
+from services.warehouse_validation import get_warehouse_query_options
+from utils import parse_date_value
 
 _PURCHASE_ONLY_REPORTS = frozenset({
     'purchase_order_execution',
@@ -112,7 +125,6 @@ def _auto_register_report_template(app, report_type, title, template_path):
     """
     try:
         from doc_print_excel import report_target_code
-        from app import ExcelPrintTemplate
         target_code = report_target_code(report_type)
         if ExcelPrintTemplate.query.filter_by(
                 target_type='report', target_code=target_code).first():
@@ -132,12 +144,21 @@ def _auto_register_report_template(app, report_type, title, template_path):
 
 
 # no-test:reason=路由注册辅助函数，能力由 report_* 各路由测试覆盖
-def register_report_routes(app):
+def register_report_routes(
+    app, *,
+    _ai_call_llm_chat,
+    _ai_llm_configured,
+    _build_report_excel_download,
+    _build_report_filters,
+    _build_report_payload,
+    _collect_report_export_rows,
+    _serialize_excel_value,
+    build_report_dashboard_context,
+):
     @app.route('/report')
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report():
-        from app import REPORT_DEFINITIONS, REPORT_TYPE_ORDER, get_default_warehouse
         report_cards = [
             {'report_type': report_type, **REPORT_DEFINITIONS[report_type]}
             for report_type in REPORT_TYPE_ORDER
@@ -233,8 +254,6 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report_dashboard():
-        from app import (ReportFilterError, build_report_dashboard_context, get_active_warehouses,
-                         resolve_request_warehouse)
         warehouses = get_active_warehouses()
         warehouse, error = resolve_request_warehouse(request.args)
         stats = chart_data = None
@@ -254,9 +273,6 @@ def register_report_routes(app):
     @login_required
     @require_role('admin', 'warehouse', 'purchase', 'sales', 'production')
     def report_dashboard_ai_insights():
-        from app import (ReportFilterError, _ai_call_llm_chat, _ai_llm_configured, api_error,
-                         build_report_dashboard_context, get_system_setting, price_dimension_enabled,
-                         resolve_request_warehouse)
         from flask_login import current_user
         rollout_mode = (get_system_setting('ai_feature_rollout_mode', 'all') or 'all').strip().lower()
         if rollout_mode == 'off' and getattr(current_user, 'role', '') != 'admin':
@@ -330,8 +346,6 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report_view(report_type):
-        from app import (_get_report_definition, get_active_warehouses, get_default_warehouse,
-                         get_warehouse_query_options, price_dimension_enabled)
         if report_type == 'stock_ledger':
             report_type = 'ledger'
         if report_type == 'summary' and request.args.get('summary_view') != 'daily':
@@ -352,7 +366,6 @@ def register_report_routes(app):
             flash('价格维度未启用，采购价格分析已下线；如需启用请把系统设置 price_dimension_enabled 设为 1。', 'warning')
             return redirect(url_for('report_dashboard'))
         if report_type == 'ledger' and request.args.get('material_id', type=int) and not request.args.get('material_code'):
-            from app import Material
             mid = request.args.get('material_id', type=int)
             material = db.session.get(Material, mid) if 0 < mid <= 2**63 - 1 else None
             if material:
@@ -369,15 +382,12 @@ def register_report_routes(app):
                       else get_active_warehouses())
         departments = []
         if report_type in _OUT_DETAIL_REPORTS:
-            from app import Department
             departments = Department.query.order_by(Department.code, Department.id).all()
         category_rows = []
         if report_type in ('inventory', 'inventory_turnover', 'inventory_aging'):
-            from app import MaterialCategory, build_category_tree_rows
             category_rows = build_category_tree_rows(MaterialCategory.query.all())
         reconciliation = None
         if report_type == 'warehouse_monthly' and current_user.role in ('admin', 'warehouse'):
-            from app import Notification
             reconciliation = Notification.query.filter_by(type='inventory_reconciliation').order_by(
                 Notification.created_at.desc(), Notification.id.desc()).first()
         null_warehouse_txn_count = 0
@@ -405,8 +415,6 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report_api_query(report_type=None):
-        from app import (ReportFilterError, _build_report_excel_download, _build_report_filters,
-                         _build_report_payload, _get_report_definition, api_error)
         report_type = report_type or (request.args.get('report_type') or '').strip()
         definition = _get_report_definition(report_type)
         if definition is None:
@@ -414,7 +422,6 @@ def register_report_routes(app):
         denied = _deny_purchase_report_access(report_type, as_json=True) or _deny_restricted_report_access(report_type, as_json=True)
         if denied is not None:
             return denied
-        from app import price_dimension_enabled
         include_prices = can_expose_price(
             PricePurpose.REPORT_DISPLAY,
             getattr(current_user, 'role', None),
@@ -466,7 +473,6 @@ def register_report_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'sales', 'production')
     @login_required
     def report_print_not_implemented():
-        from app import api_error
         return api_error('报表打印功能未实现', code=404)
 
     @app.route('/report/<report_type>/print_excel')
@@ -480,8 +486,6 @@ def register_report_routes(app):
           excel_print_template（幂等），之后可在模板中心在线编辑/设默认；
         - 无用户模板时 render_report_excel_print 回退动态内置模板。
         """
-        from app import (ReportFilterError, _build_report_filters, _collect_report_export_rows,
-                         _get_report_definition, _serialize_excel_value, api_error, price_dimension_enabled)
         from doc_print_excel import render_report_excel_print, resolve_report_print_layout
         definition = _get_report_definition(report_type, request.args.get('business_type'))
         if definition is None:
@@ -550,9 +554,6 @@ def register_report_routes(app):
     @login_required
     def report_print_preview(report_type):
         """Preview current full report data using the selected Excel template, without writes."""
-        from app import (_build_report_filters, _collect_report_export_rows,
-                         _get_report_definition, _serialize_excel_value, Warehouse,
-                         price_dimension_enabled)
         from doc_print_excel import resolve_report_print_layout
         from services.report_print_preview import build_report_print_preview
 
@@ -616,13 +617,6 @@ def register_report_routes(app):
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload
         from utils import _sanitize_excel_cell
-        from app import (InOrder, OutOrder, InOrderItem, OutOrderItem, api_error, db,
-                         price_dimension_enabled,
-                         resolve_request_warehouse, parse_date_value,
-                         _warehouse_document_match_clause, _apply_status_date_filters,
-                         _apply_in_order_search, _apply_out_order_search,
-                         _apply_order_partner_text_filter,
-                         _apply_header_or_item_contract_filters)
         # BUG-2026-10-20-003：默认统计只计已完成；显式 document_type 是列表打印，
         # 允许按当前状态筛选（未筛状态则全状态），并逐行展示状态，避免把草稿当实绩。
         warehouse, wh_err = resolve_request_warehouse(request.args, allow_default=False, include_inactive=True)
@@ -759,7 +753,6 @@ def register_report_routes(app):
     @login_required
     def report_stock_print():
         from openpyxl import Workbook
-        from app import api_error, inventory_alert_enabled, price_dimension_enabled
         from utils import _sanitize_excel_cell
         from services.stock_print_preview import (collect_stock_print_data,
             resolve_stock_print_template, stock_print_rows, build_stock_excel_print)
@@ -834,7 +827,6 @@ def register_report_routes(app):
     @login_required
     def report_stock_print_preview():
         """Render full filtered stock through the selected existing list template, read-only."""
-        from app import price_dimension_enabled
         from services.report_print_preview import build_report_print_preview
         from services.stock_print_preview import (collect_stock_print_data,
             resolve_stock_print_template, stock_print_rows, stock_print_columns)

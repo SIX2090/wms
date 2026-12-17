@@ -40,7 +40,13 @@ from functools import lru_cache
 
 from flask import current_app, jsonify, request
 
+import models
+from core.auth import make_web_or_api_required
+
+
 from services.options_cache import _POOL_CACHE, _POOL_LOCK, invalidate_options_pool
+
+web_or_api_required = make_web_or_api_required()
 
 try:
     from pypinyin import lazy_pinyin, Style
@@ -91,12 +97,8 @@ _MAX_SQL_ROWS = 500
 
 
 def _model(name):
-    """延迟导入 app.py 中定义的模型，避免循环导入。"""
-    try:
-        import app as _app_mod
-        return getattr(_app_mod, name, None)
-    except Exception:
-        return None
+    """实体名称仅来自 ENTITY_CONFIG 和 TEXT_SOURCES。"""
+    return getattr(models, name, None)
 
 
 @lru_cache(maxsize=100000)
@@ -254,7 +256,7 @@ def _entity_pool_signature(key):
     不会像逐点失效那样漏掉新增入口（R6 同根因漂移）。
 
     局限（有意取舍）：不改行数的字段编辑（改名称/规格/品牌）探测不到，
-    由 routes/material.py 的物料编辑路由显式调用 invalidate_options_pool()
+    由物料和仓库编辑路由显式调用 invalidate_options_pool()
     补位。探测抛异常时返回 None，调用方按「未变化」处理，绝不让下拉 500。
     """
     if key not in ENTITY_CONFIG:
@@ -345,19 +347,14 @@ def _score(item, low):
 
 def register_options_routes(app):
     """在 app 上注册通用候选接口。endpoint: api_options"""
-    # F2.5 / S6：鉴权改为**请求期解析**。原因：本 register 在 app.py 中的调用点
-    # （约 3489 行）早于 web_or_api_required 的定义（约 7038 行），注册期必然取不到
-    # 该装饰器；此前代码因此在注册期降级为「不鉴权」→ /api/options/* 长期匿名放行
-    # （这正是 S6 的实质）。改为请求期解析后：匿名请求被拒（401），解析失败则
-    # fail-close（抛出即 500），绝不降级为匿名放行。
+    # 请求时解析双通道装饰器，授权不可用时必须失败关闭，不能降级为匿名查询。
     def _decorate(fn):
         from functools import wraps
 
         # no-test:reason=装饰器包装函数，由 endpoint 鉴权测试覆盖
         @wraps(fn)
         def _guarded(*args, **kwargs):
-            from app import web_or_api_required as _real
-            return _real(fn)(*args, **kwargs)
+            return web_or_api_required(fn)(*args, **kwargs)
 
         return _guarded
 
@@ -415,10 +412,8 @@ def register_options_routes(app):
             return jsonify({'status': 'error', 'msg': message, 'message': message, 'data': []}), 500
 
     # 与 /mobile/api/ 一致：API 调用不携带 CSRF token，需豁免
-    try:
-        from app import csrf as _csrf
-        _csrf.exempt(api_options)
-    except Exception:
-        pass
+    csrf = app.extensions.get('csrf')
+    if csrf is not None:
+        csrf.exempt(api_options)
 
     return app

@@ -8,8 +8,7 @@
 # 与 app.py 内原有 url_for 引用完全兼容。
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（SalesOrder 模型、SalesOrderItem、Customer、Material、
-#   OutOrder、OutOrderItem、AfterSaleOutOrder、Warehouse、Employee、StockTransaction、
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   各辅助函数 _workbook_response / validate_sales_warehouse / _read_import_sheet /
 #   _get_excel_cell / _get_excel_number / _order_no_from_row / _parse_excel_date /
 #   validate_excel_extension / validate_excel_size / round_to_2_decimals /
@@ -40,6 +39,44 @@ from utils import parse_float_value, round_money_product, round_to_2_decimals
 
 
 from pydantic import BaseModel, Field
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import (
+    get_system_setting_bool, location_management_enabled, price_dimension_enabled,
+    resolve_document_batch_no, sales_outbound_requires_order,
+)
+from models import (
+    AfterSaleOutOrder, AfterSaleOutOrderItem, BOM, Customer, DocumentPushLine, Employee, InOrder,
+    InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, Warehouse, WorkOrder,
+)
+from services.document_detail import find_pending_sales_outbound_by_source_line
+from services.document_filters import _apply_header_or_item_contract_filters, _apply_status_date_filters
+from services.document_line_values import resolve_item_contract
+from services.document_print_context import (
+    _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
+)
+from services.import_rows import (
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _read_import_sheet, _workbook_response,
+)
+from services.material_lookup import material_selectable_filter
+from services.material_payloads import serialize_material_without_stock
+from services.order_numbering import _order_no_from_row, generate_order_no, generate_sales_order_no
+from services.sales_dispatch import _sales_push_shortages, build_sales_outbound_draft
+from services.sales_fulfillment import recalculate_sales_order
+from services.sales_report_print import (
+    _require_report_warehouse, sales_shipment_status_label, sales_status_label,
+)
+from services.stock_primitives import (
+    _acquire_order_write_lock, get_active_warehouses, get_committed_quantities,
+    get_warehouse_stock_quantities,
+)
+from services.warehouse_monthly_report import _shift_month_start
+from services.warehouse_validation import validate_sales_warehouse
+from utils import (
+    recalculate_order_total, STOCK_COMPARE_EPSILON, validate_excel_extension, validate_excel_size,
+)
 
 _SALES_OPEN_SHIPMENT_STATUSES = ('pending', 'partial')
 _SALES_SHIPMENT_SCOPES = {
@@ -77,7 +114,6 @@ class ReopenSalesOrderRequest(BaseModel):
 
 
 def _apply_sales_shipment_filter(query, scope):
-    from app import SalesOrder
 
     statuses = _SALES_SHIPMENT_SCOPES.get(scope)
     return query.filter(SalesOrder.shipment_status.in_(statuses)) if statuses else query
@@ -87,8 +123,6 @@ def _apply_sales_shipment_filter(query, scope):
 # 可用量 = get_warehouse_stock_quantities(wh) − get_committed_quantities(wh)，
 # 均为派生值（P1-6，D1：审批通过后占用）。下划线前缀为内部 helper。
 def _sales_stock_shortage_warnings(warehouse, qty_by_material_id, exclude_sales_order_id=None):
-    from app import (Material, STOCK_COMPARE_EPSILON, get_committed_quantities,
-                     get_warehouse_stock_quantities, round_to_2_decimals)
     if not warehouse or not qty_by_material_id:
         return []
     stock_map = get_warehouse_stock_quantities(warehouse)
@@ -111,34 +145,8 @@ def _sales_stock_shortage_warnings(warehouse, qty_by_material_id, exclude_sales_
 
 
 # 下推、选单、缺货提示共用发货仓库存、已选单草稿和交期顺序。
-def _sales_push_shortages(warehouse, qty_by_material_id, *, order_id, dispatch=None):
-    from app import Material, STOCK_COMPARE_EPSILON
-    from services.sales_fulfillment import sales_dispatch_snapshot
-    if not warehouse or not qty_by_material_id:
-        return []
-    if dispatch is None:
-        _, dispatch, _ = sales_dispatch_snapshot(warehouse)
-    materials = Material.query.filter(Material.id.in_(list(qty_by_material_id.keys()))).all()
-    name_by_id = {m.id: (m.name or m.code) for m in materials}
-    shortages = []
-    for material_id, qty in qty_by_material_id.items():
-        name = name_by_id.get(material_id)
-        if not name:
-            continue
-        available = dispatch.get((order_id, material_id), 0)
-        if qty - available > STOCK_COMPARE_EPSILON:
-            shortages.append((
-                name,
-                sales_quantity(qty),
-                sales_quantity(available),
-                sales_quantity(qty - available),
-            ))
-    return shortages
-
-
 # no-test:reason=路由注册辅助函数，能力由 sales_* 各路由测试覆盖
 def _sales_analysis_stock(order, cache):
-    from app import get_warehouse_stock_quantities, validate_sales_warehouse
 
     key = (order.warehouse_id, order.warehouse)
     if key not in cache:
@@ -154,7 +162,6 @@ def _sales_analysis_stock(order, cache):
 
 
 def _sales_shortage_rows(order, cache):
-    from app import validate_sales_warehouse
     from services.sales_fulfillment import sales_dispatch_snapshot
 
     stock = _sales_analysis_stock(order, cache)
@@ -222,7 +229,6 @@ def _sales_outbound_sort(model, field, direction):
 
 
 def _sales_outbound_documents(query, status, search):
-    from app import OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, _apply_status_date_filters
 
     start = request.args.get('date_start') or ''
     end = request.args.get('date_end') or ''
@@ -261,7 +267,6 @@ def register_sales_routes(app):
     @login_required
     def download_sales_order_template():
         from datetime import date
-        from app import _workbook_response, get_system_setting_bool
         batch_enabled = get_system_setting_bool('batch_management_enabled')
         return _workbook_response(
             'sales_order_import_template.xlsx',
@@ -275,19 +280,12 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def import_sales_orders():
-        from app import resolve_document_batch_no
         from datetime import date
         from flask_login import current_user
         from services.import_material_guard import (
             inspect_import_unknown_materials, build_unknown_materials_confirm_response)
         from services.sales_contracts import _common_sales_contract, _sales_contract
         from utils import parse_non_negative_price
-        from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem,
-                         _find_or_create_material,
-                         _get_excel_cell, _get_excel_number, _import_result,
-                         _order_no_from_row, _parse_excel_date, _read_import_sheet,
-                         recalculate_sales_order, round_to_2_decimals,
-                         validate_excel_extension, validate_excel_size, validate_sales_warehouse)
         file = request.files.get('file')
         if not file:
             return jsonify({'status': 'error', 'msg': '请选择销售订单 Excel 文件'}), 400
@@ -326,7 +324,7 @@ def register_sales_routes(app):
             for label, key in (('物料', 'material_name'), ('日期', 'date')):
                 if label in header_row:
                     col_map.setdefault(key, header_row.index(label))
-            from services.device_quantities import import_quantity_error
+            from services.device_import_quantities import import_quantity_error
             problem = import_quantity_error(ws, col_map, '销售订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
@@ -511,10 +509,6 @@ def register_sales_routes(app):
     def sales_order_list():
         from datetime import date, datetime
         from sqlalchemy.orm import joinedload
-        from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem,
-                         _apply_header_or_item_contract_filters, _shift_month_start, sales_shipment_status_label,
-                         sales_status_label)
-        from app import get_active_warehouses
         warehouses = get_active_warehouses()
         selected_id = request.args.get('warehouse_id', type=int)
         selected = next((wh for wh in warehouses if wh.id == selected_id), None)
@@ -653,7 +647,6 @@ def register_sales_routes(app):
     @app.route('/sales/outbound_selection')
     @login_required
     def sales_outbound_selection_page():
-        from app import Customer, Employee, get_active_warehouses
         return render_template(
             'sales_outbound_selection.html',
             customers=Customer.query.order_by(Customer.code.asc(), Customer.id.asc()).all(),
@@ -670,11 +663,6 @@ def register_sales_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (OutOrder, OutOrderItem, SalesOrder, SalesOrderItem,
-                         STOCK_COMPARE_EPSILON, find_pending_sales_outbound_by_source_line,
-                         generate_order_no, location_management_enabled, log_operation, parse_float_value, resolve_item_contract,
-                         recalculate_order_total, round_to_2_decimals,
-                         validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
         if not isinstance(payload, dict):
             return jsonify({'status': 'error', 'msg': '请重新选择销售订单明细'}), 400
@@ -854,9 +842,6 @@ def register_sales_routes(app):
             abort(403)
         from datetime import date
         from sqlalchemy.orm import joinedload
-        from app import (Customer, Employee, Material, generate_sales_order_no,
-                         get_active_warehouses, material_selectable_filter,
-                         serialize_material_without_stock)
         return render_template('sales_order_add.html', order_no=generate_sales_order_no(), order_date=date.today().isoformat(), customers=Customer.query.order_by(Customer.code.asc()).all(), warehouses=get_active_warehouses(), materials=[
             dict(serialize_material_without_stock(material),
                  whole_device=bool(material.category and material.category.name in ('配电柜', '配电箱')))
@@ -870,12 +855,8 @@ def register_sales_routes(app):
     @login_required
     @web_document_idempotent
     def sales_order_add():
-        from app import resolve_document_batch_no
         from datetime import date, datetime
         from flask_login import current_user
-        from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem,
-                         generate_sales_order_no, log_operation, parse_float_value,
-                         recalculate_sales_order, round_to_2_decimals, validate_sales_warehouse)
         payload = request.get_json(silent=True) or request.form
         order_no = ''
         try:
@@ -999,10 +980,6 @@ def register_sales_routes(app):
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
-        from app import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine,
-                         InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-                         SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, WorkOrder, round_to_2_decimals,
-                         sales_shipment_status_label, sales_status_label)
         from services.work_order_service import compute_sales_order_pushable_wo_lines
         order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
         from models import SalesQuotation
@@ -1134,7 +1111,6 @@ def register_sales_routes(app):
         receipt_handoff = None
         receipt_id = request.args.get('from_product_receipt', type=int)
         if receipt_id:
-            from app import validate_sales_warehouse
             from services.work_order_sales import (
                 find_unreconciled_work_order_shipment,
                 resolve_work_order_receipt_sales_line,
@@ -1156,7 +1132,6 @@ def register_sales_routes(app):
                         quantity = max(0, min(quantity, shortages[0][2]))
                 receipt_handoff = dict(receipt=receipt, item_id=line.id, quantity=quantity, conflict=conflict,
                                        warehouse=warehouse, warehouse_error=warehouse_error)
-        from app import BOM
         active_boms = BOM.query.filter(BOM.status == 'active').order_by(BOM.id.asc()).all()
         active_bom_by_code = {}
         for b in active_boms:
@@ -1186,7 +1161,6 @@ def register_sales_routes(app):
             active_bom_by_code,
         )
         from services.document_contracts import document_terms, line_terms
-        from app import get_active_warehouses
         return render_template(
             'sales_order_detail.html', bom_choices=active_bom_by_code, wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
             source_quote=source_quote,
@@ -1218,8 +1192,6 @@ def register_sales_routes(app):
         if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
         from sqlalchemy.orm import joinedload
-        from app import (Customer, Employee, Material, SalesOrder, SalesOrderItem, Warehouse,
-                         material_selectable_filter, serialize_material_without_stock)
         order = SalesOrder.query.options(joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
         if order.status != 'draft':
             flash('仅草稿状态的销售订单可修改，请先反确认或新建订单', 'warning')
@@ -1246,7 +1218,6 @@ def register_sales_routes(app):
         from services.document_contracts import line_terms
         existing_items = [{'line_id': item.id, 'amount': item.amount, 'tax_included_amount': item.tax_included_amount, 'untaxed_amount': item.untaxed_amount, 'tax_amount': item.tax_amount, 'code': item.material.code if item.material else '', 'material': serialize_material_without_stock(item.material) if item.material else None, 'quantity': item.quantity, 'price': item.price, 'tax_rate': item.tax_rate, 'batch_no': item.batch_no or '', 'serial_no': item.serial_no or '', 'remark': item.remark or '', 'contract_id': cid, 'contract_no': number, 'project_name': project}
                           for item in order.items for cid, number, project in [line_terms(item, order)]]
-        from app import price_dimension_enabled
         if not price_dimension_enabled():
             for row in existing_items:
                 for key in ('amount', 'price', 'tax_included_amount', 'untaxed_amount', 'tax_amount'):
@@ -1258,12 +1229,7 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def sales_order_edit(id):
-        from app import resolve_document_batch_no
         from datetime import date, datetime
-        from app import (Customer, Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-                         SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON, WorkOrder,
-                         log_operation, parse_float_value, recalculate_sales_order,
-                         round_to_2_decimals, validate_sales_warehouse)
         order = SalesOrder.query.get_or_404(id)
         if order.status != 'draft':
             return jsonify({'status': 'error', 'msg': '仅草稿状态的销售订单可修改'}), 400
@@ -1368,7 +1334,6 @@ def register_sales_routes(app):
                         db.session.rollback()
                         return jsonify({'status': 'error', 'msg': '物料已停用，只能保留本单原有关联行，不能新增'}), 400
                     historical_material_rows[material.id] -= 1
-                from app import price_dimension_enabled
                 price_input = data.get('price')
                 if not price_dimension_enabled() and same_material:
                     price_input = old_line.price
@@ -1425,7 +1390,6 @@ def register_sales_routes(app):
                         previous_batch = batch_key[1]
                         legacy_batches[batch_key] -= 1
                     elif not data.get('batch_no') and any(mid == material.id and count for (mid, _), count in legacy_batches.items()):
-                        from app import get_system_setting_bool
                         if not get_system_setting_bool('batch_management_enabled'):
                             db.session.rollback()
                             return jsonify({'status': 'error', 'msg': '原销售明细有批次号，请刷新后再保存'}), 409
@@ -1478,7 +1442,6 @@ def register_sales_routes(app):
     @login_required
     def confirm_sales_order(id):
         from sqlalchemy.orm import selectinload
-        from app import SalesOrder, _acquire_order_write_lock, log_operation, validate_sales_warehouse
         order = SalesOrder.query.get_or_404(id)
         if order.status != 'draft' or not order.items:
             return jsonify({'status': 'error', 'msg': '只有有明细的草稿订单可以确认'}), 400
@@ -1510,10 +1473,6 @@ def register_sales_routes(app):
     @login_required
     def create_sales_outbound_draft(id):
         from sqlalchemy.orm import joinedload
-        from app import (_acquire_order_write_lock, SalesOrder, SalesOrderItem,
-                         STOCK_COMPARE_EPSILON, build_sales_outbound_draft,
-                         log_operation, parse_float_value, round_to_2_decimals,
-                         validate_sales_warehouse)
         # SALES-AUDIT-003：加写锁并重读状态，防止并发重复下推导致超扣。
         # 对照 create_sales_outbound_from_selection 的 BEGIN IMMEDIATE / FOR UPDATE。
         order, lock_ok = _acquire_order_write_lock(
@@ -1533,7 +1492,6 @@ def register_sales_routes(app):
         order.warehouse_id = warehouse.id
         try:
             payload = request.get_json(silent=True) or {}
-            from app import location_management_enabled
             location = payload.get('location') if location_management_enabled() else ''
             if location_management_enabled() and (not isinstance(location, str) or not 1 <= len(location.strip()) <= 100):
                 db.session.rollback()
@@ -1614,7 +1572,6 @@ def register_sales_routes(app):
     @login_required
     def batch_confirm_sales_orders():
         from sqlalchemy.orm import selectinload
-        from app import SalesOrder, _acquire_order_write_lock, log_operation, validate_sales_warehouse
         payload = request.get_json(silent=True) or {}
         raw_ids = payload.get('ids') or request.form.getlist('ids')
         ids = [int(value) for value in raw_ids if str(value).isdigit()]
@@ -1660,11 +1617,7 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def batch_create_sales_outbound():
-        from app import (_acquire_order_write_lock, SalesOrder, build_sales_outbound_draft,
-                         log_operation, round_to_2_decimals, STOCK_COMPARE_EPSILON,
-                         validate_sales_warehouse)
         payload = request.get_json(silent=True) or {}
-        from app import location_management_enabled
         locations = payload.get('locations') or {}
         if not isinstance(locations, dict):
             return jsonify(status='error', msg='请按销售订单选择发货库位'), 400
@@ -1747,11 +1700,7 @@ def register_sales_routes(app):
     @login_required
     def print_sales_order(id):
         from services.document_contracts import document_terms, line_terms
-        from app import get_system_setting_bool
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (Material, SalesOrder, SalesOrderItem, _fmt_date, _material_row_common,
-                         _operator_name, _render_generic_document_print,
-                         sales_shipment_status_label)
         order = SalesOrder.query.options(
             joinedload(SalesOrder.customer),
             joinedload(SalesOrder.salesperson),
@@ -1824,7 +1773,6 @@ def register_sales_routes(app):
     @login_required
     def sales_outbound_list():
         from sqlalchemy.orm import joinedload, selectinload
-        from app import OutOrder, OutOrderItem, SalesOrderItem, Warehouse, price_dimension_enabled
         page = max(1, request.args.get('page', 1, type=int))
         requested_per_page = request.args.get('per_page', 30, type=int)
         per_page = requested_per_page if requested_per_page in (20, 50, 100, 200) else 30
@@ -1865,7 +1813,6 @@ def register_sales_routes(app):
         import io
         from openpyxl import Workbook
         from sqlalchemy.orm import joinedload, selectinload
-        from app import Material, OutOrder, OutOrderItem, SalesOrderItem, _require_report_warehouse, price_dimension_enabled
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
@@ -1931,9 +1878,6 @@ def register_sales_routes(app):
     def sales_dashboard():
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (InOrder, OutOrder, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
-                         round_to_2_decimals, _shift_month_start,
-                         sales_shipment_status_label, sales_status_label)
         today = date.today()
         month_start = today.replace(day=1)
         next_month_start = _shift_month_start(month_start, 1)
@@ -2025,8 +1969,6 @@ def register_sales_routes(app):
         """Read-only sales exception workbench; every row drills into a source document."""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        from app import (DocumentPushLine, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, STOCK_COMPARE_EPSILON,
-                         price_dimension_enabled, sales_outbound_requires_order)
         kind = (request.args.get('kind') or '').strip()
         today = date.today()
         show_price = price_dimension_enabled()
@@ -2120,8 +2062,6 @@ def register_sales_routes(app):
     @login_required
     def cancel_sales_order(id):
         from sqlalchemy.orm import selectinload
-        from app import (OutOrder, OutOrderItem, SalesOrder, STOCK_COMPARE_EPSILON,
-                         _acquire_order_write_lock, log_operation)
         order = SalesOrder.query.get_or_404(id)
         if order.status not in ('draft', 'confirmed') or any((item.shipped_quantity or 0) > STOCK_COMPARE_EPSILON for item in order.items):
             return jsonify({'status': 'error', 'msg': '已发货或当前状态不允许取消销售订单'}), 400
@@ -2173,8 +2113,6 @@ def register_sales_routes(app):
     def close_sales_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (OutOrder, OutOrderItem, SalesOrder, _acquire_order_write_lock,
-                         log_operation)
         from services.document_stock_audit import stage_order_audit
         try:
             body = request.get_json(silent=True)
@@ -2242,8 +2180,6 @@ def register_sales_routes(app):
     def reopen_sales_order(id):
         from pydantic import ValidationError
         from sqlalchemy.orm import selectinload
-        from app import (SalesOrder, _acquire_order_write_lock, log_operation,
-                         recalculate_sales_order)
         from services.document_stock_audit import stage_order_audit
         try:
             body = request.get_json(silent=True) or {}
@@ -2285,7 +2221,6 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def delete_sales_order(id):
-        from app import SalesOrder, _acquire_order_write_lock, api_error, log_operation
         from sqlalchemy.orm import selectinload
         order = SalesOrder.query.get_or_404(id)
         if order.status != 'draft':
@@ -2320,13 +2255,9 @@ def register_sales_routes(app):
     @login_required
     @web_document_command_idempotent
     def copy_sales_order(id):
-        from app import get_system_setting_bool
         from datetime import date
         from flask_login import current_user
-        from app import (SalesOrder, SalesOrderItem, generate_sales_order_no,
-                         log_operation, recalculate_sales_order)
         order = SalesOrder.query.get_or_404(id)
-        from app import validate_sales_warehouse
         warehouse, error = validate_sales_warehouse(order.warehouse, order.warehouse_id)
         if error:
             return jsonify(status='error', msg=error), 400
@@ -2392,7 +2323,6 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales')
     @login_required
     def batch_delete_sales_orders():
-        from app import SalesOrder, _acquire_order_write_lock, api_error, log_operation
         from models import SalesQuotation
         from sqlalchemy.orm import selectinload
         payload = request.get_json(silent=True) or {}
@@ -2449,9 +2379,6 @@ def register_sales_routes(app):
     def export_sales_orders():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import (Customer, Material, SalesOrder, SalesOrderItem,
-                         _apply_header_or_item_contract_filters,
-                         _require_report_warehouse, price_dimension_enabled, sales_shipment_status_label, sales_status_label)
         show_price = price_dimension_enabled()
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
         selected_warehouse, _wh_err = _require_report_warehouse()
@@ -2559,7 +2486,6 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_report_template_preview(report_kind):
-        from app import price_dimension_enabled
         from services.sales_report_print import (collect_sales_report_print,
                                                 resolve_sales_report_print_template)
         from services.report_print_preview import build_report_print_preview
@@ -2587,7 +2513,6 @@ def register_sales_routes(app):
     @require_role('warehouse', 'sales', 'finance', 'viewer')
     @login_required
     def sales_report_template_excel(report_kind):
-        from app import price_dimension_enabled
         from services.sales_report_print import (collect_sales_report_print,
             resolve_sales_report_print_template, render_sales_report_excel)
         try:
@@ -2613,8 +2538,6 @@ def register_sales_routes(app):
     def export_sales_report():
         from datetime import date, datetime
         import io
-        from app import (_require_report_warehouse, price_dimension_enabled, round_to_2_decimals,
-                         sales_shipment_status_label, sales_status_label)
         show_price = price_dimension_enabled()
         from services.sales_report_print import sales_summary_context
         # SALES-AUDIT-007：仓库必填门禁，未提供且无默认仓库时返回 400
@@ -2757,7 +2680,6 @@ def register_sales_routes(app):
     @login_required
     def export_sales_reconciliation_report():
         import io
-        from app import _require_report_warehouse, price_dimension_enabled
         from services.sales_report_print import (
             _reconciliation_excel_amount, sales_reconciliation_context,
             _RECONCILIATION_UNKNOWN_WAREHOUSE_NOTE,
@@ -2850,7 +2772,6 @@ def register_sales_routes(app):
     def export_sales_outflow_report():
         import io
         from openpyxl import Workbook
-        from app import _require_report_warehouse, price_dimension_enabled
         from services.sales_report_print import sales_outflow_context
         from utils import _sanitize_excel_cell
 
@@ -2909,7 +2830,6 @@ def register_sales_routes(app):
     def export_sales_trend_report():
         import io
         from openpyxl import Workbook
-        from app import _require_report_warehouse, price_dimension_enabled
         from services.sales_report_print import sales_trend_context
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
@@ -2960,7 +2880,6 @@ def register_sales_routes(app):
     def export_sales_execution_report():
         import io
         from openpyxl import Workbook
-        from app import price_dimension_enabled, sales_status_label
         from doc_print_excel import SALES_REPORT_PRINT_SPECS
         from services.report_print_preview import visible_report_data
         from services.sales_report_print import sales_execution_context
@@ -3019,7 +2938,6 @@ def register_sales_routes(app):
     def export_sales_price_analysis():
         import io
         from openpyxl import Workbook
-        from app import price_dimension_enabled
         from services.sales_report_print import sales_price_context
         from utils import _sanitize_excel_cell
         if not price_dimension_enabled():

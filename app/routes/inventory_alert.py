@@ -9,9 +9,7 @@
 #
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils / sqlalchemy），不导入
 #   app，避免循环导入。
-# - app.py 内部定义（Material、MaterialCategory、Supplier、inventory_alert_enabled、
-#   _material_alert_status_values、log_operation 等）在各路由函数内延迟导入（请求期
-#   才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -39,6 +37,15 @@ from services.web_document_idempotency import (
     web_document_idempotent,
 )
 from utils import inventory_alert_status_label, require_role, round_to_2_decimals
+
+from core.audit import log_operation
+from core.settings import inventory_alert_enabled
+from models import Material, MaterialCategory, Supplier, Warehouse
+from services.order_numbering import generate_order_no
+from services.stock_predicates import _alert_filter_warehouse
+from services.stock_primitives import (
+    _material_alert_status_values, get_active_warehouses, get_warehouse_stock_quantities,
+)
 
 _MANUAL_DIGEST_LAST_TS = 0.0
 
@@ -101,17 +108,6 @@ def register_inventory_alert_routes(app):
     @app.route('/alert')
     @login_required
     def alert_list():
-        from app import (
-            Material,
-            MaterialCategory,
-            Supplier,
-            Warehouse,
-            _alert_filter_warehouse,
-            _material_alert_status_values,
-            get_active_warehouses,
-            get_warehouse_stock_quantities,
-            inventory_alert_enabled,
-        )
         if not inventory_alert_enabled():
             flash('库存预警/安全库存尚未启用，当前不显示库存不足预警。', 'info')
             return redirect(url_for('material_list'))
@@ -306,7 +302,6 @@ def register_inventory_alert_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_update_alert_thresholds():
-        from app import Material, inventory_alert_enabled, log_operation
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
 
@@ -398,16 +393,14 @@ def register_inventory_alert_routes(app):
     @login_required
     @web_document_idempotent
     def create_purchase_request_from_alert_route():
-        from app import generate_order_no, inventory_alert_enabled, log_operation
 
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
-        raw_payload = request.get_json(silent=True) or {}
-        if not isinstance(raw_payload, dict):
-            return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+        from pydantic import ValidationError
+        from request_input import json_object_body
         try:
-            body = _AlertCreatePurchaseRequestPayload.model_validate(raw_payload)
-        except ValidationError:
+            body = _AlertCreatePurchaseRequestPayload.model_validate(json_object_body())
+        except (ValidationError, ValueError):
             return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
 
         items = body.items
@@ -463,16 +456,16 @@ def register_inventory_alert_routes(app):
     @login_required
     def send_low_stock_digest_now():
         global _MANUAL_DIGEST_LAST_TS
-        from app import inventory_alert_enabled, log_operation
 
         if not inventory_alert_enabled():
             return jsonify({'status': 'error', 'msg': '库存预警/安全库存尚未启用'}), 400
-        raw_payload = request.get_json(silent=True) or {}
-        if isinstance(raw_payload, dict):
-            try:
-                _AlertManualDigestPayload.model_validate(raw_payload)
-            except ValidationError:
-                return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+        from pydantic import ValidationError
+        from request_input import json_object_body
+        try:
+            _AlertManualDigestPayload.model_validate(json_object_body())
+        except (ValidationError, ValueError):
+            return jsonify({'status': 'error', 'msg': '请求参数格式不正确'}), 400
+
         now_mono = time.monotonic()
         if not current_app.config.get('TESTING') and (now_mono - _MANUAL_DIGEST_LAST_TS) < 15.0:
             return jsonify({'status': 'error', 'msg': '操作过于频繁，请 15 秒后再试'}), 429

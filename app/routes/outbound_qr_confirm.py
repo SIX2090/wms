@@ -4,6 +4,8 @@
 # 独立模块，通过 register_outbound_qr_confirm_routes(app) 注册，保持 app/app.py 零行号偏移。
 from __future__ import annotations
 
+from services.native_api_bindings import NativeApiBindings
+
 from datetime import datetime
 import hmac
 import math
@@ -79,13 +81,15 @@ def _build_confirm_page_headers(response):
 
 
 # no-test:reason=路由注册辅助函数，能力由 outbound_qr_confirm_* 路由测试完整覆盖
-def register_outbound_qr_confirm_routes(app):
-    from app import api_role_required, csrf, mobile_api_idempotent
+def register_outbound_qr_confirm_routes(app, *, bindings: NativeApiBindings):
+    api_role_required = bindings.api_role_required
+    csrf = bindings.csrf
+    mobile_api_idempotent = bindings.mobile_api_idempotent
 
     @app.route('/api/mobile/outbound_qr_config', methods=['GET'])
     @api_role_required('warehouse', 'admin')
     def native_api_outbound_qr_config(user):
-        from app import api_json_success
+        from services.mobile_payloads import api_json_success
         from services.outbound_qr_confirm import (
             MOBILE_OTHER_OUT_PURPOSES,
             OTHER_OUT_DIRECT_REASONS,
@@ -136,24 +140,18 @@ def register_outbound_qr_confirm_routes(app):
         try:
             req = OutboundQrDraftInput.model_validate(payload)
         except ValidationError as exc:
-            from app import api_json_error
+            from core.responses import api_json_error
             return api_json_error(f'参数校验失败：{exc.errors()[0].get("msg", "参数无效")}', 400)
 
         from datetime import date
         from document_evidence import _decode_evidence, _save_evidence
-        from app import (
-            Contract,
-            OutOrder,
-            OutOrderItem,
-            api_json_error,
-            api_json_success,
-            generate_order_no,
-            location_management_enabled,
-            location_required_on_save,
-            parse_api_lines,
-            resolve_request_warehouse,
-            round_to_2_decimals,
-        )
+        from models import Contract, OutOrder, OutOrderItem
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success, parse_api_lines
+        from services.order_numbering import generate_order_no
+        from core.settings import location_management_enabled, location_required_on_save
+        from services.stock_primitives import resolve_request_warehouse
+        from utils import round_to_2_decimals
         from routes.native_api import (
             _native_document_location,
             _native_outbound_stock_error,
@@ -318,7 +316,9 @@ def register_outbound_qr_confirm_routes(app):
     @app.route('/api/outbound/qr_status/<int:order_id>', methods=['GET'])
     @api_role_required('warehouse')
     def native_api_outbound_qr_status(user, order_id):
-        from app import OutOrder, api_json_error, api_json_success
+        from models import OutOrder
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
         from models.documents import OutboundConfirmToken
 
         order = db.session.get(OutOrder, order_id)
@@ -364,7 +364,9 @@ def register_outbound_qr_confirm_routes(app):
             model_config = ConfigDict(extra='ignore')
 
         OutboundQrRefreshInput.model_validate(request.get_json(silent=True) or {})
-        from app import OutOrder, api_json_error, api_json_success
+        from models import OutOrder
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
         from models.documents import OutboundConfirmToken
         from services.web_document_idempotency import begin_native_document_write
         from services.outbound_qr_confirm import (
@@ -447,7 +449,9 @@ def register_outbound_qr_confirm_routes(app):
             model_config = ConfigDict(extra='ignore')
 
         OutboundQrCancelInput.model_validate(request.get_json(silent=True) or {})
-        from app import OutOrder, OutOrderItem, api_json_error, api_json_success
+        from models import OutOrder, OutOrderItem
+        from core.responses import api_json_error
+        from services.mobile_payloads import api_json_success
         from document_evidence import DocumentEvidence
         from models.documents import OutboundConfirmToken
         from services.web_document_idempotency import begin_native_document_write
@@ -499,15 +503,10 @@ def register_outbound_qr_confirm_routes(app):
             csrf_token: str = ''
             accept_mismatch: str | None = None
 
-        from app import (
-            Material,
-            OutOrder,
-            OutOrderItem,
-            User,
-            get_request_ip,
-            location_management_enabled,
-            validate_inventory_warehouse,
-        )
+        from models import Material, OutOrder, OutOrderItem, User
+        from core.audit import get_request_ip
+        from core.settings import location_management_enabled
+        from services.warehouse_validation import validate_inventory_warehouse
         from models.documents import OutboundConfirmToken
         from rate_limit import is_rate_limited, record_failure
         from routes.print_queue import enqueue_auto_print_job
@@ -933,7 +932,8 @@ def register_outbound_qr_confirm_routes(app):
             model_config = ConfigDict(extra='ignore')
 
         UnbindPickerDeviceInput.model_validate(request.get_json(silent=True) or {})
-        from app import Employee, log_operation
+        from models import Employee
+        from core.audit import log_operation
         from models.documents import PickerDeviceBinding
 
         emp = db.session.get(Employee, employee_id)

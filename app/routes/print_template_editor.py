@@ -26,8 +26,18 @@ from flask import jsonify, render_template, request
 from flask_login import current_user, login_required
 from pydantic import Field, BaseModel, field_validator
 
+from services.print_page_setup import _PageSetupModel
+from services.print_template_locks import _get_template_edit_lock
+from services.report_template_columns import _report_columns_for_blank
+
 from db import db
 from utils import require_role
+
+from core.audit import log_operation
+from core.responses import api_error
+from core.settings import price_dimension_enabled
+from models import ExcelPrintTemplate, InOrderPrintTemplate, OutOrderPrintTemplate
+from services.operation_history import log_audit
 
 
 # ==================== pydantic 输入模型（A8） ====================
@@ -124,32 +134,6 @@ class _MergeModel(BaseModel):
         return v
 
 
-class _PageSetupModel(BaseModel):
-    size: str = 'A4'
-    orient: str = 'portrait'
-    w: float = Field(default=210, ge=20, le=1200, allow_inf_nan=False)
-    h: float = Field(default=297, ge=20, le=1200, allow_inf_nan=False)
-    mt: float = Field(default=12, ge=0, le=200, allow_inf_nan=False)
-    mb: float = Field(default=12, ge=0, le=200, allow_inf_nan=False)
-    ml: float = Field(default=12, ge=0, le=200, allow_inf_nan=False)
-    mr: float = Field(default=12, ge=0, le=200, allow_inf_nan=False)
-    scale: int = Field(default=100, ge=30, le=200)
-
-    @field_validator('size')
-    @classmethod
-    def validate_size(cls, value):
-        if value not in ('A4', 'A5', 'B5', 'custom'):
-            raise ValueError('纸张大小无效')
-        return value
-
-    @field_validator('orient')
-    @classmethod
-    def validate_orientation(cls, value):
-        if value not in ('portrait', 'landscape'):
-            raise ValueError('纸张方向无效')
-        return value
-
-
 class _GridSheetModel(BaseModel):
     """一个工作表内的编辑动作。"""
     name: str
@@ -239,21 +223,6 @@ class PrintTemplateGridRequest(BaseModel):
     expected_revision: str | None = None
 
 
-import threading as _threading
-_TPL_LOCKS_GUARD = _threading.Lock()
-_TPL_EDIT_LOCKS: dict[tuple[str, int], _threading.Lock] = {}
-
-
-def _get_template_edit_lock(prefix: str, template_id: int) -> _threading.Lock:
-    key = (str(prefix), int(template_id))
-    with _TPL_LOCKS_GUARD:
-        lock = _TPL_EDIT_LOCKS.get(key)
-        if lock is None:
-            lock = _threading.Lock()
-            _TPL_EDIT_LOCKS[key] = lock
-        return lock
-
-
 def _compute_template_revision(template, file_path: str) -> str:
     import hashlib
     h = hashlib.sha256()
@@ -282,7 +251,6 @@ _META = {
 
 def _model_for(prefix):
     """按前缀延迟解析模板模型（请求期才 import app，避免模块加载期循环导入）。"""
-    from app import ExcelPrintTemplate, InOrderPrintTemplate, OutOrderPrintTemplate
     return {
         'in_order': InOrderPrintTemplate,
         'out_order': OutOrderPrintTemplate,
@@ -296,19 +264,18 @@ def _template_scope(prefix, template):
     return template.target_type or '', template.target_code or ''
 
 
-def _template_report_columns(target_type, target_code):
+def _template_report_columns(target_type, target_code, build_report_payload):
     """Reuse the blank-template schema lookup for reports with generated columns."""
     if target_type != 'report' or not target_code.startswith('report_'):
         return ()
     from doc_print_excel import TABLE_EXCEL_PRINT_TYPES
     if target_code in TABLE_EXCEL_PRINT_TYPES:
         return ()
-    from routes.print_template_center import _report_columns_for_blank
-    result = _report_columns_for_blank(target_code[len('report_'):])
+    result = _report_columns_for_blank(target_code[len('report_'):], build_report_payload)
     return result[1] if result else ()
 
 
-def _grid_page(prefix, template_id):
+def _grid_page(prefix, template_id, build_report_payload):
     from print_preview import build_field_catalog
 
     model = _model_for(prefix)
@@ -317,7 +284,7 @@ def _grid_page(prefix, template_id):
         return jsonify({'status': 'error', 'msg': '模板不存在'}), 404
     target_type, target_code = _template_scope(prefix, template)
     fields = build_field_catalog(target_type, target_code,
-                                 report_columns=_template_report_columns(target_type, target_code))
+                                 report_columns=_template_report_columns(target_type, target_code, build_report_payload))
     return render_template(
         'print_template_editor.html',
         template_id=template.id,
@@ -331,7 +298,6 @@ def _grid_page(prefix, template_id):
 
 def _grid_read(prefix, template_id):
     import os
-    from app import api_error
     from doc_print_excel import resolve_template_file_for_read
     from print_fill import serialize_print_template_grid
 
@@ -371,9 +337,8 @@ def _static_folder():
         return None
 
 
-def _preview_data(prefix, template_id):
+def _preview_data(prefix, template_id, build_report_payload):
     """打印预览示例数据（PRINT-TEMPLATE-F05-A5，GET 无需 pydantic）。"""
-    from app import api_error
     from print_preview import build_preview_context
 
     model = _model_for(prefix)
@@ -382,10 +347,9 @@ def _preview_data(prefix, template_id):
         return api_error('模板不存在', 404)
     target_type, target_code = _template_scope(prefix, template)
     try:
-        from app import price_dimension_enabled
         context = build_preview_context(
             target_type, target_code,
-            report_columns=_template_report_columns(target_type, target_code),
+            report_columns=_template_report_columns(target_type, target_code, build_report_payload),
             show_price=price_dimension_enabled(),
         )
     except Exception as e:  # noqa: BLE001 预览数据失败不给 500 详情
@@ -402,7 +366,6 @@ def _grid_write(prefix, template_id):
     from datetime import datetime
     import os
     import tempfile
-    from app import api_error
     from doc_print_excel import resolve_template_file_for_read
     from print_fill import apply_print_template_grid
 
@@ -483,7 +446,7 @@ def _grid_write(prefix, template_id):
         except ValueError as e:
             return api_error(str(e), 400)
         except Exception as e:  # noqa: BLE001 写盘失败统一 500
-            from app import app as _app
+            from flask import current_app as _app
             _app.logger.error(f'打印模板在线保存失败: {e}')
             return api_error('保存失败，请稍后重试', 500)
         finally:
@@ -496,7 +459,6 @@ def _grid_write(prefix, template_id):
         db.session.commit()
         new_rev = _compute_template_revision(template, template_path)
         try:
-            from app import log_audit, log_operation
             log_operation('编辑打印模板', f'在线编辑模板：{template.name}', f'{prefix}_print_template', template.id)
             log_audit(
                 'edit_print_template', f'{prefix}_print_template', template.id,
@@ -509,16 +471,16 @@ def _grid_write(prefix, template_id):
         return jsonify({'status': 'success', 'msg': '模板已更新', 'revision': new_rev})
 
 
-def register_print_template_editor_routes(app):
+def register_print_template_editor_routes(app, *, build_report_payload):
     """注册所有打印模板的在线编辑路由（入库/出库/全局）。
 
     按用户 2026-12-07 拍板：允许所有已登录用户在线编辑 Excel 打印模板。
     """
     for prefix in ('in_order', 'out_order', 'global'):
-        _install(app, prefix)
+        _install(app, prefix, build_report_payload)
 
 
-def _install(app, prefix):
+def _install(app, prefix, build_report_payload):
     page_ep = f'{prefix}_print_template_editor_page'
     read_ep = f'{prefix}_print_template_grid_read'
     write_ep = f'{prefix}_print_template_grid_write'
@@ -527,7 +489,7 @@ def _install(app, prefix):
     @app.route(f'/{prefix}_print_template/<int:template_id>/edit', endpoint=page_ep)
     @login_required
     def _edit_page(template_id, _prefix=prefix):
-        return _grid_page(_prefix, template_id)
+        return _grid_page(_prefix, template_id, build_report_payload)
 
     @app.route(f'/{prefix}_print_template/<int:template_id>/grid', endpoint=read_ep)
     @login_required
@@ -544,4 +506,4 @@ def _install(app, prefix):
                endpoint=preview_ep)
     @login_required
     def _preview(template_id, _prefix=prefix):
-        return _preview_data(_prefix, template_id)
+        return _preview_data(_prefix, template_id, build_report_payload)

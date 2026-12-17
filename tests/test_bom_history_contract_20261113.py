@@ -40,8 +40,9 @@ class BomHistoryContract(unittest.TestCase):
             log_operation=lambda *args:None,stage_document_response=lambda *args:None,
             generate_order_no=lambda *args:'BOM-SYN-NEW',selectinload=lambda *args:None)
         nodes=extract('app/utils.py',('round_to_2_decimals','round_money_product'))
-        nodes+=extract('app/app.py',('calculate_bom_cost_value','_clean_int'))
-        nodes+=extract('app/routes/bom.py',('BomSaveRequest','BomHeaderRequest','_bom_line_id','_bom_recorded_values_known',
+        nodes+=extract('app/services/bom_values.py',('calculate_bom_cost_value','_bom_recorded_values_known'))
+        nodes+=extract('app/services/document_line_values.py',('_clean_int',))
+        nodes+=extract('app/routes/bom.py',('BomSaveRequest','BomHeaderRequest','_bom_line_id',
             '_bom_lock_current','_bom_begin_batch_write','_parse_bom_scrap_rate','_check_bom_cycle_for_product','_prepare_bom_items','save_bom_table','update_bom','calculate_bom_cost'))
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),'<actual-bom-fake-ORM>','exec'),cls.env)
     def setUp(self):
