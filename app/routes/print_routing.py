@@ -26,7 +26,10 @@ from flask_login import login_required
 from pydantic import BaseModel, field_validator
 from sqlalchemy.exc import OperationalError
 
+from core.auth import hash_access_token, is_hashed_access_token
 from db import db
+from models import PrintDevice, PrintRouteRule, PrintWorkstation, Warehouse
+from services.print_workstation import workstation_is_online
 from utils import require_role
 
 
@@ -194,8 +197,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_page():
-        from app import PrintRouteRule, PrintWorkstation, Warehouse
-        from routes.print_queue import workstation_is_online
         # BUG-2026-08-19-003：老库若缺 print 系列表（启动时 create_all 未跑，
         # 如 WMS_SKIP_STARTUP_DB_UPGRADE / WMS_NO_DB_TOUCH），首条查询抛
         # "no such table" 直接 500，页面显示"服务器内部错误"。按代码库既有模式
@@ -223,7 +224,6 @@ def register_print_routing_routes(app):
         """下载打印代理部署包（zip）：含 wms_print_agent.py + 预填配置的 agent_config.json。
 
         ?ws=<工作站编码> 指定工作站预填其令牌；未指定且仅有一个工作站时自动用它。"""
-        from app import PrintWorkstation
         from services.release_manifest import PRINT_AGENT_ASSET
         agent_src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  *PRINT_AGENT_ASSET.split('/'))
@@ -236,7 +236,6 @@ def register_print_routing_routes(app):
         elif PrintWorkstation.query.count() == 1:
             ws = PrintWorkstation.query.first()
         # BUG-2026-09-19-004：令牌已哈希存储无法回显，预填占位符提示先重置令牌
-        from app import is_hashed_access_token
         if ws and ws.auth_token and not is_hashed_access_token(ws.auth_token):
             token = ws.auth_token  # 存量明文行（未迁移）仍可预填，兼容旧部署
         else:
@@ -362,7 +361,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_workstation_add():
-        from app import PrintWorkstation
         try:
             req = WorkstationCreateRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -370,7 +368,6 @@ def register_print_routing_routes(app):
         if PrintWorkstation.query.filter_by(code=req.code).first():
             return jsonify({'status': 'error', 'msg': '工作站编码已存在'}), 400
         # BUG-2026-09-19-004：令牌哈希存储，明文仅在本响应一次性返显
-        from app import hash_access_token
         plaintext_token = secrets.token_urlsafe(32)
         ws = PrintWorkstation(
             code=req.code, name=req.name, warehouse_id=req.warehouse_id,
@@ -388,7 +385,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_workstation_edit(ws_id):
-        from app import PrintWorkstation
         try:
             req = WorkstationEditRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -407,12 +403,10 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_workstation_reset_token(ws_id):
-        from app import PrintWorkstation
         ws = db.session.get(PrintWorkstation, ws_id)
         if not ws:
             return jsonify({'status': 'error', 'msg': '工作站不存在'}), 404
         # BUG-2026-09-19-004：令牌哈希存储，明文仅在本响应一次性返显
-        from app import hash_access_token
         plaintext_token = secrets.token_urlsafe(32)
         ws.auth_token = hash_access_token(plaintext_token)
         db.session.commit()
@@ -424,7 +418,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_workstation_delete(ws_id):
-        from app import PrintWorkstation
         ws = db.session.get(PrintWorkstation, ws_id)
         if not ws:
             return jsonify({'status': 'error', 'msg': '工作站不存在'}), 404
@@ -444,7 +437,6 @@ def register_print_routing_routes(app):
 
         供「新增打印机」弹窗「系统名称」下拉选择，避免手填晦涩的 Windows 系统名。
         """
-        from app import PrintDevice, PrintWorkstation
         ws = db.session.get(PrintWorkstation, ws_id)
         if not ws:
             return jsonify({'status': 'error', 'msg': '工作站不存在'}), 404
@@ -464,7 +456,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_printer_add():
-        from app import PrintDevice, PrintWorkstation
         try:
             req = PrinterCreateRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -489,7 +480,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_printer_edit(printer_id):
-        from app import PrintDevice
         try:
             req = PrinterEditRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -519,7 +509,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_printer_delete(printer_id):
-        from app import PrintDevice
         printer = db.session.get(PrintDevice, printer_id)
         if not printer:
             return jsonify({'status': 'error', 'msg': '打印机不存在'}), 404
@@ -535,7 +524,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_rule_add():
-        from app import PrintDevice, PrintRouteRule, PrintWorkstation
         try:
             req = RuleSaveRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -558,7 +546,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_rule_edit(rule_id):
-        from app import PrintDevice, PrintRouteRule
         try:
             req = RuleSaveRequest(**(request.get_json(silent=True) or {}))
         except Exception as e:
@@ -584,7 +571,6 @@ def register_print_routing_routes(app):
     @login_required
     @require_role('admin')
     def print_routing_rule_delete(rule_id):
-        from app import PrintRouteRule
         rule = db.session.get(PrintRouteRule, rule_id)
         if not rule:
             return jsonify({'status': 'error', 'msg': '规则不存在'}), 404

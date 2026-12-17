@@ -167,7 +167,9 @@ def test_p1_7_p1_9_p1_11_p2_1_templates_and_options_contracts():
 
     opt_src = OPTIONS_ROUTE.read_text(encoding="utf-8")
     assert "'material_all'" in opt_src
-    assert "_POOL_CACHE.pop('material_all', None)" in opt_src
+    assert "from services.options_cache import _POOL_CACHE, _POOL_LOCK, invalidate_options_pool" in opt_src
+    cache_src = (ROOT / "app" / "services" / "options_cache.py").read_text(encoding="utf-8")
+    assert "_POOL_CACHE.pop('material_all', None)" in cache_src
 
     add_html = MATERIAL_ADD_HTML.read_text(encoding="utf-8")
     assert 'enctype="multipart/form-data"' in add_html
@@ -367,7 +369,7 @@ def test_p1_6_mobile_material_detail_price_visibility_http(isolated_roles_app):
 
 def test_p1_7_options_material_all_includes_inactive_and_location_http(isolated_roles_app):
     """P1-7: /api/options/material_all returns inactive materials & storage_location, while /api/options/material excludes inactive."""
-    from routes.options_api import invalidate_options_pool
+    from routes.options_api import _POOL_CACHE, invalidate_options_pool
 
     wms, client_as = isolated_roles_app
     invalidate_options_pool()
@@ -391,6 +393,9 @@ def test_p1_7_options_material_all_includes_inactive_and_location_http(isolated_
     assert set(by_code) == {"OPT-ACT", "OPT-INACT"}
     assert by_code["OPT-INACT"]["status"] == "inactive"
     assert by_code["OPT-INACT"]["storage_location"] == "L-02"
+    assert {"material", "material_all"} <= _POOL_CACHE.keys()
+    invalidate_options_pool("material")
+    assert {"material", "material_all"}.isdisjoint(_POOL_CACHE)
 
 
 def test_p1_8_retired_label_designer_layout_route_returns_410_http(isolated_roles_app):

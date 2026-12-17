@@ -223,8 +223,7 @@ def parse_bounded_number(value, default=0, *, maximum=MAX_TRANSACTION_QUANTITY):
 from utils import sanitize_text_input
 
 # BUG-2026-07-29-003: 统一 API 错误响应（HTTP 400），避免业务校验错误返回 200。
-def api_error(msg, code=400):
-    return jsonify({'status': 'error', 'msg': msg}), code
+from core.responses import api_error, api_json_error
 
 # Auto-migrate database on startup
 def _env_flag(name):
@@ -5332,9 +5331,6 @@ def api_material_payload(material, warehouse=None, warehouse_stock_map=None, loc
         'locations': locations,
     }
 
-def api_json_error(message, status_code=400):
-    return jsonify({'status': 'error', 'success': False, 'msg': message, 'message': message}), status_code
-
 def api_json_success(data=None, message='操作成功'):
     return jsonify({'status': 'success', 'success': True, 'msg': message, 'message': message, 'data': data or {}})
 
@@ -7367,73 +7363,10 @@ def find_similar_materials(name, spec, exclude_id=None, limit=5):
                 break
     return hits
 
-def _nonempty_reference_values(*values):
-    result = []
-    seen = set()
-    for value in values:
-        text = str(value or '').strip()
-        if text and text not in seen:
-            seen.add(text)
-            result.append(text)
-    return result
-
-def _format_delete_blockers(blockers):
-    return '；'.join(item if isinstance(item, str) else f'{item[0]} {item[1]} 条'
-                    for item in blockers if item and (isinstance(item, str) or item[1]))
-
-def _warehouse_delete_blockers(warehouse):
-    """仓库删除阻断检查（F3.9，审计 §3.4）。
-
-    - 有 warehouse_id 外键的表（SalesOrder/LocationInventory/StockTransaction）
-      一律按 ID 精确匹配——名称与编码撞车的两个仓库互不误伤；
-    - 补齐此前漏检的 stock_transaction.warehouse_id；
-    - 仅字符串列的表（InOrder/OutOrder/TransferOrder/AdjustmentOrder）保持
-      名称/编码全等匹配（in_ 为精确匹配，不做相似匹配）；
-    - 历史行 warehouse_id 可能为 NULL（回填前的存量流水/库位库存），
-      用 location 字符串兜底防漏检；旧调拨单 from_warehouse 为空时
-      from_location/to_location 存的是仓库名，一并保留字符串兜底。
-    """
-    values = _nonempty_reference_values(warehouse.name, warehouse.code)
-    checks = [
-        ('销售订单', SalesOrder.query.filter(SalesOrder.warehouse_id == warehouse.id).count()),
-        ('库位库存', LocationInventory.query.filter(LocationInventory.warehouse_id == warehouse.id).count()),
-        ('库存流水', StockTransaction.query.filter(StockTransaction.warehouse_id == warehouse.id).count()),
-    ]
-    if values:
-        checks.extend([
-            ('入库单', InOrder.query.filter(InOrder.warehouse.in_(values)).count()),
-            ('领料单', OutOrder.query.filter(OutOrder.warehouse.in_(values)).count()),
-            ('调拨单', TransferOrder.query.filter(db.or_(
-                TransferOrder.from_warehouse.in_(values),
-                TransferOrder.to_warehouse.in_(values),
-                TransferOrder.from_location.in_(values),
-                TransferOrder.to_location.in_(values))).count()),
-            ('库存调整单', AdjustmentOrder.query.filter(AdjustmentOrder.warehouse.in_(values)).count()),
-            ('库存调整明细', AdjustmentOrderItem.query.filter(AdjustmentOrderItem.location.in_(values)).count()),
-            ('库存盘点单', InventoryCheck.query.filter(InventoryCheck.warehouse.in_(values)).count()),
-            ('扫码盘点单', InventoryCheckScan.query.filter(InventoryCheckScan.warehouse.in_(values)).count()),
-            # 历史未归属行（warehouse_id IS NULL）字符串兜底
-            ('库位库存(历史未归属)', LocationInventory.query.filter(
-                LocationInventory.warehouse_id.is_(None),
-                LocationInventory.location.in_(values)).count()),
-            ('库存流水(历史未归属)', StockTransaction.query.filter(
-                StockTransaction.warehouse_id.is_(None),
-                StockTransaction.location.in_(values)).count()),
-        ])
-    return [(label, count) for label, count in checks if count]
-
-def _department_delete_blockers(department):
-    values = _nonempty_reference_values(department.name, department.code)
-    checks = [
-        ('员工档案', Employee.query.filter(Employee.department_id == department.id).count()),
-        ('领料单', OutOrder.query.filter(OutOrder.department_id == department.id).count()),
-    ]
-    if values:
-        checks.extend([
-            ('领料单文本部门', OutOrder.query.filter(OutOrder.customer.in_(values)).count()),
-            ('采购申请部门', PurchaseRequest.query.filter(PurchaseRequest.department.in_(values)).count()),
-        ])
-    return [(label, count) for label, count in checks if count]
+from services.master_references import (
+    _nonempty_reference_values, _format_delete_blockers, _warehouse_delete_blockers,
+    _department_delete_blockers,
+)
 
 _CONTRACT_DOCUMENT_REFERENCES = (
     (PurchaseRequestItem, '采购申请单（明细）'),
@@ -7507,58 +7440,11 @@ def sync_contract_project_name(contract_id, old_contract_no, new_contract_no,
 
 # ==================== Category management ====================
 
-def build_category_tree_rows(categories, preserve_order=False):
-    category_list = list(categories)
-    by_parent = {}
-    by_id = {cat.id: cat for cat in category_list}
-    for cat in category_list:
-        parent_id = cat.parent_id if cat.parent_id in by_id and cat.parent_id != cat.id else None
-        by_parent.setdefault(parent_id, []).append(cat)
-
-    for siblings in (() if preserve_order else by_parent.values()):
-        siblings.sort(key=lambda item: ((item.code or '').lower(), (item.name or '').lower(), item.id))
-
-    rows = []
-    visited = set()
-
-    def walk(parent_id, level, path):
-        children = by_parent.get(parent_id, [])
-        for index, cat in enumerate(children):
-            if cat.id in visited:
-                continue
-            visited.add(cat.id)
-            is_last = index == len(children) - 1
-            branch_parts = []
-            for ancestor_last in path:
-                branch_parts.append('    ' if ancestor_last else '│   ')
-            branch_parts.append('└─ ' if is_last else '├─ ')
-            rows.append({
-                'category': cat,
-                'level': level,
-                'branch': ''.join(branch_parts) if level > 0 else '',
-                'has_children': bool(by_parent.get(cat.id)),
-            })
-            walk(cat.id, level + 1, path + [is_last])
-
-    walk(None, 0, [])
-    for cat in category_list:
-        if cat.id not in visited:
-            rows.append({'category': cat, 'level': 0, 'branch': '', 'has_children': bool(by_parent.get(cat.id))})
-    return rows
-
-def build_category_parent_options(categories, exclude_id=None):
-    rows = build_category_tree_rows(categories)
-    options = []
-    for row in rows:
-        cat = row['category']
-        if exclude_id and cat.id == exclude_id:
-            continue
-        options.append({
-            'id': cat.id,
-            'label': f"{row['branch']}{cat.code} {cat.name}",
-            'level': row['level'],
-        })
-    return options
+from services.master_filters import (
+    build_category_tree_rows, build_category_parent_options, _status_from_master_keyword,
+    _get_master_list_filters, _apply_simple_search, _apply_master_order,
+    _apply_master_advanced_filters, _warehouse_query_from_args, _department_query_from_args,
+)
 
 def ensure_material_category_tree_defaults():
     """Create practical root categories and attach existing flat categories once."""
@@ -23494,16 +23380,6 @@ def _apply_subcontract_receive_search(query, search):
         Material, SubcontractReceiveItem.material_id == Material.id
     ).filter(db.or_(*conditions)).distinct()
 
-def _status_from_master_keyword(keyword):
-    keyword = str(keyword or '').strip().lower()
-    active_terms = {'active', '启用', '正常', '激活'}
-    inactive_terms = {'inactive', '停用', '禁用', '停用中'}
-    if keyword in active_terms:
-        return 'active'
-    if keyword in inactive_terms:
-        return 'inactive'
-    return None
-
 def _share_pdf_font_name():
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
@@ -24772,125 +24648,6 @@ def wechat_helper_report_task(log_id):
         app.logger.error('微信助手回写状态失败: %s', exc)
         return jsonify({'status': 'error', 'msg': 'report failed'}), 500
 
-def _get_master_list_filters(default_sort='code'):
-    """BUG-F02-01 修复：基础资料列表默认按 code 升序，方便人工查字典式浏览。
-    历史默认是 created_at desc，每次进列表都是"最新创建在前"，不符合"按编码/名称查字典"的预期。
-    """
-    search = (request.args.get('search') or '').strip()
-    status_filter = (request.args.get('status') or '').strip()
-    sort_by = request.args.get('sort', default_sort)
-    sort_order = request.args.get('order', 'asc')
-    if sort_order not in ('asc', 'desc'):
-        sort_order = 'asc'
-    return search, status_filter, sort_by, sort_order
-
-def _apply_simple_search(query, model, search, fields):
-    if not search:
-        return query
-    search_like = f'%{search}%'
-    return query.filter(db.or_(*(getattr(model, field).like(search_like) for field in fields)))
-
-def _apply_master_order(query, model, sort_by, sort_order, allowed_sorts, default_sort='created_at'):
-    if sort_by not in allowed_sorts:
-        sort_by = default_sort
-    sort_col = getattr(model, sort_by, getattr(model, default_sort))
-    return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()), sort_by
-
-def _apply_master_advanced_filters(query, model, fields, business_expr=None,
-                                   date_field='created_at'):
-    """基础资料列表/导出统一筛选入口（AI-WMS-FILTER-003）。
-
-    在 _apply_simple_search 之上补三个维度：
-      - search_field：把关键词限定到单个字段（编号/名称/联系人/电话/地址）
-      - date_from / date_to：按 date_field 取闭区间（按天，含当天 23:59:59.999）
-      - has_business：'yes' 有业务单据 / 'no' 从未发生业务（business_expr 由调用方给）
-
-    调用约定：本函数已内部处理 search，调用方**不要**再叠加 _apply_simple_search，
-    否则条件会重复。列表页与导出必须调用同一入口，避免「页面筛了、导出没筛」。
-
-    返回 (query, filters)，filters 供模板回填与导出链接复用。
-    """
-    from datetime import datetime as _dt, timedelta as _td
-
-    search = (request.args.get('search') or '').strip()
-    search_field = (request.args.get('search_field') or '').strip()
-    date_from = (request.args.get('date_from') or '').strip()
-    date_to = (request.args.get('date_to') or '').strip()
-    has_business = (request.args.get('has_business') or '').strip()
-
-    if search:
-        if search_field in fields:
-            query = query.filter(getattr(model, search_field).like(f'%{search}%'))
-        else:
-            query = _apply_simple_search(query, model, search, fields)
-
-    col = getattr(model, date_field, None)
-    if col is not None:
-        try:
-            if date_from:
-                query = query.filter(
-                    col >= _dt.strptime(date_from, '%Y-%m-%d').strftime('%Y-%m-%d 00:00:00'))
-            if date_to:
-                # 用「次日零点」做开区间上界，避免漏掉当天 23:59:59 之后的毫秒部分
-                _next_day = _dt.strptime(date_to, '%Y-%m-%d') + _td(days=1)
-                query = query.filter(col < _next_day.strftime('%Y-%m-%d 00:00:00'))
-        except ValueError:
-            pass  # 日期参数非法时忽略该条件，不因脏参数让整页报错
-
-    if business_expr is not None and has_business in ('yes', 'no'):
-        if has_business == 'yes':
-            query = query.filter(business_expr)
-        else:
-            query = query.filter(db.not_(business_expr))
-
-    filters = {
-        'search_field': search_field,
-        'date_from': date_from,
-        'date_to': date_to,
-        'has_business': has_business,
-    }
-    return query, filters
-
-def _warehouse_query_from_args():
-    # BUG-F02-01 修复：仓库列表默认按 code 升序
-    search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
-    query = Warehouse.query
-    if search:
-        status_from_search = _status_from_master_keyword(search)
-        conditions = [
-            Warehouse.code.like(f'%{search}%'),
-            Warehouse.name.like(f'%{search}%'),
-            Warehouse.type.like(f'%{search}%'),
-            Warehouse.location.like(f'%{search}%'),
-            Warehouse.remark.like(f'%{search}%'),
-        ]
-        if status_from_search:
-            conditions.append(Warehouse.status.in_((status_from_search, '启用' if status_from_search == 'active' else '停用')))
-        query = query.filter(db.or_(*conditions))
-    if status_filter in ('active', 'inactive'):
-        query = query.filter(Warehouse.status.in_((status_filter, '启用' if status_filter == 'active' else '停用')))
-    query, sort_by = _apply_master_order(query, Warehouse, sort_by, sort_order, {'code', 'name', 'type', 'location', 'status', 'created_at'})
-    return query, {'search': search, 'status': status_filter}, sort_by, sort_order
-
-def _department_query_from_args():
-    # BUG-F02-01 修复：部门列表默认按 code 升序
-    search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
-    query = Department.query
-    if search:
-        status_from_search = _status_from_master_keyword(search)
-        conditions = [
-            Department.code.like(f'%{search}%'),
-            Department.name.like(f'%{search}%'),
-            Department.remark.like(f'%{search}%'),
-        ]
-        if status_from_search:
-            conditions.append(Department.status.in_((status_from_search, '启用' if status_from_search == 'active' else '停用')))
-        query = query.filter(db.or_(*conditions))
-    if status_filter in ('active', 'inactive'):
-        query = query.filter(Department.status.in_((status_filter, '启用' if status_filter == 'active' else '停用')))
-    query, sort_by = _apply_master_order(query, Department, sort_by, sort_order, {'code', 'name', 'status', 'created_at'})
-    return query, {'search': search, 'status': status_filter}, sort_by, sort_order
-
 def _bom_query_from_args():
     search, status_filter, sort_by, sort_order = _get_master_list_filters()
     allowed_sorts = {'bom_no', 'product_code', 'product_name', 'version', 'level', 'status', 'total_cost', 'created_at'}
@@ -24981,57 +24738,6 @@ def _document_nav_matches(item, row, config, keyword):
         parts.append(_document_nav_value(item, getter))
     parts.extend(_document_nav_material_terms(item))
     return keyword in ' '.join(str(part or '') for part in parts).lower()
-
-@app.route('/api/document_navigation/<module_key>')
-@login_required
-def api_document_navigation(module_key):
-    config = DOCUMENT_NAVIGATION_MODULES.get(module_key)
-    if not config:
-        return jsonify({'status': 'error', 'msg': '暂不支持该单据导航'}), 404
-
-    current_id = request.args.get('current_id', type=int)
-    keyword = (request.args.get('q') or '').strip().lower()
-    model = config['model']
-    query = model.query
-    if module_key == 'adjustment':
-        query = query.filter(AdjustmentOrder.status.is_distinct_from('deleted'))
-    if module_key in ('in_order', 'out_order'):
-        current = db.session.get(model, current_id) if current_id else None
-        business_type = ((current.business_type or ('采购入库' if module_key == 'in_order' else '领料单'))
-                         if current else (request.args.get('business_type') or '').strip())
-        allowed_types = (('采购入库', '产品入库', '其他入库', '销售退货入库')
-                         if module_key == 'in_order' else ('领料单', '销售出库', '其他出库', '采购退货出库'))
-        if module_key == 'out_order' and business_type in ('生产出库', OUT_LEGACY_SCAN_BUSINESS_TYPE):
-            business_type = '领料单'
-        if business_type and business_type not in allowed_types:
-            return api_error('单据业务类型不正确', 400)
-        if business_type:
-            if business_type == ('采购入库' if module_key == 'in_order' else '领料单'):
-                legacy_types = [business_type, '']
-                if module_key == 'out_order':
-                    legacy_types.extend(['生产出库', OUT_LEGACY_SCAN_BUSINESS_TYPE])
-                query = query.filter(db.or_(model.business_type.in_(legacy_types), model.business_type.is_(None)))
-            else:
-                query = query.filter(model.business_type == business_type)
-    items = query.order_by(model.id.asc()).all()
-    rows = []
-    for item in items:
-        row = _serialize_document_nav_item(item, config)
-        if _document_nav_matches(item, row, config, keyword):
-            rows.append(row)
-
-    ids = [row['id'] for row in rows]
-    current_index = ids.index(current_id) if current_id in ids else -1
-    return jsonify({
-        'status': 'success',
-        'current_id': current_id if current_index >= 0 else None,
-        'first_id': ids[0] if ids else None,
-        'prev_id': ids[current_index - 1] if current_index > 0 else None,
-        'next_id': ids[current_index + 1] if 0 <= current_index < len(ids) - 1 else None,
-        'last_id': ids[-1] if ids else None,
-        'list': rows[:80],
-        'total': len(rows),
-    })
 
 # ==================== In order management ====================
 
@@ -25224,178 +24930,11 @@ def _check_in_order_anomalies(order):
 
 
 
-@app.route('/api/material/all', methods=['GET', 'POST'])
-@web_or_api_required
-def material_all_api():
-    from pydantic import ValidationError
-    from services.lookup_input import MaterialList
-    try:
-        params = MaterialList.model_validate(request.values.to_dict())
-    except ValidationError:
-        return api_json_error('物料查询参数无效', 400)
-    # 2026-09-25：默认不给停用物料（物料档案停用后不再出现在新建单据的下拉里）。
-    # 历史单据需要连停用物料一起显示时显式传 include_inactive=1。
-    _sf = material_selectable_filter(
-        (params.include_inactive or '').strip() in ('1', 'true', 'yes'))
-    _q = Material.query
-    if _sf is not None:
-        _q = _q.filter(_sf)
-    materials = _q.order_by(Material.code.asc()).limit(1000).all()
-    # BUG-2026-09-10-004：库位分布批量预取——原实现逐物料查 LocationInventory，
-    # 1000 条物料即 1000 次库位查询（N+1）；现合并为一次 IN 分组查询。
-    _locations_map = (
-        build_material_locations_map([m.id for m in materials])
-        if location_management_enabled() else None
-    )
-    return jsonify({
-        'status': 'success',
-        'success': True,
-        'data': [api_material_payload(material, locations_map=_locations_map)
-                 for material in materials]
-    })
-
-# BUG-2026-09-10-002：移动端模糊联想单次返回上限（原魔法数 100 显式化）
-MATERIAL_SEARCH_API_LIMIT = 100
-
-
-@app.route('/api/material/search', methods=['GET', 'POST'])
-@web_or_api_required
-def material_search_api():
-    from pydantic import ValidationError
-    from services.lookup_input import MaterialSearch
-    try:
-        params = MaterialSearch.model_validate(request.values.to_dict())
-    except ValidationError:
-        return api_json_error('物料查询参数无效', 400)
-    # Native scanners use different query names across released APK builds.
-    # Keep the canonical `kw`/`keyword` names and accept the common aliases.
-    keyword = (
-        params.kw
-        or params.keyword
-        or params.q
-        or params.code
-        or ''
-    ).strip()
-    query = Material.query
-    # 2026-09-25：联想接口默认排除停用物料（同上，include_inactive=1 可取全量）
-    _sf = material_selectable_filter(
-        (params.include_inactive or '').strip() in ('1', 'true', 'yes'))
-    if _sf is not None:
-        query = query.filter(_sf)
-    if keyword:
-        matches = [
-            Material.code.like(f'%{keyword}%'),
-            Material.name.like(f'%{keyword}%'),
-            Material.spec.like(f'%{keyword}%'),
-            Material.brand.like(f'%{keyword}%'),
-        ]
-        if hasattr(Material, 'storage_location'):
-            matches.append(Material.storage_location.like(f'%{keyword}%'))
-        signs = r'[*xX×＊ｘＸ]'
-        sides = [side.strip() for side in re.split(signs, keyword, maxsplit=3)]
-        if len(sides) in (2, 3) and all(re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', side) for side in sides):
-            # Only complete numeric specifications gain alternative spellings. Keep distinct material IDs.
-            separator = rf'\s*{signs}\s*'
-            parts = [re.escape(side) for side in sides]
-            orders = [parts]
-            if len(parts) == 3 and parts[0] != parts[-1]:
-                orders.append(parts[::-1])
-            ranks = [(Material.code == keyword, 0)]
-            for rank, order in enumerate(orders, 1):
-                exact_spec = Material.spec.regexp_match(r'^\s*' + separator.join(order) + r'\s*$')
-                matches.append(exact_spec)
-                ranks.append((exact_spec, rank))
-            # Show complete dimensions before ordinary substring hits, even at the result limit.
-            query = query.order_by(case(*ranks, else_=len(ranks)))
-        query = query.filter(db.or_(*matches))
-    # BUG-2026-09-10-002（R1）：模糊联想上限显式化——返回 total 与 truncated，
-    # 调用方据此知晓"全部命中 N 条、本次返回前 100 条"，不得把默认上限当全量。
-    filtered = query.order_by(Material.code.asc())
-    total = query.order_by(None).count()
-    materials = filtered.limit(MATERIAL_SEARCH_API_LIMIT).all()
-    # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
-    _wh_obj, _wh_raw = None, (params.warehouse or '').strip()
-    if _wh_raw or params.warehouse_id:
-        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw, params.warehouse_id or None)
-        if _wh_err: return api_json_error(_wh_err, 400)
-    # BUG-2026-09-10-004（性能）：库存聚合与库位分布各预取一次——原实现每个物料
-    # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
-    # 查询，手机端搜索明显卡顿。现固定为 1 次聚合 + 1 次库位 IN 查询。
-    _warehouse_stock_map = (
-        get_warehouse_stock_quantities(_wh_obj) if _wh_obj is not None else None
-    )
-    # BUG-2026-09-12-005：库位分布必须与上方库存聚合同口径。
-    # get_warehouse_stock_quantities 会纳入 warehouse_id 为 NULL 但 location
-    # 等于本仓名/编码的历史行，而 build_material_locations_map 默认只做
-    # warehouse_id 精确匹配——两者口径分叉会让同一响应出现
-    # 「stock=70 但库位明细只列 50」的不一致（实测），作业员按库位找货会
-    # 少找 20 件（R2 第 2、3 条）。故带仓上下文时传入 legacy_location_names。
-    _legacy_loc_names = None
-    if _wh_obj is not None:
-        _legacy_loc_names = [_wh_obj.name] + (
-            [_wh_obj.code] if (_wh_obj.code or '').strip()
-            and _wh_obj.code != _wh_obj.name else []
-        )
-    _locations_map = (
-        build_material_locations_map([m.id for m in materials], wh_obj=_wh_obj,
-                                     legacy_location_names=_legacy_loc_names)
-        if location_management_enabled() else None
-    )
-    rows = [api_material_payload(
-        material, warehouse=_wh_obj, warehouse_stock_map=_warehouse_stock_map, locations_map=_locations_map,
-    ) for material in materials]
-    if params.quantity_only == '1':
-        for row in rows:
-            row.pop('price', None)
-    return jsonify({
-        'status': 'success',
-        'success': True,
-        'total': total,
-        'truncated': total > len(materials),
-        'data': rows,
-    })
-
-@app.route('/api/material/info', methods=['GET', 'POST'])
-@web_or_api_required
-def material_info_api():
-    from pydantic import ValidationError
-    from services.lookup_input import MaterialInfo
-    try:
-        params = MaterialInfo.model_validate(request.values.to_dict())
-    except ValidationError:
-        return api_json_error('物料查询参数无效', 400)
-    code = material_scan_code(params.code)
-    material_id = int(params.id) if params.id else None
-
-    material = None
-    if code:
-        material = Material.query.filter_by(code=code).first()
-    elif material_id:
-        material = db.session.get(Material, material_id)
-
-    if not material:
-        return api_error('物料不存在')
-
-    # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
-    _wh_obj, _wh_raw = None, (params.warehouse or '').strip()
-    if _wh_raw:
-        _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw)
-        if _wh_err: return api_json_error(_wh_err, 400)
-    data = api_material_payload(material, warehouse=_wh_obj)
-    check_id = int(params.check_id) if params.check_id else None
-    if check_id and _wh_obj is not None:
-        actor = current_user if current_user.is_authenticated else get_bearer_user()
-        if actor and actor.role in ('warehouse', 'admin'):
-            data['existing_check_line'] = db.session.query(InventoryCheckItem.id).join(InventoryCheck).filter(
-                InventoryCheck.id == check_id, InventoryCheck.status == 'pending',
-                _warehouse_document_match_clause(InventoryCheck.warehouse, _wh_obj),
-                InventoryCheckItem.material_id == material.id,
-            ).first() is not None
-    return jsonify({
-        'status': 'success',
-        'success': True,
-        'data': data
-    })
+from routes.material_lookup import MATERIAL_SEARCH_API_LIMIT, register_material_lookup_routes
+register_material_lookup_routes(
+    app, web_or_api_required=web_or_api_required, build_material_locations_map=build_material_locations_map,
+    api_material_payload=api_material_payload, validate_inventory_warehouse=validate_inventory_warehouse,
+)
 
 def calculate_bom_cost_value(bom, refresh_unit_cost=True, *, preserve_recorded_costs=False):
     from services.stock_unit_guard import require_stock_unit
@@ -27696,6 +27235,13 @@ REPORT_BUSINESS_TYPE_WHITELIST = (
 # （native_api.daily_report 的 TYPE_DEFS['requisition']）已将其计入领料口径。
 # 该值属于**领料口径**，故不在下方排除名单内（黑名单式过滤下自动保留）。
 OUT_LEGACY_SCAN_BUSINESS_TYPE = 'Android扫码出库'
+
+from routes.document_navigation import register_document_navigation_routes
+register_document_navigation_routes(
+    app, modules=DOCUMENT_NAVIGATION_MODULES, serialize_item=_serialize_document_nav_item,
+    matches=_document_nav_matches, legacy_scan_type=OUT_LEGACY_SCAN_BUSINESS_TYPE,
+)
+
 # BUG-2026-09-22-013：出库报表默认口径要**排除**的业务类型。
 # 采用排除式（而非「只放行领料类型」的放行式）是刻意的安全性取舍：
 # 放行式在遇到 business_type 脏值（如实测存在的英文 'requisition'、

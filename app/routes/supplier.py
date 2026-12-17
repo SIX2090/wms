@@ -6,9 +6,7 @@
 # 采用「register_<domain>_routes(app)」直接在 app 上注册路由，endpoint 名保持不变
 # （如 supplier_list），与 app.py 内原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Supplier 模型、_get_master_list_filters 等）在各路由函数内
-#   延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -19,8 +17,13 @@ import re
 from flask import current_app, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
+from core.responses import api_error
 from db import db
-from utils import require_role
+from models import Supplier
+from services.master_filters import (
+    _apply_master_advanced_filters, _apply_master_order, _get_master_list_filters,
+)
+from utils import require_role, sanitize_text_input
 
 
 # no-test:reason=路由注册辅助函数，能力由 supplier_* 各路由测试覆盖
@@ -53,12 +56,6 @@ def register_supplier_routes(app):
     @app.route('/supplier')
     @login_required
     def supplier_list():
-        from app import (
-            Supplier,
-            _apply_master_advanced_filters,
-            _apply_master_order,
-            _get_master_list_filters,
-        )
         search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
         allowed_sorts = {'id', 'code', 'name', 'contact', 'phone', 'created_at'}
         # AI-WMS-FILTER-003：与导出共用同一筛选入口（定向搜索 / 创建时间区间 /
@@ -84,7 +81,6 @@ def register_supplier_routes(app):
     @require_role('warehouse')
     @login_required
     def add_supplier():
-        from app import Supplier, api_error, sanitize_text_input
         # BUG-2026-07-28-010 修复：直接 GET /supplier/add 不再 405；
         # 重定向到列表页并携带 showAddModal=1，由 supplier.html JS 自动弹出新增 modal
         if request.method == 'GET':
@@ -136,7 +132,6 @@ def register_supplier_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_supplier():
-        from app import Supplier, api_error
         ids = request.json.get('ids', [])
         for id in ids:
             sup = db.session.get(Supplier, id)
@@ -185,7 +180,6 @@ def register_supplier_routes(app):
     @login_required
     def get_supplier(supplier_id):
         """M-01：行级编辑 - 返回供应商详情 JSON。"""
-        from app import Supplier
         from utils import compute_master_edit_revision
         sup = db.session.get(Supplier, supplier_id)
         if not sup:
@@ -206,7 +200,6 @@ def register_supplier_routes(app):
     @login_required
     def edit_supplier(supplier_id):
         """M-01：供应商行级编辑。"""
-        from app import Supplier, api_error
         from utils import check_master_edit_revision
         sup = db.session.get(Supplier, supplier_id)
         if not sup:

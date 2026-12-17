@@ -6,9 +6,12 @@
 # - 旧版 /label_template/<id>/print 带 ids 参数时直接重定向到 /label/batch_print；
 # - 旧版写操作与旧 JSON API 返回 410 Gone，指引迁移至 Excel 打印模板中心；
 # - /barcode/generate、/api/barcode/<code、/api/qrcode/<data> 图像接口完整保留。
-from flask import jsonify, redirect, request, url_for
+import io
+
+from flask import jsonify, redirect, request, send_file, url_for
 from flask_login import login_required
 
+from core.responses import api_error
 from utils import require_role
 
 _LABEL_EXCEL_CENTER_URL = '/print_templates?target_type=label&target_code=material_label'
@@ -115,7 +118,6 @@ def register_label_barcode_routes(app):
     @app.route('/barcode/generate')
     @login_required
     def generate_barcode():
-        from app import api_error, io, request, send_file
         code = request.args.get('code', '')
         if not code:
             return api_error('缺少条码内容')
@@ -137,7 +139,6 @@ def register_label_barcode_routes(app):
     @login_required
     def api_barcode_image(code):
         """生成条码图片（PNG格式）"""
-        from app import io, jsonify, send_file
         if not code:
             return jsonify({'status': 'error', 'msg': '缺少条码内容'}), 400
         try:
@@ -174,7 +175,6 @@ def register_label_barcode_routes(app):
         - error_correction: 纠错级别 L/M/Q/H（默认 M）
         - border: 边框宽度（模块数，默认 1）
         """
-        from app import io, jsonify, request, send_file
         data = _restore_url_scheme_slashes(data)
         if not data:
             return jsonify({'status': 'error', 'msg': '缺少二维码内容'}), 400

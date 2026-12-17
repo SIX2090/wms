@@ -35,9 +35,10 @@ class MaterialWarehouseContractTest(unittest.TestCase):
         return response.status_code,response.get_json()
 
     def invoke(self, function, warehouse, warehouse_id=None):
-        source = ROOT / 'app/app.py'
-        node = next(n for n in ast.parse(source.read_text(encoding='utf-8-sig')).body
-                    if isinstance(n, ast.FunctionDef) and n.name == function)
+        source = ROOT / 'app/routes/material_lookup.py'
+        register, = (n for n in ast.parse(source.read_text(encoding='utf-8-sig')).body
+                     if isinstance(n, ast.FunctionDef) and n.name == 'register_material_lookup_routes')
+        node, = (n for n in register.body if isinstance(n, ast.FunctionDef) and n.name == function)
         node.decorator_list = []
         material = SimpleNamespace(id=1, code='M001', stock=999)
         class Column:

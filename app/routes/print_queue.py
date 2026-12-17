@@ -41,6 +41,7 @@ from pydantic import BaseModel, field_validator
 
 from db import db
 from services.native_request_idempotency import native_request_idempotent
+from services.print_workstation import WORKSTATION_ONLINE_WINDOW, workstation_is_online
 from utils import format_quantity, print_token_or_login_required, require_role
 
 
@@ -128,20 +129,6 @@ class AgentHeartbeatRequest(BaseModel):
 
 PRINTING_TIMEOUT = timedelta(minutes=5)  # printing 状态超过此时间视为僵尸任务，回收
 MAX_ATTEMPTS = 5  # 同一任务最多尝试次数，超过则标记 failed
-WORKSTATION_ONLINE_WINDOW = timedelta(minutes=5)  # 心跳超过此窗口视为工作站离线
-
-
-def workstation_is_online(ws):
-    """工作站是否可派发任务：启用 + online 且心跳未超窗。
-
-    last_heartbeat 为 NULL 时视为兼容模式（手工置 online、无代理心跳的部署，
-    如阶段 1/2 的存量数据），仍按 status 字段判定，避免存量路由失效。
-    """
-    if not ws or not ws.enabled or ws.status != 'online':
-        return False
-    if ws.last_heartbeat is None:
-        return True
-    return (datetime.now() - ws.last_heartbeat) <= WORKSTATION_ONLINE_WINDOW
 
 
 def _recover_zombie_printing_jobs(workstation_id=None):

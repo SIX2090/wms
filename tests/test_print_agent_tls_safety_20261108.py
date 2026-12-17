@@ -9,7 +9,6 @@ import socket
 import sqlite3
 import ssl
 import subprocess
-import sys
 import types
 import unittest
 from unittest import mock
@@ -246,19 +245,20 @@ class PrintAgentTlsSafety(unittest.TestCase):
                         if isinstance(node, ast.FunctionDef)
                         and node.name == 'print_routing_download_agent')
         function.decorator_list = []
-        fake_app = types.ModuleType('app')
-        fake_app.PrintWorkstation = types.SimpleNamespace(query=mock.Mock())
-        fake_app.PrintWorkstation.query.count.return_value = 0
-        fake_app.is_hashed_access_token = lambda _token: False
+        workstation = types.SimpleNamespace(query=mock.Mock())
+        workstation.query.count.return_value = 0
+        token_check = mock.Mock(side_effect=AssertionError('no workstation can supply a token'))
         request = types.SimpleNamespace(args={}, host_url='https://synthetic.invalid/')
         namespace = {'__file__': str(route), 'os': os, 'io': io, 'json': json,
                      'zipfile': zipfile, 'request': request,
+                     'PrintWorkstation': workstation, 'is_hashed_access_token': token_check,
                      'send_file': lambda buf, **_kwargs: buf.getvalue()}
         code = compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])),
                        '<synthetic download function>', 'exec')
-        with mock.patch.dict(sys.modules, {'app': fake_app}):
-            exec(code, namespace)
-            package = namespace['print_routing_download_agent']()
+        exec(code, namespace)
+        package = namespace['print_routing_download_agent']()
+        workstation.query.count.assert_called_once_with()
+        token_check.assert_not_called()
         with zipfile.ZipFile(io.BytesIO(package)) as archive:
             self.assertEqual(archive.read('wms_print_agent.py'), _SCRIPT.read_bytes())
             config = json.loads(archive.read('agent_config.json'))

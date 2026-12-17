@@ -6,9 +6,7 @@
 # 采用「register_<domain>_routes(app)」直接在 app 上注册路由，endpoint 名保持不变
 # （如 stock_query、api_query_search），与 app.py 内原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / flask_login / db），不导入 app，避免循环导入。
-# - app.py 内部定义（Material 模型、api_error、get_default_warehouse 等）在各路由
-#   函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -17,19 +15,25 @@ from __future__ import annotations
 from flask import jsonify, render_template, request
 from flask_login import login_required
 
+from core.responses import api_error
+from core.settings import inventory_alert_enabled, location_management_enabled
 from db import db
+from models import LocationInventory, Material, MaterialCategory, Supplier, Unit, Warehouse
 from services import stock_query_filters
 from services.report_material_category import report_category_clause
+from services.stock_primitives import (
+    _alert_status_for, get_active_warehouses, get_all_warehouses_stock_quantities,
+    get_default_warehouse, get_warehouse_stock_quantities, resolve_request_warehouse,
+)
+from utils import normalize_stock_quantity
 
 
 def get_stock_query_filters(args):
-    from app import inventory_alert_enabled
     return stock_query_filters.get_stock_query_filters(args, inventory_alert_enabled=inventory_alert_enabled)
 
 
 def build_stock_material_query(filters, warehouse_stock_map):
     from models import master_data
-    from app import _alert_status_for
     return stock_query_filters.build_stock_material_query(
         filters, warehouse_stock_map, models=master_data,
         alert_status=_alert_status_for, category_clause=report_category_clause,
@@ -44,23 +48,12 @@ def register_stock_query_routes(app):
     @app.route('/stock_query/print')
     @login_required
     def stock_query_print_not_implemented():
-        from app import api_error
         return api_error('库存查询打印功能未实现', code=404)
 
     @app.route('/stock_query')
     @login_required
     def stock_query():
         """库存查询"""
-        from app import (
-            MaterialCategory,
-            Warehouse,
-            LocationInventory,
-            get_default_warehouse,
-            get_active_warehouses,
-            get_warehouse_stock_quantities,
-            get_all_warehouses_stock_quantities,
-            location_management_enabled,
-        )
         filters = get_stock_query_filters(request.args)
         sort_by, sort_order = filters['sort'], filters['order']
         # BUG-2026-08-02-018：库存查询仓库必填（AGENTS.md 规则），未指定时带入默认仓库。
@@ -92,7 +85,6 @@ def register_stock_query_routes(app):
         # BUG-2026-10-17-015-F02：指定了不存在的 warehouse_id 时旧逻辑静默
         # 回退为空库存表（页面全 0），看起来像"该仓没货"而不是"仓库无效"。
         if not all_warehouses_mode and warehouse_id and warehouse_id > 0 and warehouse is None:
-            from app import api_error
             return api_error('仓库不存在或已删除，请重新选择仓库', 400)
         if all_warehouses_mode:
             warehouse_stock_map = get_all_warehouses_stock_quantities()
@@ -139,9 +131,6 @@ def register_stock_query_routes(app):
     @login_required
     def api_query_search():
         """模糊查询物料"""
-        from app import (Material, Supplier, MaterialCategory, Unit,
-                         api_error, get_warehouse_stock_quantities,
-                         normalize_stock_quantity, resolve_request_warehouse)
         keyword = request.form.get('keyword', '').strip()
         if not keyword:
             return api_error('请输入搜索关键词')

@@ -6,9 +6,7 @@
 # 上注册路由，endpoint 名保持不变（如 category_list），与 app.py 内原有 url_for
 # 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（MaterialCategory 模型、辅助函数等）在各路由函数内延迟导入
-#   （请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -22,8 +20,16 @@ from master_import import MasterImportError, master_import_rows
 from flask import current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import login_required
 
+from core.responses import api_error
+from core.settings import export_max_rows, import_max_rows
 from db import db
-from utils import require_role
+from models import Material, MaterialCategory
+from services.master_filters import (
+    _apply_master_order, _apply_simple_search, _get_master_list_filters,
+    build_category_parent_options, build_category_tree_rows,
+)
+from services.options_cache import invalidate_options_pool
+from utils import require_role, validate_excel_extension, validate_excel_size
 
 
 # no-test:reason=路由注册辅助函数，能力由 category_* 各路由测试覆盖
@@ -31,14 +37,6 @@ def register_category_routes(app):
     @app.route('/category')
     @login_required
     def category_list():
-        from app import (
-            MaterialCategory,
-            _apply_master_order,
-            _apply_simple_search,
-            _get_master_list_filters,
-            build_category_parent_options,
-            build_category_tree_rows,
-        )
         search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
         allowed_sorts = {'id', 'code', 'name', 'created_at'}
         query = _apply_simple_search(MaterialCategory.query, MaterialCategory, search, ['code', 'name'])
@@ -66,7 +64,6 @@ def register_category_routes(app):
     @require_role('warehouse')
     @login_required
     def add_category():
-        from app import MaterialCategory, api_error
         code = (request.form.get('code') or '').strip()
         name = (request.form.get('name') or '').strip()
         raw_parent = (request.form.get('parent_id') or '').strip()
@@ -96,7 +93,6 @@ def register_category_routes(app):
     @app.route('/category/<int:id>')
     @login_required
     def get_category(id):
-        from app import MaterialCategory, api_error
         from utils import compute_master_edit_revision
         cat = db.session.get(MaterialCategory, id)
         if not cat:
@@ -109,7 +105,6 @@ def register_category_routes(app):
     @require_role('warehouse')
     @login_required
     def edit_category(id):
-        from app import MaterialCategory, api_error
         from utils import check_master_edit_revision
         cat = db.session.get(MaterialCategory, id)
         if not cat:
@@ -153,7 +148,6 @@ def register_category_routes(app):
             db.session.rollback()
             current_app.logger.error(f'编辑分类失败: {e}')
             return jsonify({'status': 'error', 'msg': '编辑失败'}), 500
-        from routes.options_api import invalidate_options_pool
         invalidate_options_pool('category')
         return jsonify({'status': 'success', 'msg': '分类编辑成功'})
 
@@ -163,7 +157,6 @@ def register_category_routes(app):
     def delete_category():
         # P2-B: Pydantic BaseModel 存量迁移示范（A8 规则模式）
         from pydantic import BaseModel, Field
-        from app import MaterialCategory, Material, api_error
 
         class DeleteCategoryRequest(BaseModel):
             ids: list[int] = Field(default_factory=list, description='待删除分类 ID 列表')
@@ -215,13 +208,6 @@ def register_category_routes(app):
     @login_required
     def export_category():
         from openpyxl import Workbook
-        from app import (
-            MaterialCategory,
-            _apply_master_order,
-            _apply_simple_search,
-            _get_master_list_filters,
-            build_category_tree_rows,
-        )
         wb = Workbook()
         ws = wb.active
         ws.title = '物料分类数据'
@@ -229,7 +215,6 @@ def register_category_routes(app):
         search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
         query = _apply_simple_search(MaterialCategory.query, MaterialCategory, search, ['code', 'name'])
         query, _ = _apply_master_order(query, MaterialCategory, sort_by, sort_order, {'id', 'code', 'name', 'created_at'}, 'code')
-        from app import export_max_rows
         max_rows = export_max_rows()
         if query.count() > max_rows:
             flash(f'分类导出超过 {max_rows} 行，请缩小筛选范围', 'warning')
@@ -250,12 +235,6 @@ def register_category_routes(app):
     @require_role('warehouse')
     @login_required
     def import_category():
-        from app import (
-            MaterialCategory,
-            api_error,
-            validate_excel_extension,
-            validate_excel_size,
-        )
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的分类文件')
@@ -270,7 +249,6 @@ def register_category_routes(app):
             from openpyxl import load_workbook
             wb = load_workbook(file)
             ws = wb.active
-            from app import import_max_rows
             max_rows = import_max_rows()
             if (ws.max_row or 1) - 1 > max_rows:
                 return api_error(f'分类导入超过 {max_rows} 行，请拆分文件')

@@ -1,4 +1,4 @@
-"""工程、发货、标签和采购读接口不得再依赖主应用的初始化顺序。"""
+"""基础资料、库存、打印、工程、发货和采购等路由不得再依赖主应用的初始化顺序。"""
 import ast
 import inspect
 from pathlib import Path
@@ -10,7 +10,9 @@ from tests.test_purchase_selection_search_scope import selection_case
 
 @pytest.mark.parametrize('module', [
     'project_bom', 'project_bom_sheet', 'project_bom_operations', 'project_progress', 'label', 'sales_shipment',
-    'purchase_order_lookup',
+    'purchase_order_lookup', 'material_lookup', 'document_navigation',
+    'category', 'customer', 'department', 'employee', 'supplier', 'unit', 'unit_supplier_import',
+    'label_barcode', 'print_routing', 'stock_query',
 ])
 def test_route_imports_without_main(module):
     path = Path(__file__).resolve().parents[1] / 'app' / 'routes' / f'{module}.py'
@@ -22,6 +24,8 @@ def test_route_imports_without_main(module):
         elif isinstance(node, ast.Import):
             imports.extend(alias.name for alias in node.names)
     assert 'app' not in imports
+    if module in ('category', 'print_routing'):
+        assert not any(name and name.startswith('routes.') for name in imports)
     if module == 'purchase_order_lookup':
         assert 'routes.purchase_order' not in imports
 
@@ -85,3 +89,59 @@ def test_purchase_order_status_label():
     assert purchase_order_status_label('closed') == '已关闭'
     assert purchase_order_status_label('legacy') == 'legacy'
     assert purchase_order_status_label(None) == '-'
+
+
+def test_register_material_lookup_routes(selection_case):
+    w, _, _ = selection_case
+    for kind in ('all', 'search', 'info'):
+        endpoint = f'material_{kind}_api'
+        rule, = w.app.url_map.iter_rules(endpoint)
+        assert inspect.unwrap(w.app.view_functions[endpoint]).__module__ == 'routes.material_lookup'
+        assert rule.rule == f'/api/material/{kind}'
+        assert rule.methods == {'GET', 'POST', 'HEAD', 'OPTIONS'}
+        client = w.app.test_client()
+        for method in ('get', 'post'):
+            response = getattr(client, method)(rule.rule, headers={'Accept': 'application/json'})
+            assert response.status_code == 401
+
+
+def test_register_document_navigation_routes(selection_case):
+    w, client, _ = selection_case
+    rule, = w.app.url_map.iter_rules('api_document_navigation')
+    view = w.app.view_functions['api_document_navigation']
+    assert inspect.unwrap(view).__module__ == 'routes.document_navigation'
+    assert rule.rule == '/api/document_navigation/<module_key>'
+    assert rule.methods == {'GET', 'HEAD', 'OPTIONS'}
+    path = '/api/document_navigation/in_order'
+    # selection_case 持有应用上下文。匿名请求独立加载用户，避免 Flask-Login
+    # 在外层 g 中保留匿名身份并污染后面的仓管请求。
+    with w.app.app_context():
+        assert w.app.test_client().get(path, headers={'Accept': 'application/json'}).status_code == 401
+    assert client.get(path).status_code == 200
+    assert client.get('/api/document_navigation/unknown').status_code == 404
+    assert client.get(path, query_string={'business_type': '销售出库'}).status_code == 400
+
+
+def test_register_supplier_routes(selection_case):
+    w, _, _ = selection_case
+    for endpoint, url, methods in (
+        ('supplier_list', '/supplier', {'GET'}),
+        ('add_supplier', '/supplier/add', {'GET', 'POST'}),
+        ('get_supplier', '/supplier/<int:supplier_id>', {'GET'}),
+        ('edit_supplier', '/supplier/<int:supplier_id>/edit', {'POST'}),
+        ('delete_supplier', '/supplier/delete', {'POST'}),
+    ):
+        rule, = w.app.url_map.iter_rules(endpoint)
+        assert rule.rule == url
+        assert rule.methods - {'HEAD', 'OPTIONS'} == methods
+
+
+def test_shared_options_cache_and_workstation():
+    from routes import options_api, print_queue, print_routing
+    from services import options_cache, print_workstation
+
+    assert options_api._POOL_CACHE is options_cache._POOL_CACHE
+    assert options_api._POOL_LOCK is options_cache._POOL_LOCK
+    assert options_api.invalidate_options_pool is options_cache.invalidate_options_pool
+    assert print_queue.workstation_is_online is print_workstation.workstation_is_online
+    assert print_routing.workstation_is_online is print_workstation.workstation_is_online

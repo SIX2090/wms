@@ -37,9 +37,10 @@ from __future__ import annotations
 
 import time
 from functools import lru_cache
-from threading import Lock
 
 from flask import current_app, jsonify, request
+
+from services.options_cache import _POOL_CACHE, _POOL_LOCK, invalidate_options_pool
 
 try:
     from pypinyin import lazy_pinyin, Style
@@ -84,8 +85,6 @@ TEXT_SOURCES = {
     ),
 }
 
-_POOL_CACHE: dict = {}
-_POOL_LOCK = Lock()
 _POOL_TTL = 300.0
 _SQL_THRESHOLD = 5000   # 超过此条数改用 SQL 预过滤
 _MAX_SQL_ROWS = 500
@@ -281,23 +280,6 @@ def _entity_pool_signature(key):
         current_app.logger.warning('[options] 表指纹探测失败 entity=%s，沿用缓存', key,
                                    exc_info=True)
         return None
-
-
-def invalidate_options_pool(entity=None):
-    """显式失效候选池缓存（BUG-2026-11-12-001 配套）。
-
-    签名探测已覆盖一切改变行数的写入；本函数只用于补位「探测感知不到」
-    的场景——目前唯一已知是物料编辑改 code/name/spec/brand 文本（行数与
-    id 不变）。entity 传 None 清空全部实体（主数据极少变更，重建成本由
-    _py_keys 记忆化承担，毫秒级），传实体名只清该实体。
-    """
-    with _POOL_LOCK:
-        if entity:
-            _POOL_CACHE.pop(entity, None)
-            if entity == 'material':
-                _POOL_CACHE.pop('material_all', None)
-        else:
-            _POOL_CACHE.clear()
 
 
 def _get_pool(key, kw):

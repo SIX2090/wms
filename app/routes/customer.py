@@ -6,10 +6,7 @@
 # 直接在 app 上注册路由，endpoint 名保持不变（如 customer_list），与 app.py 内
 # 原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Customer 模型、OutOrder/AfterSaleOutOrder/InOrder/SalesOrder
-#   模型、辅助函数等）在各路由函数内延迟导入（请求期才执行），避免 app.py 模块
-#   加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -22,8 +19,13 @@ from master_import import MasterImportError, master_import_rows
 from flask import current_app, jsonify, render_template, request, send_file
 from flask_login import login_required
 
+from core.responses import api_error
 from db import db
-from utils import require_role
+from models import AfterSaleOutOrder, Customer, InOrder, OutOrder, SalesOrder
+from services.master_filters import (
+    _apply_master_advanced_filters, _apply_master_order, _get_master_list_filters,
+)
+from utils import require_role, sanitize_text_input, validate_excel_extension, validate_excel_size
 
 
 # no-test:reason=路由注册辅助函数，能力由 customer_* 各路由测试覆盖
@@ -31,16 +33,6 @@ def register_customer_routes(app):
     @app.route('/customer')
     @login_required
     def customer_list():
-        from app import (
-            AfterSaleOutOrder,
-            Customer,
-            InOrder,
-            OutOrder,
-            SalesOrder,
-            _apply_master_advanced_filters,
-            _apply_master_order,
-            _get_master_list_filters,
-        )
         search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
         allowed_sorts = {'id', 'code', 'name', 'contact', 'phone', 'created_at'}
         # AI-WMS-FILTER-003：与导出共用同一筛选入口。客户在出库单/售后单里是
@@ -67,7 +59,6 @@ def register_customer_routes(app):
     @require_role('warehouse')
     @login_required
     def add_customer():
-        from app import Customer, api_error, sanitize_text_input
         # BUG-2026-07-29-002/009: 客户主数据字段走 sanitize_text_input
         code = sanitize_text_input(request.form.get('code'), max_len=50)
         name = sanitize_text_input(request.form.get('name'), max_len=100)
@@ -114,14 +105,6 @@ def register_customer_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_customer():
-        from app import (
-            AfterSaleOutOrder,
-            Customer,
-            InOrder,
-            OutOrder,
-            SalesOrder,
-            api_error,
-        )
         ids = request.json.get('ids', [])
         for id in ids:
             customer = db.session.get(Customer, id)
@@ -160,7 +143,6 @@ def register_customer_routes(app):
     @login_required
     def get_customer(customer_id):
         """M-01：行级编辑 - 返回客户详情 JSON。"""
-        from app import Customer
         from utils import compute_master_edit_revision
         customer = db.session.get(Customer, customer_id)
         if not customer:
@@ -181,7 +163,6 @@ def register_customer_routes(app):
     @login_required
     def edit_customer(customer_id):
         """M-01：客户行级编辑。"""
-        from app import Customer, api_error
         from utils import check_master_edit_revision
         customer = db.session.get(Customer, customer_id)
         if not customer:
@@ -246,16 +227,6 @@ def register_customer_routes(app):
     @login_required
     def export_customer():
         from openpyxl import Workbook
-        from app import (
-            AfterSaleOutOrder,
-            Customer,
-            InOrder,
-            OutOrder,
-            SalesOrder,
-            _apply_master_advanced_filters,
-            _apply_master_order,
-            _get_master_list_filters,
-        )
         wb = Workbook()
         ws = wb.active
         ws.title = '客户数据'
@@ -287,7 +258,6 @@ def register_customer_routes(app):
     @require_role('warehouse')
     @login_required
     def import_customer():
-        from app import Customer, api_error, validate_excel_extension, validate_excel_size
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的客户文件')

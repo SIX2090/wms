@@ -6,9 +6,7 @@
 # 直接在 app 上注册路由，endpoint 名保持不变（如 department_list），与 app.py 内
 # 原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Department 模型、_department_query_from_args 等辅助函数）在各
-#   路由函数内延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -19,8 +17,12 @@ import io
 from flask import current_app, jsonify, render_template, request, send_file
 from flask_login import login_required
 
+from core.responses import api_error
 from db import db
-from utils import require_role
+from models import Department
+from services.master_filters import _department_query_from_args
+from services.master_references import _department_delete_blockers, _format_delete_blockers
+from utils import require_role, validate_excel_extension, validate_excel_size
 
 
 # no-test:reason=路由注册辅助函数，能力由 department_* 各路由测试覆盖
@@ -28,7 +30,6 @@ def register_department_routes(app):
     @app.route('/department')
     @login_required
     def department_list():
-        from app import Department, _department_query_from_args
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
         # per_page 必须有下限保护，传入 0 或负数会让 paginate 抛 ValueError 导致接口 500
@@ -45,7 +46,6 @@ def register_department_routes(app):
     @require_role('warehouse')
     @login_required
     def add_department():
-        from app import Department, api_error
         code = request.form.get('code', '').strip()
         if not code:
             return api_error('请输入部门编码')
@@ -78,7 +78,6 @@ def register_department_routes(app):
     @app.route('/department/<int:id>')
     @login_required
     def get_department(id):
-        from app import Department
         from utils import compute_master_edit_revision
         department = db.session.get(Department, id)
         if not department:
@@ -101,7 +100,6 @@ def register_department_routes(app):
     @require_role('warehouse')
     @login_required
     def edit_department(id):
-        from app import Department, api_error
         from utils import check_master_edit_revision
         department = db.session.get(Department, id)
         if not department:
@@ -146,7 +144,6 @@ def register_department_routes(app):
     @require_role('warehouse')
     @login_required
     def delete_department(id):
-        from app import Department, _department_delete_blockers, _format_delete_blockers, api_error
         department = db.session.get(Department, id)
         if not department:
             return jsonify({'status': 'error', 'msg': '部门不存在'}), 404
@@ -169,7 +166,6 @@ def register_department_routes(app):
     @require_role('warehouse')
     @login_required
     def batch_delete_department_master():
-        from app import Department, _department_delete_blockers, _format_delete_blockers
         ids = (request.get_json(silent=True) or {}).get('ids', [])
         deleted = 0
         blocked = []
@@ -199,7 +195,6 @@ def register_department_routes(app):
     @login_required
     def department_api_list():
         """部门列表API - 只返回启用的部门"""
-        from app import Department
         departments = Department.query.filter(Department.status.in_(('active', '启用'))).order_by(Department.code).all()
         return jsonify({
             'departments': [{
@@ -227,7 +222,6 @@ def register_department_routes(app):
     @login_required
     def export_department():
         from openpyxl import Workbook
-        from app import _department_query_from_args
         wb = Workbook()
         ws = wb.active
         ws.title = '部门数据'
@@ -247,7 +241,6 @@ def register_department_routes(app):
     @require_role('warehouse')
     @login_required
     def import_department():
-        from app import Department, api_error, validate_excel_extension, validate_excel_size
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的部门文件')

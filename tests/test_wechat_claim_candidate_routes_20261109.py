@@ -84,7 +84,10 @@ def main():
     source = ast.parse((CANDIDATE / 'app/app.py').read_text(encoding='utf-8-sig'))
     names = {'api_error', '_wechat_helper_task_payload', 'wechat_helper_tasks',
              'wechat_helper_task_image', 'wechat_helper_report_task'}
-    funcs = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    responses = ast.parse((CANDIDATE / 'app/core/responses.py').read_text(encoding='utf-8-sig'))
+    error_fn, = (n for n in responses.body if isinstance(n, ast.FunctionDef) and n.name == 'api_error')
+    funcs = [error_fn] + [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    if len(funcs) != len(names): raise AssertionError('duplicate copied handler')
     if {n.name for n in funcs} != names: raise AssertionError('copied source list incomplete')
     for fn in funcs: fn.decorator_list = []
     fake_os = types.SimpleNamespace(sep='/', path=types.SimpleNamespace(

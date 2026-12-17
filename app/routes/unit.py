@@ -6,8 +6,7 @@
 试点：从 app.py 拆分「基础资料-单位」的 5 个 CRUD 路由到此模块。
 拆分原则：
 - 完全保持原 URL（/unit、/unit/add、/unit/delete、/unit/<id>、/unit/<id>/edit）与业务逻辑不变。
-- 依赖 app.py 内部定义（Unit 模型、_get_master_list_filters 等）时在函数内延迟导入，
-  避免循环导入（参考 ai/routes.py 模式）。
+- 直接使用模型和公共筛选服务。
 - 日志统一使用 current_app.logger 替代 app.logger。
 """
 from __future__ import annotations
@@ -16,7 +15,10 @@ from flask import Blueprint, current_app, jsonify, render_template, request
 from flask_login import login_required
 from sqlalchemy.exc import IntegrityError
 
+from core.responses import api_error
 from db import db
+from models import Unit
+from services.master_filters import _apply_master_order, _apply_simple_search, _get_master_list_filters
 from utils import require_role
 
 unit_bp = Blueprint('unit', __name__)
@@ -25,12 +27,6 @@ unit_bp = Blueprint('unit', __name__)
 @unit_bp.route('/unit')
 @login_required
 def unit_list():
-    from app import (
-        Unit,
-        _apply_master_order,
-        _apply_simple_search,
-        _get_master_list_filters,
-    )
     search, status_filter, sort_by, sort_order = _get_master_list_filters('code')
     allowed_sorts = {'id', 'code', 'name', 'created_at'}
     query = _apply_simple_search(Unit.query, Unit, search, ['code', 'name'])
@@ -49,7 +45,6 @@ def unit_list():
 @require_role('warehouse')
 @login_required
 def add_unit():
-    from app import Unit, api_error
     code = (request.form.get('code') or '').strip()
     name = (request.form.get('name') or '').strip()
     if not name:
@@ -97,7 +92,6 @@ def add_unit():
 @require_role('warehouse')
 @login_required
 def delete_unit():
-    from app import Unit, api_error
     ids = request.json.get('ids', [])
     for id in ids:
         unit = db.session.get(Unit, id)
@@ -133,7 +127,6 @@ def delete_unit():
 @login_required
 def get_unit(unit_id):
     """M-01：行级编辑 - 返回单位详情 JSON。"""
-    from app import Unit
     unit = db.session.get(Unit, unit_id)
     if not unit:
         return jsonify({'status': 'error', 'msg': '单位不存在'}), 404
@@ -148,7 +141,6 @@ def get_unit(unit_id):
 @login_required
 def edit_unit(unit_id):
     """M-01：单位行级编辑。"""
-    from app import Unit, api_error
     unit = db.session.get(Unit, unit_id)
     if not unit:
         return jsonify({'status': 'error', 'msg': '单位不存在'}), 404

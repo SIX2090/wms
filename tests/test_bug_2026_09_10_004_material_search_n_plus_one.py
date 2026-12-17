@@ -113,6 +113,9 @@ def test_search_with_warehouse_calls_aggregation_once(client, monkeypatch):
         calls["count"] += 1
         return original(warehouse)
 
+    # 同时监控查询入口的批量调用和旧载荷函数的逐行回退。
+    from routes import material_lookup
+    monkeypatch.setattr(material_lookup, "get_warehouse_stock_quantities", counting_wrapper)
     monkeypatch.setattr(app_module, "get_warehouse_stock_quantities", counting_wrapper)
 
     body = client.get("/api/material/search?kw=电线&warehouse=仓库A").get_json()
@@ -188,6 +191,9 @@ def test_search_without_warehouse_no_aggregation(client, monkeypatch):
         calls["count"] += 1
         return original(warehouse)
 
+    # 同时监控查询入口的批量调用和旧载荷函数的逐行回退。
+    from routes import material_lookup
+    monkeypatch.setattr(material_lookup, "get_warehouse_stock_quantities", counting_wrapper)
     monkeypatch.setattr(app_module, "get_warehouse_stock_quantities", counting_wrapper)
 
     body = client.get("/api/material/search?kw=电线").get_json()

@@ -6,10 +6,7 @@
 # 采用「register_unit_supplier_import_routes(app)」直接在 app 上注册路由，
 # endpoint 名保持不变，与 app.py 内原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Unit、Supplier、api_error、_get_master_list_filters、
-#   _apply_simple_search、_apply_master_order 等）在各路由函数内延迟导入
-#   （请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -22,7 +19,13 @@ from master_import import MasterImportError, master_import_rows
 from flask import flash, jsonify, redirect, request, send_file, url_for
 from flask_login import login_required
 
+from core.responses import api_error
 from db import db
+from models import Supplier, Unit
+from services.master_filters import (
+    _apply_master_advanced_filters, _apply_master_order, _apply_simple_search,
+    _get_master_list_filters,
+)
 from utils import require_role, validate_excel_extension, validate_excel_size
 
 
@@ -46,12 +49,6 @@ def register_unit_supplier_import_routes(app):
     @login_required
     def export_unit():
         from openpyxl import Workbook
-        from app import (
-            Unit,
-            _apply_master_order,
-            _apply_simple_search,
-            _get_master_list_filters,
-        )
         wb = Workbook()
         ws = wb.active
         ws.title = '计量单位数据'
@@ -71,7 +68,6 @@ def register_unit_supplier_import_routes(app):
     @require_role('warehouse')
     @login_required
     def import_unit():
-        from app import Unit, api_error
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的单位文件')
@@ -134,12 +130,6 @@ def register_unit_supplier_import_routes(app):
     @login_required
     def export_supplier():
         from openpyxl import Workbook
-        from app import (
-            Supplier,
-            _apply_master_advanced_filters,
-            _apply_master_order,
-            _get_master_list_filters,
-        )
         wb = Workbook()
         ws = wb.active
         ws.title = '供应商数据'
@@ -167,7 +157,6 @@ def register_unit_supplier_import_routes(app):
     @require_role('warehouse')
     @login_required
     def import_supplier():
-        from app import Supplier, api_error
         file = request.files.get('file')
         if not file:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':

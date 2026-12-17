@@ -6,9 +6,7 @@
 # 直接在 app 上注册路由，endpoint 名保持不变（如 employee_list），与 app.py 内
 # 原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / db / utils），不导入 app，避免循环导入。
-# - app.py 内部定义（Employee 模型、Department 模型、辅助函数等）在各路由函数内
-#   延迟导入（请求期才执行），避免 app.py 模块加载期触发循环导入。
+# - 模型和公共规则直接从所属模块导入，避免依赖主应用的初始化顺序。
 # - 日志统一使用 current_app.logger 替代 app.logger。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
@@ -19,10 +17,13 @@ import io
 from flask import current_app, jsonify, render_template, request, send_file
 from flask_login import login_required
 
+from core.responses import api_error
+from models import Department, Employee, SalesOrder
+from services.master_filters import _apply_master_order, _apply_simple_search, _get_master_list_filters
 from db import db
 from master_import import MasterImportError, master_import_rows
 from services.web_document_idempotency import stage_document_response, web_document_idempotent
-from utils import require_role
+from utils import require_role, validate_excel_extension, validate_excel_size
 
 
 # no-test:reason=路由注册辅助函数，能力由 employee_* 各路由测试覆盖
@@ -30,13 +31,6 @@ def register_employee_routes(app):
     @app.route('/employee')
     @login_required
     def employee_list():
-        from app import (
-            Department,
-            Employee,
-            _apply_master_order,
-            _apply_simple_search,
-            _get_master_list_filters,
-        )
         search, status_filter, sort_by, sort_order = _get_master_list_filters('name')
         allowed_sorts = {'id', 'code', 'name', 'position', 'phone', 'created_at'}
         query = _apply_simple_search(Employee.query, Employee, search, ['name', 'position', 'phone', 'code'])
@@ -75,7 +69,6 @@ def register_employee_routes(app):
     @login_required
     def get_employee(employee_id):
         """M-01：行级编辑 - 返回员工详情 JSON。"""
-        from app import Employee
         emp = db.session.get(Employee, employee_id)
         if not emp:
             return jsonify({'status': 'error', 'msg': '员工不存在'}), 404
@@ -97,7 +90,6 @@ def register_employee_routes(app):
     @login_required
     @web_document_idempotent
     def add_employee():
-        from app import Department, Employee
         code = (request.form.get('code') or '').strip()
         name = (request.form.get('name') or '').strip()
         if not name:
@@ -145,7 +137,6 @@ def register_employee_routes(app):
     @login_required
     def edit_employee(employee_id):
         """M-01：员工行级编辑。"""
-        from app import Department, Employee
         emp = db.session.get(Employee, employee_id)
         if not emp:
             return jsonify({'status': 'error', 'msg': '员工不存在'}), 404
@@ -184,7 +175,6 @@ def register_employee_routes(app):
     @require_role('admin')
     @login_required
     def delete_employee():
-        from app import Employee, SalesOrder
         ids = request.json.get('ids', [])
         # F-01：员工被业务单据引用时禁止硬删
         # SalesOrder.salesperson_id 为 FK employee.id；其他单据 operator_id 引用 user.id（不在此校验）
@@ -243,13 +233,6 @@ def register_employee_routes(app):
     @login_required
     def export_employee():
         from openpyxl import Workbook
-        from app import (
-            Department,
-            Employee,
-            _apply_master_order,
-            _apply_simple_search,
-            _get_master_list_filters,
-        )
         wb = Workbook()
         ws = wb.active
         ws.title = '员工数据'
@@ -280,13 +263,6 @@ def register_employee_routes(app):
     def import_employee():
         """M-04：员工批量导入，按表头名匹配列。支持：员工编码、姓名、职位、电话、部门编码。
         姓名必填；员工编码可空，已存在则更新；部门编码按 Department.code 匹配。"""
-        from app import (
-            Department,
-            Employee,
-            api_error,
-            validate_excel_extension,
-            validate_excel_size,
-        )
         file = request.files.get('file')
         if not file:
             return api_error('请选择要导入的员工文件')
@@ -366,7 +342,6 @@ def register_employee_routes(app):
     @login_required
     def employee_search():
         """员工搜索 API，供领料人等字段下拉选择使用。"""
-        from app import Employee
         keyword = (request.args.get('q') or '').strip()
         query = Employee.query
         if keyword:
