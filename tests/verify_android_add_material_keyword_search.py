@@ -7,7 +7,7 @@
 
 实现要点（本测试锁定的契约）：
 1. 后端 /api/material/search 按 code|name|spec|brand 四字段 LIKE 匹配
-   （app/app.py material_search_api）——后端本来就支持，缺的是 UI。
+   （app/routes/material_lookup.py material_search_api）——后端本来就支持，缺的是 UI。
 2. ScanScreenBase 弹窗：输入框 label/placeholder 说明可搜名称规格品牌，
    渲染 materialSuggestions 候选列表，点选回调 onMaterialSuggestionSelected，
    加载中显示 LinearProgressIndicator，候选区限高内部滚动不撑破弹窗。
@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -53,15 +54,21 @@ def test_backend_search_matches_name_spec_brand():
     这是本次功能的前提：后端早已支持，前端只是没把候选用起来。
     若哪天有人把 brand 从匹配字段里去掉，这里立刻红。
     """
-    src = _read(ROOT / "app" / "app.py")
-    m = re.search(
-        r"@app\.route\('/api/material/search'.*?\n(.*?)\n\n@app\.route",
-        src, re.S,
-    )
-    assert m, "未找到 /api/material/search 端点"
-    body = m.group(1)
+    src = _read(ROOT / "app" / "routes" / "material_lookup.py")
+    endpoints = [
+        node for node in ast.walk(ast.parse(src))
+        if isinstance(node, ast.FunctionDef) and node.name == "material_search_api"
+        and any(
+            isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "app.route"
+            and decorator.args and isinstance(decorator.args[0], ast.Constant)
+            and decorator.args[0].value == "/api/material/search"
+            for decorator in node.decorator_list
+        )
+    ]
+    assert len(endpoints) == 1, "应当唯一注册 /api/material/search 端点"
+    calls = {ast.unparse(node) for node in ast.walk(endpoints[0]) if isinstance(node, ast.Call)}
     for field in ("Material.code", "Material.name", "Material.spec", "Material.brand"):
-        assert field in body, f"搜索端点未按 {field} 匹配"
+        assert f"{field}.like(f'%{{keyword}}%')" in calls, f"搜索端点未按 {field} 模糊匹配"
 
 
 def test_scan_screen_base_dialog_supports_keyword():
