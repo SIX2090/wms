@@ -10,7 +10,106 @@ from tests.test_android_update_channel import _ChannelApi, _MODULE as channel
 from tests.test_android_update_release import _MODULE, _ReleaseApi
 
 
+class _RetriedBuild(_ReleaseApi):
+    """GitHub can copy a successful build into a retry with a new job ID."""
+    def __init__(self, attempt=2):
+        super().__init__()
+        self.runs['android-build.yml'].update(id=1031, run_attempt=attempt)
+        self.jobs = {}
+        self.missing_status = 404
+        self.reserved = self.meta['sha256']
+        for n in range(1, attempt + 1):
+            job = dict(name='build', id=100+n, run_id=1031, run_attempt=n, head_sha=self.sha,
+                       status='completed', conclusion='success', runner_id=42,
+                       started_at='2026-12-17T08:31:49Z', completed_at='2026-12-17T08:37:25Z')
+            self.jobs[n] = dict(total_count=1, jobs=[job])
+
+    def __call__(self, path, **kwargs):
+        if path.startswith('/actions/runs/1031/attempts/'):
+            self.calls.append(path)
+            return self.jobs[int(path.split('/')[5])]
+        if path.startswith('/releases/tags/android-apk-'):
+            self.calls.append(path)
+            if path != '/releases/tags/android-apk-900-attempt-1':
+                raise HTTPError(path, self.missing_status, 'candidate unavailable', {}, None)
+            self.candidate['tag_name'] = 'android-apk-900-attempt-1'
+            self.candidate['body'] = json.dumps(self.meta)
+            return self.candidate
+        if path == '/git/ref/tags/android-apk-digest-v40':
+            if not self.reserved:
+                raise HTTPError(path, 404, 'missing reservation', {}, None)
+            return dict(object=dict(type='tag', sha='e' * 40))
+        if path == '/git/tags/' + 'e' * 40:
+            return dict(tag='android-apk-digest-v40', message=self.reserved)
+        return super().__call__(path, **kwargs)
+
+
 class AndroidVersionCodeDistributionTest(unittest.TestCase):
+    def test_build_execution(self):
+        for attempt in (2, 3):
+            with self.subTest(attempt=attempt):
+                api = _RetriedBuild(attempt)
+                self.assertEqual('promoted', _MODULE._promote(api.sha, api, checkout_version_code=40))
+                published, = api.posts
+                record = json.loads(published['body'])
+                self.assertEqual(api.meta['url'], record['url'])
+                self.assertEqual(dict(id=1031, attempt=attempt),
+                                 record['verificationRuns']['android-build.yml'])
+                discovery = _ChannelApi()
+                discovery.tag = published['tag_name']
+                discovery.meta = record
+                discovery.runs = api.runs
+                self.assertEqual('published', channel._publish_channel(discovery, discovery.upload))
+
+    def test_retry_never_reuses_an_unproven_or_rebuilt_job(self):
+        for key, value in [('runner_id', 43), ('runner_id', None), ('started_at', None),
+                           ('completed_at', '2026-12-17T08:39:00Z'), ('head_sha', 'f' * 40),
+                           ('run_attempt', 3), ('run_id', 999), ('conclusion', 'failure'),
+                           ('status', 'in_progress'), ('name', 'unit-test')]:
+            with self.subTest(key=key, value=value):
+                api = _RetriedBuild()
+                api.jobs[1]['jobs'][0][key] = value
+                with self.assertRaises(ValueError):
+                    _MODULE._promote(api.sha, api, checkout_version_code=40)
+                self.assertFalse(api.posts)
+                self.assertNotIn('/releases/tags/android-apk-900-attempt-1', api.calls)
+
+    def test_retry_requires_complete_unique_build_and_bound_apk(self):
+        for case in ('duplicate', 'truncated', 'digest', 'absent', 'asset', 'signer', 'version', 'draft'):
+            with self.subTest(case=case):
+                api = _RetriedBuild()
+                if case in ('duplicate', 'truncated'):
+                    api.jobs[2]['total_count'] = 2
+                    if case == 'duplicate':
+                        api.jobs[2]['jobs'] *= 2
+                elif case == 'digest':
+                    api.reserved = 'c' * 64
+                elif case == 'absent':
+                    api.reserved = None
+                elif case == 'asset':
+                    api.candidate['assets'][0]['digest'] = 'sha256:' + 'c' * 64
+                elif case == 'signer':
+                    api.meta['certificateSha256'] = 'f' * 64
+                elif case == 'draft':
+                    api.candidate['draft'] = True
+                with self.assertRaises(ValueError):
+                    _MODULE._promote(api.sha, api, checkout_version_code=41 if case == 'version' else 40)
+                self.assertFalse(api.posts)
+
+    def test_retry_propagates_api_errors_and_rechecks_latest_gate(self):
+        api = _RetriedBuild()
+        api.missing_status = 403
+        with self.assertRaises(HTTPError) as caught:
+            _MODULE._promote(api.sha, api, checkout_version_code=40)
+        self.assertEqual(403, caught.exception.code)
+        self.assertFalse(api.posts)
+        self.assertNotIn('/releases/tags/android-apk-900-attempt-1', api.calls)
+
+        api = _RetriedBuild()
+        api.before_second_gate = lambda: api.runs['android-build.yml'].update(run_attempt=3)
+        self.assertEqual('not_ready', _MODULE._promote(api.sha, api, checkout_version_code=40))
+        self.assertFalse(api.posts)
+
     def test_promote_rejects_equal_version_code_with_different_published_apk(self):
         # Digests from the published candidate assets of Android runs #957 and #960.
         earlier = '8533fcff842932e3604c6750d4c6b9f54cda7a2f2d348d08450b029c16bd4994'

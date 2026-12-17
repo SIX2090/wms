@@ -216,6 +216,26 @@ def _candidate_distributable(meta, api=_api, event=None):
     return True
 
 
+def _build_execution(run, attempt, api):
+    """Identify the original build even when GitHub copies it under a new job ID."""
+    page = api(f"/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100")
+    jobs = page.get('jobs')
+    if not isinstance(jobs, list) or page.get('total_count') != len(jobs):
+        raise ValueError("incomplete Android job list")
+    builds = [job for job in jobs if job.get('name') == 'build']
+    if len(builds) != 1:
+        raise ValueError("expected exactly one Android build")
+    job = builds[0]
+    runner, start, end = job.get('runner_id'), job.get('started_at'), job.get('completed_at')
+    if (job.get('run_id') != run['id'] or job.get('run_attempt') != attempt
+            or job.get('head_sha') != run['head_sha'] or job.get('status') != 'completed'
+            or job.get('conclusion') != 'success' or type(runner) is not int or runner <= 0
+            or not all(isinstance(t, str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', t)
+                       for t in (start, end)) or start >= end):
+        raise ValueError("unverified Android build execution")
+    return runner, start, end
+
+
 def _promote(sha, api=_api, checkout_version_code=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full SHA required")
@@ -226,20 +246,40 @@ def _promote(sha, api=_api, checkout_version_code=None):
     comparison = api(f"/compare/{sha}...main")
     if comparison.get("status") not in ("ahead", "identical"):
         raise ValueError("target is not an ancestor of main")
-    number = runs["android-build.yml"]["run_number"]
-    attempt = runs["android-build.yml"].get("run_attempt", 1)
-    try:
-        candidate = api("/releases/tags/" + _candidate_tag(number, attempt))
-    except HTTPError as error:
-        if (error.code == 404 and runs["android-build.yml"].get("event") == "schedule"
-                and type(checkout_version_code) is int and checkout_version_code >= 1
-                and _read_reserved_digest(checkout_version_code, api) is not None):
-            return "already_stable_or_older"
-        raise
+    android = runs["android-build.yml"]
+    number = android["run_number"]
+    attempt = android.get("run_attempt", 1)
+    candidate_attempt = attempt
+    execution = None
+    while True:
+        try:
+            candidate = api("/releases/tags/" + _candidate_tag(number, candidate_attempt))
+            break
+        except HTTPError as error:
+            if error.code != 404 or type(checkout_version_code) is not int or checkout_version_code < 1:
+                raise
+            if android.get("event") == "schedule" and _read_reserved_digest(checkout_version_code, api) is not None:
+                return "already_stable_or_older"
+            if candidate_attempt <= 1:
+                raise
+            # A tests-only retry inherits the successful build but publishes no new APK.
+            if execution is None:
+                execution = _build_execution(android, attempt, api)
+            candidate_attempt -= 1
+            if _build_execution(android, candidate_attempt, api) != execution:
+                raise ValueError("Android build changed across attempts")
     if candidate.get("draft") or candidate.get("target_commitish") != sha:
         raise ValueError("APK candidate provenance mismatch")
     meta = json.loads(candidate["body"])
-    _validate_metadata(meta, sha, number, attempt)
+    _validate_metadata(meta, sha, number, candidate_attempt)
+    if candidate_attempt != attempt:
+        if (candidate.get("tag_name") != _candidate_tag(number, candidate_attempt)
+                or candidate.get("prerelease") or checkout_version_code != meta["versionCode"]):
+            raise ValueError("inherited APK candidate provenance mismatch")
+        reserved = _read_reserved_digest(checkout_version_code, api)
+        if reserved is None:
+            raise ValueError("missing inherited APK digest record")
+        _check_digest(checkout_version_code, meta["sha256"], reserved[1], reserved[0])
     if meta['versionCode'] in HELD_VERSION_CODES:
         return 'distribution_held'
     _verify_asset(candidate, meta)
