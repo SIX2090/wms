@@ -6,9 +6,6 @@
 # 采用「register_label_routes(app)」直接在 app 上注册路由，endpoint 名保持不变
 # （如 print_batch_labels），与 app.py 内原有 url_for 引用完全兼容。
 #
-# - 模块级只导入稳定依赖（flask / flask_login），不导入 app，避免循环导入。
-# - app.py 内部定义（模型 Material 等）在各路由函数内延迟导入（请求期才执行），
-#   避免 app.py 模块加载期触发循环导入。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
@@ -16,6 +13,8 @@ from __future__ import annotations
 from flask import abort, jsonify, render_template, request
 from flask_login import login_required
 
+from core.settings import price_dimension_enabled
+from models import ExcelPrintTemplate, Material
 from utils import format_quantity, print_token_or_login_required
 
 
@@ -99,7 +98,6 @@ def register_label_routes(app):
     def print_batch_labels():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import Material, price_dimension_enabled
         from flask_login import current_user
         show_price = current_user.is_authenticated and price_dimension_enabled()
         from services.material_label import material_label_qr
@@ -160,7 +158,6 @@ def register_label_routes(app):
     def label_excel_preview():
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        from app import ExcelPrintTemplate, Material
         from doc_print_excel import _legacy_builtin_template, _template_path_or_builtin, resolve_excel_template
         from print_fill import template_file_abspath
         from services.label_excel_preview import build_excel_label_preview
@@ -196,7 +193,6 @@ def register_label_routes(app):
                                            joinedload(Material.supplier)).filter(Material.id.in_(ids)).all()
         if len(materials) != len(set(ids)):
             return jsonify(status='error', msg='部分所选物料不存在，请重新选择后打印'), 404
-        from app import price_dimension_enabled
         show_price = current_user.is_authenticated and price_dimension_enabled()
         try:
             if not current_user.is_authenticated and request.args.get('copies') is not None:
@@ -238,7 +234,6 @@ def register_label_routes(app):
         from datetime import datetime
         from flask import abort, send_file
         from sqlalchemy.orm import joinedload
-        from app import Material, price_dimension_enabled
         from flask_login import current_user
         show_price = current_user.is_authenticated and price_dimension_enabled()
         from doc_print_excel import render_label_excel_print

@@ -5,6 +5,7 @@ from uuid import uuid4
 from flask import jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from core.settings import location_management_enabled
 from db import db
 from models.documents import ProjectBOMRevision, ProjectBOMSheet
 from models.master_data import Contract, Material, MaterialCategory, Unit
@@ -13,6 +14,7 @@ from services.project_bom import (
     _select_work, _work_versions, latest_project_bom, project_bom_difference, project_sales_quantities, save_project_bom_revision,
 )
 from services.project_bom_sheet import PIECE_UNITS, SheetInput, calculate_sheet_totals
+from services.stock_primitives import _acquire_order_write_lock, get_active_warehouses
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role
 
@@ -54,7 +56,6 @@ def _invalid_input(exc):
 
 
 def _write_sheet(contract_id, sheet, publish):
-    from app import _acquire_order_write_lock
 
     if len({line.id for line in sheet.rows}) != len(sheet.rows):
         return _reject('来源行标识重复')
@@ -109,7 +110,6 @@ def register_project_sheet_routes(app):
     @require_role('production')
     @login_required
     def project_bom_workbench(id):
-        from app import get_active_warehouses, location_management_enabled
 
         contract = Contract.query.get_or_404(id)
         if contract.status != 'active':

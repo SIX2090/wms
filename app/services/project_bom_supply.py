@@ -10,25 +10,10 @@ from models.documents import (
 from models.inventory import StockTransaction
 from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
-from services.project_bom import _bom_works, _work_versions, latest_project_bom
+from services.project_bom import _bom_works, _work_versions, latest_project_bom, project_work_order_contract
 from services.purchase_fulfillment import (
     purchase_receipt_totals_in_warehouse, purchase_return_disposition_totals, remaining_confirmed_receipt,
 )
-
-
-def project_work_order_contract(work_order):
-    line = getattr(work_order, 'source_sales_order_item', None)
-    order = getattr(work_order, 'source_sales_order', None) or (line.sales_order if line else None)
-    if line and order and getattr(line, 'sales_order_id', None) and line.sales_order_id != order.id:
-        return None
-    from services.document_contracts import line_terms
-
-    cid, number, _ = line_terms(line, order)
-    if cid and number:
-        contract = db.session.get(Contract, cid)
-        if not contract or contract.contract_no != number:
-            return None
-    return cid
 
 
 def _has_engineering_plan(contract_id):
@@ -50,14 +35,6 @@ def project_mrp_scope(sales_ids, work_ids):
         return db.session.query(ProjectBOMRevision.contract_id).filter(
             ProjectBOMRevision.contract_id.in_(contract_ids),
         ).order_by(ProjectBOMRevision.contract_id).first()
-
-
-def _legacy_project_work_order_ids(contract_id):
-    return db.session.query(WorkOrder.id).outerjoin(
-        SalesOrderItem, WorkOrder.source_sales_order_item_id == SalesOrderItem.id,
-    ).outerjoin(
-        SalesOrder, SalesOrder.id == db.func.coalesce(SalesOrderItem.sales_order_id, WorkOrder.source_sales_order_id),
-    ).filter(db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == contract_id)
 
 
 def _revision_work_id(revision):

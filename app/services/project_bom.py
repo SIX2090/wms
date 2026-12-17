@@ -4,15 +4,34 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy.orm import joinedload
 
 from db import db
-from models.documents import SalesOrder, SalesOrderItem
-from models.master_data import Material
-from models.documents import ProjectBOMItem, ProjectBOMRevision
+from models.documents import ProjectBOMItem, ProjectBOMRevision, SalesOrder, SalesOrderItem, WorkOrder
+from models.master_data import Contract, Material
+
+
+def project_work_order_contract(work_order):
+    line = getattr(work_order, 'source_sales_order_item', None)
+    order = getattr(work_order, 'source_sales_order', None) or (line.sales_order if line else None)
+    if line and order and getattr(line, 'sales_order_id', None) and line.sales_order_id != order.id:
+        return None
+    from services.document_contracts import line_terms
+
+    cid, number, _ = line_terms(line, order)
+    if cid and number:
+        contract = db.session.get(Contract, cid)
+        if not contract or contract.contract_no != number:
+            return None
+    return cid
+
+
+def _legacy_project_work_order_ids(contract_id):
+    return db.session.query(WorkOrder.id).outerjoin(
+        SalesOrderItem, WorkOrder.source_sales_order_item_id == SalesOrderItem.id,
+    ).outerjoin(
+        SalesOrder, SalesOrder.id == db.func.coalesce(SalesOrderItem.sales_order_id, WorkOrder.source_sales_order_id),
+    ).filter(db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == contract_id)
 
 
 def _bom_works(contract_id):
-    from models.documents import WorkOrder
-    from services.project_bom_supply import _legacy_project_work_order_ids, project_work_order_contract
-
     orders = WorkOrder.query.filter(WorkOrder.id.in_(_legacy_project_work_order_ids(contract_id)))
     return [work for work in orders.order_by(WorkOrder.id) if project_work_order_contract(work) == contract_id]
 
@@ -52,7 +71,6 @@ def project_sales_quantities(contract_id, work_order_id=None):
         SalesOrder.status.in_(('confirmed', 'closed')),
     ).all()
     if work_order_id:
-        from models.documents import WorkOrder
         work = db.session.get(WorkOrder, work_order_id)
         if work and work.source_sales_order_item_id:
             rows = [row for row in rows if row.id == work.source_sales_order_item_id]

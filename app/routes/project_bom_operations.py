@@ -5,6 +5,7 @@ from flask import jsonify, request, url_for
 from flask_login import current_user, login_required
 from pydantic import BaseModel, Field, PositiveInt
 
+from core.settings import location_management_enabled
 from db import db
 from models.documents import (
     ProductionRequisition, ProductionRequisitionItem, PurchaseRequest, PurchaseRequestItem, PurchaseOrder,
@@ -18,6 +19,7 @@ from services.project_bom_supply import (
     calculate_project_shortages, project_issue_quantities, project_requested_quantities,
     project_work_order_contract, resolve_project_requisition,
 )
+from services.stock_primitives import _acquire_order_write_lock
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role
 
@@ -45,9 +47,7 @@ def _error(message, status=400):
     return jsonify(status='error', msg=message), status
 
 
-def _project_document_context(contract_id, payload, *, purchasing=False):
-    from app import _acquire_order_write_lock, validate_inventory_warehouse
-
+def _project_document_context(contract_id, payload, validate_inventory_warehouse, *, purchasing=False):
     contract, locked = _acquire_order_write_lock(Contract, contract_id, 'active')
     if not locked:
         raise ValueError('合同工程未启用或正在修改')
@@ -113,13 +113,10 @@ def _purchase_items(order, revision, contract, warehouse, selected):
     order.total_amount = round_to_2_decimals(order.total_amount)
 
 
-# no-test:reason=请购和领料入口由真实 HTTP 业务回归覆盖
-def register_project_bom_operations(app):
+def register_project_bom_operations(app, *, generate_order_no, validate_inventory_warehouse):
     @app.route('/contract/<int:id>/project-bom/shortage')
     @login_required
     def project_bom_shortage(id):
-        from app import validate_inventory_warehouse
-
         contract = Contract.query.get_or_404(id)
         try:
             work = _select_work(id, request.args.get('work_order'))
@@ -168,12 +165,13 @@ def register_project_bom_operations(app):
     @login_required
     @web_document_command_idempotent
     def create_project_purchase_request(id):
-        from app import generate_order_no
         from pydantic import ValidationError
 
         try:
             payload = ProjectDocumentInput.model_validate(request.get_json(silent=True) or {})
-            contract, revision, warehouse, _ = _project_document_context(id, payload, purchasing=True)
+            contract, revision, warehouse, _ = _project_document_context(
+                id, payload, validate_inventory_warehouse, purchasing=True,
+            )
             balances = calculate_project_shortages(revision, warehouse, payload.expected_date or date.today())
             selected = project_requested_quantities(payload.items, balances, field='requestable')
             _review_orders(balances)
@@ -206,12 +204,13 @@ def register_project_bom_operations(app):
     @login_required
     @web_document_command_idempotent
     def create_project_requisition(id):
-        from app import generate_order_no, location_management_enabled
         from pydantic import ValidationError
 
         try:
             payload = ProjectDocumentInput.model_validate(request.get_json(silent=True) or {})
-            contract, revision, warehouse, work_order = _project_document_context(id, payload)
+            contract, revision, warehouse, work_order = _project_document_context(
+                id, payload, validate_inventory_warehouse,
+            )
             if location_management_enabled() and not payload.location.strip():
                 raise ValueError('库位管理已启用，请填写发料库位')
             selected = project_requested_quantities(payload.items, project_issue_quantities(revision),
@@ -253,7 +252,6 @@ def register_project_bom_operations(app):
     @login_required
     @web_document_command_idempotent
     def review_project_requisition(id):
-        from app import _acquire_order_write_lock
         from pydantic import ValidationError
 
         try:

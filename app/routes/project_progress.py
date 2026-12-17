@@ -14,6 +14,7 @@ from models.documents import ProjectFollowUp, SubcontractOrder
 from models.master_data import Contract
 from services.document_stock_audit import stage_order_audit
 from services.project_progress import project_progress_rows
+from services.stock_primitives import _acquire_order_write_lock, get_active_warehouses
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import _sanitize_excel_cell, require_role
 
@@ -56,7 +57,6 @@ def register_project_progress(app):
     @app.route('/contract/progress')
     @login_required
     def project_progress():
-        from app import get_active_warehouses
 
         stores = list(get_active_warehouses())
         warehouse = next((w for w in stores if w.id == request.args.get('warehouse_id', type=int)), None)
@@ -78,7 +78,6 @@ def register_project_progress(app):
     @web_document_command_idempotent
     def add_project_follow_up(id):
         from pydantic import ValidationError
-        from app import _acquire_order_write_lock
 
         try:
             data = ProjectEvent.model_validate(request.get_json(silent=True) or {})

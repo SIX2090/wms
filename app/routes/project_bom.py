@@ -10,6 +10,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel, Field, PositiveInt
 
+from core.settings import location_management_enabled
 from db import db
 from models.master_data import Contract
 from models.documents import ProjectBOMRevision, ProjectBOMSheet
@@ -18,6 +19,7 @@ from services.project_bom import (
     _bom_works, _project_bom_row, _select_work, _work_versions, latest_project_bom, prepare_project_bom_rows,
     project_bom_difference, project_sales_quantities, save_project_bom_revision,
 )
+from services.stock_primitives import _acquire_order_write_lock, get_active_warehouses
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role, validate_excel_extension, validate_excel_size
 
@@ -94,17 +96,13 @@ def _xlsx_rows(file, work=None):
 
 # no-test:reason=覆盖由合同工程 BOM 页面和版本保存的隔离 HTTP 测试提供
 def register_project_bom_routes(app):
-    from routes.project_bom_operations import register_project_bom_operations
-
     from routes.project_bom_sheet import register_project_sheet_routes
 
-    register_project_bom_operations(app)
     register_project_sheet_routes(app)
 
     @app.route('/contract/<int:id>/project-bom')
     @login_required
     def project_bom_page(id):
-        from app import get_active_warehouses, location_management_enabled
         contract = Contract.query.get_or_404(id)
         works = _bom_works(id)
         if len(works) > 1 and 'work_order' not in request.args:
@@ -179,7 +177,6 @@ def register_project_bom_routes(app):
     @login_required
     @web_document_command_idempotent
     def save_project_bom(id):
-        from app import _acquire_order_write_lock
         from pydantic import ValidationError
 
         try:

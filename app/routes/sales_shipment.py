@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
+from core.settings import price_dimension_enabled
 from db import db
 from models import Customer, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
 from services.document_contracts import line_terms
@@ -131,7 +132,6 @@ def register_sales_shipment_routes(app):
     @login_required
     @require_role('warehouse', 'sales', 'finance')
     def sales_shipment_list():
-        from app import price_dimension_enabled
         q = request.args.get('q', '').strip()
         receipt = request.args.get('receipt', '')
         query = SalesShipment.query
@@ -207,7 +207,6 @@ def register_sales_shipment_routes(app):
     @login_required
     @require_role('sales', 'warehouse')
     def sales_shipment_form(id=None):
-        from app import price_dimension_enabled
         if current_user.role == 'finance':
             abort(403)
         row = SalesShipment.query.get_or_404(id) if id is not None else None
@@ -230,7 +229,6 @@ def register_sales_shipment_routes(app):
     @login_required
     @require_role('warehouse', 'sales')
     def sales_shipment_kye():
-        from app import price_dimension_enabled
         from pydantic import ValidationError
         from services import kye_api, runtime_status
 
@@ -258,7 +256,6 @@ def register_sales_shipment_routes(app):
     @require_role('warehouse', 'sales')
     def sales_shipment_save():
         from pydantic import ValidationError
-        from app import price_dimension_enabled
         try:
             data = ShipmentInput.model_validate(request.get_json(silent=True))
         except ValidationError:
