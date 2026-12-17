@@ -74,16 +74,25 @@ class MoneyConsumerTests(unittest.TestCase):
                          and isinstance(node.func, ast.Name) and node.func.id == 'round_money_product']
                 # 保留原消费组的完整下限，逐函数核对迁出调用，不能靠其他模块补足数量。
                 moved = {
-                    'app/app.py': [('purchase_fulfillment', 'update_purchase_order_status', 1),
-                                   ('sales_fulfillment', 'recalculate_sales_order', 2)],
-                    'app/routes/sales.py': [('sales_fulfillment', '_sales_edit_financial_values', 1)],
+                    'app/app.py': [
+                        ('services/purchase_fulfillment.py', 'update_purchase_order_status', 1),
+                        ('services/sales_fulfillment.py', 'recalculate_sales_order', 2),
+                        ('routes/purchase_order_lookup.py',
+                         'register_purchase_order_lookup_routes.api_purchase_order_selectable', 1),
+                    ],
+                    'app/routes/sales.py': [
+                        ('services/sales_fulfillment.py', '_sales_edit_financial_values', 1),
+                    ],
                 }
-                for module, name, count in moved.get(path, ()):
-                    source = ROOT / 'app/services' / f'{module}.py'
-                    functions = [fn for fn in ast.parse(source.read_text(encoding='utf8')).body
-                                 if isinstance(fn, ast.FunctionDef) and fn.name == name]
-                    self.assertEqual(len(functions), 1)
-                    migrated = [node for node in ast.walk(functions[0]) if isinstance(node, ast.Call)
+                for module, qualified_name, count in moved.get(path, ()):
+                    source = ROOT / 'app' / module
+                    scope = ast.parse(source.read_text(encoding='utf8'))
+                    for name in qualified_name.split('.'):
+                        functions = [fn for fn in scope.body
+                                     if isinstance(fn, ast.FunctionDef) and fn.name == name]
+                        self.assertEqual(len(functions), 1, f'{module}:{qualified_name}')
+                        scope = functions[0]
+                    migrated = [node for node in ast.walk(scope) if isinstance(node, ast.Call)
                                 and isinstance(node.func, ast.Name) and node.func.id == 'round_money_product']
                     self.assertEqual(len(migrated), count)
                     calls.extend(migrated)
