@@ -11,7 +11,10 @@ from __future__ import annotations
 
 from tests.template_config import read_config
 from datetime import date
-from sqlalchemy import event
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import create_engine, event
 
 
 def test_find_pending_sales_outbounds_for_orders():
@@ -98,12 +101,22 @@ def test_find_pending_sales_outbounds_for_orders():
         assert so4.id not in batch_map
 
 
-def test_request_scoped_system_settings_preload_uses_single_query():
+@pytest.fixture
+def isolated_settings_engine():
+    # 批次入库等用例可能已打开开关。本例验证缺省值与真实提交，不能共用它们的库。
+    engine = create_engine('sqlite:///:memory:')
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def test_request_scoped_system_settings_preload_uses_single_query(isolated_settings_engine):
     """同请求读取多个 SystemSetting 仅触发 1 次 SQL，写后读立即可见，跨请求互不污染。"""
     import app as wms_app
     from core.settings import get_system_setting, set_system_setting
 
-    with wms_app.app.app_context():
+    with wms_app.app.app_context(), patch.dict(wms_app.db.engines, {None: isolated_settings_engine}):
         wms_app.db.create_all()
         set_system_setting('price_dimension_enabled', '0')
         set_system_setting('location_management_enabled', '0')
