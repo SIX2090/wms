@@ -60,6 +60,8 @@ def register_sales_return_routes(app):
     def sales_return_new(*, editing_id=None):
 
         order_id = editing_id if editing_id is not None else request.args.get('order_id', type=int)
+        if editing_id is None and 'order_id' in request.args and (not order_id or order_id < 1):
+            abort(404)
         shipment_id = request.args.get('shipment_id', type=int)
         sales_id = request.args.get('sales_id', type=int)
         if editing_id is None and request.args.get('review') == '1':
@@ -79,10 +81,12 @@ def register_sales_return_routes(app):
             return render_template('sales_return_entry.html', review=review.paginate(per_page=25, error_out=False))
         order = None
         quantities = {}
+        source_locked = False
         if order_id:
             order = InOrder.query.filter_by(id=order_id, business_type='销售退货入库', status='pending').first_or_404()
             items = {row.id: row.quantity for row in order.items}
             links = sales_return_links(order).all()
+            source_locked = bool(links)
             shipment_id = links[0].source_document_id if links else shipment_id
             quantities = {link.source_item_id: items.get(link.target_item_id) for link in links}
         shipments = OutOrder.query.filter_by(business_type='销售出库', status='completed')
@@ -128,6 +132,7 @@ def register_sales_return_routes(app):
             ) if stock_warehouse and rows else {}
             return_customers = {row['customer'].id: row['customer'] for row in rows if row['customer']}
             return render_template('sales_return_entry.html', shipment=shipment, order=order, rows=rows,
+                                   source_locked=source_locked, sales_id=sales_id,
                                    warehouses=warehouses, default_warehouse=default_warehouse,
                                    return_stock=return_stock, return_customers=list(return_customers.values()),
                                    location_required=location_management_enabled(), show_price=price_dimension_enabled(),

@@ -223,5 +223,6 @@ def test_subcontract_issue_and_receive_config_json(template_name: str, cfg_id: s
     assert m is not None
     data = json.loads(m.group(1))
     assert data["readonly"] is (not can_manage)
-    assert data["detailId"] == detail_id
+    # Legacy navigation is handled by the route, not a list-page auto-open.
+    assert "detailId" not in data
     assert data["units"] == [{"id": 1, "name": "个<img src=x>"}, {"id": 2, "name": "套"}]

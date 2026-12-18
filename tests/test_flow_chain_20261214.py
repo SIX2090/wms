@@ -49,6 +49,43 @@ def test_daily_warehouse_receipt_issue_and_reversal(engineering_case):
     assert _balances(mid) == {a: 100, b: 50}
 
 
+def test_other_in_and_out_edit_and_post_same_record_once(engineering_case):
+    from tests.test_document_edit_conflicts import revision
+
+    client, (_, _, wh, mid) = engineering_case
+    original = _balances(mid).get(wh, 0)
+    for flow, kind, expected in [('in', '其他入库', original + 6),
+                                 ('out', '其他出库', original + 3)]:
+        root = f'/{flow}_order'
+        model = w.InOrder if flow == 'in' else w.OutOrder
+        initial = dict(business_type=kind, warehouse_id=wh, remark='合成原草稿',
+                       items=[dict(code='RETRY', material_id=mid, quantity=2, price=1)])
+        draft = _post(client, root + '/add', initial, f'other-{flow}-draft')
+        order_id = draft['id']
+        with w.app.app_context():
+            count = model.query.count()
+        before = _balances(mid).get(wh, 0)
+        assert before == (original if flow == 'in' else original + 6)
+        payload = dict(initial, order_id=order_id, remark='合成原单已改', save_and_complete=True)
+        payload['items'] = [dict(initial['items'][0], quantity=6 if flow == 'in' else 3)]
+        headers = {'X-WMS-Document-Revision': revision(client, f'{root}/{order_id}?mode=edit'),
+                   'X-Idempotency-Key': f'other-{flow}-same-edit'}
+        first = client.post(root + '/add', json=payload, headers=headers)
+        replay = client.post(root + '/add', json=payload, headers=headers)
+        assert first.status_code == 200 and first.json['id'] == order_id
+        # Existing on-page edits use the original document revision. Repeating
+        # the completed edit with that now-stale revision cannot post again.
+        assert replay.status_code == 409
+        assert replay.json['code'] == 'DOCUMENT_EDIT_CONFLICT'
+        with w.app.app_context():
+            assert model.query.count() == count
+            posted = w.db.session.get(model, order_id)
+            assert posted.status == 'completed' and posted.business_type == kind
+            assert posted.remark == '合成原单已改'
+            assert posted.items[0].quantity == payload['items'][0]['quantity']
+        assert _balances(mid).get(wh, 0) == expected
+
+
 def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
     client, keys = engineering_case
     cid, customer, wh, mid = keys
@@ -137,12 +174,32 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
 
     initial = return_form(f"/sales/returns/new?shipment_id={shipment['id']}")
     assert initial.select_one(f'[data-source-id="{source}"]') is not None
+    assert initial.select_one('a[data-wms-leave][href="/sales/returns/new"]')
+    assert not initial.select_one('[data-sheet-fields] #materialTable')
+    assert client.get(f"/sales/returns/new?shipment_id={shipment['id']}&order_id=invalid").status_code == 404
     expected_columns = [x['data-column-key'] for x in initial.select('#materialTable thead th')]
     assert 'colSourceSales' in expected_columns
     stock = client.get(f"/sales/returns/new?shipment_id={shipment['id']}&stock=1&stock_warehouse_id={wh}")
     assert stock.status_code == 200 and stock.json['stock'][str(source)] == 0
     invalid_stock = client.get(f"/sales/returns/new?shipment_id={shipment['id']}&stock=1&stock_warehouse_id=0")
     assert invalid_stock.status_code == 400
+    # A historical draft with no source remains editable under its own identity
+    # while the operator explicitly repairs the missing link.
+    with w.app.app_context():
+        legacy = w.InOrder(order_no='RETURN-UNLINKED', status='pending', date=date.today(),
+                           business_type='销售退货入库', warehouse=w.db.session.get(w.Warehouse, wh).name)
+        w.db.session.add(legacy)
+        w.db.session.commit()
+        legacy_id = legacy.id
+    choose = client.get(f'/sales/returns/new?order_id={legacy_id}')
+    assert choose.status_code == 200
+    candidates = BeautifulSoup(choose.data, 'html.parser')
+    assert candidates.select_one('input[name=order_id]')['value'] == str(legacy_id)
+    entry = candidates.select_one(f'a[href*="shipment_id={shipment["id"]}"][href*="order_id={legacy_id}"]')
+    assert entry is not None
+    repair = return_form(entry['href'])
+    assert repair.select_one('[name=order_id]')['value'] == str(legacy_id)
+    assert repair.select_one(f'a[data-wms-leave][href*="order_id={legacy_id}"]')
     fragment = return_form(f"/sales/returns/new?shipment_id={shipment['id']}", sheet=True)
     selected = fragment.select_one(f'[data-source-id="{source}"]')
     assert selected is not None
@@ -153,7 +210,13 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
 
     ret = _post(client, '/sales/returns/new', dict(shipment_id=shipment['id'], warehouse_id=wh,
                 date=date.today().isoformat(), items=[dict(source_id=source, quantity=1)]), 'return')
-    assert return_form(f"/in_order/{ret['id']}?mode=edit").select_one(f'[data-source-id="{source}"]')
+    edit = return_form(f"/in_order/{ret['id']}?mode=edit")
+    assert edit.select_one(f'[data-source-id="{source}"]')
+    assert edit.select_one('[name=order_id]')['value'] == str(ret['id'])
+    assert edit.select_one('[name=shipment_id]')['value'] == str(shipment['id'])
+    assert not edit.select_one('a[data-wms-leave][href*="/sales/returns/new"]')
+    assert '不能更换来源' in edit.get_text()
+    assert not edit.select_one('[data-sheet-fields] #materialTable')
     original = return_form(f"/in_order/{ret['id']}")
     assert [x['data-column-key'] for x in original.select('#materialTable thead th')][:len(expected_columns)] == expected_columns
     _post(client, f"/in_order/{ret['id']}/complete", {}, 'returned')

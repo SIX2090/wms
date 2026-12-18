@@ -137,7 +137,7 @@
                             <td>{{ issue.operator.username if issue.operator else '' }}</td>
                             <td>
                                 <div class="wms-row-actions">
-                                <a class="btn btn-outline-primary btn-sm" href="/subcontract_issue/{{ issue.id }}?full=1">打开单据</a>
+                                <a class="btn btn-outline-primary btn-sm" data-document-origin href="/subcontract_issue/{{ issue.id }}?full=1">打开单据</a>
                                 {{ document_print_menu('subcontract_issue', issue.id, icon_only=true) }}
                                 {% if can_manage_subcontract %}
                                 {% if issue.status == 'pending' %}
@@ -300,11 +300,9 @@
 {% for unit in units %}
 {% set _ = _sc_issue_units.append({"id": unit.id, "name": unit.name}) %}
 {% endfor %}
-{% set _sc_issue_detail_id = request.args.get('detail_id')|int if request is defined and request.args else 0 %}
 <script type="application/json" id="subcontract-issue-config">{{ {
     "units": _sc_issue_units,
-    "readonly": (not can_manage_subcontract),
-    "detailId": _sc_issue_detail_id
+    "readonly": (not can_manage_subcontract)
 }|tojson }}</script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07）
@@ -616,7 +614,7 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
             const root = '/subcontract/issue';
             const modal = document.getElementById('addModal');
             const container = modal.querySelector('.modal-body');
-            if (!await completeSavedStockDocument(root, data, root + '?detail_id=' + data.id, container)) return;
+            if (!await completeSavedStockDocument(root, data, root + '/' + data.id + '?full=1', container)) return;
             if (window.WmsDocumentBrowse?.saved) return WmsDocumentBrowse.saved('/subcontract_issue/' + data.id + '?full=1');
             location.reload();
         } else {
@@ -625,17 +623,6 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
     }
 });
 $('#submitAdd').click(saveSubcontractDraft);
-
-// 旧日志的 detail_id 仍可定位同一张单据。
-function showDetail(id) {
-    if (/^[1-9]\d*$/.test(String(id))) {
-        location.replace(preserveEmbeddedUrl('/subcontract_issue/' + id + '?full=1'));
-    }
-}
-
-if (_scIssueCfg.detailId) {
-    $(function () { showDetail(_scIssueCfg.detailId); });
-}
 
 // 完成发料
 function completeIssue(id, button) {

@@ -786,7 +786,7 @@ def register_subcontract_routes(app):
                 'msg': f'已按 BOM 生成委外发料草稿 {issue_no}（共 {len(draft_lines)} 项原料），请核对实发数量后完成过账',
                 'id': issue.id,
                 'issue_no': issue_no,
-                'redirect_url': url_for('subcontract_issue_list', search=issue_no, detail_id=issue.id),
+                'redirect_url': url_for('subcontract_issue_detail_fragment', id=issue.id, full=1),
             }
             stage_document_response(payload)
             db.session.commit()
@@ -1871,6 +1871,10 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_issue_list(*, navigation=False):
         """委外发料单列表"""
+        detail_id = request.args.get('detail_id', type=int)
+        if not navigation and detail_id and detail_id > 0:
+            return redirect(url_for('subcontract_issue_detail_fragment', id=detail_id, full=1,
+                                    embedded=request.args.get('embedded')))
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
@@ -2607,6 +2611,10 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_receive_list(*, navigation=False):
         """委外收货单列表"""
+        detail_id = request.args.get('detail_id', type=int)
+        if not navigation and detail_id and detail_id > 0:
+            return redirect(url_for('subcontract_receive_detail_fragment', id=detail_id, full=1,
+                                    embedded=request.args.get('embedded')))
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))

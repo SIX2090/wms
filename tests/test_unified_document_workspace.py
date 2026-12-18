@@ -1,5 +1,5 @@
 from datetime import date
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 from tests.test_document_scope_20261218 import outbound, query_case, w
 
 
@@ -115,6 +115,33 @@ def test_sheet_turn_returns_only_current_authorized_controls(query_case):
     denied = client.get(url + '?mode=edit', headers={**headers, 'Accept': 'application/json'})
     assert denied.status_code == 403
     assert b'id="wmsDocumentBody"' not in denied.data
+
+
+def test_inbound_edit_grid_stays_outside_fields_and_other_toolbar_is_a_sheet_controller(query_case):
+    client, _, warehouse, _, material = query_case[:5]
+    other_in = w.InOrder(order_no='SHEET-OTHER-IN', status='pending', date=date.today(),
+                         business_type='其他入库', warehouse=warehouse.name)
+    w.db.session.add(other_in)
+    w.db.session.flush()
+    w.db.session.add(w.InOrderItem(in_order_id=other_in.id, material_id=material.id,
+                                   quantity=1, price=1, amount=1))
+    w.db.session.commit()
+    other_out = outbound(query_case, 'SHEET-OTHER-OUT', '其他出库', state='pending')
+    headers = {'X-WMS-Sheet': 'b71cd4129320', 'Accept': 'text/html'}
+    for path, other in [('/in_order/3', False), (f'/in_order/{other_in.id}', True),
+                        (f'/out_order/{other_out.id}', True)]:
+        response = client.get(path + '?mode=edit', headers=headers)
+        assert response.status_code == 200
+        page = BeautifulSoup(response.data, 'html.parser')
+        fields = page.select_one('#wmsDocumentBody [data-sheet-fields]')
+        grid = page.select_one('#wmsDocumentBody #materialTable[data-sheet-lines]')
+        assert fields and grid and fields not in grid.parents
+        assert grid.find_parent('form')['id'] == 'addForm'
+        if other:
+            controller = next(script for script in page.select('#wmsDocumentBody script')
+                if "querySelectorAll('.other-order-toolbar [data-action]')" in (script.string or ''))
+            assert isinstance(controller.previous_sibling, Comment)
+            assert str(controller.previous_sibling) == 'controller:' + headers['X-WMS-Sheet']
 
 
 def test_all_movement_types_keep_entry_fields_on_original_url(query_case):

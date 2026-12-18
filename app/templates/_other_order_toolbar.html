@@ -42,11 +42,12 @@
         </div>
     </div>
 </div>
-<script>
+{% if sheet_token|default('') %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 (function() {
+    const listen = window.WmsSheet?.listen || ((target, ...args) => target.addEventListener(...args));
     // 工具栏按钮统一事件分发
     document.querySelectorAll('.other-order-toolbar [data-action]').forEach(function(btn) {
-        btn.addEventListener('click', function(ev) {
+        listen(btn, 'click', function(ev) {
             var action = this.getAttribute('data-action');
             if (this.tagName === 'A') return;  // 链接走默认
             // 委托给父页面的全局函数

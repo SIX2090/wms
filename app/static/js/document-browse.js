@@ -506,9 +506,19 @@
         const listen = window.WmsSheet?.listen || ((el,...args) => el.addEventListener(...args));
         listen(document,'input',changed,true);
         listen(document,'change',changed,true);
+        if (document.querySelector('#addForm[data-return-add], #workOrderForm:not([data-locked])')) {
+            // Browser back/reload has no action link. Keep the native guard on
+            // these editors and release it with the current sheet.
+            listen(window,'beforeunload', event => {
+                if (!dirty() && !turning && !pending && !window.WmsSheet?.writing) return;
+                event.preventDefault();
+                event.returnValue = true;
+            });
+        }
         listen(document,'click', event => {
+            const link = event.target.closest?.('a[data-wms-back], a[data-wms-leave]');
             if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey ||
-                !event.target.closest('a[data-wms-back]')) return;
+                event.altKey || !link) return;
             if (turning || pending || window.WmsSheet?.writing) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -516,7 +526,6 @@
                 return;
             }
             if (!dirty()) return;
-            const link = event.target.closest('a[data-wms-back]');
             event.preventDefault();
             event.stopImmediatePropagation();
             confirmLeave(abandon => { if (abandon) discard(); link.click(); });
@@ -561,7 +570,10 @@
             meta.appendChild(button);
         }
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager};
+    function newOther() {
+        if (movement) move('/other_' + key + '/add');
+    }
+    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

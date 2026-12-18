@@ -617,6 +617,7 @@ function renumberRows() {
 // 其他入库工具栏动作分发
 function handleOtherOrderToolbar(action, ev) {
     if (action === 'new') {
+        if (window.WmsDocumentBrowse?.newOther) return window.WmsDocumentBrowse.newOther();
         location.href = '/other_in_order/add';
         return;
     }

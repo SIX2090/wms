@@ -58,18 +58,23 @@ def test_sales_return_save(scenario):
     handler = (APP / 'static/js/pages/sales-return.js').read_text(encoding='utf-8')
     _run(helper + r"""
 const mode=scenario;
-let submit,posts=0,calls=[],issues=[];
-const row={dataset:{returnBox:'004-L'}},field={dataset:{sourceId:'2'},value:'1',closest:()=>row};
+let submit,posts=0,calls=[],issues=[],saves=[];
+const field={dataset:{sourceId:'2'},type:'number',value:'1',closest:()=>row};
+const row={dataset:{returnBox:'004-L'},querySelector:s=>s==='[data-source-id]'?field:null};
 const filter={value:'',addEventListener(){}},summary={classList:{toggle(){}}};
+const controls={'[data-box-filter]':filter,'[data-return-summary]':summary,
+    '[data-show-all-returns]':{addEventListener(){}},'[data-error]':{}};
 const button={disabled:false},form={dataset:{url:'/save',returnAdd:'/new'},
+    elements:{namedItem:()=>null},
     querySelectorAll:s=>s.startsWith('button')?[button]:s==='[data-return-box]'?[row]:[field],
-    querySelector:s=>s==='[data-box-filter]'?filter:s==='[data-return-summary]'?summary:{addEventListener(){}},
+    querySelector:s=>controls[s]||null,
     addEventListener:(name,fn)=>{if(name==='submit')submit=fn;}};
-const document={getElementById:()=>form},window={location:{href:'original'}};
-class FormData extends Map{constructor(){super([['order_id','1']]);}}
+const document={querySelector:s=>s==='#addForm[data-return-add]'?form:null};
+const window={location:{href:'original'},addEventListener(){}};
+class FormData extends Map{constructor(){super([['order_id','1'],['shipment_id','6'],['warehouse_id','3']]);}}
 function showDocumentCompletionIssue(url){issues.push(url);}
 const WMS={api:{
-    async post(){posts++;return {status:'success',id:mode==='missing'?null:8,revision:'signed',redirect_url:'/detail'};},
+    async post(url,body,options){posts++;saves.push({url,body,options});return {status:'success',id:mode==='missing'?null:8,revision:'signed',redirect_url:'/detail'};},
     async postRaw(url,body,options){
         calls.push({url,body,options});
         if(mode==='lost')throw new Error('lost');
@@ -82,6 +87,13 @@ const WMS={api:{
     await Promise.all([submit(event),submit(event)]);
     await submit(event);
     assert.equal(posts,1);
+    assert.equal(saves[0].url,'/save');
+    assert.equal(saves[0].body.order_id,1);
+    assert.equal(saves[0].body.shipment_id,6);
+    assert.equal(saves[0].body.warehouse_id,3);
+    assert.equal(saves[0].body.save_and_complete,true);
+    assert.deepEqual(saves[0].body.items,[{source_id:2,quantity:1}]);
+    assert.match(saves[0].options.headers['X-Idempotency-Key'],/^sales-return-/);
     assert.equal(calls.length,mode==='missing'?0:1);
     if(calls.length){
         assert.equal(calls[0].url,'/in_order/8/complete');
@@ -98,7 +110,7 @@ const WMS={api:{
 def test_sales_return_hidden_selection(scenario):
     handler = (APP / 'static/js/pages/sales-return.js').read_text(encoding='utf-8')
     _run(r"""
-const rows=['004-L','003-L'].map(returnBox=>({dataset:{returnBox}}));
+const rows=['004-L','003-L'].map((returnBox,i)=>({dataset:{returnBox},querySelector:s=>s==='[data-source-id]'?inputs[i]:null}));
 const inputs=rows.map((row,i)=>({dataset:{sourceId:String(i+1)},type:scenario,checked:true,
     value:'1',closest:()=>row,matches:()=>true}));
 let events={},calls=[],focused=false;
@@ -106,10 +118,12 @@ const filter={value:'003',addEventListener:(k,f)=>events.filter=f,focus(){}};
 const clear={addEventListener:(k,f)=>events.clear=f,focus(){focused=true;}};
 const summary={classList:{toggle(){}}};
 const form={dataset:{url:'/save'},addEventListener:(k,f)=>events[k]=f,
+    elements:{namedItem:()=>null},
     querySelectorAll:s=>s.startsWith('button')?[]:s==='[data-return-box]'?rows:inputs,
     querySelector:s=>({'[data-box-filter]':filter,'[data-return-summary]':summary,
         '[data-show-all-returns]':clear}[s]||{})};
-const document={getElementById:()=>form};
+const document={querySelector:s=>s==='#addForm[data-return-add]'?form:null};
+const window={addEventListener(){}};
 class FormData extends Map{constructor(){super();}}
 const WMS={api:{async post(url,data){calls.push(data.items);throw Error('stop');}}};
 """ + handler + r"""

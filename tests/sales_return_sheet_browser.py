@@ -35,6 +35,22 @@ def exercise(page):
     page.locator('[data-source-id]').fill('2.5')
     expect(page.locator('[data-return-quantity]')).to_have_text('2.5')
     expect(page.locator('[data-return-total]')).to_have_text('3.08')
+    # Chromium restores form controls without firing input/change when going
+    # back. Deliver the same lifecycle event after restoring only control values.
+    page.evaluate("""() => {
+        document.querySelector('[data-source-id]').value = '3';
+        document.querySelector('[name=warehouse_id]').value = '2';
+        window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+    }""")
+    expect(page.locator('[data-return-quantity]')).to_have_text('3')
+    expect(page.locator('[data-return-total]')).to_have_text('3.69')
+    page.wait_for_function("requests.length === 3")
+    assert 'stock_warehouse_id=2' in page.evaluate('requests[2].url')
+    page.evaluate('requests[2].resolve({stock:{7:24}})')
+    expect(page.locator('[data-return-stock]')).to_have_text('24')
+    page.locator('[name=warehouse_id]').select_option('3')
+    page.evaluate('requests[3].resolve({stock:{7:31}})')
+    page.locator('[data-source-id]').fill('2.5')
     page.get_by_role('button', name='Save').click()
     page.eval_on_selector('form', 'form => form.dispatchEvent(new SubmitEvent("submit", {cancelable:true}))')
     assert page.evaluate("saves.length") == 1
@@ -54,4 +70,4 @@ if __name__ == "__main__":
         with browser.new_context(offline=True, service_workers="block") as context:
             exercise(context.new_page())
         browser.close()
-    print("Sales return stock order, totals and single save passed")
+    print("Sales return stock order, totals, browser restoration and single save passed")

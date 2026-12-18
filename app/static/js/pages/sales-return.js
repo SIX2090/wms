@@ -9,9 +9,11 @@
     const warehouseField = form.elements.namedItem('warehouse_id');
     const stockCells = Array.from(form.querySelectorAll('[data-return-stock]'));
     let stockRequest = 0;
-    warehouseField?.addEventListener('change', async () => {
+    let stockFor = warehouseField?.value;
+    async function syncStock() {
         const request = ++stockRequest;
         const warehouse = warehouseField.value;
+        stockFor = warehouse;
         stockCells.forEach(cell => { cell.textContent = warehouse ? '查询中…' : '请选仓'; });
         if (!warehouse) return;
         const params = new URLSearchParams({
@@ -28,7 +30,8 @@
             if (request !== stockRequest || !form.isConnected || warehouseField.value !== warehouse) return;
             stockCells.forEach(cell => { cell.textContent = '查询失败'; });
         }
-    });
+    }
+    warehouseField?.addEventListener('change', syncStock);
 
     const boxFilter = form.querySelector('[data-box-filter]');
     const summary = form.querySelector('[data-return-summary]');
@@ -75,12 +78,24 @@
         filterRows();
         boxFilter.focus();
     });
-    ;(globalThis.WmsSheet?.events(form) || form).addEventListener('input', event => {
+    const events = target => globalThis.WmsSheet?.events(target) || target;
+    events(form).addEventListener('input', event => {
         if (event.target.matches('[data-source-id]')) updateSummary();
     });
     filterRows();
 
-    ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', async function (event) {
+    // Session history can restore controls after the initial script (and after
+    // pageshow itself) without dispatching input/change events.
+    events(window).addEventListener('pageshow', event => {
+        if (!event.persisted && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
+        setTimeout(() => {
+            if (!summary.isConnected) return;
+            filterRows();
+            if (warehouseField && warehouseField.value !== stockFor) syncStock();
+        }, 0);
+    });
+
+    events(form).addEventListener('submit', async function (event) {
         event.preventDefault();
         if (saving) return;
         if (updateSummary()) {

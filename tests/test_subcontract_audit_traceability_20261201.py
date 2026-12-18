@@ -1,6 +1,5 @@
 """委外详情随单追溯与报表状态文字的隔离回归。"""
 
-import json
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
 
@@ -30,16 +29,26 @@ def test_subcontract_detail_links_exact_child_document(client, kind, model, numb
     soup = BeautifulSoup(parent.data, 'html.parser')
     link = soup.find('a', string=number)
     assert link is not None and label in link.parent.get_text()
+    assert link.has_attr('data-document-origin')
     path = urlsplit(link['href'])
-    assert path.path == f'/subcontract/{kind}'
-    assert parse_qs(path.query) == {'search': [number], 'detail_id': [str(child_id)], 'embedded': ['1']}
-    listing = client.get(link['href'])
+    assert path.path == f'/subcontract_{kind}/{child_id}'
+    assert parse_qs(path.query) == {'full': ['1'], 'embedded': ['1']}
+    full = client.get(link['href'])
+    assert full.status_code == 200
+    body = BeautifulSoup(full.data, 'html.parser')
+    assert body.select_one('#wmsDocumentBody [data-sheet-form]') is not None
+    assert number in body.get_text()
+    legacy = client.get(f'/subcontract/{kind}', query_string={'search': number,
+        'detail_id': child_id, 'embedded': '1'}, follow_redirects=True)
+    assert len(legacy.history) == 1 and legacy.history[0].status_code == 302
+    assert urlsplit(legacy.history[0].location) == path
+    assert number in legacy.get_data(as_text=True)
+    listing = client.get(f'/subcontract/{kind}', query_string={'search': number, 'embedded': '1'})
     assert listing.status_code == 200
-    listing_html = listing.get_data(as_text=True)
-    cfg_id = f'subcontract-{kind}-config'
-    cfg_node = BeautifulSoup(listing_html, 'html.parser').find('script', id=cfg_id, attrs={'type': 'application/json'})
-    assert cfg_node is not None and json.loads(cfg_node.string or '{}').get('detailId') == child_id
-    assert 'showDetail(' in listing_html
+    assert number in listing.get_data(as_text=True)
+    assert BeautifulSoup(listing.data, 'html.parser').select_one(
+        f'a[data-document-origin][href="/subcontract_{kind}/{child_id}?full=1"]'
+    )
     detail = client.get(f'/subcontract/{kind}/{child_id}')
     assert detail.status_code == 200 and number in detail.get_data(as_text=True)
 
