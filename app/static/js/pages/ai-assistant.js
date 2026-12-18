@@ -905,7 +905,6 @@
                                 if (m.role !== 'user' && m.role !== 'assistant') return;
                                 addMessage(m.content, m.role, null, m.role === 'assistant');
                             });
-                            addMessage('以上为历史快照，重新发送原问题可查看最新明细和操作入口。', 'assistant', null, true);
                             // 恢复的消息同步进内存 chatHistory，供多轮上下文拼接
                             detail.messages.forEach(function(m) {
                                 if (m.role !== 'user' && m.role !== 'assistant') return;

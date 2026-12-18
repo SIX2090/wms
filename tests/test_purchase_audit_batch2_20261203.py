@@ -678,6 +678,7 @@ def test_d03_report_sample_10_and_8_with_4_draft_across_all_surfaces(env):
     w, client_for, ids = env
     future_due = date.today() + timedelta(days=7)
     with w.app.app_context():
+        w.set_system_setting('ai_feature_rollout_mode', 'all')
         po1_id, po1_item_id = _create_po(w, ids, 'PO-D03-10', 10, expected_date=future_due)
         po2_id, po2_item_id = _create_po(w, ids, 'PO-D03-08', 8, expected_date=future_due)
 

@@ -382,7 +382,7 @@ def history_summary(body):
     reply = str(body.get('reply') or '')
     if '仅统计' in reply and body.get('cards'):
         lines = [f"{c.get('title') or ''} {c.get('meta') or ''}" for c in body['cards']]
-        return reply + '\n当时明细预览：\n' + '\n'.join(lines)
+        return reply + '\n历史快照，重问可查看最新明细和操作入口。\n当时明细预览：\n' + '\n'.join(lines)
     return reply
 
 
@@ -595,7 +595,7 @@ def _period_query(message, intent_payload=None):
     return None
 
 
-def read_query_response(message, context=None, history=None, *, intent_payload=None):
+def read_query_response(message, context=None, history=None, intent_payload=None):
     """Shared JSON/SSE read path. None means preserve the existing handler chain."""
     w = _app()
     if re.fullmatch(r'(今天|今日)(概况|汇总)[？?]?', message.strip()):

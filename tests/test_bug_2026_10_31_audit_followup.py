@@ -44,6 +44,7 @@ def followup_client(monkeypatch):
 
 
 def test_supplier_report_counts_completed_deliveries_only(followup_client):
+    wms.set_system_setting('price_dimension_enabled', '1')
     client, (mid, _, wa, wb, sid) = followup_client
     for n, (status, amount, wh) in enumerate([('completed', 4, wa), ('completed', 8, wb), ('pending', 200, wa)], 1):
         order = wms.InOrder(order_no=f'QA-IN-{n}', date=date.today(), status=status, total_amount=amount, supplier_id=sid, warehouse=wms.db.session.get(wms.Warehouse, wh).name)

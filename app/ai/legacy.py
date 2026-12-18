@@ -38,6 +38,10 @@ def business_access(capability: str = 'chat') -> bool:
     if not current_user.is_authenticated or not _ai_global_enabled():
         return False
     if capability == 'purchase_insights':
-        return call_legacy_ai_function('_ai_capability_allowed', capability)
+        # 工作台与待收接口沿用采购订单列表的只读岗位，不能用更窄的聊天工具权限挡住仓管。
+        from flask import current_app
+        view = current_app.view_functions.get('purchase_order_list')
+        if current_user.role != 'admin' and current_user.role not in getattr(view, '_required_roles', ()):
+            return False
     return call_legacy_ai_function('_ai_capability_allowed_by_rollout', capability,
                                    current_user.role, current_user.id)

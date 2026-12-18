@@ -293,6 +293,9 @@ WORKBENCHES = [
 @pytest.mark.parametrize("page_url,api_url,allowed_roles", WORKBENCHES)
 @pytest.mark.parametrize("role", ALL_ROLES)
 def test_c_def_02_workbenches_page_api_and_menu_aligned(isolated_env, page_url, api_url, allowed_roles, role):
+    with w.app.app_context():
+        w.set_system_setting("ai_feature_rollout_mode", "all")
+        w.db.session.commit()
     client = isolated_env["client_for"](role)
     allowed = role in allowed_roles
 

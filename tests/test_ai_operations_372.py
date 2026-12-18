@@ -81,6 +81,8 @@ def test_price_scope(query_case):
     user.role='admin'
     w.set_system_setting('ai_feature_global_enabled','0')
     w.db.session.commit()
+    for mode in ('intent', 'chat'):
+        assert c.post('/api/ai/v2/llm/' + mode, json={'message': '合成测试'}).status_code == 503
     for path in ['/api/ai/v2/tools/inventory/material?keyword=A001','/api/ai/warehouse_workbench']:
         assert c.get(path).status_code in (403,503)
 
@@ -148,3 +150,21 @@ def test_offline_actions(query_case):
                  '查一下可领料的 BOM 齐套情况', '最近未完成的生产领料单和委外加工进度', '客户履约画像'):
         body = ask(query_case, text, True)
         assert body['reply'] and '我可以按权限查询' not in body['reply']
+
+
+def test_rollout_for_read_tools(query_case):
+    c, user, *_ = query_case
+    user.role = 'warehouse'
+    w.set_system_setting('ai_feature_global_enabled', '1')
+    w.set_system_setting('ai_feature_rollout_mode', 'allowlist')
+    w.set_system_setting('ai_feature_allowed_user_ids', str(user.id + 99))
+    w.db.session.commit()
+    for path in ['/api/ai/warehouse_workbench', '/api/ai/v2/tools/inventory/material?keyword=A001']:
+        assert c.get(path).status_code == 403
+    assert c.post('/report/dashboard/ai_insights', json={}).status_code == 403
+    assert c.post('/api/ai/v2/llm/intent', json={'message': '合成测试'}).status_code == 403
+    w.set_system_setting('ai_feature_allowed_user_ids', str(user.id))
+    w.db.session.commit()
+    assert c.get('/api/ai/warehouse_workbench').status_code == 200
+    assert c.get('/api/ai/purchase_followup_workbench').status_code == 200
+    assert c.get('/api/ai/v2/tools/purchase/pending').status_code == 200

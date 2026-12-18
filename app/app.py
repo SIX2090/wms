@@ -19822,7 +19822,7 @@ def _ai_handle_warehouse_assistant_request(payload):
             if not isinstance(query_history, list):
                 query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
             if query_response is None:
-                query_response = read_query_response(message, context, query_history, intent_payload=intent_payload)
+                query_response = read_query_response(message, context, query_history, intent_payload)
             if query_response is not None:
                 body = query_response.get_json(silent=True) or {}
                 _ai_append_history(user_id, 'user', message)
@@ -20107,7 +20107,7 @@ def _ai_handle_chat_stream_request(payload):
         query_history = _ai_get_history(user_id)
     intent_payload, query_response = _ai_understand_question(message)
     if query_response is None:
-        query_response = read_query_response(message, context, query_history, intent_payload=intent_payload)
+        query_response = read_query_response(message, context, query_history, intent_payload)
     if query_response is not None:
         def _query_generate():
             body = query_response.get_json(silent=True) or {}
@@ -20304,7 +20304,8 @@ def _ai_handle_chat_stream_request(payload):
                             break
                         try:
                             data = json.loads(chunk)
-                            _ai_note_usage(data)
+                            if data.get('usage'):
+                                _ai_note_usage(data)
                             choice = (data.get('choices') or [{}])[0]
                             delta = (choice.get('delta') or {}).get('content') or ''
                             if choice.get('finish_reason') == 'length':
