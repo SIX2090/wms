@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-IDENTITY -->
+2026-12-18 WMS-AI-THINK-001-IDENTITY，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-019。将助手姓名和身份问答从模型配置查询中分离。测试、CI、上线分别验收。
+
 <!-- AI_TASK: WMS-AI-THINK-001-ROUTING -->
 2026-12-18 WMS-AI-THINK-001-ROUTING，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-018。统一意图理解和可信取数、时区与库存上下文、账号隔离、模型设置、历史、图片和语音处理，保留人工确认。测试、CI、上线分别验收。
 

@@ -8247,6 +8247,7 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
 
 AI_ASSISTANT_INTENTS = {
     'greeting',
+    'assistant_identity',
     'model_status',
     'current_time',
     'general_chat',
@@ -8588,10 +8589,28 @@ def _ai_clock_response(message, intent=None):
     return _ai_json_response(f'{label}现在是 {now:%Y-%m-%d %H:%M:%S}（{now:%Z}）。')
 
 
+# AI_FIX_TASK: WMS-AI-THINK-001-IDENTITY
+def _ai_identity_response(message, intent=None):
+    # 本地只匹配完整的自称问题，避免截断“物料叫什么名字”等业务请求。
+    text = re.sub(r'\s+', '', message or '')
+    if intent == 'assistant_identity' or re.fullmatch(
+        r'(?:(?:你好|您好|嗨|请问|请问一下|请告诉我|请|hello|hi)[，,。！!：:]*)*'
+        r'(?:[你您](?:是谁|叫什么(?:名(?:字)?)?|的?名字(?:是什么|叫什么)?|怎么称呼)'
+        r'|(?:我(?:应该|该|可以|能)?|应该)?(?:怎么|如何)称呼[你您]'
+        r'|(?:简单)?(?:介绍一下[你您]自己|自我介绍(?:一下)?))'
+        r'[吗呢呀啊吧，,。！!？?～~]*', text, re.I,
+    ):
+        return _ai_json_response('你好，我是 WMS AI 助手。')
+    return None
+
+
 def _ai_understand_question(message):
     if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
         return None, _ai_basic_conversation_response(message)
     intent = _ai_call_llm_intent(message) if _ai_llm_configured() else None
+    identity = _ai_identity_response(message)
+    if identity is not None:
+        return intent, identity
     if intent and intent.get('intent') == 'greeting':
         intent = None
     return intent, _ai_clock_response(message, intent)
@@ -8601,13 +8620,16 @@ def _ai_basic_conversation_response(message):
     compact = (message or '').strip().replace(' ', '').lower()
     if not compact:
         return None
+    identity = _ai_identity_response(message)
+    if identity is not None:
+        return identity
     clock = _ai_clock_response(message)
     if clock is not None:
         return clock
     greetings = {'你好', '您好', 'hello', 'hi', '嗨', '在吗', '在不在'}
     if compact.rstrip('，,。！!？?～~') in greetings:
         return _ai_json_response('你好，我是AI助手。你可以问我库存、单据、今日概况、待处理事项，也可以让我生成入库单、领料单、调拨单、盘点单、调整单草稿。')
-    if any(word in compact for word in ('你是谁', '什么模型', '哪个模型', '大模型', 'gpt', 'gpt-5.5', 'gpt5.5', '模型状态')):
+    if any(word in compact for word in ('什么模型', '哪个模型', '大模型', 'gpt', '模型状态', '模型叫什么', '模型名称')):
         return _ai_json_response(_ai_model_status_text())
     return None
 
@@ -9530,7 +9552,7 @@ def _ai_call_llm_intent(message, overrides=None):
 
     system_prompt = (
         '你是仓库管理系统的意图解析器，只输出 JSON，不要输出解释。'
-        '可用 intent：greeting, model_status, current_time, general_chat, inventory_discrepancy, today_issued_materials, today_received_materials, today_summary, '
+        '可用 intent：greeting, assistant_identity, model_status, current_time, general_chat, inventory_discrepancy, today_issued_materials, today_received_materials, today_summary, '
         'create_out_order_draft, create_in_order_draft, create_transfer_draft, create_check_draft, create_adjustment_draft, '
         'find_orders, stock_alerts, pending_documents, query_material, stock_transactions, query_supplier_deliveries, '
         'analysis_turnover, analysis_stock_value, analysis_supplier, analysis_consumption_trend, analysis_low_stock, analysis_category, exception_workbench, agent_patrol, delivery_note_inbound, help。'
@@ -9542,7 +9564,9 @@ def _ai_call_llm_intent(message, overrides=None):
         '如果用户问库存、物料、还有多少，选择 query_material；问流水/最近变化选择 stock_transactions；'
         '问库存账物不一致/账实不符/账实不一致/系统库存和实物不一致/库存盘点差异/库存不准怎么办，选择 inventory_discrepancy；'
         '问单号/单据选择 find_orders；问待办/待审核选择 pending_documents；问异常工作台/风险总览/今天优先处理什么选择 exception_workbench；问agent巡检/自动巡检/帮我巡检仓库选择 agent_patrol；问上传送货单/送货单入库/识别送货单生成采购入库选择 delivery_note_inbound；问异常/预警/负库存/低库存选择 stock_alerts；'
-        '仅纯问候选择 greeting，带问候的实际问题按完整问题选择；问你是谁/哪个模型/是否接入大模型选择 model_status；'
+        '仅纯问候选择 greeting，带问候的实际问题按完整问题选择；'
+        '问助手名字、怎么称呼你、你是谁或自我介绍选择 assistant_identity。'
+        '只有明确询问所用模型、模型名称或接入状态才选择 model_status。问物料名称或库存按业务意图处理；'
         '问现在几点/当地时间/今天日期选择 current_time，指定城市时在 params.timezone 给出 IANA 时区，不推算时间；完全不属于仓库业务或系统操作的问题选择 general_chat；'
         '问今天概况选择 today_summary；问今天入库/到货选择 today_received_materials；问今天出库/领料选择 today_issued_materials。'
         '问「某供应商今天/最近送了什么货」选择 query_supplier_deliveries，params 必须填 supplier（供应商名或编码），可选填 days（默认1=今天，7=最近7天）。'
@@ -19326,6 +19350,9 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return None
 
     intent = intent_payload.get('intent')
+    identity = _ai_identity_response(message, intent)
+    if identity is not None:
+        return identity
     params = intent_payload.get('params') or {}
     keyword = str(params.get('keyword') or '').strip() or _ai_guess_keyword(message)
     # 如果 keyword 找不到物料，尝试从消息中提取更完整的候选词（如 60×10）
