@@ -46,6 +46,15 @@ v2_bp = Blueprint('ai_v2', __name__, url_prefix='/api/ai/v2')
 _DECRYPT_SETTING_KEY = 'wms.ai_v2.decrypt_setting'
 
 
+@v2_bp.before_request
+def check_business_access():
+    from ai.legacy import business_access
+    if current_user.is_authenticated and request.path.startswith(('/api/ai/v2/tools/', '/api/ai/v2/llm/')):
+        capability = 'purchase_insights' if '/tools/purchase/' in request.path else 'chat'
+        if not business_access(capability):
+            return jsonify({'status': 'error', 'msg': '此 AI 功能未开放或无权限'}), 403
+
+
 def register_ai_v2_routes(app, *, decrypt_setting):
     app.extensions[_DECRYPT_SETTING_KEY] = decrypt_setting
     app.register_blueprint(v2_bp)

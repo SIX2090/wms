@@ -33,6 +33,9 @@ def register_ai_workbenches_routes(app, *,
     整合今日待收/待出/待盘/异常库存/文档待确认/失败任务/未完成草稿到单一工作台视图。
     验收：数量与原业务列表一致；工作台只读或跳转对应流程，不直接提交或审核。
     """
+        from ai.legacy import business_access
+        if not business_access():
+            return jsonify({'status': 'error', 'msg': '此 AI 功能未开放或无权限'}), 403
         if current_user.role not in ('admin', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '无权限'}), 403
         try:
@@ -76,6 +79,9 @@ def register_ai_workbenches_routes(app, *,
     整合待到/延期/短交/超收/未关联通知/多订单候选/供应商跟进清单到单一工作台视图。
     验收：指标口径和时间范围明确；对外沟通和业务提交必须人工确认。
     """
+        from ai.legacy import business_access
+        if not business_access('purchase_insights'):
+            return jsonify({'status': 'error', 'msg': '此 AI 功能未开放或无权限'}), 403
         if current_user.role not in ('admin', 'purchase', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '无权限'}), 403
         try:
@@ -128,6 +134,9 @@ def register_ai_workbenches_routes(app, *,
     整合待发货/逾期/部分停滞/缺货/客户催发货话术/合并发货候选/客户跟进清单到单一工作台视图。
     验收：指标口径和时间范围明确；对外沟通和业务提交必须人工确认。
     """
+        from ai.legacy import business_access
+        if not business_access():
+            return jsonify({'status': 'error', 'msg': '此 AI 功能未开放或无权限'}), 403
         if current_user.role not in ('admin', 'sales', 'warehouse'):
             return jsonify({'status': 'error', 'msg': '无权限'}), 403
         try:

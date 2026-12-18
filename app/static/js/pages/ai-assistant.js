@@ -4,13 +4,30 @@
         const closeButton = document.getElementById('aiAssistantClose');
         const clearButton = document.getElementById('aiHistoryClear');
         const form = document.getElementById('aiAssistantForm');
-        const input = document.getElementById('aiAssistantInput');
+        let input = document.getElementById('aiAssistantInput');
         const messages = document.getElementById('aiAssistantMessages');
         const pasteButton = document.getElementById('aiPasteButton');
         const uploadButton = document.getElementById('aiUploadButton');
         const imageInput = document.getElementById('aiImageInput');
         const pendingWrap = document.getElementById('aiPendingAttachments');
         if (!button || !panel || !form || !input || !messages) return;
+        // 单行 input 会吞掉表格换行。兼容已缓存的旧版外壳。
+        if (input.tagName === 'INPUT' && input.replaceWith) {
+            const area = document.createElement('textarea');
+            for (const key of ['id', 'class', 'aria-label', 'placeholder', 'autocomplete']) {
+                area.setAttribute(key, input.getAttribute(key) || '');
+            }
+            area.rows = 1;
+            area.value = input.value;
+            input.replaceWith(area);
+            input = area;
+            input.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+                    event.preventDefault();
+                    form.requestSubmit();
+                }
+            });
+        }
         const pendingImages = [];
         const maxImages = 3;
         const maxImageBytes = 10 * 1024 * 1024;
@@ -888,6 +905,7 @@
                                 if (m.role !== 'user' && m.role !== 'assistant') return;
                                 addMessage(m.content, m.role, null, m.role === 'assistant');
                             });
+                            addMessage('以上为历史快照，重新发送原问题可查看最新明细和操作入口。', 'assistant', null, true);
                             // 恢复的消息同步进内存 chatHistory，供多轮上下文拼接
                             detail.messages.forEach(function(m) {
                                 if (m.role !== 'user' && m.role !== 'assistant') return;
@@ -1010,6 +1028,17 @@
                 imageInput.click();
                 return;
             }
+            if (/\bA001\b/.test(prompt)) {
+                if (!input.value.trim()) {
+                    input.value = prompt.startsWith('表格') ? '表格生成领料单\n仓库：\n物料编码\t物料名称\t规格\t数量\t单位\n' :
+                        (prompt.startsWith('微信') ? '微信内容生成领料单 ' : '为什么  库存不对');
+                    if (prompt.startsWith('为什么')) input.setSelectionRange(4, 4);
+                }
+                input.focus();
+                if (input.tagName === 'TEXTAREA') input.rows = Math.min(4, input.value.split('\n').length);
+                if (window.showToast) window.showToast('请填写真实仓库、物料编码和业务内容，核对后发送', 'info');
+                return;
+            }
             sendAssistantMessage(prompt, []);
         });
         form.addEventListener('submit', function(event) {
@@ -1021,6 +1050,7 @@
             pendingImages.length = 0;
             renderPendingImages();
             input.value = '';
+            if (input.tagName === 'TEXTAREA') input.rows = 1;
             sendAssistantMessage(text, attachments);
         });
     })();

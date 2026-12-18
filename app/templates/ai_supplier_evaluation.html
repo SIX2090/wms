@@ -154,7 +154,7 @@ function loadSupplierEvaluation() {
             if (!Array.isArray(res.evaluations) || res.evaluations.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
                 throw new Error('供应商评估明细格式无效，请重新生成');
             }
-            if (res.summary && ['total', 'total_amount', 'price_unstable'].some(name =>
+            if (res.summary && (res.price_enabled === false ? ['total', 'price_unstable'] : ['total', 'total_amount', 'price_unstable']).some(name =>
                 typeof res.summary[name] !== 'number' || !Number.isFinite(res.summary[name]) || res.summary[name] < 0)) {
                 throw new Error('供应商评估汇总格式无效，请重新生成');
             }
@@ -163,7 +163,7 @@ function loadSupplierEvaluation() {
             if (res.summary) {
                 document.getElementById('totalSuppliers').textContent = res.summary.total;
                 document.getElementById('totalAmount').textContent = currentEvalPriceEnabled ? ('¥' + res.summary.total_amount.toLocaleString()) : '-';
-                document.getElementById('priceUnstable').textContent = res.summary.price_unstable;
+                document.getElementById('priceUnstable').textContent = currentEvalPriceEnabled ? res.summary.price_unstable : '-';
                 summaryCards.style.display = 'flex';
             }
             
@@ -206,9 +206,9 @@ function renderEvalTable(evalData) {
         var stabilityBadge = getStabilityBadge(e.price_stability);
 
         var onTimeText = (e.on_time_rate === null || e.on_time_rate === undefined) ? '-' : (Number(e.on_time_rate).toFixed(1) + '%');
-        var returnRateText = (Number(e.return_rate || 0)).toFixed(1) + '%';
+        var returnRateText = e.return_rate == null ? '-' : (Number(e.return_rate || 0)).toFixed(1) + '%';
         var amountText = currentEvalPriceEnabled ? ('¥' + Number(e.total_amount || 0).toLocaleString()) : '-';
-        var cvText = e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%');
+        var cvText = !currentEvalPriceEnabled || e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%');
         // XSS 防护：供应商编码/名称/联系人等后端字段必须经 escapeHtml 转义
         html += '<tr data-stability="' + escapeHtml(e.price_stability) + '">';
         html += '<td><code>' + escapeHtml(e.supplier_code) + '</code></td>';
@@ -270,11 +270,11 @@ function exportEvalData() {
             e.order_count,
             e.delivery_freq,
             (e.on_time_rate === null || e.on_time_rate === undefined) ? '-' : (Number(e.on_time_rate).toFixed(1) + '%'),
-            Number(e.return_rate || 0).toFixed(1) + '%',
+            e.return_rate == null ? '-' : Number(e.return_rate || 0).toFixed(1) + '%',
             e.material_count,
             currentEvalPriceEnabled ? e.total_amount : '',
             e.price_stability,
-            e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%')
+            !currentEvalPriceEnabled || e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%')
         ].map(csvCell).join(',') + '\n';
     });
     

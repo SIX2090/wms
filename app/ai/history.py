@@ -179,7 +179,13 @@ def record_turn(user_id, role, content, conversation_id=None):
                     conv.id,
                     restored + [{'role': role, 'content': content}],
                 )
-        create_message(conv.id, role, content, prompt_version=tag)
+        usage = {}
+        if role == 'assistant' and has_request_context():
+            if getattr(g, 'ai_reported_tokens', 0):
+                usage['token_count'] = g.pop('ai_reported_tokens')
+            if getattr(g, 'ai_history_run_id', None):
+                usage['ai_run_id'] = g.pop('ai_history_run_id')
+        create_message(conv.id, role, content, prompt_version=tag, **usage)
         return conv.id
     except Exception:
         from db import db

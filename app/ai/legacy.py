@@ -29,3 +29,15 @@ def chat_stream_request(payload: dict[str, object]):
 # 关价输出子修复 AI-C01-FIX-PRICE-20261216-001
 def report_prices_visible() -> bool:
     return call_legacy_ai_function('_ai_report_prices_visible')
+
+
+def business_access(capability: str = 'chat') -> bool:
+    from flask_login import current_user
+    from ai.ops.rollout_runtime import _ai_global_enabled
+
+    if not current_user.is_authenticated or not _ai_global_enabled():
+        return False
+    if capability == 'purchase_insights':
+        return call_legacy_ai_function('_ai_capability_allowed', capability)
+    return call_legacy_ai_function('_ai_capability_allowed_by_rollout', capability,
+                                   current_user.role, current_user.id)

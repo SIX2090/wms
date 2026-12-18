@@ -43,7 +43,7 @@ def purchase_insights(days: int = 30) -> dict[str, Any]:
         ).all()
 
         for order in orders:
-            if order.status == 'pending':
+            if order.status in ('pending', 'partial'):
                 result['pending_count'] += 1
             elif order.status in ('completed', 'received'):
                 result['completed_count'] += 1
@@ -108,6 +108,7 @@ def supplier_analysis(days: int = 90, limit: int = 12) -> list[dict[str, Any]]:
                 stats['avg_lead_time'] = sum(stats['lead_times']) / len(stats['lead_times'])
             else:
                 stats['avg_lead_time'] = None
+            stats['lead_time_basis'] = '订单至预计到货日期（计划，非实际交期）'
             del stats['lead_times']
             results.append(stats)
 
@@ -137,7 +138,7 @@ def pending_purchase_orders(limit: int = 12) -> list[dict[str, Any]]:
     try:
         orders = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier)
-        ).filter_by(status='pending').order_by(
+        ).filter(PurchaseOrder.status.in_(('pending', 'partial'))).order_by(
             PurchaseOrder.created_at.asc()
         ).limit(limit).all()
 

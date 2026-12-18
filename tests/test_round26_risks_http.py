@@ -38,6 +38,7 @@ def test_supplier_reuses_same_material_price_query_without_changing_metrics(http
     client,ids,state=http_case
     monkeypatch.setattr(m,'_ai_call_llm_chat',lambda message:'synthetic analysis, no provider called')
     with m.app.app_context():
+        m.set_system_setting('price_dimension_enabled', '1')
         supplier=m.Supplier(code='QA27-S',name='合成供应商')
         m.db.session.add(supplier);m.db.session.flush()
         for n,price in enumerate([10,20,30]):

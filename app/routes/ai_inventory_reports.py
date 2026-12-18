@@ -326,7 +326,7 @@ def register_ai_inventory_reports_routes(app, *,
                     'warehouse_name': report['summary']['warehouse_name'],
                     'price_enabled': include_prices,
                 },
-                'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考系统建议量进行补货。'
+                'ai_analysis': '补货列表最多20项，文字仅分析前10项。' + (ai_analysis or 'AI分析暂不可用，请参考系统建议量进行补货。')
             })
         except Exception as e:
             app.logger.error(f'智能补货建议失败: {e}')
@@ -428,7 +428,7 @@ def register_ai_inventory_reports_routes(app, *,
             return jsonify({
                 'status': 'success',
                 'health_scores': health_data,
-                'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考系统评分进行库存优化。',
+                'ai_analysis': '文字仅抽取高风险和超储各前5项。' + (ai_analysis or 'AI分析暂不可用，请参考系统评分进行库存优化。'),
                 'summary': {
                     'total': report['summary']['total'],
                     'critical': report['summary']['critical'],

@@ -720,7 +720,7 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
         // 助手消息附带的结构化卡片（物料/单据）
         if (!message.isUser && message.cards.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            message.cards.take(4).forEach { card ->
+            message.cards.forEach { card ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = CardBackground,
@@ -762,7 +762,7 @@ internal fun AssistantMessageBubble(message: AssistantChatMessage, onImageClick:
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "后续建议",
+                    text = "后续建议（请在电脑端操作）",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSurfaceSecondary
                 )
