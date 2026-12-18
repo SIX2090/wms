@@ -49,6 +49,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -261,7 +264,37 @@ fun StocktakeRecordScreen(
 
     // AI-APP-FIX-505：差异明细下钻对话框（加载中/失败/成功三态都在框内闭环）
     if (uiState.detailTargetId != null) {
+        val source = uiState.detailTargetId
+        val index = uiState.records.indexOfFirst { it.id == source }
+        val ready = index >= 0 && !uiState.isLoading && !uiState.detailLoading
+        var search by remember(source) { mutableStateOf("") }
+        var request by remember(source) { mutableStateOf<String?>(null) }
+        var message by remember(source) { mutableStateOf("") }
+        LaunchedEffect(request, uiState.page, uiState.isLoading) {
+            val number = request ?: return@LaunchedEffect
+            if (!ready) return@LaunchedEffect
+            val target = if (number.isEmpty()) uiState.records.getOrNull(index + 1)
+                         else uiState.records.firstOrNull { it.checkNo.equals(number, true) }
+            when {
+                target != null -> { request = null; viewModel.loadDetail(target.id) }
+                uiState.error != null -> { request = null; message = "读取失败，请重试" }
+                uiState.hasMore -> viewModel.loadMore()
+                else -> { request = null; message = "当前列表没有匹配的记录" }
+            }
+        }
         StocktakeRecordDetailDialog(
+            previous = if (ready && index > 0) ({ viewModel.loadDetail(uiState.records[index - 1].id) }) else null,
+            next = if (ready && (index < uiState.records.lastIndex || uiState.hasMore))
+                ({ message = ""; request = "" }) else null,
+            find = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = search, onValueChange = { search = it },
+                        modifier = Modifier.weight(1f), singleLine = true, label = { Text("本人盘点单号") })
+                    TextButton(enabled = ready && search.isNotBlank(),
+                        onClick = { message = ""; request = search.trim() }) { Text("查找") }
+                }
+                if (message.isNotEmpty()) Text(message)
+            },
             detail = uiState.detail,
             loading = uiState.detailLoading,
             error = uiState.detailError,
@@ -347,6 +380,9 @@ private fun adoptionText(record: StocktakeRecordDto): String = when {
  */
 @Composable
 private fun StocktakeRecordDetailDialog(
+    previous: (() -> Unit)?,
+    next: (() -> Unit)?,
+    find: @Composable () -> Unit,
     detail: StocktakeRecordDetailData?,
     loading: Boolean,
     error: String?,
@@ -357,11 +393,14 @@ private fun StocktakeRecordDetailDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(20.dp),
         title = {
-            Text(
+            Column {
+                find()
+                Text(
                 detail?.checkNo?.let { "盘点单 $it" } ?: "盘点明细",
                 fontWeight = FontWeight.SemiBold,
                 softWrap = true
-            )
+                )
+            }
         },
         text = {
             when {
@@ -446,6 +485,12 @@ private fun StocktakeRecordDetailDialog(
                         }
                     }
                 }
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(enabled = previous != null, onClick = { previous?.invoke() }) { Text("上一张") }
+                TextButton(enabled = next != null, onClick = { next?.invoke() }) { Text("下一张") }
             }
         },
         confirmButton = {

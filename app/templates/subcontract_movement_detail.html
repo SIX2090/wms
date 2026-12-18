@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}{{ caption }} - {{ number }}{% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% endblock %}
+{% set document_layout = 'view' %}
 {% block content %}
 <div class="container-fluid py-3">
     <div class="d-flex justify-content-between align-items-center mb-3">

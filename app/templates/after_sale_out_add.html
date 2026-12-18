@@ -50,6 +50,7 @@
 </style>
 {% endblock %}
 
+{% set document_layout = 'form' %}
 {% block content %}
 {% if not order and can_edit_after_sale_out %}
 <div class="alert alert-info">手工售后出库会扣库存，但不抵扣退货待补数。客户退货需要补发时，请从

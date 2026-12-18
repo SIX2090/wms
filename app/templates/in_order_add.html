@@ -25,6 +25,7 @@
 </style>
 {% endblock %}
 
+{% set document_layout = 'form' %}
 {% block content %}
 {% if is_other_in and can_create_in %}
 {% with toolbar_mode='in', return_list_url=return_list_url or '/other_in_order', order_id=order_id, order_no=order_no %}

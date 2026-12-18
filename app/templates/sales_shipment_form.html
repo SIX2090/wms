@@ -14,6 +14,7 @@
   <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>
 </tr>
 {% endmacro %}
+{% set document_layout = 'shared' %}
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center mb-3">
   <h2 class="h4 mb-0">{{ '编辑发货信息' if row else '登记发货' }}</h2>

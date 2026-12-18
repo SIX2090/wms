@@ -56,12 +56,12 @@ def register_sales_return_routes(app):
     @app.route('/sales/returns/new')
     @require_role('warehouse')
     @login_required
-    def sales_return_new():
+    def sales_return_new(*, editing_id=None):
 
-        order_id = request.args.get('order_id', type=int)
+        order_id = editing_id if editing_id is not None else request.args.get('order_id', type=int)
         shipment_id = request.args.get('shipment_id', type=int)
         sales_id = request.args.get('sales_id', type=int)
-        if request.args.get('review') == '1':
+        if editing_id is None and request.args.get('review') == '1':
             linked_row = select(DocumentPushLine.id).where(
                 DocumentPushLine.source_document_type == SHIPMENT_KIND,
                 DocumentPushLine.target_document_type == RETURN_KIND,

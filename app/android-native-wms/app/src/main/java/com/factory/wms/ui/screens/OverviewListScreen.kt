@@ -33,6 +33,7 @@ import com.factory.wms.ui.components.WmsPullToRefreshBox
 import com.factory.wms.ui.components.wmsFilterChipBorder
 import com.factory.wms.ui.components.wmsFilterChipColors
 import com.factory.wms.ui.theme.*
+import com.factory.wms.ui.viewmodel.list.adjacent
 import com.factory.wms.ui.viewmodel.list.ListKind
 import com.factory.wms.ui.viewmodel.list.ListUiState
 import com.factory.wms.ui.viewmodel.list.OrderListViewModel
@@ -69,6 +70,8 @@ fun OverviewListScreen(
 
     // 进入页面按目标初始化（含默认筛选：告警无筛选；单据默认看待处理）
     uiState.selectedOrder?.let { order ->
+        var number by remember(order.id) { mutableStateOf("") }
+        val ready = !uiState.turning && !uiState.isLoading && uiState.detail != null
         AlertDialog(onDismissRequest = viewModel::closeDetail,
             title = { SelectionContainer { Text(order.orderNo.orEmpty()) } },
             text = {
@@ -76,12 +79,28 @@ fun OverviewListScreen(
                 Column {
                     if (detail != null) {
                         if (detail.status == "pending") Text("仅查看，请在电脑端办理。长按单号可复制")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = number, onValueChange = { number = it },
+                                singleLine = true, label = { Text("同类单号") }, modifier = Modifier.weight(1f))
+                            TextButton(enabled = ready && number.isNotBlank(),
+                                onClick = { viewModel.turnDetail(0, number) }) { Text("查找") }
+                        }
+                        if (uiState.turning) Text("正在读取…")
+                        uiState.turnError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         OrderDetailLines(detail, warehouseName)
                     } else if (uiState.detailError == null) Text("正在读取单据…")
                     else {
                         Text(uiState.detailError.orEmpty())
                         TextButton(onClick = { viewModel.openDetail(order) }) { Text("重试") }
                     }
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = ready && uiState.adjacent(-1) != null,
+                        onClick = { viewModel.turnDetail(-1) }) { Text("上一张") }
+                    TextButton(enabled = ready && (uiState.adjacent(1) != null || uiState.page < uiState.totalPages),
+                        onClick = { viewModel.turnDetail(1) }) { Text("下一张") }
                 }
             },
             confirmButton = { TextButton(onClick = viewModel::closeDetail) { Text("关闭") } })

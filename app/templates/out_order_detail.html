@@ -129,6 +129,7 @@
 </style>
 {% endblock %}
 
+{% set document_layout = 'view' %}
 {% block content %}
 {% set box_numbers = box_numbers|default({}) %}
 {% if order.business_type == '其他出库' %}{% set nav_mode = 'out' %}{% set nav_id = order.id %}{% include '_other_order_navigation.html' %}{% endif %}

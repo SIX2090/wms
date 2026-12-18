@@ -181,6 +181,8 @@ def register_after_sale_out_routes(app):
     @app.route('/after_sale_out/<int:id>')
     @login_required
     def after_sale_out_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['after_sale_out_edit_page'](id)
         order = AfterSaleOutOrder.query.get_or_404(id)
         push_links = DocumentPushLine.query.filter_by(
             target_document_type='after_sale_out', target_document_id=order.id, status='active'

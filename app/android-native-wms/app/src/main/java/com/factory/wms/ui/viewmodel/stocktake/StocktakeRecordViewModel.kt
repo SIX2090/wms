@@ -150,6 +150,7 @@ class StocktakeRecordViewModel(application: Application) : AndroidViewModel(appl
      */
     fun loadDetail(id: Long) {
         if (id == 0L) return
+        val prior = _uiState.value.detail
         _uiState.value = _uiState.value.copy(
             detail = null,
             detailLoading = true,
@@ -165,6 +166,11 @@ class StocktakeRecordViewModel(application: Application) : AndroidViewModel(appl
             if (version != detailVersion || _uiState.value.detailTargetId != id || owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             response.fold(
                 onSuccess = { data ->
+                    if (data.id != id) {
+                        _uiState.value = _uiState.value.copy(detail = prior, detailTargetId = prior?.id ?: id,
+                            detailLoading = false, detailError = "记录已变化，请刷新列表")
+                        return@launch
+                    }
                     _uiState.value = _uiState.value.copy(
                         detail = data,
                         detailLoading = false
@@ -173,6 +179,7 @@ class StocktakeRecordViewModel(application: Application) : AndroidViewModel(appl
                 onFailure = { e ->
                     _uiState.value = _uiState.value.copy(
                         detailLoading = false,
+                        detail = prior, detailTargetId = prior?.id ?: id,
                         detailError = e.message ?: "明细加载失败"
                     )
                 }

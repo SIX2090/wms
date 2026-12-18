@@ -211,6 +211,8 @@ def register_purchase_request_routes(app):
     @app.route('/purchase_request/<int:id>')
     @login_required
     def purchase_request_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['purchase_request_edit_page'](id)
         request_order = PurchaseRequest.query.get_or_404(id)
         valid_items = [item for item in request_order.items if purchase_request_item_has_material(item)]
         related_purchase_orders = PurchaseOrder.query.filter_by(purchase_request_id=request_order.id).order_by(PurchaseOrder.id.asc()).all()

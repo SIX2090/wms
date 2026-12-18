@@ -651,7 +651,10 @@
             }
             if (!safeHref) return;
             if (window.WmsTabs) {
-                window.WmsTabs.open(safeHref, label || 'AI助手');
+                const tabs = window.WmsTabs;
+                const source = tabs.getActiveFrame?.()?.contentWindow;
+                if (source && tabs.openFrom) tabs.openFrom(safeHref, label || 'AI助手', source);
+                else window.WmsTabs.open(safeHref, label || 'AI助手');
             } else {
                 window.location.href = safeHref;
             }

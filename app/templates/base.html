@@ -984,7 +984,12 @@
             <nav aria-label="面包屑" class="wms-breadcrumb no-print" id="wmsBreadcrumb" hidden>
                 <ol class="breadcrumb" id="wmsBreadcrumbList"></ol>
             </nav>
+            {% if document_layout is defined %}
+            {% include '_document_page.html' %}
+            <section id="wmsDocumentBody" aria-labelledby="wmsDocumentName">
+            {% endif %}
             {% block content %}{% endblock %}
+            {% if document_layout is defined %}</section>{% endif %}
         </div>
     </div>
     </div><!-- end app-wrapper -->

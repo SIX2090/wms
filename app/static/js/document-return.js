@@ -11,7 +11,7 @@
     const modules = new Set([
         'other_in_order', 'other_out_order', 'work_order', 'sales/quotes', 'sales/shipments',
         'sales/returns', 'sales/outbound', 'sales/outbound_selection', 'ai/document_jobs',
-        'ai/agent_tasks', 'mrp'
+        'ai/agent_tasks', 'mrp', 'subcontract/issue', 'subcontract/receive'
     ]);
     for (const item of Object.values(WMS_ACTION_MODULES)) {
         for (const path of [item.listUrl, ...(item.listAliases || [])]) {
@@ -75,6 +75,15 @@
         };
     }
 
+    if (frame) {
+        document.addEventListener('click', event => {
+            const anchor = event.target.closest?.('a[data-document-origin]');
+            if (!anchor || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+                event.shiftKey || event.altKey || !address(anchor.href) || !parent.WmsTabs?.openFrom) return;
+            event.preventDefault();
+            parent.WmsTabs.openFrom(anchor.getAttribute('href'), anchor.textContent.trim(), window);
+        });
+    }
     const current = address(location.href);
     if (!owner) return;
     if (!current) {
@@ -115,7 +124,8 @@
             const to = location.pathname;
             // A save must not reopen the draft that was just posted. Editing a
             // document and landing on its detail is a single step in the trail.
-            if (from.pathname === to + '/edit' || from.pathname === to + '/amend' ||
+            if ((from.searchParams.get('mode') === 'edit' && from.pathname === to) ||
+                from.pathname === to + '/edit' || from.pathname === to + '/amend' ||
                 (from.pathname.endsWith('/add') && from.searchParams.has('order_id') &&
                  to.endsWith('/' + from.searchParams.get('order_id')))) {
                 source = '';

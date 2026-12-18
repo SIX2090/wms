@@ -117,6 +117,22 @@
         </div>
 
         <div class="mreq-lines" id="detailLinesList"></div>
+        <nav class="d-flex flex-wrap gap-2 align-items-center my-3" aria-label="本仓待领料单" id="reqBrowse">
+            <button type="button" class="btn btn-outline-primary" id="reqPrev" disabled>上一张</button>
+            <span class="small text-muted" aria-live="polite" id="reqPosition"></span>
+            <button type="button" class="btn btn-outline-primary" id="reqNext" disabled>下一张</button>
+            <div class="input-group">
+                <input id="reqFindNo" type="search" class="form-control" placeholder="当前任务中的领料单号">
+                <button type="button" class="btn btn-outline-primary" id="reqFind">查找</button>
+            </div>
+        </nav>
+        <dialog id="reqDiscard" class="border rounded p-3 m-auto" aria-labelledby="reqDiscardText">
+            <p id="reqDiscardText">切换单据会丢失未提交的数量、核料记录和其他输入。确定放弃吗？</p>
+            <form method="dialog" class="d-flex gap-2">
+                <button class="btn btn-primary" value="stay">继续办理</button>
+                <button class="btn btn-outline-danger" value="discard">放弃并离开</button>
+            </form>
+        </dialog>
 
         <div class="mreq-detail-actions">
             <button type="button" class="btn btn-success w-100 mreq-submit-btn" id="detailCompleteBtn">

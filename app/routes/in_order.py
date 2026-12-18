@@ -973,6 +973,8 @@ def register_in_order_routes(
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def in_order_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['in_order_add_page'](editing_id=id)
         from datetime import date
         from sqlalchemy.orm import joinedload
         order = InOrder.query.options(
@@ -1494,7 +1496,7 @@ def register_in_order_routes(
     @app.route('/other_in_order/add')
     @require_role('warehouse', 'production')
     @login_required
-    def in_order_add_page():
+    def in_order_add_page(*, editing_id=None):
         from datetime import date, datetime
         from sqlalchemy.orm import joinedload
         # P2 物料选择改服务端搜索：首屏不再把全部物料内联进页面（物料上万时
@@ -1504,7 +1506,7 @@ def register_in_order_routes(
         #      下拉有内容可展示。
         # 其余物料由前端联想走 /api/material/search 按需拉取。
         MATERIAL_INITIAL_CACHE_LIMIT = 300
-        order_id = request.args.get('order_id', type=int)
+        order_id = editing_id if editing_id is not None else request.args.get('order_id', type=int)
         order = None
         if order_id:
             order = InOrder.query.options(
@@ -1514,6 +1516,8 @@ def register_in_order_routes(
                 abort(409, '只有反提交后的草稿入库单可以编辑')
 
         if (order and order.business_type == '销售退货入库') or request.args.get('type') in ('sales_return', 'return'):
+            if editing_id is not None and order and order.business_type == '销售退货入库':
+                return app.view_functions['sales_return_new'](editing_id=editing_id)
             return redirect(url_for('sales_return_new', order_id=order_id))
 
         # 初始缓存组装：单据已有物料（编辑场景）优先，再补足前 N 条
@@ -1562,7 +1566,7 @@ def register_in_order_routes(
         )
         order_date = datetime.now().strftime('%Y-%m-%d')
         prices_visible = price_dimension_enabled()
-        return render_template('in_order_add.html',
+        return render_template('in_order_add.html', order=order,
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
                                  Contract.contract_no, Contract.project_name, Contract.remark
                              ).filter(Contract.status == 'active').order_by(Contract.contract_no)] if business_type == '采购入库' else None,

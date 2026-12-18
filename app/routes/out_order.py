@@ -708,6 +708,8 @@ def register_out_order_routes(app):
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
     def out_order_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['out_order_add_page'](editing_id=id)
         from datetime import date
         from sqlalchemy.orm import joinedload
         order = OutOrder.query.options(
@@ -912,12 +914,12 @@ def register_out_order_routes(app):
     @app.route('/out_order/add')
     @require_role('warehouse', 'production')
     @login_required
-    def out_order_add_page():
+    def out_order_add_page(*, editing_id=None):
         from datetime import date, datetime
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         order_type = 'other_out' if request.path == '/other_out_order/add' else (request.args.get('type') or '').strip().lower()
-        order_id = request.args.get('order_id', type=int)
+        order_id = editing_id if editing_id is not None else request.args.get('order_id', type=int)
         production_draft_only = current_user.role == 'production'
         if production_draft_only and (order_type or order_id is not None):
             abort(403, '生产账号只能新增普通领料草稿')
@@ -1008,7 +1010,7 @@ def register_out_order_routes(app):
         )
         entry_type = '其他出库' if is_other_out else ('销售出库' if is_sale_order else ('采购退货出库' if is_purchase_return else '领料单'))
         return_add_url, return_list_url = _OUT_ORDER_URLS[entry_type]
-        return render_template('out_order_add.html',
+        return render_template('out_order_add.html', order=order,
                              materials=[
                                  serialize_material_with_stock(
                                      material, stock_warehouse, stock_map, quantity_only=sales_quantity_only,

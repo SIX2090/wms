@@ -980,6 +980,8 @@ def register_sales_routes(app):
     @app.route('/sales/<int:id>')
     @login_required
     def sales_order_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['sales_order_edit_page'](id)
         from datetime import date
         from flask_login import current_user
         from sqlalchemy.orm import joinedload

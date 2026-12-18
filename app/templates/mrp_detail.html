@@ -14,6 +14,7 @@
 </style>
 {% endblock %}
 
+{% set document_layout = 'view' %}
 {% block content %}
 {% if not run.warehouse_id and run.include_in_transit %}
 <div class="alert alert-warning py-2">全仓合并核算。实际抵扣请查看本批次的到货明细，历史试算结果不会自动重算。</div>

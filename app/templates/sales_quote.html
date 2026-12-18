@@ -3,6 +3,7 @@
 {% set uses_date_picker = true %}
 {% block title %}销售报价单{% endblock %}
 {% block extra_css %}<style>@media print { .quote-actions { display: none !important; } }</style>{% endblock %}
+{% set document_layout = 'shared' %}
 {% block content %}
 <div class="container-fluid py-3">
   <div class="d-flex justify-content-between mb-3"><h2>{{ quote.quote_no if quote else '新建销售报价单' }}</h2><a data-wms-back class="btn btn-outline-secondary quote-actions" href="{{ url_for('sales_quote_list') }}">返回报价列表</a></div>

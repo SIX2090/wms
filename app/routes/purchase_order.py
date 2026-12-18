@@ -915,6 +915,8 @@ def register_purchase_order_routes(app):
     @purchase_order_read_required
     @login_required
     def purchase_order_detail(id):
+        if request.args.get('mode') == 'edit':
+            return app.view_functions['purchase_order_edit_page'](id)
         from sqlalchemy.orm import joinedload
         order = PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),

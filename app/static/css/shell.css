@@ -1924,3 +1924,52 @@
     #wmsTurnPosition { flex-basis: 100%; text-align: center; }
 }
 @media print { .wms-turn-bar, .wms-turn-dialog { display: none; } }
+
+/* Single document heading on new, edit and read views. */
+#wmsDocumentPage:not([hidden]) {
+    position: sticky;
+    top: 0;
+    z-index: 101;
+    background: var(--bs-body-bg, #fff);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: .35rem .75rem;
+    border-bottom: 1px solid var(--bs-border-color,#dde5ef);
+}
+#wmsDocumentPage [hidden], .wms-doc-preview button[hidden] { display:none !important; }
+.wms-document-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
+#wmsDocumentName { font-size: .95rem; }
+#wmsDocumentState { font-size: .8rem; color: var(--bs-secondary-color,#425169); }
+#wmsDocumentPage .wms-turn-bar { padding:.2rem 0; border:0; }
+.wms-doc-preview :is(input,textarea,select):disabled,
+.wms-doc-preview :is(input,textarea)[readonly] { opacity:1; background:transparent; color:inherit; }
+@media (max-width: 640px) {
+    #wmsDocumentPage:not([hidden]) { padding:.35rem; gap:.25rem; justify-content:center; }
+    #wmsDocumentPage .btn { font-size:.8rem; }
+}
+#wmsDocumentPage > #cbGlobalActionBar:not([hidden]) {
+    width: 100%;
+    position: static;
+    box-shadow: none;
+    border: 0;
+    border-top: 1px solid var(--bs-border-color, #e7ecf4);
+    margin: .3rem 0 0;
+    padding: .4rem 0 .1rem;
+}
+#wmsDocumentPage > #cbGlobalActionBar a[data-wms-back] { margin-left: auto; }
+#wmsDocumentBody .page-header[hidden],
+#wmsDocumentBody.wms-movement-read .order-title,
+#wmsDocumentBody.wms-movement-read button[hidden] { display:none !important; }
+.wms-movement-read .order-meta { margin-top:0; }
+@media (max-height: 540px) {
+    #wmsDocumentPage:not([hidden]) { position:static; }
+}
+#wmsDocumentBody[data-entry="subcontract"] > :not(#addModal):not(.modal) { display:none !important; }
+#wmsDocumentBody[data-entry="subcontract"] #addModal > .modal-dialog {
+    margin:0;
+    max-width:none;
+    pointer-events:auto;
+}
+#wmsDocumentBody[data-entry="subcontract"] .modal-content { padding:1rem; }

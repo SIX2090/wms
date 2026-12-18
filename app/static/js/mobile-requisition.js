@@ -77,6 +77,61 @@
     var zxingReader = null;
     var activeActionKey = '';
     var pendingCompletePayload = null;
+    var browseVersion = 0, modified = false, opening = false, resolving = 0, posting = false;
+    var editVersion = 0;
+    function markModified() {
+        modified = true;
+        ++editVersion;
+    }
+    var prev = document.getElementById('reqPrev');
+    var next = document.getElementById('reqNext');
+    var find = document.getElementById('reqFind');
+    var findNo = document.getElementById('reqFindNo');
+    var discardDialog = document.getElementById('reqDiscard');
+
+    function taskRows() {
+        if (!activeReq || activeReq.status !== 'pending' || !activeReq.warehouse) return [];
+        return (taskState.pending_requisitions || []).filter(function(row) {
+            return row.warehouse === activeReq.warehouse;
+        });
+    }
+    function updateBrowse() {
+        if (!prev) return;
+        var rows = taskRows();
+        var i = rows.findIndex(function(row) { return row.id === activeReq.id; });
+        var busy = posting || opening || resolving || pendingCompletePayload || i < 0;
+        prev.disabled = !!busy || i === 0;
+        next.disabled = !!busy || i === rows.length - 1;
+        find.disabled = !!busy;
+        document.getElementById('reqPosition').textContent = i < 0 ? '当前任务外' : (i + 1) + ' / ' + rows.length;
+    }
+    function leaveTask(action) {
+        if (opening || resolving || posting || pendingCompletePayload) {
+            setFeedback('请等待当前操作完成', 'warn');
+            return;
+        }
+        if (discardDialog.open) return;
+        if (!modified) return action();
+        return confirmDiscard(action);
+    }
+    function confirmDiscard(action) {
+        if (detailPanel.hidden) document.body.appendChild(discardDialog);
+        discardDialog.returnValue = 'stay';
+        discardDialog.onclose = function() {
+            if (discardDialog.returnValue === 'discard') action();
+        };
+        discardDialog.showModal();
+    }
+    function browseTask(step) {
+        var rows = taskRows();
+        var i = rows.findIndex(function(row) { return row.id === activeReq.id; });
+        if (i < 0) return;
+        var target = step ? rows[i + step] : rows.find(function(row) {
+            return row.req_no && row.req_no.toUpperCase() === findNo.value.trim().toUpperCase();
+        });
+        if (!target) return setFeedback('当前仓库的待领料任务中未找到该单号', 'warn');
+        if (target.id !== activeReq.id) loadRequisitionDetail(target.id, target);
+    }
 
     function newIdempotencyKey(prefix) {
         if (global.crypto && typeof global.crypto.randomUUID === 'function') {
@@ -115,6 +170,9 @@
     }
 
     function closePanels() {
+        ++browseVersion;
+        modified = false;
+        pendingCompletePayload = null;
         activeReq = null;
         activeWo = null;
         detailPanel.hidden = true;
@@ -242,6 +300,8 @@
     var taskSequence = 0;
     function loadTasks() {
         var sequence = ++taskSequence;
+        taskState = {pending_requisitions: [], work_orders: []};
+        updateBrowse();
         pendingListContainer.textContent = workOrderListContainer.textContent = '正在加载领料任务…';
         tabBadgePending.textContent = tabBadgeWorkOrders.textContent = '…';
         var q = (searchFilter.value || '').trim();
@@ -252,6 +312,7 @@
             if (sequence !== taskSequence) return;
             taskState = data || { pending_requisitions: [], work_orders: [] };
             renderTaskLists();
+            updateBrowse();
             return taskState;
         }).catch(function(err) {
             if (sequence !== taskSequence) return;
@@ -293,6 +354,9 @@
     }
 
     function renderRequisitionDetail() {
+        modified = false;
+        if (findNo) findNo.value = '';
+        updateBrowse();
         if (!activeReq) return;
         woPushPanel.hidden = true;
         detailPanel.hidden = false;
@@ -403,6 +467,7 @@
     }
 
     function updateScanLine(line) {
+        markModified();
         var row = detailLinesList.children[activeReq.items.indexOf(line)];
         var scanned = Number(line.scanned_qty || 0);
         var target = Number(line.edited_qty);
@@ -415,17 +480,50 @@
         updateDetailVerifySummary();
     }
 
-    function loadRequisitionDetail(reqId) {
-        return global.WMS.api.get('/mobile/api/requisition/' + reqId).then(function(data) {
-            activeWo = null;
-            activeReq = data;
-            renderRequisitionDetail();
-        }).catch(function(err) {
-            setFeedback((err && err.message) || '加载领料单详情失败', 'err');
-        });
+    // An earlier discard decision never covers input made while the request was pending.
+    async function openTask(request, apply, fallback) {
+        var version = ++browseVersion;
+        var edits = editVersion;
+        opening = true;
+        updateBrowse();
+        try {
+            var result = await request();
+            if (version !== browseVersion) return;
+            function switchTask() {
+                if (version === browseVersion) apply(result);
+            }
+            if (edits !== editVersion) confirmDiscard(switchTask);
+            else switchTask();
+        } catch (err) {
+            if (version === browseVersion) setFeedback((err && err.message) || fallback, 'err');
+        } finally {
+            opening = false;
+            updateBrowse();
+        }
+    }
+
+    function loadRequisitionDetail(reqId, expected, reload) {
+        function open() {
+            var scope = taskSequence;
+            return openTask(function() {
+                return global.WMS.api.get('/mobile/api/requisition/' + reqId);
+            }, function(data) {
+                if (!data || Number(data.id) !== Number(reqId) || (expected &&
+                    (scope !== taskSequence || data.warehouse !== expected.warehouse ||
+                     data.req_no !== expected.req_no || data.status !== 'pending'))) {
+                    setFeedback('任务已变化，请刷新后再试', 'warn');
+                    return;
+                }
+                activeWo = null;
+                activeReq = data;
+                renderRequisitionDetail();
+            }, '加载领料单详情失败');
+        }
+        return reload ? open() : leaveTask(open);
     }
 
     function renderWorkOrderPushPanel() {
+        modified = false;
         if (!activeWo) return;
         detailPanel.hidden = true;
         woPushPanel.hidden = false;
@@ -513,32 +611,48 @@
     }
 
     function openWorkOrderByCode(woNo) {
-        return global.WMS.api.postRaw('/mobile/api/requisition/resolve_scan', {
-            code: woNo
-        }).then(function(res) {
-            if (res && res.kind === 'work_order' && res.data) {
+        return leaveTask(function() {
+            var scope = taskSequence;
+            return openTask(function() {
+                return global.WMS.api.postRaw('/mobile/api/requisition/resolve_scan', { code: woNo });
+            }, function(res) {
+                if (scope !== taskSequence || !res || res.kind !== 'work_order' || !res.data ||
+                    res.data.work_order_no?.toUpperCase() !== woNo.toUpperCase()) {
+                    setFeedback('工单已变化，请刷新后再试', 'warn');
+                    return;
+                }
                 activeReq = null;
                 activeWo = res.data;
                 renderWorkOrderPushPanel();
-            }
-        }).catch(function(err) {
-            setFeedback((err && err.message) || '查询生产工单失败', 'err');
+            }, '查询生产工单失败');
         });
     }
 
     function handleScanCode(rawCode) {
+        if (opening || posting || pendingCompletePayload || discardDialog?.open) return;
+        var version = browseVersion;
         var code = (rawCode || (scanInput ? scanInput.value : '') || '').trim();
         if (!code) {
             setFeedback('请输入或扫描领料单号、工单号或物料条码', 'warn');
             return;
         }
+        ++resolving;
+        updateBrowse();
         return global.WMS.api.postRaw('/mobile/api/requisition/resolve_scan', {
             code: code,
             current_req_id: activeReq ? activeReq.id : null
         }).then(function(res) {
+            if (version !== browseVersion) return;
             if (!res || !res.kind) {
                 setFeedback('未识别到有效结果', 'err');
                 return;
+            }
+            if (res.kind === 'requisition' || res.kind === 'work_order') {
+                if (modified || resolving > 1) {
+                    setFeedback('请先处理当前单据的输入和扫码记录，再切换任务', 'warn');
+                    return;
+                }
+                ++browseVersion;
             }
             if (res.kind === 'requisition') {
                 activeWo = null;
@@ -591,12 +705,15 @@
             }
         }).catch(function(err) {
             setFeedback((err && err.message) || '扫码识别失败', 'err');
+        }).finally(function() {
+            --resolving;
+            updateBrowse();
         });
     }
 
     function submitComplete(confirmUnscanned) {
         if (!activeReq) return;
-        if (detailCompleteBtn.disabled) return;
+        if (detailCompleteBtn.disabled || opening || resolving || posting) return;
         var lines = activeReq.items || [];
         var inputs = detailLinesList.querySelectorAll('.mreq-qty-input');
         if (!lines.length || inputs.length !== lines.length) {
@@ -634,6 +751,10 @@
             detailLocationInput.focus();
             return;
         }
+        posting = true;
+        detailPanel.inert = true;
+        pendingCompletePayload = null;
+        updateBrowse();
         detailCompleteBtn.disabled = true;
         global.WMS.api.postRaw('/mobile/api/requisition/' + activeReq.id + '/complete', payload, {
             headers: {
@@ -654,13 +775,16 @@
                 return;
             }
             if (code === 'DOCUMENT_EDIT_CONFLICT') {
-                setFeedback('单据已在电脑端或他人处更新，正在为您刷新最新内容...', 'warn');
-                loadRequisitionDetail(activeReq.id);
+                setFeedback('单据已被他人更新，请重新打开原单核对后再过账', 'warn');
+                if (!modified) return loadRequisitionDetail(activeReq.id, null, true);
                 return;
             }
             setFeedback((err && err.message) || '过账失败，请核对数量、库存或超领原因', 'err');
         }).finally(function() {
-            detailCompleteBtn.disabled = false;
+            posting = false;
+            detailPanel.inert = false;
+            detailCompleteBtn.disabled = activeReq?.status === 'completed';
+            updateBrowse();
         });
     }
 
@@ -685,6 +809,9 @@
             if (woPushLocationInput) woPushLocationInput.focus();
             return;
         }
+        if (posting || opening || resolving) return;
+        posting = true;
+        woPushPanel.inert = true;
         woCreateDraftBtn.disabled = true;
         woQuickCompleteBtn.disabled = true;
         var url = autoComplete
@@ -713,15 +840,19 @@
         }).then(function(res) {
             setFeedback((res && res.msg) || '操作成功', 'ok');
             var data = res && res.data;
+            modified = false;
             loadTasks();
             if (!autoComplete && data && data.id) {
-                return loadRequisitionDetail(data.id);
+                return loadRequisitionDetail(data.id, null, true);
             }
             closePanels();
             return null;
         }).catch(function(err) {
             setFeedback((err && err.message) || '下推领料失败，请检查权限、超领原因或库存', 'err');
         }).finally(function() {
+            posting = false;
+            woPushPanel.inert = false;
+            updateBrowse();
             woCreateDraftBtn.disabled = false;
             woQuickCompleteBtn.disabled = false;
         });
@@ -774,7 +905,17 @@
 
     tabBtnPending.addEventListener('click', function() { switchTab('pending'); });
     tabBtnWorkOrders.addEventListener('click', function() { switchTab('work_orders'); });
-    warehouseFilter.addEventListener('change', loadTasks);
+    var appliedWarehouse = warehouseFilter.value;
+    warehouseFilter.addEventListener('change', function() {
+        var destination = warehouseFilter.value;
+        warehouseFilter.value = appliedWarehouse;
+        leaveTask(function() {
+            closePanels();
+            warehouseFilter.value = destination;
+            appliedWarehouse = destination;
+            loadTasks();
+        });
+    });
     searchFilter.addEventListener('input', function() {
         global.clearTimeout(searchFilter._timer);
         searchFilter._timer = global.setTimeout(loadTasks, 260);
@@ -792,14 +933,22 @@
     closeCameraBackdrop.addEventListener('click', stopBarcodeCamera);
     global.addEventListener('pagehide', stopBarcodeCamera);
 
+    if (prev) {
+        prev.addEventListener('click', function() { browseTask(-1); });
+        next.addEventListener('click', function() { browseTask(1); });
+        find.addEventListener('click', function() { browseTask(0); });
+        detailPanel.addEventListener('input', function(event) {
+            if (event.target !== findNo) markModified();
+        });
+    }
     detailBackBtn.addEventListener('click', function() {
-        closePanels();
-        loadTasks();
+        leaveTask(function() { closePanels(); loadTasks(); });
     });
     detailOverReasonInput.addEventListener('input', updateDetailVerifySummary);
     detailCompleteBtn.addEventListener('click', function() { submitComplete(false); });
     unscannedCancelBtn.addEventListener('click', function() {
         pendingCompletePayload = null;
+        updateBrowse();
         unscannedModal.hidden = true;
     });
     unscannedConfirmBtn.addEventListener('click', function() {
@@ -808,9 +957,9 @@
         }
     });
 
+    woPushPanel.addEventListener('input', markModified);
     woPushBackBtn.addEventListener('click', function() {
-        closePanels();
-        loadTasks();
+        leaveTask(function() { closePanels(); loadTasks(); });
     });
     woCreateDraftBtn.addEventListener('click', function() { submitWorkOrderPush(false); });
     woQuickCompleteBtn.addEventListener('click', function() { submitWorkOrderPush(true); });

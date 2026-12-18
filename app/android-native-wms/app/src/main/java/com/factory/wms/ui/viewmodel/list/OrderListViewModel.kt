@@ -70,9 +70,32 @@ data class ListUiState(
     val selectedOrder: MobileOrderDto? = null,
     val detail: ReceiptOrderDetail? = null,
     val detailError: String? = null,
+    val turning: Boolean = false,
+    val turnError: String? = null,
     val businessDate: String? = null,
     val warehouseName: String = ""
 )
+
+private fun MobileOrderDto.group(kind: ListKind): String {
+    val type = businessType.orEmpty().trim()
+    if (kind == ListKind.IN_ORDER) return type.ifBlank { "采购入库" }
+    return when (type) {
+        "", "生产出库", "requisition", "Android扫码出库" -> "领料单"
+        else -> type
+    }
+}
+
+internal fun ListUiState.adjacent(step: Int, number: String = ""): MobileOrderDto? {
+    val current = selectedOrder ?: return null
+    if (kind == ListKind.ALERT || current.id == null || warehouseId.isBlank()) return null
+    val group = orders.filter { it.id != null && it.warehouse == current.warehouse &&
+        it.group(kind) == current.group(kind) && (businessDate == null || it.date == businessDate) &&
+        (statusFilter == null || it.status == statusFilter) }.distinctBy { it.id }
+    val i = group.indexOfFirst { it.id == current.id }
+    if (i < 0) return null
+    if (number.isNotBlank()) return group.firstOrNull { it.orderNo.equals(number.trim(), ignoreCase = true) }
+    return if (step == 1 || step == -1) group.getOrNull(i + step) else null
+}
 
 class OrderListViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -117,7 +140,7 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
     /** 翻到下一页；已在加载中或已是最后一页则忽略。 */
     fun loadMore() {
         val s = _uiState.value
-        if (s.isLoadingMore || s.isLoading) return
+        if (s.isLoadingMore || s.isLoading || s.turning) return
         if (s.page >= s.totalPages) return
         load(reset = false)
     }
@@ -249,11 +272,66 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
         return Result.success(MobileOrderListData(orders.values.toList(), expected, totalPages = 1))
     }
 
+    // Keep the displayed detail until the destination is read and checked.
+    fun turnDetail(step: Int, number: String = "") {
+        val start = _uiState.value
+        val source = start.selectedOrder ?: return
+        if (start.turning || start.isLoading || detailJob?.isActive == true ||
+            start.kind == ListKind.ALERT || start.warehouseId.isBlank() ||
+            (step == 0 && number.isBlank())) return
+        val owner = RetrofitClient.sessionSnapshot().generation
+        val version = listVersion
+        val inbound = start.kind == ListKind.IN_ORDER
+        _uiState.value = start.copy(turning = true, turnError = null)
+        detailJob = viewModelScope.launch {
+            var state = start
+            fun valid() = listVersion == version && _uiState.value.selectedOrder == source &&
+                RetrofitClient.sessionSnapshot().generation == owner
+            fun fail(msg: String) {
+                if (valid()) _uiState.value = _uiState.value.copy(turning = false, turnError = msg)
+            }
+            var target = state.adjacent(step, number)
+            while (target == null && step >= 0 && state.businessDate == null && state.page < state.totalPages) {
+                val page = state.page + 1
+                val response = if (inbound) repository.getInOrderList(start.warehouseId, start.statusFilter, page = page)
+                               else repository.getOutOrderList(start.warehouseId, start.statusFilter, page = page)
+                currentCoroutineContext().ensureActive()
+                if (!valid()) return@launch
+                val data = response.getOrNull()
+                if (data == null || data.page != page || data.items.isEmpty()) {
+                    fail("列表有变化或网络异常，请刷新后重试")
+                    return@launch
+                }
+                state = _uiState.value.copy(orders = (state.orders + data.items).distinctBy { it.id },
+                    page = page, totalPages = data.totalPages, total = data.total)
+                _uiState.value = state
+                target = state.adjacent(step, number)
+            }
+            val destination = target
+            val id = destination?.id
+            if (id == null) {
+                fail(if (number.isBlank()) "已到当前范围的最后一张" else "当前范围内未找到该单号")
+                return@launch
+            }
+            val result = repository.getOverviewOrder(inbound, id, start.warehouseId)
+            currentCoroutineContext().ensureActive()
+            if (!valid()) return@launch
+            val detail = result.getOrNull()
+            if (detail == null || detail.number != destination.orderNo ||
+                (start.statusFilter != null && detail.status != start.statusFilter)) {
+                fail("单据变化或读取失败，请刷新列表")
+                return@launch
+            }
+            _uiState.value = _uiState.value.copy(selectedOrder = destination, detail = detail,
+                detailError = null, turning = false, turnError = null)
+        }
+    }
+
     fun closeDetail() {
         detailJob?.cancel()
         detailJob = null
         val s = _uiState.value
-        if (s.selectedOrder != null) _uiState.value = s.copy(selectedOrder = null, detail = null, detailError = null)
+        if (s.selectedOrder != null) _uiState.value = s.copy(selectedOrder = null, detail = null, detailError = null, turning = false, turnError = null)
     }
 
     fun openDetail(order: MobileOrderDto) {
@@ -265,7 +343,7 @@ class OrderListViewModel(application: Application) : AndroidViewModel(applicatio
         if (s.selectedOrder == order && detailJob?.isActive == true) return
         detailJob?.cancel()
         val owner = RetrofitClient.sessionSnapshot()
-        _uiState.value = s.copy(selectedOrder = order, detail = null, detailError = null)
+        _uiState.value = s.copy(selectedOrder = order, detail = null, detailError = null, turning = false, turnError = null)
         detailJob = viewModelScope.launch {
             val result = repository.getOverviewOrder(s.kind == ListKind.IN_ORDER, order.id, s.warehouseId)
             currentCoroutineContext().ensureActive()

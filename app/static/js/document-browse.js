@@ -10,8 +10,21 @@
         'sales/returns': 'in_order', 'subcontract/issue': 'subcontract_issue',
         'subcontract/receive': 'subcontract_receive'
     };
-    const match = path.match(/^\/(.+?)\/(add|new|\d+)(?:\/(?:edit|amend))?$/);
-    if (!match) return;
+    const subcontractEntry = /^\/(subcontract(?:_(?:issue|receive))?)$/.exec(path);
+    const match = (subcontractEntry && params.get('mode') === 'new' ?
+        [path,subcontractEntry[1],'new'] : null) || path.match(/^\/(.+?)\/(add|new|\d+)(?:\/(?:edit|amend))?$/);
+    if (!match) {
+        if (/^\/subcontract(?:[_/](?:issue|receive))?$/.test(path)) {
+            const entry = document.querySelector('button[data-bs-target="#addModal"]');
+            if (entry) {
+                const url = path.replace('/subcontract/', '/subcontract_') + '?mode=new';
+                entry.removeAttribute('data-bs-toggle');
+                entry.removeAttribute('data-bs-target');
+                entry.addEventListener('click', () => location.assign(preserveEmbeddedUrl(url)));
+            }
+        }
+        return;
+    }
     const key = routes[match[1]] || match[1];
     const extra = {
         sales_quote: '/sales/quotes', sales_shipment: '/sales/shipments',
@@ -58,7 +71,7 @@
             listAddress(document.referrer);
     }
     function business() {
-        if (match[1] === 'sales/returns') return '销售退货入库';
+        if (match[1] === 'sales/returns' || document.querySelector('#sales-return-form')) return '销售退货入库';
         if (match[1] === 'other_in_order') return '其他入库';
         if (match[1] === 'other_out_order') return '其他出库';
         return getDocumentBusinessType(mod);
@@ -149,10 +162,12 @@
         if (!candidate) return '';
         const paths = [mod.addUrl, '/work_order/add', '/sales/quotes/new', '/sales/shipments/new']
             .filter(value => value?.startsWith(root + '/'));
+        if (['subcontract','subcontract_issue','subcontract_receive'].includes(key)) paths.push(root);
         if (movement) paths.push('/other_' + key + '/add');
         if (key === 'in_order') paths.push('/sales/returns/new');
         if (!paths.includes(candidate)) return '';
         const url = new URL(candidate, location.origin);
+        if (candidate === root) url.searchParams.set('mode','new');
         const kind = params.get('nav_type');
         if (movement && ['purchase_in','product','product_in','other_in','sales_return','requisition',
             'sale','sales','other_out','purchase_return','return_out'].includes(kind)) url.searchParams.set('type',kind);
@@ -211,12 +226,197 @@
         }
     }
 
+    // The same workspace is mounted on old URLs and the canonical document URL.
+    function setupDocument(page) {
+        const body = document.getElementById('wmsDocumentBody');
+        const {layout, role, number, status} = page.dataset;
+        const kind = page.dataset.kind || (movement ? business() : '');
+        const names = {in_order:'入库单', out_order:'出库单', after_sale_out:'售后出库单',
+            adjustment:'库存调整单', check:'盘点单', transfer:'调拨单', opening_stock:'期初库存',
+            purchase_order:'采购订单', purchase_request:'采购申请单', sales:'销售订单',
+            sales_quote:'销售报价单', sales_shipment:'发货信息', work_order:'生产工单',
+            requisition:'工单领料单', bom:'BOM', mrp:'MRP 算料', subcontract:'委外订单',
+            subcontract_issue:'委外发料单', subcontract_receive:'委外收货单'};
+        const name = (kind && !['Android扫码出库','生产出库','requisition'].includes(kind)) ?
+            kind : (kind ? '领料单' : names[key]);
+        const title = [name,number].filter(Boolean).join(' · ');
+        const states = {pending:'草稿',draft:'草稿',completed:'已完成',closed:'已关闭',
+            cancelled:'已取消',confirmed:'已确认',partial:'部分完成',released:'已下达',in_progress:'生产中'};
+        page.querySelector('#wmsDocumentName').textContent = title;
+        page.querySelector('#wmsDocumentState').textContent = states[status] || '';
+        const edit = page.querySelector('[data-doc-edit]');
+        const view = page.querySelector('[data-doc-view]');
+        const create = page.querySelector('[data-doc-create]');
+        const editor = {opening_stock:'[onclick="saveDocument()"]',sales_quote:'#sales-quote-form',
+            sales_shipment:'#shipmentForm', work_order:'#workOrderEditForm',
+            adjustment:'[data-wms-save-complete]', check:'[data-wms-save]',
+            requisition:'[data-wms-save],[data-wms-save-complete]', transfer:'[data-wms-save],[data-wms-save-complete]',
+            bom:'[data-wms-save]'};
+        const explicitEdit = current && layout === 'view' && Array.from(body.querySelectorAll('a[href]')).find(a => {
+            const url = new URL(a.href,location.origin);
+            return url.origin === location.origin && (url.pathname === root + '/' + current + '/edit' ||
+                (movement && url.pathname === root + '/add' && url.searchParams.get('order_id') === current));
+        });
+        const localEdit = current && layout === 'shared' && editor[key] && body.querySelector(editor[key]);
+        const editing = current && (layout === 'form' || (localEdit && params.get('mode') === 'edit'));
+        const mode = !current ? '新增' : editing ? '编辑' : '查看';
+        if (layout === 'subcontract-new') {
+            const form = body.querySelector('#addModal');
+            if (form) {
+                body.dataset.entry = 'subcontract';
+                body.prepend(form);
+                form.classList.remove('fade','modal');
+                form.removeAttribute('aria-hidden');
+                form.removeAttribute('role');
+                form.querySelectorAll('[data-bs-dismiss="modal"]').forEach(button => {
+                    if (button.classList.contains('btn-close')) { button.remove(); return; }
+                    const back = document.createElement('a');
+                    back.href = mod.listUrl;
+                    back.className = button.className;
+                    back.textContent = '返回列表';
+                    back.dataset.wmsBack = '';
+                    button.replaceWith(back);
+                });
+            }
+        }
+        const globalBar = document.getElementById('cbGlobalActionBar');
+        if (globalBar) {
+            globalBar.querySelector('.cb-actionbar-spacer')?.remove();
+            page.appendChild(globalBar);
+            if (current) globalBar.querySelector('[data-wms-action="add"]')?.remove();
+            if (layout === 'form' && movement) {
+                const heading = body.querySelector('.page-header');
+                const back = heading?.querySelector('a[data-wms-back]');
+                if (back) {
+                    globalBar.appendChild(back);
+                    heading.querySelectorAll('[data-wms-save-and-new],button[onclick*="submitForm(true"]').forEach(button => {
+                        globalBar.appendChild(button);
+                    });
+                    if (!heading.querySelector('a,button:not([data-wms-save-complete]):not([data-wms-save])')) {
+                        heading.hidden = true;
+                    }
+                }
+            }
+        }
+        if (current && layout === 'view' && movement) {
+            body.classList.add('wms-movement-read');
+            if (explicitEdit) {
+                const table = body.querySelector('#itemTable');
+                table?.querySelectorAll('td.editable-cell').forEach(cell => cell.classList.remove('editable-cell'));
+                table?.querySelectorAll('input[type=checkbox]').forEach(node => { node.disabled = true; });
+                body.querySelectorAll('.order-toolbar .toolbar-btn,[onclick*="deleteItem("],[onclick*="deleteLine("]').forEach(node => {
+                    node.hidden = true;
+                    node.disabled = true;
+                });
+                // Prevent direct grid mutations in view mode, including paste and F2.
+                for (const event of ['paste','dblclick','beforeinput','keydown']) {
+                    table?.addEventListener(event, e => {
+                        if (e.type === 'keydown' && !['Delete','F2','Enter'].includes(e.key)) return;
+                        if (e.target.closest('a,button,th')) return;
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                    }, true);
+                }
+            }
+        }
+        page.querySelector('#wmsDocumentMode').textContent = mode;
+        page.dataset.mode = mode;
+        document.title = mode + ' · ' + title;
+        function changeMode(toEdit) {
+            const target = new URL(root + '/' + current,location.origin);
+            for (const k of ['nav_wh','nav_q','nav_type','nav_new','full']) {
+                if (params.has(k)) target.searchParams.set(k,params.get(k));
+            }
+            const list = sourceList();
+            if (list) target.searchParams.set('from_list',list.pathname + list.search);
+            if (toEdit) target.searchParams.set('mode','edit');
+            move(target.pathname + target.search);
+        }
+        if (editing) {
+            view.hidden = false;
+            view.onclick = () => changeMode(false);
+        } else if (key === 'subcontract' && body.querySelector('[data-bs-target="#editHeaderModal"]')) {
+            const headerEdit = body.querySelector('[data-bs-target="#editHeaderModal"]');
+            edit.hidden = false;
+            edit.onclick = () => headerEdit.click();
+        } else if (explicitEdit || localEdit) {
+            edit.hidden = false;
+            edit.onclick = () => changeMode(true);
+            if (explicitEdit) {
+                explicitEdit.hidden = true;
+                if (explicitEdit.closest('.dropdown-menu')) explicitEdit.closest('li')?.setAttribute('hidden','');
+            }
+        }
+        // Lock only the data-entry area. Existing print, view and workflow actions remain available.
+        if (localEdit && !editing) {
+            const section = {work_order:'#workOrderEditForm',sales_quote:'#sales-quote-form',
+                sales_shipment:'#shipmentForm',opening_stock:'.opening-doc',adjustment:'.adjust-page'}[key] || '.doc-page';
+            const scope = body.querySelector(section);
+            if (scope) {
+                scope.classList.add('wms-doc-preview');
+                const allowed = 'a,[data-wms-back],.wms-turn-bar *,[data-quote-action],#kyeReceipts,' +
+                    '[onclick*="print" i],[onclick*="preview" i],[onclick*="export" i],[data-bs-toggle="dropdown"],' +
+                    '[onclick*="revert" i],[onclick*="complete" i],.modal *';
+                const freeze = () => {
+                    for (const node of scope.querySelectorAll('input:not([type=hidden]),select,textarea,button,[contenteditable=true]')) {
+                        if (node.matches(allowed)) continue;
+                        if (node.tagName === 'BUTTON') node.hidden = true;
+                        else if (node.matches('input:not([type=checkbox]):not([type=radio]),textarea')) node.readOnly = true;
+                        else if (node.matches('select,input')) node.disabled = true;
+                        else node.contentEditable = 'false';
+                    }
+                };
+                freeze();
+                new MutationObserver(freeze).observe(scope,{childList:true,subtree:true});
+                scope.addEventListener('submit', event => {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                },true);
+                const actionBar = document.getElementById('cbGlobalActionBar');
+                if (actionBar) actionBar.hidden = true;
+            }
+        }
+        const addRoles = {in_order:['warehouse'],out_order:['warehouse'],after_sale_out:['warehouse'],
+            subcontract:['production'],subcontract_issue:['warehouse','production'],
+            subcontract_receive:['warehouse','production'],purchase_order:['purchase'], purchase_request:['purchase'],sales:['sales','warehouse'],
+            sales_quote:['sales','warehouse'],sales_shipment:['sales','warehouse'],work_order:['production','warehouse'],
+            requisition:['warehouse','production'],check:['warehouse'],transfer:['warehouse'],
+            adjustment:['warehouse'],bom:['production'],opening_stock:['warehouse']};
+        const productionIssue = role === 'production' && key === 'out_order' &&
+            ['领料单','Android扫码出库','生产出库','requisition'].includes(kind);
+        if (current && addRoles[key] && (role === 'admin' || productionIssue || addRoles[key].includes(role))) {
+            const type = {'采购入库':'purchase_in','产品入库':'product_in','其他入库':'other_in','销售退货入库':'sales_return',
+                '其他出库':'other_out','采购退货出库':'purchase_return','销售出库':'sale','领料单':'requisition'}[kind];
+            const path = key === 'sales_quote' || key === 'sales_shipment' ? root + '/new' : root + '/add';
+            const url = new URL(kind === '销售退货入库' ? '/sales/returns/new' : path,location.origin);
+            if (key.startsWith('subcontract')) {
+                url.pathname = root;
+                url.searchParams.set('mode','new');
+            }
+            if (type && !productionIssue) url.searchParams.set('type',type);
+            const warehouse = params.get('nav_wh') || sourceList()?.searchParams.get(whParam);
+            if (warehouse) url.searchParams.set(whParam,warehouse);
+            create.hidden = false;
+            create.onclick = () => move(url.pathname + url.search);
+        }
+        if (globalBar && current && !editing && localEdit) globalBar.hidden = true;
+        page.hidden = false;
+    }
+
     function mount() {
         const area = document.querySelector('.embedded-content') || document.querySelector('.main-content');
         if (!area || document.getElementById('wmsTurnPosition')) return;
         const other = document.querySelector('.other-order-navigation');
         const opening = document.querySelector('button[onclick*="navigateOpeningDoc"]')?.parentElement;
         let bar = document.querySelector('#cbGlobalActionBar .cb-doc-nav');
+        const page = document.getElementById('wmsDocumentPage');
+        if (page) {
+            if (bar) bar.remove();
+            if (other) other.remove();
+            if (opening) opening.replaceChildren();
+            bar = page.querySelector('.wms-turn-bar');
+            setupDocument(page);
+        }
         if (!bar) {
             bar = document.createElement('div');
             bar.className = 'cb-doc-nav wms-turn-bar no-print';

@@ -100,8 +100,8 @@ android {
         // 3.10.3(129)：128 已绑定已发布 APK 的摘要，新构建使用独立版本号。
         // 3.10.4(130)：修复仅重试测试时的原包核验，新构建独立登记摘要。
         // 3.10.5(131)：130 已登记摘要，补齐台账回归后使用独立版本号。
-        versionCode = 132
-        versionName = "3.10.6"
+        versionCode = 133
+        versionName = "3.10.7"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

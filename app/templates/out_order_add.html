@@ -91,6 +91,7 @@
 </style>
 {% endblock %}
 
+{% set document_layout = 'form' %}
 {% block content %}
 {% if is_other_out and can_create_out %}
 {% set _has_existing = order_id %}

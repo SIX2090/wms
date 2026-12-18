@@ -17,6 +17,9 @@
 </style>
 {% endblock %}
 
+{% if can_manage_subcontract and request is defined and request.args.get('mode') == 'new' %}
+{% set document_layout = 'subcontract-new' %}
+{% endif %}
 {% block content %}
 <div class="container-fluid">
     <div class="page-header">

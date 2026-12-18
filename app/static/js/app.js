@@ -1787,6 +1787,7 @@ function openAdd(module) {
 }
 
 function saveCurrentPage() {
+    if (document.getElementById('wmsDocumentPage')?.dataset?.mode === '查看') return;
     if (typeof window.submitForm === 'function') {
         try {
             if (window.submitForm.length >= 1) window.submitForm(false);
