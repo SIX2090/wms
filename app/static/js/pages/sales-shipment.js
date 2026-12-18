@@ -371,6 +371,7 @@
         save.disabled = true;
         try {
             const result = await WMS.api.post(form.dataset.save, data);
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(result.url);
             window.location.assign(result.url + (window.self === window.top ? '' : '?embedded=1'));
         } catch (err) {
             error.textContent = err.message || '保存失败，请核对后重试';

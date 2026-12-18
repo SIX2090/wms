@@ -231,10 +231,10 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="after-sale-out-add-config">{{ {
     "materials": materials,
     "customers": customers,
@@ -243,7 +243,7 @@
     "priceDimensionEnabled": price_dimension_enabled|default(false),
     "canEditAfterSaleOut": can_edit_after_sale_out
 }|tojson }}</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const _afterSaleAddCfgEl = document.getElementById('after-sale-out-add-config');
 const _afterSaleAddCfg = _afterSaleAddCfgEl ? JSON.parse(_afterSaleAddCfgEl.textContent || '{}') : {};
 const priceDimensionEnabled = !!_afterSaleAddCfg.priceDimensionEnabled;
@@ -683,6 +683,7 @@ async function submitForm() {
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
             if (!await completeSavedStockDocument('/after_sale_out', result)) return;
             showToast('售后出库已完成', 'success');
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/after_sale_out/' + result.id);
             setTimeout(function() { window.location.href = `/after_sale_out/${result.id}`; }, 400);
         } else {
             showToast('保存失败：' + ((result && result.msg) || '服务器响应无效，请重试'), 'danger');
@@ -697,14 +698,14 @@ async function submitForm() {
     }
 }
 
-document.addEventListener('click', function(e) {
+WmsSheet.listen(document, 'click', function(e) {
     if (activeDropdown && !e.target.closest('.material-input')) {
         activeDropdown.style.display = 'none';
         activeDropdown = null;
     }
 });
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
     if (initialItems.length) {
         initialItems.forEach(function(item) {
@@ -915,7 +916,7 @@ function setupCustomerSearch() {
     input.addEventListener('focus', function() { showCustomerDropdown(filterCustomers(this.value.trim().toLowerCase())); });
     input.addEventListener('input', function() { showCustomerDropdown(filterCustomers(this.value.trim().toLowerCase())); });
     input.addEventListener('keydown', function(event) { if (event.key === 'Escape') dropdown.style.display = 'none'; });
-    document.addEventListener('click', function(event) {
+    WmsSheet.listen(document, 'click', function(event) {
         if (!event.target.closest('.customer-input')) dropdown.style.display = 'none';
     });
 }

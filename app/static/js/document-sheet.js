@@ -1,0 +1,351 @@
+/* One document per tab. Keep the form, fields container and line grid alive.
+ * Server-rendered controls retain the business route's permissions and revision.
+ */
+(function () {
+    'use strict';
+    let life = new AbortController();
+    let ready = null;
+    const modules = new Set();
+    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|quantity-summary)\.js$/;
+    const get = (id, root = document) => root.querySelector('#' + id);
+
+    function listen(target, name, handler, options) {
+        if (name === 'DOMContentLoaded' && ready) {
+            ready.push(handler);
+            return;
+        }
+        const opts = typeof options === 'boolean' ? {capture:options} : options;
+        target.addEventListener(name,handler,{...opts,signal:life.signal});
+    }
+    function interval(fn, delay) {
+        const id = setInterval(fn,delay);
+        life.signal.addEventListener('abort', () => clearInterval(id), {once:true});
+        return id;
+    }
+    function attributes(old, fresh) {
+        for (const attr of Array.from(old.attributes)) old.removeAttribute(attr.name);
+        for (const attr of fresh.attributes) old.setAttribute(attr.name,attr.value);
+    }
+    function retain(old, fresh) {
+        if (!old || !fresh || old.tagName !== fresh.tagName) return;
+        old.onsubmit = null;
+        attributes(old, fresh);
+        old.replaceChildren(...fresh.childNodes);
+        fresh.replaceWith(old);
+    }
+    function between(from, to, root) {
+        const nodes = [];
+        for (let n=get(from,root)?.nextElementSibling; n && n.id !== to; n=n.nextElementSibling) nodes.push(n);
+        return nodes;
+    }
+
+    // Only start controllers explicitly marked by a matching server response.
+    // Never evaluate user-entered HTML, scripts in a table cell, or a login page.
+    function controller(node, token) {
+        const mark = node.previousSibling;
+        return mark?.nodeType === Node.COMMENT_NODE && mark.data === 'controller:' + token;
+    }
+    function library(src) {
+        const url = new URL(src,location.href);
+        if (url.origin !== location.origin || !/^\/static\/(js|cdn)\//.test(url.pathname)) throw Error('无效的单据组件');
+        if (modules.has(url.pathname) && !reload.test(url.pathname)) return;
+        return new Promise((resolve,reject) => {
+            const script = document.createElement('script');
+            script.src = url.href;
+            script.onload = () => { modules.add(url.pathname); script.remove(); resolve(); };
+            script.onerror = () => { script.remove(); reject(Error('单据组件加载失败，请刷新重试')); };
+            document.head.append(script);
+        });
+    }
+    async function start(scripts) {
+        for (const script of scripts) {
+            if (script.src) {
+                await library(script.getAttribute('src'));
+            } else {
+                const node = document.createElement('script');
+                // A fresh lexical scope for each set of page constants.
+                node.textContent = '{\n' + script.textContent + '\n}';
+                document.head.append(node);
+                node.remove();
+            }
+        }
+    }
+    function unload(body) {
+        life.abort();
+        document.getElementById('excelImportModal')?.remove();
+        window.wmsExcelImportExport = null;
+        life = new AbortController();
+        window.WMS.activeDocumentDraft?.destroy?.();
+        delete window.WMS.activeDocumentDraft;
+        body.querySelectorAll('input').forEach(input => input._flatpickr?.destroy());
+        body.querySelectorAll('.modal').forEach(modal => window.bootstrap?.Modal.getInstance(modal)?.dispose());
+        document.querySelectorAll('#cbGlobalActionBar,#cbDocumentSearchModal').forEach(el => el.remove());
+        between('sheetModules','sheetModulesEnd',document).forEach(el=>el.remove());
+        between('sheetStyles','sheetStylesEnd',document).forEach(el=>el.remove());
+    }
+
+    async function turn(destination, key, beforeCommit) {
+        const url = new URL(destination,location.origin);
+        if (url.origin !== location.origin) throw Error('无效的单据地址');
+        const token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('');
+        const response = await WMS.api.getResponse(url.pathname + url.search,{
+            cache:'no-store', headers:{'X-WMS-Sheet':token,Accept:'text/html'}
+        });
+        if (response.redirected || !response.headers.get('content-type')?.includes('text/html')) {
+            throw Error('单据状态或登录信息已变化，请刷新后重试');
+        }
+        const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+        const page = get('wmsDocumentPage'), incoming = get('wmsDocumentPage',doc);
+        const body = get('wmsDocumentBody'), fresh = get('wmsDocumentBody',doc);
+        if (!fresh || !incoming || incoming.dataset.sheetToken !== token || !incoming.dataset.sheetOwner ||
+            incoming.dataset.sheetOwner !== page.dataset.sheetOwner || incoming.dataset.role !== page.dataset.role ||
+            !get('sheetModulesEnd',doc)) throw Error('无法载入当前账号的单据，请重新登录或刷新');
+        const scripts = Array.from(doc.scripts).filter(s => controller(s,token));
+        const extras = between('sheetModules','sheetModulesEnd',doc);
+        for (const script of doc.scripts) {
+            if (script.type !== 'application/json' && (fresh.contains(script) || extras.includes(script)) &&
+                !scripts.includes(script)) throw Error('单据组件版本已变化，请刷新');
+        }
+        const revision = 'meta[name="document-revision"]';
+        const nextRevision = doc.querySelector(revision);
+        if (!nextRevision) throw Error('缺少单据版本，已保留原单');
+        const current = document.querySelector(revision);
+        document.querySelectorAll('script[src]').forEach(s=>modules.add(new URL(s.src).pathname));
+        prepare(fresh, key, incoming);
+        fresh.dataset.sheet = key;
+        beforeCommit();
+        unload(body);
+        attributes(current,nextRevision);
+        get('wmsDocumentMenu')?.remove();
+        const menu = get('wmsDocumentMenu',doc);
+        if (menu) document.head.append(menu);
+        for (const node of between('sheetStyles','sheetStylesEnd',doc)) get('sheetStylesEnd').before(node);
+        for (const node of extras) if (node.matches('script[type="application/json"]')) get('sheetModulesEnd').before(node);
+        for (const node of scripts) node.remove();
+        document.body.className = doc.body.className;
+        document.documentElement.dataset.batchManagement = doc.documentElement.dataset.batchManagement;
+        const bar = page.querySelector('.wms-turn-bar');
+        const position = get('wmsTurnPosition');
+        if (bar && position) {
+            position.dataset.rebind = '1';
+            position.textContent = '正在载入';
+            incoming.querySelector('.wms-turn-bar').replaceWith(bar);
+        }
+        delete incoming.dataset.sheetToken;
+        attributes(page,incoming);
+        page.replaceChildren(...incoming.childNodes);
+        page.inert = true;
+        for (const selector of ['[data-sheet-fields]','[data-sheet-lines]','[data-sheet-form]']) {
+            retain(body.querySelector(selector),fresh.querySelector(selector));
+        }
+        attributes(body,fresh);
+        body.replaceChildren(...fresh.childNodes);
+        body.inert = true;
+        history.replaceState(history.state,'',url.pathname + url.search);
+        window.WmsDocumentReturn?.changed?.();
+        ready = [];
+        try {
+            const required = Array.from(doc.scripts).filter(s=>s.src &&
+                /\/(?:quick-select|list-cache|quantity-summary|flatpickr\.min|flatpickr-dates)\.js$/.test(new URL(s.src).pathname));
+            await start(required);
+            await start(scripts);
+            initDocumentEntryMode();
+            insertGlobalActionBar();
+            window.WmsRefreshDropdowns?.();
+            body.querySelectorAll('table[data-detail-sort]').forEach(setupDetailRowSorting);
+            for (const run of ready) run.call(document,new Event('DOMContentLoaded'));
+            window.initFlatpickrDates?.(body);
+            window.WmsFieldSettings?.refresh();
+            window.WmsFillDown?.refresh?.();
+            window.WmsMountDocument();
+            window.frameElement?.dispatchEvent(new Event('wms:sheet-changed'));
+            body.scrollTop = 0;
+            window.scrollTo(0,0);
+        } finally {
+            ready = null;
+        }
+        return true;
+    }
+    // Bind authorised controls and read-only values to the same field positions.
+    const fieldOrder = {
+        out_order:'单据编号 日期 业务类型 领料部门 客户/领用单位 客户 供应商 领料人 经办人 退货人 仓库 库位 用途 合同编号 工程名称 备注',
+        in_order:'单据编号 日期 入库来源 供应商 客户 仓库 库位 备注',
+        purchase_order:'单据编号 采购日期 供应商 预计到货 备注',
+        purchase_request:'单据编号 申请日期 申请人 申请部门 紧急程度 期望到货 申请原因 备注',
+        after_sale_out:'单据编号 日期 客户名称 联系人 联系电话 仓库 库位 售后原因 原销售订单 原销售出库 责任归属 备注',
+        sales:'单据编号 订单日期 客户 交货日期 发货仓库 业务员 项目号 币别 结算方式 备注',
+        subcontract:'单据编号 委外日期 仓库 加工厂商 联系人 联系电话 交货期限 备注',
+        subcontract_issue:'发料单号 发料日期 委外加工单 仓库 加工厂商 库位 备注',
+        subcontract_receive:'收货单号 收货日期 委外加工单 仓库 加工厂商 库位 备注'
+    };
+    function fieldKey(label) {
+        const text = label.textContent.replace(/[：:*\s]/g,'').replace('（可选）','');
+        return ({采购单号:'单据编号',订单编号:'单据编号',出库日期:'日期',入库日期:'日期',
+            期望到货日期:'期望到货',原销售出库单:'原销售出库'})[text] || text;
+    }
+
+    const lineOrder = {
+        in_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 批次号 有效期 客供 合同编号 工程名称 备注',
+        out_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 合同编号 工程名称 备注',
+        purchase_order:'序号 物料编码 物料名称 规格 单位 数量 单价 金额 合同编号 工程名称 备注',
+        purchase_request:'序号 物料编码 物料名称 规格 单位 当前库存 数量 预估单价 预估金额 推荐供应商 合同编号 工程名称 备注',
+        sales:'序号 物料编码 物料名称 规格 单位 数量 含税单价 税率 未税金额 税额 含税金额 批次号 序列号 合同编号 工程名称 备注',
+        after_sale_out:'序号 物料编码 品牌 物料名称 规格 单位 当前库存 数量 单价 金额 备注'
+    };
+    function columns(grid,key,page,body) {
+        const head = grid.tHead?.rows[0];
+        if (!head || !lineOrder[key] || !['itemTable','materialTable'].includes(grid.id)) return;
+        const kind = page.dataset.kind || grid.dataset.businessType || body.querySelector('[name="business_type"]')?.value || '';
+        grid.dataset.sheetColumns = key + ':' + kind;
+        const order = lineOrder[key].split(' ');
+        const headers = Array.from(head.cells);
+        headers.forEach((cell,i) => {
+            const text = cell.textContent.trim();
+            const name = ({'序':'序号','采购数量':'数量','订单数量':'数量'})[text] || text;
+            const rank = order.indexOf(name);
+            if (rank >= 0 && !headers.some(h => h.dataset.sheetColumn === name)) cell.dataset.sheetColumn = name;
+            cell.dataset.sheetRank = rank < 0 ? order.length + i : rank;
+        });
+        // Reorder only the read-only cells. Leave source identifiers and action
+        // controls on the original DOM nodes for exports, labels and workflow actions.
+        if (grid.id !== 'itemTable' || (grid.querySelector('.editable-cell') &&
+            !body.querySelector('a[href*="order_id="],a[href*="/edit"]'))) return;
+        const indices = headers.map((_,i)=>i).sort((a,b)=>Number(headers[a].dataset.sheetRank)-Number(headers[b].dataset.sheetRank));
+        for (const row of grid.rows) {
+            const cells = Array.from(row.cells);
+            if (cells.length !== headers.length || cells.some(c=>c.colSpan!==1)) continue;
+            indices.forEach(i=>row.appendChild(cells[i]));
+        }
+    }
+
+    // Store preferences by business type and logical field, independently of
+    // the backend's column keys for entry, posting history and linked documents.
+    function preferences(table,state,write) {
+        if (!table.dataset.sheetColumns) return state;
+        const name = 'wms:sheet:fields:' + table.dataset.sheetColumns;
+        const ids = new Map();
+        for (const th of table.tHead.rows[0].cells) {
+            if (th.dataset.sheetColumn) ids.set(th.dataset.columnKey,th.dataset.sheetColumn);
+        }
+        if (write) {
+            const shared = {order:[],hidden:[],labels:{}};
+            for (const id of state.order) {
+                const field = ids.get(id);
+                if (!field) continue;
+                shared.order.push(field);
+                if (state.hidden.includes(id)) shared.hidden.push(field);
+                if (state.labels[id]) shared.labels[field] = state.labels[id];
+            }
+            localStorage.setItem(name,JSON.stringify(shared));
+            return state;
+        }
+        const shared = JSON.parse(localStorage.getItem(name) || 'null');
+        if (!Array.isArray(shared?.order) || !Array.isArray(shared.hidden)) return state;
+        const byName = new Map(Array.from(ids,([k,v])=>[v,k]));
+        const sorted = [...new Set(shared.order.map(field=>byName.get(field)).filter(Boolean))];
+        const rest = state.order.filter(k=>!sorted.includes(k));
+        state.order = sorted.concat(rest);
+        for (const id of sorted) {
+            const field = ids.get(id);
+            state.hidden = state.hidden.filter(k=>k!==id);
+            if (shared.hidden.includes(field) && field !== '序号') state.hidden.push(id);
+            if (typeof shared.labels?.[field] === 'string') state.labels[id] = shared.labels[field];
+            else delete state.labels[id];
+        }
+        return state;
+    }
+
+    function prepare(body, key, page) {
+        const existing = page.dataset.layout === 'view';
+        let form = body.querySelector('#addForm,#editForm,#purchaseOrderForm,#docForm,#adjustmentForm,#sales-quote-form,' +
+            '#shipmentForm,#sales-return-form,#workOrderAddForm,#workOrderEditForm,.opening-doc,[data-sheet-form]');
+        let fields = body.querySelector('[data-sheet-fields]') || form?.querySelector('.row');
+        if (form && key.startsWith('subcontract') && !existing) {
+            const parts = form.querySelectorAll(':scope > .row,:scope > .form-group');
+            if (parts.length) {
+                fields = document.createElement('div');
+                parts[0].before(fields);
+                parts.forEach(group => {
+                    if (group.matches('.row')) {
+                        fields.append(...group.children);
+                        group.remove();
+                    } else fields.append(group);
+                });
+            }
+        }
+        let grid = body.querySelector('[data-sheet-lines]') || body.querySelector('#materialTable,#docTable,#adjustmentTable,#openingGrid,#openingStockReadTable,#mrpRequirements');
+        if (!grid) grid = body.querySelector('#itemTable,#productTable') || form?.querySelector('table');
+        if (existing && fieldOrder[key] && !form?.hasAttribute('data-sheet-form')) {
+            fields = body.querySelector('.info-grid,.card-body > .row');
+            if (!fields && key.startsWith('subcontract_')) {
+                fields = body.querySelector('[data-movement-header]');
+                grid = body.querySelector('table');
+            }
+            if (fields && grid) {
+                form = document.createElement('form');
+                form.method = 'dialog';
+                const group = fields.closest('.order-info-card,.card') || fields;
+                const lineArea = grid.closest('.order-table-container') || grid.parentElement;
+                group.before(form);
+                form.append(fields);
+                if (group !== fields) {
+                    group.querySelector(':scope > .card-header,:scope > .card-header-custom')?.remove();
+                    if (!group.textContent.trim() && !group.querySelector('button,a,input')) group.remove();
+                }
+                if (!lineArea.querySelector('form') && !lineArea.closest('form')) {
+                    lineArea.querySelectorAll('button:not([type])').forEach(b=>b.type='button');
+                    form.append(lineArea);
+                }
+            }
+        }
+        if (form) form.dataset.sheetForm = '';
+        if (grid) {
+            grid.dataset.sheetLines = '';
+            columns(grid,key,page,body);
+        }
+        if (!fields) return;
+        fields.dataset.sheetFields = '';
+        if (!fieldOrder[key]) return;
+        fields.classList.add('sheet-fields');
+        const order = fieldOrder[key].split(' ');
+        for (const item of Array.from(fields.children)) {
+            const label = item.querySelector('.info-label,label,strong');
+            if (!label) continue;
+            const name = fieldKey(label);
+            item.dataset.sheetField = name;
+            const index = order.indexOf(name);
+            item.style.order = index < 0 ? order.length : index;
+            if (existing && !item.querySelector('input,select,textarea')) {
+                let value = item.querySelector('.info-value');
+                if (!value) {
+                    value = document.createElement('div');
+                    while (label.nextSibling) value.append(label.nextSibling);
+                    item.append(value);
+                }
+                label.textContent = name;
+                label.className = 'form-label';
+                value.classList.add('sheet-value');
+                if (value.childElementCount === 0) value.textContent = value.textContent.trim();
+                else {
+                    if (value.firstChild?.nodeType === Node.TEXT_NODE) value.firstChild.data = value.firstChild.data.trimStart();
+                    if (value.lastChild?.nodeType === Node.TEXT_NODE) value.lastChild.data = value.lastChild.data.trimEnd();
+                }
+            }
+        }
+    }
+
+    function bind(key) {
+        const body = get('wmsDocumentBody');
+        if (body && !body.hasAttribute('data-sheet')) {
+            prepare(body,key,get('wmsDocumentPage'));
+            body.dataset.sheet = key;
+        }
+    }
+    let writes = 0;
+    function beginWrite() {
+        writes++;
+        return () => { writes--; };
+    }
+    window.WmsSheet = {listen,interval,bind,turn,preferences,beginWrite,
+        get writing(){return writes > 0;},get signal(){return life.signal;}};
+})();

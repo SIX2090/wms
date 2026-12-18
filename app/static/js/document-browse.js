@@ -1,6 +1,7 @@
 /* Continuous document browsing. Existing forms retain their own save/post routines. */
-(function () {
+(function mountDocument() {
     'use strict';
+    window.WmsMountDocument = mountDocument;
     const path = location.pathname.replace(/\/$/, '');
     const params = new URLSearchParams(location.search);
     const routes = {
@@ -113,6 +114,7 @@
     }
     function discard() {
         window.WMS?.activeDocumentDraft?.clear?.();
+        if (window.frameElement) window.parent.WmsTabs?.clearDirty?.(window);
         edited = false;
     }
     function confirmLeave(continueTo) {
@@ -134,7 +136,7 @@
             const choice = event.target.closest('button')?.value;
             if (!choice) return;
             dialog.close();
-            if (choice === 'discard') { discard(); continueTo(); }
+            if (choice === 'discard') { continueTo(true); }
             if (choice === 'save') {
                 pending = true;
                 try {
@@ -148,14 +150,44 @@
         document.body.appendChild(dialog);
         dialog.showModal();
     }
-    function move(url) {
+    async function switchSheet(url, abandon = false, savedRecord = false) {
         if (turning) return;
-        confirmLeave(() => {
-            turning = true;
-            const target = preserveEmbeddedUrl(url);
+        const target = preserveEmbeddedUrl(url);
+        const body = document.getElementById?.('wmsDocumentBody');
+        if (!body || !window.WmsSheet) {
+            if (abandon) discard();
             window.WmsDocumentReturn?.switching(target);
             location.replace(target);
-        });
+            return;
+        }
+        const page = document.getElementById('wmsDocumentPage');
+        turning = true;
+        body.inert = page.inert = true;
+        page.setAttribute('aria-busy','true');
+        ++generation;
+        let committed = false;
+        try {
+            await WmsSheet.turn(target,key,() => {
+                if (abandon) discard();
+                committed = true;
+            });
+        } catch (error) {
+            if (committed || savedRecord) {
+                // Never leave a half-mounted form or an already saved draft available for resubmission.
+                window.WmsDocumentReturn?.switching(target);
+                location.replace(target);
+                return;
+            }
+            showToast(error.message || '单据加载失败，请刷新重试','danger');
+        } finally {
+            body.inert = page.inert = false;
+            page.removeAttribute('aria-busy');
+            turning = false;
+        }
+    }
+    function move(url) {
+        if (window.WmsSheet?.writing) return showToast('请等待当前操作完成','warning');
+        if (!turning) confirmLeave(abandon => switchSheet(url,abandon));
     }
     function blankAddress() {
         const candidate = params.get('nav_new');
@@ -254,11 +286,12 @@
             bom:'[data-wms-save]'};
         const explicitEdit = current && layout === 'view' && Array.from(body.querySelectorAll('a[href]')).find(a => {
             const url = new URL(a.href,location.origin);
-            return url.origin === location.origin && (url.pathname === root + '/' + current + '/edit' ||
+            return url.origin === location.origin && (a.hasAttribute('data-sheet-edit') ||
+                url.pathname === root + '/' + current + '/edit' ||
                 (movement && url.pathname === root + '/add' && url.searchParams.get('order_id') === current));
         });
         const localEdit = current && layout === 'shared' && editor[key] && body.querySelector(editor[key]);
-        const editing = current && (layout === 'form' || (localEdit && params.get('mode') === 'edit'));
+        const editing = current && (layout === 'form' || body.querySelector('#saveSubcontractHeader') || (localEdit && params.get('mode') === 'edit'));
         const mode = !current ? '新增' : editing ? '编辑' : '查看';
         if (layout === 'subcontract-new') {
             const form = body.querySelector('#addModal');
@@ -310,7 +343,7 @@
                 });
                 // Prevent direct grid mutations in view mode, including paste and F2.
                 for (const event of ['paste','dblclick','beforeinput','keydown']) {
-                    table?.addEventListener(event, e => {
+                    if (table) WmsSheet.listen(table, event, e => {
                         if (e.type === 'keydown' && !['Delete','F2','Enter'].includes(e.key)) return;
                         if (e.target.closest('a,button,th')) return;
                         e.preventDefault();
@@ -322,6 +355,8 @@
         page.querySelector('#wmsDocumentMode').textContent = mode;
         page.dataset.mode = mode;
         document.title = mode + ' · ' + title;
+        const crumb = document.querySelector('#wmsBreadcrumbList [aria-current="page"]');
+        if (crumb) crumb.textContent = title;
         function changeMode(toEdit) {
             const target = new URL(root + '/' + current,location.origin);
             for (const k of ['nav_wh','nav_q','nav_type','nav_new','full']) {
@@ -335,10 +370,6 @@
         if (editing) {
             view.hidden = false;
             view.onclick = () => changeMode(false);
-        } else if (key === 'subcontract' && body.querySelector('[data-bs-target="#editHeaderModal"]')) {
-            const headerEdit = body.querySelector('[data-bs-target="#editHeaderModal"]');
-            edit.hidden = false;
-            edit.onclick = () => headerEdit.click();
         } else if (explicitEdit || localEdit) {
             edit.hidden = false;
             edit.onclick = () => changeMode(true);
@@ -367,8 +398,10 @@
                     }
                 };
                 freeze();
-                new MutationObserver(freeze).observe(scope,{childList:true,subtree:true});
-                scope.addEventListener('submit', event => {
+                const observer = new MutationObserver(freeze);
+                observer.observe(scope,{childList:true,subtree:true});
+                WmsSheet.signal.addEventListener('abort', () => observer.disconnect(), {once:true});
+                WmsSheet.listen(scope,'submit', event => {
                     event.preventDefault();
                     event.stopImmediatePropagation();
                 },true);
@@ -404,8 +437,9 @@
     }
 
     function mount() {
+        window.WmsSheet?.bind(key);
         const area = document.querySelector('.embedded-content') || document.querySelector('.main-content');
-        if (!area || document.getElementById('wmsTurnPosition')) return;
+        if (!area || document.querySelector('#wmsTurnPosition:not([data-rebind])')) return;
         const other = document.querySelector('.other-order-navigation');
         const opening = document.querySelector('button[onclick*="navigateOpeningDoc"]')?.parentElement;
         let bar = document.querySelector('#cbGlobalActionBar .cb-doc-nav');
@@ -424,26 +458,29 @@
             else if (opening) opening.replaceChildren(bar);
             else area.prepend(bar);
         }
-        const label = document.createElement('span');
+        const label = document.getElementById('wmsTurnPosition') || document.createElement('span');
+        delete label.dataset.rebind;
         label.id = 'wmsTurnPosition';
         label.setAttribute('aria-live','polite');
         label.className = 'small text-muted';
-        bar.replaceChildren(label);
+        bar.querySelectorAll('button:not([data-turn])').forEach(button => button.remove());
+        if (!bar.contains(label)) bar.replaceChildren(label);
         bar.setAttribute('aria-label','单据导航');
         for (const [name,text,icon] of [['search','查找单据','search'],['first','首张','chevron-bar-left'],
             ['prev','上一张','chevron-left'],['next','下一张','chevron-right'],['last','末张','chevron-bar-right']]) {
-            const btn = document.createElement('button');
+            const btn = bar.querySelector('[data-turn="' + name + '"]') || document.createElement('button');
             btn.type = 'button';
             btn.className = 'btn btn-sm btn-outline-secondary cb-doc-nav-btn';
             btn.dataset.turn = name;
             btn.title = text;
             btn.innerHTML = '<i class="bi bi-' + icon + '"></i> ' + text;
-            if (name === 'search') btn.addEventListener('click', () => showDocumentSearchModal(mod));
+            if (name === 'search') btn.onclick = () => showDocumentSearchModal(mod);
             else {
                 controls[name] = btn;
-                btn.addEventListener('click', () => refresh(name));
+                btn.disabled = true;
+                btn.onclick = () => refresh(name);
             }
-            bar.appendChild(btn);
+            if (!bar.contains(btn)) bar.appendChild(btn);
         }
         if (params.get('nav_q')) {
             const reset = document.createElement('button');
@@ -466,20 +503,53 @@
             warehouse.value = preferred;
             warehouse.dispatchEvent(new Event('change', {bubbles:true}));
         }
-        document.addEventListener('input',changed,true);
-        document.addEventListener('change',changed,true);
-        document.addEventListener('click', event => {
+        const listen = window.WmsSheet?.listen || ((el,...args) => el.addEventListener(...args));
+        listen(document,'input',changed,true);
+        listen(document,'change',changed,true);
+        listen(document,'click', event => {
             if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey ||
-                !event.target.closest('a[data-wms-back]') || !dirty()) return;
+                !event.target.closest('a[data-wms-back]')) return;
+            if (turning || pending || window.WmsSheet?.writing) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                showToast('请等待当前操作完成','warning');
+                return;
+            }
+            if (!dirty()) return;
             const link = event.target.closest('a[data-wms-back]');
             event.preventDefault();
             event.stopImmediatePropagation();
-            confirmLeave(() => link.click());
+            confirmLeave(abandon => { if (abandon) discard(); link.click(); });
         },true);
         refresh();
     }
 
-    window.WmsDocumentBrowse = {key, query, open};
+    function saved(url) {
+        const target = new URL(url || location.pathname,location.origin);
+        if (target.origin !== location.origin) return;
+        if (target.pathname !== root && !target.pathname.startsWith(root + '/') &&
+            !['/other_in_order/add','/other_out_order/add','/sales/returns/new'].includes(target.pathname)) {
+            location.assign(preserveEmbeddedUrl(target.pathname + target.search));
+            return;
+        }
+        const savedRecord = /^\d+$/.test(target.pathname.split('/').pop());
+        if (savedRecord) {
+            const source = sourceList();
+            if (source) target.searchParams.set('from_list',source.pathname + source.search);
+            for (const name of ['nav_q','nav_wh','nav_type','nav_new','full']) {
+                if (params.has(name)) target.searchParams.set(name,params.get(name));
+            }
+            if (!current && !source && !params.has('order_id')) {
+                target.searchParams.set('nav_new',path);
+                if (params.has('type')) target.searchParams.set('nav_type',params.get('type'));
+                if (scopeWarehouse()) target.searchParams.set('nav_wh',scopeWarehouse());
+            }
+        }
+        edited = false;
+        return switchSheet(target.pathname + target.search,false,true);
+    }
+    window.WmsDocumentBrowse = {key, query, open, saved};
+    window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});
 })();

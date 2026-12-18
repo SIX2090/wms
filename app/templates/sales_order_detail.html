@@ -540,7 +540,7 @@
   "reopenSalesOrderUrl": url_for("reopen_sales_order", id=order.id),
   "aiAnomalyUrl": url_for("api_ai_sales_order_anomaly_analysis", id=order.id)
 }|tojson }}</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 function getSalesOrderDetailConfig() {
   const el = document.getElementById('sales-order-detail-config');
   return el ? JSON.parse(el.textContent || '{}') : {};
@@ -713,9 +713,9 @@ function showAiAnomalyAnalysis() {
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.salesOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

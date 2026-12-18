@@ -440,20 +440,20 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
 
 {% block extra_js %}
 {% if doc_type == 'requisition' and g is defined and (g.project_requisition_saved or g.project_requisition_latest) %}
-<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
 {% endif %}
 {% if doc_type in ['check', 'requisition'] and can_save and not readonly %}
-<script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if doc_type == 'requisition' %}
-<script src="{{ url_for('static', filename='js/material-code-paste.js') }}?v={{ static_asset_version('js/material-code-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-code-paste.js') }}?v={{ static_asset_version('js/material-code-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
-<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-picker-keyboard.js') }}?v={{ static_asset_version('js/material-picker-keyboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="docFormConfigData">{
     "docType": {{ doc_type | tojson }},
     "saveUrl": {{ save_url | tojson }},
@@ -470,7 +470,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
     "existingItems": {{ existing_items | tojson }},
     "canPaste": {{ (doc_type in ['check', 'requisition'] and can_save and not readonly) | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const docFormConfig = JSON.parse(document.getElementById('docFormConfigData').textContent);
 const docType = docFormConfig.docType;
 const saveUrl = docFormConfig.saveUrl;
@@ -1135,6 +1135,7 @@ function submitForm(completeAfterSave) {
                 showToast('保存成功', 'success');
                 setTimeout(() => {
                     const url = detailUrl + '/' + res.id;
+                    if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(url);
                     window.location.href = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(url) : url;
                 }, 500);
                 return;
@@ -1195,6 +1196,7 @@ function runComplete(actionUrl, force, orderId, confirmationToken, revision, pos
                 submitForm.completed = true;
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast(done.msg || '操作成功', 'success');
+                if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(detailUrl + '/' + orderId);
                 setTimeout(() => {
                     if (docType === 'requisition') {
                         const params = new URLSearchParams();
@@ -1501,8 +1503,8 @@ function refreshWarehouses() {
     return WMS.selectOptions.refresh({url: '/warehouse/api/list', itemsKey: 'warehouses', targets: targets})
         .catch(function() {});
 }
-document.addEventListener('click', function(e) { if (activeDropdown && !e.target.closest('.material-input')) hideDropdown(); });
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'click', function(e) { if (activeDropdown && !e.target.closest('.material-input')) hideDropdown(); });
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
     if (docFormConfig.canPaste) {
     WMS.bindQuantityColumnPaste('docTableBody', docType === 'check' ? '.actual-stock' : '.line-qty',

@@ -84,7 +84,7 @@
             parent.WmsTabs.openFrom(anchor.getAttribute('href'), anchor.textContent.trim(), window);
         });
     }
-    const current = address(location.href);
+    let current = address(location.href);
     if (!owner) return;
     if (!current) {
         if (frame) frame.wmsReturn = null;
@@ -172,6 +172,13 @@
 
     // First/previous/next/last and document search replace the current detail.
     window.WmsDocumentReturn = {
+        changed() {
+            const next = address(location.href);
+            if (!next) return;
+            if (originTab?.detail === current) originTab.detail = next;
+            current = state.url = next;
+            history.replaceState({...history.state,wmsReturn:state}, '');
+        },
         switching(destination) {
             if (frame) state.switching = true;
             else if (address(destination)) {

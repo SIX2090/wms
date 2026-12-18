@@ -1,6 +1,7 @@
 {% set h5_app = current_user.is_authenticated and request.args.get('embedded') != '1' and (request.endpoint in ('mobile_home', 'mobile_profile', 'mobile_scan', 'mobile_material_detail', 'mobile_connect') or request.args.get('mobile') == '1') -%}
 {% set system_name = 'WMS' if h5_app else '制造业务管理系统' -%}
 {% set inline_shell_actions = not (strict_material_scripts|default(false) or (request.endpoint == 'add_material' and request.args.get('embedded') == '1')) -%}
+{% set sheet_token = request.headers.get('X-WMS-Sheet', '') if document_layout is defined and request is defined and request.headers is defined else '' %}
 <!DOCTYPE html>
 <html lang="zh-CN" data-batch-management="{{ 'on' if batch_management_enabled else 'off' }}">
 <head>
@@ -27,6 +28,7 @@
     <!-- CSRF Token -->
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="document-revision" content="{{ (document_revision|default({}, true)).get('token', '') }}" data-prefixes="{{ (document_revision|default({}, true)).get('prefixes', '') }}">
+    {% if not sheet_token %}
     <script src="{{ url_for('static', filename='js/document-edit-guard.js') }}?v={{ static_asset_version('js/document-edit-guard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <!-- Bootstrap 5 CSS (本地) -->
     <link href="{{ url_for('static', filename='cdn/bootstrap-5.3.0.min.css') }}" rel="stylesheet">
@@ -356,7 +358,15 @@
     <link href="{{ url_for('static', filename='css/shell.css') }}?v={{ static_asset_version('css/shell.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
     <script defer src="{{ url_for('static', filename='js/pages/shell-navigation.js') }}?v={{ static_asset_version('js/pages/shell-navigation.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% if h5_app %}<link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-app.css') }}?v={{ static_asset_version('css/mobile-app.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">{% endif %}
+    {% endif %}
+    {% if document_layout is defined %}
+    <script src="{{ url_for('static', filename='js/document-sheet.js') }}?v={{ static_asset_version('js/document-sheet.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/document-sheet.css') }}?v={{ static_asset_version('css/document-sheet.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+    <meta id="sheetStyles">
+    {% endif %}
     {% block extra_css %}{% endblock %}
+    {% if document_layout is defined %}<meta id="sheetStylesEnd">{% endif %}
+    {% if not sheet_token %}
     <!-- BUG-2026-07-31-001: 定时刷新 CSRF token（每 25 分钟，寿命 8 小时），避免长会话过期 -->
     <script>
     (function() {
@@ -404,12 +414,14 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/copyright.css') }}?v={{ static_asset_version('css/copyright.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
     {% include '_button_theme.html' %}
+    {% endif %}
 </head>
 {% if not h5_app %}
 <body class="{% block body_class %}{% endblock %}{% if request.args.get('embedded') == '1' %} embedded-page{% endif %}">
 {% else %}
 <body class="{{ self.body_class() }} mobile-app-page">
 {% endif %}
+    {% if not sheet_token %}
     {% if h5_app %}{% set h5_page_title = self.mobile_title()|striptags %}{% include '_mobile_app_header.html' %}{% endif %}
     <header class="mobile-topbar no-print">
         <button type="button" class="mobile-menu-toggle" id="mobileMenuToggle" aria-label="主菜单" aria-controls="appSidebar" aria-expanded="false" {% if inline_shell_actions %}onclick="toggleMobileSidebar()"{% else %}data-material-shell-action="toggleMobileSidebar"{% endif %}>
@@ -984,12 +996,14 @@
             <nav aria-label="面包屑" class="wms-breadcrumb no-print" id="wmsBreadcrumb" hidden>
                 <ol class="breadcrumb" id="wmsBreadcrumbList"></ol>
             </nav>
+    {% endif %}
             {% if document_layout is defined %}
             {% include '_document_page.html' %}
             <section id="wmsDocumentBody" aria-labelledby="wmsDocumentName">
             {% endif %}
             {% block content %}{% endblock %}
             {% if document_layout is defined %}</section>{% endif %}
+    {% if not sheet_token %}
         </div>
     </div>
     </div><!-- end app-wrapper -->
@@ -1149,6 +1163,7 @@
     <script src="{{ url_for('static', filename='js/pages/material-shell-actions.js') }}?v={{ static_asset_version('js/pages/material-shell-actions.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% endif %}
     <script src="{{ url_for('static', filename='js/select-refresh.js') }}?v={{ static_asset_version('js/select-refresh.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+    {% endif %}
     {% if uses_list_cache|default(false) %}
     <script src="{{ url_for('static', filename='js/list-cache.js') }}?v={{ static_asset_version('js/list-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% endif %}
@@ -1168,7 +1183,9 @@
     {% if uses_date_picker|default(false) %}
     <script src="{{ url_for('static', filename='cdn/flatpickr.min.js') }}"></script>
     {% endif %}
+    {% if document_layout is defined %}<template id="sheetModules"></template>{% endif %}
     {% block extra_js %}{% endblock %}
+    {% if document_layout is defined %}<template id="sheetModulesEnd"></template>{% endif %}
     {% if uses_date_picker|default(false) %}
     <script src="{{ url_for('static', filename='js/pages/flatpickr-dates.js') }}?v={{ static_asset_version('js/pages/flatpickr-dates.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% endif %}

@@ -897,14 +897,15 @@ def register_subcontract_routes(app):
             db.session.add(order)
             try:
                 db.session.flush()
-                stage_document_response({'status': 'success'})
+                result = {'status': 'success', 'id': order.id}
+                stage_document_response(result)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
             log_operation('新建委外单', f'委外单：{order_no}', 'subcontract', order.id)
-            return jsonify({'status': 'success'})
+            return jsonify(result)
         except Exception as e:
             db.session.rollback()
             return api_error('操作失败，请稍后重试')
@@ -2067,9 +2068,12 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
-        if request.args.get('full') == '1':
+        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
+                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
+                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
             return render_template('subcontract_movement_detail.html', caption='委外发料单',
-                                   number=issue.issue_no, module='subcontract_issue', rows=rows)
+                                   number=issue.issue_no, module='subcontract_issue',
+                                   movement=issue, rows=rows[1:])
         rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_issue/{issue.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']
@@ -2839,9 +2843,12 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
-        if request.args.get('full') == '1':
+        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
+                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
+                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
             return render_template('subcontract_movement_detail.html', caption='委外收货单',
-                                   number=receive.receive_no, module='subcontract_receive', rows=rows)
+                                   number=receive.receive_no, module='subcontract_receive',
+                                   movement=receive, rows=rows[1:])
         rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_receive/{receive.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']

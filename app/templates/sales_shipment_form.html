@@ -128,5 +128,5 @@
 </dialog>
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}"></script>
 {% endblock %}

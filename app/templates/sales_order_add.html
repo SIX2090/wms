@@ -216,18 +216,18 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/pages/sales-batch-dialog.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-batch-dialog.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script type="application/json" id="sales-order-add-config">{{ {
     "materials": materials,
     "defaultTaxRate": default_tax_rate|default(0.13),
     "addUrl": url_for("sales_order_add"),
     "addPageUrl": url_for("sales_order_add_page")
 }|tojson }}</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 (function() {
     var _salesAddCfgEl = document.getElementById('sales-order-add-config');
     var _salesAddCfg = _salesAddCfgEl ? JSON.parse(_salesAddCfgEl.textContent || '{}') : {};
@@ -511,6 +511,10 @@
             if (result && result.status === 'success') {
                 succeeded = true;
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
+                if (window.WmsDocumentBrowse?.saved) {
+                    if (result.warnings?.length) showToast(result.warnings.join(' '), 'warning', 5000);
+                    return window.WmsDocumentBrowse.saved(saveAndNew ? _addPageUrl : '/sales/' + result.id);
+                }
                 if (result.warnings && result.warnings.length) {
                     // STOCK-TRUTH-P16：库存缺口软警告（不阻断）——展示后延迟跳转
                     showToast(result.warnings[0], 'warning', 5000);
@@ -787,7 +791,7 @@
         }
     };
 
-    document.addEventListener('click', function(e) {
+    WmsSheet.listen(document, 'click', function(e) {
         if (activeDropdown && !e.target.closest('.material-input')) {
             activeDropdown.style.display = 'none';
             activeDropdown = null;

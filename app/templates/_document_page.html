@@ -2,7 +2,7 @@
 {% set record = order|default(quote|default(row|default(adjustment|default(editing_doc|default(doc|default(run|default(none))))))) %}
 {% set display_number = (record.order_no or record.request_no or record.work_order_no or record.quote_no or record.doc_no or record.run_no or record.waybill or record.adjustment_no or (("发货记录 #" ~ record.id) if record.shipped_on is defined else "")) if record else '' %}
 {% set doc_status = record.status if record else status|default('') %}
-<div id="wmsDocumentPage" data-layout="{{ document_layout }}" class="no-print" hidden
+<div id="wmsDocumentPage" data-layout="{{ document_layout }}" {% if sheet_token %}data-sheet-token="{{ sheet_token }}"{% endif %} data-sheet-owner="{{ current_user.id|default('') if current_user is defined else '' }}" class="no-print" hidden
      data-role="{{ current_user.role if current_user is defined else '' }}"
      data-kind="{{ record.business_type|default('') if record else '' }}"
      data-number="{{ display_number or number|default('') or order_no|default('') or doc_no|default('') or request_no|default('') or adjustment_no|default('') }}"

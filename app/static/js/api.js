@@ -171,7 +171,9 @@
         if (options.cache) {
             fetchOpts.cache = options.cache;
         }
-        return fetch(url, fetchOpts)
+        var requestPromise = fetch(url, fetchOpts);
+        var finishWrite = method !== 'GET' && window.WmsSheet?.beginWrite?.();
+        var result = requestPromise
         .then(function(response) {
             // 401/419: 会话过期
             if (response.status === 401 || response.status === 419) {
@@ -228,6 +230,7 @@
             };
             throw err;
         });
+        return finishWrite ? result.finally(finishWrite) : result;
     }
 
     // 调用方按接口条数分批后，还需满足 app.py 的 QUERY_STRING_MAX_LENGTH。

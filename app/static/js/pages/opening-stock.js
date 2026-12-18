@@ -1,3 +1,4 @@
+{
 const OPENING_DOC = window.__OPENING_DOC__ || null;
 // BUG-2026-09-16-012：物料不再整库内嵌（Material.query.all() 全量塞页面，
 // 物料上千时首屏卡死，R1）。改为「服务端搜索 + 本地缓存」：
@@ -855,6 +856,7 @@ function saveDocument() {
                 // 新建成功后跳到详情页，这样首/上/下/末 和删除按钮都立即可用
                 const newId = data.doc_id;
                 setTimeout(() => {
+                    if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
                     if (newId) window.location.href = '/opening_stock/' + newId;
                     else window.location.reload();
                 }, 700);
@@ -1149,6 +1151,7 @@ async function doPasteImport(text, feedback, isCurrent) {
                 showToast((data.msg || '期初库存已导入') + warn, 'success');
                 const newId = data.doc_id;
                 setTimeout(() => {
+                    if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
                     if (newId) window.location.href = '/opening_stock/' + newId;
                     else window.location.reload();
                 }, 700);
@@ -1293,13 +1296,13 @@ function renderSummary() {
     }).join('');
 }
 
-document.addEventListener('click', event => {
+WmsSheet.listen(document, 'click', event => {
     if (!event.target.closest('#materialMenu') && !event.target.closest('.code-cell')) {
         closeMaterialMenu();
     }
 });
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     PASTE_CONTEXT_FIELDS.forEach(function(id) {
         const el = document.getElementById(id);
         if (!el) return;
@@ -1330,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', function() {
 // P1-D：关页/刷新前把待写草稿立刻落盘。
 // 键入是防抖 400ms 的，用户敲完最后一个数立刻刷新的场景下定时器还没触发，
 // 这时只能靠 beforeunload/pagehide 补一刀——否则"防丢"在最后一步最该丢。
-window.addEventListener('beforeunload', function() {
+WmsSheet.listen(window, 'beforeunload', function() {
     if (draftSaveTimer) {
         clearTimeout(draftSaveTimer);
         draftSaveTimer = null;
@@ -1338,7 +1341,7 @@ window.addEventListener('beforeunload', function() {
     }
 });
 // pagehide 兜移动端：iOS Safari 等场景 beforeunload 不一定触发
-window.addEventListener('pagehide', function() {
+WmsSheet.listen(window, 'pagehide', function() {
     if (draftSaveTimer) {
         clearTimeout(draftSaveTimer);
         draftSaveTimer = null;
@@ -1632,4 +1635,5 @@ function initOpeningStockDocumentGrid() {
             clear: clearDraft
         };
     }
+}
 }

@@ -77,3 +77,33 @@ def test_edit_draft_keeps_id_stock_and_version_guard(query_case):
     assert stale.status_code == 409 and stale.json['code'] == 'DOCUMENT_EDIT_CONFLICT', stale.json
     w.db.session.expire_all()
     assert draft.remark == '原单编辑测试' and material.stock == stock
+
+
+def test_sheet_turn_returns_only_current_authorized_controls(query_case):
+    client, user = query_case[:2]
+    out = outbound(query_case, 'SHEET-DRAFT', '领料单', state='pending')
+    url = f'/out_order/{out.id}'
+    headers = {'X-WMS-Sheet': 'b71cd4129320', 'Accept': 'text/html'}
+    for mode in ('', '?mode=edit'):
+        response = client.get(url + mode, headers=headers)
+        assert response.status_code == 200
+        doc = BeautifulSoup(response.data, 'html.parser')
+        assert doc.select_one('#tabWorkspace, #cbToastStack, script[src*="js/app.js"]') is None
+        page = doc.select_one('#wmsDocumentPage')
+        assert page['data-sheet-owner'] == str(user.id)
+        assert page['data-sheet-token'] == headers['X-WMS-Sheet']
+        assert page['data-number'] == out.order_no
+        assert doc.select_one('meta[name=document-revision]')['content']
+        assert len(doc.select('#wmsDocumentBody')) == 1
+        assert doc.select_one('#sheetModulesEnd')
+        assert b'<!--controller:b71cd4129320--><script' in response.data
+        if mode:
+            assert doc.select_one('#addForm [name=order_id]')['value'] == str(out.id)
+        else:
+            assert doc.select_one('#itemTable')
+    assert out.status == 'pending'
+    user.role = 'sales'
+    w.db.session.commit()
+    denied = client.get(url + '?mode=edit', headers={**headers, 'Accept': 'application/json'})
+    assert denied.status_code == 403
+    assert b'id="wmsDocumentBody"' not in denied.data

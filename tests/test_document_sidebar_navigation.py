@@ -172,6 +172,15 @@ frames[1].contentDocument = {
 frames[1].load();
 assert.equal(ctx.WmsTabs.getActiveContext().url, p.url, 'Navigation identity still uses the actual URL');
 assert.deepEqual(activeLinks(), [p.menuUrl]);
+const originalHref = frames[1].contentWindow.location.href;
+frames[1].contentWindow.location.href = originalHref + '&mode=edit';
+frames[1]['wms:sheet-changed']({type:'wms:sheet-changed'});
+assert.equal(ctx.WmsTabs.getActiveContext().url, p.url + '&mode=edit');
+assert.deepEqual(activeLinks(), [p.menuUrl]);
+frames[1].contentWindow.location.href = originalHref;
+frames[1]['wms:sheet-changed']({type:'wms:sheet-changed'});
+assert.equal(ctx.WmsTabs.getActiveContext().url, p.url);
+assert.equal(frames.length, 2, 'Changing modes must not add another document frame');
 ctx.WmsTabs.open('/check', '库存盘点');
 assert.deepEqual(activeLinks(), ['/check']);
 ctx.WmsTabs.open(p.url, '单据详情');

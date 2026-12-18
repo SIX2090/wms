@@ -7,7 +7,7 @@
 {% set can_edit_in = (current_user is not defined) or (current_user.role in ['admin', 'warehouse']) %}
 {% set editable_pending = order.status == 'pending' and can_edit_in and order.business_type != '销售退货入库' %}
 {% import '_list_macros.html' as ui %}
-{% block title %}{{ (order.business_type ~ '单') if order.business_type in ['产品入库', '销售退货入库'] else '入库单' }}详情 - {{ order.order_no }}{% endblock %}
+{% block title %}{{ (order.business_type ~ '单') if order.business_type in ['产品入库', '销售退货入库'] else '入库单' }} - {{ order.order_no }}{% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page wms-unified-detail-chrome{% if not can_edit_in %} wms-read-only-actionbar{% endif %}{% if not can_edit_in and current_user.role not in ['finance', 'purchase'] %} wms-no-export-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
@@ -823,7 +823,7 @@ MAT003,20{% if price_dimension_enabled %},10.00{% endif %}"></textarea>
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/product-receipt-contract.js') }}?v={{ static_asset_version('js/product-receipt-contract.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/product-receipt-contract.js') }}?v={{ static_asset_version('js/product-receipt-contract.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="inDetailConfigData">{
     "orderId": {{ order.id | tojson }},
     "prices": {{ price_dimension_enabled|default(false) | tojson }},
@@ -836,7 +836,7 @@ MAT003,20{% if price_dimension_enabled %},10.00{% endif %}"></textarea>
     "completeText": {{ ('确认完成入库并按本单数量同时完成领料出库？' if order.auto_push_requisition else '确认完成入库？入库后库存将增加。') | tojson }},
     "revertText": {{ ('反提交会回退本单入库库存，单据转为草稿。关联采购数量仍由这张草稿占用，删除草稿才会释放。' if has_purchase_reservation else '反提交会回退本单入库库存，单据转为草稿。') | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const inDetailConfig = JSON.parse(document.getElementById('inDetailConfigData').textContent);
 
 
@@ -1044,7 +1044,7 @@ function bindMaterialQuickInput(input) {
     });
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     const headerBusinessType = document.querySelector('#editHeaderForm [name="business_type"]');
     const editPartyField = document.getElementById('editPartyField');
     const editCustomerField = document.getElementById('editCustomerField');
@@ -1094,7 +1094,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-document.addEventListener('click', function(e) {
+WmsSheet.listen(document, 'click', function(e) {
     if (!e.target.closest('.material-quick-search')) {
         hideMaterialQuickDropdown();
     }
@@ -1587,7 +1587,7 @@ function convertToOutOrder(inOrderId) {
                 } catch (e) {
                     tabs = null;
                 }
-                showToast(res.msg || '已生成销售出库草稿，正在打开详情', 'success');
+                showToast(res.msg || '已生成销售出库草稿，正在打开销售出库单', 'success');
                 if (tabs) {
                     tabs.open(url, title);
                 } else {
@@ -1682,9 +1682,9 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
 });
 </script>
 
-<script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-{% if order.business_type == '产品入库' %}<script src="{{ url_for('static', filename='js/product-receipt-detail.js') }}?v={{ static_asset_version('js/product-receipt-detail.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endif %}
-<script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if order.business_type == '产品入库' %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/product-receipt-detail.js') }}?v={{ static_asset_version('js/product-receipt-detail.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>{% endif %}
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% set editable_pending = order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
 <script type="application/json" id="inGridConfigData">{
     "orderId": {{ order.id | tojson }},
@@ -1695,10 +1695,11 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
     "batch": {{ batch_management_enabled|default(false) | tojson }},
     "canEdit": {{ (order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse']))) | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const inGridConfig = JSON.parse(document.getElementById('inGridConfigData').textContent);
 let excelTable = null;
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:true});
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
@@ -1782,9 +1783,9 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.inOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

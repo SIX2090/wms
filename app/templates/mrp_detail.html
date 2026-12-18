@@ -2,7 +2,7 @@
 {% set uses_date_picker = true %}
 {% set can_push_pr = current_user.role in ['admin', 'warehouse', 'production', 'purchase'] %}
 {% set can_push_wo = current_user.role in ['admin', 'warehouse', 'production'] %}
-{% block title %}轻 MRP 算料详情 {{ run.run_no }}{% endblock %}
+{% block title %}轻 MRP 算料 {{ run.run_no }}{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_push_pr %} wms-read-only-actionbar{% endif %}{% endblock %}
 
 {% block extra_css %}
@@ -384,7 +384,7 @@
   </div>
 </div>
 
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 function toggleSelectAllMrp(checked) {
   document.querySelectorAll('.mrp-item-chk').forEach(function(cb) { cb.checked = checked; });
 }

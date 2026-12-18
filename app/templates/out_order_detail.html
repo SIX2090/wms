@@ -12,7 +12,7 @@
 {% set out_document_label = {'销售出库':'销售出库单', '其他出库':'其他出库单', '采购退货出库':'采购退货单'}.get(order.business_type, '领料单') %}
 {% set is_issue = out_document_label == '领料单' %}
 {% import '_list_macros.html' as ui %}
-{% block title %}{{ out_document_label }}详情 - {{ order.order_no }}{% endblock %}
+{% block title %}{{ out_document_label }} - {{ order.order_no }}{% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page wms-unified-detail-chrome{% if not can_edit_out %}{% if current_user.role == 'production' and is_issue %} wms-create-only-actionbar{% else %} wms-read-only-actionbar{% endif %}{% if current_user.role == 'production' %} wms-no-export-actionbar{% endif %}{% endif %}{% endblock %}
 
 {% block extra_css %}
@@ -730,7 +730,7 @@ MAT003,20,10.00"></textarea>
     "reservation": {{ ('本草稿仍占用来源入库单的下推数量，删除草稿才会释放。' if push_source else '') | tojson }},
     "canEdit": {{ (order.status == 'pending' and not push_source and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse']))) | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const outDetailConfig = JSON.parse(document.getElementById('outDetailConfigData').textContent);
 // 从父窗口获取全局函数（iframe环境兼容）
 var _showConfirm = window.showConfirm || (window.parent && window.parent.showConfirm) || function(msg) { return window.confirm(msg) ? Promise.resolve(true) : Promise.resolve(false); };
@@ -1172,13 +1172,13 @@ function bindMaterialQuickInput(input) {
     });
 }
 
-document.addEventListener('click', function(e) {
+WmsSheet.listen(document, 'click', function(e) {
     if (!e.target.closest('.material-quick-search')) {
         hideMaterialQuickDropdown();
     }
 });
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     bindMaterialQuickInput(document.getElementById('code'));
     var searchBtn = document.getElementById('openSearchBtn');
     if (searchBtn) {
@@ -1226,7 +1226,7 @@ function toggleColumnSettings() {
     if (panel) panel.classList.toggle('show');
 }
 
-document.addEventListener('click', function(e) {
+WmsSheet.listen(document, 'click', function(e) {
     if (!e.target.closest('.column-settings-panel') && !e.target.closest('[onclick="toggleColumnSettings()"]')) {
         var panel = document.getElementById('columnSettingsPanel');
         if (panel) panel.classList.remove('show');
@@ -1271,7 +1271,7 @@ function toggleColumn(colClass) {
 }
 
 // ==================== 列宽与列序统一由 setupDynamicDetailColumnControls 管理 ====================
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     if (window.setupDynamicDetailColumnControls) {
         window.setupDynamicDetailColumnControls({
             tableSelector: '#itemTable',
@@ -1694,18 +1694,19 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(function(btn) 
 </script>
 
 {% if editable_lines %}
-<script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/excel-table.js') }}?v={{ static_asset_version('js/excel-table.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/excel-import-export.js') }}?v={{ static_asset_version('js/excel-import-export.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="outGridConfigData">{
     "orderId": {{ order.id | tojson }},
     "prices": {{ price_dimension_enabled|default(false) | tojson }},
     "label": {{ out_document_label | tojson }},
     "allowImport": {{ (order.business_type not in ['销售出库', '采购退货出库']) | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const outGridConfig = JSON.parse(document.getElementById('outGridConfigData').textContent);
 let excelTable = null;
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:true});
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     new ExcelImportExport({
         tableId: 'itemTable',
         fileName: outGridConfig.label + '明细',
@@ -1738,9 +1739,9 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 {% endif %}
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.outOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

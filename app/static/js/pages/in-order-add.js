@@ -1,3 +1,4 @@
+{
 const receiptPage = JSON.parse(document.getElementById('in-order-add-data').textContent);
 const {
     materials, units, suppliers, supplierRequired, partyField, partyLabel,
@@ -491,8 +492,8 @@ function rememberMaterialRow(event) {
     const row = event.target.closest && event.target.closest('#materialTableBody tr');
     if (row) currentMaterialRow = row;
 }
-document.addEventListener('focusin', rememberMaterialRow);
-document.addEventListener('pointerdown', rememberMaterialRow);
+WmsSheet.listen(document, 'focusin', rememberMaterialRow);
+WmsSheet.listen(document, 'pointerdown', rememberMaterialRow);
 
 function copyValuesToRow(source, target) {
     if (!source || !target) return;
@@ -946,6 +947,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
 
         if (!completeAfterSave) {
             showToast('草稿保存成功', 'success');
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(saveAndNew ? returnAddUrl : '/in_order/' + data.id);
             const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
             window.location.href = typeof preserveEmbeddedUrl === 'function'
                 ? preserveEmbeddedUrl(destination) : destination;
@@ -960,6 +962,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                     showDocumentSavedToast('已入库 ' + (data.order_no || '') +
                         (completeRes.auto_requisition_id ? '。' + completeRes.msg : ''));
                     if (typeof onPosted === 'function') return onPosted();
+                    if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(saveAndNew ? returnAddUrl : '/in_order/' + data.id);
                     const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
                     window.location.href = typeof preserveEmbeddedUrl === 'function'
                         ? preserveEmbeddedUrl(destination) : destination;
@@ -996,7 +999,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     return proceedSubmit();
 }
 
-document.addEventListener('click', function(e) {
+WmsSheet.listen(document, 'click', function(e) {
     if (!e.target.closest('.material-input')) {
         cancelMaterialSearch();
         if (activeDropdown) activeDropdown.style.display = 'none';
@@ -1032,7 +1035,7 @@ function restoreReceiptRowMeta(row, meta) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials, receiptPage.isProductIn ? refreshReceiptMaterialUnit : null);
     if (receiptPage.businessType === '采购入库') {
         WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !inOrderSubmitting);
@@ -1286,7 +1289,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-        document.addEventListener('click', function(e) {
+        WmsSheet.listen(document, 'click', function(e) {
             if (!e.target.closest('.supplier-input')) {
                 partyQuery += 1;
                 dropdown.style.display = 'none';
@@ -2065,7 +2068,7 @@ function createInOrderFromPurchaseOrderSelection() {
 
 // ==================== 扫码自动填充 ====================
 function setupScanAutoFill() {
-    document.addEventListener('keydown', function(e) {
+    WmsSheet.listen(document, 'keydown', function(e) {
         if (e.defaultPrevented) return;
         if (e.isComposing || e.keyCode === 229) return;
         // 扫码枪通常以Enter结尾，且输入速度很快
@@ -2309,4 +2312,5 @@ function applyBatchUpdate() {
     calcTotal();
     document.getElementById('batchUpdateModal').remove();
     showToast('已修改 ' + count + ' 行', 'success');
+}
 }

@@ -36,12 +36,12 @@
         filterRows();
         boxFilter.focus();
     });
-    form.addEventListener('input', event => {
+    WmsSheet.listen(form, 'input', event => {
         if (event.target.matches('[data-source-id]')) updateSummary();
     });
     filterRows();
 
-    form.addEventListener('submit', async function (event) {
+    WmsSheet.listen(form, 'submit', async function (event) {
         event.preventDefault();
         if (saving) return;
         if (updateSummary()) {
@@ -78,6 +78,7 @@
             const result = await WMS.api.post(form.dataset.url, data, {headers: {'X-Idempotency-Key': requestKey}});
             saved = true;
             if (!await completeSavedStockDocument('/in_order', result)) return;
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(event.submitter?.value === 'new' ? form.dataset.returnAdd : result.redirect_url);
             window.location.href = event.submitter?.value === 'new' ? form.dataset.returnAdd : result.redirect_url;
         } catch (error) {
             status.textContent = error.message || '保存失败，请重试';

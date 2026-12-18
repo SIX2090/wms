@@ -10,4 +10,4 @@
     </table>
   </div>
 </details>
-<script defer src="{{ url_for('static', filename='js/pages/sales-availability.js') }}?v={{ static_asset_version('js/pages/sales-availability.js') if static_asset_version is defined else config.get('STATIC_VERSION', '') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/sales-availability.js') }}?v={{ static_asset_version('js/pages/sales-availability.js') if static_asset_version is defined else config.get('STATIC_VERSION', '') }}"></script>

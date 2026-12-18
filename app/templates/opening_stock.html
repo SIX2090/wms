@@ -281,7 +281,7 @@
     "locations": {{ location_management_enabled | tojson }},
     "rows": {{ (edit_rows if editing_doc else []) | tojson }}
 }</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const openingConfig = JSON.parse(document.getElementById('openingConfigData').textContent);
 // ARCH-OS-DOC-01：当前正在编辑的单据上下文（由后端注入）。
 // null/undefined 表示"新建"（保存时后端取号建单）；有 id 表示编辑已存在的某张单。
@@ -303,6 +303,6 @@ const existingRows = openingConfig.rows.map(row => ({
 
 
 </script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/pages/opening-stock.js') }}?v={{ static_asset_version('js/pages/opening-stock.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/opening-stock.js') }}?v={{ static_asset_version('js/pages/opening-stock.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

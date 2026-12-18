@@ -273,14 +273,14 @@
 
 {% block extra_js %}
 {% if business_type == '采购入库' %}
-<script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/product-receipt-contract.js') }}?v={{ static_asset_version('js/product-receipt-contract.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/product-receipt-contract.js') }}?v={{ static_asset_version('js/product-receipt-contract.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="in-order-add-data">{{ {
     'pricesVisible': price_dimension_enabled|default(false),
     'materials': materials,
@@ -299,11 +299,11 @@
     'editItems': edit_items,
     'receiptContracts': receipt_contracts|default(none)
 }|tojson }}</script>
-<script src="{{ url_for('static', filename='js/pages/in-order-add.js') }}?v={{ static_asset_version('js/pages/in-order-add.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/in-order-add.js') }}?v={{ static_asset_version('js/pages/in-order-add.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 
 
 
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // ==================== 草稿自动保存 ====================
 (function() {
     const _draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '采购入库').trim();
@@ -560,22 +560,22 @@
     }
 
     // 页面加载后绑定 #addForm 脏状态、统一草稿恢复横幅与离开保护
-    document.addEventListener('DOMContentLoaded', function() {
+    WmsSheet.listen(document, 'DOMContentLoaded', function() {
         const form = document.querySelector('#addForm');
         const markDirty = function() {
             isDirty = true;
             if (form) form.dataset.modified = 'true';
             clearInterval(autoSaveTimer);
-            autoSaveTimer = setInterval(function() { saveDraft(false); }, AUTO_SAVE_INTERVAL);
+            autoSaveTimer = WmsSheet.interval(function() { saveDraft(false); }, AUTO_SAVE_INTERVAL);
         };
 
-        autoSaveTimer = setInterval(function() { saveDraft(false); }, AUTO_SAVE_INTERVAL);
+        autoSaveTimer = WmsSheet.interval(function() { saveDraft(false); }, AUTO_SAVE_INTERVAL);
 
         if (form) {
-            form.addEventListener('input', markDirty);
-            form.addEventListener('change', markDirty);
+            WmsSheet.listen(form, 'input', markDirty);
+            WmsSheet.listen(form, 'change', markDirty);
             // 仅显式保存并收到回执后清草稿，阻止扫码回车触发浏览器原生提交。
-            form.addEventListener('submit', function(event) { event.preventDefault(); });
+            WmsSheet.listen(form, 'submit', function(event) { event.preventDefault(); });
         }
 
         // 接入全站统一 DocumentDraft（顶部非侵入恢复横幅 + 与 DocumentGrid 右键删行/粘贴联动）
@@ -605,7 +605,7 @@
         }
 
         // 离开页面前提示（仅在真实编辑且非提交跳转时触发）
-        window.addEventListener('beforeunload', function(e) {
+        WmsSheet.listen(window, 'beforeunload', function(e) {
             if (form && form.dataset.modified === 'true' && !inOrderSubmitting) {
                 e.preventDefault();
                 e.returnValue = '';
@@ -623,9 +623,9 @@
 })();
 </script>
 {% if is_product_in %}
-<script src="{{ url_for('static', filename='js/product-receipt-grid.js') }}?v={{ static_asset_version('js/product-receipt-grid.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function () {
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/product-receipt-grid.js') }}?v={{ static_asset_version('js/product-receipt-grid.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
+WmsSheet.listen(document, 'DOMContentLoaded', function () {
     WMS.ProductReceiptGrid.init({
         addRow: addNewRow,
         calculate: calcAmount,

@@ -42,7 +42,7 @@
         </form>
     </div></div>
 </div>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 (() => {
     const form = document.getElementById('productCorrectionForm');
     const fields = form.elements;

@@ -18,6 +18,7 @@
         }
         try {
             const result = await WMS.api.post(url, data, {headers: {'X-Idempotency-Key': key}});
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(result.redirect_url);
             if (window.self !== window.top) {
                 const url = new URL(result.redirect_url, window.location.href);
                 url.searchParams.set('embedded', '1');
@@ -61,13 +62,13 @@
         const existing = JSON.parse(document.getElementById('saved-quote-lines').textContent);
         if (existing.length) existing.forEach(addLine);
         else addLine();
-        form.addEventListener('input', () => { edited = true; });
+        WmsSheet.listen(form, 'input', () => { edited = true; });
         form.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); edited = true; });
         lines.addEventListener('click', event => {
             const button = event.target.closest('[data-remove-line]');
             if (button && lines.rows.length > 1) { button.closest('tr').remove(); edited = true; }
         });
-        form.addEventListener('submit', event => {
+        WmsSheet.listen(form, 'submit', event => {
             event.preventDefault();
             const fields = new FormData(form);
             const data = {};

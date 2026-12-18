@@ -83,7 +83,8 @@
         clearTimeout(pending);
         pending = setTimeout(refresh, 180);
     }
-    document.addEventListener('wms:sales-materials-changed', schedule);
+    if (window.WmsSheet) WmsSheet.listen(document, 'wms:sales-materials-changed', schedule);
+    else document.addEventListener('wms:sales-materials-changed', schedule);
     document.getElementById('materialTableBody')?.addEventListener('input', schedule);
     warehouse?.addEventListener('change', schedule);
     panel.addEventListener('toggle', () => {

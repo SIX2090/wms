@@ -8,8 +8,7 @@
 <div class="container-fluid py-3">
   <div class="d-flex justify-content-between mb-3"><h2>{{ quote.quote_no if quote else '新建销售报价单' }}</h2><a data-wms-back class="btn btn-outline-secondary quote-actions" href="{{ url_for('sales_quote_list') }}">返回报价列表</a></div>
   {% if quote %}
-  <p>{{ quote.customer.name }} · 报价日期 {{ quote.date }} · 有效期至 {{ quote.valid_until }} · {{ quote.currency }}
-    · {{ '已过期' if quote.status in ['draft','confirmed'] and quote.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[quote.status] }}</p>
+  <p>{{ '已过期' if quote.status in ['draft','confirmed'] and quote.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[quote.status] }}</p>
   {% if quote.previous_id %}<p><a href="{{ url_for('sales_quote_detail', id=quote.previous_id) }}" target="_blank" rel="noopener">查看上一版报价</a></p>{% endif %}
   {% if quote.sales_order %}<p>已转销售订单 <a href="{{ url_for('sales_order_detail', id=quote.sales_order_id) }}" target="_blank" rel="noopener">{{ quote.sales_order.order_no }}</a></p>{% endif %}
   {% endif %}
@@ -44,9 +43,16 @@
     <button type="submit" class="btn btn-primary">保存报价草稿</button>
   </form>
   {% elif quote %}
+  <form data-sheet-form method="dialog">
+  <div class="row g-3 mb-3">
+    {% for title, value in [('客户', quote.customer.name), ('报价日期', quote.date), ('有效期至', quote.valid_until), ('币别', quote.currency)] %}
+    <label class="col-md-3">{{ title }}<input class="form-control" value="{{ value }}" readonly></label>
+    {% endfor %}
+  </div>
   <div class="table-responsive"><table class="table"><thead><tr><th>物料编码</th><th>名称</th><th>数量</th>{% if show_price %}<th>含税单价</th><th>税率</th><th>含税金额</th>{% endif %}</tr></thead>
     <tbody>{% for row in quote.items %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.quantity|quantity }}</td>{% if show_price %}<td>{{ row.price }}</td><td>{{ (row.tax_rate * 100)|round(2) }}%</td><td>{{ '%.2f'|format(row.amount) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
   {% if quote.notes %}<p>条款备注 {{ quote.notes }}</p>{% endif %}
+  </form>
   {% else %}<p>启用价格显示后可填写报价。</p>{% endif %}
   <div role="status" class="text-danger mt-2" data-quote-error></div>
   {% if quote %}
@@ -67,7 +73,7 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if can_edit %}<script defer src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>{% endif %}
-  <script defer src="{{ url_for('static', filename='js/pages/sales-quote.js') }}?v={{ static_asset_version('js/pages/sales-quote.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
+  {% if can_edit %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/document-material-picker.js') }}?v={{ static_asset_version('js/document-material-picker.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>{% endif %}
+  {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/sales-quote.js') }}?v={{ static_asset_version('js/pages/sales-quote.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
 </div>
 {% endblock %}

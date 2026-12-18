@@ -216,10 +216,10 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% set _po_initial_items = [] %}
 {% if order %}
 {% for item in order.items %}
@@ -245,7 +245,7 @@
     "initialTotalAmount": (order.total_amount if order and price_dimension_enabled else none),
     "initialItems": _po_initial_items
 }|tojson }}</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const _poAddCfgEl = document.getElementById('purchase-order-add-config');
 const _poAddCfg = _poAddCfgEl ? JSON.parse(_poAddCfgEl.textContent || '{}') : {};
 const materials = Array.isArray(_poAddCfg.materials) ? _poAddCfg.materials : [];
@@ -876,6 +876,7 @@ function submitForm(saveAndNew) {
             }
             if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
             showToast('采购单保存成功', 'success');
+            if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(saveAndNewRequested ? '/purchase_order/add' + (payload.supplier_id ? '?supplier_id=' + encodeURIComponent(payload.supplier_id) : '') : '/purchase_order/' + data.id);
             // BUG-2026-07-28-014 修复：保存并新建 - 保留表头回到新增页
             if (saveAndNewRequested) {
                 setTimeout(() => {
@@ -896,7 +897,7 @@ function submitForm(saveAndNew) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+WmsSheet.listen(document, 'DOMContentLoaded', function() {
     const canEdit = !document.getElementById('purchaseOrderFields').disabled;
     if (canEdit) setupSupplierInput();
     if (initialItems.length) {
@@ -1050,7 +1051,7 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
-document.addEventListener('click', function(event) {
+WmsSheet.listen(document, 'click', function(event) {
     if (!event.target.closest('.material-input-wrap')) hideMaterialDropdown();
     if (!event.target.closest('.supplier-input-wrap')) hideSupplierDropdown();
 });

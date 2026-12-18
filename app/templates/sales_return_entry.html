@@ -60,7 +60,7 @@
     {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">保存并继续退货</button>{% endif %}
     <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
   </form>
-  <script defer src="{{ url_for('static', filename='js/pages/sales-return.js') }}?v={{ static_asset_version('js/pages/sales-return.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
+  {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/sales-return.js') }}?v={{ static_asset_version('js/pages/sales-return.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
   {% else %}
   {% if order %}<p class="alert alert-warning">历史草稿 {{ order.order_no }} 缺少原出库，请先核对并重新选择来源。</p>{% endif %}
   <form class="row g-2 mb-3" method="get">

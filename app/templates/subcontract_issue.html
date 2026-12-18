@@ -124,7 +124,7 @@
                             <td>{{ issue.operator.username if issue.operator else '' }}</td>
                             <td>
                                 <div class="wms-row-actions">
-                                <button type="button" class="btn btn-outline-primary btn-sm" onclick="showDetail('{{ issue.id }}')">详情</button>
+                                <a class="btn btn-outline-primary btn-sm" href="/subcontract_issue/{{ issue.id }}?full=1">打开单据</a>
                                 {{ document_print_menu('subcontract_issue', issue.id, icon_only=true) }}
                                 {% if can_manage_subcontract %}
                                 {% if issue.status == 'pending' %}
@@ -264,26 +264,12 @@
     </div>
 </div>
 
-<!-- 详情模态框 -->
-<div class="modal fade" id="detailModal" tabindex="-1" aria-labelledby="detailModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="detailModalLabel">发料单详情</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-            </div>
-            <div class="modal-body" id="detailContent">
-                加载中...
-            </div>
-        </div>
-    </div>
-</div>
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
-<script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
-<script src="{{ url_for('static', filename='js/document-draft-autosave.js', v=STATIC_VERSION) }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js', v=STATIC_VERSION) }}"></script>
 {% set _sc_issue_units = [] %}
 {% for unit in units %}
 {% set _ = _sc_issue_units.append({"id": unit.id, "name": unit.name}) %}
@@ -294,7 +280,7 @@
     "readonly": (not can_manage_subcontract),
     "detailId": _sc_issue_detail_id
 }|tojson }}</script>
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07）
 var _scIssueCfgEl = document.getElementById('subcontract-issue-config');
 var _scIssueCfg = _scIssueCfgEl ? JSON.parse(_scIssueCfgEl.textContent || '{}') : {};
@@ -605,6 +591,7 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
             const modal = document.getElementById('addModal');
             const container = modal.querySelector('.modal-body');
             if (!await completeSavedStockDocument(root, data, root + '?detail_id=' + data.id, container)) return;
+            if (window.WmsDocumentBrowse?.saved) return WmsDocumentBrowse.saved('/subcontract_issue/' + data.id + '?full=1');
             location.reload();
         } else {
             showToast('新增失败: ' + ((data && data.msg) || '未知错误'), 'danger');
@@ -613,15 +600,11 @@ var saveSubcontractDraft = WMS.subcontractMaterialSelection.createSaver({
 });
 $('#submitAdd').click(saveSubcontractDraft);
 
-// 查看详情
+// 旧日志的 detail_id 仍可定位同一张单据。
 function showDetail(id) {
-    $.get('/subcontract/issue/' + id, function(data) {
-        $('#detailContent').html(data);
-        document.querySelectorAll('#detailContent table[data-detail-sort]').forEach(setupDetailRowSorting);
-        $('#detailModal').modal('show');
-    }).fail(function(xhr) {
-        showToast('加载发料详情失败：' + ((xhr && xhr.statusText) || '请稍后重试'), 'danger');
-    });
+    if (/^[1-9]\d*$/.test(String(id))) {
+        location.replace(preserveEmbeddedUrl('/subcontract_issue/' + id + '?full=1'));
+    }
 }
 
 if (_scIssueCfg.detailId) {

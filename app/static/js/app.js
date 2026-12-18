@@ -679,7 +679,7 @@ window.WmsTabs = (function() {
         });
 
         tabs.set(key, { key: key, url: normalizedUrl, title: tabTitle, button: button, trigger: trigger, frame: frame, dirty: false });
-        frame.addEventListener('load', function() {
+        function syncDocument(event) {
             try {
                 const tab = tabs.get(key);
                 const frameTitle = frame.contentDocument && frame.contentDocument.title;
@@ -701,8 +701,10 @@ window.WmsTabs = (function() {
                     if (form && (form.getAttribute('method') || '').toLowerCase() === 'get') return;
                     tab.dirty = true;
                 };
-                frame.contentDocument?.addEventListener('input', trackEdit, true);
-                frame.contentDocument?.addEventListener('change', trackEdit, true);
+                if (event?.type !== 'wms:sheet-changed') {
+                    frame.contentDocument?.addEventListener('input', trackEdit, true);
+                    frame.contentDocument?.addEventListener('change', trackEdit, true);
+                }
                 try {
                     const loadedHref = frame.contentWindow?.location?.href;
                     if (loadedHref) {
@@ -721,7 +723,9 @@ window.WmsTabs = (function() {
                 }
                 persistTabs();
             } catch (error) { /* 非同源页面保留原页签标题。 */ }
-        });
+        }
+        frame.addEventListener('load',syncDocument);
+        frame.addEventListener('wms:sheet-changed',syncDocument);
         tabBar.appendChild(button);
         frameWrap.appendChild(frame);
         activate(key);
@@ -3200,7 +3204,7 @@ function initNavigationShortcuts() {
         var fallback = { order: columns.map(function(c) { return c.key; }), hidden: [], labels: {} };
         try {
             var saved = JSON.parse(localStorage.getItem(storageKey(table)) || 'null');
-            if (!saved || !Array.isArray(saved.order)) return fallback;
+            if (!saved || !Array.isArray(saved.order)) return globalThis.WmsSheet?.preferences?.(table,fallback) || fallback;
             columns.forEach(function(c) { if (saved.order.indexOf(c.key) === -1) saved.order.push(c.key); });
             saved.order = saved.order.filter(function(key) { return columns.some(function(c) { return c.key === key; }); });
             saved.hidden = Array.isArray(saved.hidden) ? saved.hidden : [];
@@ -3215,7 +3219,7 @@ function initNavigationShortcuts() {
                     delete saved.labels[column.key];
                 }
             });
-            return saved;
+            return globalThis.WmsSheet?.preferences?.(table,saved) || saved;
         } catch (e) { return fallback; }
     }
 
@@ -3272,6 +3276,7 @@ function initNavigationShortcuts() {
             controller.state.order = Array.from(controller.table.querySelectorAll('thead th[data-column-key]')).map(function(th) { return th.dataset.columnKey; });
         }
         localStorage.setItem(storageKey(controller.table), JSON.stringify(controller.state));
+        globalThis.WmsSheet?.preferences?.(controller.table,controller.state,true);
         applyState(controller);
     }
 
