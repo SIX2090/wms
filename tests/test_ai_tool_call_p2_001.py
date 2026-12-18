@@ -143,8 +143,11 @@ class TestDispatchLayer:
 
     def test_llm_unavailable_returns_none(self):
         with patch.object(app_module, "_ai_capability_allowed", return_value=True), \
-             patch.object(app_module, "_voice_llm_chat", return_value=None):
+             patch.object(app_module, "_ai_llm_model", return_value="user-selected-text"), \
+             patch.object(app_module, "_voice_llm_chat", return_value=None) as chat:
             assert app_module._ai_tool_call_dispatch_response("铜排库存还有多少") is None
+        chat.assert_called_once()
+        assert chat.call_args.kwargs["force_model"] == "user-selected-text"
 
     def test_short_message_skipped(self):
         ctx = app_module.app.test_request_context('/assistant/chat', method='POST')

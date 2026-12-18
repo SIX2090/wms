@@ -35,12 +35,15 @@ def test_invalid_query_never_calls_handler(payload):
 
 def _assert_rejected_dispatch(payload):
     with patch.object(app_module, '_ai_capability_allowed', return_value=True), \
-         patch.object(app_module, '_voice_llm_chat', return_value=json.dumps(payload)), \
+         patch.object(app_module, 'get_system_setting', side_effect={'ai_llm_model_text': 'selected-text'}.get), \
+         patch.object(app_module, '_voice_llm_chat', return_value=json.dumps(payload)) as chat, \
          patch('ai.query_memory.memory_examples_text', return_value=''), \
          patch('ai.query_memory.record_query_memory') as memory, \
          patch.object(app_module, '_ai_stock_query_response') as stock, \
          patch.object(app_module, '_ai_flow_query_response') as flow:
         assert app_module._ai_tool_call_dispatch_response('check copper stock') is None
+    chat.assert_called_once()
+    assert chat.call_args.kwargs['force_model'] == 'selected-text'
     stock.assert_not_called()
     flow.assert_not_called()
     memory.assert_not_called()
@@ -51,11 +54,14 @@ def test_query_quantity_boundaries_and_optional_null(quantity):
     payload = {'tool': 'check_sufficiency', 'params': {'material_name': 'copper', 'required_qty': quantity}}
     assert validate_tool_call(payload) == ('check_sufficiency', payload['params'])
     with patch.object(app_module, '_ai_capability_allowed', return_value=True), \
-         patch.object(app_module, '_voice_llm_chat', return_value=json.dumps(payload)), \
+         patch.object(app_module, 'get_system_setting', side_effect={'ai_llm_model_text': 'selected-text'}.get), \
+         patch.object(app_module, '_voice_llm_chat', return_value=json.dumps(payload)) as chat, \
          patch('ai.query_memory.memory_examples_text', return_value=''), \
          patch('ai.query_memory.record_query_memory'), \
          patch.object(app_module, '_ai_stock_query_response', return_value='ok') as handler:
         assert app_module._ai_tool_call_dispatch_response('check copper stock') == 'ok'
+    chat.assert_called_once()
+    assert chat.call_args.kwargs['force_model'] == 'selected-text'
     handler.assert_called_once()
     if quantity is not None:
         assert f'需要数量：{quantity}' in handler.call_args.args[0]
