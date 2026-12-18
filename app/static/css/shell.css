@@ -829,6 +829,28 @@
         .ai-message-content h2 { font-size: 15px; }
         .ai-message-content h3 { font-size: 14px; }
         .ai-message-content h4 { font-size: 13px; }
+        .ai-message.assistant {
+            max-width: 100%;
+            padding-right: 36px;
+        }
+        .ai-message-content, .ai-card, .ai-action {
+            overflow-wrap: anywhere;
+        }
+        .ai-action {
+            max-width: 100%;
+            white-space: normal;
+        }
+        .ai-message-content table {
+            display: block;
+            max-width: 100%;
+            overflow-x: auto;
+        }
+        .ai-message-content th, .ai-message-content td {
+            min-width: 6em;
+            white-space: normal;
+            overflow: visible;
+            text-overflow: clip;
+        }
         .ai-message-content blockquote {
             border-left: 3px solid #cbd5e1;
             margin: 4px 0;

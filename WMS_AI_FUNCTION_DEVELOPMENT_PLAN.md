@@ -1,5 +1,11 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-INBOUND -->
+2026-12-18 WMS-AI-THINK-001-INBOUND，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-021。今日入库查询的业务类型、结果和列表条件保持一致。测试、CI、上线分别验收。
+
+<!-- AI_TASK: WMS-AI-THINK-001-REPLY -->
+2026-12-18 WMS-AI-THINK-001-REPLY，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-022。保留模型长回复，修复浮窗溢出及滚动定位。测试、CI、上线分别验收。
+
 <!-- AI_TASK: WMS-AI-THINK-001-IDENTITY -->
 2026-12-18 WMS-AI-THINK-001-IDENTITY，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-019。将助手姓名和身份问答从模型配置查询中分离。测试、CI、上线分别验收。
 

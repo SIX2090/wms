@@ -7197,32 +7197,40 @@ def _ai_today_summary():
     summary = '，'.join(f"{card['title']} {card['meta']}" for card in cards)
     return f'今天业务概况。{warehouse_scope}{summary}。', cards
 
-def _ai_today_received_materials(limit=12, warehouse=None):
-    today = date.today()
+def _ai_today_received_materials(limit=12, warehouse=None, *, business_type=None, supplier=None, today=None):
+    today = today or date.today()
     filters = [InOrder.date == today, InOrder.status == 'completed']
+    if business_type:
+        filters.append(InOrder.business_type == business_type)
+    if supplier:
+        filters.append(InOrder.supplier_id == supplier.id)
     if warehouse:
         filters.append(_document_warehouse_scope(InOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
-    rows = (
+    details = (
         InOrderItem.query
-        .options(joinedload(InOrderItem.material).joinedload(Material.unit), joinedload(InOrderItem.in_order))
         .join(InOrder, InOrderItem.in_order_id == InOrder.id)
         .join(Material, InOrderItem.material_id == Material.id)
         .filter(*filters)
-        .order_by(InOrder.id.desc(), InOrderItem.id.asc())
-        .limit(limit)
-        .all()
     )
+    rows = (details.options(joinedload(InOrderItem.material).joinedload(Material.unit),
+                            joinedload(InOrderItem.in_order))
+            .order_by(InOrder.id.desc(), InOrderItem.id.asc()).limit(limit).all())
     cards = []
     for item in rows:
         material = item.material
         order = item.in_order
         cards.append({
             'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
-            'meta': f'入库 {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，单据 {order.order_no if order else ""}',
+            'meta': f'{order.business_type or "入库"} {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，仓库 {order.warehouse}，单据 {order.order_no}',
             'url': url_for('in_order_detail', id=order.id) if order else '',
         })
     total_orders = InOrder.query.filter(*filters).count()
-    reply = f'今天共有 {total_orders} 张入库单，下面列出前 {len(cards)} 条入库物料。' if cards else '今天还没有入库物料记录。'
+    label = business_type or '入库'
+    total_items = details.count() if len(cards) == limit else len(cards)
+    reply = (f'今天共有 {total_orders} 张{label}单，合计 {total_items} 条物料明细。'
+             if cards else f'今天还没有{label}物料记录。')
+    if total_items > len(cards):
+        reply += f'当前显示前 {len(cards)} 条，点击下方仓库按钮可查看全部明细。'
     return reply, cards
 
 def _ai_today_issued_materials(limit=12, warehouse=None):
@@ -7267,7 +7275,8 @@ def _ai_supplier_deliveries(supplier_name, days=1, limit=20, warehouse=None):
         return f'没有找到供应商「{supplier_name}」，可以换名称或编码再试一次。', []
 
     start_date = date.today() - timedelta(days=days - 1)
-    filters = [InOrder.supplier_id == supplier.id, InOrder.date >= start_date, InOrder.status == 'completed']
+    filters = [InOrder.supplier_id == supplier.id, InOrder.date >= start_date,
+               InOrder.date <= date.today(), InOrder.status == 'completed']
     if warehouse:
         filters.append(_document_warehouse_scope(InOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
     rows = (
@@ -8971,8 +8980,8 @@ def _ai_rule_based_response(message):
         return _ai_json_response(reply, cards, [{'label': '打开出库列表', 'url': url_for('out_order_list')}])
 
     if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('到货', '到了', '入库', '到料', '来料', '收货')):
-        reply, cards = _ai_today_received_materials()
-        return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': url_for('in_order_list')}])
+        from ai.read_queries import today_received_response
+        return today_received_response(message)
 
     if any(word in compact for word in ('今天', '今日', '概况', '汇总', '看板')) and not any(word in compact for word in ('生成', '创建', '新增')):
         reply, cards = _ai_today_summary()
@@ -9625,7 +9634,11 @@ def _ai_chat_effort(message):
     return 'high' if any(term in text for term in ('bom', 'mrp', '分析', '异常', '缺料', '物料需求')) else 'low'
 
 
+_AI_OUTPUT_LIMIT_NOTE = '\n\n（已达到模型输出上限，回答未完。请缩小范围或分段提问。）'
+
+
 def _ai_call_llm_chat(message):
+    from time import perf_counter
     if not _ai_llm_configured():
         return None
 
@@ -9659,7 +9672,7 @@ def _ai_call_llm_chat(message):
     }
     headers = _ai_llm_headers()
     started_at = datetime.now()
-    started_perf = time.perf_counter()
+    started_perf = perf_counter()
 
     def _record_llm_run(status_text, err_text=None):
         if not has_request_context():
@@ -9671,7 +9684,7 @@ def _ai_call_llm_chat(message):
             ep = (request.endpoint or 'llm_chat')[:80]
             req_id = (request.headers.get('X-Request-Id') or f'llm-{uuid.uuid4().hex[:16]}')[:64]
             req_hash = hashlib.sha256(f'{ep}:{text_body[:256]}'.encode('utf-8', errors='ignore')).hexdigest()[:64]
-            duration_ms = int((time.perf_counter() - started_perf) * 1000)
+            duration_ms = int((perf_counter() - started_perf) * 1000)
             run_row = AIRun(
                 user_id=uid,
                 request_id=req_id,
@@ -9706,7 +9719,9 @@ def _ai_call_llm_chat(message):
         data = response.json()
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
         _record_llm_run('completed')
-        return content[:1200] if content else None
+        if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
+            return content + _AI_OUTPUT_LIMIT_NOTE
+        return content or None
     except Exception as exc:
         _record_llm_run('failed', exc)
         app.logger.warning('AI chat model unavailable, falling back to rules: %s', exc)
@@ -9757,7 +9772,7 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, ch
             {'role': 'user', 'content': user_content},
         ],
         'temperature': 0.2,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 200), 1200),
+        'max_tokens': min(max(_ai_llm_max_tokens(), 200), 2000 if chat_timeout is not None else 1200),
     }
     headers = _ai_llm_headers()
     # 助手聊天遵守界面设置，独立 OCR 保留原有等待预算。
@@ -9778,6 +9793,11 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, ch
         response.raise_for_status()
         data = response.json()
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
+        if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
+            # 未完整返回的识别结果不能用于提取单据或生成草稿。
+            if chat_timeout is None:
+                return None, None, _AI_OUTPUT_LIMIT_NOTE.strip()
+            return content + _AI_OUTPUT_LIMIT_NOTE, None, ''
         if not content:
             return None, None, '图片识别未返回内容，请稍后重试'
         reply, extracted = _ai_vision_parse_extracted(content)
@@ -9789,7 +9809,7 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, ch
                 reply = reply.replace(json_str, '').strip()
         if not reply.strip() and not extracted:
             return None, None, '图片识别没有可用结果，请手动核对'
-        return reply[:1400], extracted, ''
+        return reply, extracted, ''
     except UnsafeRedirect:
         return None, None, '图片识别服务重定向超出原始服务，已停止'
     except requests.exceptions.Timeout:
@@ -19418,16 +19438,21 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return _ai_json_response(reply, cards, [{'label': '打开出库列表', 'url': url_for('out_order_list')}])
 
     if intent == 'today_received_materials':
-        reply, cards = _ai_today_received_materials()
-        return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': url_for('in_order_list')}])
+        from ai.read_queries import today_received_response
+        return today_received_response(message)
 
     if intent == 'query_supplier_deliveries':
         supplier_param = str(params.get('supplier') or '').strip()
         days = int(params.get('days') or 1)
         if not supplier_param:
             return _ai_json_response('请告诉我要查哪个供应商，例如「万通今天送了什么货」。')
+        if days == 1 or re.search(r'今天|今日', message):
+            from ai.read_queries import today_received_response
+            return today_received_response(message, supplier_name=supplier_param, limit=20)
         reply, cards = _ai_supplier_deliveries(supplier_param, days)
-        return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': url_for('in_order_list')}])
+        return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': '/in_order?' + urlencode({
+            'supplier_name': supplier_param, 'status': 'completed', 'date_start': date.today() - timedelta(days=days-1),
+            'date_end': date.today()})}])
 
     if intent == 'today_summary':
         reply, cards = _ai_today_summary()
@@ -20203,7 +20228,7 @@ def _ai_handle_chat_stream_request(payload):
         'model': _ai_llm_model(purpose='text'),
         'messages': messages,
         'temperature': 0.4,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 160), 420),
+        'max_tokens': min(max(_ai_llm_max_tokens(), 120), 2000),
         'stream': True,
     }
     if payload_body['model'] == 'gpt-6.3-astra':
@@ -20234,7 +20259,10 @@ def _ai_handle_chat_stream_request(payload):
                             break
                         try:
                             data = json.loads(chunk)
-                            delta = ((data.get('choices') or [{}])[0].get('delta') or {}).get('content') or ''
+                            choice = (data.get('choices') or [{}])[0]
+                            delta = (choice.get('delta') or {}).get('content') or ''
+                            if choice.get('finish_reason') == 'length':
+                                delta += _AI_OUTPUT_LIMIT_NOTE
                             if delta:
                                 full_reply.append(delta)
                                 yield sse_event('token', delta)

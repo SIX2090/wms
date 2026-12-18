@@ -703,6 +703,14 @@
             return 'ai-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 14);
         }
 
+        // 长回复从开头阅读，短回复连同卡片保持可见。只滚动浮窗内的消息区。
+        function showReplyStart(node) {
+            if (!messages.clientHeight) return;
+            const top = node.getBoundingClientRect().top - messages.getBoundingClientRect().top;
+            messages.scrollTop = Math.min(messages.scrollHeight - messages.clientHeight,
+                messages.scrollTop + top - 10);
+        }
+
         function sendNonStreaming(text, attachments, requestId) {
             historyLoaded = true;
             historyVersion += 1;
@@ -728,9 +736,10 @@
                 chatHistory.push({role: 'user', content: text});
                 chatHistory.push({role: 'assistant', content: data.reply || '已处理'});
                 while (chatHistory.length > maxHistory) chatHistory.shift();
-                addMessage(data.reply || '已处理', 'assistant');
+                const replyNode = addMessage(data.reply || '已处理', 'assistant');
                 renderCards(data.cards);
                 renderActions(data.actions);
+                showReplyStart(replyNode);
             })
             .catch(function(error) {
                 loading.remove();
@@ -758,9 +767,15 @@
             let pendingCards = null;
             let pendingActions = null;
 
+            function followingReply() {
+                return messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 24;
+            }
+
             function finalize() {
                 if (finished) return;
                 finished = true;
+                const follow = followingReply();
+                const position = messages.scrollTop;
                 setBusy(false);
                 cursor.remove();
                 if (!buffer.trim()) {
@@ -773,10 +788,11 @@
                 chatHistory.push({role: 'user', content: text});
                 chatHistory.push({role: 'assistant', content: buffer});
                 while (chatHistory.length > maxHistory) chatHistory.shift();
-                messages.scrollTop = messages.scrollHeight;
                 // 渲染业务卡片/动作（业务意图在流式通道内执行后追加的事件）
                 if (pendingCards) renderCards(pendingCards);
                 if (pendingActions) renderActions(pendingActions);
+                if (follow) showReplyStart(loading);
+                else messages.scrollTop = position;
             }
 
             const activeContext = window.WmsTabs && window.WmsTabs.getActiveContext ? window.WmsTabs.getActiveContext() : null;
@@ -816,10 +832,11 @@
                             try {
                                 const evt = JSON.parse(trimmed.slice(6));
                                 if (evt.type === 'token' && evt.content) {
+                                    const follow = followingReply();
                                     buffer += evt.content;
                                     contentEl.innerHTML = renderMarkdown(buffer);
                                     contentEl.appendChild(cursor);
-                                    messages.scrollTop = messages.scrollHeight;
+                                    if (follow) messages.scrollTop = messages.scrollHeight;
                                 } else if (evt.type === 'cards') {
                                     pendingCards = evt.content;
                                 } else if (evt.type === 'actions') {

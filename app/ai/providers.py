@@ -425,7 +425,7 @@ def call_llm_chat(
     config: OpenAICompatibleConfig,
     system_prompt: str,
     user_message: str,
-    max_reply_length: int = 1200,
+    max_reply_length: Optional[int] = None,
 ) -> Optional[str]:
     """调用 LLM 进行普通对话，返回回复文本或 None；安全阻断异常向上传递。"""
     messages = [
@@ -446,7 +446,7 @@ def call_llm_vision(
     config: OpenAICompatibleConfig,
     system_prompt: str,
     user_content: list[dict],
-    max_reply_length: int = 1400,
+    max_reply_length: Optional[int] = None,
 ) -> tuple[Optional[str], Optional[dict], Optional[str]]:
     """调用 LLM 进行视觉识别，返回 (reply, extracted, error)。"""
     if not config.configured:

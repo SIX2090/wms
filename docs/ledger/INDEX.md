@@ -1761,3 +1761,5 @@
 | BUG-2026-09-29-001 | bugs | history-2026-08.md |
 | FEAT-2026-10-03-001 | bugs | history-2026-08.md |
 | BUG-2026-12-18-020 | bugs | entries-2026-12.md |
+| BUG-2026-12-18-021 | bugs | entries-2026-12.md |
+| BUG-2026-12-18-022 | bugs | entries-2026-12.md |

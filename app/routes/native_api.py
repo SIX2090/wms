@@ -4840,6 +4840,11 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             'delivery_note_inbound': ('document_ocr', '好的，打开识别单据'),
         }
         screen_key, speak = _NAV.get(intent, (None, None))
+        if intent == 'today_received_materials':
+            from ai.read_queries import inbound_business_types
+            if inbound_business_types(text):
+                # 通用出入库明细页不能携带此类型，直接回复后台筛选后的明细。
+                screen_key = None
         if (
             screen_key
             and intent != 'today_summary'

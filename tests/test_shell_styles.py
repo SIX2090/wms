@@ -39,6 +39,16 @@ def test_shell_styles_preserve_every_rule_and_order():
         'input,textarea{-webkit-user-select:auto;-moz-user-select:auto;-ms-user-select:auto;user-select:auto;}'
     ), 1)
     original = original.replace(tab_focus, '', 1)
+    # Isolate the assistant's wrapping/scrolling changes, retaining the original digest.
+    reply_rules = (
+        '.ai-message.assistant{max-width:100%;padding-right:36px;}'
+        '.ai-message-content,.ai-card,.ai-action{overflow-wrap:anywhere;}'
+        '.ai-action{max-width:100%;white-space:normal;}'
+        '.ai-message-contenttable{display:block;max-width:100%;overflow-x:auto;}'
+        '.ai-message-contentth,.ai-message-contenttd{min-width:6em;white-space:normal;overflow:visible;text-overflow:clip;}'
+    )
+    assert original.count(reply_rules) == 1
+    original = original.replace(reply_rules, '', 1)
     # Reverse only the viewport adjustments for the inventory flyout.
     flyout_changes = (
         ('.sidebar.module-flyout{position:absolute;top:var(--module-flyout-top,0px);',

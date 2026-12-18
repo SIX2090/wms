@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 from importlib import import_module
+from urllib.parse import urlencode
 import re
 
 from flask import url_for
@@ -356,6 +357,60 @@ def _manual_inbound_rules(message):
         actions=[{'label': '打开采购入库', 'url': '/in_order?type=purchase_in'}])
 
 
+# AI_FIX_TASK: WMS-AI-THINK-001-INBOUND
+def inbound_business_types(message):
+    """以用户明示的单据类型为准，不能用供应商或是否关联采购订单推断。"""
+    text = re.sub(r'\s+', '', message or '').replace('其它入库', '其他入库')
+    types = {kind for kind in _app().REPORT_BUSINESS_TYPE_WHITELIST
+             if kind.endswith('入库') and kind in text}
+    if re.search(r'采购(?:的|今天|今日)?(?:入库|到货|收货)', text):
+        types.add('采购入库')
+    if not types and re.search(r'成品入库|完工入库', text):
+        types.add('产品入库')
+    return types
+
+
+def today_received_response(message, *, supplier_name=None, limit=12):
+    """对话、语音和本地规则共用同一组筛选条件。"""
+    w = _app()
+    if not w._ai_capability_allowed('warehouse_insights'):
+        return w._ai_permission_denied_response('warehouse_insights')
+    warehouse, error = _warehouse(message)
+    if error:
+        return w._ai_json_response(error)
+    types = inbound_business_types(message)
+    if len(types) > 1:
+        return w._ai_json_response('请指定一种入库类型分别查询，避免混合不同业务的物料。')
+    kind = next(iter(types), None)
+    suppliers = [s for s in w.Supplier.query.all()
+                 if (s.name and s.name in message) or (s.code and s.code in message)]
+    if not suppliers and supplier_name:
+        suppliers = w.Supplier.query.filter(w.db.or_(
+            w.Supplier.name.contains(supplier_name, autoescape=True),
+            w.Supplier.code.contains(supplier_name, autoescape=True))).limit(2).all()
+    if len(suppliers) > 1:
+        return w._ai_json_response('请明确一个供应商名称或编码。')
+    if not suppliers and ('供应商' in message or supplier_name):
+        return w._ai_json_response('没有找到供应商，请明确有效的供应商名称或编码。')
+    supplier = suppliers[0] if suppliers else None
+    today = w.date.today()
+    reply, cards = w._ai_today_received_materials(
+        limit=limit, warehouse=warehouse, business_type=kind, supplier=supplier, today=today)
+    scope = f'仓库「{warehouse.name}」' if warehouse else '全部仓库'
+    params = dict(date_start=today.isoformat(), date_end=today.isoformat(), status='completed')
+    if kind:
+        params['business_type'] = kind
+    if supplier:
+        params['supplier_id'] = supplier.id
+        scope += f'，供应商「{supplier.name}」'
+    # 列表不传仓库会默认选仓，url_for('in_order_list') 还可能指向强制其他入库的别名。
+    warehouses = [warehouse] if warehouse else w.get_active_warehouses()
+    actions = [{'label': f'查看{wh.name}的{kind or "入库"}单',
+                'url': '/in_order?' + urlencode(dict(params, warehouse_id=wh.id))}
+               for wh in warehouses]
+    return w._ai_json_response(f'{scope}，仅统计已完成单据。' + reply, cards, actions)
+
+
 def read_query_response(message, context=None, history=None):
     """Shared JSON/SSE read path. None means preserve the existing handler chain."""
     w = _app()
@@ -371,6 +426,9 @@ def read_query_response(message, context=None, history=None):
     response = _manual_inbound_rules(message)
     if response is not None:
         return response
+    if re.search(r'今天|今日', message) and re.search(r'入库|到货|收货|送了', message) and re.search(
+            r'哪些|什么|多少|几张|列出|查询|查看|明细|清单', message):
+        return today_received_response(message)
     if re.search(r'有哪些物料|所有物料', message) and not re.search(r'低库存|预警|异常|缺货', message):
         if not w._ai_capability_allowed('warehouse_insights'):
             return w._ai_permission_denied_response('warehouse_insights')
@@ -391,27 +449,17 @@ def read_query_response(message, context=None, history=None):
         return w._ai_json_response(f'仓库「{warehouse.name}」按物料档案列出前{len(cards)}条，共{total}条；无此仓库存记录显示0，不同单位不合计。', cards,
                                   [{'label':'完整库存列表','url':url_for('stock_query',warehouse_id=warehouse.id)}])
     if re.search(r'哪些|什么|多少|几张|列出|查询|查看', message) and re.search(r'今天|今日', message):
-        inbound = bool(re.search(r'入库|到货|收货|送了', message))
         outbound = bool(re.search(r'出库|领料|发出', message))
-        if inbound or outbound:
+        if outbound:
             if not w._ai_capability_allowed('warehouse_insights'):
                 return w._ai_permission_denied_response('warehouse_insights')
             warehouse, error = _warehouse(message)
             if error:
                 return w._ai_json_response(error)
-            suppliers = [s for s in w.Supplier.query.all() if (s.name and s.name in message) or (s.code and s.code in message)] if inbound else []
-            if len(suppliers) > 1:
-                return w._ai_json_response('请明确一个供应商名称或编码。')
-            if inbound and '供应商' in message and not suppliers:
-                return w._ai_json_response('没有找到供应商，请明确有效的供应商名称或编码。')
-            if suppliers:
-                reply, cards = w._ai_supplier_deliveries(suppliers[0].name, warehouse=warehouse)
-            else:
-                reply, cards = (w._ai_today_received_materials(warehouse=warehouse) if inbound
-                                else w._ai_today_issued_materials(warehouse=warehouse))
+            reply, cards = w._ai_today_issued_materials(warehouse=warehouse)
             scope = f'仓库「{warehouse.name}」' if warehouse else '全部仓库'
             return w._ai_json_response(f'{scope}，仅统计已完成单据。' + reply, cards,
-                [{'label':'打开单据列表', 'url':url_for('in_order_list' if inbound else 'out_order_list')}])
+                [{'label':'打开单据列表', 'url':url_for('out_order_list')}])
     response = _purchase_progress(message)
     if response is not None:
         return response
