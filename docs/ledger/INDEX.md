@@ -1766,3 +1766,4 @@
 | BUG-2026-12-18-023 | bugs | entries-2026-12.md |
 | BUG-2026-12-18-024 | bugs | entries-2026-12.md |
 | BUG-2026-12-18-025 | bugs | entries-2026-12.md |
+| BUG-2026-12-18-026 | bugs | entries-2026-12.md |

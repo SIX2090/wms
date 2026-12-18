@@ -179,8 +179,10 @@ def test_followup_pages(query_case):
     w.db.session.add(customer)
     w.db.session.flush()
     for i in range(23):
-        w.db.session.add(w.PurchaseOrder(order_no=f'PO-SCOPE-{i}', supplier_id=supplier.id,
-            status='pending', expected_date=date.today()-timedelta(days=1)))
+        po = w.PurchaseOrder(order_no=f'PO-SCOPE-{i}', supplier_id=supplier.id,
+                             status='pending', expected_date=date.today()-timedelta(days=1))
+        po.items.append(w.PurchaseOrderItem(material_id=query_case[4].id, quantity=1, price=1, amount=1))
+        w.db.session.add(po)
         w.db.session.add(w.SalesOrder(order_no=f'SO-SCOPE-{i}', customer_id=customer.id,
             status='confirmed', warehouse_id=wa.id, shipment_status='pending', delivery_date=date.today()))
     w.db.session.commit()
