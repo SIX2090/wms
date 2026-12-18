@@ -1,6 +1,15 @@
 (function () {
     const form = document.querySelector('#addForm[data-return-add]');
     if (!form) return;
+    // Read-only and editing use the same browser column order and widths.
+    window.setupDynamicDetailColumnControls?.({
+        tableSelector: form.querySelector('#materialTable'),
+        orderKey: 'sales_return_detail_col_order_v1',
+        widthKey: 'sales_return_detail_col_widths_v1',
+        lockedColumns: ['row_no', 'chk', 'label', 'action'],
+        minWidths: {row_no:50, box_no:160, material_code:100, brand:80,
+            material_name:120, quantity:80, price:80, amount:90, remark:100},
+    });
     const buttons = [...form.querySelectorAll('button[type="submit"]')];
     let saving = false;
     const status = form.querySelector('[data-error]');

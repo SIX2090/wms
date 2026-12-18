@@ -174,6 +174,7 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
 
     initial = return_form(f"/sales/returns/new?shipment_id={shipment['id']}")
     assert initial.select_one(f'[data-source-id="{source}"]') is not None
+    assert len(initial.select('#columnSettingsBtn[data-field-settings-table=materialTable]')) == 1
     assert initial.select_one('a[data-wms-leave][href="/sales/returns/new"]')
     assert not initial.select_one('[data-sheet-fields] #materialTable')
     assert client.get(f"/sales/returns/new?shipment_id={shipment['id']}&order_id=invalid").status_code == 404
@@ -214,6 +215,7 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
     assert edit.select_one(f'[data-source-id="{source}"]')
     assert edit.select_one('[name=order_id]')['value'] == str(ret['id'])
     assert edit.select_one('[name=shipment_id]')['value'] == str(shipment['id'])
+    assert len(edit.select('#columnSettingsBtn[data-field-settings-table=materialTable]')) == 1
     assert not edit.select_one('a[data-wms-leave][href*="/sales/returns/new"]')
     assert '不能更换来源' in edit.get_text()
     assert not edit.select_one('[data-sheet-fields] #materialTable')

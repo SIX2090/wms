@@ -42,6 +42,9 @@ async () => {
     }
     WmsSheet.bind('out_order');
     const nodes = ['#wmsDocumentPage','.wms-turn-bar','form','.row','table'].map(s => document.querySelector(s));
+    const grid = nodes.at(-1);
+    const previousController = {setOrder() { throw Error('不得操作已经脱离的列'); }};
+    grid._wmsDetailColumnController = previousController;
     const turn = id => WmsSheet.turn('/out_order/'+id, 'out_order', () => commits++);
     const original = document.querySelector('input');
     original.value = '8';
@@ -52,11 +55,13 @@ async () => {
         try { await turn(2); } catch { rejected = true; }
         check(rejected && !window.unsafe && commits === 0 && original.isConnected &&
             original.value === '8', '异常响应覆盖了未保存的输入');
+        check(grid._wmsDetailColumnController === previousController, '错误响应释放了当前明细的列控制器');
     }
     for (const id of [2, 3, 2, 1]) {
         reply = token => frame(id, token);
         await turn(id);
         check(nodes.every(node => node.isConnected), '表单或表格被替换');
+        check(!grid._wmsDetailColumnController, '旧明细的列控制器未随切换释放');
         check(document.querySelector('input').value === String(id), '表头未切换');
         check(document.querySelector('td').textContent === String(id), '明细未切换');
         check(document.querySelector('[name=document-revision]').content === 'rev-'+id, '版本未切换');

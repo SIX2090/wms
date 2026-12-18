@@ -1248,7 +1248,9 @@ def test_pc_frontend_xss_csrf_and_script_static_contracts():
         module = name.removesuffix(".html")
         assert f'href="/{module}/' in txt and '?full=1">打开单据</a>' in txt
         assert 'id="detailModal"' not in txt
-        assert f"location.replace(preserveEmbeddedUrl('/{module}/' + id + '?full=1'))" in txt
+        assert f'data-document-origin href="/{module}/' in txt
+        assert f"WmsDocumentBrowse.saved('/{module}/' + data.id + '?full=1')" in txt
+        assert 'location.replace(' not in txt and '.detailId' not in txt
     for rel in (
         "templates/subcontract.html",
         "templates/subcontract_issue.html",

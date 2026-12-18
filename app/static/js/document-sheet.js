@@ -33,6 +33,9 @@
     function retain(old, fresh) {
         if (!old || !fresh || old.tagName !== fresh.tagName) return;
         old.onsubmit = null;
+        // The table survives, but the old controller closes over the header
+        // and rows being replaced. The new sheet must bind its current grid.
+        if (old.tagName === 'TABLE') delete old._wmsDetailColumnController;
         attributes(old, fresh);
         old.replaceChildren(...fresh.childNodes);
         fresh.replaceWith(old);
@@ -189,7 +192,7 @@
     }
 
     const lineOrder = {
-        in_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 批次号 有效期 客供 合同编号 工程名称 备注',
+        in_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 批次号 有效期 客供 合同编号 工程名称 备注 原销售订单',
         out_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 合同编号 工程名称 备注',
         purchase_order:'序号 物料编码 物料名称 规格 单位 数量 单价 金额 合同编号 工程名称 备注',
         purchase_request:'序号 物料编码 物料名称 规格 单位 当前库存 数量 预估单价 预估金额 推荐供应商 合同编号 工程名称 备注',
@@ -205,7 +208,7 @@
         const headers = Array.from(head.cells);
         headers.forEach((cell,i) => {
             const text = cell.textContent.trim();
-            const name = ({'序':'序号','采购数量':'数量','订单数量':'数量'})[text] || text;
+            const name = ({'序':'序号','采购数量':'数量','订单数量':'数量','原退箱体编号':'箱体编号'})[text] || text;
             if (order.includes(name) && !headers.some(h => h.dataset.sheetColumn === name)) cell.dataset.sheetColumn = name;
         });
     }

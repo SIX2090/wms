@@ -20,7 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_real_input_and_save(page, scenario):
     source=(ROOT/f"app/templates/subcontract_{page}.html").read_text(encoding="utf-8")
     binding=source[source.index("function bindMaterialInput(input)"):source.index("// 初始绑定")]
-    submit=source[source.index("// 提交新增"):source.index("function showDetail(id)")]
+    # Extract the actual save handler and its registration without depending
+    # on the unrelated legacy detail redirect that used to follow it.
+    bind_submit = "$('#submitAdd').click(saveSubcontractDraft);"
+    submit=source[source.index("// 提交新增"):source.index(bind_submit) + len(bind_submit)]
     shared=ROOT/"app/static/js/subcontract-material-selection.js"
     payload=dict(page=page, scenario=scenario, binding=binding, submit=submit,
                  shared=shared.read_text(encoding="utf-8") if shared.exists() else "",

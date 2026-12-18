@@ -1326,10 +1326,16 @@ function restoreReceiptRowMeta(row, meta) {
 
     // ==================== 明细表字段位置和列宽 ====================
     if (typeof setupDynamicDetailColumnControls === 'function') {
+        const widthKey = document.querySelector('[name="business_type"]')?.value === '产品入库'
+            ? 'product_in_order_detail_col_widths_v1' : 'in_order_detail_col_widths_v1';
+        try {
+            const priorWidths = localStorage.getItem('in_order_col_widths_v3');
+            if (priorWidths && !localStorage.getItem(widthKey)) localStorage.setItem(widthKey, priorWidths);
+        } catch (_) { /* Browser settings storage may be disabled. */ }
         window.inOrderColumnController = setupDynamicDetailColumnControls({
             tableSelector: '#materialTable',
             orderKey: 'in_order_col_order_v1',
-            widthKey: 'in_order_col_widths_v3',
+            widthKey,
             lockedColumns: ['row_no', 'actions'],
             minWidths: {
                 row_no: 42,
