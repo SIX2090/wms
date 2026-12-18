@@ -1538,7 +1538,6 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                         {% if editable_pending %}
                         <th width="40" data-col="chk" data-column-key="chk"><input type="checkbox" id="selectAll"></th>
                         {% endif %}
-                        {% if order.business_type == '销售退货入库' %}<th data-col="colSourceSales" data-column-key="colSourceSales">原销售订单</th>{% endif %}
                         <th class="text-center" width="80" data-col="label" data-column-key="label">标签</th>
 {% endblock %}
 

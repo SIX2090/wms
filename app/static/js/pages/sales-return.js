@@ -1,14 +1,39 @@
 (function () {
-    const form = document.getElementById('sales-return-form');
+    const form = document.querySelector('#addForm[data-return-add]');
     if (!form) return;
     const buttons = [...form.querySelectorAll('button[type="submit"]')];
     let saving = false;
     const status = form.querySelector('[data-error]');
     let prior = '';
     let requestKey;
+    const warehouseField = form.elements.namedItem('warehouse_id');
+    const stockCells = Array.from(form.querySelectorAll('[data-return-stock]'));
+    let stockRequest = 0;
+    warehouseField?.addEventListener('change', async () => {
+        const request = ++stockRequest;
+        const warehouse = warehouseField.value;
+        stockCells.forEach(cell => { cell.textContent = warehouse ? '查询中…' : '请选仓'; });
+        if (!warehouse) return;
+        const params = new URLSearchParams({
+            stock: '1', stock_warehouse_id: warehouse,
+            shipment_id: form.elements.namedItem('shipment_id').value,
+        });
+        try {
+            const result = await WMS.api.getRaw(form.dataset.returnAdd + '?' + params);
+            if (request !== stockRequest || !form.isConnected || warehouseField.value !== warehouse) return;
+            stockCells.forEach(cell => {
+                cell.textContent = String(result.stock[cell.dataset.returnStock] ?? 0);
+            });
+        } catch (_) {
+            if (request !== stockRequest || !form.isConnected || warehouseField.value !== warehouse) return;
+            stockCells.forEach(cell => { cell.textContent = '查询失败'; });
+        }
+    });
 
     const boxFilter = form.querySelector('[data-box-filter]');
     const summary = form.querySelector('[data-return-summary]');
+    const quantityTotal = form.querySelector('[data-return-quantity]');
+    const amountTotal = form.querySelector('[data-return-total]');
     const showAll = form.querySelector('[data-show-all-returns]');
     function selectedInputs() {
         return Array.from(form.querySelectorAll('[data-source-id]:enabled'))
@@ -16,6 +41,20 @@
     }
     function updateSummary() {
         const selected = selectedInputs();
+        const chosen = new Set(selected);
+        let amountCents = 0;
+        for (const row of form.querySelectorAll('[data-return-box]')) {
+            const line = row.querySelector('[data-source-id]');
+            const amount = row.querySelector('[data-return-amount]');
+            if (amount && amount.dataset.unitPrice !== undefined) {
+                const cents = line && chosen.has(line)
+                    ? Math.round(window.WMSMoney.product(line.value, amount.dataset.unitPrice) * 100) : null;
+                amount.textContent = cents === null ? '' : (cents / 100).toFixed(2);
+                if (cents !== null) amountCents += cents;
+            }
+        }
+        if (quantityTotal) quantityTotal.textContent = String(Number(selected.reduce((sum, line) => sum + Number(line.value), 0).toFixed(4)));
+        if (amountTotal) amountTotal.textContent = (amountCents / 100).toFixed(2);
         const hidden = selected.filter(input => input.closest('[data-return-box]').hidden).length;
         summary.textContent = '已选 ' + selected.length + ' 行' +
             (hidden ? '，其中 ' + hidden + ' 行被筛选隐藏，请核对后保存。' : '');

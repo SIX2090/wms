@@ -102,4 +102,7 @@ def test_unselected_receive_rows_use_blank_price_so_defaults_remain_unambiguous(
     text = (ROOT / 'app/templates/subcontract_receive.html').read_text(encoding='utf-8-sig')
     tags = re.findall(r'<input\b[^>]*\bname="price"[^>]*>', text)
     assert len(tags) == 2
-    assert 'value=""' in tags[row_index]
+    from jinja2 import Template
+    assert 'value=""' in Template(tags[row_index]).render(item=None)
+    if '{{' in tags[row_index]:
+        assert 'value="0.00"' in Template(tags[row_index]).render(item={'price': 0})

@@ -205,7 +205,7 @@ def test_bug_2026_11_26_007_closed_po_and_sqlite_coalesce_source_contracts():
 def test_bug_2026_11_26_008_excel_table_tfoot_and_session_endpoints():
     """BUG-2026-11-26-008: 出入库详情页合计行挂 data-total，且 api_csrf_refresh / edit_my_profile 纳入正确白名单。"""
     for rel, qty_key, amt_key in (
-        ("templates/in_order_detail.html", "colQty", "colAmount"),
+        ("templates/in_order_detail.html", "quantity", "amount"),
         ("templates/out_order_detail.html", "quantity", "amount"),
     ):
         text = (APP_DIR / rel).read_text(encoding="utf-8-sig")

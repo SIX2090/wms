@@ -1,4 +1,19 @@
-{% extends 'base.html' %}
+{% extends 'in_order_add.html' %}
+{% set is_sales_return = true %}
+{% set return_entry = shipment is defined and shipment is not none %}
+{% set business_type = '销售退货入库' %}
+{% set party_field = 'customer_id' %}
+{% set party_label = '退货客户' %}
+{% set supplier_required = true %}
+{% set order_id = order.id if order else '' %}
+{% set order_no = order.order_no if order else '保存时生成' %}
+{% set order_date = order.date if order else today %}
+{% set prefill = order or {} %}
+{% set suppliers = return_customers|default([]) %}
+{% set location_management_enabled = location_required %}
+{% set price_dimension_enabled = show_price %}
+{% block body_class %}wms-no-global-actionbar{% endblock %}
+{% block extra_js %}{% endblock %}
 {% set uses_date_picker = true %}
 {% block title %}销售退货入库{% endblock %}
 {% set document_layout = 'form' %}
@@ -22,44 +37,7 @@
   {% endfor %}
   {% elif shipment %}
   <p>原销售出库单 <a href="{{ url_for('out_order_detail', id=shipment.id) }}" target="_blank" rel="noopener">{{ shipment.order_no }}</a> · {{ shipment.date }} · 发货仓 {{ shipment.warehouse }}</p>
-  <form id="sales-return-form" data-url="{{ url_for('save_sales_return') }}" data-return-add="{{ url_for('sales_return_new') }}">
-    <input type="hidden" name="shipment_id" value="{{ shipment.id }}">
-    <input type="hidden" name="order_id" value="{{ order.id if order else '' }}">
-    <input type="hidden" name="revision" value="{{ revision }}">
-    <div class="row g-3 mb-3">
-      <label class="col-md-3">退货日期<input class="form-control" type="date" name="date" value="{{ order.date if order else today }}" max="{{ today }}" required></label>
-      <label class="col-md-3">实际退货仓<select class="form-select" name="warehouse_id" required>
-        <option value="">选择仓库</option>
-        {% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if (order and order.warehouse == warehouse.name) or (not order and default_warehouse and warehouse.id == default_warehouse.id) %} selected{% endif %}>{{ warehouse.name }}</option>{% endfor %}
-      </select></label>
-      {% if location_required %}<label class="col-md-3">库位<input class="form-control" name="location" value="{{ (order.location or '') if order else '' }}" maxlength="100" required></label>{% endif %}
-      <label class="col-md-3">退货说明<input class="form-control" name="remark" value="{{ (order.remark or '') if order else '' }}" maxlength="200"></label>
-    </div>
-    <label class="form-label" for="salesReturnBoxFilter">查找箱体编号</label>
-    <input class="form-control mb-2" type="search" id="salesReturnBoxFilter" data-box-filter placeholder="输入箱体编号">
-    <div class="table-responsive"><table class="table align-middle" data-mobile-live-table>
-      <thead><tr><th>箱体编号</th><th>物料与型号</th><th>客户</th><th>原订单</th><th>合同编号</th><th>工程</th><th>原发货</th><th>可退</th>{% if show_price %}<th>原发货单价</th><th>税率 / 币别</th>{% endif %}<th>本次退货</th></tr></thead>
-      <tbody>{% for row in rows %}<tr data-return-box="{{ row.source.box_no or '' }}">
-        <td>{{ row.source.box_no or '—' }}</td>
-        <td>{{ row.source.material.code }} {{ row.source.equipment_name or row.source.material.name }}{% if row.source.equipment_spec or row.source.material.spec %} · {{ row.source.equipment_spec or row.source.material.spec }}{% endif %}</td>
-        <td>{{ row.customer.name if row.customer else '-' }}</td>
-        <td>{% if row.sales_line %}<a href="{{ url_for('sales_order_detail', id=row.sales_line.sales_order_id) }}" target="_blank" rel="noopener">{{ row.sales_line.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
-        <td>{{ row.contract_no or '待核' }}</td><td>{{ row.project or '-' }}</td>
-        <td>{{ row.source.quantity|quantity }}</td><td>{{ row.available|quantity }}</td>
-        {% if show_price %}<td>{{ row.price if row.price is not none else '待核' }}</td><td>{{ (row.sales_line.tax_rate * 100)|round(2) ~ '%' if row.sales_line and row.sales_line.tax_rate is not none else '待核' }} / {{ (row.sales_line.sales_order.currency or '待核') if row.sales_line else '待核' }}</td>{% endif %}
-        <td>{% if row.error %}<span class="text-warning">{{ row.error }}</span>{% elif row.source.sales_equipment_id or row.source.box_no %}<label class="form-check-label"><input class="form-check-input" type="checkbox" value="1" data-source-id="{{ row.source.id }}"{% if row.quantity == 1 %} checked{% endif %}{% if row.available < 1 and row.quantity != 1 %} disabled{% endif %}> 退 1 台</label>{% else %}{% set whole_unit = row.source.material.unit and row.source.material.unit.name == '台' %}<input class="form-control" type="number" min="{{ 1 if whole_unit else '0.0001' }}" step="{{ 1 if whole_unit else '0.0001' }}" max="{{ row.available }}" data-source-id="{{ row.source.id }}" aria-label="退货数量 {{ row.source.material.code }} {{ row.contract_no }}" value="{{ row.quantity if row.quantity is not none else '' }}"{% if row.available <= 0 %} disabled{% endif %}>{% endif %}</td>
-      </tr>{% endfor %}</tbody>
-    </table></div>
-    <div class="d-flex flex-wrap align-items-center gap-2 my-2">
-      <span role="status" data-return-summary></span>
-      <button type="button" class="btn btn-outline-primary btn-sm" data-show-all-returns hidden>显示全部明细并核对</button>
-    </div>
-    <div class="text-danger mb-2" role="status" data-error></div>
-    <p class="small text-muted">保存即完成销售退货入库，增加收货仓库存。</p>
-    <button type="submit" class="btn btn-primary">保存</button>
-    {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">保存并继续退货</button>{% endif %}
-    <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
-  </form>
+  {{ self.document_form() }}
   {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/sales-return.js') }}?v={{ static_asset_version('js/pages/sales-return.js') if static_asset_version is defined else config.get('STATIC_VERSION') }}"></script>
   {% else %}
   {% if order %}<p class="alert alert-warning">历史草稿 {{ order.order_no }} 缺少原出库，请先核对并重新选择来源。</p>{% endif %}
@@ -79,4 +57,53 @@
   {% endfor %}
   {% endif %}
 </div>
+{% endblock %}
+
+{% block return_filter %}
+    <label class="form-label" for="salesReturnBoxFilter">查找箱体编号</label>
+    <input class="form-control mb-2" type="search" id="salesReturnBoxFilter" data-box-filter placeholder="输入箱体编号">
+{% endblock %}
+{% block document_rows %}
+    {% for row in rows %}
+    <tr data-return-box="{{ row.source.box_no or '' }}">
+      <td data-column-key="row_no">{{ loop.index }}</td>
+      <td data-column-key="material_code">{{ row.source.material.code }}</td>
+      <td data-column-key="box_no">{{ row.source.box_no or '—' }}</td>
+      <td data-column-key="brand">{{ row.source.material.brand or '-' }}</td>
+      <td data-column-key="material_name">{{ row.source.equipment_name or row.source.material.name }}</td>
+      <td data-column-key="spec">{{ row.source.equipment_spec or row.source.material.spec or '-' }}</td>
+      <td data-column-key="unit">{{ row.source.material.unit.name if row.source.material.unit else '-' }}</td>
+      <td data-column-key="quantity">
+        <div>原发货 {{ row.source.quantity|quantity }} · 可退 {{ row.available|quantity }}</div>
+        {% if row.error %}<span class="text-warning">{{ row.error }}</span>{% elif row.source.sales_equipment_id or row.source.box_no %}<label class="form-check-label"><input class="form-check-input" type="checkbox" value="1" data-source-id="{{ row.source.id }}"{% if row.quantity == 1 %} checked{% endif %}{% if row.available < 1 and row.quantity != 1 %} disabled{% endif %}> 退 1 台</label>{% else %}{% set whole_unit = row.source.material.unit and row.source.material.unit.name == '台' %}<input class="form-control" type="number" min="{{ 1 if whole_unit else '0.0001' }}" step="{{ 1 if whole_unit else '0.0001' }}" max="{{ row.available }}" data-source-id="{{ row.source.id }}" aria-label="退货数量 {{ row.source.material.code }} {{ row.contract_no }}" value="{{ row.quantity if row.quantity is not none else '' }}"{% if row.available <= 0 %} disabled{% endif %}>{% endif %}
+      </td>
+      {% if show_price %}
+      <td data-column-key="price">原发货单价 {{ row.price if row.price is not none else '待核' }}
+        <div>税率 / 币别 {{ (row.sales_line.tax_rate * 100)|round(2) ~ '%' if row.sales_line and row.sales_line.tax_rate is not none else '待核' }} / {{ (row.sales_line.sales_order.currency or '待核') if row.sales_line else '待核' }}</div>
+      </td>
+      <td data-column-key="amount" data-return-amount{% if row.price is not none %} data-unit-price="{{ row.price }}"{% endif %}>{{ (row.price * row.quantity)|round(2) if row.price is not none and row.quantity else "" }}</td>
+      {% endif %}
+      <td data-column-key="stock" data-return-stock="{{ row.source.id }}">{{ return_stock.get(row.source.material_id, 0)|quantity }}</td>
+      <td data-column-key="batch_no" class="d-none"></td>
+      <td data-column-key="expiry_date">—</td>
+      <td data-column-key="contract_no">{{ row.contract_no or '待核' }}</td>
+      <td data-column-key="project_name">{{ row.project or '-' }}</td>
+      <td data-column-key="remark"></td>
+      <td data-column-key="colSourceSales">{{ row.customer.name if row.customer else '-' }} · {% if row.sales_line %}<a href="{{ url_for('sales_order_detail', id=row.sales_line.sales_order_id) }}" target="_blank" rel="noopener">{{ row.sales_line.sales_order.order_no }}</a>{% else %}-{% endif %}</td>
+    </tr>
+    {% endfor %}
+{% endblock %}
+{% block document_totals %}{% endblock %}
+{% block return_actions %}
+    <div class="d-flex flex-wrap align-items-center gap-2 my-2">
+      <span role="status" data-return-summary></span>
+      <span>数量合计：<strong data-return-quantity>0</strong></span>
+      {% if show_price %}<span>金额合计：<strong data-return-total>0.00</strong></span>{% endif %}
+      <button type="button" class="btn btn-outline-primary btn-sm" data-show-all-returns hidden>显示全部明细并核对</button>
+    </div>
+    <div class="text-danger mb-2" role="status" data-error></div>
+    <p class="small text-muted">保存即完成销售退货入库，增加收货仓库存。</p>
+    <button type="submit" class="btn btn-primary">保存</button>
+    {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">保存并继续退货</button>{% endif %}
+    <a href="{{ url_for('sales_return_new') }}" class="btn btn-outline-secondary">选择原出库单</a>
 {% endblock %}

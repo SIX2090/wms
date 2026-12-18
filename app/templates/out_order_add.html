@@ -435,12 +435,12 @@
             </details>
             {% endif %}
             <div class="table-responsive"{% if reading %} data-quantity-summary="materialTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field"{% endif %}>
-                <table id="materialTable" data-sheet-lines{% if reading %} class="table order-table mb-0" data-quantity-only="{{ '1' if hide_sale_detail_price else '0' }}" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}{% endif %}>
+                <table id="materialTable" data-sheet-lines{% if is_sale_order or (reading and order.business_type == "销售出库") %} data-hide-sales-brand{% endif %}{% if reading %} class="table order-table mb-0" data-quantity-only="{{ '1' if hide_sale_detail_price else '0' }}" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}{% endif %}>
                     <thead>
                     <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
                             <th data-column-key="material_code" style="width: 150px;">物料编码<span class="col-resize"></span></th>
-                            <th data-column-key="brand" style="width: 100px;">品牌<span class="col-resize"></span></th>
+                            <th data-column-key="brand" data-default-label="品牌" style="width: 100px;">品牌<span class="col-resize"></span></th>
                             <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
                             <th data-column-key="spec" style="width: 100px;">规格<span class="col-resize"></span></th>
                             <th data-column-key="unit" style="width: 70px;">单位<span class="col-resize"></span></th>

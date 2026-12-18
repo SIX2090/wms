@@ -72,7 +72,7 @@
             listAddress(document.referrer);
     }
     function business() {
-        if (match[1] === 'sales/returns' || document.querySelector('#sales-return-form')) return '销售退货入库';
+        if (match[1] === 'sales/returns' || document.querySelector('#addForm[data-return-add]')) return '销售退货入库';
         if (match[1] === 'other_in_order') return '其他入库';
         if (match[1] === 'other_out_order') return '其他出库';
         return getDocumentBusinessType(mod);

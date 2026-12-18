@@ -6,6 +6,8 @@ const vm = require('node:vm');
 const page = process.argv[2];
 const read = name => fs.readFileSync(path.resolve(__dirname, '..', name), 'utf8');
 const template = read('app/templates/' + page + '.html');
+const selectors = page === 'sales_order_edit' && /{%\s*extends\s+"sales_order_add\.html"\s*%}/.test(template)
+    ? read('app/templates/sales_order_add.html') : template;
 const listen = () => ({
     listeners: {},
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
@@ -53,7 +55,7 @@ async function testSelects() {
         ? {'customer_id': ['/api/customers', 'customer_updated', '新客户'], 'warehouse_id': ['/warehouse/api/list', 'warehouse_updated']}
         : {'customer_id': ['/api/customers', 'customer_updated'], 'warehouse_id': ['/warehouse/api/list', 'warehouse_updated'],
            'salesperson_id': ['/api/employees', 'employee_updated']};
-    const fields = Object.fromEntries([...template.matchAll(/<select ([^>]+)>/g)].flatMap(match => {
+    const fields = Object.fromEntries([...selectors.matchAll(/<select ([^>]+)>/g)].flatMap(match => {
         const name = match[1].match(/name="([^"]+)"/)?.[1];
         if (!config[name]) return [];
         const marker = match[1].match(/data-master-options="([^"]+)"/)?.[1];

@@ -346,7 +346,13 @@ def test_outbound_brand_column_follows_document_business_type(client, business_t
     url = f'/out_order/{order_id}'
     detail = client.get(url)
     assert detail.status_code == 200
-    assert ('data-column-key="brand" data-default-label="品牌"' in detail.get_data(as_text=True)) is not sales
+    from bs4 import BeautifulSoup
+    detail_table = BeautifulSoup(detail.data, 'html.parser').select_one('#materialTable')
+    assert detail_table.select_one('thead [data-column-key=brand]').get_text(strip=True) == '品牌'
+    assert detail_table.has_attr('data-hide-sales-brand') is sales
+    assert '/static/css/document-sheet.css' in detail.get_data(as_text=True)
+    sheet_css = (Path(__file__).resolve().parents[1] / 'app/static/css/document-sheet.css').read_text(encoding='utf-8')
+    assert '[data-hide-sales-brand] [data-column-key="brand"] { display: none !important; }' in sheet_css
     fallback = client.get(url + '/print_excel')
     assert fallback.status_code == 200
     with io.BytesIO(fallback.data) as file:

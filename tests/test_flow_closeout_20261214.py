@@ -14,6 +14,9 @@ TEMPLATES = Path(__file__).resolve().parents[1] / 'app/templates'
 @pytest.mark.parametrize('page', ['requisition_print.html', 'subcontract_detail.html'])
 def test_unknown_material_price_keeps_printable_and_distinct_from_zero(page):
     text = (TEMPLATES / page).read_text(encoding='utf8')
+    if page == 'subcontract_detail.html':
+        assert "{% extends 'subcontract.html' %}" in text or '{% extends "subcontract.html" %}' in text
+        text = (TEMPLATES / 'subcontract.html').read_text(encoding='utf8')
     cell = next(line for line in text.splitlines()
                 if 'format(item.material.price' in line or 'format((item.material.price' in line
                 or ('item.material.price' in line and '待核' in line))

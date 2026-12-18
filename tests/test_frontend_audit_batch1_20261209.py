@@ -113,7 +113,10 @@ def test_p1_structural_and_js_fixes():
     assert 'materialSearchText(m).includes(normalized)' not in po_add
 
     so_detail = (APP_DIR / 'templates/sales_order_detail.html').read_text(encoding='utf-8')
-    assert '</tbody>\n        <tfoot>' in so_detail or '</tbody>\r\n        <tfoot>' in so_detail
+    assert '{% extends "sales_order_add.html" %}' in so_detail
+    so_shared = (APP_DIR / 'templates/sales_order_add.html').read_text(encoding='utf-8')
+    assert re.search(r'</tbody>\s*{% block document_totals %}', so_shared)
+    assert re.search(r'{% block document_totals %}\s*<tfoot>', so_detail)
 
     in_tpl = (APP_DIR / 'templates/in_order_print_template.html').read_text(encoding='utf-8')
     assert 'if (uploadArea) uploadArea.style.display' in in_tpl

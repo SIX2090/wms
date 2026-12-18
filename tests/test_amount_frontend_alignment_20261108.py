@@ -225,6 +225,16 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([a,b])=>sandbox.wind
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [scope['round_money_product'](*pair) for pair in cases])
 
+    def assert_document_uses_base(self, name, template):
+        parent = {'in_order_detail.html': 'in_order_add.html',
+                  'out_order_detail.html': 'out_order_add.html',
+                  'sales_order_edit.html': 'sales_order_add.html',
+                  'subcontract_detail.html': 'subcontract.html'}.get(name)
+        if parent:
+            self.assertTrue(any('{% extends ' + quote + parent + quote + ' %}' in template for quote in ('"', "'")))
+            template = (ROOT / 'app/templates' / parent).read_text(encoding='utf-8-sig')
+        self.assertTrue(any('{% extends ' + quote + 'base.html' + quote + ' %}' in template for quote in ('"', "'")))
+
     def test_real_consumers_load_shared_money_before_page_scripts(self):
         base = (ROOT / 'app/templates/base.html').read_text(encoding='utf-8-sig')
         self.assertIn("filename='js/money.js'", base, '生产模板未启用候选金额工具')
@@ -232,7 +242,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([a,b])=>sandbox.wind
         for name in ('in_order_detail.html', 'out_order_detail.html', 'sales_order_add.html', 'sales_order_edit.html'):
             with self.subTest(name=name):
                 template = (ROOT / 'app/templates' / name).read_text(encoding='utf-8-sig')
-                self.assertIn('{% extends "base.html" %}', template)
+                self.assert_document_uses_base(name, template)
                 self.assertIn('{% block extra_js %}', template)
                 if name.endswith('_detail.html'):
                     self.assertIn("filename='js/excel-table.js'", template)
@@ -254,7 +264,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([a,b])=>sandbox.wind
                       'qty': ['.inline-product-qty'], 'price': ['.inline-product-price'], 'amount': ['.inline-product-amount']})
         for case in cases:
             template = page_source(Path(case['path']))
-            self.assertIn('{% extends "base.html" %}', template)
+            self.assert_document_uses_base(Path(case['path']).name, template)
             self.assertGreater(template.index('function ' + case['name'] + '(row) {'), template.index('{% block extra_js %}'))
             if Path(case['path']).name == 'in_order_add.html':
                 case['path'] = str(ROOT / 'app/static/js/pages/in-order-add.js')

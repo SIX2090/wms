@@ -27,6 +27,7 @@ from services.order_numbering import generate_order_no
 from services.sales_dispatch import sales_return_remaining_check
 from services.stock_primitives import (
     _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+    get_warehouse_stock_quantities_for_materials,
 )
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import recalculate_order_total
@@ -90,6 +91,17 @@ def register_sales_return_routes(app):
             shipments = shipments.filter(db.or_(OutOrder.source_sales_order_id == sales_id, OutOrder.id.in_(match)))
         if shipment_id:
             shipment = shipments.filter_by(id=shipment_id).first_or_404()
+            stock_warehouse_id = request.args.get('stock_warehouse_id', type=int)
+            if request.args.get('stock') == '1':
+                warehouse = next((row for row in get_active_warehouses() if row.id == stock_warehouse_id), None)
+                if warehouse is None:
+                    return jsonify(status='error', msg='请选择有效的实际退货仓'), 400
+                quantities_by_material = get_warehouse_stock_quantities_for_materials(
+                    warehouse, [row.material_id for row in shipment.items],
+                )
+                return jsonify(status='success', stock={
+                    row.id: quantities_by_material.get(row.material_id, 0) for row in shipment.items
+                })
             returned = returned_by_shipment(shipment.id, exclude_return_id=order.id if order else None, reserve_pending=True)
             blockers = unassigned_shipment_returns(shipment)
             rows = []
@@ -108,8 +120,16 @@ def register_sales_return_routes(app):
                 rows.append(dict(source=row, customer=customer, sales_line=sales_line, contract_no=contract_no,
                                  project=project, price=price, available=available, error=error,
                                  quantity=quantities.get(row.id)))
+            warehouses = get_active_warehouses()
+            default_warehouse = get_default_warehouse()
+            stock_warehouse = next((warehouse for warehouse in warehouses if warehouse.name == order.warehouse), None) if order else default_warehouse
+            return_stock = get_warehouse_stock_quantities_for_materials(
+                stock_warehouse, [row['source'].material_id for row in rows],
+            ) if stock_warehouse and rows else {}
+            return_customers = {row['customer'].id: row['customer'] for row in rows if row['customer']}
             return render_template('sales_return_entry.html', shipment=shipment, order=order, rows=rows,
-                                   warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse(),
+                                   warehouses=warehouses, default_warehouse=default_warehouse,
+                                   return_stock=return_stock, return_customers=list(return_customers.values()),
                                    location_required=location_management_enabled(), show_price=price_dimension_enabled(),
                                    revision=document_row_revision('in_order', order), today=date.today())
         search = request.args.get('search', '').strip()

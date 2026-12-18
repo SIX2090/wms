@@ -121,8 +121,41 @@ def test_two_sheet_manufacturing_chain(engineering_case, monkeypatch):
         assert [i.shipped_quantity for i in w.db.session.get(w.SalesOrder, sid).items] == qty
         assert all(w.db.session.get(w.Material, i).stock == 0 for i, _ in raw)
         source = w.db.session.get(w.OutOrder, shipment['id']).items[0].id
+    from bs4 import BeautifulSoup
+
+    def return_form(path, *, sheet=False):
+        token = 'b71cd4129320'
+        headers = {'X-WMS-Sheet': token, 'Accept': 'text/html'} if sheet else {}
+        result = client.get(path, headers=headers)
+        assert result.status_code == 200, (path, result.status_code)
+        page = BeautifulSoup(result.data, 'html.parser')
+        if sheet:
+            assert page.select_one('#wmsDocumentPage')['data-sheet-token'] == token
+        form = page.select_one('#wmsDocumentBody #addForm[data-sheet-form]')
+        assert form is not None, path
+        return form
+
+    initial = return_form(f"/sales/returns/new?shipment_id={shipment['id']}")
+    assert initial.select_one(f'[data-source-id="{source}"]') is not None
+    expected_columns = [x['data-column-key'] for x in initial.select('#materialTable thead th')]
+    assert 'colSourceSales' in expected_columns
+    stock = client.get(f"/sales/returns/new?shipment_id={shipment['id']}&stock=1&stock_warehouse_id={wh}")
+    assert stock.status_code == 200 and stock.json['stock'][str(source)] == 0
+    invalid_stock = client.get(f"/sales/returns/new?shipment_id={shipment['id']}&stock=1&stock_warehouse_id=0")
+    assert invalid_stock.status_code == 400
+    fragment = return_form(f"/sales/returns/new?shipment_id={shipment['id']}", sheet=True)
+    selected = fragment.select_one(f'[data-source-id="{source}"]')
+    assert selected is not None
+    row = selected.find_parent('tr')
+    assert row.select_one('[data-column-key=material_code]').get_text(strip=True)
+    assert row.select_one('[data-column-key=colSourceSales] a').get_text(strip=True)
+    assert [x['data-column-key'] for x in fragment.select('#materialTable thead th')] == expected_columns
+
     ret = _post(client, '/sales/returns/new', dict(shipment_id=shipment['id'], warehouse_id=wh,
                 date=date.today().isoformat(), items=[dict(source_id=source, quantity=1)]), 'return')
+    assert return_form(f"/in_order/{ret['id']}?mode=edit").select_one(f'[data-source-id="{source}"]')
+    original = return_form(f"/in_order/{ret['id']}")
+    assert [x['data-column-key'] for x in original.select('#materialTable thead th')][:len(expected_columns)] == expected_columns
     _post(client, f"/in_order/{ret['id']}/complete", {}, 'returned')
     assert _balances(fg[1][0])[wh] == 1
     with w.app.app_context():

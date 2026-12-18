@@ -13,7 +13,7 @@ class TestRequestRemaining(unittest.TestCase):
     def test_approved_push_controls_follow_line_balances(self):
         source = (ROOT / 'templates/purchase_request_detail.html').read_text(encoding='utf8')
         start = source.index('{% if (current_user.role', source.index('valid_items|length'))
-        template = Template(source[start:source.index('<div class="table-responsive">', start)])
+        template = Template(source[start:source.index('{% endblock %}', start)])
         for role, status, remaining, count in [
             ('purchase', 'approved', [0, 0], 0),
             ('admin', 'approved', [], 0),

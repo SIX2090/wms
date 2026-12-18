@@ -34,16 +34,30 @@ def test_actual_entry_summary_updates_without_save(page):
     if not node:
         pytest.skip('Node.js required')
     source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
-    summaries = SummaryParser(source).summaries
-    assert len(summaries) == 1, 'Entry page needs its own quantity summary'
+    parent = {'sales_order_edit': 'sales_order_add', 'subcontract_detail': 'subcontract',
+              'in_order_detail': 'in_order_add', 'out_order_detail': 'out_order_add'}.get(page)
+    frame = source
+    if parent:
+        assert re.search(r'''{%\s*extends\s+["']''' + parent + r'''\.html["']\s*%}''', source)
+        frame = (ROOT / f'app/templates/{parent}.html').read_text(encoding='utf-8')
+    summaries = SummaryParser(frame).summaries
+    if page in ('in_order_add', 'out_order_add', 'in_order_detail', 'out_order_detail'):
+        # Both modes are declared in the common template but only one branch
+        # appears in each response. Exercise the selector for this mode.
+        assert len(summaries) == 2
+        read = page.endswith('_detail')
+        summaries = [attr for attr in summaries
+                     if ('[data-field=quantity]' in attr['data-quantity-selector']) == read]
+    assert len(summaries) == 1, 'The effective page needs one summary for this mode'
     summary = summaries[0]
     table = summary['data-quantity-summary']
-    assert f'id="{table}"' in source
-    assert 'data-quantity-value aria-live="polite"' in source
+    assert f'id="{table}"' in frame
+    assert 'data-quantity-value aria-live="polite"' in frame + source
     if page in ['in_order_detail', 'out_order_detail']:
         assert '{% if order.items %}\n                <tfoot>' not in source
     else:
-        assert source.index('data-quantity-summary') > source.index('</table>', source.index(f'id="{table}"'))
+        tail = frame[frame.index('</table>', frame.index(f'id="{table}"')):]
+        assert 'data-quantity-summary' in tail
     base = (ROOT / 'app/templates/base.html').read_text(encoding='utf-8')
     assert base.index("filename='js/quantity-summary.js'") < base.index('{% block extra_js %}')
     # Import/restore/bulk edit assign .value directly. Their established calculation

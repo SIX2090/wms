@@ -11,6 +11,7 @@ from jinja2 import DictLoader, Environment, FileSystemLoader, ChoiceLoader
 import pytest
 
 from tests.list_navigation_fixture import bind_list_navigation
+from services.document_contracts import document_terms
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,8 +22,9 @@ def render_page(role='warehouse', location=True, edit=False):
         FileSystemLoader(str(ROOT / 'app/templates')),
     ]))
     bind_list_navigation(env)
+    env.globals.update(document_terms=document_terms)
     order = SimpleNamespace(location='A-01', customer='fixture', total_amount=9.99, source_sales_order_id=17,
-                            source_out_order_id=18) if edit else None
+                            source_out_order_id=18, items=[]) if edit else None
     return env.get_template('after_sale_out_add.html').render(
         current_user=SimpleNamespace(role=role), location_management_enabled=location,
         csrf_token=lambda: 'fixture-csrf', url_for=lambda *a, **kw: '/static/' + kw.get('filename', ''), config={}, order=order, order_id=7 if edit else None,

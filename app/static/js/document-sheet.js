@@ -250,7 +250,7 @@
     function prepare(body, key, page) {
         const existing = page.dataset.layout === 'view';
         const form = body.querySelector('#addForm,#editForm,#purchaseOrderForm,#docForm,#adjustmentForm,#sales-quote-form,' +
-            '#shipmentForm,#sales-return-form,#workOrderForm,.opening-doc,[data-sheet-form]');
+            '#shipmentForm,#workOrderForm,.opening-doc,[data-sheet-form]');
         const fields = body.querySelector('[data-sheet-fields]') || form?.querySelector('.row');
         let grid = body.querySelector('[data-sheet-lines]') || body.querySelector('#materialTable,#docTable,#adjustmentTable,#openingGrid,#openingStockReadTable,#mrpRequirements');
         if (!grid) grid = body.querySelector('#itemTable,#productTable') || form?.querySelector('table');

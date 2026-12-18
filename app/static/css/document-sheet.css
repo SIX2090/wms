@@ -142,3 +142,4 @@
     pointer-events:auto;
 }
 #wmsDocumentBody[data-entry="subcontract"] .modal-content { padding:1rem; }
+[data-hide-sales-brand] [data-column-key="brand"] { display: none !important; }

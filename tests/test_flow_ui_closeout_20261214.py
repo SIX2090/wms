@@ -32,7 +32,10 @@ def test_sales_editor_reuses_entry_fields_and_draft_owner(name):
     source = text(name)
     assert 'window.activeDocumentDraft' not in source
     assert 'class="remove ' in source
-    assert 'name="warehouse_id" data-master-options="warehouse" required' in source
+    if name == 'sales_order_edit':
+        assert '{% extends "sales_order_add.html" %}' in source
+        assert '{% block document_form %}' not in source
+    assert 'name="warehouse_id" data-master-options="warehouse" required' in text('sales_order_add')
     if name == 'sales_order_add':
         copy = source.split('if (blankTarget) {', 1)[1].split('recalc();', 1)[0]
         assert 'line-contract-no' in copy and 'line-project-name' in copy
@@ -57,7 +60,9 @@ def test_outbound_search_tabs_and_return_location():
     assert 'name="warehouse_id"' in text('out_order')
     link = text('base').split('href="/out_order?type=purchase_return', 1)[1].split('</a>', 1)[0]
     assert 'warehouse_id=' in link and '采购退货明细表' in link
-    assert "order.location or ''" in text('sales_return_entry')
+    assert "{% extends 'in_order_add.html' %}" in text('sales_return_entry')
+    assert "{% set prefill = order or {} %}" in text('sales_return_entry')
+    assert "prefill.location if prefill and prefill.location else ''" in text('in_order_add')
 
 
 def test_visible_values_on_import_export_and_report_print():

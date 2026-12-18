@@ -67,7 +67,12 @@ def test_sales_return_detail_uses_customer_and_actual_sales_sources(sales_docume
     headings=[c['text'].strip() for c in table.headers]
     assert '原销售订单' in headings
     assert not {'来源采购单','采购数量','已下推','已入库','来源状态'} & set(headings)
-    information=html[html.index('<!-- 单据信息 -->'):html.index('<!-- 工具栏 -->')]
+    from bs4 import BeautifulSoup
+    form = BeautifulSoup(html, 'html.parser').select_one('#wmsDocumentBody #addForm[data-sheet-form]')
+    assert form is not None
+    heading_fields = form.select_one('[data-sheet-fields]')
+    assert heading_fields is not None
+    information = str(heading_fields)
     assert '退货客户' in information and '退货客户甲' in information
     assert '来源采购单' not in information and '供应商' not in information
     if mode in ('single','multiple'):

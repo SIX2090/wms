@@ -430,14 +430,14 @@ def test_optional_other_in_contract_fields(client, wms_env):
         return response.get_data(as_text=True)
     detail = render(f'/in_order/{order.id}')
     listing = render('/other_in_order')
-    for label, key, column in [('合同编号', 'colContractNo', 'contract_no'), ('工程名称', 'colProjectName', 'project_name')]:
+    for label, key, column in [('合同编号', 'contract_no', 'contract_no'), ('工程名称', 'project_name', 'project_name')]:
         assert f'data-column-key="{key}"></td>' in detail and f'data-column-key="{key}">待核对' not in detail
         assert f'data-column-key="{column}"></td>' in listing
         assert re.search(rf'{label}</span>\s*<span class="info-value"></span>', detail)
     order.items[0].project_name = '独立工程'
     wms_env.db.session.commit()
     detail = render(f'/in_order/{order.id}')
-    assert 'data-column-key="colProjectName">独立工程</td>' in detail
+    assert 'data-column-key="project_name">独立工程</td>' in detail
     assert '<span class="info-value">独立工程</span>' in detail
-    assert 'data-column-key="colContractNo"></td>' in detail
+    assert 'data-column-key="contract_no"></td>' in detail
     assert 'data-column-key="contract_no">待核对</td>' in render('/in_order?type=purchase_in')

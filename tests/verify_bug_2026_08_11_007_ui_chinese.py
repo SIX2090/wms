@@ -159,6 +159,12 @@ def test_t8_status_fallback_unknown_zh():
     }
     for name, fallback in checks.items():
         tpl = _read(TEMPLATES / name)
+        shared = {"purchase_request_detail.html": "purchase_request_add.html",
+                  "after_sale_out_detail.html": "after_sale_out_add.html"}.get(name)
+        if shared:
+            assert ('{% extends "' + shared + '" %}') in tpl or ("{% extends '" + shared + "' %}") in tpl
+            assert "{% block document_form" not in tpl
+            tpl += "\n" + _read(TEMPLATES / shared)
         assert re.search(r"\{%\s*else\s*%\}\s*" + fallback + r"\s*\{%\s*endif\s*%\}", tpl) \
             or f">{fallback}<" in tpl, (
             f"{name} 状态兜底分支未显示{fallback}（会裸露英文状态码）"

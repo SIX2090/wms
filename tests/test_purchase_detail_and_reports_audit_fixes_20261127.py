@@ -305,7 +305,9 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
 def test_p1_d3_d4_d5_r6_r7_templates_and_excel_table_runtime():
     """Templates (detail/print/purchase_report/report_view) + ExcelTable Node-VM runtime behavior."""
     in_html = IN_DETAIL_HTML.read_text(encoding="utf-8")
-    assert 'id="detailHeaderTotalAmount"' in in_html
+    assert '{% extends "in_order_add.html" %}' in in_html
+    in_base = IN_DETAIL_HTML.with_name('in_order_add.html').read_text(encoding='utf-8')
+    assert 'id="detailHeaderTotalAmount"' in in_base
     assert 'id="editPartyField"' in in_html and 'id="editCustomerField"' in in_html
     assert "function syncEditHeaderParty()" in in_html
     assert "saveHeader._busy" in in_html
@@ -314,7 +316,9 @@ def test_p1_d3_d4_d5_r6_r7_templates_and_excel_table_runtime():
     assert "console.error('保存失败:'" not in in_html
 
     out_html = OUT_DETAIL_HTML.read_text(encoding="utf-8")
-    assert 'id="detailHeaderTotalAmount"' in out_html
+    assert '{% extends "out_order_add.html" %}' in out_html
+    out_base = OUT_DETAIL_HTML.with_name('out_order_add.html').read_text(encoding='utf-8')
+    assert 'id="detailHeaderTotalAmount"' in out_base
     assert "console.error('保存失败:'" not in out_html
 
     print_html = PRINT_IN_HTML.read_text(encoding="utf-8")
