@@ -22,7 +22,7 @@
         {% if label != '库位' or value or location_management_enabled %}
         <div><span class="info-label">{{ label }}</span><span class="info-value">
         {% if label == '委外加工单' and movement.subcontract_order %}
-        <a href="{{ url_for('subcontract_detail', id=movement.subcontract_order_id) }}">{{ value }}</a>
+        <a href="{{ url_for('subcontract_detail', id=movement.subcontract_order_id) }}" target="_blank" rel="noopener">{{ value }}</a>
         {% else %}{{ value or '-' }}{% endif %}
         </span></div>
         {% endif %}

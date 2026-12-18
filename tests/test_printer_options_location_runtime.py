@@ -25,7 +25,7 @@ def test_known_printers_use_unwrapped_api_data(mode):
 def test_inbound_save_retains_validated_location(location, location_enabled, business):
     source = (ROOT / 'app/static/js/pages/in-order-add.js').read_text(encoding='utf-8')
     start = source.index('function submitForm(')
-    end = source.index("\ndocument.addEventListener('click'", start + 1)
+    end = source.index("\n;(globalThis.WmsSheet?.events(document) || document).addEventListener('click'", start + 1)
     script = r'''
 const vm=require('vm'),p=JSON.parse(require('fs').readFileSync(0,'utf8'));let sent=null,errors=[];
 const values={date:'2026-10-25',supplier_id:'7',customer_id:'9',contract_no:'HT-QA',project_name:'工程-QA',warehouse_id:'2',location:p.location,business_type:p.business,purpose:'fixture',order_id:'',order_no:'IN-QA',remark:''};

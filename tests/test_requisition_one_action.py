@@ -72,7 +72,7 @@ def test_normal_requisition_single_button():
 ])
 def test_submit_form_one_action(scenario):
     source = SOURCE.read_text(encoding='utf-8')
-    submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\nWmsSheet.listen(document, 'click'", 1)[0]
+    submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\n;(globalThis.WmsSheet?.events(document) || document).addEventListener('click'", 1)[0]
     harness = r'''
 const assert = require('assert');
 const scenario = SCENARIO;

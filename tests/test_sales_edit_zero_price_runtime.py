@@ -48,7 +48,7 @@ def test_sales_edit_preserves_explicit_prices_and_defaults_only_missing(entry, p
     script = '\n'.join(_block(source, marker) + ';' for marker in functions)
     for start, end in [
         ("document.getElementById('copyRowBtn').addEventListener", "document.getElementById('pasteBtn').addEventListener"),
-        ("document.getElementById('pasteBtn').addEventListener", "document.addEventListener('click'"),
+        ("document.getElementById('pasteBtn').addEventListener", ";(globalThis.WmsSheet?.events(document) || document).addEventListener('click'"),
         ("document.getElementById('recentBtn').addEventListener", "document.getElementById('saveTemplateBtn').addEventListener"),
         ("document.getElementById('templateSelect').addEventListener", "document.getElementById('refreshMaterialsBtn').addEventListener"),
     ]:

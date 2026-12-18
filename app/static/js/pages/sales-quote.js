@@ -62,13 +62,13 @@
         const existing = JSON.parse(document.getElementById('saved-quote-lines').textContent);
         if (existing.length) existing.forEach(addLine);
         else addLine();
-        WmsSheet.listen(form, 'input', () => { edited = true; });
+        ;(globalThis.WmsSheet?.events(form) || form).addEventListener('input', () => { edited = true; });
         form.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); edited = true; });
         lines.addEventListener('click', event => {
             const button = event.target.closest('[data-remove-line]');
             if (button && lines.rows.length > 1) { button.closest('tr').remove(); edited = true; }
         });
-        WmsSheet.listen(form, 'submit', event => {
+        ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', event => {
             event.preventDefault();
             const fields = new FormData(form);
             const data = {};

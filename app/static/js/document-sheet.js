@@ -17,6 +17,10 @@
         const opts = typeof options === 'boolean' ? {capture:options} : options;
         target.addEventListener(name,handler,{...opts,signal:life.signal});
     }
+    // Standalone controllers can use the native target when there is no sheet.
+    function events(target) {
+        return {addEventListener: (...args) => listen(target, ...args)};
+    }
     function interval(fn, delay) {
         const id = setInterval(fn,delay);
         life.signal.addEventListener('abort', () => clearInterval(id), {once:true});
@@ -346,6 +350,6 @@
         writes++;
         return () => { writes--; };
     }
-    window.WmsSheet = {listen,interval,bind,turn,preferences,beginWrite,
+    window.WmsSheet = {events,listen,interval,bind,turn,preferences,beginWrite,
         get writing(){return writes > 0;},get signal(){return life.signal;}};
 })();

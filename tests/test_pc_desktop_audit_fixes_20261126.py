@@ -1242,10 +1242,13 @@ def test_pc_frontend_xss_csrf_and_script_static_contracts():
     in_tpl = (APP_DIR / "templates" / "in_order_print_template.html").read_text(encoding="utf-8")
     assert "INPUT" in in_tpl and "TEXTAREA" in in_tpl
 
-    # PC-P2-07: 委外明细加载含 .fail() 回调且无重复内联排序监听（含同类列表页 R6 收敛）
+    # PC-P2-07: 委外整单直接导航，原本的异步详情弹窗及其失败回调已删除。
     for name in ("subcontract_issue.html", "subcontract_receive.html"):
         txt = (APP_DIR / "templates" / name).read_text(encoding="utf-8")
-        assert ".fail(" in txt
+        module = name.removesuffix(".html")
+        assert f'href="/{module}/' in txt and '?full=1">打开单据</a>' in txt
+        assert 'id="detailModal"' not in txt
+        assert f"location.replace(preserveEmbeddedUrl('/{module}/' + id + '?full=1'))" in txt
     for rel in (
         "templates/subcontract.html",
         "templates/subcontract_issue.html",

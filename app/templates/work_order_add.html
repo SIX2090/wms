@@ -193,7 +193,7 @@
   }
   const form = document.getElementById('workOrderAddForm');
   if (form) {
-    WmsSheet.listen(form, 'submit', function(e) {
+    ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', function(e) {
       e.preventDefault();
       if (form.dataset.saving === '1') return;
       const fd = new FormData(form);

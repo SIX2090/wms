@@ -63,7 +63,7 @@ def test_other_receipts_post_both_save_actions(kind):
 @pytest.mark.parametrize('continuous', [False, True])
 def test_submit_form_one_action(scenario, continuous):
     source = page_source(SOURCE)
-    submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\ndocument.addEventListener('click'", 1)[0]
+    submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\n;(globalThis.WmsSheet?.events(document) || document).addEventListener('click'", 1)[0]
     from tests.test_document_validation_feedback import function
     submit += '\n' + function(source, 'receiptRowHasDetails')
     harness = r'''

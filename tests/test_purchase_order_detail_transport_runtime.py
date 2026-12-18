@@ -89,7 +89,7 @@ def run(action, scenario, reason='  原值 中文&=+  '):
         assert f'onclick="{name}(' in source, 'Only test actions reachable from actual markup'
     script = '\n'.join(re.findall(r'<script\b[^>]*>([\s\S]*?)</script>', source))
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let requests=[],messages=[],timers=[],reloads=0,confirmations=0,scenario=p.scenario,focused=0;
 const rows=[{checked:true,dataset:{itemId:'11'}},{checked:true,dataset:{itemId:'12'}}];
 const quantities={11:{value:scenario==='zero'?'0':scenario==='over'?'6':scenario==='nan'?'NaN':'2',getAttribute:()=> '5',focus(){focused++;},addEventListener(){}},12:{value:'1',getAttribute:()=> '3',focus(){focused++;},addEventListener(){}}};
@@ -134,5 +134,5 @@ async function invoke(){await ctx[p.action](7);await flush();await flush();}
 '''
     node = shutil.which('node'); assert node, 'Node required'
     env = dict(os.environ, NODE_OPTIONS='--max-old-space-size=64')
-    result = subprocess.run([node,'-e',program,json.dumps(dict(action=action,scenario=scenario,reason=reason,script=script,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8')))],capture_output=True,encoding='utf-8',env=env,timeout=15)
+    result = subprocess.run([node,'-e',program],input=json.dumps(dict(action=action,scenario=scenario,reason=reason,script=script,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),capture_output=True,encoding='utf-8',env=env,timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

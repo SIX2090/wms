@@ -939,7 +939,7 @@ function refreshMaterials() {
     }).catch(function(err) { showToast('刷新失败：' + err.message, 'danger'); });
 }
 
-WmsSheet.listen(document, 'click', function(e) {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
     if (activeDropdown && !e.target.closest('.material-input')) {
         hideDropdown();
     }
@@ -955,7 +955,7 @@ function revertAdjustment() {
     });
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
     if (!readonly && !document.querySelector('[name="order_id"]').value) {
         const defaultWh = WMS.materialCache.warehouseFromForm();

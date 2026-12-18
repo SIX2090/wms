@@ -132,7 +132,7 @@ def test_order_tables_preserve_explicit_widths_and_summary_precision():
 def test_request_actions_wait_for_initial_items():
     request = source('templates/purchase_request_add.html')
     assert request.count('inert data-entry-init') == 2
-    setup = request.split("document.addEventListener('DOMContentLoaded'", 1)[1]
+    setup = request.split(";(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded'", 1)[1]
     assert setup.index('initialItems.forEach') < setup.index('button.inert = false')
     assert setup.index('i < 30') < setup.index('button.inert = false')
 

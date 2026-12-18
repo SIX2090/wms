@@ -458,5 +458,5 @@ def test_outbound_list_new_page_saves_a_draft_of_the_same_type(menu_documents,bu
             assert saved.source_sales_order_id is None and saved.items[0].source_sales_order_item_id is None
         assert w.StockTransaction.query.count()==0 and w.Material.query.one().stock==0
     detail=soup(c.get(f'/out_order/{oid}'))
-    title={'领料单':'领料单详情','销售出库':'销售出库单详情','其他出库':'其他出库单详情','采购退货出库':'采购退货单详情'}[business]
+    title={'领料单':'领料单','销售出库':'销售出库单','其他出库':'其他出库单','采购退货出库':'采购退货单'}[business]
     assert detail.title.text==f'{title} - {saved.order_no}'

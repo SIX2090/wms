@@ -492,8 +492,8 @@ function rememberMaterialRow(event) {
     const row = event.target.closest && event.target.closest('#materialTableBody tr');
     if (row) currentMaterialRow = row;
 }
-WmsSheet.listen(document, 'focusin', rememberMaterialRow);
-WmsSheet.listen(document, 'pointerdown', rememberMaterialRow);
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('focusin', rememberMaterialRow);
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('pointerdown', rememberMaterialRow);
 
 function copyValuesToRow(source, target) {
     if (!source || !target) return;
@@ -999,7 +999,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     return proceedSubmit();
 }
 
-WmsSheet.listen(document, 'click', function(e) {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
     if (!e.target.closest('.material-input')) {
         cancelMaterialSearch();
         if (activeDropdown) activeDropdown.style.display = 'none';
@@ -1035,7 +1035,7 @@ function restoreReceiptRowMeta(row, meta) {
     }
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials, receiptPage.isProductIn ? refreshReceiptMaterialUnit : null);
     if (receiptPage.businessType === '采购入库') {
         WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !inOrderSubmitting);
@@ -1289,7 +1289,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
             }
         });
 
-        WmsSheet.listen(document, 'click', function(e) {
+        ;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
             if (!e.target.closest('.supplier-input')) {
                 partyQuery += 1;
                 dropdown.style.display = 'none';
@@ -1478,6 +1478,7 @@ function showPasteModal() {
     WmsFormAccessibility.openPasteDialog(modal);
 }
 
+globalThis.parsePastedData = parsePastedData;
 async function parsePastedData() {
     const pasteArea = document.getElementById('pasteArea');
     const button = document.querySelector('#pasteModal button[onclick="parsePastedData()"]');
@@ -2068,7 +2069,7 @@ function createInOrderFromPurchaseOrderSelection() {
 
 // ==================== 扫码自动填充 ====================
 function setupScanAutoFill() {
-    WmsSheet.listen(document, 'keydown', function(e) {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('keydown', function(e) {
         if (e.defaultPrevented) return;
         if (e.isComposing || e.keyCode === 229) return;
         // 扫码枪通常以Enter结尾，且输入速度很快

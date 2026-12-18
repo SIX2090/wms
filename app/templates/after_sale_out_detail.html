@@ -185,7 +185,7 @@
 <span id="after-sale-out-detail-config" hidden data-doc-label="{{ doc_label }}" data-price-enabled="{{ '1' if price_dimension_enabled else '0' }}"></span>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // 初始化Excel导入导出
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     var cfgEl = document.getElementById('after-sale-out-detail-config');
     var docLabel = (cfgEl && cfgEl.getAttribute('data-doc-label')) || '售后出库单';
     var priceEnabled = !!(cfgEl && cfgEl.getAttribute('data-price-enabled') === '1');
@@ -302,7 +302,7 @@ function deleteOrder(id, btn) {
 </script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.afterSaleOutDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

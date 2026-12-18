@@ -791,7 +791,7 @@
         }
     };
 
-    WmsSheet.listen(document, 'click', function(e) {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
         if (activeDropdown && !e.target.closest('.material-input')) {
             activeDropdown.style.display = 'none';
             activeDropdown = null;

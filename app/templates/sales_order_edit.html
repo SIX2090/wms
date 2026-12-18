@@ -692,7 +692,7 @@
         if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(importText).catch(function() { document.getElementById('entryStatus').textContent = '无法读取剪贴板，请确认浏览器权限'; });
         else document.getElementById('entryStatus').textContent = '当前浏览器不支持剪贴板读取';
     });
-    WmsSheet.listen(document, 'click', function(e) {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
         if (activeDropdown && !e.target.closest('.material-input')) {
             activeDropdown.style.display = 'none';
             activeDropdown = null;

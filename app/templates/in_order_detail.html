@@ -1044,7 +1044,7 @@ function bindMaterialQuickInput(input) {
     });
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     const headerBusinessType = document.querySelector('#editHeaderForm [name="business_type"]');
     const editPartyField = document.getElementById('editPartyField');
     const editCustomerField = document.getElementById('editCustomerField');
@@ -1094,7 +1094,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
     }
 });
 
-WmsSheet.listen(document, 'click', function(e) {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
     if (!e.target.closest('.material-quick-search')) {
         hideMaterialQuickDropdown();
     }
@@ -1699,7 +1699,7 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
 const inGridConfig = JSON.parse(document.getElementById('inGridConfigData').textContent);
 let excelTable = null;
 WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:true});
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
         tableSelector: '#itemTable',
         rowSelector: '#itemTable tbody tr',
@@ -1785,7 +1785,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
 </script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.inOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

@@ -517,7 +517,7 @@ const WO_DETAIL_CONFIG = (function() {
   const el = document.getElementById('work-order-detail-config');
   return el ? JSON.parse(el.textContent || '{}') : {};
 })();
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
   const extraInput = document.getElementById('woExtraMatSearch');
   const extraDropdown = document.getElementById('woExtraMatDropdown');
   const extraIdInput = document.getElementById('woExtraMatId');
@@ -736,7 +736,7 @@ function submitFinishedIn() {
 }
 const editForm = document.getElementById('workOrderEditForm');
 if (editForm) {
-  WmsSheet.listen(editForm, 'submit', function(e) {
+  ;(globalThis.WmsSheet?.events(editForm) || editForm).addEventListener('submit', function(e) {
     e.preventDefault();
     const fd = new FormData(editForm);
     WMS.api.postRaw(WO_DETAIL_CONFIG.updateUrl, {
@@ -772,7 +772,7 @@ if (editForm) {
       leftPage = false;
       location.reload();
     }
-    WmsSheet.listen(document, 'visibilitychange', function() {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('visibilitychange', function() {
       if (document.hidden) markLeft();
       else maybeSyncProgress();
     });

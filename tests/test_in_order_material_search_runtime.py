@@ -64,7 +64,7 @@ def run(action, error=None, page="in"):
             names.append('cancelMaterialSearch')
         core = "const MATERIAL_SEARCH_LIMIT_HINT=100;const materialSearchState={seq:0,timer:null};\n" + '\n'.join(function(source, name) for name in names)
         key = refresh = ''
-    click = re.search(r"document.addEventListener\('click', function\(e\) \{.*?\n\s*\}\);", source, re.S).group(0)
+    click = re.search(r";\(globalThis\.WmsSheet\?\.events\(document\) \|\| document\)\.addEventListener\('click', function\(e\) \{.*?\n\s*\}\);", source, re.S).group(0)
     program = r"""
 const vm=require('node:vm'),assert=require('node:assert/strict');
 const p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));

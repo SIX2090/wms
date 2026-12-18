@@ -698,14 +698,14 @@ async function submitForm() {
     }
 }
 
-WmsSheet.listen(document, 'click', function(e) {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
     if (activeDropdown && !e.target.closest('.material-input')) {
         activeDropdown.style.display = 'none';
         activeDropdown = null;
     }
 });
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
     if (initialItems.length) {
         initialItems.forEach(function(item) {
@@ -916,7 +916,7 @@ function setupCustomerSearch() {
     input.addEventListener('focus', function() { showCustomerDropdown(filterCustomers(this.value.trim().toLowerCase())); });
     input.addEventListener('input', function() { showCustomerDropdown(filterCustomers(this.value.trim().toLowerCase())); });
     input.addEventListener('keydown', function(event) { if (event.key === 'Escape') dropdown.style.display = 'none'; });
-    WmsSheet.listen(document, 'click', function(event) {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(event) {
         if (!event.target.closest('.customer-input')) dropdown.style.display = 'none';
     });
 }

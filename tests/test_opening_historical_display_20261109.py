@@ -37,7 +37,7 @@ class OpeningHistoricalDisplayTests(unittest.TestCase):
 const source=fs.readFileSync(process.argv[1],'utf8');
 const start=source.indexOf('function amountOf(row) {'),end=source.indexOf('\nfunction ',start+1);
 assert.ok(start>=0 && end>start);
-const init=source.split('\n').find(line=>line.startsWith('let rows = existingRows.'));
+const init=source.split('\n').find(line=>line.startsWith('var rows = existingRows.'));
 assert.ok(init,'缺少实际页面 rows 初始化');
 const original={line_id:1,material_id:2,warehouse_id:3,quantity:1,price:5,saved_quantity:1,saved_price:5,saved_amount:7.77};
 const money=fs.readFileSync(process.argv[2],'utf8');

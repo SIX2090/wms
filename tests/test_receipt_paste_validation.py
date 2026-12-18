@@ -86,7 +86,7 @@ def test_bulk_quantity_preserves_valid_decimals_and_rejects_rounding_to_zero(pag
     if not node: pytest.skip('Node.js required')
     path = 'app/static/js/pages/in-order-add.js' if page == 'in' else 'app/templates/out_order_add.html'
     source = (ROOT / path).read_text(encoding='utf-8')
-    function='function applyBatchUpdate()'+source.split('function applyBatchUpdate()',1)[1].split('\n</script>',1)[0]
+    function='function applyBatchUpdate()'+source.split('function applyBatchUpdate()',1)[1].split('\n}',1)[0]+'\n}'
     script=r'''
 const fields={'.material-code':{value:'M1'},'.material-qty':{value:'3'}};
 const row={querySelector(s){return fields[s];}};

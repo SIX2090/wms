@@ -91,7 +91,6 @@ const document={querySelector:selector=>selector.startsWith('meta')?{content:'fi
  createElement:()=>({id:'',style:{},innerHTML:'',remove(){delete modals[this.id];forceButton=null;}}),
  body:{appendChild(modal){modals[modal.id]=modal;forceButton={disabled:false,onclick:null};}}};
 const ctx={document,FormData:class{},URLSearchParams,showToast:(m,t)=>messages.push({m,t}),confirm:message=>{if(message.includes('登录')){sessions++;return false;}confirms++;return p.scenario!=='cancel';},setTimeout:(fn,delay)=>{timers.push({fn,delay});},location:{href:'/original',reload(){ctx.reloaded=true;}},fetch:(url,options)=>{calls.push({url,options,body:options.body===undefined?undefined:JSON.parse(options.body)});return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};ctx.window=ctx;
-ctx.WmsSheet={listen:(element,...args)=>element.addEventListener(...args)};
 ctx.showDocumentCompletionIssue=(url,result)=>issues.push({url,result});
 vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.script,ctx);
 const invoke=action=>vm.runInContext(action,ctx);

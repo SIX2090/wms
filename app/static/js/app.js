@@ -694,7 +694,7 @@ window.WmsTabs = (function() {
                 }
                 const trackEdit = function(event) {
                     const field = event.target.closest?.('input, select, textarea, [contenteditable="true"]');
-                    if (!field || field.closest?.('#cbDocumentSearchModal') || (!event.isTrusted && !field._flatpickr)) return;
+                    if (!field || field.closest?.('#cbDocumentSearchModal')?.id === 'cbDocumentSearchModal' || (!event.isTrusted && !field._flatpickr)) return;
                     if (!field.form && field.matches('[type="checkbox"], [type="radio"]')) return;
                     if (field.matches('[type="hidden"], [readonly]') && !field._flatpickr) return;
                     const form = field.closest('form');
@@ -2072,7 +2072,6 @@ function openSettings(module, evt) {
 }
 
 // 导出与分享文本构造已拆分至 static/js/document-share-and-visits.js
-
 function filenameFromDisposition(disposition, fallback) {
     var filename = fallback || '单据.pdf';
     if (!disposition) return filename;
@@ -2087,7 +2086,6 @@ function filenameFromDisposition(disposition, fallback) {
 }
 
 // shareImageFile 已拆分至 static/js/document-share-and-visits.js
-
 function smartShare(module) {
     if (window.__smartShareBusy) return;
     var id = getCurrentRecordId();
@@ -2290,7 +2288,6 @@ function showDocumentSearchModal(module) {
         '</div>' +
         '</div></div></div>';
     document.body.insertAdjacentHTML('beforeend', html);
-
     var modalEl = document.getElementById('cbDocumentSearchModal');
     var input = document.getElementById('cbDocumentSearchInput');
     var meta = document.getElementById('cbDocumentSearchMeta');
@@ -2302,7 +2299,6 @@ function showDocumentSearchModal(module) {
     var queryGeneration = 0;
     var displayedGeneration = null;
     var displayedKeyword = null;
-
     function isCurrentModal() {
         return alive && isCurrentEntry() &&
             modalEl.isConnected && input.isConnected && meta.isConnected && results.isConnected &&
@@ -2334,18 +2330,8 @@ function showDocumentSearchModal(module) {
             latestRows = data.list || [];
             renderDocumentSearchResults(results, meta, data, module.key);
             if (data.page && data.total > 80) {
-                var pages = Math.ceil(data.total / 80);
-                meta.textContent = '共 ' + data.total + ' 张 · 第 ' + data.page + ' / ' + pages + ' 页 ';
-                [-1, 1].forEach(function(step) {
-                    var btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'btn btn-sm btn-outline-secondary ms-2';
-                    btn.textContent = step < 0 ? '上一页' : '下一页';
-                    btn.disabled = data.page + step < 1 || data.page + step > pages;
-                    btn.addEventListener('click', function() {
-                        if (isCurrentSearch(keyword, generation)) load(keyword, invalidateResults(), data.page + step);
-                    });
-                    meta.appendChild(btn);
+                window.WmsDocumentBrowse?.pager(meta, data, function(page) {
+                    if (isCurrentSearch(keyword, generation)) load(keyword, invalidateResults(), page);
                 });
                 results.scrollTop = 0;
             }
@@ -2373,7 +2359,6 @@ function showDocumentSearchModal(module) {
             load(keyword, generation);
         }, 180);
     });
-
     function cancelSearch() {
         alive = false;
         clearTimeout(timer);
@@ -2382,7 +2367,6 @@ function showDocumentSearchModal(module) {
     }
     modalEl.addEventListener('hide.bs.modal', cancelSearch);
     modalEl.addEventListener('hidden.bs.modal', cancelSearch);
-
     results.addEventListener('click', function(event) {
         if (!isCurrentModal() || displayedGeneration !== queryGeneration ||
                 displayedKeyword !== input.value.trim()) return;
@@ -2397,7 +2381,6 @@ function showDocumentSearchModal(module) {
             openDocumentById(module, row.id, row, selectedKeyword);
         }
     });
-
     modalEl.addEventListener('shown.bs.modal', function() {
         if (!isCurrentModal()) return;
         input.focus();
@@ -2409,17 +2392,11 @@ function showDocumentSearchModal(module) {
 function createDocumentNavigationGroup(module, isListPage) {
     if (!module.navigator) return null;
     // BUG-2026-09-23-005：列表页不渲染单据导航组。
-    // 根因：WMS_ACTION_MODULES 里 15 个模块**全部** navigator:true，导航组因此在
-    // 每个列表页也照常渲染；而列表页没有"当前单据"这个概念，navigateDocument()
-    // 会回退到 data.first_id / data.last_id，点击「首张/上一张/下一张/末张」
-    // 既不报错也不提示，直接把用户传送走并丢掉列表筛选条件——典型的静默陷阱。
-    // 详情页/新增页行为保持不变。
     if (isListPage) return null;
     var ownOtherNav = document.querySelector('.other-order-navigation');
     var group = document.createElement('div');
     group.className = 'cb-doc-nav';
     group.setAttribute('aria-label', '单据导航');
-
     var items = [
         { key: 'search', icon: 'bi-search-heart', label: '查找单据', title: '查找单据', action: function() { showDocumentSearchModal(module); } },
         { key: 'first', icon: 'bi-chevron-bar-left', label: '首张', title: '首张', action: function() { navigateDocument(module, 'first'); } },
@@ -2427,7 +2404,6 @@ function createDocumentNavigationGroup(module, isListPage) {
         { key: 'next', icon: 'bi-chevron-right', label: '下一张', title: '下一张', action: function() { navigateDocument(module, 'next'); } },
         { key: 'last', icon: 'bi-chevron-bar-right', label: '末张', title: '末张', action: function() { navigateDocument(module, 'last'); } }
     ];
-
     items.forEach(function(item) {
         var btn = document.createElement('button');
         btn.type = 'button';

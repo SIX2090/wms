@@ -897,7 +897,7 @@ function submitForm(saveAndNew) {
     }
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     const canEdit = !document.getElementById('purchaseOrderFields').disabled;
     if (canEdit) setupSupplierInput();
     if (initialItems.length) {
@@ -1051,7 +1051,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
         });
     }
 });
-WmsSheet.listen(document, 'click', function(event) {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(event) {
     if (!event.target.closest('.material-input-wrap')) hideMaterialDropdown();
     if (!event.target.closest('.supplier-input-wrap')) hideSupplierDropdown();
 });

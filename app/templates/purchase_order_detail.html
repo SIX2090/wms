@@ -503,7 +503,7 @@ function createInOrder(id) {
     });
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     document.querySelectorAll('.receive-qty').forEach(function(input) {
         input.addEventListener('input', updateReceiveSelectionSummary);
     });
@@ -593,7 +593,7 @@ function copyPurchaseOrder(id, btn) {
 </script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.purchaseOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

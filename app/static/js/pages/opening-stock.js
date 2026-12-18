@@ -15,7 +15,8 @@ function cacheMaterial(m) {
 function findMaterialByCode(code) {
     return materialCodeIndex.get(String(code || '').trim().toLowerCase()) || null;
 }
-let rows = existingRows.map(row => ({...row}));
+// Existing grid and clipboard commands share this binding across script reloads.
+var rows = existingRows.map(row => ({...row}));
 let activeCodeInput = null;
 const gridBody = document.getElementById('openingGridBody');
 const materialMenu = document.getElementById('materialMenu');
@@ -132,6 +133,8 @@ const DRAFT_SAVE_DEBOUNCE_MS = 400;
 // 草稿作用域：新建页是 'new'，编辑页是该单据 id
 const DRAFT_SCOPE = OPENING_DOC && OPENING_DOC.id ? String(OPENING_DOC.id) : 'new';
 const DRAFT_KEY = DRAFT_KEY_PREFIX + DRAFT_SCOPE;
+globalThis.DRAFT_SCOPE = DRAFT_SCOPE;
+Object.assign(globalThis, {batchDeleteSelectedRows, doPasteImport});
 let draftSaveTimer = null;
 // 恢复草稿时置位，避免恢复动作本身又触发一轮保存
 let draftRestoring = false;
@@ -321,7 +324,7 @@ function hideDraftBanner() {
 // selectedFlags 与 rows 同下标，保存"这一行是否被勾选"。
 // 不用 DOM 查询读勾选态：renderRows() 会整体重建 tbody，DOM 态随之下线，
 // 必须把勾选态提到数据层才能在重渲染（改数量、加行、插入行）后不丢。
-let selectedFlags = [];
+var selectedFlags = [];
 const checkAllBox = document.getElementById('openingCheckAll');
 
 // 行数变化（增删/插入/重载）后把勾选数组对齐到新长度，多退少补。
@@ -1296,13 +1299,13 @@ function renderSummary() {
     }).join('');
 }
 
-WmsSheet.listen(document, 'click', event => {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', event => {
     if (!event.target.closest('#materialMenu') && !event.target.closest('.code-cell')) {
         closeMaterialMenu();
     }
 });
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     PASTE_CONTEXT_FIELDS.forEach(function(id) {
         const el = document.getElementById(id);
         if (!el) return;
@@ -1333,7 +1336,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
 // P1-D：关页/刷新前把待写草稿立刻落盘。
 // 键入是防抖 400ms 的，用户敲完最后一个数立刻刷新的场景下定时器还没触发，
 // 这时只能靠 beforeunload/pagehide 补一刀——否则"防丢"在最后一步最该丢。
-WmsSheet.listen(window, 'beforeunload', function() {
+;(globalThis.WmsSheet?.events(window) || window).addEventListener('beforeunload', function() {
     if (draftSaveTimer) {
         clearTimeout(draftSaveTimer);
         draftSaveTimer = null;
@@ -1341,7 +1344,7 @@ WmsSheet.listen(window, 'beforeunload', function() {
     }
 });
 // pagehide 兜移动端：iOS Safari 等场景 beforeunload 不一定触发
-WmsSheet.listen(window, 'pagehide', function() {
+;(globalThis.WmsSheet?.events(window) || window).addEventListener('pagehide', function() {
     if (draftSaveTimer) {
         clearTimeout(draftSaveTimer);
         draftSaveTimer = null;

@@ -927,7 +927,7 @@ function submitForm() {
     }
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (initialItems.length) {
         initialItems.forEach(function(item) {
             addNewRow(null, item);
@@ -1132,7 +1132,7 @@ WmsSheet.listen(document, 'DOMContentLoaded', function() {
         });
     }
 
-    WmsSheet.listen(document, 'click', function(e) {
+    ;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) {
         if (!e.target.closest('.material-input')) {
             cancelMaterialSearch();
             document.querySelectorAll('.material-dropdown').forEach(d => d.style.display = 'none');

@@ -36,12 +36,12 @@
         filterRows();
         boxFilter.focus();
     });
-    WmsSheet.listen(form, 'input', event => {
+    ;(globalThis.WmsSheet?.events(form) || form).addEventListener('input', event => {
         if (event.target.matches('[data-source-id]')) updateSummary();
     });
     filterRows();
 
-    WmsSheet.listen(form, 'submit', async function (event) {
+    ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', async function (event) {
         event.preventDefault();
         if (saving) return;
         if (updateSummary()) {

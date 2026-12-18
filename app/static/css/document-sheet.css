@@ -52,3 +52,93 @@
 @media(max-width:500px) {
     #wmsDocumentBody .sheet-fields {grid-template-columns:minmax(0,1fr)}
 }
+
+/* The browsing controls also belong on read-only documents. */
+.wms-turn-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .35rem;
+    padding: .45rem .6rem;
+    background: var(--bs-body-bg, white);
+    border-bottom: 1px solid var(--bs-border-color, #dee2e6);
+}
+.embedded-content > .wms-turn-bar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+}
+#wmsTurnPosition {
+    margin-right: .4rem;
+    max-width: 16rem;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.wms-turn-dialog {
+    border: 0;
+    border-radius: .75rem;
+    padding: 1.4rem;
+    max-width: min(94vw, 28rem);
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+}
+.wms-turn-dialog::backdrop { background: rgba(18, 37, 63, .4); }
+.wms-turn-dialog > div { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 640px) {
+    .wms-turn-bar { gap: .2rem; padding: .35rem; justify-content: center; }
+    .wms-turn-bar .btn { padding: .35rem .45rem; }
+    [data-turn] .bi { display: none; }
+    #wmsTurnPosition { flex-basis: 100%; text-align: center; }
+}
+@media print { .wms-turn-bar, .wms-turn-dialog { display: none; } }
+
+/* Single document heading on new, edit and read views. */
+#wmsDocumentPage:not([hidden]) {
+    position: sticky;
+    top: 0;
+    z-index: 101;
+    background: var(--bs-body-bg, #fff);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: .35rem .75rem;
+    border-bottom: 1px solid var(--bs-border-color,#dde5ef);
+}
+#wmsDocumentPage [hidden], .wms-doc-preview button[hidden] { display:none; }
+.wms-document-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
+#wmsDocumentName { font-size: .95rem; }
+#wmsDocumentState { font-size: .8rem; color: var(--bs-secondary-color,#425169); }
+#wmsDocumentPage .wms-turn-bar { padding:.2rem 0; border:0; }
+.wms-doc-preview :is(input,textarea,select):disabled,
+.wms-doc-preview :is(input,textarea)[readonly] { opacity:1; background:transparent; color:inherit; }
+@media (max-width: 640px) {
+    #wmsDocumentPage:not([hidden]) { padding:.35rem; gap:.25rem; justify-content:center; }
+    #wmsDocumentPage .btn { font-size:.8rem; }
+}
+#wmsDocumentPage > #cbGlobalActionBar:not([hidden]) {
+    width: 100%;
+    position: static;
+    box-shadow: none;
+    border: 0;
+    border-top: 1px solid var(--bs-border-color, #e7ecf4);
+    margin: .3rem 0 0;
+    padding: .4rem 0 .1rem;
+}
+#wmsDocumentPage > #cbGlobalActionBar a[data-wms-back] { margin-left: auto; }
+#wmsDocumentBody .page-header[hidden],
+#wmsDocumentBody.wms-movement-read .order-title,
+#wmsDocumentBody.wms-movement-read button[hidden] { display:none; }
+.wms-movement-read .order-meta { margin-top:0; }
+@media (max-height: 540px) {
+    #wmsDocumentPage:not([hidden]) { position:static; }
+}
+#wmsDocumentBody[data-entry="subcontract"] > :not(#addModal):not(.modal) { display:none; }
+#wmsDocumentBody[data-entry="subcontract"] #addModal > .modal-dialog {
+    margin:0;
+    max-width:none;
+    pointer-events:auto;
+}
+#wmsDocumentBody[data-entry="subcontract"] .modal-content { padding:1rem; }

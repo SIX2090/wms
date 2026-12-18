@@ -548,7 +548,20 @@
         edited = false;
         return switchSheet(target.pathname + target.search,false,true);
     }
-    window.WmsDocumentBrowse = {key, query, open, saved};
+    function pager(meta, data, navigate) {
+        const pages = Math.ceil(data.total / 80);
+        meta.textContent = '共 ' + data.total + ' 张 · 第 ' + data.page + ' / ' + pages + ' 页 ';
+        for (const step of [-1, 1]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-sm btn-outline-secondary ms-2';
+            button.textContent = step < 0 ? '上一页' : '下一页';
+            button.disabled = data.page + step < 1 || data.page + step > pages;
+            button.addEventListener('click', () => navigate(data.page + step));
+            meta.appendChild(button);
+        }
+    }
+    window.WmsDocumentBrowse = {key, query, open, saved, pager};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

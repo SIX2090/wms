@@ -22,3 +22,5 @@ PyYAML==6.0.3
 # 使用 bs4 解析合成 HTML，未钉入本清单导致 CI unit-tests 收集期
 # ModuleNotFoundError → xdist 整批中断（WMS CI #1208 红）。测试三方依赖一律钉版。
 beautifulsoup4==4.15.0
+# Offline sheet and H5 browser regressions use the installed Chrome channel.
+playwright==1.65.2

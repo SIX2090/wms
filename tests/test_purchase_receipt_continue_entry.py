@@ -23,7 +23,7 @@ def test_completion_navigation(page, kind, status, continuous):
     source = page_source(ROOT / f'app/templates/in_order_{page}.html')
     if page == 'add':
         callback = source.split('.then(completeRes => {', 1)[1].split('\n            });', 1)[0]
-        action = f'clearDraft(); const completeRes = response; {callback}'
+        action = f'clearDraft(); const completeRes = response; (() => {{{callback}}})();'
     else:
         function = source.split('function completeOrder(id, force) {', 1)[1].split('\nfunction showAnomalyWarning', 1)[0]
         function = Template(function).render(order={'business_type': kind, 'auto_push_requisition': False})

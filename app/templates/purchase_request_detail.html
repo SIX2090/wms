@@ -314,7 +314,7 @@
 <script type="application/json" id="purchase-request-detail-config">{{ {"priceDimensionEnabled": price_dimension_enabled|default(false)}|tojson }}</script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // 初始化Excel导入导出
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     var cfgEl = document.getElementById('purchase-request-detail-config');
     var pageCfg = cfgEl ? JSON.parse(cfgEl.textContent || '{}') : {};
     var columns = [
@@ -494,13 +494,13 @@ function createPurchaseOrder(id, selectedOnly) {
     });
 }
 
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     updatePushSelectionSummary();
 });
 </script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
-WmsSheet.listen(document, 'DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
         window.purchaseRequestDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
     }

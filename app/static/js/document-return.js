@@ -180,7 +180,10 @@
             history.replaceState({...history.state,wmsReturn:state}, '');
         },
         switching(destination) {
-            if (frame) state.switching = true;
+            if (frame) {
+                // A lookup from a blank form still has that form as its caller.
+                state.switching = !/\/(add|new)$/.test(location.pathname);
+            }
             else if (address(destination)) {
                 try {
                     sessionStorage.setItem(handoffKey, JSON.stringify({...state, next:address(destination)}));

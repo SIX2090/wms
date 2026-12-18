@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_real_input_and_save(page, scenario):
     source=(ROOT/f"app/templates/subcontract_{page}.html").read_text(encoding="utf-8")
     binding=source[source.index("function bindMaterialInput(input)"):source.index("// 初始绑定")]
-    submit=source[source.index("// 提交新增"):source.index("// 查看详情")]
+    submit=source[source.index("// 提交新增"):source.index("function showDetail(id)")]
     shared=ROOT/"app/static/js/subcontract-material-selection.js"
     payload=dict(page=page, scenario=scenario, binding=binding, submit=submit,
                  shared=shared.read_text(encoding="utf-8") if shared.exists() else "",
