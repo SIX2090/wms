@@ -519,7 +519,7 @@ function unitOptions(selectedId) {
     });
     return html;
 }
-function fillMaterialFields(row, material) {
+function fillMaterialFields(row, material, deferCheckTotal = false) {
     const previousMaterialId = row.dataset.materialId;
     const sameMaterial = String(previousMaterialId) === String(material.id);
     row.dataset.materialId = material.id || '';
@@ -561,7 +561,7 @@ function fillMaterialFields(row, material) {
             row.querySelector('.system-stock').value = stockInput.value;
         }
     }
-    calcRow(row);
+    if (docType !== 'check' || !deferCheckTotal) calcRow(row);
     ensureIssueEntryRow();
 }
 function clearMaterialFields(row) {
@@ -704,7 +704,13 @@ function createRow(item) {
         }
     }
     bindRowEvents(row);
-    renumberRows();
+    if (docType === 'check') {
+        // 新行追加到末尾，插入或重排完成后再由调用方统一编号。
+        const number = row.querySelector('.row-num');
+        if (number) number.textContent = tbody.rows.length;
+    } else {
+        renumberRows();
+    }
     return row;
 }
 function normalizeBomScrapRate(value) {
@@ -853,7 +859,8 @@ function calcRow(row) {
             bomRecordedFieldUnchanged(row, row.querySelector('.line-price'));
         row.querySelector('.line-amount') && (row.querySelector('.line-amount').value = formatQty(recorded ? row._bomOriginal.total_cost : window.WMSMoney.product(qty, price)));
     }
-    calcTotal();
+    // 批量粘贴及撤销完成后由表格统一计算同物料实盘合计和净差异。
+    if (docType !== 'check' || !row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
 function updateCheckTotals(rows) {
     // The warehouse change handler is shared by transfer, BOM and count forms.
@@ -1374,7 +1381,8 @@ async function parsePastedData() {
             }
             parsed.push({line, idx, code, qty, parts});
         });
-        const missing = [...new Set(parsed.map(entry => entry.code).filter(code => !materials.some(m => m.code === code)))];
+        const byCode = new Map(materials.map(m => [m.code, m]));
+        const missing = [...new Set(parsed.map(entry => entry.code).filter(code => !byCode.has(code)))];
         for (let offset = 0; offset < missing.length; offset += 200) {
             const params = new URLSearchParams();
             missing.slice(offset, offset + 200).forEach(code => params.append('code', code));
@@ -1385,16 +1393,21 @@ async function parsePastedData() {
                 throw new Error('仓库已变化或库存正在刷新，请核对仓库后重新导入');
             }
             found.forEach(material => {
-                if (material && material.code && !materials.some(m => m.code === material.code)) materials.push(material);
+                if (material && material.code && !byCode.has(material.code)) {
+                    byCode.set(material.code, material);
+                    materials.push(material);
+                }
             });
         }
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
+        const emptyRows = docType === 'check' ? Array.from(document.querySelectorAll('#docTableBody tr'))
+            .filter(row => !row.querySelector('.material-code').value.trim() && !rowHasEnteredDetails(row)) : null;
         parsed.forEach(entry => {
-            const material = materials.find(m => m.code === entry.code);
+            const material = byCode.get(entry.code);
             if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
-            const row = findEmptyRow() || createRow(null);
-            fillMaterialFields(row, material);
+            const row = (emptyRows ? emptyRows[successCount] : findEmptyRow()) || createRow(null);
+            fillMaterialFields(row, material, true);
             if (docType === 'check') {
                 row.querySelector('.actual-stock').value = formatQty(entry.qty);
                 row.dataset.counted = 'true';
@@ -1551,6 +1564,8 @@ document.addEventListener('DOMContentLoaded', function() {
         window.docTableGridClipboard = WMS.DocumentGrid.attach({
             table: 'docTable',
             bodyId: 'docTableBody',
+            maxPasteRows: docType === 'check' ? 5000 : WMS.DocumentGrid.MAX_PASTE_ROWS,
+            batchInput: docType === 'check',
             readonly: !!(readonly || !documentRoleAllowed),
             enabled: () => !readonly && documentRoleAllowed && !submitForm.pending && !submitForm.completed,
             minRows: Math.max(1, minRowCount),

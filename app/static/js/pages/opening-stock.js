@@ -57,9 +57,9 @@ function openingEntryValue(value) {
     return window.WMSMoney.round(Number(value));
 }
 
-function commitOpeningNumber(index, input) {
+function commitOpeningNumber(index, input, tr) {
     input.value = openingEntryValue(input.value);
-    updateField(index, input.getAttribute('data-field'), input.value);
+    updateField(index, input.getAttribute('data-field'), input.value, tr);
 }
 
 function renderRows() {
@@ -452,12 +452,14 @@ function removeRowsAt(indexes) {
     renderRows();
 }
 
-function updateField(index, field, value) {
+function updateField(index, field, value, rowElement) {
     rows[index][field] = value;
     if (field === 'quantity' || field === 'price') {
-        const tr = gridBody.querySelector(`tr[data-index="${index}"]`);
+        // 批量 setValue 已更新本行金额，随后控件自身的 input 回调无需再算一次。
+        if (!rowElement && gridBody.closest?.('table')?.dataset?.detailSortSuspend) return;
+        const tr = rowElement || gridBody.querySelector(`tr[data-index="${index}"]`);
         if (tr) tr.querySelector('.amount input').value = formatMoney(amountOf(rows[index]), false);
-        updateTotal();
+        if (!rowElement) updateTotal();
     }
     // P1-D：直接改字段不走 renderRows()，要单独触发草稿保存
     scheduleDraftSave();
@@ -1378,7 +1380,7 @@ function appendOpeningRowInPlace() {
             <td data-column-key="remark"><input data-field="remark" value="" oninput="updateField(${index}, 'remark', this.value);"></td>
         </tr>`;
     gridBody.insertAdjacentHTML('beforeend', html);
-    syncCheckAllState();
+    if (!gridBody.closest('table')?.dataset.detailSortSuspend) syncCheckAllState();
     return gridBody.lastElementChild;
 }
 
@@ -1444,7 +1446,7 @@ function initOpeningStockDocumentGrid() {
             setValue: function(tr, _cell, ctrl, val) {
                 const idx = Number(tr.dataset.index);
                 ctrl.value = val;
-                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl);
+                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl, tr);
             }
         },
         {
@@ -1457,7 +1459,7 @@ function initOpeningStockDocumentGrid() {
             setValue: function(tr, _cell, ctrl, val) {
                 const idx = Number(tr.dataset.index);
                 ctrl.value = val;
-                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl);
+                if (Number.isInteger(idx) && rows[idx]) commitOpeningNumber(idx, ctrl, tr);
             }
         },
         { key: 'amount', label: '期初余额', readonly: true, headerAliases: ['金额', '余额'] },
@@ -1476,9 +1478,14 @@ function initOpeningStockDocumentGrid() {
     window.openingStockDocumentGrid = window.WMS.DocumentGrid.attach({
         table: 'openingGrid',
         bodyId: 'openingGridBody',
+        maxPasteRows: 5000,
+        batchInput: true,
         columns: cols,
         createRow: appendOpeningRowInPlace,
-        recalcTotal: updateTotal,
+        recalcTotal: function() {
+            syncCheckAllState();
+            updateTotal();
+        },
         lookupMaterials: async function(codes) {
             const found = new Map();
             const missing = [];
@@ -1527,7 +1534,6 @@ function initOpeningStockDocumentGrid() {
             setInput('price', rows[idx].price);
             const amtInput = tr.querySelector('.amount input');
             if (amtInput) amtInput.value = formatMoney(amountOf(rows[idx]), false);
-            updateTotal();
             scheduleDraftSave();
         },
         clearMaterial: function(tr) {
@@ -1544,7 +1550,6 @@ function initOpeningStockDocumentGrid() {
             });
             const amtInput = tr.querySelector('.amount input');
             if (amtInput) amtInput.value = formatMoney(amountOf(rows[idx]), false);
-            updateTotal();
             scheduleDraftSave();
         },
         captureSnapshot: function() {

@@ -19,6 +19,19 @@ function runPureTests() {
         visibleColumns: [{key: 'material_code', label: '物料编码'}],
         text: ['物料编码', ...Array.from({length: 5000}, (_, i) => String(100000 + i))].join('\n')
     };
+    // 用各页面实际传给共用表格的行数限制，防止盘点放宽误影响同模板的其他单据。
+    function pageLimit(file, docType) {
+        const source = require('node:fs').readFileSync(path.join(ROOT, file), 'utf8');
+        const option = source.split('WMS.DocumentGrid.attach({')[1].match(/maxPasteRows:\s*([^,\n]+)/);
+        return option ? require('node:vm').runInNewContext(option[1], {docType, WMS: {DocumentGrid: grid}}) : grid.MAX_PASTE_ROWS;
+    }
+    const form = 'app/templates/document_table_form.html';
+    for (const limit of [pageLimit('app/static/js/pages/opening-stock.js'), pageLimit(form, 'check')]) {
+        assert.equal(limit, 5000);
+        assert.equal(grid.planMatrixPaste({...large, maxTotalRows: limit}).patches.length, 5000);
+        assert.equal(grid.planMatrixPaste({...large, maxTotalRows: limit, text: large.text + '\n105000'}).ok, false);
+    }
+    for (const type of ['transfer', 'requisition', 'bom']) assert.equal(pageLimit(form, type), 1000);
     const planned = grid.planMatrixPaste(large);
     assert.equal(planned.patches.length, 5000);
     assert.equal(planned.patches[4999].cells[0].value, '104999');
