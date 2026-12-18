@@ -965,7 +965,7 @@ function addInlineMaterialRow(beforeRow) {
     const codeInput = row.querySelector('.material-code-field');
     bindMaterialQuickInput(codeInput);
     row.querySelector('.material-qty-field').addEventListener('input', function() { calcInlineRowAmount(row); });
-    row.querySelector('.material-price-field').addEventListener('input', function() { calcInlineRowAmount(row); });
+    row.querySelector('.material-price-field')?.addEventListener('input', function() { calcInlineRowAmount(row); });
     ['.material-qty-field', '.material-price-field', '.material-remark-field'].forEach(function(sel) {
         const el = row.querySelector(sel);
         if (el) {

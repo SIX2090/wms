@@ -117,3 +117,12 @@ def test_detail_row_actions_keep_column_and_payload_meaning(page, business, cust
     result = subprocess.run([node, '--max-old-space-size=64', str(ROOT / 'tests/frontend_detail_row_column_context.cjs')],
                             input=json.dumps(payload), cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_inbound_inline_add_preserves_no_price_mode():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required')
+    completed = subprocess.run([node, str(ROOT / 'tests/frontend_inbound_price_disabled.cjs')],
+                               capture_output=True, text=True, encoding='utf-8', timeout=15)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
