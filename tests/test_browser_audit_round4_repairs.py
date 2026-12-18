@@ -70,8 +70,12 @@ def test_adjacent_workbench_detail_and_all_links_exist(scene, kind):
     supplier = w.Supplier(code='V-NAV', name='Vendor navigation')
     customer = w.Customer(code='C-NAV', name='Customer navigation')
     w.db.session.add_all([supplier, customer]); w.db.session.flush()
-    w.db.session.add(w.PurchaseOrder(order_no='PO-NAV', supplier_id=supplier.id,
-        status='pending', expected_date=date.today()))
+    order = w.PurchaseOrder(order_no='PO-NAV', supplier_id=supplier.id,
+                            status='pending', expected_date=date.today())
+    order.items.append(w.PurchaseOrderItem(material_id=material.id, quantity=3, price=1, amount=3))
+    empty = w.PurchaseOrder(order_no='PO-EMPTY', supplier_id=supplier.id,
+                            status='pending', expected_date=date.today())
+    w.db.session.add_all([order, empty])
     w.db.session.add(w.SalesOrder(order_no='SO-NAV', customer_id=customer.id,
         status='confirmed', shipment_status='pending', delivery_date=date.today()))
     w.db.session.commit()
@@ -86,6 +90,12 @@ def test_adjacent_workbench_detail_and_all_links_exist(scene, kind):
         elif isinstance(value, list):
             for item in value: yield from links(item)
     checked = list(links(data))
+    if kind == 'purchase':
+        queue = next(section for section in data['sections'] if section['key'] == 'pending_arrival')
+        assert queue['count'] == 1
+        assert [row['title'] for row in queue['items']] == ['PO-NAV']
+        assert f'/purchase_order/{order.id}' in checked
+        assert f'/purchase_order/{empty.id}' not in checked
     assert any(link.startswith('/purchase_order/' if kind=='purchase' else '/sales/') for link in checked)
     for link in checked:
         assert client.get(link).status_code in (200, 302), link
