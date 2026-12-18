@@ -149,7 +149,8 @@ def _warehouse(text):
         return hits[0], None
     if hits:
         return None, '请明确要查询的一个仓库，不能把多个仓库的数量合并判断。'
-    if re.search(r'仓|库房', text) and not re.search(r'仓库(?:库存|物料|中|里|内|有|的|？|\?|$)', text):
+    generic = re.sub(r'^(?:请|帮我|查询|查一下|查|看看|在|默认|当前|那)*仓库(?=库存|物料|中|里|内|有|的|？|\?|$)', '', text)
+    if re.search(r'仓|库房', generic):
         return None, '没有找到仓库，请明确有效的仓库名称或编码。'
     return None, None
 
@@ -186,10 +187,18 @@ def _query_turn(text, previous=None):
     if not stock and not followup:
         return None
     state = dict(previous or {}) if followup else {}
+    state.pop('error', None)
+    if state.pop('combine_two', False):
+        state.pop('all_warehouses', None)
     combine_two = bool(re.search(r'两个仓.*(?:加起来|合计|总共)', compact))
     warehouse, error = (None, None) if combine_two else _warehouse(compact)
     if error:
-        state['error'] = error
+        state.pop('warehouse', None)
+        state['warehouse_error'] = error
+    if warehouse or re.search(r'所有仓库|各仓库|每个仓库|全部仓库', compact):
+        state.pop('warehouse_error', None)
+    if state.get('warehouse_error'):
+        state['error'] = state['warehouse_error']
     if warehouse:
         state['warehouse'] = warehouse
         compared = list(state.get('comparison_warehouses') or [])
@@ -206,7 +215,25 @@ def _query_turn(text, previous=None):
         state['combine_two'] = True
     materials = _materials(compact)
     if materials:
+        old = state.get('materials')
+        if old and materials != old:
+            if warehouse:
+                state['comparison_warehouses'] = [warehouse]
+            else:
+                state.pop('comparison_warehouses', None)
+            same_unit = len(old) == len(materials) == 1 and old[0].unit and old[0].unit == materials[0].unit
+            if not (same_unit and re.search(r'同样数量|同样需求|数量不变|还是这么多', compact)):
+                state.pop('quantity', None)
+                state.pop('demand', None)
         state['materials'] = materials
+    elif followup:
+        subject = compact
+        if warehouse:
+            for alias in (warehouse.name, warehouse.code):
+                if alias:
+                    subject = subject.replace(alias, '')
+        if re.search(r'[A-Za-z][A-Za-z._-]*\d|(?:物料|编码)[：:]?[A-Za-z0-9]', subject):
+            return {'error': '未找到指定物料，请核对物料编码。'}
     if state.get('error'):
         return state
     if not state.get('materials'):
@@ -218,6 +245,7 @@ def _query_turn(text, previous=None):
         unit = material.unit.name if material.unit else ''
         quantity, quantity_error = _quantity(compact, unit)
         if quantity_error:
+            state.pop('quantity', None)
             state['error'] = quantity_error
         if quantity is not None:
             state['quantity'] = quantity
@@ -272,7 +300,8 @@ def _stock_response(message, history):
     material = materials[0]
     unit = material.unit.name if material.unit else ''
     current = Decimal(str(stock.get(material.id, 0) or 0))
-    reply = f'仓库「{warehouse.name}」物料 {material.code} {material.name}（{material.spec or "无规格"}），库存 {_number(current)}{unit}。'
+    scope = '仓库' if state.get('warehouse') else '默认仓库'
+    reply = f'{scope}「{warehouse.name}」物料 {material.code} {material.name}（{material.spec or "无规格"}），库存 {_number(current)}{unit}。'
     if state.get('unit_question'):
         reply += f'档案单位：{unit or "未配置"}。'
     if state.get('demand'):
@@ -323,7 +352,7 @@ def _manual_inbound_rules(message):
         '可以手工新增采购入库单。采购订单是可选来源，不强制关联；有关联时保留来源及执行进度。'
         '仓库始终必填：启用默认仓库带入且已配置有效默认仓库时可自动带入，否则须手工选择。'
         '开启库位管理时库位也必填，可带入有效默认库位，否则须选择。'
-        '保存草稿不改变库存，人工在业务页点击完成后才写入库存。',
+        'AI 仅生成待确认草稿，不改库存。有权限的人员在电脑端手工整单保存即完成入库，请先核实实物。',
         actions=[{'label': '打开采购入库', 'url': '/in_order?type=purchase_in'}])
 
 
@@ -422,12 +451,12 @@ def read_query_response(message, context=None, history=None):
     if re.search(r'缺料.*(?:原因|一定|步骤)|库存.*(?:错了|为什么|怎么办)', message):
         if not w._ai_capability_allowed('knowledge_base'):
             return w._ai_permission_denied_response('knowledge_base')
-        return w._ai_json_response('缺料不一定是账错。请依次核查：\n1. 实际可用数量不足：按物料编码、规格和领用仓库核对本次需求及实物。\n2. 单据仍是草稿：检查入库单是否pending；保存不增加库存，需人工完成。\n3. 仓库或物料选错：对照库存查询和流水，检查是否入到其他仓库或相似规格。\n确认实物差异后先盘点，再由人工核对调整草稿，不直接改库存。')
+        return w._ai_json_response('缺料不一定是账错。请依次核查：\n1. 实际可用数量不足：按物料编码、规格和领用仓库核对本次需求及实物。\n2. 单据仍是草稿：检查入库单是否pending；待确认草稿不增加库存，电脑端手工整单保存即完成入库。\n3. 仓库或物料选错：对照库存查询和流水，检查是否入到其他仓库或相似规格。\n先核对实物，保存盘点草稿不改库存，电脑端完成盘点时差异自动过账。')
     # A narrow arithmetic form is safe offline; never evaluate user expressions.
     stocktake = re.search(r'账面\s*(\d+(?:\.\d+)?)\s*(套|个|件|米).*实盘\s*(\d+(?:\.\d+)?)\s*\2', message)
     if stocktake and re.search(r'怎么|如何|处理', message):
         difference = Decimal(stocktake[3]) - Decimal(stocktake[1])
-        return w._ai_json_response(f'按你提供的数量，实盘减账面差异 {_number(difference)}{stocktake[2]}。先核对物料、仓库和实盘数，再录入盘点单；差异通过调整草稿人工确认完成，不直接修改库存。')
+        return w._ai_json_response(f'按你提供的数量，实盘减账面差异 {_number(difference)}{stocktake[2]}。先核对物料、仓库和实盘数，再录入盘点单；保存盘点草稿不改库存，电脑端完成盘点时差异自动过账。历史单据请核对关联调整单状态，AI 不直接修改库存。')
     packages = re.search(r'(\d+(?:\.\d+)?)\s*个零件.*每箱\s*(\d+(?:\.\d+)?)\s*个.*已发\s*(\d+(?:\.\d+)?)\s*箱', message)
     if packages and re.search(r'算|剩多少', message):
         remaining = Decimal(packages[1]) - Decimal(packages[2]) * Decimal(packages[3])

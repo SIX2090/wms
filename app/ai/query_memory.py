@@ -46,16 +46,21 @@ def _similarity(a, b):
 
 
 def _memory_path():
-    try:
-        from flask import current_app
-        instance_path = current_app.instance_path
-    except Exception:
-        instance_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'instance')
-    os.makedirs(instance_path, exist_ok=True)
-    return os.path.join(instance_path, 'query_memory.json')
+    from flask import current_app, has_request_context
+    from flask_login import current_user
+    from hashlib import sha256
+
+    if not has_request_context() or not current_user.is_authenticated:
+        return None
+    scope = f'{current_user.id}:{current_user.role}'
+    filename = 'query_memory_' + sha256(scope.encode()).hexdigest() + '.json'
+    os.makedirs(current_app.instance_path, exist_ok=True)
+    return os.path.join(current_app.instance_path, filename)
 
 
 def _load(path):
+    if not path:
+        return []
     try:
         with open(path, 'r', encoding='utf-8') as fh:
             data = json.load(fh)
@@ -79,6 +84,8 @@ def record_query_memory(question, tool, params):
     try:
         with _LOCK:
             path = _memory_path()
+            if not path:
+                return False
             entries = _load(path)
             key = _normalize(question)
             entries = [e for e in entries if _normalize(e.get('q', '')) != key]

@@ -23,7 +23,7 @@ def test_actual_assistant_transport(mode, scenario):
     run(mode, scenario)
 
 
-@pytest.mark.parametrize('scenario', ['read_failure', 'partial_failure', 'no_reader', 'json_error', 'history', 'embedded', 'markdown'])
+@pytest.mark.parametrize('scenario', ['read_failure', 'partial_failure', 'no_reader', 'legacy', 'json_error', 'history', 'embedded', 'markdown'])
 def test_actual_assistant_lifecycle(scenario):
     run('stream', scenario)
 
@@ -71,12 +71,13 @@ function response(url){const scenario=activeScenario;
  return Promise.resolve({status,ok:status>=200&&status<300,headers:{get:()=>streamSuccess?'text/event-stream':'application/json'},
  json:()=>scenario==='html'?Promise.reject(SyntaxError('HTML response')):Promise.resolve(data),body:streamSuccess&&scenario!=='no_reader'?{getReader:()=>reader}:null});
 }
-const ctx={document:doc,Headers,FormData,TextDecoder,Promise,Date,console:{error(){},warn(){}},
+const ctx={document:doc,Headers,FormData,TextDecoder,ReadableStream,Promise,Date,console:{error(){},warn(){}},
  navigator:{clipboard:{}},localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>1,clearTimeout(){},
  showToast:(msg,type)=>toasts.push({msg,type}),confirm:msg=>{confirmations.push(msg);return false;},
  escapeHtml:v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'),
  fetch:(url,options={})=>{requests.push({url,options});return new Promise((resolve,reject)=>{resolveRequest=()=>response(url).then(resolve,reject);});},
  location:{origin:'https://wms.test',pathname:'/material',search:'?warehouse=2'},addEventListener(){},crypto:{randomUUID:()=> 'fixture-request-id'},WmsTabs:{getActiveContext:()=>({url:'/opening_stock?embedded=1',title:'期初库存'})},$:{ajaxSetup(){}}};
+if(p.scenario==='legacy')ctx.ReadableStream=undefined;
 ctx.window=ctx;ctx.self=ctx;ctx.top=p.scenario==='embedded'?{}:ctx;
 vm.createContext(ctx);vm.runInContext(p.wrapper,ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.source,ctx);
 const flush=()=>new Promise(setImmediate);
@@ -101,7 +102,7 @@ async function finish(){for(let i=0;i<14;i++)await flush();}
 
  if(p.scenario==='markdown'){const html=api.renderMarkdown('<img src=x onerror=attack()>\n**强调**\n|a|b|\n|--|--|\n|1|2|');assert(!html.includes('<img'));assert(html.includes('&lt;img'));assert(html.includes('<strong>强调</strong>'));assert(html.includes('<table>'));return;}
  if(p.scenario==='history'){
-  ids.aiAssistantButton.handlers.click();assert.equal(requests[0].url,'/api/ai/conversations?limit=1');resolveRequest();await finish();
+  ids.aiAssistantButton.handlers.click();assert.equal(requests[0].url,'/api/ai/conversations?limit=1&entry=pc');resolveRequest();await finish();
   assert.equal(requests[1].url,'/api/ai/conversations/9?limit=20');resolveRequest();await finish();
   assert.equal(api.chatHistory.length,2);assert(rendered().includes('历史问题'));assert(rendered().includes('历史回答'));
   ids.aiAssistantClose.handlers.click();ids.aiAssistantButton.handlers.click();assert.equal(requests.length,2);return;
@@ -112,17 +113,19 @@ async function finish(){for(let i=0;i<14;i++)await flush();}
  else api.sendAssistantMessage('查询物料',p.mode==='attachment'?[{name:'fixture.png',data_url:'data:image/png;base64,AAAA'}]:[]);
  assert.equal(requests.length,1);
  const request=requests[0],expected={clear:'/api/ai/chat/clear',feedback:'/api/ai/feedback',attachment:'/api/ai/warehouse_assistant',stream:'/api/ai/chat/stream'};
+ if(p.scenario==='legacy')expected.stream=expected.attachment;
  assert.equal(request.url,expected[p.mode]);assert.equal(request.options.method,'POST');
  if(p.mode==='attachment'||p.mode==='stream'){
   const payload=JSON.parse(request.options.body);assert.equal(payload.request_id,'fixture-request-id');assert.equal(payload.message,'查询物料');
   assert.equal(payload.page_url,'/opening_stock?embedded=1');assert.equal(payload.page_title,'期初库存');
-  if(p.mode==='attachment')assert.equal(payload.attachments.length,1);else assert.equal(payload.history[0].content,'old');
+  if(p.mode==='attachment')assert.equal(payload.attachments.length,1);assert.equal(payload.history[0].content,'old');
   assert.equal(input.disabled,true);api.sendAssistantMessage('重复点击',[]);assert.equal(requests.length,1);
  }
  if(p.mode==='feedback')assert.deepEqual(JSON.parse(request.options.body),{rating:'not_helpful',error_type:'match_error',ai_message_id:7});
  resolveRequest();await finish();
- if(p.scenario==='no_reader'){assert.equal(requests.length,2);resolveRequest();await finish();}
- const success=['success','no_reader'].includes(p.scenario);
+ assert.equal(requests.length,1,'never replay a sent request');
+ const success=['success','legacy'].includes(p.scenario);
+ if(success&&p.mode==='attachment'){assert.equal(api.chatHistory.length,3);assert.equal(api.chatHistory[2].content,'安全回复');}
  if(p.mode==='clear'){
   assert.equal(api.chatHistory.length,0,'keep the existing local-context fallback');
   if(success)assert(rendered().includes('已清空对话历史'));
@@ -133,7 +136,7 @@ async function finish(){for(let i=0;i<14;i++)await flush();}
  }else{
   assert.equal(input.disabled,false,'every terminal outcome must release the sending lock');
   assert.equal(panel.classList.contains('is-busy'),false);
-  if(success)assert(rendered().includes(p.mode==='attachment'||p.scenario==='no_reader'?'安全回复':'中文回复'));
+  if(success)assert(rendered().includes(p.mode==='attachment'||p.scenario==='legacy'?'安全回复':'中文回复'));
   else {assert(!messages.children.some(n=>n.className==='ai-card'),'HTTP/business failures must not render success cards');assert(rendered().includes('处理失败')||rendered().includes('未启用模型')||rendered().includes('业务拒绝'));}
  }
  assert.equal(unhandled.length,0,'stream reader rejection must reach the normal error path');

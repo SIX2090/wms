@@ -3122,6 +3122,13 @@ SYSTEM_SETTING_GROUPS = [
                 'remark': '意图识别、聊天、分析等文本场景专用模型。留空使用上方模型。',
             },
             {
+                'key': 'ai_llm_model_document',
+                'label': '单据文本模型（留空使用默认模型）',
+                'type': 'text',
+                'default': '',
+                'remark': '从单据文本中提取业务字段。图片单据使用视觉模型。',
+            },
+            {
                 'key': 'ai_llm_vision_enabled',
                 'label': '启用图片识别',
                 'type': 'bool',
@@ -4793,7 +4800,7 @@ _native_bindings = NativeApiBindings(
     ai_llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
     ai_llm_endpoint=lambda *a, **kw: _ai_llm_endpoint(*a, **kw),
     ai_llm_headers=lambda *a, **kw: _ai_llm_headers(*a, **kw),
-    ai_llm_model=lambda *a, **kw: _ai_llm_model(*a, **kw),
+    ai_llm_model=lambda: _ai_llm_model(purpose='text'),
     ai_llm_timeout_seconds=lambda *a, **kw: _ai_llm_timeout_seconds(*a, **kw),
     ai_material_alias_key=lambda *a, **kw: _ai_material_alias_key(*a, **kw),
     ai_material_match_one=lambda *a, **kw: _ai_material_match_one(*a, **kw),
@@ -8540,17 +8547,65 @@ def _ai_system_api_catalog_response(message):
     )
     return _ai_json_response(reply, cards)
 
+# AI_FIX_TASK: WMS-AI-THINK-001-ROUTING
+def _ai_clock_response(message, intent=None):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    text = re.sub(r'\s+', '', message or '')
+    if re.search(r'库存|物料|单据|入库|出库|盘点|到货|发货|交期|考勤|审批|创建|更新', text):
+        return None
+    clock_intent = (intent or {}).get('intent') == 'current_time'
+    if intent and intent.get('intent') not in ('current_time', 'general_chat'):
+        return None
+    if not clock_intent and not re.search(r'^什么时间[?？]?$|几点(?:了|钟)?[呢吗啊？?。!！]*$|(?:现在|当前).*时间[呢吗啊？?。!！]*$|今天几号|今天日期|现在日期|当地时间|^.{1,10}时间是多少', text):
+        return None
+    locations = (
+        ('华盛顿州', 'America/Los_Angeles'), ('华盛顿', 'America/New_York'),
+        ('纽约', 'America/New_York'), ('洛杉矶', 'America/Los_Angeles'),
+        ('西雅图', 'America/Los_Angeles'), ('伦敦', 'Europe/London'),
+        ('东京', 'Asia/Tokyo'), ('北京', 'Asia/Shanghai'), ('上海', 'Asia/Shanghai'),
+        ('中国', 'Asia/Shanghai'),
+    )
+    for place, zone in locations:
+        if place in text:
+            label = '华盛顿特区' if place == '华盛顿' else place
+            break
+    else:
+        plain = re.sub(r'你好|您好|请问|请告诉我|帮我查一下|今天|日期|几号|现在|当前|本地|时间|几点|多少|[的是什么钟了呢吗啊，,。！？?!]', '', text)
+        if not plain:
+            label, zone = '北京', 'Asia/Shanghai'
+        else:
+            zone = str(((intent or {}).get('params') or {}).get('timezone') or '')
+            if plain in ('美国', '加拿大', '澳大利亚', '俄罗斯') or not re.fullmatch(r'[A-Za-z]+(?:/[A-Za-z_-]+){1,2}', zone):
+                return _ai_json_response('请明确要查询的城市或时区，例如美国华盛顿特区或华盛顿州。')
+            label = zone
+    try:
+        now = datetime.now(ZoneInfo(zone))
+    except (ZoneInfoNotFoundError, ValueError):
+        return _ai_json_response('暂时无法确认该时区，请提供具体城市。')
+    if '几号' in text or '日期' in text:
+        return _ai_json_response(f'{label}今天是 {now:%Y-%m-%d}。')
+    return _ai_json_response(f'{label}现在是 {now:%Y-%m-%d %H:%M:%S}（{now:%Z}）。')
+
+
+def _ai_understand_question(message):
+    if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
+        return None, _ai_basic_conversation_response(message)
+    intent = _ai_call_llm_intent(message) if _ai_llm_configured() else None
+    if intent and intent.get('intent') == 'greeting':
+        intent = None
+    return intent, _ai_clock_response(message, intent)
+
+
 def _ai_basic_conversation_response(message):
     compact = (message or '').strip().replace(' ', '').lower()
     if not compact:
         return None
-    if any(word in compact for word in ('现在是几点', '现在几点', '几点了', '当前时间', '现在时间', '什么时间', '今天几号', '今天日期', '现在日期')):
-        now = datetime.now()
-        if any(word in compact for word in ('几号', '日期')):
-            return _ai_json_response(f'今天是 {now.strftime("%Y-%m-%d")}。')
-        return _ai_json_response(f'现在是 {now.strftime("%Y-%m-%d %H:%M:%S")}。')
+    clock = _ai_clock_response(message)
+    if clock is not None:
+        return clock
     greetings = {'你好', '您好', 'hello', 'hi', '嗨', '在吗', '在不在'}
-    if compact in greetings or any(word in compact for word in ('你好', '您好', '在吗')):
+    if compact.rstrip('，,。！!？?～~') in greetings:
         return _ai_json_response('你好，我是AI助手。你可以问我库存、单据、今日概况、待处理事项，也可以让我生成入库单、领料单、调拨单、盘点单、调整单草稿。')
     if any(word in compact for word in ('你是谁', '什么模型', '哪个模型', '大模型', 'gpt', 'gpt-5.5', 'gpt5.5', '模型状态')):
         return _ai_json_response(_ai_model_status_text())
@@ -9103,7 +9158,7 @@ def _ai_override_value(overrides, key):
     return None
 
 def _ai_llm_enabled(overrides=None):
-    if _ai_degrade_local_only():
+    if not _ai_global_enabled() or _ai_degrade_local_only():
         return False
     override = _ai_override_value(overrides, 'ai_llm_enabled')
     if override is not None:
@@ -9445,8 +9500,10 @@ def _ai_business_context_text():
         # 物料分类 + 编码前缀规则
         categories = MaterialCategory.query.order_by(MaterialCategory.code.asc()).all()
         cat_lines = []
+        counts = dict(db.session.query(Material.category_id, db.func.count(Material.id))
+                      .group_by(Material.category_id).all())
         for cat in categories:
-            cnt = Material.query.filter_by(category_id=cat.id).count()
+            cnt = counts.get(cat.id, 0)
             if cnt > 0:
                 cat_lines.append(f'{cat.code}={cat.name}({cnt}个)')
         cat_text = '；'.join(cat_lines) if cat_lines else '无'
@@ -9477,7 +9534,7 @@ def _ai_call_llm_intent(message, overrides=None):
         'create_out_order_draft, create_in_order_draft, create_transfer_draft, create_check_draft, create_adjustment_draft, '
         'find_orders, stock_alerts, pending_documents, query_material, stock_transactions, query_supplier_deliveries, '
         'analysis_turnover, analysis_stock_value, analysis_supplier, analysis_consumption_trend, analysis_low_stock, analysis_category, exception_workbench, agent_patrol, delivery_note_inbound, help。'
-        'params 允许包含：keyword、warehouse（仓库名/库位，字符串）、days（天数，整数）、category（物料分类名，字符串）、supplier（供应商名/编码，字符串）。'
+        'params 允许包含：timezone、keyword、warehouse（仓库名/库位，字符串）、days（天数，整数）、category（物料分类名，字符串）、supplier（供应商名/编码，字符串）。'
         '只有用户明确提到时才填相应字段，未提到就省略。'
         '用户提到「X仓」「X仓库」「X库房」时，必须在 params.warehouse 填仓库名（去掉「仓/仓库/库房」后缀），例如「铜牌仓」→warehouse="铜牌"，「原材料仓库」→warehouse="原材料"。'
         '用户问「某仓有什么物料/某仓所有物料库存/某仓有多少物料」且没有指定具体物料时，intent 选 query_material，params 只填 warehouse，不填 keyword。'
@@ -9485,8 +9542,8 @@ def _ai_call_llm_intent(message, overrides=None):
         '如果用户问库存、物料、还有多少，选择 query_material；问流水/最近变化选择 stock_transactions；'
         '问库存账物不一致/账实不符/账实不一致/系统库存和实物不一致/库存盘点差异/库存不准怎么办，选择 inventory_discrepancy；'
         '问单号/单据选择 find_orders；问待办/待审核选择 pending_documents；问异常工作台/风险总览/今天优先处理什么选择 exception_workbench；问agent巡检/自动巡检/帮我巡检仓库选择 agent_patrol；问上传送货单/送货单入库/识别送货单生成采购入库选择 delivery_note_inbound；问异常/预警/负库存/低库存选择 stock_alerts；'
-        '问你好/您好/在吗选择 greeting；问你是谁/哪个模型/是否接入大模型选择 model_status；'
-        '问现在几点/当前时间/今天日期选择 current_time；完全不属于仓库业务或系统操作的问题选择 general_chat；'
+        '仅纯问候选择 greeting，带问候的实际问题按完整问题选择；问你是谁/哪个模型/是否接入大模型选择 model_status；'
+        '问现在几点/当地时间/今天日期选择 current_time，指定城市时在 params.timezone 给出 IANA 时区，不推算时间；完全不属于仓库业务或系统操作的问题选择 general_chat；'
         '问今天概况选择 today_summary；问今天入库/到货选择 today_received_materials；问今天出库/领料选择 today_issued_materials。'
         '问「某供应商今天/最近送了什么货」选择 query_supplier_deliveries，params 必须填 supplier（供应商名或编码），可选填 days（默认1=今天，7=最近7天）。'
         '生成领料单/出库单选择 create_out_order_draft；生成入库单/产品入库选择 create_in_order_draft；'
@@ -9502,7 +9559,8 @@ def _ai_call_llm_intent(message, overrides=None):
         '输出格式示例：{"intent":"query_material","params":{"keyword":"A001"}}'
     )
     # BUG-2026-10-07-007：注入基础资料上下文
-    system_prompt += _ai_business_context_text()
+    if re.search(r'物料分类|分类编码|编码规则|仓库列表', message) and _ai_capability_allowed('warehouse_insights'):
+        system_prompt += _ai_business_context_text()
     payload = {
         'model': _ai_llm_model(overrides, purpose='text'),
         'messages': [
@@ -9522,7 +9580,7 @@ def _ai_call_llm_intent(message, overrides=None):
             json=request_payload,
             timeout=timeout,
         )
-        if response.status_code == 400:
+        if response.status_code == 400 and 'response_format' in response.text.lower():
             response = safe_ai_post(
                 _ai_llm_endpoint(overrides),
                 headers=headers,
@@ -9562,7 +9620,8 @@ def _ai_call_llm_chat(message):
         '回答要简洁、直接、像仓库主管给操作建议；优先控制在 200 字以内。不要写营销话术，不要泛泛讲“先维护基础资料”除非问题确实是基础资料维护。'
     )
     # BUG-2026-10-07-007：注入基础资料上下文，让 AI 熟悉仓库/分类/编码规则
-    system_prompt += _ai_business_context_text()
+    if re.search(r'物料分类|分类编码|编码规则|仓库列表', message) and _ai_capability_allowed('warehouse_insights'):
+        system_prompt += _ai_business_context_text()
     model_name = _ai_llm_model(purpose='text')
     text_body = str(message or '')[:6000]
     payload = {
@@ -9629,7 +9688,7 @@ def _ai_call_llm_chat(message):
         app.logger.warning('AI chat model unavailable, falling back to rules: %s', exc)
         return None
 
-def _ai_call_llm_vision(message, images, context=None, system_prompt=None):
+def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, chat_timeout=None):
     """调用视觉大模型识别图片，返回 (reply, extracted, error)。
     extracted 为结构化提取结果（dict 或 None），包含 document_type / items 等。
     可传入自定义 system_prompt 覆盖默认单据提取提示（如拍照识物场景）。
@@ -9677,8 +9736,8 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None):
         'max_tokens': min(max(_ai_llm_max_tokens(), 200), 1200),
     }
     headers = _ai_llm_headers()
-    # vision 模型处理图片耗时较长，超时给足 120 秒（原 60 秒可能不够）
-    vision_timeout = max(_ai_llm_timeout_seconds(), 120)
+    # 助手聊天遵守界面设置，独立 OCR 保留原有等待预算。
+    vision_timeout = chat_timeout if chat_timeout is not None else max(_ai_llm_timeout_seconds(), 120)
 
     # 仅使用配置的视觉模型。外层重试也不得切换模型。
     try:
@@ -9721,8 +9780,7 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None):
 # 接口：POST {base}/v1/wand/asrproxy/sync_transcribe，data 字段传 base64 音频。
 # https://cloud.tencent.com/document/product/1823/135793
 def _asr_tokenhub_endpoint():
-    """TokenHub ASR 端点：从 LLM base_url（如 http://xx/v1 或 https://tokenhub.xxx）
-    推导 ASR 域名，返回 {origin}/v1/wand/asrproxy/sync_transcribe。"""
+    """按已配置的网关匹配语音协议。明文远程地址由调用端统一拒绝。"""
     base_url = get_system_setting(
         'ai_llm_base_url',
         app.config.get('WMS_LLM_BASE_URL') or '',
@@ -9732,12 +9790,19 @@ def _asr_tokenhub_endpoint():
     try:
         parsed = urlparse(base_url)
         origin = f'{parsed.scheme}://{parsed.netloc}'
+        if origin.lower() in ('https://api.openai.com', 'https://api.openai.com:443'):
+            return 'https://api.openai.com/v1/audio/transcriptions'
+        if 'tokenhub' not in (parsed.hostname or '').lower().split('.') and not _ai_llm_url_is_plaintext_remote(base_url):
+            return ''
         return origin + '/v1/wand/asrproxy/sync_transcribe'
     except Exception:
         return ''
 
+app.extensions['wms_asr_endpoint'] = _asr_tokenhub_endpoint
+
+
 def _asr_call_tokenhub(audio_bytes, voice_format='wav'):
-    """调用 TokenHub 同步 ASR 识别短音频，返回 (text, error)。
+    """通过当前网关转写短音频，返回 (text, error)。
 
     audio_bytes: 原始音频字节；voice_format: wav/mp3/m4a 等（写进
     voice_encode_format 帮助后端解码，缺省 auto）。
@@ -9747,9 +9812,26 @@ def _asr_call_tokenhub(audio_bytes, voice_format='wav'):
         return None, '未配置大模型 API Key，语音识别不可用（系统设置 → AI助手参数）'
     endpoint = _asr_tokenhub_endpoint()
     if not endpoint:
-        return None, '未配置大模型接口地址，语音识别不可用'
+        return None, '当前接口未配置兼容的语音识别服务，请使用文字输入'
     if _ai_llm_url_is_plaintext_remote(endpoint):
         return None, '语音识别外部端点必须使用 HTTPS，请配置有效证书的网关'
+    if endpoint == 'https://api.openai.com/v1/audio/transcriptions':
+        fmt = (voice_format or '').lower().lstrip('.')
+        if fmt not in ('mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'flac', 'ogg'):
+            return None, '不支持该录音格式，请使用 WAV、MP3 或 M4A'
+        headers = {k: v for k, v in _ai_llm_headers().items() if k.lower() != 'content-type'}
+        try:
+            response = safe_ai_post(
+                endpoint, headers=headers, files={'file': ('voice.' + fmt, audio_bytes)},
+                data={'model': 'gpt-transcribe', 'language': 'zh'}, timeout=_ai_llm_timeout_seconds(),
+            )
+            result = response.json() if response.ok else {}
+            text = str(result.get('text') or '').strip() if isinstance(result, dict) else ''
+            if text:
+                return text, ''
+        except (requests.RequestException, ValueError):
+            pass
+        return None, '语音转写未成功，请稍后重试或使用文字输入'
     try:
         b64 = base64.b64encode(audio_bytes).decode('ascii')
     except Exception:
@@ -10444,7 +10526,7 @@ def _ai_call_llm_document_extract(message):
             astra_effort='high',
             timeout=max(_ai_llm_timeout_seconds(), 20),
         )
-        if response.status_code == 400:
+        if response.status_code == 400 and 'response_format' in response.text.lower():
             response = safe_ai_post(
                 _ai_llm_endpoint(),
                 headers=headers,
@@ -10680,16 +10762,8 @@ def _ai_call_llm_document_vision_extract(message, images, context=None):
             headers=headers,
             json=request_payload,
             astra_effort='high',
-            timeout=max(_ai_llm_timeout_seconds(), 60),
+            timeout=_ai_llm_timeout_seconds(),
         )
-        if response.status_code == 400:
-            response = safe_ai_post(
-                _ai_llm_endpoint(),
-                headers=headers,
-                json=payload,
-                astra_effort='high',
-                timeout=max(_ai_llm_timeout_seconds(), 60),
-            )
         if not response.ok:
             return None, _ai_llm_error_message(response)
         data = response.json()
@@ -10867,7 +10941,7 @@ def _ai_record_document_job(extracted, source, status, context=None, matched=Non
         job_id=job.id,
         attempt_no=1,
         source=(source or 'unknown')[:30],
-        model=_ai_llm_model()[:100] if _ai_llm_configured() else 'local-rules',
+        model=_ai_llm_model(purpose='vision' if source in ('vision', 'image', 'ocr') else 'document')[:100] if _ai_llm_configured() else 'local-rules',
         prompt_version='legacy-v1',
         status=(status or 'recognized')[:30],
         item_count=matched_count + unmatched_count,
@@ -10929,7 +11003,7 @@ def _ai_record_document_attempt(job, source, status, matched=None, unmatched=Non
         job_id=job.id,
         attempt_no=attempt_no,
         source=(source or job.source or 'unknown')[:30],
-        model=_ai_llm_model()[:100] if _ai_llm_configured() else 'local-rules',
+        model=_ai_llm_model(purpose='vision' if source in ('vision', 'image', 'ocr') else 'document')[:100] if _ai_llm_configured() else 'local-rules',
         prompt_version='legacy-v1',
         status=(status or 'recognized')[:30],
         item_count=matched_count + unmatched_count,
@@ -14852,7 +14926,7 @@ def _ai_flow_query_response(message, context=None):
 {chr(10).join(detail_lines) if detail_lines else '（无流水记录）'}
 
 要求：直接回答用户问题，给出入库/出库合计和笔数；如有明细列举最近 3-5 笔；无记录就明确说没有；100 字以内。"""
-    llm_reply = _voice_llm_chat(prompt)
+    llm_reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
     if llm_reply:
         reply_text = llm_reply.strip()
     else:
@@ -15103,7 +15177,7 @@ def _ai_stock_query_response(message, context=None):
     prompt = _build_stock_query_llm_prompt(message, material_info, other_candidates)
     
     # 调用 LLM 生成自然语言回复
-    llm_reply = _voice_llm_chat(prompt)
+    llm_reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
     
     if llm_reply:
         # LLM 成功生成回复
@@ -18271,14 +18345,13 @@ def _ai_tool_call_dispatch_response(message, context=None):
         if qty_v is not None:
             parts.append(f'（需要数量：{qty_v}）')
         enriched = ' '.join(parts)
-        app.logger.info('AI tool call dispatched: %s params=%s', tool_name, params)
-        # P4-2026-10-12：记录成功选择（问题 → tool+params），下次相似问题
-        # 作为 few-shot 注入（Vanna Tool Memory 简化版）。失败静默不影响主链路。
-        try:
-            record_query_memory(text, tool_name, params)
-        except Exception:
-            pass
-        return handler(enriched, context)
+        response = handler(enriched, context)
+        if getattr(response, 'status_code', None) == 200:
+            try:
+                record_query_memory(text, tool_name, params)
+            except Exception:
+                pass
+        return response
     except Exception as exc:
         app.logger.warning('AI tool call dispatch failed: %s', exc)
         return None
@@ -18435,7 +18508,7 @@ def _ai_ops_metrics(window_hours=168):
         'vision_enabled': _ai_feature_enabled('ai_feature_vision_enabled', True),
         'local_only': local_only,
         'llm_configured': _ai_llm_configured(),
-        'model': _ai_llm_model(),
+        'model': _ai_llm_model(purpose='text'),
         'generated_at': now_value,
     }
 
@@ -19305,8 +19378,7 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return _ai_json_response(_ai_model_status_text())
 
     if intent == 'current_time':
-        now = datetime.now()
-        return _ai_json_response(f'现在是 {now.strftime("%Y-%m-%d %H:%M:%S")}。')
+        return _ai_clock_response(message, intent_payload)
 
     if intent == 'general_chat':
         return None
@@ -19643,17 +19715,18 @@ def _ai_handle_warehouse_assistant_request(payload):
         return high_risk_response
 
     user_id = current_user.id if current_user.is_authenticated else 0
-    # 拼接最近一轮用户消息到当前 message 前面，让意图识别和草稿解析能感知多轮上下文。
-    # 仅取最近 1 条 user 历史，避免污染；不拼接 assistant 回复（含摘要文本会干扰正则）。
+    # 历史仅供只读查询解析上下文，草稿和高风险检查使用本轮原文。
     augmented_message = message
 
     try:
         if not images and not files:
+            intent_payload, query_response = _ai_understand_question(message)
             from ai.read_queries import read_query_response
             query_history = payload.get('history')
             if not isinstance(query_history, list):
                 query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
-            query_response = read_query_response(message, context, query_history)
+            if query_response is None:
+                query_response = read_query_response(message, context, query_history)
             if query_response is not None:
                 body = query_response.get_json(silent=True) or {}
                 _ai_append_history(user_id, 'user', message)
@@ -19675,7 +19748,13 @@ def _ai_handle_warehouse_assistant_request(payload):
                     'AI视觉识别当前处于灰度关闭状态。请改用文字描述、Excel粘贴，或进入对应业务页面手工录入。',
                     actions=[{'label': 'AI助手参数', 'url': url_for('system_settings_page')}],
                 )
-            extracted_doc, doc_vision_error = _ai_call_llm_document_vision_extract(message, images, context)
+            document_requested = bool(re.search(r'单据|送货单|出库单|入库单|领料单|调拨单|盘点单|收货单|生成草稿|建单', message))
+            extracted_doc = None
+            if document_requested:
+                extracted_doc, doc_vision_error = _ai_call_llm_document_vision_extract(message, images, context)
+                if doc_vision_error:
+                    from services.document_ocr_feedback import public_ocr_error_message
+                    return _ai_json_response(public_ocr_error_message(doc_vision_error))
             # 判断提取结果是否有效单据：至少要有实际业务字段（物料/供应商/单号/数量等）
             # 避免把普通产品照片误判为 label 类型单据
             def _is_valid_document_extract(doc):
@@ -19711,7 +19790,10 @@ def _ai_handle_warehouse_assistant_request(payload):
                     _ai_append_history(user_id, 'assistant', reply_text)
                     return _ai_json_response(reply_text, body.get('cards') or [], body.get('actions') or [])
 
-            vision_reply, extracted, vision_error = _ai_call_llm_vision(message, images, context)
+            if document_requested:
+                return _ai_json_response('未能确认有效的单据明细，请核对图片或手动填写。')
+            vision_reply, extracted, vision_error = _ai_call_llm_vision(
+                message, images, context, chat_timeout=_ai_llm_timeout_seconds())
             if not vision_reply and extracted:
                 vision_reply = _ai_vision_extracted_fallback_reply(extracted)
             if vision_reply:
@@ -19753,7 +19835,8 @@ def _ai_handle_warehouse_assistant_request(payload):
                 _ai_append_history(user_id, 'assistant', reply_text)
             return text_doc_response
 
-        intent_payload = _ai_call_llm_intent(augmented_message)
+        if files:
+            intent_payload = _ai_call_llm_intent(augmented_message)
         if (
             intent_payload
             and intent_payload.get('intent') == 'general_chat'
@@ -19899,7 +19982,7 @@ def _ai_handle_chat_stream_request(payload):
     """
     payload = payload or {}
     message = (payload.get('message') or '').strip()
-    history_payload = payload.get('history') or []
+    history_payload = payload.get('history')
     page_url = (payload.get('page_url') or '').strip()
     page_title = (payload.get('page_title') or '').strip()
     user_id = current_user.id if current_user.is_authenticated else 0
@@ -19926,7 +20009,9 @@ def _ai_handle_chat_stream_request(payload):
     query_history = payload.get('history')
     if not isinstance(query_history, list):
         query_history = _ai_get_history(user_id)
-    query_response = read_query_response(message, context, query_history)
+    intent_payload, query_response = _ai_understand_question(message)
+    if query_response is None:
+        query_response = read_query_response(message, context, query_history)
     if query_response is not None:
         def _query_generate():
             body = query_response.get_json(silent=True) or {}
@@ -19938,10 +20023,8 @@ def _ai_handle_chat_stream_request(payload):
                         headers={'Cache-Control':'no-cache', 'X-Accel-Buffering':'no'})
     # PC-P1-16：流式对话入口与 /api/ai/warehouse_assistant 对齐，文本制单先走确认台响应
     priority_response = _ai_try_text_document_response(message, context)
-    intent_payload = None
     force_general_chat = False
     if priority_response is None:
-        intent_payload = _ai_call_llm_intent(message)
         force_general_chat = bool(
             intent_payload
             and intent_payload.get('intent') == 'general_chat'
@@ -20090,7 +20173,7 @@ def _ai_handle_chat_stream_request(payload):
     messages.append({'role': 'user', 'content': chat_message[:1000]})
 
     payload_body = {
-        'model': _ai_llm_model(),
+        'model': _ai_llm_model(purpose='text'),
         'messages': messages,
         'temperature': 0.4,
         'max_tokens': min(max(_ai_llm_max_tokens(), 160), 420),

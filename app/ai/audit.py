@@ -116,9 +116,9 @@ def list_messages(
     return (
         AIMessage.query
         .filter_by(conversation_id=conversation_id)
-        .order_by(AIMessage.created_at.asc())
+        .order_by(AIMessage.created_at.desc(), AIMessage.id.desc())
         .limit(limit)
-        .all()
+        .all()[::-1]
     )
 
 

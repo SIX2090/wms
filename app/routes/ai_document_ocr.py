@@ -484,7 +484,7 @@ document_type可选：in_order（入库/送货）、out_order（出库/领料）
                 'material_governance': material_governance_info,
                 'document_confirmation': document_confirmation_info,
                 'field_feedback_meta': {
-                    'model': _ai_llm_model()[:100] if _ai_llm_configured() else 'local-rules',
+                    'model': _ai_llm_model(purpose='vision')[:100] if _ai_llm_configured() else 'local-rules',
                     'prompt_hash': _ff_prompt_hash,
                     'schema_version': _ff_schema_version,
                     'source': 'ocr_upload',

@@ -427,14 +427,12 @@ def register_mobile_routes(
                                warehouses=warehouses, warehouse=warehouse,
                                stock=mobile_material_payload(material, warehouse=warehouse)['stock'] if warehouse else None)
 
-    # 启动自检：语音指令（/mobile/api/asr）优先依赖腾讯云 ASR 密钥环境变量；
-    # 缺失时自动回退 TokenHub 同步 ASR（复用 LLM 网关 API Key），
-    # 两者都没有才告警不可用（FEATURE-2026-10-08-ASR）。
+    # 无腾讯云密钥时仍可使用兼容的模型网关转写。
     if not os.environ.get('TENCENTCLOUD_SECRET_ID', '').strip() \
             or not os.environ.get('TENCENTCLOUD_SECRET_KEY', '').strip():
         app.logger.warning(
             '腾讯云 ASR 密钥未配置（TENCENTCLOUD_SECRET_ID / TENCENTCLOUD_SECRET_KEY），'
-            '语音指令将回退 TokenHub 同步 ASR（wand-asr-v1）；'
+            '语音指令使用已配置的 OpenAI 或 TokenHub 转写接口；'
             '若大模型 API Key 也未配置，手机 App 语音识别将不可用'
         )
 
@@ -1575,9 +1573,7 @@ def register_mobile_routes(
         音频由 Android 端录音后上传（wav/mp3/m4a 等），短指令（<60s）走
         一句话识别，返回文本供 App 端做关键词指令解析。
 
-        引擎选择（FEATURE-2026-10-08-ASR）：
-        1. 配置了腾讯云 ASR 密钥（TENCENTCLOUD_SECRET_ID / _KEY）→ 腾讯云一句话识别；
-        2. 未配置 → 回退 TokenHub 同步 ASR（wand-asr-v1，复用 LLM 网关 API Key）。
+        当前网关为 OpenAI 时只用 OpenAI 转写，其他部署保留腾讯云和 TokenHub 兼容路径。
         """
         from flask import current_app, jsonify, request
 
@@ -1589,7 +1585,8 @@ def register_mobile_routes(
         secret_id = os.environ.get('TENCENTCLOUD_SECRET_ID', '').strip()
         secret_key = os.environ.get('TENCENTCLOUD_SECRET_KEY', '').strip()
         region = os.environ.get('TENCENTCLOUD_REGION', 'ap-guangzhou').strip()
-        use_tencent = bool(secret_id and secret_key)
+        use_openai = current_app.extensions['wms_asr_endpoint']() == 'https://api.openai.com/v1/audio/transcriptions'
+        use_tencent = bool(secret_id and secret_key) and not use_openai
 
         if 'audio' not in request.files:
             return jsonify({'status': 'error', 'success': False, 'msg': '请上传音频文件'}), 400
@@ -1658,18 +1655,17 @@ def register_mobile_routes(
                 current_app.logger.exception('语音识别失败')
                 return jsonify({'status': 'error', 'success': False, 'msg': '语音识别失败，请稍后重试'}), 500
 
-        # 分支二（FEATURE-2026-10-08-ASR）：TokenHub 同步 ASR 回退。
-        # 无腾讯云专用密钥时不再直接报错，改用 LLM 网关（TokenHub）的
-        # wand-asr-v1 模型识别；识别结果同样过领域词纠正兜底。
+        # OpenAI 保留转写原文，旧网关沿用领域词纠正。
         try:
             from tencent_asr import correct_voice_asr_text
             text, asr_error = _asr_call_tokenhub(audio_bytes, voice_format=ext)
             if asr_error:
                 return jsonify({'status': 'error', 'success': False, 'msg': asr_error}), 502
-            text = correct_voice_asr_text(text)
+            if not use_openai:
+                text = correct_voice_asr_text(text)
             return jsonify({'status': 'success', 'success': True, 'text': text})
         except Exception:
-            current_app.logger.exception('TokenHub ASR 失败')
+            current_app.logger.exception('网关语音转写失败')
             return jsonify({'status': 'error', 'success': False, 'msg': '语音识别失败，请稍后重试'}), 500
 
     # ───────────────────────── 物料档案（多图） ─────────────────────────

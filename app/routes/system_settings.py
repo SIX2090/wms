@@ -179,6 +179,9 @@ def register_system_settings_routes(app, *, actions: SystemSettingsActions):
             'ai_llm_timeout_seconds': (request.form.get('ai_llm_timeout_seconds') or '').strip(),
             'ai_llm_max_tokens': (request.form.get('ai_llm_max_tokens') or '').strip(),
         }
+        for key in ('ai_llm_model_text', 'ai_llm_model_vision', 'ai_llm_model_document'):
+            if key in request.form:
+                overrides[key] = request.form[key].strip()
         # API Key 留空表示保留原值，不要覆盖
         api_key = (request.form.get('ai_llm_api_key') or '').strip()
         if api_key:
@@ -187,10 +190,12 @@ def register_system_settings_routes(app, *, actions: SystemSettingsActions):
             return jsonify({'status': 'error', 'msg': '请先启用大模型并保存 API Key'}), 400
         # AUD-037：前置 SSRF 校验，拒绝 169.254.0.0/16 云元数据与非法协议地址
         from ai.providers import OpenAICompatibleConfig
+        test_type = (request.form.get('test_type') or 'text').strip()
+        selected = actions.llm_model(overrides, purpose='vision' if test_type == 'vision' else 'text')
         _test_cfg = OpenAICompatibleConfig(
             enabled=True,
             endpoint=actions.llm_endpoint(overrides),
-            model=actions.llm_model(overrides),
+            model=selected,
             api_key='configured',
             timeout_seconds=10,
             max_tokens=256,
@@ -199,13 +204,12 @@ def register_system_settings_routes(app, *, actions: SystemSettingsActions):
             return jsonify({'status': 'error', 'msg': '大模型接口地址不安全（仅支持 HTTPS 或本机回环地址，禁止链路本地/元数据网段）'}), 400
 
         try:
-            test_type = (request.form.get('test_type') or 'text').strip()
             if test_type == 'vision':
                 vision_reply, vision_error = actions.llm_test_vision(overrides)
                 if not vision_reply:
                     detail = ' 供应商返回：图片识别测试未完成，请核对接口和模型配置' if vision_error else ''
                     return jsonify({'status': 'error', 'msg': '已连接大模型，但图片识别测试没有得到有效结果。请确认模型名称支持视觉/图片理解，并且供应商兼容 image_url 消息格式。' + detail}), 502
-                log_operation('测试AI图片识别连接', f'模型：{actions.llm_model(overrides)}，接口：{actions.llm_endpoint(overrides)}', 'system_settings', 0)
+                log_operation('测试AI图片识别连接', f'模型：{selected}，接口：{actions.llm_endpoint(overrides)}', 'system_settings', 0)
                 return jsonify({
                     'status': 'success',
                     'msg': f'图片识别测试成功：{vision_reply[:80]}',
@@ -215,7 +219,7 @@ def register_system_settings_routes(app, *, actions: SystemSettingsActions):
             intent = actions.llm_call_intent('查 A001 库存', overrides=overrides)
             if not intent:
                 return jsonify({'status': 'error', 'msg': '已请求大模型，但没有得到有效 JSON 意图'}), 502
-            log_operation('测试AI大模型连接', f'模型：{actions.llm_model(overrides)}，接口：{actions.llm_endpoint(overrides)}', 'system_settings', 0)
+            log_operation('测试AI大模型连接', f'模型：{selected}，接口：{actions.llm_endpoint(overrides)}', 'system_settings', 0)
             return jsonify({
                 'status': 'success',
                 'msg': f'连接成功，模型返回意图：{intent.get("intent")}',

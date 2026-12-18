@@ -714,6 +714,7 @@
                 request_id: requestId,
                 message: text,
                 attachments: attachments,
+                history: chatHistory,
                 page_url: activeContext ? activeContext.url : (window.location.pathname + window.location.search),
                 page_title: activeContext ? activeContext.title : document.title
             })
@@ -724,6 +725,9 @@
                     addMessage(data.msg || '处理失败', 'assistant');
                     return;
                 }
+                chatHistory.push({role: 'user', content: text});
+                chatHistory.push({role: 'assistant', content: data.reply || '已处理'});
+                while (chatHistory.length > maxHistory) chatHistory.shift();
                 addMessage(data.reply || '已处理', 'assistant');
                 renderCards(data.cards);
                 renderActions(data.actions);
@@ -736,6 +740,9 @@
         }
 
         function tryStreamChat(text, requestId) {
+            if (typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') {
+                return sendNonStreaming(text, [], requestId);
+            }
             historyLoaded = true;
             historyVersion += 1;
             requestId = requestId || createAIRequestId();
@@ -791,7 +798,7 @@
                 if (!res.body || !res.body.getReader) {
                     loading.remove();
                     setBusy(false);
-                    sendNonStreaming(text, [], createAIRequestId());
+                    addMessage('处理失败：浏览器无法读取回复。请求已发送，请先核对历史和待确认任务。', 'assistant');
                     return;
                 }
                 const reader = res.body.getReader();
@@ -799,7 +806,7 @@
                 let pending = '';
                 function read() {
                     return reader.read().then(function(result) {
-                        if (result.done) { finalize(); return; }
+                        if (result.done) throw new Error('回复中断，请核对历史和待确认任务，原请求未重发。');
                         pending += decoder.decode(result.value, {stream: true});
                         const lines = pending.split('\n');
                         pending = lines.pop();
@@ -850,7 +857,7 @@
             historyLoaded = true;
             if (chatHistory.length || messages.querySelector('.ai-message')) return;
             const version = historyVersion;
-            WMS.api.getRaw('/api/ai/conversations?limit=1')
+            WMS.api.getRaw('/api/ai/conversations?limit=1&entry=pc')
                 .then(function(data) {
                     if (version !== historyVersion) return;
                     if (!data || data.status !== 'success' || !data.conversations || !data.conversations.length) return;
@@ -892,10 +899,12 @@
                 WMS.api.post('/api/ai/chat/clear', {})
                     .then(function() {
                         chatHistory.length = 0;
+                        messages.querySelectorAll('.ai-message, .ai-card, .ai-actions').forEach(function(node) { node.remove(); });
                         addMessage('已清空对话历史，可以开始新的对话。', 'assistant');
                     })
                     .catch(function(error) {
                         chatHistory.length = 0;
+                        messages.querySelectorAll('.ai-message, .ai-card, .ai-actions').forEach(function(node) { node.remove(); });
                         addMessage('服务器对话未清空，仅清空本地上下文：' + (error.message || '请求失败'), 'assistant');
                     });
             });

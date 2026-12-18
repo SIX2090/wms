@@ -43,7 +43,8 @@ def test_bare_json_fallback_in_vision_call():
 def test_main_chain_uses_fallback_reply():
     src = _read()
     j = src.find(
-        "vision_reply, extracted, vision_error = _ai_call_llm_vision(message, images, context)"
+        "vision_reply, extracted, vision_error = _ai_call_llm_vision(\n"
+        "                message, images, context, chat_timeout=_ai_llm_timeout_seconds())"
     )
     assert j > 0, "main vision chain not found"
     window = src[j : j + 400]

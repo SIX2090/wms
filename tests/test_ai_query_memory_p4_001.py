@@ -129,7 +129,7 @@ class TestDispatchIntegration(unittest.TestCase):
         patchers = [
             patch('app._ai_capability_allowed', return_value=True),
             patch('app._voice_llm_chat', return_value='{"tool": "query_stock", "params": {"material_name": "铜排", "spec": "6*10"}}'),
-            patch('app._ai_stock_query_response', return_value=MagicMock(status=200)),
+            patch('app._ai_stock_query_response', return_value=MagicMock(status_code=200)),
             patch('ai.query_memory._memory_path', return_value=self.mem_path),
         ]
         for p in patchers:

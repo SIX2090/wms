@@ -2074,3 +2074,10 @@
 - 修复：WMS-AI-THINK-001-ASTRA。在共用安全发送入口适配 max_completion_tokens、reasoning_effort，移除 Astra 不支持的 temperature。文本和视觉配置优先，留空使用默认模型。图片识别失败不自动换模型，人工重试仍须确认。检查流式、普通对话、单据、移动语音语义解析和通用提供方，保留重定向限制与权限。
 - 回归：tests/test_ai_safe_http_20261108.py、tests/test_ai_schema_meta_p1_001.py、tests/test_ai_tool_call_p2_001.py、tests/test_browser_audit_35_ocr_contract.py 覆盖请求参数、库存及工具模型选择、失败次数、人工重试、敏感信息和库存不变。
 - 生效确认：待确认。生产需重启 WMS 服务生效。
+
+### BUG-2026-12-18-018: 助手误用本地时间、库存上下文和其他账号样例，多入口配置不一致
+
+- 根因与危害：复合问句被关键词截断，错误仓库、旧数量和查询样例越界复用。调试入口忽略降级设置，图片和断流可能重复发送，手机语音使用不兼容协议。
+- 修复：WMS-AI-THINK-001-ROUTING。完成风险拦截再理解意图，时间按地区换算，库存按 WMS 核实，手工入库和盘点说明按现行业务规则区分。按账号和角色隔离工具样例。统一入口开关与场景模型、最新历史和断流行为。聊天图片单次调用，当前 OpenAI 网关优先按文件协议转写语音。
+- 回归：tests/test_ai_assistant_review_367.py、tests/test_ai_query_memory_p4_001.py、tests/test_ai_shell_transport_runtime.py 覆盖双入口、跨仓追问、账号隔离、调试禁用、时区、历史、图片、语音和异常断流。
+- 生效确认：待确认。生产需重启 WMS 服务生效。

@@ -160,7 +160,12 @@ def conversations_list():
     """列出当前用户的所有对话会话。"""
     user_id = current_user.id if current_user.is_authenticated else 0
     limit = request.args.get('limit', 50, type=int)
-    convs = list_conversations(user_id, limit=limit)
+    if request.args.get('entry') == 'pc':
+        from ai.history import find_entry_conversation
+        active = find_entry_conversation(user_id, 'pc')
+        convs = [active] if active else []
+    else:
+        convs = list_conversations(user_id, limit=limit)
     return jsonify({
         'status': 'success',
         'conversations': [

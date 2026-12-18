@@ -111,12 +111,14 @@ def _get_llm_config() -> OpenAICompatibleConfig:
         return value
 
     return OpenAICompatibleConfig(
-        enabled=_get('ai_llm_enabled', '0') == '1',
+        enabled=(_get('ai_feature_global_enabled', '1') == '1'
+                 and _get('ai_degrade_local_only', '0') != '1'
+                 and _get('ai_llm_enabled', '0') == '1'),
         endpoint=_get('ai_llm_base_url', ''),
-        model=_get('ai_llm_model', ''),
+        model=_get('ai_llm_model_text', '').strip() or _get('ai_llm_model', ''),
         api_key=_get('ai_llm_api_key', ''),
         # 系统设置中可能填入非数字字符串（如 "abc"），用 _safe_int 兜底避免 500
-        timeout_seconds=_safe_int(_get('ai_llm_timeout', '30'), 30, minimum=1, maximum=600),
+        timeout_seconds=_safe_int(_get('ai_llm_timeout_seconds', '30'), 30, minimum=1, maximum=600),
         max_tokens=_safe_int(_get('ai_llm_max_tokens', '512'), 512, minimum=1, maximum=8192),
         vision_enabled=_get('ai_llm_vision_enabled', '0') == '1',
     )
