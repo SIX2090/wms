@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-SCOPE -->
+2026-12-18 WMS-AI-THINK-001-SCOPE，关联 BUG-2026-12-18-023。今日出库与领料分开，仓库、采购、销售工作台从原队列查看完整明细。仅作只读查询，生产待确认。
+
 <!-- AI_TASK: WMS-AI-THINK-001-INBOUND -->
 2026-12-18 WMS-AI-THINK-001-INBOUND，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-021。今日入库查询的业务类型、结果和列表条件保持一致。测试、CI、上线分别验收。
 

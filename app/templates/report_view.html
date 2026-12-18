@@ -223,6 +223,10 @@
                前端此前无控件，产品入库/其他入库无法从前端按类型过滤 #}
             <div class="col-md-3">
                 <label for="business_type" class="form-label">业务类型</label>
+                {% if request.args.get('scope') == 'other_in' %}
+                <input type="hidden" name="scope" value="other_in">
+                <input id="business_type" name="business_type" class="form-control" value="其他入库" readonly>
+                {% else %}
                 <select id="business_type" name="business_type" class="form-select">
                     <option value="">全部入库类型</option>
                     <option value="采购入库">采购入库</option>
@@ -230,6 +234,7 @@
                     <option value="其他入库">其他入库</option>
                     <option value="销售退货入库">销售退货入库</option>
                 </select>
+                {% endif %}
             </div>
             <div class="col-md-3">
                 <label for="batch_no" class="form-label">批次号</label>
@@ -1450,6 +1455,7 @@ function restoreReportFilters() {
     const params = new URLSearchParams(window.location.search);
     Array.from(filterForm.elements).forEach(input => {
         if (!input.name || input.name === 'csrf_token' || !params.has(input.name)) return;
+        if (input.name === 'business_type' && input.readOnly) return;
         const value = params.get(input.name);
         if (input.type === 'checkbox') input.checked = value === input.value;
         else if (input.id === 'start_date' || input.id === 'end_date') setReportDate(input, value);

@@ -178,23 +178,7 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">业务类型</label>
-                        <select class="form-select" name="business_type">
-                            {% if production_draft_only %}
-                            <option value="领料单" selected>领料单</option>
-                            {% elif is_other_out %}
-                            <option value="其他出库" selected>其他出库</option>
-                            {% elif is_purchase_return %}
-                            <option value="采购退货出库" selected>采购退货出库</option>
-                            <option value="其他出库">其他出库</option>
-                            {% elif is_sale_order %}
-                            <option value="销售出库" selected>销售出库</option>
-                            <option value="其他出库">其他出库</option>
-                            {% else %}
-                            <option value="领料单" {% if default_business_type == '领料单' %}selected{% endif %}>领料单</option>
-                            <option value="其他出库" {% if default_business_type == '其他出库' %}selected{% endif %}>其他出库</option>
-                            <option value="采购退货出库" {% if default_business_type == '采购退货出库' %}selected{% endif %}>采购退货出库</option>
-                            {% endif %}
-                        </select>
+                        <input class="form-control" name="business_type" value="{{ default_business_type }}" readonly>
                     </div>
                 </div>
                 {% if is_purchase_return %}
@@ -1297,25 +1281,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         calcAmount(row);
     });
-    const btSelect = document.querySelector('select[name="business_type"]');
     const currentOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim();
-    if (btSelect && !currentOrderId) {
-        btSelect.addEventListener('change', function() {
-            const targetMap = {
-                '领料单': '/out_order/add',
-                '其他出库': '/other_out_order/add',
-                '采购退货出库': '/out_order/add?type=purchase_return',
-                '销售出库': '/out_order/add?type=sale'
-            };
-            const targetUrl = targetMap[this.value];
-            if (!targetUrl) return;
-            const resolved = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(targetUrl) : targetUrl;
-            const currentFull = window.location.pathname + window.location.search;
-            if (resolved !== currentFull) {
-                window.location.href = resolved;
-            }
-        });
-    }
     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn) {
         ensureIssueEntryRow();
     } else if (!editItems.length) {

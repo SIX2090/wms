@@ -1,6 +1,7 @@
 """Deterministic read-only answers for existing assistant queries.
 
 AI_TASK: AI-C01
+AI_TASK: WMS-AI-THINK-001-SCOPE
 AI_TASK: AI-C01-FIX-PRICE-20261216-001
 Fix: AI-C01-FIX-TEXT-QUERIES-20261101-001
 Only query facts are inherited from recent user turns. Never inherit an action,
@@ -370,6 +371,26 @@ def inbound_business_types(message):
     return types
 
 
+def today_issued_response(message):
+    """文字、流式和语音使用同一业务范围及列表链接。"""
+    w = _app()
+    if not w._ai_capability_allowed('warehouse_insights'):
+        return w._ai_permission_denied_response('warehouse_insights')
+    warehouse, error = _warehouse(message)
+    if error:
+        return w._ai_json_response(error)
+    text = re.sub(r'\s+', '', message)
+    patterns = {'领料单': r'领料|领了|领用|生产出库|用了', '销售出库': r'销售出库|销售发出',
+                '其他出库': r'其他出库|其它出库', '采购退货出库': r'采购退货'}
+    kinds = [kind for kind, pattern in patterns.items() if re.search(pattern, text)]
+    if len(kinds) > 1:
+        return w._ai_json_response('请指定一种出库类型分别查询，避免混合不同业务的物料。')
+    reply, cards, actions = w._ai_today_issued_materials(
+        warehouse=warehouse, business_type=kinds[0] if kinds else None, with_actions=True)
+    scope = f'仓库「{warehouse.name}」' if warehouse else '全部仓库'
+    return w._ai_json_response(f'{scope}，仅统计已完成单据。' + reply, cards, actions)
+
+
 def today_received_response(message, *, supplier_name=None, limit=12):
     """对话、语音和本地规则共用同一组筛选条件。"""
     w = _app()
@@ -429,6 +450,9 @@ def read_query_response(message, context=None, history=None):
     if re.search(r'今天|今日', message) and re.search(r'入库|到货|收货|送了', message) and re.search(
             r'哪些|什么|多少|几张|列出|查询|查看|明细|清单', message):
         return today_received_response(message)
+    if (re.search(r'今天|今日', message) and re.search(r'出库|领料|领了|领用|发出|采购退货', message)
+            and re.search(r'哪些|什么|多少|几张|列出|查询|查看|明细|清单|领了啥', message)):
+        return today_issued_response(message)
     if re.search(r'有哪些物料|所有物料', message) and not re.search(r'低库存|预警|异常|缺货', message):
         if not w._ai_capability_allowed('warehouse_insights'):
             return w._ai_permission_denied_response('warehouse_insights')
@@ -448,18 +472,6 @@ def read_query_response(message, context=None, history=None):
             cards.append(card)
         return w._ai_json_response(f'仓库「{warehouse.name}」按物料档案列出前{len(cards)}条，共{total}条；无此仓库存记录显示0，不同单位不合计。', cards,
                                   [{'label':'完整库存列表','url':url_for('stock_query',warehouse_id=warehouse.id)}])
-    if re.search(r'哪些|什么|多少|几张|列出|查询|查看', message) and re.search(r'今天|今日', message):
-        outbound = bool(re.search(r'出库|领料|发出', message))
-        if outbound:
-            if not w._ai_capability_allowed('warehouse_insights'):
-                return w._ai_permission_denied_response('warehouse_insights')
-            warehouse, error = _warehouse(message)
-            if error:
-                return w._ai_json_response(error)
-            reply, cards = w._ai_today_issued_materials(warehouse=warehouse)
-            scope = f'仓库「{warehouse.name}」' if warehouse else '全部仓库'
-            return w._ai_json_response(f'{scope}，仅统计已完成单据。' + reply, cards,
-                [{'label':'打开单据列表', 'url':url_for('out_order_list')}])
     response = _purchase_progress(message)
     if response is not None:
         return response

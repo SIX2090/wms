@@ -53,8 +53,10 @@ def test_outbound_quantity_cannot_increase_from_rounding():
 
 def test_outbound_search_tabs_and_return_location():
     assert 'data-ks="customer" data-ks-put="name"' in text('sales_outbound_list')
-    tabs = text('out_order').split('id="outOrderTypeTabs"', 1)[1].split('</ul>', 1)[0]
-    assert tabs.count('warehouse_id') >= 4
+    assert 'id="outOrderTypeTabs"' not in text('out_order')
+    assert 'name="warehouse_id"' in text('out_order')
+    link = text('base').split('href="/out_order?type=purchase_return', 1)[1].split('</a>', 1)[0]
+    assert 'warehouse_id=' in link and '采购退货明细表' in link
     assert "order.location or ''" in text('sales_return_entry')
 
 

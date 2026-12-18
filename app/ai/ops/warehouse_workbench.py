@@ -156,7 +156,7 @@ def build_warehouse_workbench(
         title='今日待收',
         count=count,
         items=_to_items(items),
-        jump_url='/in_order',
+        jump_url='/ai/warehouse_workbench?section=today_inbound_pending',
         empty_hint='暂无待收入库单',
     ))
     total_pending += count
@@ -168,7 +168,7 @@ def build_warehouse_workbench(
         title='今日待出',
         count=count,
         items=_to_items(items),
-        jump_url='/out_order',
+        jump_url='/ai/warehouse_workbench?section=today_outbound_pending',
         empty_hint='暂无待出出库单',
     ))
     total_pending += count
@@ -180,7 +180,7 @@ def build_warehouse_workbench(
         title='待盘点',
         count=count,
         items=_to_items(items),
-        jump_url='/check',
+        jump_url='/ai/warehouse_workbench?section=inventory_check_pending',
         empty_hint='暂无待盘点单',
     ))
     total_pending += count

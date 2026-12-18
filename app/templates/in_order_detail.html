@@ -214,7 +214,7 @@
 
                 {% call wms_more_dropdown() %}
                     {% if can_edit_in %}
-                        {% if order.status == 'pending' %}
+                        {% if editable_pending %}
                         <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#editHeaderModal"><i class="bi bi-pencil-square"></i> 编辑基本信息</button></li>
                         {% elif order.status == 'completed' and order.business_type == '产品入库' %}
                         <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#productCorrection"><i class="bi bi-pencil-square"></i> 更正入库明细</button></li>
@@ -647,12 +647,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-medium">入库来源</label>
-                            <select class="form-select" name="business_type">
-                                <option value="采购入库" {% if (order.business_type or '采购入库') == '采购入库' %}selected{% endif %}>采购入库</option>
-                                <option value="产品入库" {% if order.business_type == '产品入库' %}selected{% endif %}>产品入库</option>
-                                <option value="销售退货入库" {% if order.business_type == '销售退货入库' %}selected{% endif %}>销售退货入库</option>
-                                <option value="其他入库" {% if order.business_type == '其他入库' %}selected{% endif %}>其他入库</option>
-                            </select>
+                            <input class="form-control" name="business_type" value="{{ order.business_type or '采购入库' }}" readonly>
                         </div>
                         {% set init_bt = order.business_type or '采购入库' %}
                         {% set init_uses_customer = init_bt in ['产品入库', '销售退货入库', '其他入库'] %}

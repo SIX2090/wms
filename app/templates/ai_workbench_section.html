@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ section.title }}明细{% endblock %}
+{% block content %}
+<div class="container-fluid px-3">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <h1 class="h5 mb-0">{{ section.title }}明细 <span class="badge bg-secondary">{{ total }}</span></h1>
+        <a class="btn btn-outline-secondary btn-sm" href="{{ request.path }}" data-wms-back>返回工作台</a>
+    </div>
+    {% if section.metric_scope %}
+    <p class="small text-muted">{{ section.metric_scope }} · {{ section.time_range }}</p>
+    {% endif %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr><th>单据或跟进对象</th><th>相关信息</th><th>明细</th></tr></thead>
+            <tbody>
+                {% for item in section.items %}
+                <tr>
+                    <td><a href="{{ item.jump_url }}">{{ item.title }}</a></td>
+                    <td>{{ item.subtitle }}</td>
+                    <td>{{ item.detail }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="3" class="text-center text-muted">{{ section.empty_hint if not total else '当前页暂无记录' }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <nav aria-label="明细分页" class="d-flex justify-content-end align-items-center gap-2">
+        {% if page > 1 %}<a class="btn btn-sm btn-outline-primary" href="{{ section.jump_url }}&amp;page={{ page - 1 }}">上一页</a>{% endif %}
+        <span class="small">第 {{ page }} / {{ pages }} 页</span>
+        {% if page < pages %}<a class="btn btn-sm btn-outline-primary" href="{{ section.jump_url }}&amp;page={{ page + 1 }}">下一页</a>{% endif %}
+    </nav>
+</div>
+{% endblock %}

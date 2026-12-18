@@ -193,9 +193,9 @@ def build_purchase_followup_workbench(
         title='待到货',
         count=count,
         items=_to_items(items),
-        jump_url='/purchase_order',
-        metric_scope='expected_date>=today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
-        time_range='未来到期',
+        jump_url='/ai/purchase_workbench?section=pending_arrival',
+        metric_scope='未收齐且交期为今天或之后，待收按已完成实收计算，可再下推量扣除草稿占用',
+        time_range='含今天到期的订单',
         empty_hint='暂无待到货采购订单',
     ))
     total_attention += count
@@ -207,8 +207,8 @@ def build_purchase_followup_workbench(
         title='延期到货',
         count=count,
         items=_to_items(items),
-        jump_url='/purchase_order',
-        metric_scope='expected_date<today 且 status in (pending,partial)；待收按未完成实收统计，可再下推扣草稿占用',
+        jump_url='/ai/purchase_workbench?section=delayed_arrival',
+        metric_scope='未收齐且已过交期，待收按已完成实收计算，可再下推量扣除草稿占用',
         time_range='已过期未到货',
         empty_hint='暂无延期采购订单',
     ))
@@ -221,8 +221,8 @@ def build_purchase_followup_workbench(
         title='短交明细',
         count=count,
         items=_to_items(items),
-        jump_url='/purchase_order',
-        metric_scope='已逾期未收齐(expected_date<today)或已结案/完成仍少收(completed_qty<quantity)',
+        jump_url='/ai/purchase_workbench?section=short_delivery',
+        metric_scope='已逾期未收齐，或已结案、已完成仍少收',
         time_range='逾期及已结案订单',
         empty_hint='暂无短交明细',
     ))
@@ -235,9 +235,9 @@ def build_purchase_followup_workbench(
         title='超收明细',
         count=count,
         items=_to_items(items),
-        jump_url='/purchase_order',
-        metric_scope='已完成实收数量 > 订购数量(completed_qty>quantity)',
-        time_range='全部在途订单',
+        jump_url='/ai/purchase_workbench?section=over_receive',
+        metric_scope='已完成实收数量超过订购数量',
+        time_range='全部采购订单',
         empty_hint='暂无超收明细',
     ))
     total_attention += count
@@ -249,8 +249,8 @@ def build_purchase_followup_workbench(
         title='未关联通知',
         count=count,
         items=_to_items(items),
-        jump_url='/ai/document_jobs?filter=unlinked_notice',
-        metric_scope='AIDocumentJob 含送货通知但 source_purchase_order_id 为空',
+        jump_url='/ai/purchase_workbench?section=unlinked_notices',
+        metric_scope='尚未关联采购订单的送货通知',
         time_range='最近 7 天',
         empty_hint='暂无未关联送货通知',
     ))
@@ -263,8 +263,8 @@ def build_purchase_followup_workbench(
         title='多订单候选',
         count=count,
         items=_to_items(items),
-        jump_url='/ai/document_jobs?filter=multi_candidate',
-        metric_scope='AI-R06 delivery_match 多候选未自动选单',
+        jump_url='/ai/purchase_workbench?section=multi_order_candidates',
+        metric_scope='未关联送货通知匹配到多个开放采购订单',
         time_range='最近 7 天',
         empty_hint='暂无多订单候选',
     ))
@@ -278,8 +278,8 @@ def build_purchase_followup_workbench(
         key='supplier_followup_list',
         title='供应商跟进清单',
         count=supplier_count,
-        items=_supplier_summaries_to_items(supplier_list),
-        jump_url='/purchase_order',
+        items=_supplier_summaries_to_items(supplier_list[:20]),
+        jump_url='/ai/purchase_workbench?section=supplier_followup_list',
         metric_scope='按供应商归组的待跟进订单（待到+延期+短交）',
         time_range='全部在途订单',
         empty_hint='暂无待跟进供应商',
@@ -288,7 +288,7 @@ def build_purchase_followup_workbench(
 
     return PurchaseFollowupSnapshot(
         sections=tuple(sections),
-        supplier_followup_list=tuple(supplier_list),
+        supplier_followup_list=tuple(supplier_list[:20]),
         total_attention_count=total_attention,
         generated_at=timestamp,
         user_id=user_id,

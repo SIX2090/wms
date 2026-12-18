@@ -7233,33 +7233,61 @@ def _ai_today_received_materials(limit=12, warehouse=None, *, business_type=None
         reply += f'当前显示前 {len(cards)} 条，点击下方仓库按钮可查看全部明细。'
     return reply, cards
 
-def _ai_today_issued_materials(limit=12, warehouse=None):
-    today = date.today()
+# AI_TASK: WMS-AI-THINK-001-SCOPE
+def _ai_today_issued_materials(limit=200, warehouse=None, *, business_type=None, today=None, with_actions=False):
+    from services.warehouse_identity import warehouse_aliases
+    from urllib.parse import urlencode
+
+    today = today or date.today()
     filters = [OutOrder.date == today, OutOrder.status == 'completed']
     if warehouse:
-        filters.append(_document_warehouse_scope(OutOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
-    rows = (
-        OutOrderItem.query
-        .options(joinedload(OutOrderItem.material).joinedload(Material.unit), joinedload(OutOrderItem.out_order))
-        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
-        .join(Material, OutOrderItem.material_id == Material.id)
-        .filter(*filters)
-        .order_by(OutOrder.id.desc(), OutOrderItem.id.asc())
-        .limit(limit)
-        .all()
-    )
+        filters.append(_warehouse_document_match_clause(OutOrder.warehouse, warehouse))
+    if business_type == '领料单':
+        filters.append(OutOrder.requisition_filter())
+    elif business_type:
+        filters.append(OutOrder.business_type == business_type)
+    details = (OutOrderItem.query
+               .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+               .join(Material, OutOrderItem.material_id == Material.id)
+               .filter(*filters))
+    groups = (details.with_entities(OutOrder.warehouse, OutOrder.business_type,
+                                    db.func.count(db.distinct(OutOrder.id)), db.func.count(OutOrderItem.id))
+              .group_by(OutOrder.warehouse, OutOrder.business_type).all())
+    total_orders = sum(group[2] for group in groups)
+    total_rows = sum(group[3] for group in groups)
+    rows = (details.options(joinedload(OutOrderItem.material).joinedload(Material.unit),
+                            joinedload(OutOrderItem.out_order))
+            .order_by(OutOrder.id.desc(), OutOrderItem.id.asc()).limit(limit).all())
     cards = []
     for item in rows:
-        material = item.material
-        order = item.out_order
+        material, order = item.material, item.out_order
         cards.append({
-            'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
-            'meta': f'出库 {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，单据 {order.order_no if order else ""}',
-            'url': url_for('out_order_detail', id=order.id) if order else '',
+            'title': f'{material.code} {material.name}'.strip(),
+            'meta': (f'{order.business_type or "领料单"} {normalize_stock_quantity(item.quantity or 0)} '
+                     f'{material.unit.name if material.unit else ""}，仓库 {order.warehouse}，单据 {order.order_no}'),
+            'url': url_for('out_order_detail', id=order.id),
         })
-    total_orders = OutOrder.query.filter(*filters).count()
-    reply = f'今天共有 {total_orders} 张出库/领料单，下面列出前 {len(cards)} 条出库物料。' if cards else '今天还没有出库/领料物料记录。'
-    return reply, cards
+    label = business_type or '出库'
+    reply = (f'今天共有 {total_orders} 张{label}，共 {total_rows} 行明细。' if total_rows
+             else f'今天还没有{label}记录。')
+    if total_rows > len(cards):
+        reply += f'下方显示前 {len(cards)} 行，完整明细请按仓库和业务查看。'
+    if not with_actions:
+        return reply, cards
+    warehouses = [warehouse] if warehouse else Warehouse.query.order_by(Warehouse.id).all()
+    actions = []
+    # 无 type 的 /out_order 才是兼容历史扫码单的领料范围，不能用同端点的其他出库别名。
+    types = {'销售出库': 'sale', '采购退货出库': 'purchase_return', '其他出库': 'other_out'}
+    for wh in warehouses:
+        aliases = warehouse_aliases(wh)
+        kinds = {kind if kind in types else '领料单' for name, kind, _, _ in groups if name in aliases}
+        for kind in sorted(kinds):
+            params = dict(warehouse_id=wh.id, status='completed', date_start=today.isoformat(), date_end=today.isoformat())
+            if kind in types:
+                params['type'] = types[kind]
+            actions.append({'label': f'查看{wh.name}的{kind}', 'url': '/out_order?' + urlencode(params)})
+    return reply, cards, actions
+
 
 def _ai_supplier_deliveries(supplier_name, days=1, limit=20, warehouse=None):
     """BUG-2026-10-07-008：按供应商查入库单。
@@ -8975,9 +9003,9 @@ def _ai_rule_based_response(message):
         return local_response
 
     compact = message.replace(' ', '')
-    if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('出库', '领料', '发出', '领用', '用了')):
-        reply, cards = _ai_today_issued_materials()
-        return _ai_json_response(reply, cards, [{'label': '打开出库列表', 'url': url_for('out_order_list')}])
+    if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('出库', '领料', '领了', '发出', '领用', '用了', '采购退货')):
+        from ai.read_queries import today_issued_response
+        return today_issued_response(message)
 
     if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('到货', '到了', '入库', '到料', '来料', '收货')):
         from ai.read_queries import today_received_response
@@ -12263,15 +12291,16 @@ def _ai_ff_query_feedback_records(source='', model='', schema_version='', field_
 
 # ---- AI-R10 仓库角色工作台 ORM adapter ----
 
-def _ai_ww_query_today_inbound_pending():
+def _ai_ww_query_today_inbound_pending(*, offset=0, limit=5):
     """AI-R10 今日待收：InOrder status=pending。返回 (count, list[dict])。"""
     try:
-        count = InOrder.query.filter_by(status='pending').count()
+        today = date.today()
+        count = InOrder.query.filter_by(status='pending', date=today).count()
         records = (
             InOrder.query.options(joinedload(InOrder.supplier))
-            .filter_by(status='pending')
-            .order_by(InOrder.created_at.desc())
-            .limit(5)
+            .filter_by(status='pending', date=today)
+            .order_by(InOrder.created_at.desc(), InOrder.id.desc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12289,15 +12318,16 @@ def _ai_ww_query_today_inbound_pending():
         app.logger.warning(f'查询今日待收异常: {exc}')
         return 0, []
 
-def _ai_ww_query_today_outbound_pending():
+def _ai_ww_query_today_outbound_pending(*, offset=0, limit=5):
     """AI-R10 今日待出：OutOrder status=pending。返回 (count, list[dict])。"""
     try:
-        count = OutOrder.query.filter_by(status='pending').count()
+        today = date.today()
+        count = OutOrder.query.filter_by(status='pending', date=today).count()
         records = (
             OutOrder.query.options(joinedload(OutOrder.department))
-            .filter_by(status='pending')
-            .order_by(OutOrder.created_at.desc())
-            .limit(5)
+            .filter_by(status='pending', date=today)
+            .order_by(OutOrder.created_at.desc(), OutOrder.id.desc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12306,7 +12336,7 @@ def _ai_ww_query_today_outbound_pending():
                 'id': o.id,
                 'title': o.order_no or f'出库单#{o.id}',
                 'subtitle': (o.department.name if o.department else '') or '无部门',
-                'detail': f'{o.date.strftime("%Y-%m-%d") if o.date else ""}',
+                'detail': f'{o.business_type or "领料单"} · {o.warehouse or ""} · {o.date.strftime("%Y-%m-%d") if o.date else ""}',
                 'jump_url': f'/out_order/{o.id}',
                 'extra': {'status': o.status, 'created_at': o.created_at.isoformat() if o.created_at else ''},
             })
@@ -12315,14 +12345,14 @@ def _ai_ww_query_today_outbound_pending():
         app.logger.warning(f'查询今日待出异常: {exc}')
         return 0, []
 
-def _ai_ww_query_inventory_check_pending():
+def _ai_ww_query_inventory_check_pending(*, offset=0, limit=5):
     """AI-R10 待盘：InventoryCheck status=pending。返回 (count, list[dict])。"""
     try:
         count = InventoryCheck.query.filter_by(status='pending').count()
         records = (
             InventoryCheck.query.filter_by(status='pending')
-            .order_by(InventoryCheck.created_at.desc())
-            .limit(5)
+            .order_by(InventoryCheck.created_at.desc(), InventoryCheck.id.desc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12463,7 +12493,7 @@ def _ai_ww_query_unfinished_drafts():
 
 # ---- AI-R11 采购到货跟进工作台 ORM adapter ----
 
-def _ai_pf_query_pending_arrival():
+def _ai_pf_query_pending_arrival(*, offset=0, limit=5):
     """AI-R11 待到：PurchaseOrder status in (pending,partial) 且 expected_date>=today。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -12481,8 +12511,8 @@ def _ai_pf_query_pending_arrival():
                 PurchaseOrder.status.in_(['pending', 'partial']),
                 PurchaseOrder.expected_date >= today,
             )
-            .order_by(PurchaseOrder.expected_date.asc())
-            .limit(5)
+            .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
+            .offset(offset).limit(limit)
             .all()
         )
         effective_map = _purchase_item_effective_received_map([o.id for o in records])
@@ -12519,7 +12549,7 @@ def _ai_pf_query_pending_arrival():
         app.logger.warning(f'查询待到货异常: {exc}')
         return 0, []
 
-def _ai_pf_query_delayed_arrival():
+def _ai_pf_query_delayed_arrival(*, offset=0, limit=5):
     """AI-R11 延期：PurchaseOrder status in (pending,partial) 且 expected_date<today。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -12537,8 +12567,8 @@ def _ai_pf_query_delayed_arrival():
                 PurchaseOrder.status.in_(['pending', 'partial']),
                 PurchaseOrder.expected_date < today,
             )
-            .order_by(PurchaseOrder.expected_date.asc())
-            .limit(5)
+            .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
+            .offset(offset).limit(limit)
             .all()
         )
         effective_map = _purchase_item_effective_received_map([o.id for o in records])
@@ -12629,7 +12659,7 @@ def _purchase_item_effective_received_map(order_ids):
     return result
 
 
-def _ai_pf_query_short_delivery():
+def _ai_pf_query_short_delivery(*, offset=0, limit=5):
     """AI-R11 短交（AUD-009a）：仅认定具备逾期或结案少收等业务依据的短交明细。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -12645,7 +12675,7 @@ def _ai_pf_query_short_delivery():
                     PurchaseOrder.status.in_(['closed', 'completed']),
                 )
             )
-            .order_by(PurchaseOrder.id.desc())
+            .order_by(PurchaseOrder.id.desc(), PurchaseOrder.id.desc())
             .all()
         )
         effective_map = _purchase_item_effective_received_map([o.id for o in candidate_orders])
@@ -12658,7 +12688,7 @@ def _ai_pf_query_short_delivery():
                     matched.append((po, it, eff_received, shortage, basis))
         count = len(matched)
         items = []
-        for po, it, eff_received, shortage, basis in matched[:5]:
+        for po, it, eff_received, shortage, basis in matched[offset:offset + limit]:
             material = it.material
             items.append({
                 'id': it.id,
@@ -12679,7 +12709,7 @@ def _ai_pf_query_short_delivery():
         app.logger.warning(f'查询短交明细异常: {exc}')
         return 0, []
 
-def _ai_pf_query_over_receive():
+def _ai_pf_query_over_receive(*, offset=0, limit=5):
     """AI-R11 超收（D-03）：按已完成有效实收量 > 订购量判定，避免将未完成草稿占用误报为已到超收。"""
     try:
         candidate_items = (
@@ -12688,7 +12718,7 @@ def _ai_pf_query_over_receive():
                 joinedload(PurchaseOrderItem.material),
             )
             .filter(PurchaseOrderItem.received_quantity > PurchaseOrderItem.quantity)
-            .order_by(PurchaseOrderItem.id.desc())
+            .order_by(PurchaseOrderItem.id.desc(), PurchaseOrderItem.id.desc())
             .all()
         )
         effective_map = _purchase_item_effective_received_map([
@@ -12703,7 +12733,7 @@ def _ai_pf_query_over_receive():
                 matched.append((it, order_qty, eff_received, over))
         count = len(matched)
         items = []
-        for it, order_qty, eff_received, over in matched[:5]:
+        for it, order_qty, eff_received, over in matched[offset:offset + limit]:
             po = it.purchase_order
             material = it.material
             items.append({
@@ -12720,7 +12750,7 @@ def _ai_pf_query_over_receive():
         app.logger.warning(f'查询超收明细异常: {exc}')
         return 0, []
 
-def _ai_pf_query_unlinked_notices():
+def _ai_pf_query_unlinked_notices(*, offset=0, limit=5):
     """AI-R11 未关联通知：AIDocumentJob 含送货通知但 source_purchase_order_id 为空。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date, timedelta as _timedelta
@@ -12729,19 +12759,18 @@ def _ai_pf_query_unlinked_notices():
             AIDocumentJob.document_type.in_(['in_order', 'delivery_note', 'purchase_in']),
             AIDocumentJob.document_type.like('%送货%'),
         )
-        count = AIDocumentJob.query.filter(
+        query = AIDocumentJob.query
+        if current_user.role != 'admin':
+            query = query.filter_by(user_id=current_user.id)
+        query = query.filter(
             AIDocumentJob.source_purchase_order_id.is_(None),
             notice_type_cond,
             AIDocumentJob.created_at >= since,
-        ).count()
+        )
+        count = query.count()
         records = (
-            AIDocumentJob.query.filter(
-                AIDocumentJob.source_purchase_order_id.is_(None),
-                notice_type_cond,
-                AIDocumentJob.created_at >= since,
-            )
-            .order_by(AIDocumentJob.created_at.desc())
-            .limit(5)
+            query.order_by(AIDocumentJob.created_at.desc(), AIDocumentJob.id.desc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12751,7 +12780,7 @@ def _ai_pf_query_unlinked_notices():
                 'title': f'通知#{j.id}',
                 'subtitle': j.supplier or '未知供应商',
                 'detail': f'{j.document_type or "送货通知"} · {(j.source_text_summary or "")[:30]}',
-                'jump_url': '/ai/document_jobs?filter=unlinked_notice',
+                'jump_url': f'/ai/document_jobs/{j.id}',
                 'metric_scope': 'AIDocumentJob 含送货通知但 source_purchase_order_id 为空',
                 'extra': {'status': j.status, 'created_at': j.created_at.isoformat() if j.created_at else ''},
             })
@@ -12760,7 +12789,7 @@ def _ai_pf_query_unlinked_notices():
         app.logger.warning(f'查询未关联通知异常: {exc}')
         return 0, []
 
-def _ai_pf_query_multi_order_candidates():
+def _ai_pf_query_multi_order_candidates(*, offset=0, limit=5):
     """AI-R11 多订单候选：AI-R06 delivery_match 多候选未自动选单。
 
     从最近 7 天 AIDocumentJob 中查 delivery_match 含多候选的记录。
@@ -12769,22 +12798,36 @@ def _ai_pf_query_multi_order_candidates():
     try:
         from datetime import date as _date, timedelta as _timedelta
         since = _date.today() - _timedelta(days=7)
-        # AIDocumentJob 无直接字段存候选数，需查 AIRun 的响应快照；简化为查 recognized 状态且 supplier 非空的文档
-        count = AIDocumentJob.query.filter(
-            AIDocumentJob.status == 'recognized',
-            AIDocumentJob.supplier.isnot(None),
+        from ai.documents.delivery_matcher import DeliveryMatchInput, DeliveryMaterialLine, match_delivery
+        query = AIDocumentJob.query.options(selectinload(AIDocumentJob.items)).filter(
+            AIDocumentJob.status.in_(('recognized', 'pending_confirmation')),
+            AIDocumentJob.source_purchase_order_id.is_(None),
             AIDocumentJob.created_at >= since,
-        ).count()
-        records = (
-            AIDocumentJob.query.filter(
-                AIDocumentJob.status == 'recognized',
-                AIDocumentJob.supplier.isnot(None),
-                AIDocumentJob.created_at >= since,
-            )
-            .order_by(AIDocumentJob.created_at.desc())
-            .limit(5)
-            .all()
+            db.or_(AIDocumentJob.document_type.in_(['in_order', 'delivery_note', 'purchase_in']),
+                   AIDocumentJob.document_type.like('%送货%')),
         )
+        if current_user.role != 'admin':
+            query = query.filter_by(user_id=current_user.id)
+        # 供应商非空不能证明有多个候选。按当前开放采购单重算，已关联通知不再参与。
+        records = []
+        count = 0
+        for job in query.order_by(AIDocumentJob.created_at.desc(), AIDocumentJob.id.desc()):
+            lines = tuple(DeliveryMaterialLine(code=row.code or '', name=row.name or '',
+                                               spec=row.spec or '', quantity=float(row.quantity or 0))
+                          for row in job.items)
+            if not lines:
+                continue
+            result = match_delivery(
+                DeliveryMatchInput(supplier_name=job.supplier or '', purchase_order_no=job.order_no or '',
+                                   expected_date='', lines=lines, source_text=job.source_text_summary or '',
+                                   is_delivery_notice=True),
+                query_open_purchase_orders=_ai_query_open_purchase_orders_for_delivery,
+                query_purchase_order_by_no=_ai_query_purchase_order_by_no,
+            )
+            if len(result.candidates) > 1 and not result.auto_selected:
+                count += 1
+                if offset < count <= offset + limit:
+                    records.append(job)
         items = []
         for j in records:
             items.append({
@@ -12792,7 +12835,7 @@ def _ai_pf_query_multi_order_candidates():
                 'title': f'文档#{j.id}',
                 'subtitle': j.supplier or '未知供应商',
                 'detail': f'{j.document_type or "未知类型"} · 待人工关联订单',
-                'jump_url': f'/ai/document_confirm/{j.confirmation_token}' if j.confirmation_token else '/ai/document_jobs',
+                'jump_url': f'/ai/document_jobs/{j.id}',
                 'metric_scope': 'AI-R06 delivery_match 多候选未自动选单',
                 'extra': {'status': j.status, 'created_at': j.created_at.isoformat() if j.created_at else ''},
             })
@@ -12867,14 +12910,14 @@ def _ai_pf_query_supplier_followup_list():
             })
         # 按延期数+短交数降序排序
         result.sort(key=lambda x: (-(x['delayed_count'] + x['short_delivery_count']), x['supplier_name']))
-        return result[:20]  # 最多展示 20 个供应商
+        return result
     except Exception as exc:  # noqa: BLE001
         app.logger.warning(f'查询供应商跟进清单异常: {exc}')
         return []
 
 # ---- AI-SALES-F02 销售履约跟进工作台 ORM adapter ----
 
-def _ai_sf_query_pending_shipment():
+def _ai_sf_query_pending_shipment(*, offset=0, limit=5):
     """AI-SALES-F02 待发货：SalesOrder status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date>=today。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -12891,8 +12934,8 @@ def _ai_sf_query_pending_shipment():
                 SalesOrder.shipment_status.in_(['pending', 'partial']),
                 SalesOrder.delivery_date >= today,
             )
-            .order_by(SalesOrder.delivery_date.asc())
-            .limit(5)
+            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.asc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12912,7 +12955,7 @@ def _ai_sf_query_pending_shipment():
         app.logger.warning(f'查询待发货异常: {exc}')
         return 0, []
 
-def _ai_sf_query_overdue_shipment():
+def _ai_sf_query_overdue_shipment(*, offset=0, limit=5):
     """AI-SALES-F02 逾期未发货：SalesOrder status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date<today。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -12929,8 +12972,8 @@ def _ai_sf_query_overdue_shipment():
                 SalesOrder.shipment_status.in_(['pending', 'partial']),
                 SalesOrder.delivery_date < today,
             )
-            .order_by(SalesOrder.delivery_date.asc())
-            .limit(5)
+            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.asc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12950,8 +12993,8 @@ def _ai_sf_query_overdue_shipment():
         app.logger.warning(f'查询逾期未发货异常: {exc}')
         return 0, []
 
-def _ai_sf_query_partial_stalled():
-    """AI-SALES-F02 部分发货停滞：shipment_status=partial 且 updated_at 距今 >= 7 天。返回 (count, list[dict])。"""
+def _ai_sf_query_partial_stalled(*, offset=0, limit=5):
+    """AI-SALES-F02 部分发货停滞：shipment_status=partial 且 created_at 距今 >= 7 天。返回 (count, list[dict])。"""
     try:
         from datetime import datetime as _dt, timedelta as _timedelta
         cutoff = _dt.now() - _timedelta(days=7)
@@ -12967,8 +13010,8 @@ def _ai_sf_query_partial_stalled():
                 SalesOrder.status.in_(['draft', 'confirmed']),
                 SalesOrder.created_at <= cutoff,
             )
-            .order_by(SalesOrder.created_at.asc())
-            .limit(5)
+            .order_by(SalesOrder.created_at.asc(), SalesOrder.id.asc())
+            .offset(offset).limit(limit)
             .all()
         )
         items = []
@@ -12978,9 +13021,9 @@ def _ai_sf_query_partial_stalled():
                 'id': o.id,
                 'title': o.order_no or f'销售单#{o.id}',
                 'subtitle': (o.customer.name if o.customer else '') or '无客户',
-                'detail': f'部分发货停滞 {days_stalled} 天，建议人工核查剩余明细',
+                'detail': f'创建已满 {days_stalled} 天，仍有未发明细',
                 'jump_url': f'/sales/{o.id}',
-                'metric_scope': 'shipment_status=partial 超 N 天未推进',
+                'metric_scope': '创建满 7 天且仍处于部分发货状态',
                 'extra': {'status': o.status, 'days_stalled': days_stalled},
             })
         return count, items
@@ -12988,7 +13031,7 @@ def _ai_sf_query_partial_stalled():
         app.logger.warning(f'查询部分发货停滞异常: {exc}')
         return 0, []
 
-def _ai_sf_query_short_stock():
+def _ai_sf_query_short_stock(*, offset=0, limit=5):
     """AI-SALES-F02 查询缺货（待发货数量 > 仓库库存）的销售订单行。"""
     try:
         records = (db.session.query(SalesOrderItem, Material, SalesOrder)
@@ -12996,7 +13039,7 @@ def _ai_sf_query_short_stock():
                    .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
                    .filter(SalesOrder.status.in_(['draft', 'confirmed']),
                            SalesOrder.shipment_status.in_(['pending', 'partial']))
-                   .order_by(SalesOrderItem.id.desc()).all())
+                   .order_by(SalesOrderItem.id.desc(), SalesOrderItem.id.desc()).all())
         warehouse_by_order, stock_by_warehouse = {}, {}
         for _, _, order in records:
             if order.id in warehouse_by_order:
@@ -13018,7 +13061,7 @@ def _ai_sf_query_short_stock():
             pending_qty = max(0.0, quantity - shipped)
             if pending_qty > stock_val:
                 count += 1
-                if len(items) < 5:
+                if offset < count <= offset + limit:
                     shortage = pending_qty - stock_val
                     items.append({'id': item.id, 'title': f'{order.order_no or ""} - {material.code or ""}',
                                   'subtitle': material.name or '未命名物料',
@@ -13032,7 +13075,7 @@ def _ai_sf_query_short_stock():
         app.logger.warning(f'查询缺货销售行失败: {exc}')
         return 0, []
 
-def _ai_sf_query_customer_urgency():
+def _ai_sf_query_customer_urgency(*, offset=0, limit=5):
     """AI-SALES-F02 客户催发货话术：按客户归组逾期订单，生成话术（不自动发送）。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date
@@ -13044,8 +13087,7 @@ def _ai_sf_query_customer_urgency():
                 SalesOrder.shipment_status.in_(['pending', 'partial']),
                 SalesOrder.delivery_date < today,
             )
-            .order_by(SalesOrder.delivery_date.asc())
-            .limit(50)
+            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.asc())
             .all()
         )
         # 按客户归组
@@ -13075,12 +13117,12 @@ def _ai_sf_query_customer_urgency():
             })
         # 总数按客户数计
         count = len(customer_map)
-        return count, items
+        return count, items[offset:offset + limit]
     except Exception as exc:  # noqa: BLE001
         app.logger.warning(f'查询客户催发货话术异常: {exc}')
         return 0, []
 
-def _ai_sf_query_merge_candidates():
+def _ai_sf_query_merge_candidates(*, offset=0, limit=5):
     """AI-SALES-F02 多笔订单合并发货候选：同客户+同仓库+未来 7 天到期的多笔订单。返回 (count, list[dict])。"""
     try:
         from datetime import date as _date, timedelta as _timedelta
@@ -13095,8 +13137,7 @@ def _ai_sf_query_merge_candidates():
                 SalesOrder.delivery_date >= today,
                 SalesOrder.delivery_date <= cutoff,
             )
-            .order_by(SalesOrder.delivery_date.asc())
-            .limit(200)
+            .order_by(SalesOrder.delivery_date.asc(), SalesOrder.id.asc())
             .all()
         )
         # 按 (customer_id, warehouse_id) 归组，找 >1 笔的组合
@@ -13105,9 +13146,9 @@ def _ai_sf_query_merge_candidates():
             key = (o.customer_id or 0, o.warehouse_id or 0)
             group_map.setdefault(key, []).append(o)
         candidates = [(k, v) for k, v in group_map.items() if len(v) > 1]
-        count = sum(len(v) for _, v in candidates)
+        count = len(candidates)
         items = []
-        for (cid, wid), order_list in candidates[:5]:
+        for (cid, wid), order_list in candidates[offset:offset + limit]:
             cname = (order_list[0].customer.name if order_list[0].customer else '') or f'客户#{cid}'
             order_nos = ', '.join(o.order_no or f'SO{o.id}' for o in order_list[:3])
             items.append({
@@ -13180,7 +13221,7 @@ def _ai_sf_query_customer_followup_list():
                            'needs_manual_confirmation': True,
                            'jump_url': f'/sales?customer_id={cid}'})
         result.sort(key=lambda x: (-(x['overdue_count'] + x['short_stock_count']), x['customer_name']))
-        return result[:20]
+        return result
     except Exception as exc:  # noqa: BLE001
         app.logger.warning(f'生成客户催发货建议失败: {exc}')
         return []
@@ -19434,8 +19475,8 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return _ai_inventory_discrepancy_response(message, context)
 
     if intent == 'today_issued_materials':
-        reply, cards = _ai_today_issued_materials()
-        return _ai_json_response(reply, cards, [{'label': '打开出库列表', 'url': url_for('out_order_list')}])
+        from ai.read_queries import today_issued_response
+        return today_issued_response(message)
 
     if intent == 'today_received_materials':
         from ai.read_queries import today_received_response
@@ -22146,7 +22187,9 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
     all_out_types = report_type == 'out_detail' and raw_business_type in ('all', 'requisition')
     if not all_out_types and raw_business_type not in REPORT_BUSINESS_TYPE_WHITELIST:
         raw_business_type = ''
-    if report_type == 'requisition_detail':
+    if report_type == 'in_detail' and request.args.get('scope') == 'other_in':
+        raw_business_type = '其他入库'
+    elif report_type == 'requisition_detail':
         raw_business_type = ''
     elif report_type == 'other_out_detail':
         raw_business_type = '其他出库'

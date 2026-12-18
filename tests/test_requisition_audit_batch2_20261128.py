@@ -249,7 +249,7 @@ assert.equal(thA.dataset.dragMoved, '');
 
 
 def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
-    """P1-4: out_order_add row builder/edit/price/switcher, backend logs/guards/excel merge, auto-push contract, print/template."""
+    """P1-4: out_order_add row builder/edit/price/fixed business type, backend logs/guards/excel merge, auto-push contract, print/template."""
     add_html = OUT_ADD_HTML.read_text(encoding="utf-8")
     assert "function _initOutOrderRow(row, rowIndex)" in add_html
     assert "_initOutOrderRow(newRow, currentRow.rowIndex)" in add_html
@@ -257,7 +257,9 @@ def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
     assert "sourcePurchaseOrderItemId" not in add_html
     assert "const matchedMaterial = findMaterialByCode(item.material_code);" in add_html
     assert "row.querySelector('.material-price').style.borderColor = '#ff4d4f'" in add_html
-    assert "btSelect.addEventListener('change'" in add_html
+    assert 'name="business_type" value="{{ default_business_type }}" readonly' in add_html
+    assert '<select class="form-select" name="business_type">' not in add_html
+    assert "btSelect.addEventListener('change'" not in add_html
 
     _, stock_err_body = _get_func(OUT_ORDER_PY, "_out_order_stock_error")
     assert "material_labels[item.material_id]" in stock_err_body

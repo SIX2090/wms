@@ -398,7 +398,8 @@ def register_report_routes(
         return render_template(
             'report_view.html',
             report_type=report_type,
-            title=definition['title'],
+            title=('其他入库明细报表' if report_type == 'in_detail' and request.args.get('scope') == 'other_in'
+                   else definition['title']),
             reconciliation=reconciliation,
             null_warehouse_txn_count=null_warehouse_txn_count,
             category_rows=category_rows,

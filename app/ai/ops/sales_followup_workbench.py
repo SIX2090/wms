@@ -7,7 +7,7 @@
 - 整合 7 类销售履约跟进业务到单一工作台视图：
   1. pending_shipment       待发货（SalesOrder status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date >= today）
   2. overdue_shipment        逾期未发货（SalesOrder status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date < today）
-  3. partial_stalled         部分发货停滞（SalesOrder shipment_status=partial 超 N 天未推进）
+  3. partial_stalled         部分发货停滞（SalesOrder 创建满 7 天且仍处于部分发货状态）
   4. short_stock             缺货待核对（SalesOrderItem.quantity > material.stock）
   5. customer_urgency        客户催发货话术（不自动发送，需人工确认）
   6. merge_candidates        多笔订单合并发货候选（同客户+同仓库+相近交期）
@@ -192,9 +192,9 @@ def build_sales_followup_workbench(
         title='待发货',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
-        metric_scope='status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date>=today',
-        time_range='未来到期',
+        jump_url='/ai/sales_workbench?section=pending_shipment',
+        metric_scope='草稿或已确认订单，尚未发完且交期为今天或之后',
+        time_range='含今天到期的订单',
         empty_hint='暂无待发货销售订单',
     ))
     total_attention += count
@@ -206,8 +206,8 @@ def build_sales_followup_workbench(
         title='逾期未发货',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
-        metric_scope='status in (draft,confirmed) 且 shipment_status in (pending,partial) 且 delivery_date<today',
+        jump_url='/ai/sales_workbench?section=overdue_shipment',
+        metric_scope='草稿或已确认订单，尚未发完且已过交期',
         time_range='已过期未发货',
         empty_hint='暂无逾期销售订单',
     ))
@@ -220,9 +220,9 @@ def build_sales_followup_workbench(
         title='部分发货停滞',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
-        metric_scope='shipment_status=partial 超 N 天未推进',
-        time_range='过去 7 天未更新',
+        jump_url='/ai/sales_workbench?section=partial_stalled',
+        metric_scope='创建满 7 天且仍处于部分发货状态',
+        time_range='按订单创建时间计算',
         empty_hint='暂无部分发货停滞订单',
     ))
     total_attention += count
@@ -234,8 +234,8 @@ def build_sales_followup_workbench(
         title='缺货待核对',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
-        metric_scope='SalesOrderItem.quantity > Material.stock',
+        jump_url='/ai/sales_workbench?section=short_stock',
+        metric_scope='待发数量超过发货仓库存的销售明细',
         time_range='全部未关闭订单',
         empty_hint='暂无缺货明细',
     ))
@@ -248,9 +248,9 @@ def build_sales_followup_workbench(
         title='客户催发货话术',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
+        jump_url='/ai/sales_workbench?section=customer_urgency',
         metric_scope='按客户归组的催发货话术建议，需人工确认后发送',
-        time_range='最近 7 天逾期订单',
+        time_range='全部逾期未发完订单',
         empty_hint='暂无催发货话术',
     ))
     total_attention += count
@@ -262,8 +262,8 @@ def build_sales_followup_workbench(
         title='合并发货候选',
         count=count,
         items=_to_items(items),
-        jump_url='/sales',
-        metric_scope='同客户+同仓库+相近交期的多笔订单候选',
+        jump_url='/ai/sales_workbench?section=merge_candidates',
+        metric_scope='按客户和发货仓分组，每组至少两张订单',
         time_range='未来 7 天到期',
         empty_hint='暂无合并发货候选',
     ))
@@ -277,8 +277,8 @@ def build_sales_followup_workbench(
         key='customer_followup_list',
         title='客户跟进清单',
         count=customer_count,
-        items=_customer_summaries_to_items(customer_list),
-        jump_url='/sales',
+        items=_customer_summaries_to_items(customer_list[:20]),
+        jump_url='/ai/sales_workbench?section=customer_followup_list',
         metric_scope='按客户归组的待跟进订单（待发+逾期+缺货）',
         time_range='全部未关闭订单',
         empty_hint='暂无待跟进客户',
@@ -287,7 +287,7 @@ def build_sales_followup_workbench(
 
     return SalesFollowupSnapshot(
         sections=tuple(sections),
-        customer_followup_list=tuple(customer_list),
+        customer_followup_list=tuple(customer_list[:20]),
         total_attention_count=total_attention,
         generated_at=timestamp,
         user_id=user_id,

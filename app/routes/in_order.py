@@ -1417,13 +1417,11 @@ def register_in_order_routes(
             new_customer_id = customer.id
 
         business_type = (data.get('business_type') or order.business_type or '').strip()
-        new_business_type = (
-            business_type
-            if business_type in ('采购入库', '产品入库', '其他入库', '销售退货入库')
-            else order.business_type
-        )
-        if '销售退货入库' in (order.business_type, new_business_type):
+        new_business_type = order.business_type or '采购入库'
+        if '销售退货入库' in (new_business_type, business_type):
             return fail('销售退货请从原出库明细编辑', 409)
+        if business_type and business_type != new_business_type:
+            return fail('编辑草稿不能更改入库来源，请从对应业务新增单据', 409)
         prospective = type('_ProspectiveInOrder', (), {
             'items': order.items,
             'business_type': new_business_type,
@@ -1683,6 +1681,12 @@ def register_in_order_routes(
         existing = db.session.get(InOrder, existing_id) if existing_id else None
         if existing and existing.business_type == '销售退货入库':
             return fail('销售退货请从原出库明细编辑', 409)
+
+        if existing:
+            original_type = existing.business_type or '采购入库'
+            if business_type and business_type != original_type:
+                return fail('编辑草稿不能更改入库来源，请从对应业务新增单据', 409)
+            business_type = original_type
 
         # 合同/工程字段（JSON 与表单两种模式统一提取）
         contract_id = (data.get('contract_id') if request.is_json else request.form.get('contract_id'))

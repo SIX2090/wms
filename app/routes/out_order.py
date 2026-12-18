@@ -1259,6 +1259,9 @@ def register_out_order_routes(app):
                         order.source_sales_order_id or any(row.source_sales_order_item_id for row in order.items)
                         or '来源销售订单' in (order.purpose or '') or order.purpose == '选单生成销售出库'):
                     return api_error('有关联销售订单的出库单不能更改业务类型', 409)
+                if order.business_type != business_type and not (
+                        business_type == '领料单' and order.business_type in (None, '', '生产出库', 'Android扫码出库', 'requisition')):
+                    return api_error('编辑草稿不能更改出库业务类型，请从对应业务新增单据', 409)
                 if business_type == '销售出库' and order.source_sales_order_id:
                     source_order = db.session.get(SalesOrder, order.source_sales_order_id)
                     if source_order and source_order.warehouse_id and source_order.warehouse_id != sales_warehouse.id:
