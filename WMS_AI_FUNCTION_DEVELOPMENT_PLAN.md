@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-ASTRA -->
+2026-12-18 WMS-AI-THINK-001-ASTRA，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-017。适配 gpt-6.3-astra 的 Chat Completions 调用，库存和工具查询采用配置的文本模型，场景留空继承默认模型，识别失败后不换模型。保留权限、人工确认和失败提示。测试、CI、上线分别验收。
+
 <!-- AI_TASK: AI-C01-ICON-20261214-001 -->
 2026-12-14 AI-C01-ICON-20261214-001。AI-C01、AI-R11 的显示子修复，关联 BUG-2026-12-14-036。助手复制按钮与采购未关联通知改用现有图标库支持的名称。仅涉及显示，不改变 AI 调用、权限、确认和业务数据。回归入口为 tests/test_frontend_audit_batch3_20261209.py 的 test_bootstrap_icon_names，目标提交 CI 与生产分别验收。
 

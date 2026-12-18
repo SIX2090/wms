@@ -89,10 +89,11 @@ class TestSchemaInjection:
         captured = {}
 
         def fake_llm(prompt, force_model=None):
+            assert force_model == "user-selected-text"
             captured["prompt"] = prompt
             return '{"name": "铜排", "color": null, "spec": null, "brand": null}'
 
-        with patch.object(app_module, "_voice_llm_chat", side_effect=fake_llm):
+        with patch.object(app_module, "_ai_llm_model", return_value="user-selected-text"), patch.object(app_module, "_voice_llm_chat", side_effect=fake_llm):
             result = app_module._ai_llm_parse_stock_intent("铜排库存还有多少")
         assert result is not None and result["name"] == "铜排"
         assert "reorder_point" in captured["prompt"]

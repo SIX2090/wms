@@ -104,6 +104,7 @@ class TestDispatchLayer:
         captured = {}
 
         def fake_llm(prompt, force_model=None):
+            assert force_model == "user-selected-text"
             captured["prompt"] = prompt
             return llm_reply
 
@@ -114,7 +115,7 @@ class TestDispatchLayer:
             return MagicMock(get_json=lambda: {"reply": "ok", "status": "success"})
 
         with patch.object(app_module, "_ai_capability_allowed", return_value=True), \
-             patch.object(app_module, "_voice_llm_chat", side_effect=fake_llm), \
+             patch.object(app_module, "_ai_llm_model", return_value="user-selected-text"), patch.object(app_module, "_voice_llm_chat", side_effect=fake_llm), \
              patch.object(app_module, "_ai_stock_query_response", side_effect=fake_handler):
             resp = app_module._ai_tool_call_dispatch_response(message)
         return resp, handler_calls

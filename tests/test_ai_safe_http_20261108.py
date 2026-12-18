@@ -320,7 +320,6 @@ def test_vision_redirect_does_not_try_next_model(monkeypatch):
         '_ai_context_value': lambda context, key: '', '_ai_llm_model': lambda **kw: 'first',
         '_ai_llm_max_tokens': lambda: 200, '_ai_llm_headers': lambda: {'Authorization': 'Bearer synthetic'},
         '_ai_llm_timeout_seconds': lambda: 10, '_ai_llm_endpoint': lambda: 'https://api.invalid/start',
-        '_AI_MODEL_POOL': [('first', 'first', 1), ('second', 'second', 2)],
     }
     call = extracted_app_function('_ai_call_llm_vision', env)
     reply, extracted, error = call('synthetic', [{'data_url': 'data:image/png;base64,c3ludGhldGlj'}])
@@ -428,3 +427,44 @@ def test_all_known_application_consumers_use_safe_post():
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
                  and isinstance(n.func, ast.Name) and n.func.id == 'safe_ai_post']
         assert len(calls) == count, filename
+
+@pytest.mark.parametrize('effort,limit', [('low', 2048), ('high', 4096)])
+def test_post_astra_chat_parameters(monkeypatch, effort, limit):
+    adapter = transport(monkeypatch, [(200, {}, b'{}')])
+    original = {'model': 'gpt-6.3-astra', 'temperature': 0.4, 'max_tokens': 420,
+                'stream': True, 'messages': [{'role': 'user', 'content': 'sample'}],
+                'response_format': {'type': 'json_object'}}
+    extra = {} if effort == 'low' else {'astra_effort': effort}
+    safe_http.post('https://api.invalid/v1/chat/completions', json=original, **extra)
+    sent = json.loads(adapter.requests[0].body)
+    assert sent == {**{k: v for k, v in original.items() if k not in ('temperature', 'max_tokens')},
+                    'max_completion_tokens': limit, 'reasoning_effort': effort}
+    assert original['temperature'] == 0.4 and original['max_tokens'] == 420
+    assert 'reasoning_effort' not in original
+
+
+def test_post_preserves_legacy_and_astra_overrides(monkeypatch):
+    adapter = transport(monkeypatch, [(200, {}, b'{}')] * 2)
+    for body in ({'model': 'gpt-4.1', 'messages': [], 'temperature': 0, 'max_tokens': 500},
+                 {'model': 'gpt-6.3-astra', 'messages': [], 'reasoning_effort': 'medium',
+                  'max_completion_tokens': 8000}):
+        safe_http.post('https://api.invalid/v1/chat/completions', json=body, astra_effort='high')
+        assert json.loads(adapter.requests[-1].body) == body
+
+
+@pytest.mark.parametrize('message,effort', [('你好', 'low'), ('分析 BOM 缺料', 'high'),
+                                             ('为什么库存异常', 'high'), ('请查库存', 'low')])
+def test__ai_chat_effort(message, effort):
+    assert extracted_app_function('_ai_chat_effort', {})(message) == effort
+
+
+def test_text_and_vision_model_inherit_configured_default():
+    values = {'ai_llm_model': 'user-default', 'ai_llm_model_text': 'text-selected'}
+    env = {'get_system_setting': values.get, 'app': SimpleNamespace(config={})}
+    select = extracted_app_function('_ai_llm_model_for_purpose', env)
+    assert select('text') == 'text-selected'
+    for purpose in ('document', 'vision'):
+        assert select(purpose) == 'user-default'
+    values['ai_llm_model_text'] = ''
+    assert select('text') == 'user-default'
+    assert select('vision', {'ai_llm_model': 'new-default'}) == 'new-default'

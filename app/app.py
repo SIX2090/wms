@@ -3105,21 +3105,21 @@ SYSTEM_SETTING_GROUPS = [
                 'label': '模型名称',
                 'type': 'text',
                 'default': app.config.get('WMS_LLM_MODEL', 'gpt-4.1-mini'),
-                'remark': '例如 gpt-4.1-mini、deepseek-chat、qwen-plus 等，按供应商实际模型名填写。如需识别图片，必须填写供应商支持视觉/图片理解的模型名称。',
+                'remark': '例如 gpt-6.3-astra、deepseek-chat、qwen-plus 等，按供应商实际模型名填写。如需识别图片，必须填写供应商支持视觉/图片理解的模型名称。',
             },
             {
                 'key': 'ai_llm_model_vision',
-                'label': '视觉模型（留空自动）',
+                'label': '视觉模型（留空使用默认模型）',
                 'type': 'text',
                 'default': '',
-                'remark': '识物、图片识别、OCR 等视觉场景专用模型。留空则自动选择视觉最快的模型（当前：GLM-5v-Turbo）。',
+                'remark': '识物、图片识别、OCR 等视觉场景专用模型。留空使用上方模型。识别失败时请手动重试，不自动切换模型。',
             },
             {
                 'key': 'ai_llm_model_text',
-                'label': '文本模型（留空自动）',
+                'label': '文本模型（留空使用默认模型）',
                 'type': 'text',
                 'default': '',
-                'remark': '意图识别、聊天、分析等文本场景专用模型。留空则自动选择文本最强的模型（当前：Deepseek-V4-Pro）。',
+                'remark': '意图识别、聊天、分析等文本场景专用模型。留空使用上方模型。',
             },
             {
                 'key': 'ai_llm_vision_enabled',
@@ -3155,7 +3155,7 @@ SYSTEM_SETTING_GROUPS = [
                 'min': 50,
                 'max': 4096,
                 'unit': 'tokens',
-                'remark': '思考型模型（带推理过程）会额外消耗 tokens，建议不低于 1500；纯输出型模型 300 即可。设置过低可能导致回复不完整，系统会尝试使用本地规则回答。',
+                'remark': '思考型模型（带推理过程）会额外消耗 tokens，建议不低于 1500；纯输出型模型 300 即可。设置过低可能导致回复不完整，系统会尝试使用本地规则回答。Astra 的预算包含推理，普通请求至少 2048，图片、单据及复杂分析至少 4096。',
             },
         ],
     },
@@ -9163,53 +9163,17 @@ def _ai_llm_api_key(overrides=None):
     return str(app.config.get('WMS_LLM_API_KEY') or '').strip()
 
 
-# ── AI 模型场景路由（实测验证可用模型列表 + 按场景自动选择）──────────────
-# 实测可用模型（2026-10-08 验证，网关 http://81.71.29.219:7863/v1）
-# 格式：(model_id, display_name, vision_speed_rank, text_iq_rank)
-# vision_speed_rank: 视觉速度排名（1=最快）
-# text_iq_rank: 文本智力排名（1=最强）
-_AI_MODEL_POOL = [
-    # 视觉优先（识物/OCR/图片识别）
-    ('cn:glm-5.3-flash',     'GLM-5.3-Flash',     1, 6),   # 视觉最快 6.8s（Roboflow 实测）
-    ('cn:glm-5v-turbo',      'GLM-5v-Turbo',      2, 5),   # 视觉稳定 11.5s（降级备用）
-    ('cn:deepseek-v4.1-flash','Deepseek-V4.1-Flash',3, 2),   # 视觉 2.0s，文本强
-    ('cn:kimi-k2.8-preview', 'Kimi-K2.8-Preview',  4, 3),   # 视觉 3.6s
-    # 文本优先（意图识别/聊天/分析）
-    ('cn:deepseek-v4-pro',   'Deepseek-V4-Pro',   9, 1),   # 文本最强
-    ('cn:kimi-k3-1',         'Kimi-K3',          10, 4),   # 均衡但慢
-    ('cn:glm-5.3',           'GLM-5.3',           5, 7),   # 均衡
-    ('cn:glm-5.2',           'GLM-5.2',           6, 8),
-    ('cn:glm-5.1',           'GLM-5.1',           7, 9),
-    ('cn:kimi-k2.6',         'Kimi-K2.6',         8, 10),
-    ('cn:hy4-preview',       'Hy4-Preview',       11, 11),
-    ('cn:minimax-m3',        'MiniMax-M3',        12, 12),
-    ('cn:hy3',               'Hy3',               13, 13),
-    ('cn:space-bunny',       'Space-Bunny',       14, 14),
-]
-
-# 场景 → 模型选择策略
-# vision: 视觉场景（识物、OCR、图片识别）→ 按 vision_speed_rank 升序
-# text: 文本场景（意图识别、聊天、分析）→ 按 text_iq_rank 升序
-# document: 单据场景（文档提取）→ 按 text_iq_rank 升序（文本理解为主）
-# default: 默认场景 → 返回用户配置的模型
-_AI_MODEL_ROUTE = {
-    'vision':   lambda pool: sorted(pool, key=lambda x: x[2])[0][0],
-    'text':     lambda pool: sorted(pool, key=lambda x: x[3])[0][0],
-    'document': lambda pool: sorted(pool, key=lambda x: x[3])[0][0],
-}
-
+# AI_FIX_TASK: WMS-AI-THINK-001-ASTRA
 def _ai_llm_model_for_purpose(purpose=None, overrides=None):
-    """按场景自动选择模型。purpose: vision/text/document/None(默认)"""
-    # 场景手动覆盖（系统设置里可以单独指定某个场景的模型）
+    """场景未指定模型时沿用当前接口的默认模型，不跨供应商选型。"""
     if purpose:
-        scene_override = get_system_setting(f'ai_llm_model_{purpose}', '')
-        if scene_override:
-            return scene_override.strip()
-    # 自动路由
-    if purpose and purpose in _AI_MODEL_ROUTE:
-        return _AI_MODEL_ROUTE[purpose](_AI_MODEL_POOL)
-    # 默认：返回用户配置的模型
-    return (get_system_setting('ai_llm_model', app.config.get('WMS_LLM_MODEL', 'gpt-4.1-mini')) or 'gpt-4.1-mini').strip()
+        key = f'ai_llm_model_{purpose}'
+        selected = (overrides or {}).get(key, get_system_setting(key, ''))
+        if str(selected or '').strip():
+            return str(selected).strip()
+    default = (overrides or {}).get('ai_llm_model') or get_system_setting(
+        'ai_llm_model', app.config.get('WMS_LLM_MODEL', 'gpt-4.1-mini'))
+    return str(default or 'gpt-4.1-mini').strip()
 
 
 def _ai_llm_vision_enabled(overrides=None):
@@ -9221,24 +9185,8 @@ def _ai_llm_vision_enabled(overrides=None):
     return get_system_setting_bool('ai_llm_vision_enabled', True)
 
 def _ai_llm_model(overrides=None, purpose=None):
-    # 场景手动覆盖优先（ai_llm_model_vision / ai_llm_model_text / ai_llm_model_document）
-    if purpose:
-        scene_override = _ai_override_value(overrides, f'ai_llm_model_{purpose}')
-        if scene_override:
-            return scene_override.strip()
-        # 场景自动路由
-        return _ai_llm_model_for_purpose(purpose, overrides)
-    # 全局 override
-    override = _ai_override_value(overrides, 'ai_llm_model')
-    if override:
-        return override
-    return (get_system_setting('ai_llm_model', app.config.get('WMS_LLM_MODEL', 'gpt-4.1-mini')) or 'gpt-4.1-mini').strip()
-    if not _ai_feature_enabled('ai_feature_vision_enabled', True):
-        return False
-    override = _ai_override_value(overrides, 'ai_llm_vision_enabled')
-    if override is not None:
-        return override == '1'
-    return get_system_setting_bool('ai_llm_vision_enabled', True)
+    return _ai_llm_model_for_purpose(purpose, overrides)
+
 
 def _ai_llm_timeout_seconds(overrides=None):
     override = _ai_override_value(overrides, 'ai_llm_timeout_seconds')
@@ -9589,6 +9537,12 @@ def _ai_call_llm_intent(message, overrides=None):
         app.logger.warning('AI intent model unavailable, falling back to rules: %s', exc)
         return None
 
+def _ai_chat_effort(message):
+    """只为复杂业务分析增加推理预算，普通查询保持低延迟。"""
+    text = (message or '').lower()
+    return 'high' if any(term in text for term in ('bom', 'mrp', '分析', '异常', '缺料', '物料需求')) else 'low'
+
+
 def _ai_call_llm_chat(message):
     if not _ai_llm_configured():
         return None
@@ -9662,6 +9616,7 @@ def _ai_call_llm_chat(message):
             _ai_llm_endpoint(),
             headers=headers,
             json=payload,
+            astra_effort=_ai_chat_effort(message),
             timeout=_ai_llm_timeout_seconds(),
         )
         response.raise_for_status()
@@ -9724,85 +9679,41 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None):
     headers = _ai_llm_headers()
     # vision 模型处理图片耗时较长，超时给足 120 秒（原 60 秒可能不够）
     vision_timeout = max(_ai_llm_timeout_seconds(), 120)
-    
-    # PC-P1-17：优先保留系统设置中配置的视觉模型，仅在其失败时按 _AI_MODEL_POOL 顺次降级
-    pool_models = [(m[0], m[1]) for m in sorted(_AI_MODEL_POOL, key=lambda x: x[2])[:2]]
-    current_model = (payload.get('model') or '').strip()
-    vision_models = []
-    if current_model:
-        display_name = next((m[1] for m in _AI_MODEL_POOL if m[0] == current_model), current_model)
-        vision_models.append((current_model, display_name))
-    for model_id, model_name in pool_models:
-        if all(existing_id != model_id for existing_id, _ in vision_models):
-            vision_models.append((model_id, model_name))
-    if not vision_models:
-        vision_models = pool_models
-    payload['model'] = vision_models[0][0]
-    current_model = vision_models[0][0]
-    
-    last_error = None
-    for model_idx, (model_id, model_name) in enumerate(vision_models):
-        if model_idx > 0:
-            # 降级：换模型，记日志
-            app.logger.info('AI vision fallback: %s -> %s (%s)', current_model, model_id, model_name)
-            payload['model'] = model_id
-            current_model = model_id
-        
-        try:
-            response = safe_ai_post(
-                _ai_llm_endpoint(),
-                headers=headers,
-                json=payload,
-                timeout=vision_timeout,
-            )
-            if not response.ok:
-                last_error = _ai_llm_error_message(response)
-                # 5xx 服务器错误才降级，4xx 客户端错误直接返回
-                if 500 <= response.status_code < 600:
-                    app.logger.warning('AI vision %s (%s) server error %s, will fallback', model_id, model_name, response.status_code)
-                    continue
-                from services.document_ocr_feedback import public_ocr_error_message
-                return None, None, public_ocr_error_message(last_error)
-            response.raise_for_status()
-            data = response.json()
-            content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-            if not content:
-                last_error = '供应商接口返回成功，但 choices[0].message.content 为空'
-                continue  # 空内容也降级试试
-            reply, extracted = _ai_vision_parse_extracted(content)
-            if not extracted:
-                bare = _ai_extract_json_object(content)
-                if isinstance(bare, dict):
-                    extracted = bare
-                    # 从 reply 里剥离裸 JSON，避免用户看到原始 JSON
-                    json_str = json.dumps(bare, ensure_ascii=False)
-                    reply = reply.replace(json_str, '').strip()
-            if not reply.strip() and not extracted:
-                last_error = '供应商接口返回成功，但没有可用的文本或结构化内容'
-                continue
-            # 成功：如果用了降级模型，在回复前加友好提示
-            if model_idx > 0:
-                reply = f'[已自动切换至 {model_name}]\n{reply}'
-            return reply[:1400], extracted, ''
-            
-        except UnsafeRedirect:
-            return None, None, '图片识别服务重定向超出原始服务，已停止'
-        except requests.exceptions.Timeout:
-            last_error = f'图片识别超时（>{vision_timeout}s）'
-            app.logger.warning('AI vision %s (%s) timeout after %ss, will fallback', model_id, model_name, vision_timeout)
-            continue
-        except requests.exceptions.ConnectionError as exc:
-            last_error = f'图片识别服务连接失败: {exc}'
-            app.logger.warning('AI vision %s (%s) connection error: %s, will fallback', model_id, model_name, exc)
-            continue
-        except Exception as exc:
-            last_error = str(exc)
-            app.logger.warning('AI vision %s (%s) error: %s, will fallback', model_id, model_name, exc)
-            continue
-    
-    # 所有模型都失败
-    app.logger.error('AI vision all models failed. Last error: %s', last_error)
-    return None, None, f'图片识别服务暂时不可用（已尝试 {len(vision_models)} 个模型），请稍后重试'
+
+    # 仅使用配置的视觉模型。外层重试也不得切换模型。
+    try:
+        response = safe_ai_post(
+            _ai_llm_endpoint(),
+            headers=headers,
+            json=payload,
+            astra_effort='high',
+            timeout=vision_timeout,
+        )
+        if not response.ok:
+            from services.document_ocr_feedback import public_ocr_error_message
+            return None, None, public_ocr_error_message(_ai_llm_error_message(response))
+        response.raise_for_status()
+        data = response.json()
+        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
+        if not content:
+            return None, None, '图片识别未返回内容，请稍后重试'
+        reply, extracted = _ai_vision_parse_extracted(content)
+        if not extracted:
+            bare = _ai_extract_json_object(content)
+            if isinstance(bare, dict):
+                extracted = bare
+                json_str = json.dumps(bare, ensure_ascii=False)
+                reply = reply.replace(json_str, '').strip()
+        if not reply.strip() and not extracted:
+            return None, None, '图片识别没有可用结果，请手动核对'
+        return reply[:1400], extracted, ''
+    except UnsafeRedirect:
+        return None, None, '图片识别服务重定向超出原始服务，已停止'
+    except requests.exceptions.Timeout:
+        return None, None, '图片识别超时，请稍后重试'
+    except Exception as exc:
+        app.logger.warning('AI vision request failed (%s)', type(exc).__name__)
+        return None, None, '图片识别服务暂时不可用，请稍后重试'
 
 # FEATURE-2026-10-08-ASR：语音识别回退 TokenHub 同步 ASR（wand-asr-v1）。
 # 生产机未配置腾讯云 ASR 专用密钥（TENCENTCLOUD_SECRET_ID/KEY 属独立付费产品，
@@ -10530,6 +10441,7 @@ def _ai_call_llm_document_extract(message):
             _ai_llm_endpoint(),
             headers=headers,
             json=request_payload,
+            astra_effort='high',
             timeout=max(_ai_llm_timeout_seconds(), 20),
         )
         if response.status_code == 400:
@@ -10537,6 +10449,7 @@ def _ai_call_llm_document_extract(message):
                 _ai_llm_endpoint(),
                 headers=headers,
                 json=payload,
+                astra_effort='high',
                 timeout=max(_ai_llm_timeout_seconds(), 20),
             )
         if not response.ok:
@@ -10766,6 +10679,7 @@ def _ai_call_llm_document_vision_extract(message, images, context=None):
             _ai_llm_endpoint(),
             headers=headers,
             json=request_payload,
+            astra_effort='high',
             timeout=max(_ai_llm_timeout_seconds(), 60),
         )
         if response.status_code == 400:
@@ -10773,6 +10687,7 @@ def _ai_call_llm_document_vision_extract(message, images, context=None):
                 _ai_llm_endpoint(),
                 headers=headers,
                 json=payload,
+                astra_effort='high',
                 timeout=max(_ai_llm_timeout_seconds(), 60),
             )
         if not response.ok:
@@ -14958,7 +14873,7 @@ def _ai_flow_query_response(message, context=None):
 
 
 def _ai_llm_parse_stock_intent(message):
-    """用 LLM（DeepSeek-V4-Pro）解析库存查询意图，输出结构化条件。
+    """用配置的文本模型解析库存查询意图，输出结构化条件。
     返回 {'name': str, 'color': str|None, 'spec': str|None, 'brand': str|None} 或 None。
     """
     try:
@@ -14979,8 +14894,7 @@ def _ai_llm_parse_stock_intent(message):
 
 只输出 JSON，不要其他内容。"""
 
-        # 强制使用 DeepSeek-V4-Pro（文本智力最强）
-        reply = _voice_llm_chat(prompt, force_model='cn:deepseek-v4-pro')
+        reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
         if not reply:
             return None
         
@@ -18317,7 +18231,7 @@ def _ai_tool_call_dispatch_response(message, context=None):
         if memory_text:
             app.logger.info('AI query memory: injected few-shot examples')
         prompt = build_tool_call_prompt(text, memory_text=memory_text)
-        reply = _voice_llm_chat(prompt, force_model='cn:deepseek-v4-pro')
+        reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
         if not reply:
             return None
         raw = reply.strip()
@@ -19303,6 +19217,7 @@ def _ai_test_llm_vision(overrides=None):
             _ai_llm_endpoint(overrides),
             headers=headers,
             json=payload,
+            astra_effort='high',
             timeout=max(_ai_llm_timeout_seconds(overrides), 60),
         )
         if not response.ok:
@@ -20181,6 +20096,8 @@ def _ai_handle_chat_stream_request(payload):
         'max_tokens': min(max(_ai_llm_max_tokens(), 160), 420),
         'stream': True,
     }
+    if payload_body['model'] == 'gpt-6.3-astra':
+        payload_body['reasoning_effort'] = _ai_chat_effort(chat_message)
     headers = _ai_llm_headers()
 
     def generate():

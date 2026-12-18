@@ -20,7 +20,7 @@ def _origin(url):
     return (parsed.scheme, parsed.hostname.lower(), port or (443 if parsed.scheme == 'https' else 80))
 
 
-def post(url, **kwargs):
+def post(url, *, astra_effort='low', **kwargs):
     """Send using requests while rejecting cross-origin redirects before replay.
 
     The requests response hook runs for each response before it follows Location.
@@ -50,5 +50,16 @@ def post(url, **kwargs):
             raise UnsafeRedirect('请求重定向超出原始服务，已停止') from None
         return response
 
+    # AI_FIX_TASK: WMS-AI-THINK-001-ASTRA。重试会复用原载荷，不能在原字典上修改。
+    payload = kwargs.get('json')
+    if isinstance(payload, dict) and payload.get('model') == 'gpt-6.3-astra' and 'messages' in payload:
+        body = dict(payload)
+        body.pop('temperature', None)
+        limit = body.pop('max_tokens', None)
+        effort = body.setdefault('reasoning_effort', astra_effort)
+        if limit is not None:
+            # 补足推理与正文共用的预算，避免沿用旧的 200/420 截断值。
+            body.setdefault('max_completion_tokens', max(limit, 4096 if effort == 'high' else 2048))
+        kwargs['json'] = body
     kwargs['hooks'] = {'response': check_redirect}
     return requests.post(url, **kwargs)

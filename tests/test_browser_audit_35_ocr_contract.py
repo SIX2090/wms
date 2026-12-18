@@ -54,7 +54,6 @@ def ocr_case(http_case,monkeypatch):
     monkeypatch.setattr(m,'_ai_llm_headers',lambda *a,**k:{})
     monkeypatch.setattr(m,'_ai_llm_endpoint',lambda *a,**k:'https://qa35.invalid/no-network')
     monkeypatch.setattr(m,'_ai_llm_model',lambda *a,**k:'QA35-V1')
-    monkeypatch.setattr(m,'_AI_MODEL_POOL',[('QA35-V1','合成主模型',1),('QA35-V2','合成备用模型',2)])
     with m.app.app_context():engine=m.db.engine
     def deny_delete(conn,cursor,sql,params,context,many):
         if sql.lstrip().upper().startswith('DELETE'):raise AssertionError('No deletion authorized')
@@ -103,9 +102,9 @@ def assert_pending_only(before,body,quantity=2.5,matched=True):
 
 
 FAILURES={
-    'both_models_read_timeout':([requests.exceptions.ReadTimeout(MARKER)]*2,2),
-    'both_models_empty_choices':([{'status':200,'body':{'choices':[]}}]*2,2),
-    'both_models_bad_json':([{'status':200,'invalid_json':True}]*2,2),
+    'selected_model_read_timeout':([requests.exceptions.ReadTimeout(MARKER)],1),
+    'selected_model_empty_choices':([{'status':200,'body':{'choices':[]}}],1),
+    'selected_model_bad_json':([{'status':200,'invalid_json':True}],1),
     'provider_429_diagnostic':([{'status':429,'body':{'error':{'message':MARKER,'type':'rate_limit','code':'429'}}}],1),
     'items_not_iterable':([response_document(items=7)],1),
 }
@@ -129,22 +128,28 @@ def test_failure_then_explicit_retry(ocr_case,monkeypatch,scenario):
     changed=assert_pending_only(before,retried.json)
     for call in calls:
         assert call['url']=='https://qa35.invalid/no-network' and call['options']['headers']=={}
+        assert call['options']['json']['model']=='QA35-V1'
         assert call['options']['timeout']==120
     evidence(scenario,{'http':500,'provider_calls_before_manual_retry':count,'retry_http':200,
         'retry_provider_calls':1,'failed_all_rows_unchanged':True,'success_changed_tables':sorted(changed),
         'only_pending_confirmation_created':True,'private_marker_in_public_body':False})
 
 
-@pytest.mark.parametrize('first_failure',[requests.exceptions.ReadTimeout(MARKER),
-    {'status':503,'body':{'error':{'message':MARKER}}}],ids=['timeout','503'])
-def test_real_backup_model_recovers_to_pending_confirmation(ocr_case,monkeypatch,first_failure):
-    clients,ids=ocr_case;calls=provider(monkeypatch,[first_failure,response_document()])
-    before=snapshot();response=post(clients())
+def test_vision_503_retries_only_selected_model(ocr_case,monkeypatch):
+    clients,ids=ocr_case
+    unavailable={'status':503,'body':{'error':{'message':MARKER}}}
+    calls=provider(monkeypatch,[unavailable,unavailable,response_document()])
+    client=clients();before=snapshot();failed=post(client)
+    assert failed.status_code==500 and failed.json['status']=='error'
+    assert MARKER not in json.dumps(failed.json)
+    assert snapshot()==before
+    assert [c['options']['json']['model'] for c in calls]==['QA35-V1','QA35-V1']
+    response=post(client)
     assert response.status_code==200,response.json
-    assert [c['options']['json']['model'] for c in calls]==['QA35-V1','QA35-V2']
+    assert [c['options']['json']['model'] for c in calls]==['QA35-V1']*3
+    assert all(c['url']=='https://qa35.invalid/no-network' for c in calls)
     changed=assert_pending_only(before,response.json)
-    evidence('backup-'+('timeout' if isinstance(first_failure,Exception) else '503'),{
-        'http':200,'provider_calls':2,'models':['QA35-V1','QA35-V2'],
+    evidence('retry-503',{'http':200,'provider_calls_before_manual_retry':2,'models':['QA35-V1']*3,
         'only_pending_confirmation_created':True,'changed_tables':sorted(changed)})
 
 

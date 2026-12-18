@@ -2067,3 +2067,10 @@
 - 修复：电脑和移动接口按批量读取的来源单业务类型识别其他入库单，不按单号前缀猜测。保留反提交、入库更正、出库类型及缺失来源兜底。库存、归仓、日期、单号链接和结存计算不变。
 - 回归：tests/test_feat_2026_09_24_001_ledger_contract_no.py 与 tests/test_inventory_report_accuracy_20261121.py 覆盖类型、来源链接、冲销、结存、电脑查询、Excel、打印预览和移动接口。
 - 生效确认：待确认。未部署。
+
+### BUG-2026-12-18-017: Astra 请求参数不兼容且库存、图片调用会偏离所选模型
+
+- 根因与危害：旧请求的 max_tokens 被 Astra 拒绝。库存意图和工具路由强制指定网关模型，视觉失败会重发其他模型，留空也可能跨供应商选择。
+- 修复：WMS-AI-THINK-001-ASTRA。在共用安全发送入口适配 max_completion_tokens、reasoning_effort，移除 Astra 不支持的 temperature。文本和视觉配置优先，留空使用默认模型。图片识别失败不自动换模型，人工重试仍须确认。检查流式、普通对话、单据、移动语音语义解析和通用提供方，保留重定向限制与权限。
+- 回归：tests/test_ai_safe_http_20261108.py、tests/test_ai_schema_meta_p1_001.py、tests/test_ai_tool_call_p2_001.py、tests/test_browser_audit_35_ocr_contract.py 覆盖请求参数、库存及工具模型选择、失败次数、人工重试、敏感信息和库存不变。
+- 生效确认：待确认。生产需重启 WMS 服务生效。
