@@ -71,6 +71,14 @@ def test_stocktake_paste_accepts_zero_actual_stock():
     assert len(result['rows'])==1 and float(result['rows'][0]['qty'])==0
 
 
+def test_stocktake_paste_scans_available_rows_once():
+    result = _run_paste('shared', 'M1\t0\nM1\t2.50\nM1\t3', doc_type='check')
+    assert [float(row['qty']) for row in result['rows']] == [0, 2.5, 3]
+    assert result['rowScans'] == 1
+    assert result['removed']
+
+
+
 @pytest.mark.parametrize('page', ['in', 'out'])
 @pytest.mark.parametrize('value,expected', [('0.001','3'),('2.345','3'),('0.25','0.25'),('2','2.00')])
 def test_bulk_quantity_preserves_valid_decimals_and_rejects_rounding_to_zero(page,value,expected):
@@ -103,13 +111,18 @@ def _run_paste(page, text, fail=False, repeat=False, cancel=False, doc_type='req
         start -= 6
     function = source[start:source.index('\nfunction findEmptyRow()',start)]
     script = r'''
-const rows=[],calls=[]; let removed=false;
+const rows=[],calls=[]; let removed=false, rowScans=0;
 const pasteArea={value:TEXT,isConnected:true,readOnly:false};
 const warehouseField={value:WAREHOUSE,selectedOptions:[{textContent:WAREHOUSE}]};
 const button={disabled:false}; const result={textContent:'',style:{}};
 const modal={remove(){removed=true;},appendChild(){}};
 const document={documentElement:{dataset:{batchManagement:BATCH_ENABLED ? 'on' : 'off'}},
  getElementById(id){return {pasteArea,pasteModal:modal,pasteImportResult:result}[id];},
+ querySelectorAll(selector){
+   if(selector!=='#docTableBody tr')throw new Error('unexpected selector '+selector);
+   rowScans++;
+   return rows.slice();
+ },
  querySelector(s){return s.startsWith('[name="warehouse') ? warehouseField : s.includes('last-child') ? rows.at(-1) : button;},createElement(){return result;}};
 const materials=[{code:MATERIAL_CODE,price:12}];
 const salesQuantityOnly=QUANTITY_ONLY;
@@ -131,7 +144,7 @@ function formatQty(q){return String(Number(q.toFixed(2)));}
 const first=parsePastedData();
 Promise.all([first,REPEAT ? parsePastedData() : Promise.resolve()]).then(()=>process.stdout.write(JSON.stringify({
  rows:rows.map(r=>({code:r.querySelector('.material-code').value,qty:r.querySelector('.material-qty').value||r.querySelector('.line-qty').value||r.querySelector('.adjust-qty').value||r.querySelector('.actual-stock').value,price:r.querySelector('.material-price').value,stock:r.querySelector('.material-stock').value,batch:r.querySelector('.material-batch-no').value,expiry:r.querySelector('.material-expiry').value})),
- calls,removed,text:pasteArea.value,disabled:button.disabled,cachedCodes:materials.map(m=>m.code)
+ calls,removed,rowScans,text:pasteArea.value,disabled:button.disabled,cachedCodes:materials.map(m=>m.code)
 }))).catch(err=>{process.stderr.write(String(err));process.exitCode=1;});
 '''.replace('REPEAT',json.dumps(repeat))
     r = subprocess.run([node,'-e',script],text=True,encoding='utf-8',capture_output=True,check=True)
