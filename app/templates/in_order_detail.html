@@ -325,11 +325,12 @@
                 </div>
                 <div class="info-item">
                     <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ document_terms(order)[0] }}</span>
+                    {% set number, project = document_terms(order) %}
+                    <span class="info-value">{{ number }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ document_terms(order)[1] }}</span>
+                    <span class="info-value">{{ project }}</span>
                 </div>
                 <div class="info-item">
                     <span class="info-label">仓库</span>
@@ -526,8 +527,10 @@
                         {% if order.business_type == '其他入库' %}
                         <td class="text-center" data-column-key="colCustomerSupplied">{% if item.is_customer_supplied %}<span class="badge bg-info text-dark">客供</span>{% else %}<span class="text-muted">否</span>{% endif %}</td>
                         {% endif %}
-                        <td data-column-key="colContractNo">{{ line_terms(item, order)[1] or '待核对' }}</td>
-                        <td data-column-key="colProjectName">{{ line_terms(item, order)[2] or '待核对' }}</td>
+                        {% set _, line_number, line_project = line_terms(item, order) %}
+                        {% set missing_term = '' if order.business_type == '其他入库' else '待核对' %}
+                        <td data-column-key="colContractNo">{{ line_number or missing_term }}</td>
+                        <td data-column-key="colProjectName">{{ line_project or missing_term }}</td>
                         <td class="text-center" data-column-key="colUnit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
                         <td class="text-end" data-column-key="colStock">{{ (warehouse_stock.get(item.material_id, 0))|quantity(2) if warehouse_stock is not none else '-' }}</td>
                         <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="colBatchNo">{{ item.batch_no or '-' }}</td>

@@ -418,3 +418,26 @@ def test_t7o_sales_order_detail_draft_link_not_via_url_for_out_order_list():
         "sales_order_detail.html 的「最近出库草稿」仍走 url_for('out_order_list')，"
         "会链到 /other_out_order（其他出库明细表）→ 按单号搜不到该销售出库单"
     )
+
+
+def test_optional_other_in_contract_fields(client, wms_env):
+    order = wms_env.InOrder.query.filter_by(business_type='其他入库').first()
+    order.status = 'completed'
+    wms_env.db.session.commit()
+    def render(path):
+        response = client.get(path)
+        assert response.status_code == 200
+        return response.get_data(as_text=True)
+    detail = render(f'/in_order/{order.id}')
+    listing = render('/other_in_order')
+    for label, key, column in [('合同编号', 'colContractNo', 'contract_no'), ('工程名称', 'colProjectName', 'project_name')]:
+        assert f'data-column-key="{key}"></td>' in detail and f'data-column-key="{key}">待核对' not in detail
+        assert f'data-column-key="{column}"></td>' in listing
+        assert re.search(rf'{label}</span>\s*<span class="info-value"></span>', detail)
+    order.items[0].project_name = '独立工程'
+    wms_env.db.session.commit()
+    detail = render(f'/in_order/{order.id}')
+    assert 'data-column-key="colProjectName">独立工程</td>' in detail
+    assert '<span class="info-value">独立工程</span>' in detail
+    assert 'data-column-key="colContractNo"></td>' in detail
+    assert 'data-column-key="contract_no">待核对</td>' in render('/in_order?type=purchase_in')

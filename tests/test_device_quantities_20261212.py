@@ -170,3 +170,15 @@ def test_cell(monkeypatch):
                                                                category=models.Material.category, code=models.Material.code))
         error = import_quantity_error(sheet, {'material_code': 0, 'unit': 1, 'quantity': 2}, '采购')
         assert '001-Q' in error and '0.5' in error and '整台' in error
+
+
+def test_other_in_optional_terms_do_not_hide_conflicting_contracts():
+    from services.document_contracts import document_terms
+    order = SimpleNamespace(business_type='其他入库', items=[])
+    assert document_terms(order) == ('', '')
+    order.items = [SimpleNamespace(contract_no='A'), SimpleNamespace(contract_no='A')]
+    assert document_terms(order) == ('A', '')
+    order.items[1].contract_no = 'B'
+    assert document_terms(order) == ('多合同，查看明细', '见明细')
+    order.items = [SimpleNamespace(contract_no='A', project_name=name) for name in ('甲', '乙')]
+    assert document_terms(order) == ('待核对', '待核对')

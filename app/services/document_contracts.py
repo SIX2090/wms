@@ -65,6 +65,12 @@ def document_terms(order):
     names = {name for _, _, name in terms if name}
     if len(ids) > 1 or len(numbers) > 1:
         return '多合同，查看明细', '见明细'
+    # 其他入库允许独立填写合同号或工程名。明细不一致时不能把某一行当成整单。
+    if getattr(order, 'business_type', None) == '其他入库' and len(names) <= 1:
+        pairs = {(number, name) for _, number, name in terms}
+        if len(pairs) == 1:
+            return terms[0][1], terms[0][2]
+        return ('见明细' if numbers else ''), ('见明细' if names else '')
     if any(not number for _, number, _ in terms) or len(names) > 1:
         return '待核对', '待核对'
     return terms[0][1], next(iter(names), '待核对')
