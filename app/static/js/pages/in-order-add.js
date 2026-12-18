@@ -200,7 +200,7 @@ function populateMaterialRow(row, rowIndex) {
     return row;
 }
 
-function addNewRow() {
+function addNewRow(deferOrder = false) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return null;
     const row = tbody.insertRow();
@@ -213,7 +213,8 @@ function addNewRow() {
             calcAmount(row);
         }
     });
-    if (window.inOrderColumnController) {
+    // 批量插入由列设置的 MutationObserver 统一排列新增行。
+    if (!deferOrder && window.inOrderColumnController) {
         window.inOrderColumnController.applyOrder();
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
@@ -444,13 +445,13 @@ function focusNextEditable(current) {
     if (last) last.querySelector('.material-code').focus();
 }
 
-function calcAmount(row) {
+function calcAmount(row, deferTotal = false) {
     if (typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const amount = window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
-    calcTotal();
+    if (!deferTotal && !row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
 
 function calcTotal() {
@@ -1100,6 +1101,9 @@ document.addEventListener('DOMContentLoaded', function() {
         window.inOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
+            // 单元格仍执行本行计算，整批完成只通知一次表单和草稿监听器。
+            batchInput: isOtherIn,
+            maxPasteRows: isOtherIn ? 5000 : WMS.DocumentGrid.MAX_PASTE_ROWS,
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),
             enabled: () => !inOrderSubmitting,
             columns: inCols,
@@ -1131,7 +1135,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     return null;
                 }
                 : null,
-            createRow: addNewRow,
+            createRow: () => addNewRow(true),
             renumberRows,
             rowActions: {
                 add: function(row) {
@@ -1555,10 +1559,12 @@ async function parsePastedData() {
         }
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
+        const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
+            .filter(row => !row.querySelector('.material-code').value.trim() && !receiptRowHasDetails(row));
         parsed.forEach(entry => {
             const material = materials.find(m => m.code === entry.code);
             if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
-            const row = findEmptyRow() || addNewRow();
+            const row = emptyRows[successCount] || addNewRow(true);
             fillMaterialFields(row, material, { forcePrice: true });
             row.dataset.sourcePurchaseOrderItemId = '';
             row.dataset.sourcePurchaseOrderNo = '';
@@ -1569,7 +1575,7 @@ async function parsePastedData() {
             row.querySelector('.material-price').value = price.toFixed(2);
             row.querySelector('.material-batch-no').value = entry.batchNo;
             row.querySelector('.material-expiry').value = entry.expiry;
-            calcAmount(row);
+            calcAmount(row, true);
             successCount++;
         });
         calcTotal();

@@ -14,6 +14,16 @@ function runPureTests() {
     assert.throws(() => grid.parseTsv('   \n\t\n'), /剪贴板为空/);
     assert.throws(() => grid.parseTsv(Array(1001).fill('a').join('\n')), /最多粘贴 1000 行/);
 
+    const large = {
+        maxTotalRows: 5000, startRowIndex: 0, startColIndex: 0,
+        visibleColumns: [{key: 'material_code', label: '物料编码'}],
+        text: ['物料编码', ...Array.from({length: 5000}, (_, i) => String(100000 + i))].join('\n')
+    };
+    const planned = grid.planMatrixPaste(large);
+    assert.equal(planned.patches.length, 5000);
+    assert.equal(planned.patches[4999].cells[0].value, '104999');
+    assert.equal(grid.planMatrixPaste({...large, startRowIndex: 1}).ok, false);
+
     // 2. 脏数字清洗与四档校验
     assert.equal(grid.cleanNumericText(' ￥1,200.50 '), '1200.50');
     assert.equal(grid.cleanNumericText('１００.５'), '100.5');
@@ -1312,8 +1322,93 @@ async function runAuditRegressionTests() {
     }
 }
 
+async function runCodeQueryTests() {
+    const vm = require('node:vm');
+    const read = file => require('node:fs').readFileSync(path.join(ROOT, 'app/static/js', file), 'utf8');
+    const calls = [];
+    let failAt = 0;
+    const ctx = vm.createContext({
+        document: {querySelector: () => null}, URLSearchParams, FormData: class {}, Map,
+        async fetch(url) {
+            const {pathname, search, searchParams} = new URL(url, 'https://fixture.invalid');
+            const codes = searchParams.getAll('code');
+            const bytes = Buffer.byteLength(search.slice(1));
+            calls.push({codes, bytes, searchParams});
+            if (bytes > 2048) throw Error('查询参数过长 ' + bytes);
+            if (calls.length === failAt) throw Error('模拟分批查询失败');
+            const response = pathname === '/sales/availability'
+                ? {items: Object.fromEntries(codes.map(code => [code, {available: 7}])), warehouse: '库存仓'}
+                : {data: codes.map(code => ({code}))};
+            return {ok: true, status: 200, json: async () => ({status: 'success', ...response})};
+        }
+    });
+    ctx.window = ctx;
+    vm.runInContext(read('api.js'), ctx);
+    vm.runInContext(read('document-grid-clipboard.js'), ctx);
+    const codes = Array.from({length: 200}, (_, i) => String(100000 + i));
+    const materials = [];
+    const lookup = ctx.WMS.DocumentGrid.createMaterialLookup({materials, getWarehouse: () => '库存仓'});
+    await lookup.lookupMaterials(codes);
+    assert.deepEqual(calls.map(c => c.bytes), [2041, 433]);
+    assert.ok(calls.every(c => c.searchParams.get('warehouse') === '库存仓'));
+    assert.deepEqual(materials.map(m => m.code), codes);
+
+    calls.length = 0;
+    const mixed = codes.map(code => '物料 &+%/' + code);
+    const other = ctx.WMS.DocumentGrid.createMaterialLookup({getWarehouse: () => '二仓 & A', quantityOnly: true});
+    const found = await other.lookupMaterials(mixed);
+    assert.ok(calls.length > 2 && calls.every(c => c.searchParams.get('warehouse') === '二仓 & A'
+        && c.searchParams.get('quantity_only') === '1'));
+    assert.deepEqual(calls.flatMap(c => c.codes), mixed);
+    assert.ok(mixed.every(code => found.get(code).code === code));
+
+    calls.length = materials.length = 0;
+    failAt = 2;
+    await assert.rejects(lookup.lookupMaterials(codes), /模拟分批查询失败/);
+    assert.equal(materials.length, 0);
+    calls.length = 0;
+    failAt = 3;
+    await assert.rejects(lookup.lookupMaterials([...codes, '100200']), /模拟分批查询失败/);
+    assert.equal(materials.length, 0);
+    calls.length = failAt = 0;
+    const many = Array.from({length: 5000}, (_, i) => String(100000 + i));
+    await lookup.lookupMaterials(many);
+    assert.deepEqual(materials.map(m => m.code), many);
+    assert.ok(calls.every(c => c.codes.length <= 200 && c.bytes <= 2048));
+    calls.length = 0;
+    const exact = [...codes.slice(0, 166), 'A'.repeat(13)];
+    await lookup.lookupMaterials(exact);
+    assert.deepEqual(calls.map(c => c.bytes), [2048]);
+
+    calls.length = 0;
+    let toggle;
+    const rows = [];
+    const tbody = {rows, replaceChildren() { rows.length = 0; }, insertRow() {
+        const row = [];
+        rows.push(row);
+        return {insertCell() { const cell = {}; row.push(cell); return cell; }};
+    }};
+    const panel = {open: true, dataset: {url: '/sales/availability', order: '12'},
+        querySelector: s => s === 'table' ? {tBodies: [tbody]} : {},
+        addEventListener: (name, fn) => { if (name === 'toggle') toggle = fn; }};
+    ctx.clearTimeout = clearTimeout;
+    ctx.document = {
+        querySelector: s => s === '[data-sales-availability]' ? panel : {value: '3', addEventListener() {}},
+        querySelectorAll: () => mixed.map(value => ({dataset: {}, value})),
+        getElementById: () => null, addEventListener() {}
+    };
+    vm.runInContext(read('pages/sales-availability.js'), ctx);
+    toggle();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rows.map(row => row[0].textContent), mixed);
+    assert.ok(calls.every(c => c.codes.length <= 100 && c.searchParams.get('warehouse_id') === '3'
+        && c.searchParams.get('order_id') === '12'));
+}
+
+
 (async () => {
     runPureTests();
+    await runCodeQueryTests();
     await runDomRuntimeTests();
     await runAuditRegressionTests();
     console.log('ALL document-grid-clipboard TESTS PASSED');

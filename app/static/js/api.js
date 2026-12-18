@@ -230,10 +230,50 @@
         });
     }
 
+    // 调用方按接口条数分批后，还需满足 app.py 的 QUERY_STRING_MAX_LENGTH。
+    // URLSearchParams 序列化后只有 ASCII，长度即实际传输的查询字节数。
+    var maxQueryBytes = 2048;
+    var materialCodesUrl = '/material/api/by_codes?';
+    function splitCodeQuery(query) {
+        if (query.length <= maxQueryBytes) return [query];
+        var params = new URLSearchParams(query);
+        var codes = params.getAll('code');
+        params.delete('code');
+        var filters = params.toString();
+        var batches = [];
+        var batch = filters;
+        codes.forEach(function(code) {
+            var field = new URLSearchParams({code: code}).toString();
+            var next = batch ? batch + '&' + field : field;
+            if (next.length > maxQueryBytes) {
+                if (batch !== filters) batches.push(batch);
+                next = filters ? filters + '&' + field : field;
+                if (next.length > maxQueryBytes) throw new Error('单个物料编码或查询条件过长，请核对后重试');
+            }
+            batch = next;
+        });
+        batches.push(batch);
+        return batches;
+    }
+
+    async function getMaterialBatches(query, options) {
+        var rows = [];
+        for (var batch of splitCodeQuery(query)) {
+            var result = await request('GET', materialCodesUrl + batch, options);
+            if (!Array.isArray(result)) throw new Error('物料查询结果无效，请重试');
+            rows.push(...result);
+        }
+        return rows;
+    }
+
     // ==================== 公共 API ====================
 
     var api = {
+        splitCodeQuery: splitCodeQuery,
         get: function(url, options) {
+            if (url.length > materialCodesUrl.length + maxQueryBytes && url.startsWith(materialCodesUrl)) {
+                return getMaterialBatches(url.slice(materialCodesUrl.length), options);
+            }
             return request('GET', url, options);
         },
         // 返回完整响应体（不解包 data），用于需要分页元数据的场景

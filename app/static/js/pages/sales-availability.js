@@ -61,7 +61,9 @@
                 if (selectedWarehouse) query.set('warehouse_id', selectedWarehouse);
                 if (panel.dataset.order) query.set('order_id', panel.dataset.order);
                 codes.slice(start, start + 100).forEach(code => query.append('code', code));
-                batches.push(WMS.api.getRaw(panel.dataset.url + '?' + query));
+                for (const batch of WMS.api.splitCodeQuery(query.toString())) {
+                    batches.push(WMS.api.getRaw(panel.dataset.url + '?' + batch));
+                }
             }
             const results = await Promise.all(batches);
             if (!isCurrent()) return;

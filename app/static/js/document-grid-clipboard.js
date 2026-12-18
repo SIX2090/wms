@@ -15,7 +15,7 @@
 
     // -------------------- 1. 纯函数工具（供 Node/CJS 直接单测） --------------------
 
-    function parseTsv(text) {
+    function parseTsv(text, maxRows = MAX_PASTE_ROWS, headerColumns = null) {
         const rows = [];
         let row = [];
         let cell = '';
@@ -52,8 +52,8 @@
         if (!rows.length || rows.every(r => r.every(v => !v.trim()))) {
             throw new Error('剪贴板为空，请先复制需要粘贴的单元格');
         }
-        if (rows.length > MAX_PASTE_ROWS) {
-            throw new Error('一次最多粘贴 ' + MAX_PASTE_ROWS + ' 行，请分批粘贴');
+        if (rows.length > maxRows && !(rows.length === maxRows + 1 && headerColumns && isHeaderRow(rows[0], headerColumns))) {
+            throw new Error('一次最多粘贴 ' + maxRows + ' 行，请分批粘贴');
         }
         return rows;
     }
@@ -357,7 +357,13 @@
             maxTotalRows = MAX_PASTE_ROWS,
         } = params;
 
-        let matrix = parseTsv(text);
+        // 表头不占明细额度，去掉表头后仍按起始位置检查整单行数。
+        let matrix;
+        try {
+            matrix = parseTsv(text, maxTotalRows, visibleColumns.slice(startColIndex));
+        } catch (error) {
+            return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: error.message }] };
+        }
         if (startColIndex < 0 || startColIndex >= visibleColumns.length) {
             return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: '请选择有效的表格单元格' }] };
         }
@@ -812,9 +818,9 @@
             });
         }
 
-        function isCellLocked(rowIdx, colDef) {
+        function isCellLocked(rowIdx, colDef, rows) {
             if (readonlyMode || !colDef || colDef.readonly) return true;
-            const row = getRows()[rowIdx];
+            const row = (rows || getRows())[rowIdx];
             if (!row) return false;
             if (typeof config.isCellLocked === 'function' && config.isCellLocked(row, colDef)) {
                 return true;
@@ -859,13 +865,17 @@
             selectedCells.forEach(td => {
                 const row = td.closest('tr');
                 if (!row) return;
+                const resolved = resolveCellKeyAndRole(td);
+                if (!autoColumns && colMap.has(resolved.key)) {
+                    values.push(readCellValue(row, colMap.get(resolved.key)));
+                    return;
+                }
                 let colsByKey = rowColsCache.get(row);
                 if (!colsByKey) {
                     colsByKey = new Map();
                     getVisibleColumns(row).forEach(c => colsByKey.set(c.key, c));
                     rowColsCache.set(row, colsByKey);
                 }
-                const resolved = resolveCellKeyAndRole(td);
                 const def = colsByKey.get(resolved.key) || colMap.get(resolved.key) || { key: resolved.key, readonly: true };
                 values.push(readCellValue(row, def));
             });
@@ -1030,14 +1040,11 @@
             table.dataset.detailSortSuspend = '1';
             try {
                 // 调整行数至快照行数（统一基于 getRows 跳过空态占位行）
-                while (getRows().length < snapshot.length) {
-                    if (typeof config.createRow === 'function') config.createRow();
-                    else break;
+                const currentRows = getRows();
+                if (typeof config.createRow === 'function') {
+                    for (let i = currentRows.length; i < snapshot.length; i++) config.createRow();
                 }
-                while (getRows().length > snapshot.length && getRows().length > 1) {
-                    const currentRows = getRows();
-                    currentRows[currentRows.length - 1].remove();
-                }
+                currentRows.slice(snapshot.length).forEach(row => row.remove());
                 const targetRows = getRows();
                 snapshot.forEach((snapRow, idx) => {
                     const row = targetRows[idx];
@@ -1067,14 +1074,14 @@
                             col.setValue(row, cell, ctrl, nextVal);
                         } else if (ctrl.type === 'checkbox') {
                             ctrl.checked = !!nextVal;
-                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
-                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('change', { bubbles: !config.batchInput }));
+                            ctrl.dispatchEvent(new Event('input', { bubbles: !config.batchInput }));
                         } else if (ctrl.tagName === 'SELECT') {
                             ctrl.value = nextVal;
-                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('change', { bubbles: !config.batchInput }));
                         } else {
                             ctrl.value = nextVal;
-                            ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('input', { bubbles: !config.batchInput }));
                         }
                     });
                     if (typeof config.restoreRowMeta === 'function' && snapRow.extra) {
@@ -1082,6 +1089,7 @@
                     }
                     if (typeof config.recalcRow === 'function') config.recalcRow(row);
                 });
+                if (config.batchInput) table.dispatchEvent(new Event('input', { bubbles: true }));
                 if (typeof config.renumberRows === 'function') config.renumberRows();
                 if (typeof config.recalcTotal === 'function') config.recalcTotal();
             } finally {
@@ -1189,9 +1197,8 @@
             patches.forEach(rp => { if (rp.rowIndex > maxRowIndex) maxRowIndex = rp.rowIndex; });
             table.dataset.detailSortSuspend = '1';
             try {
-                while (getRows().length <= maxRowIndex) {
-                    if (typeof config.createRow === 'function') config.createRow();
-                    else break;
+                if (typeof config.createRow === 'function') {
+                    for (let i = getRows().length; i <= maxRowIndex; i++) config.createRow();
                 }
                 const targetRows = getRows();
                 patches.forEach(rp => {
@@ -1228,7 +1235,7 @@
                             c.colDef.setValue(row, cell, ctrl, c.value);
                         } else if (ctrl.type === 'checkbox') {
                             ctrl.checked = !!c.value;
-                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('change', { bubbles: !config.batchInput }));
                         } else if (ctrl.tagName === 'SELECT') {
                             const targetText = String(c.value ?? '').trim().toLowerCase();
                             let matchedVal = '';
@@ -1243,20 +1250,21 @@
                                 if (exact) matchedVal = exact.value;
                             }
                             ctrl.value = matchedVal;
-                            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                            ctrl.dispatchEvent(new Event('change', { bubbles: !config.batchInput }));
                         } else {
                             ctrl.value = c.value;
                         }
                         if (c.colDef.key === 'actual_stock' && row.dataset) {
                             row.dataset.counted = String(c.value !== '');
                         }
-                        ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                        ctrl.dispatchEvent(new Event('input', { bubbles: !config.batchInput }));
                     });
                     if (typeof config.afterRowPatch === 'function') {
                         config.afterRowPatch(row, rp.cells);
                     }
                     if (typeof config.recalcRow === 'function') config.recalcRow(row);
                 });
+                if (config.batchInput) table.dispatchEvent(new Event('input', { bubbles: true }));
                 if (typeof config.renumberRows === 'function') config.renumberRows();
                 if (typeof config.recalcTotal === 'function') config.recalcTotal();
             } finally {
@@ -1303,8 +1311,8 @@
                 startColIndex: effectiveStartCol,
                 startRowIndex: startRowIdx,
                 selectionRect: rectForPlan,
-                isCellLocked: (rIdx, colDef) => isCellLocked(rIdx, colDef),
-                maxTotalRows: MAX_PASTE_ROWS
+                isCellLocked: (rIdx, colDef) => isCellLocked(rIdx, colDef, rows),
+                maxTotalRows: config.maxPasteRows || MAX_PASTE_ROWS
             });
 
             if (!plan.ok) {
@@ -2664,27 +2672,35 @@
                 const found = new Map();
                 const warehouse = getWarehouse();
                 const step = batchSize || MATERIAL_LOOKUP_BATCH;
+                const results = [];
                 for (let offset = 0; offset < codes.length; offset += step) {
                     const params = new URLSearchParams();
                     codes.slice(offset, offset + step).forEach(code => params.append('code', code));
                     if (warehouse) params.set('warehouse', warehouse);
                     if (options?.quantityOnly) params.set('quantity_only', '1');
                     const list = await root.WMS.api.get('/material/api/by_codes?' + params.toString());
+                    if (warehouse !== getWarehouse() || isRefreshing()) {
+                        throw new Error('仓库已变化或库存正在刷新，请核对仓库后重新粘贴');
+                    }
                     if (!Array.isArray(list)) {
                         throw new Error('物料查询结果无效，请重试');
                     }
-                    list.forEach(m => {
-                        if (m && typeof m.code === 'string') {
-                            const trimmed = m.code.trim();
-                            found.set(trimmed, m);
-                            found.set(trimmed.toLowerCase(), m);
-                            const lower = trimmed.toLowerCase();
-                            const idx = materials.findIndex(item => item && typeof item.code === 'string' && item.code.trim().toLowerCase() === lower);
-                            if (idx < 0) materials.push(m);
-                            else materials[idx] = m;
-                        }
-                    });
+                    results.push(...list);
                 }
+                // 所有批次成功后再更新当前仓缓存，按编码索引避免逐行扫描全部物料。
+                const indexes = new Map();
+                materials.forEach((item, index) => {
+                    if (typeof item?.code === 'string') indexes.set(item.code.trim().toLowerCase(), index);
+                });
+                results.forEach(m => {
+                    if (typeof m?.code !== 'string') return;
+                    const trimmed = m.code.trim();
+                    const lower = trimmed.toLowerCase();
+                    found.set(trimmed, m);
+                    found.set(lower, m);
+                    if (!indexes.has(lower)) indexes.set(lower, materials.length);
+                    materials[indexes.get(lower)] = m;
+                });
                 return found;
             }
         };
