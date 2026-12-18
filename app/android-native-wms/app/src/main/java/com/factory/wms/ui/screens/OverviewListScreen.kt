@@ -69,41 +69,11 @@ fun OverviewListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 进入页面按目标初始化（含默认筛选：告警无筛选；单据默认看待处理）
-    uiState.selectedOrder?.let { order ->
-        var number by remember(order.id) { mutableStateOf("") }
-        val ready = !uiState.turning && !uiState.isLoading && uiState.detail != null
-        AlertDialog(onDismissRequest = viewModel::closeDetail,
-            title = { SelectionContainer { Text(order.orderNo.orEmpty()) } },
-            text = {
-                val detail = uiState.detail
-                Column {
-                    if (detail != null) {
-                        if (detail.status == "pending") Text("仅查看，请在电脑端办理。长按单号可复制")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = number, onValueChange = { number = it },
-                                singleLine = true, label = { Text("同类单号") }, modifier = Modifier.weight(1f))
-                            TextButton(enabled = ready && number.isNotBlank(),
-                                onClick = { viewModel.turnDetail(0, number) }) { Text("查找") }
-                        }
-                        if (uiState.turning) Text("正在读取…")
-                        uiState.turnError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        OrderDetailLines(detail, warehouseName)
-                    } else if (uiState.detailError == null) Text("正在读取单据…")
-                    else {
-                        Text(uiState.detailError.orEmpty())
-                        TextButton(onClick = { viewModel.openDetail(order) }) { Text("重试") }
-                    }
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(enabled = ready && uiState.adjacent(-1) != null,
-                        onClick = { viewModel.turnDetail(-1) }) { Text("上一张") }
-                    TextButton(enabled = ready && (uiState.adjacent(1) != null || uiState.page < uiState.totalPages),
-                        onClick = { viewModel.turnDetail(1) }) { Text("下一张") }
-                }
-            },
-            confirmButton = { TextButton(onClick = viewModel::closeDetail) { Text("关闭") } })
+    val listState = rememberLazyListState()
+    val selected = uiState.selectedOrder
+    androidx.activity.compose.BackHandler(enabled = selected != null) { viewModel.closeDetail() }
+    LaunchedEffect(uiState.kind, uiState.statusFilter) {
+        listState.scrollToItem(0)
     }
     LaunchedEffect(target, warehouseId, outbound, businessDate) {
         if (warehouseId.isNotBlank()) {
@@ -146,7 +116,7 @@ fun OverviewListScreen(
                     if (warehouseId.isBlank()) "请选择仓库" else "仓库 ID $warehouseId"
                 } + (businessDate?.let { " · $it" } ?: ""),
                 accent = accent,
-                onBack = onBack
+                onBack = if (selected == null) onBack else viewModel::closeDetail
             )
         }
     ) { padding ->
@@ -155,6 +125,10 @@ fun OverviewListScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (selected != null) {
+                OrderSheet(selected, uiState, warehouseName, viewModel)
+                return@Column
+            }
             // 待处理单据页：入库单 / 出库单切换（两类单据端点不同，用户按需看）
             if (target == OverviewTarget.PENDING_ORDERS && businessDate == null) {
                 OrderKindTabs(
@@ -201,12 +175,58 @@ fun OverviewListScreen(
                 )
 
                 else -> OrderList(
+                    listState = listState,
                     onSelect = viewModel::openDetail,
                     state = uiState,
                     accent = accent,
                     onLoadMore = { viewModel.loadMore() },
                     onRefresh = { viewModel.retry() }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderSheet(
+    order: MobileOrderDto,
+    state: ListUiState,
+    warehouse: String,
+    viewModel: OrderListViewModel
+) {
+    var number by remember(order.id) { mutableStateOf("") }
+    val detail = state.detail
+    val ready = !state.turning && !state.isLoading && detail != null
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(order.orderNo.orEmpty(), style = MaterialTheme.typography.titleMedium)
+            }
+            TextButton(onClick = viewModel::closeDetail) { Text("关闭") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = number, onValueChange = { number = it },
+                singleLine = true, label = { Text("同类单号") }, modifier = Modifier.weight(1f))
+            TextButton(enabled = ready && number.isNotBlank(),
+                onClick = { viewModel.turnDetail(0, number) }) { Text("查找") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = ready && state.adjacent(-1) != null,
+                onClick = { viewModel.turnDetail(-1) }) { Text("上一张") }
+            TextButton(enabled = ready && (state.adjacent(1) != null || state.page < state.totalPages),
+                onClick = { viewModel.turnDetail(1) }) { Text("下一张") }
+        }
+        if (state.turning) Text("正在读取…")
+        state.turnError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        when {
+            detail != null -> {
+                if (detail.status == "pending") Text("仅查看，请在电脑端办理。长按单号可复制")
+                key(order.id) { OrderDetailLines(detail, warehouse) }
+            }
+            state.detailError == null -> Text("正在读取单据…")
+            else -> {
+                Text(state.detailError.orEmpty())
+                TextButton(onClick = { viewModel.openDetail(order) }) { Text("重试") }
             }
         }
     }
@@ -354,18 +374,13 @@ internal fun AlertRow(item: AlertItemDto, accent: Color) {
 /** 单据清单：单号 + 状态 + 日期 + 明细数 + 部门/金额。 */
 @Composable
 private fun OrderList(
+    listState: androidx.compose.foundation.lazy.LazyListState,
     onSelect: (MobileOrderDto) -> Unit,
     state: ListUiState,
     accent: Color,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    val listState = rememberLazyListState()
-    // AI-APP-FIX-506：切换入库/出库单（或状态筛选）后滚动位置重置——
-    // 此前列表停在原位，从出库第 5 屏切到入库会落在列表中段，用户以为数据丢了。
-    LaunchedEffect(state.kind, state.statusFilter) {
-        listState.scrollToItem(0)
-    }
     val shouldLoadMore by remember(state.orders.size) {
         derivedStateOf {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0

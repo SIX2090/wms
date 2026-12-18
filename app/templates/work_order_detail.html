@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "work_order_add.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% from '_page_chrome.html' import wms_more_dropdown %}
 {% set uses_date_picker = true %}
@@ -114,68 +114,7 @@
     <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">发料仓 → 入库仓</span><strong>{{ order.issue_warehouse.name if order.issue_warehouse else '-' }} → {{ order.receipt_warehouse.name if order.receipt_warehouse else '-' }}</strong></div></div>
   </div>
 
-  {% if order.status == 'draft' and can_manage_wo %}
-  <form id="workOrderEditForm" class="card mb-3">
-    <div class="card-header"><strong>编辑草稿信息</strong></div>
-    <div class="card-body">
-      <div class="row g-2">
-        <div class="col-md-2">
-          <label class="form-label small">计划数量</label>
-          <input name="planned_quantity" type="number" min="0.0001" step="any" class="form-control form-control-sm" value="{{ order.planned_quantity }}" required>
-        </div>
-        <div class="col-md-3">
-          <label class="form-label small">采用 BOM</label>
-          <select name="bom_id" class="form-select form-select-sm">
-            <option value="">不使用 BOM</option>
-            {% for b in boms %}
-            <option value="{{ b.id }}" {% if order.bom_id == b.id %}selected{% endif %}>{{ b.bom_no }} - {{ b.product_code }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-2">
-          <label class="form-label small">发料仓库</label>
-          <select name="issue_warehouse_id" class="form-select form-select-sm" required>
-            {% for wh in warehouses %}
-            <option value="{{ wh.id }}" {% if order.issue_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-2">
-          <label class="form-label small">入库仓库</label>
-          <select name="receipt_warehouse_id" class="form-select form-select-sm" required>
-            {% for wh in warehouses %}
-            <option value="{{ wh.id }}" {% if order.receipt_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-3">
-          <label class="form-label small">生产部门</label>
-          <select name="department_id" class="form-select form-select-sm">
-            <option value="">不指定</option>
-            {% for d in departments %}
-            <option value="{{ d.id }}" {% if order.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-2">
-          <label class="form-label small">计划开工</label>
-          <input name="planned_start_date" type="date" class="form-control form-control-sm" value="{{ order.planned_start_date.strftime('%Y-%m-%d') if order.planned_start_date else '' }}">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label small">计划完工</label>
-          <input name="planned_end_date" type="date" class="form-control form-control-sm" value="{{ order.planned_end_date.strftime('%Y-%m-%d') if order.planned_end_date else '' }}">
-        </div>
-        <div class="col-md-6">
-          <label class="form-label small">备注</label>
-          <input name="remark" type="text" maxlength="500" class="form-control form-control-sm" value="{{ order.remark or '' }}">
-        </div>
-        <div class="col-md-2 d-flex align-items-end">
-          <button type="submit" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-save"></i> 保存草稿修改</button>
-        </div>
-      </div>
-    </div>
-  </form>
-  {% endif %}
+  {{ self.work_order_form() }}
 
   <div class="card mb-3">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -734,7 +673,7 @@ function submitFinishedIn() {
     showToast((err && err.message) || '生成产品入库失败', 'danger', 4000);
   });
 }
-const editForm = document.getElementById('workOrderEditForm');
+const editForm = document.querySelector('#workOrderForm:not([data-locked])');
 if (editForm) {
   ;(globalThis.WmsSheet?.events(editForm) || editForm).addEventListener('submit', function(e) {
     e.preventDefault();

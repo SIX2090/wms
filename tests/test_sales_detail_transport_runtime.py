@@ -31,7 +31,7 @@ def render(action='confirm',role='sales',status=None,shipped='pending'):
     env.filters['quantity'] = format_quantity
     item=NS(id=13,material=NS(code='M13',name='物料',spec='',unit=None),quantity=5.25,shipped_quantity=1,price=0,tax_rate=0,untaxed_amount=0,tax_amount=0,tax_included_amount=0,amount=0,batch_no='',serial_no='',remark='')
     order=NS(id=7,order_no='SO7',status=status or ('draft' if action in ('confirm','delete') else 'confirmed'),shipment_status=shipped,items=[item],customer=None,salesperson=None,date=None,delivery_date=None,operator=None,created_at=None,remark='',untaxed_amount=0,tax_amount=0,total_amount=0,shipped_amount=0,remaining_amount=0)
-    return env.get_template('page').render(order=order,current_user=NS(role=role),shipment_status_label=lambda value:value,related_sales_out_orders=[],url_for=lambda endpoint,**kwargs:'/fixture/'+endpoint,config={})
+    return env.get_template('page').render(csrf_token=lambda: 'test',order=order,current_user=NS(role=role),shipment_status_label=lambda value:value,related_sales_out_orders=[],url_for=lambda endpoint,**kwargs:'/fixture/'+endpoint,config={})
 
 
 def function(source,name):

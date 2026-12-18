@@ -280,7 +280,7 @@
         const view = page.querySelector('[data-doc-view]');
         const create = page.querySelector('[data-doc-create]');
         const editor = {opening_stock:'[onclick="saveDocument()"]',sales_quote:'#sales-quote-form',
-            sales_shipment:'#shipmentForm', work_order:'#workOrderEditForm',
+            sales_shipment:'#shipmentForm', work_order:'#workOrderForm:not([data-locked])',
             adjustment:'[data-wms-save-complete]', check:'[data-wms-save]',
             requisition:'[data-wms-save],[data-wms-save-complete]', transfer:'[data-wms-save],[data-wms-save-complete]',
             bom:'[data-wms-save]'};
@@ -334,7 +334,7 @@
         if (current && layout === 'view' && movement) {
             body.classList.add('wms-movement-read');
             if (explicitEdit) {
-                const table = body.querySelector('#itemTable');
+                const table = body.querySelector('[data-sheet-lines], #materialTable, #itemTable');
                 table?.querySelectorAll('td.editable-cell').forEach(cell => cell.classList.remove('editable-cell'));
                 table?.querySelectorAll('input[type=checkbox]').forEach(node => { node.disabled = true; });
                 body.querySelectorAll('.order-toolbar .toolbar-btn,[onclick*="deleteItem("],[onclick*="deleteLine("]').forEach(node => {
@@ -380,7 +380,7 @@
         }
         // Lock only the data-entry area. Existing print, view and workflow actions remain available.
         if (localEdit && !editing) {
-            const section = {work_order:'#workOrderEditForm',sales_quote:'#sales-quote-form',
+            const section = {work_order:'#workOrderForm:not([data-locked])',sales_quote:'#sales-quote-form',
                 sales_shipment:'#shipmentForm',opening_stock:'.opening-doc',adjustment:'.adjust-page'}[key] || '.doc-page';
             const scope = body.querySelector(section);
             if (scope) {

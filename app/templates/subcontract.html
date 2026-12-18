@@ -190,43 +190,134 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <div class="modal-body">
-                <form id="addForm">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="form-group">
+{% block subcontract_form %}
+                {% set existing = order is defined and order %}
+                {% set editing = existing and can_manage_subcontract and order.status == 'pending' and request.args.get('mode') == 'edit' %}
+                <form id="addForm" data-sheet-form method="dialog">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <fieldset class="row g-2 sheet-fields" data-sheet-fields{% if existing and not editing %} disabled{% endif %}>
+                        <div class="col-md-6"><label class="form-label">单据编号</label>
+                            <input class="form-control" readonly value="{{ order.order_no if existing else '保存时生成' }}">
+                        </div>
+                        <div class="col-md-6"><label class="form-label">委外日期</label>
+                            <input class="form-control" id="editDate" type="date" value="{{ order.date if existing else today }}" {% if not existing %}readonly{% endif %}>
+                        </div>
+                    <div class="col-md-6 form-group">
                         <label for="subcontractWarehouse">仓库 *</label>
-                        <select class="form-control" id="subcontractWarehouse" name="warehouse_id" required>
+                        <select class="form-control" id="subcontractWarehouse" name="warehouse_id" required{% if existing and (order.issue_orders or order.receive_orders) %} disabled{% endif %}>
                             <option value="">请选择仓库</option>
-                            {% for warehouse in warehouses %}
-                            <option value="{{ warehouse.id }}" {% if default_warehouse and warehouse.id == default_warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>
+                            {% if existing and not editing %}<option selected>{{ order.warehouse or '-' }}</option>{% endif %}
+                            {% for warehouse in warehouses if not existing or editing %}
+                            <option value="{{ warehouse.id }}" {% if (existing and warehouse.name == order.warehouse) or (not existing and default_warehouse and warehouse.id == default_warehouse.id) %}selected{% endif %}>{{ warehouse.name }}</option>
                             {% endfor %}
                         </select>
+                        {% if existing and (order.issue_orders or order.receive_orders) %}<div class="form-text">已有发料或收货记录，仓库不可修改。</div>{% endif %}
                     </div>
-                    <div class="form-group">
+                    <div class="col-md-6 form-group">
                         <label for="supplier_id">加工厂商</label>
                         <select class="form-control" id="supplier_id" name="supplier_id">
                             <option value="">请选择</option>
-                            {% for supplier in suppliers %}
-                            <option value="{{ supplier.id }}">{{ supplier.name }}</option>
+                            {% if existing and not editing %}<option selected>{{ order.supplier.name if order.supplier else '-' }}</option>{% endif %}
+                            {% for supplier in suppliers if not existing or editing %}
+                            <option value="{{ supplier.id }}" {% if existing and order.supplier_id == supplier.id %}selected{% endif %}>{{ supplier.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
-                    <div class="form-group">
+                    <div class="col-md-6 form-group">
                         <label for="contact">联系人</label>
-                        <input type="text" class="form-control" id="contact" name="contact">
+                        <input type="text" class="form-control" id="contact" name="contact" value="{{ (order.contact or '') if existing else '' }}">
                     </div>
-                    <div class="form-group">
+                    <div class="col-md-6 form-group">
                         <label for="phone">联系电话</label>
-                        <input type="text" class="form-control" id="phone" name="phone">
+                        <input type="text" class="form-control" id="phone" name="phone" value="{{ (order.phone or '') if existing else '' }}">
                     </div>
-                    <div class="form-group">
+                    <div class="col-md-6 form-group">
                         <label for="deadline">交货期限</label>
-                        <input type="date" class="form-control" id="deadline" name="deadline">
+                        <input type="date" class="form-control" id="deadline" name="deadline" value="{{ (order.deadline or '') if existing else '' }}">
                     </div>
-                    <div class="form-group">
+                    <div class="col-md-6 form-group">
                         <label for="remark">备注</label>
-                        <textarea class="form-control" id="remark" name="remark" rows="3"></textarea>
+                        <textarea class="form-control" id="remark" name="remark" rows="3">{{ (order.remark or '') if existing else '' }}</textarea>
                     </div>
+                    {% if existing %}
+                <div class="info-item">
+                    <span class="info-label">操作人</span>
+                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">创建时间</span>
+                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
+                </div>
+                    {% endif %}
+                    </fieldset>
+                    {% if editing %}
+                <div class="align-self-end">
+                    <button type="button" class="btn btn-primary" id="saveSubcontractHeader" onclick="saveHeaderEdit({{ order.id }}, this)">保存修改</button>
+                </div>
+                    {% endif %}
+    <div class="order-table-container">
+        <div class="order-toolbar">
+            <div class="table-header-custom">
+                <span><i class="bi bi-box"></i> 委外产品</span>
+                <span class="badge bg-primary">{{ order.items|length if existing else 0 }} 项</span>
+            </div>
+            {% if can_edit_products %}
+            <div class="btn-group">
+                <button type="button" class="btn-order btn-order-primary btn-order-sm" onclick="addInlineProductRow()">
+                    <i class="bi bi-plus-lg"></i> 添加产品
+                </button>
+            </div>
+            {% endif %}
+        </div>
+        <div class="table-responsive">
+            <table class="table order-table mb-0" id="productTable" data-sheet-lines data-detail-sort>
+                <thead>
+                    <tr>
+                        <th width="50" class="text-center">序</th>
+                        <th>产品编码</th>
+                        <th>产品名称</th>
+                        <th class="text-center">单位</th>
+                        <th class="text-end">数量</th>
+                        {% if price_dimension_enabled %}<th class="text-end">单价</th>{% endif %}
+                        {% if price_dimension_enabled %}<th class="text-end">金额</th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody id="productTableBody">
+                    {% for item in (order.items if existing else []) %}
+                    <tr data-item-id="{{ item.id }}">
+                        <td class="text-center"><span class="row-num">{{ loop.index }}</span></td>
+                        <td class="fw-medium product-code-cell">{{ item.material.code }}</td>
+                        <td class="product-name-cell">{{ item.material.name }}</td>
+                        <td class="text-center product-unit-cell">{{ item.material.unit.name if item.material.unit else '-' }}</td>
+                        <td class="text-end fw-medium product-qty-cell">{{ "%.2f"|format(item.quantity) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end product-price-cell">¥{{ "%.2f"|format(item.material.price) if item.material and item.material.price is not none else "待核" }}</td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end fw-bold product-amount-cell">¥{{ "%.2f"|format((item.quantity or 0) * (item.material.price or 0) if item.material else 0) }}</td>{% endif %}
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="{{ 7 if price_dimension_enabled else 5 }}" class="empty-state" >
+                            <i class="bi bi-inbox"></i>
+                            <p>{{ '暂无委外产品' if existing else '保存委外单后可添加产品' }}</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% if existing and order.items %}
+                <tfoot>
+                    <tr class="total-row">
+                        <td colspan="4"></td>
+                        <td class="text-end">合计：</td>
+                        {% if price_dimension_enabled %}<td></td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end fs-6">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="productTable" data-quantity-selector=".inline-product-qty, .product-qty-cell" data-material-selector=".inline-product-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+    </div>
                 </form>
+{% endblock %}
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>

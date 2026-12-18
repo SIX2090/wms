@@ -1503,8 +1503,8 @@ function refreshWarehouses() {
     return WMS.selectOptions.refresh({url: '/warehouse/api/list', itemsKey: 'warehouses', targets: targets})
         .catch(function() {});
 }
-;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', function(e) { if (activeDropdown && !e.target.closest('.material-input')) hideDropdown(); });
-;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
+;(globalThis.WmsSheet?.events?.(document) || document).addEventListener('click', function(e) { if (activeDropdown && !e.target.closest('.material-input')) hideDropdown(); });
+;(globalThis.WmsSheet?.events?.(document) || document).addEventListener('DOMContentLoaded', function() {
     WMS.materialCache.bindWarehouse(materials);
     if (docFormConfig.canPaste) {
     WMS.bindQuantityColumnPaste('docTableBody', docType === 'check' ? '.actual-stock' : '.line-qty',

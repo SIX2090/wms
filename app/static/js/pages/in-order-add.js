@@ -125,6 +125,24 @@ function handleMaterialCodeInput(row) {
     showDropdown(row);
 }
 
+// Only the source line ID is submitted. Quantities below describe the saved purchase order.
+const receiptSources = new Map();
+function showReceiptSource(row, source) {
+    const cell = row.querySelector('[data-column-key="colSourcePo"]');
+    if (!cell) return;
+    const id = row.dataset.sourcePurchaseOrderItemId;
+    if (source && id) receiptSources.set(String(id), source);
+    const data = id ? receiptSources.get(String(id)) : null;
+    const label = {completed:'已入库', partial_completed:'部分入库', pushed:'已下推', closed:'已关闭'};
+    const qty = value => value == null ? '-' : formatPurchaseQty(value);
+    cell.textContent = data?.purchase_order_no || (id ? '来源待核' : '手工录入');
+    row.querySelector('[data-column-key="colSourceQty"]').textContent = qty(data?.quantity);
+    row.querySelector('[data-column-key="colSourcePushed"]').textContent = qty(data?.pushed_quantity);
+    row.querySelector('[data-column-key="colSourceCompleted"]').textContent = qty(data?.completed_quantity);
+    row.querySelector('[data-column-key="colSourceStatus"]').textContent =
+        data ? label[data.status] || (data.status === '' ? '未执行' : '已选来源') : '-';
+}
+
 function populateMaterialRow(row, rowIndex) {
     row.innerHTML = `
         <td data-column-key="row_no" class="row-num">${rowIndex}</td>
@@ -149,6 +167,10 @@ function populateMaterialRow(row, rowIndex) {
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50" autocomplete="off" placeholder=""></td>
         <td data-column-key="project_name"><input type="text" class="form-control line-project-name" maxlength="200" autocomplete="off" placeholder=""></td>
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
+        ${['采购入库', '其他入库'].includes(receiptPage.businessType) ?
+            '<td data-column-key="colSourcePo">手工录入</td><td data-column-key="colSourceQty">-</td>' +
+            '<td data-column-key="colSourcePushed">-</td><td data-column-key="colSourceCompleted">-</td>' +
+            '<td data-column-key="colSourceStatus">-</td>' : ''}
     `;
 
     row.querySelector('.material-code').addEventListener('input', function() {
@@ -499,6 +521,7 @@ function copyValuesToRow(source, target) {
     if (!source || !target) return;
     target.dataset.sourcePurchaseOrderItemId = source.dataset.sourcePurchaseOrderItemId || '';
     target.dataset.sourcePurchaseOrderNo = source.dataset.sourcePurchaseOrderNo || '';
+    if (typeof showReceiptSource === "function") showReceiptSource(target);
     ['material-code', 'material-brand', 'material-name', 'material-spec', 'material-unit',
      'material-stock', 'material-qty', 'material-price', 'material-batch-no', 'material-expiry',
      'material-box-no', 'line-contract-no', 'line-project-name', 'material-remark'].forEach(cls => {
@@ -1022,6 +1045,7 @@ function restoreReceiptRowMeta(row, meta) {
     if (row.dataset) {
         row.dataset.sourcePurchaseOrderItemId = meta.sourcePurchaseOrderItemId || '';
         row.dataset.sourcePurchaseOrderNo = meta.sourcePurchaseOrderNo || '';
+        if (typeof showReceiptSource === "function") showReceiptSource(row);
     }
     const contractInput = row.querySelector('.line-contract-no');
     if (contractInput && meta.archiveContractId && window.WMS && window.WMS.purchaseReceiptContractLookup && window.WMS.ContractAutocomplete) {
@@ -1050,6 +1074,7 @@ function restoreReceiptRowMeta(row, meta) {
         row.dataset.lineId = item.line_id || '';
         if (item.source_purchase_order_item_id) {
             row.dataset.sourcePurchaseOrderItemId = item.source_purchase_order_item_id;
+            if (typeof showReceiptSource === "function") showReceiptSource(row, item.receipt_source);
         }
         handleMaterialCodeInput(row);
         row.querySelector('.material-qty').value = formatQtyTrim(item.quantity);
@@ -1188,6 +1213,7 @@ function restoreReceiptRowMeta(row, meta) {
                 if (cells.some(c => ['material_code', 'material_name', 'spec', 'unit'].includes(c.colDef.key))) {
                     row.dataset.sourcePurchaseOrderItemId = '';
                     row.dataset.sourcePurchaseOrderNo = '';
+                    if (typeof showReceiptSource === "function") showReceiptSource(row);
                 }
                 if (receiptPage.isProductIn) {
                     const priceEl = row.querySelector('.material-price');
@@ -1576,6 +1602,7 @@ async function parsePastedData() {
                 fillMaterialFields(row, material, { forcePrice: true });
                 row.dataset.sourcePurchaseOrderItemId = '';
                 row.dataset.sourcePurchaseOrderNo = '';
+                if (typeof showReceiptSource === "function") showReceiptSource(row);
                 const sourceInput = row.querySelector('.line-source-in-item-id');
                 if (sourceInput) sourceInput.value = '';
                 row.querySelector('.material-qty').value = formatQtyTrim(entry.qty);
@@ -1712,6 +1739,7 @@ function applyPurchaseOrderSelectionToForm() {
             }
             row.dataset.sourcePurchaseOrderItemId = source.purchase_order_item_id || '';
             row.dataset.sourcePurchaseOrderNo = source.purchase_order_no || '';
+            if (typeof showReceiptSource === "function") showReceiptSource(row, source);
             row.querySelector('.material-qty').value = formatQtyTrim(entry.quantity);
             row.querySelector('.material-price').value = formatPurchaseQty(source.price);
             calcAmount(row);

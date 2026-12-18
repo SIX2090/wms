@@ -234,7 +234,7 @@ def test_sale_detail_hides_money_and_copy_keeps_original_price(menu_documents):
     price = page.select_one('td[data-column-key="price"]')
     assert not price.get_text(strip=True) and not price.has_attr("data-value")
     assert "347.89" not in response.get_data(as_text=True) and "695.78" not in response.get_data(as_text=True)
-    assert page.select_one("#itemTable")["data-quantity-only"] == "1"
+    assert page.select_one("#addForm #materialTable")["data-quantity-only"] == "1"
     lookup = client.get("/api/material/search", query_string={"kw": "MENU-M", "quantity_only": "1"})
     assert lookup.status_code == 200 and lookup.json["data"]
     assert all("price" not in row for row in lookup.json["data"])

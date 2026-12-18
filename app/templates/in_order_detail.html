@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "in_order_add.html" %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -132,6 +132,7 @@
 </style>
 {% endblock %}
 
+                {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
 {% set document_layout = 'view' %}
 {% block content %}
 {% if order.business_type == '其他入库' %}{% set nav_mode = 'in' %}{% set nav_id = order.id %}{% include '_other_order_navigation.html' %}{% endif %}
@@ -232,7 +233,7 @@
                     <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.showImportModal()"><i class="bi bi-upload"></i> 导入明细</button></li>
                     <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.downloadTemplate()"><i class="bi bi-download"></i> 下载模板</button></li>
                     {% endif %}
-                    <li><button type="button" class="dropdown-item" id="columnSettingsBtn" data-field-settings-table="itemTable" title="显示/隐藏及调整明细字段"><i class="bi bi-layout-three-columns"></i> 栏目设置</button></li>
+                    <li><button type="button" class="dropdown-item" id="columnSettingsBtn" data-field-settings-table="materialTable" title="显示/隐藏及调整明细字段"><i class="bi bi-layout-three-columns"></i> 栏目设置</button></li>
                     {% if can_edit_in and order.status == 'pending' %}
                     <li><hr class="dropdown-divider"></li>
                     <li><button type="button" class="dropdown-item text-danger" onclick="deleteOrder({{ order.id }})"><i class="bi bi-trash"></i> 删除</button></li>
@@ -292,118 +293,7 @@
     </div>
     {% endif %}
 
-    <!-- 单据信息 -->
-    <div class="order-info-card">
-        <div class="card-header-custom">
-            <i class="bi bi-info-circle"></i> 单据信息
-        </div>
-        <div class="card-body-custom">
-            <div class="info-grid">
-                <div class="info-item">
-                    <span class="info-label">单据编号</span>
-                    <span class="info-value">{{ order.order_no }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">入库日期</span>
-                    <span class="info-value">{{ order.date }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">入库来源</span>
-                    <span class="info-value">{{ order.business_type or '采购入库' }}</span>
-                </div>
-                {% if order.business_type != '产品入库' %}
-                <div class="info-item">
-                    <span class="info-label">{{ '退货客户' if order.business_type == '销售退货入库' else ('客户/客供方' if order.business_type == '其他入库' else '供应商') }}</span>
-                    <span class="info-value">{{ (order.customer.name if order.customer else '-') if order.business_type == '销售退货入库' else (order.customer.name if order.customer else (order.supplier.name if order.supplier else '-')) }}</span>
-                </div>
-                {% endif %}
-                {% if order.business_type == '产品入库' %}
-                <div class="info-item"><span class="info-label">客户名称</span><span class="info-value">{{ order.customer.name if order.customer else '-' }}</span></div>
-                {% endif %}
-                <div class="info-item">
-                    <span class="info-label">用途</span>
-                    <span class="info-value">{{ order.purpose or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">合同编号</span>
-                    {% set number, project = document_terms(order) %}
-                    <span class="info-value">{{ number }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ project }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">仓库</span>
-                    <span class="info-value">{{ order.warehouse or '-' }}</span>
-                </div>
-                {% if order.location %}
-                <div class="info-item">
-                    <span class="info-label">库位</span>
-                    <span class="info-value">{{ order.location }}</span>
-                </div>
-                {% endif %}
-                {% if order.business_type == '销售退货入库' %}
-                <div class="small">
-                  原销售出库
-                  {% for link in (return_shipment_lines|default({})).values()|unique(attribute='source_document_id') %}
-                  <a href="{{ url_for('out_order_detail', id=link.source_document_id) }}" target="_blank" rel="noopener">{{ link.source_document_no }}</a>
-                  {% else %}<span class="text-warning">来源待核</span>{% endfor %}
-                </div>
-                {% endif %}
-                {% if order.business_type == '销售退货入库' %}
-                <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
-                    {% for source in sales_return_sources %}
-                    {% if source.id %}<a href="{{ url_for('sales_order_detail', id=source.id) }}" target="_blank" rel="noopener">{{ source.order_no }}</a>{% else %}{{ source.order_no }}{% endif %}{{ '、' if not loop.last else '' }}
-                    {% else %}-{% endfor %}
-                </span></div>
-                {% elif order.business_type == '产品入库' %}
-                {% if order.source_work_order %}
-                <div class="info-item"><span class="info-label">来源工单</span><span class="info-value">
-                    <a href="{{ url_for('work_order_detail', id=order.source_work_order.id) }}" target="_blank" rel="noopener">{{ order.source_work_order.work_order_no }}</a>
-                </span></div>
-                {% endif %}
-                {% if finished_sales_line or finished_sales_error %}
-                <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
-                    {% if finished_sales_line %}
-                    <a href="{{ url_for('sales_order_detail', id=finished_sales_line.sales_order_id, _anchor='sales-item-' ~ finished_sales_line.id) }}" target="_blank" rel="noopener">{{ finished_sales_line.sales_order.order_no }}</a>
-                    {% else %}{{ finished_sales_error }}{% endif %}
-                </span></div>
-                {% endif %}
-                {% else %}
-                <div class="info-item">
-                    <span class="info-label">来源采购单</span>
-                    <span class="info-value">
-                        {% if order.source_purchase_order %}
-                        <a href="{{ url_for('purchase_order_detail', id=order.source_purchase_order.id) }}" target="_blank" rel="noopener">{{ order.source_purchase_order.order_no }}</a>
-                        {% else %}
-                        -
-                        {% endif %}
-                    </span>
-                </div>
-                {% endif %}
-                <div class="info-item">
-                    <span class="info-label">操作人</span>
-                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
-                </div>
-                {% if price_dimension_enabled %}
-                <div class="info-item">
-                    <span class="info-label">总金额</span>
-                    <span class="info-value amount" id="detailHeaderTotalAmount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</span>
-                </div>
-                {% endif %}
-                <div class="info-item">
-                    <span class="info-label">备注</span>
-                    <span class="info-value">{{ order.remark or '' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">创建时间</span>
-                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
+    {{ self.document_form() }}
     {% if order.business_type not in ['产品入库', '销售退货入库'] %}
     <div class="order-info-card trace-panel" id="documentTrace">
         <div class="card-header-custom">
@@ -446,183 +336,6 @@
     </div>
 
     {% endif %}
-    <!-- 工具栏 -->
-    <!-- 明细表格 -->
-    {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
-    <div class="order-table-container">
-        <div class="order-toolbar">
-            <div class="table-header-custom">
-                <span><i class="bi bi-list-ul"></i> 入库明细</span>
-                <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
-            </div>
-            {% if editable_pending %}
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-                <div class="btn-group">
-                    <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
-                        <i class="bi bi-plus-lg"></i> 添加物料
-                    </button>
-                    <button class="toolbar-btn" type="button" onclick="showBatchPasteModal()">
-                        <i class="bi bi-clipboard"></i> 粘贴输入
-                    </button>
-                </div>
-                <div class="btn-group">
-                    <button class="toolbar-btn" type="button" id="batchDeleteBtn">
-                        <i class="bi bi-trash"></i> 批量删除
-                    </button>
-                </div>
-            </div>
-            {% endif %}
-        </div>
-        <div class="table-responsive" data-quantity-summary="itemTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field">
-            <table class="table order-table mb-0" id="itemTable"{% if order.business_type != '产品入库' %} data-detail-sort{% endif %} data-business-type="{{ order.business_type }}"{% if order.business_type == '销售退货入库' %} data-field-settings-key="sales_return_detail_v1"{% endif %}{% if order.business_type == '产品入库' %} data-field-settings-key="product_in_order_detail_v1"{% endif %}>
-                {% set editable_pending = order.status == 'pending' and order.business_type != '销售退货入库' and ((current_user is not defined) or (current_user.role in ['admin', 'warehouse'])) %}
-                {% set show_batch_col = batch_management_enabled|default(false) or (order.items|selectattr('batch_no')|list|length > 0) %}
-                <thead>
-                    <tr>
-                        <th width="50" class="text-center resizable-th" data-col="seq" data-column-key="seq">序</th>
-                        {% if editable_pending %}
-                        <th width="40" data-col="chk" data-column-key="chk"><input type="checkbox" id="selectAll"></th>
-                        {% endif %}
-                         {% if order.business_type in ('产品入库', '销售退货入库') %}<th class="resizable-th" data-col="{{ 'colReturnBoxNo' if order.business_type == '销售退货入库' else 'colBoxNo' }}" data-column-key="{{ 'colReturnBoxNo' if order.business_type == '销售退货入库' else 'colBoxNo' }}">{{ '原退箱体编号' if order.business_type == '销售退货入库' else '箱体编号' }}</th>{% endif %}
-                        <th class="resizable-th" data-col="colCode" data-column-key="colCode">物料编码</th>
-                        <th class="resizable-th" data-col="colBrand" data-column-key="colBrand">品牌</th>
-                        <th class="resizable-th" data-col="colName" data-column-key="colName">物料名称</th>
-                        <th class="resizable-th" data-col="colSpec" data-column-key="colSpec">规格</th>
-                        {% if order.business_type == '其他入库' %}<th class="text-center" data-col="colCustomerSupplied" data-column-key="colCustomerSupplied">客供</th>{% endif %}
-                        <th data-col="colContractNo" data-column-key="colContractNo">合同编号</th>
-                        <th data-col="colProjectName" data-column-key="colProjectName">工程名称</th>
-                        <th class="text-center resizable-th" data-col="colUnit" data-column-key="colUnit">单位</th>
-                        <th class="text-end resizable-th" data-col="colStock" data-column-key="colStock">当前库存</th>
-                        <th class="resizable-th{% if not show_batch_col %} d-none{% endif %}" data-col="colBatchNo" data-column-key="colBatchNo">批次号</th>
-                        <th class="resizable-th" data-col="colExpiryDate" data-column-key="colExpiryDate">有效期</th>
-                        <th class="text-end resizable-th" data-col="colQty" data-column-key="colQty">数量</th>
-                        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
-                        <th class="resizable-th" data-col="colSourcePo" data-column-key="colSourcePo">来源采购单</th>
-                        <th class="text-end resizable-th" data-col="colSourceQty" data-column-key="colSourceQty">采购数量</th>
-                        <th class="text-end resizable-th" data-col="colSourcePushed" data-column-key="colSourcePushed">已下推</th>
-                        <th class="text-end resizable-th" data-col="colSourceCompleted" data-column-key="colSourceCompleted">已入库</th>
-                        <th class="resizable-th" data-col="colSourceStatus" data-column-key="colSourceStatus">来源状态</th>
-                        {% endif %}
-                        {% if order.business_type == '销售退货入库' %}<th data-col="colSourceSales" data-column-key="colSourceSales">原销售订单</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colPrice" data-column-key="colPrice">单价</th>{% endif %}
-                        {% if price_dimension_enabled %}<th class="text-end resizable-th{% if not price_dimension_enabled %} d-none{% endif %}" data-col="colAmount" data-column-key="colAmount">金额</th>{% endif %}
-                        <th class="resizable-th" data-col="colRemark" data-column-key="colRemark">备注</th>
-                        <th class="text-center" width="80" data-col="label" data-column-key="label">标签</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for item in order.items %}
-                    {% set source_item = item.source_purchase_order_item %}
-                    {% set source_order = source_item.purchase_order if source_item and source_item.purchase_order else None %}
-                    {% set source_exec = purchase_order_execution.get(source_order.id, {}).get(source_item.id, {}) if source_order and source_item else {} %}
-                    <tr id="receipt-item-{{ item.id }}" data-id="{{ item.id }}" data-material-id="{{ item.material_id }}" data-customer-supplied="{{ 'true' if item.is_customer_supplied else 'false' }}">
-                        <td class="text-center" data-column-key="seq"><span class="row-num">{{ loop.index }}</span></td>
-                        {% if editable_pending %}
-                        <td data-column-key="chk"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>
-                        {% endif %}
-                        {% if order.business_type in ('产品入库', '销售退货入库') %}<td class="{% if editable_pending and order.business_type == '产品入库' %}editable-cell{% endif %}" data-column-key="{{ 'colReturnBoxNo' if order.business_type == '销售退货入库' else 'colBoxNo' }}" data-field="box_no" data-value="{{ item.box_no or '' }}">{{ item.box_no or '' }}</td>{% endif %}
-                        <td class="fw-medium" data-column-key="colCode">{{ item.material.code }}</td>
-                        <td data-column-key="colBrand">{{ item.material.brand or '-' }}</td>
-                        <td data-column-key="colName">{{ item.material.name }}</td>
-                        <td data-column-key="colSpec">{{ item.material.spec or '-' }}</td>
-                        {% if order.business_type == '其他入库' %}
-                        <td class="text-center" data-column-key="colCustomerSupplied">{% if item.is_customer_supplied %}<span class="badge bg-info text-dark">客供</span>{% else %}<span class="text-muted">否</span>{% endif %}</td>
-                        {% endif %}
-                        {% set _, line_number, line_project = line_terms(item, order) %}
-                        {% set missing_term = '' if order.business_type == '其他入库' else '待核对' %}
-                        <td data-column-key="colContractNo">{{ line_number or missing_term }}</td>
-                        <td data-column-key="colProjectName">{{ line_project or missing_term }}</td>
-                        <td class="text-center" data-column-key="colUnit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
-                        <td class="text-end" data-column-key="colStock">{{ (warehouse_stock.get(item.material_id, 0))|quantity(2) if warehouse_stock is not none else '-' }}</td>
-                        <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="colBatchNo">{{ item.batch_no or '-' }}</td>
-                        <td data-column-key="colExpiryDate">{{ item.expiry_date.strftime('%Y-%m-%d') if item.expiry_date else '-' }}</td>
-                        <td class="text-end fw-medium{% if editable_pending %} editable-cell{% endif %}" data-column-key="colQty" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
-                        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
-                        <td data-column-key="colSourcePo" data-source-purchase-order-id="{{ source_order.id if source_order else '' }}">
-                            {% if source_order %}
-                            <a href="{{ url_for('purchase_order_detail', id=source_order.id) }}" target="_blank" rel="noopener">{{ source_order.order_no }}</a>
-                            {% else %}
-                            <span class="text-muted">手工录入</span>
-                            {% endif %}
-                        </td>
-                        <td class="text-end" data-column-key="colSourceQty" data-source-order-quantity="{{ '%.2f'|format(source_exec.get('order_quantity', source_item.quantity if source_item else 0)) }}">{{ "%.2f"|format(source_exec.get('order_quantity', source_item.quantity if source_item else 0)) if source_item else '-' }}</td>
-                        <td class="text-end" data-column-key="colSourcePushed" data-source-pushed-quantity="{{ '%.2f'|format(source_exec.get('pushed_quantity', 0)) }}">{{ "%.2f"|format(source_exec.get('pushed_quantity', 0)) if source_item else '-' }}</td>
-                        <td class="text-end" data-column-key="colSourceCompleted" data-source-completed-quantity="{{ '%.2f'|format(source_exec.get('completed_quantity', 0)) }}">{{ "%.2f"|format(source_exec.get('completed_quantity', 0)) if source_item else '-' }}</td>
-                        <td data-column-key="colSourceStatus" data-source-execution-status="{{ source_exec.get('status', 'manual') }}">
-                            {% if source_exec.get('status') == 'completed' %}
-                            <span class="badge bg-success">已入库</span>
-                            {% elif source_exec.get('status') == 'partial_completed' %}
-                            <span class="badge bg-info text-dark">部分入库</span>
-                            {% elif source_exec.get('status') == 'pushed' %}
-                            <span class="badge bg-warning text-dark">已下推</span>
-                            {% elif source_exec.get('status') == 'closed' %}
-                            <span class="badge bg-secondary">已关闭</span>
-                            {% elif source_item %}
-                            <span class="badge bg-light text-dark border">未执行</span>
-                            {% else %}
-                            <span class="text-muted">-</span>
-                            {% endif %}
-                        </td>
-                        {% endif %}
-                        {% if order.business_type == '销售退货入库' %}
-                        <td data-column-key="colSourceSales">{% set sales_source = item.source_sales_order_item.sales_order if item.source_sales_order_item else None %}{% if sales_source %}<a href="{{ url_for('sales_order_detail', id=sales_source.id) }}" target="_blank" rel="noopener">{{ sales_source.order_no }}</a>{% else %}<span class="text-muted">手工录入</span>{% endif %}</td>
-                        {% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end{% if editable_pending and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colPrice" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount">¥{{ "%.2f"|format(item.amount) }}</td>{% endif %}
-                        {% if editable_pending %}
-                        <td class="editable-cell" data-column-key="colRemark" data-field="remark" data-value="{{ item.remark or '' }}">{{ item.remark or '' }}</td>
-                        {% else %}
-                        <td data-column-key="colRemark">{{ item.remark or '' }}</td>
-                        {% endif %}
-                        <td class="text-center" data-column-key="label">
-                            <button class="toolbar-btn toolbar-btn-icon" onclick="printLabel({{ item.material_id }})" title="打印标签">
-                                <i class="bi bi-upc-scan"></i>
-                            </button>
-                        </td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="{{ (22 if editable_pending else 21) - (0 if price_dimension_enabled else 2) + (1 if order.business_type == '其他入库' else 0) - (4 if order.business_type == '产品入库' else 3 if order.business_type == '销售退货入库' else 0) }}" class="empty-state">
-                            <i class="bi bi-inbox"></i>
-                            <p>暂无明细{% if editable_pending %}，请添加物料{% endif %}</p>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-                <tfoot>
-                    <tr class="total-row">
-                        <td data-column-key="seq">合计</td>
-                        {% if editable_pending %}<td data-column-key="chk"></td>{% endif %}
-                        {% if order.business_type == '产品入库' %}<td data-column-key="colBoxNo"></td>{% elif order.business_type == '销售退货入库' %}<td data-column-key="colReturnBoxNo"></td>{% endif %}
-                        <td data-column-key="colCode"></td>
-                        <td data-column-key="colBrand"></td>
-                        <td data-column-key="colName"></td>
-                        <td data-column-key="colSpec"></td>
-                        {% if order.business_type == '其他入库' %}<td data-column-key="colCustomerSupplied"></td>{% endif %}
-                        <td data-column-key="colContractNo"></td>
-                        <td data-column-key="colProjectName"></td>
-                        <td data-column-key="colUnit"></td>
-                        <td data-column-key="colStock"></td>
-                        <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="colBatchNo"></td>
-                        <td data-column-key="colExpiryDate"></td>
-                        <td class="text-end" data-column-key="colQty" data-total="quantity" data-quantity-value aria-live="polite">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
-                        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
-                        <td data-column-key="colSourcePo"></td>
-                        <td data-column-key="colSourceQty"></td>
-                        <td data-column-key="colSourcePushed"></td>
-                        <td data-column-key="colSourceCompleted"></td>
-                        <td data-column-key="colSourceStatus"></td>
-                        {% endif %}
-                        {% if order.business_type == '销售退货入库' %}<td data-column-key="colSourceSales"></td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="{% if not price_dimension_enabled %}d-none{% endif %}" data-column-key="colPrice"></td>{% endif %}
-                        {% if price_dimension_enabled %}<td class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="colAmount" data-total="amount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>{% endif %}
-                        <td data-column-key="colRemark"></td>
-                        <td data-column-key="label"></td>
-                    </tr>
-                </tfoot>
-            </table>
-        </div>
-    </div>
 </div>
 
 {% if editable_pending %}
@@ -1101,7 +814,7 @@ function bindMaterialQuickInput(input) {
 });
 
 function calcInlineRowAmount(row) {
-    if (typeof WMS !== 'undefined' && WMS.refreshQuantityTotals) WMS.refreshQuantityTotals('itemTable');
+    if (typeof WMS !== 'undefined' && WMS.refreshQuantityTotals) WMS.refreshQuantityTotals('materialTable');
     if (!row || !row.classList.contains('new-item-row')) return;
     const qty = parseFloat(row.querySelector('.material-qty-field')?.value) || 0;
     const price = parseFloat(row.querySelector('.material-price-field')?.value) || 0;
@@ -1187,14 +900,14 @@ function saveInlineMaterialRow(btn) {
 }
 
 function renumberDetailRows() {
-    document.querySelectorAll('#itemTable tbody tr:not(.empty-row)').forEach(function(row, index) {
+    document.querySelectorAll('#materialTable tbody tr:not(.empty-row)').forEach(function(row, index) {
         const num = row.querySelector('.row-num');
         if (num) num.textContent = index + 1;
     });
 }
 
 function addInlineMaterialRow(beforeRow) {
-    const tbody = document.querySelector('#itemTable tbody');
+    const tbody = document.querySelector('#materialTable tbody');
     if (!tbody) return;
     const emptyRow = tbody.querySelector('.empty-state')?.closest('tr');
     if (emptyRow) emptyRow.remove();
@@ -1202,39 +915,39 @@ function addInlineMaterialRow(beforeRow) {
     row.className = 'new-item-row';
     const nextIndex = tbody.querySelectorAll('tr:not(.new-item-row)').length + 1;
     row.innerHTML = `
-        <td data-column-key="seq" class="text-center"><span class="row-num">${nextIndex}</span></td>
+        <td data-column-key="row_no" class="text-center"><span class="row-num">${nextIndex}</span></td>
         <td data-column-key="chk"><input type="checkbox" disabled></td>
-        ${inDetailConfig.product ? "<td data-column-key=\"colBoxNo\"><input type=\"text\" class=\"form-control material-box-no-field\" maxlength=\"100\"></td>" : ''}
-        <td data-column-key="colCode">
+        ${inDetailConfig.product ? "<td data-column-key=\"box_no\"><input type=\"text\" class=\"form-control material-box-no-field\" maxlength=\"100\"></td>" : ''}
+        <td data-column-key="material_code">
             <div class="material-quick-search">
                 <input class="form-control material-code-field" placeholder="编号/名称/规格" autocomplete="off">
                 <input type="hidden" class="material-id-field">
                 <div class="material-quick-dropdown" style="display:none;"></div>
             </div>
         </td>
-        <td data-column-key="colBrand"><input class="form-control material-brand-field" readonly></td>
-        <td data-column-key="colName"><input class="form-control material-name-field" readonly></td>
-        <td data-column-key="colSpec"><input class="form-control material-spec-field" readonly></td>
-        ${inDetailConfig.other ? "<td data-column-key=\"colCustomerSupplied\" class=\"text-center text-muted\">否</td>" : ''}
-        <td data-column-key="colContractNo"><input class="form-control material-contract-field" type="text" maxlength="100"></td>
-        <td data-column-key="colProjectName"><input class="form-control material-project-field" type="text" maxlength="200"></td>
-        <td data-column-key="colUnit"><input class="form-control material-unit-field text-center" readonly></td>
-        <td data-column-key="colStock"><input class="form-control material-stock-field text-end" readonly></td>
-        <td data-column-key="colBatchNo"><input class="form-control material-batch-field" type="text" maxlength="50"></td>
-        <td data-column-key="colExpiryDate"><input class="form-control material-expiry-field" type="date"></td>
-        <td data-column-key="colQty"><input class="form-control material-qty-field text-end" type="number" step="0.01" min="0"></td>
+        <td data-column-key="brand"><input class="form-control material-brand-field" readonly></td>
+        <td data-column-key="material_name"><input class="form-control material-name-field" readonly></td>
+        <td data-column-key="spec"><input class="form-control material-spec-field" readonly></td>
+        ${inDetailConfig.other ? "<td data-column-key=\"is_customer_supplied\" class=\"text-center text-muted\">否</td>" : ''}
+        <td data-column-key="contract_no"><input class="form-control material-contract-field" type="text" maxlength="100"></td>
+        <td data-column-key="project_name"><input class="form-control material-project-field" type="text" maxlength="200"></td>
+        <td data-column-key="unit"><input class="form-control material-unit-field text-center" readonly></td>
+        <td data-column-key="stock"><input class="form-control material-stock-field text-end" readonly></td>
+        <td data-column-key="batch_no"><input class="form-control material-batch-field" type="text" maxlength="50"></td>
+        <td data-column-key="expiry_date"><input class="form-control material-expiry-field" type="date"></td>
+        <td data-column-key="quantity"><input class="form-control material-qty-field text-end" type="number" step="0.01" min="0"></td>
         ${inDetailConfig.purchaseColumns ? "\n        <td data-column-key=\"colSourcePo\"><span class=\"text-muted\">手工录入</span></td>\n        <td data-column-key=\"colSourceQty\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourcePushed\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourceCompleted\" class=\"text-end text-muted\">-</td>\n        <td data-column-key=\"colSourceStatus\" class=\"text-muted\">-</td>\n        " : ''}
         ${inDetailConfig.salesReturn ? "<td data-column-key=\"colSourceSales\"><span class=\"text-muted\">手工录入</span></td>" : ''}
-        ${inDetailConfig.prices ? "<td data-column-key=\"colPrice\"><input class=\"form-control material-price-field text-end\" type=\"number\" step=\"0.01\" min=\"0\"></td>" : ''}
-        ${inDetailConfig.prices ? "<td data-column-key=\"colAmount\"><input class=\"form-control material-amount-field text-end fw-bold text-danger\" readonly></td>" : ''}
-        <td data-column-key="colRemark"><input class="form-control material-remark-field" type="text" maxlength="500"></td>
+        ${inDetailConfig.prices ? "<td data-column-key=\"price\"><input class=\"form-control material-price-field text-end\" type=\"number\" step=\"0.01\" min=\"0\"></td>" : ''}
+        ${inDetailConfig.prices ? "<td data-column-key=\"amount\"><input class=\"form-control material-amount-field text-end fw-bold text-danger\" readonly></td>" : ''}
+        <td data-column-key="remark"><input class="form-control material-remark-field" type="text" maxlength="500"></td>
         <td data-column-key="label" class="text-center text-muted">-</td>
     `;
     // Column preferences can move and hide headers before a row is inserted.
     const cellsByKey = new Map(Array.from(row.children).map(function(cell) {
         return [cell.dataset.columnKey, cell];
     }));
-    document.querySelectorAll('#itemTable thead th').forEach(function(th) {
+    document.querySelectorAll('#materialTable thead th').forEach(function(th) {
         const cell = cellsByKey.get(th.dataset.columnKey);
         if (!cell) return;
         row.appendChild(cell);
@@ -1282,20 +995,20 @@ function copyDetailMaterialRow(row) {
     const target = addInlineMaterialRow(row.nextElementSibling);
     if (!target) return;
     const columns = {
-        code: 'colCode',
-        brand: 'colBrand',
-        name: 'colName',
-        spec: 'colSpec',
-        unit: 'colUnit',
-        stock: 'colStock',
-        qty: 'colQty',
-        price: 'colPrice',
-        remark: 'colRemark',
-        contract: 'colContractNo',
-        project: 'colProjectName',
-        batch: 'colBatchNo',
-        'box-no': 'colBoxNo',
-        expiry: 'colExpiryDate'
+        code: 'material_code',
+        brand: 'brand',
+        name: 'material_name',
+        spec: 'spec',
+        unit: 'unit',
+        stock: 'stock',
+        qty: 'quantity',
+        price: 'price',
+        remark: 'remark',
+        contract: 'contract_no',
+        project: 'project_name',
+        batch: 'batch_no',
+        'box-no': 'box_no',
+        expiry: 'expiry_date'
     };
     Object.keys(columns).forEach(function(field) {
         const input = target.querySelector('.material-' + field + '-field');
@@ -1701,8 +1414,8 @@ let excelTable = null;
 WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:true});
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     registerDetailRowActions({
-        tableSelector: '#itemTable',
-        rowSelector: '#itemTable tbody tr',
+        tableSelector: '#materialTable',
+        rowSelector: '#materialTable tbody tr',
         editable: function() { return inGridConfig.canEdit; },
         add: function(row) { addInlineMaterialRow(row ? row.nextElementSibling : undefined); },
         insert: function(row) { addInlineMaterialRow(row); },
@@ -1723,7 +1436,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
     // 初始化列拖动功能（所有状态都支持）
     if (window.setupDynamicDetailColumnControls) {
         window.setupDynamicDetailColumnControls({
-            tableSelector: '#itemTable',
+            tableSelector: '#materialTable',
             ...(inGridConfig.product ? {
             orderKey: 'product_in_order_detail_col_order_v1',
             widthKey: 'product_in_order_detail_col_widths_v1',
@@ -1734,22 +1447,22 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
             orderKey: 'in_order_detail_col_order_v1',
             widthKey: 'in_order_detail_col_widths_v1',
             }),
-            lockedColumns: ['seq', 'chk', 'label', 'action'],
+            lockedColumns: ['row_no', 'chk', 'label', 'action'],
             minWidths: {
-                seq: 50, chk: 40, colBoxNo: 160, colCode: 100, colBrand: 80,
-                colName: 120, colSpec: 80, colContractNo: 100,
-                colProjectName: 100, colUnit: 60, colStock: 80,
-                colQty: 80, colSourcePo: 100, colSourceQty: 80,
+                row_no: 50, chk: 40, box_no: 160, material_code: 100, brand: 80,
+                material_name: 120, spec: 80, contract_no: 100,
+                project_name: 100, unit: 60, stock: 80,
+                quantity: 80, colSourcePo: 100, colSourceQty: 80,
                 colSourcePushed: 80, colSourceCompleted: 80,
-                colSourceStatus: 80, colPrice: 80, colAmount: 90,
-                colRemark: 100, label: 60, action: 80
+                colSourceStatus: 80, price: 80, amount: 90,
+                remark: 100, label: 60, action: 80
             }
         });
     }
 
     if (inGridConfig.editable) {
     new ExcelImportExport({
-        tableId: 'itemTable',
+        tableId: 'materialTable',
         fileName: '入库单明细',
         exportUrl: '/in_order/' + inGridConfig.orderId + '/export',
         importUrl: '/in_order/' + inGridConfig.orderId + '/batch_add_items',
@@ -1770,7 +1483,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
     });
 
     // 初始化Excel表格
-    excelTable = new ExcelTable('itemTable', {
+    excelTable = new ExcelTable('materialTable', {
         editableFields: inGridConfig.prices ? ['quantity', 'price', 'remark', 'box_no'] : ['quantity', 'remark', 'box_no'],
         autoSave: true,
         enableKeyboard: true,
@@ -1787,8 +1500,158 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
-        window.inOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
+        window.inOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('materialTable');
     }
 });
 </script>
+{% endblock %}
+
+
+
+{% block line_actions %}
+        <div class="order-toolbar">
+            <div class="table-header-custom">
+                <span><i class="bi bi-list-ul"></i> 入库明细</span>
+                <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
+            </div>
+            {% if editable_pending %}
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" onclick="addInlineMaterialRow()">
+                        <i class="bi bi-plus-lg"></i> 添加物料
+                    </button>
+                    <button class="toolbar-btn" type="button" onclick="showBatchPasteModal()">
+                        <i class="bi bi-clipboard"></i> 粘贴输入
+                    </button>
+                </div>
+                <div class="btn-group">
+                    <button class="toolbar-btn" type="button" id="batchDeleteBtn">
+                        <i class="bi bi-trash"></i> 批量删除
+                    </button>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+{% endblock %}
+
+{% block line_columns %}
+                        {% if editable_pending %}
+                        <th width="40" data-col="chk" data-column-key="chk"><input type="checkbox" id="selectAll"></th>
+                        {% endif %}
+                        {% if order.business_type == '销售退货入库' %}<th data-col="colSourceSales" data-column-key="colSourceSales">原销售订单</th>{% endif %}
+                        <th class="text-center" width="80" data-col="label" data-column-key="label">标签</th>
+{% endblock %}
+
+{% block document_rows %}
+                    {% for item in order.items %}
+                    {% set source_item = item.source_purchase_order_item %}
+                    {% set source_order = source_item.purchase_order if source_item and source_item.purchase_order else None %}
+                    {% set source_exec = purchase_order_execution.get(source_order.id, {}).get(source_item.id, {}) if source_order and source_item else {} %}
+                    <tr id="receipt-item-{{ item.id }}" data-id="{{ item.id }}" data-material-id="{{ item.material_id }}" data-customer-supplied="{{ 'true' if item.is_customer_supplied else 'false' }}">
+                        <td class="text-center" data-column-key="row_no"><span class="row-num">{{ loop.index }}</span></td>
+                        <td class="fw-medium" data-column-key="material_code">{{ item.material.code }}</td>
+                        {% if order.business_type in ('产品入库', '销售退货入库') %}<td class="{% if editable_pending and order.business_type == '产品入库' %}editable-cell{% endif %}" data-column-key="box_no" data-field="box_no" data-value="{{ item.box_no or '' }}">{{ item.box_no or '' }}</td>{% endif %}
+                        <td data-column-key="brand">{{ item.material.brand or '-' }}</td>
+                        <td data-column-key="material_name">{{ item.material.name }}</td>
+                        <td data-column-key="spec">{{ item.material.spec or '-' }}</td>
+                        <td class="text-center" data-column-key="unit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
+                        <td class="text-end fw-medium{% if editable_pending %} editable-cell{% endif %}" data-column-key="quantity" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
+                        {% if price_dimension_enabled %}<td class="text-end{% if editable_pending and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="price" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="amount">¥{{ "%.2f"|format(item.amount) }}</td>{% endif %}
+                        <td class="text-end" data-column-key="stock">{{ (warehouse_stock.get(item.material_id, 0))|quantity(2) if warehouse_stock is not none else '-' }}</td>
+                        <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="batch_no">{{ item.batch_no or '-' }}</td>
+                        <td data-column-key="expiry_date">{{ item.expiry_date.strftime('%Y-%m-%d') if item.expiry_date else '-' }}</td>
+                        {% if order.business_type == '其他入库' %}
+                        <td class="text-center" data-column-key="is_customer_supplied">{% if item.is_customer_supplied %}<span class="badge bg-info text-dark">客供</span>{% else %}<span class="text-muted">否</span>{% endif %}</td>
+                        {% endif %}
+                        {% set _, line_number, line_project = line_terms(item, order) %}
+                        {% set missing_term = '' if order.business_type == '其他入库' else '待核对' %}
+                        <td data-column-key="contract_no">{{ line_number or missing_term }}</td>
+                        <td data-column-key="project_name">{{ line_project or missing_term }}</td>
+                        {% if editable_pending %}
+                        <td class="editable-cell" data-column-key="remark" data-field="remark" data-value="{{ item.remark or '' }}">{{ item.remark or '' }}</td>
+                        {% else %}
+                        <td data-column-key="remark">{{ item.remark or '' }}</td>
+                        {% endif %}
+                        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
+                        <td data-column-key="colSourcePo" data-source-purchase-order-id="{{ source_order.id if source_order else '' }}">
+                            {% if source_order %}
+                            <a href="{{ url_for('purchase_order_detail', id=source_order.id) }}" target="_blank" rel="noopener">{{ source_order.order_no }}</a>
+                            {% else %}
+                            <span class="text-muted">手工录入</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end" data-column-key="colSourceQty" data-source-order-quantity="{{ '%.2f'|format(source_exec.get('order_quantity', source_item.quantity if source_item else 0)) }}">{{ "%.2f"|format(source_exec.get('order_quantity', source_item.quantity if source_item else 0)) if source_item else '-' }}</td>
+                        <td class="text-end" data-column-key="colSourcePushed" data-source-pushed-quantity="{{ '%.2f'|format(source_exec.get('pushed_quantity', 0)) }}">{{ "%.2f"|format(source_exec.get('pushed_quantity', 0)) if source_item else '-' }}</td>
+                        <td class="text-end" data-column-key="colSourceCompleted" data-source-completed-quantity="{{ '%.2f'|format(source_exec.get('completed_quantity', 0)) }}">{{ "%.2f"|format(source_exec.get('completed_quantity', 0)) if source_item else '-' }}</td>
+                        <td data-column-key="colSourceStatus" data-source-execution-status="{{ source_exec.get('status', 'manual') }}">
+                            {% if source_exec.get('status') == 'completed' %}
+                            <span class="badge bg-success">已入库</span>
+                            {% elif source_exec.get('status') == 'partial_completed' %}
+                            <span class="badge bg-info text-dark">部分入库</span>
+                            {% elif source_exec.get('status') == 'pushed' %}
+                            <span class="badge bg-warning text-dark">已下推</span>
+                            {% elif source_exec.get('status') == 'closed' %}
+                            <span class="badge bg-secondary">已关闭</span>
+                            {% elif source_item %}
+                            <span class="badge bg-light text-dark border">未执行</span>
+                            {% else %}
+                            <span class="text-muted">-</span>
+                            {% endif %}
+                        </td>
+                        {% endif %}
+                        {% if editable_pending %}
+                        <td data-column-key="chk"><input type="checkbox" class="itemCheck" value="{{ item.id }}"></td>
+                        {% endif %}
+                        {% if order.business_type == '销售退货入库' %}
+                        <td data-column-key="colSourceSales">{% set sales_source = item.source_sales_order_item.sales_order if item.source_sales_order_item else None %}{% if sales_source %}<a href="{{ url_for('sales_order_detail', id=sales_source.id) }}" target="_blank" rel="noopener">{{ sales_source.order_no }}</a>{% else %}<span class="text-muted">手工录入</span>{% endif %}</td>
+                        {% endif %}
+                        <td class="text-center" data-column-key="label">
+                            <button class="toolbar-btn toolbar-btn-icon" onclick="printLabel({{ item.material_id }})" title="打印标签">
+                                <i class="bi bi-upc-scan"></i>
+                            </button>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="{{ (22 if editable_pending else 21) - (0 if price_dimension_enabled else 2) + (1 if order.business_type == '其他入库' else 0) - (4 if order.business_type == '产品入库' else 3 if order.business_type == '销售退货入库' else 0) }}" class="empty-state">
+                            <i class="bi bi-inbox"></i>
+                            <p>暂无明细{% if editable_pending %}，请添加物料{% endif %}</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+{% endblock %}
+
+{% block document_totals %}
+                <tfoot>
+                    <tr class="total-row">
+                        <td data-column-key="row_no">合计</td>
+                        <td data-column-key="material_code"></td>
+                        {% if order.business_type == '产品入库' %}<td data-column-key="box_no"></td>{% elif order.business_type == '销售退货入库' %}<td data-column-key="box_no"></td>{% endif %}
+                        <td data-column-key="brand"></td>
+                        <td data-column-key="material_name"></td>
+                        <td data-column-key="spec"></td>
+                        <td data-column-key="unit"></td>
+                        <td class="text-end" data-column-key="quantity" data-total="quantity" data-quantity-value aria-live="polite">{{ "%.2f"|format(order.items|sum(attribute='quantity', start=0)) }}</td>
+                        {% if price_dimension_enabled %}<td class="{% if not price_dimension_enabled %}d-none{% endif %}" data-column-key="price"></td>{% endif %}
+                        {% if price_dimension_enabled %}<td class="text-end fs-6{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="amount" data-total="amount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</td>{% endif %}
+                        <td data-column-key="stock"></td>
+                        <td class="{% if not show_batch_col %}d-none{% endif %}" data-column-key="batch_no"></td>
+                        <td data-column-key="expiry_date"></td>
+                        {% if order.business_type == '其他入库' %}<td data-column-key="is_customer_supplied"></td>{% endif %}
+                        <td data-column-key="contract_no"></td>
+                        <td data-column-key="project_name"></td>
+                        <td data-column-key="remark"></td>
+                        {% if order.business_type not in ['产品入库', '销售退货入库'] %}
+                        <td data-column-key="colSourcePo"></td>
+                        <td data-column-key="colSourceQty"></td>
+                        <td data-column-key="colSourcePushed"></td>
+                        <td data-column-key="colSourceCompleted"></td>
+                        <td data-column-key="colSourceStatus"></td>
+                        {% endif %}
+                        {% if editable_pending %}<td data-column-key="chk"></td>{% endif %}
+                        {% if order.business_type == '销售退货入库' %}<td data-column-key="colSourceSales"></td>{% endif %}
+                        <td data-column-key="label"></td>
+                    </tr>
+                </tfoot>
 {% endblock %}

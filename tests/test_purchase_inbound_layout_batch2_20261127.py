@@ -379,7 +379,7 @@ def test_p1_ui_9_detail_single_column_settings_and_sequential_batch_delete_node_
 
     assert "toggleColumnSettings" not in in_detail
     assert "columnSettingsPanel" not in in_detail
-    assert 'data-field-settings-table="itemTable"' in in_detail
+    assert 'data-field-settings-table="materialTable"' in in_detail
 
     for label, src in (("in_order_detail", in_detail), ("out_order_detail", out_detail)):
         marker = src.index("document.getElementById('batchDeleteBtn')")

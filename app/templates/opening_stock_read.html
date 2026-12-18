@@ -1,14 +1,14 @@
-{% extends "base.html" %}
+{% extends "opening_stock.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% block title %}期初库存明细{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
-{% block extra_css %}
+{% block extra_css %}{{ super() }}
 <link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
 {% endblock %}
 {% set document_layout = 'view' %}
 {% block content %}
 <div class="container-fluid py-3">
-    <h2>期初库存明细</h2>
+    <h2>{{ '期初库存单' if doc else '期初库存明细' }}</h2>
     {% if doc %}
     <div class="d-flex gap-3 align-items-center mb-3">
         <a data-wms-back href="{{ url_for('opening_stock_list') }}">返回查询</a>
@@ -25,6 +25,9 @@
         <button class="btn btn-primary" type="submit">查询</button>
     </form>
     {% endif %}
+    {% if doc %}
+    <div class="opening-doc" data-sheet-form>{{ self.opening_form() }}</div>
+    {% else %}
     <div class="table-responsive">
     <table class="table table-striped align-middle" id="openingStockReadTable">
         <thead><tr><th>单据号</th><th>建账日期</th><th>仓库</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>数量</th>{% if price_dimension_enabled %}<th>单价</th><th>金额</th>{% endif %}<th>备注</th></tr></thead>
@@ -42,6 +45,7 @@
         </tbody>
     </table>
     </div>
+    {% endif %}
     {% if pagination and pagination.pages > 1 %}
     <nav class="d-flex gap-3">
         {% if pagination.has_prev %}<a href="{{ url_for('opening_stock_list', warehouse_id=warehouse.id, search=search, per_page=pagination.per_page, page=pagination.prev_num) }}">上一页</a>{% endif %}
@@ -57,8 +61,32 @@
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
-        window.openingStockReadGrid = window.WMS.DocumentGrid.attachReadonly('openingStockReadTable');
+        window.openingStockReadGrid = document.getElementById('openingGrid')
+            ? window.WMS.DocumentGrid.attachReadonly('openingGrid')
+            : window.WMS.DocumentGrid.attachReadonly('openingStockReadTable');
     }
 });
 </script>
+{% endblock %}
+
+{% block opening_rows %}
+    {% for line in lines %}
+    <tr>
+        <td data-column-key="row_no">{{ loop.index }}</td>
+        <td data-column-key="warehouse">{{ line.warehouse.name if line.warehouse else '未指定' }}</td>
+        {% if location_management_enabled %}<td data-column-key="location">{{ line.location or '' }}</td>{% endif %}
+        <td data-column-key="material_code">{{ line.material.code if line.material else '' }}</td>
+        <td data-column-key="material_name">{{ line.material.name if line.material else '' }}</td>
+        <td data-column-key="spec">{{ line.material.spec or '' if line.material else '' }}</td>
+        <td data-column-key="unit">{{ line.material.unit.name if line.material and line.material.unit else '' }}</td>
+        <td data-column-key="quantity">{{ line.quantity if line.quantity is not none else '' }}</td>
+        {% if price_dimension_enabled %}
+        <td data-column-key="price">{{ line.price if line.price is not none else '' }}</td>
+        <td data-column-key="amount">{{ line.amount if line.amount is not none else '' }}</td>
+        {% endif %}
+        <td data-column-key="remark">{{ line.remark or '' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="{{ 8 + (1 if location_management_enabled else 0) + (2 if price_dimension_enabled else 0) }}">暂无明细</td></tr>
+    {% endfor %}
 {% endblock %}

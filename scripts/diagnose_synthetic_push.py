@@ -40,7 +40,7 @@ def _detail_content(html, order_no, expected_materials):
         def handle_starttag(self, tag, attributes):
             attributes=dict(attributes)
             if tag=='title': self.in_title=True
-            if tag=='table' and (self.depth or attributes.get('id')=='itemTable'):
+            if tag=='table' and (self.depth or attributes.get('id') in ('materialTable', 'itemTable')):
                 self.depth+=1
             if self.depth==1 and tag=='tbody': self.in_body=True
             if self.depth==1 and self.in_body and tag=='tr': self.row={}

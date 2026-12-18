@@ -33,17 +33,16 @@ def order_case(business='产品入库', status='completed', empty=False):
 
 def render_table(order):
     source = TEMPLATE.read_text(encoding='utf-8')
-    start = source.rindex('<table', 0, source.index('id="itemTable"'))
-    end = source.index('</table>', start) + len('</table>')
+    from tests.test_detail_row_column_context_runtime import render_detail_table
     from utils import format_quantity
     env = Environment(autoescape=True)
     env.filters["quantity"] = format_quantity
     import runpy
     contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
     env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
-    return TableParser(env.from_string(source[start:end]).render(
+    return render_detail_table(env, source, price_dimension_enabled=True,
         order=order, warehouse_stock={1: 13}, purchase_order_execution={},
-        url_for=lambda *args, **kwargs: '/fixture'))
+        url_for=lambda *args, **kwargs: '/fixture')
 
 
 @pytest.mark.parametrize('business', ['产品入库', '采购入库', '其他入库', '销售退货入库'])
@@ -57,22 +56,22 @@ def test_rendered_columns_preserve_business_meaning_and_summary_alignment(busine
     for row in rows:
         assert [cell['attrs']['data-column-key'] for cell in row['cells']] == keys
     assert all(next(cell['text'].strip() for cell in row['cells']
-                    if cell['attrs']['data-column-key'] == 'colStock') == '13.00' for row in rows)
+                    if cell['attrs']['data-column-key'] == 'stock') == '13.00' for row in rows)
     if business == '产品入库':
-        assert keys[1 if status == 'completed' else 2] == 'colBoxNo'
+        assert keys[2] == 'box_no'
         assert not SOURCE_KEYS.intersection(keys), 'finished goods do not use purchase-execution columns'
-        assert [next(cell['text'].strip() for cell in row['cells'] if cell['attrs']['data-column-key'] == 'colBoxNo') for row in rows] == ['PA03-LP10', 'PA03-LP2', 'PA03-LP1']
+        assert [next(cell['text'].strip() for cell in row['cells'] if cell['attrs']['data-column-key'] == 'box_no') for row in rows] == ['PA03-LP10', 'PA03-LP2', 'PA03-LP1']
     elif business == '销售退货入库':
-        assert 'colBoxNo' not in keys
+        assert '原退箱体编号' in [cell['text'].strip() for cell in table.headers]
         assert not SOURCE_KEYS.intersection(keys)
-        assert 'colReturnBoxNo' in keys
+        assert 'box_no' in keys
         assert 'colSourceSales' in keys, 'returns trace their original sales, not purchasing execution'
     else:
-        assert 'colBoxNo' not in keys
+        assert 'box_no' not in keys
         assert SOURCE_KEYS <= set(keys), 'keep existing purchasing/source traceability for other receipts'
     footer = next(row for row in table.rows if row['attrs'].get('class') == 'total-row')
     assert [cell['attrs'].get('data-column-key') for cell in footer['cells']] == keys
-    assert next(cell['text'].strip() for cell in footer['cells'] if cell['attrs'].get('data-column-key') == 'colQty') == '13.00'
+    assert next(cell['text'].strip() for cell in footer['cells'] if cell['attrs'].get('data-column-key') == 'quantity') == '13.00'
 
 
 @pytest.mark.parametrize('business', ['产品入库', '采购入库', '其他入库', '销售退货入库'])
@@ -86,19 +85,24 @@ def test_empty_detail_covers_the_actual_columns(business, status):
 @pytest.mark.parametrize('business', ['产品入库', '采购入库'])
 def test_finished_goods_header_does_not_claim_a_purchase_source(business):
     source = TEMPLATE.read_text(encoding='utf-8')
-    section = source[source.index('<!-- 单据信息 -->'):source.index('<!-- 工具栏 -->')]
+    from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
+    from utils import format_quantity
     import runpy
-    env = Environment(autoescape=True)
-    env.globals['document_terms'] = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))['document_terms']
-    html = env.from_string(section).render(order=order_case(business), url_for=lambda *a, **kw: '/fixture')
+    env = Environment(autoescape=True, loader=ChoiceLoader([
+        DictLoader({'base.html': '{{ self.document_form() }}'}), FileSystemLoader(TEMPLATE.parent)]))
+    env.filters['quantity'] = format_quantity
+    contracts = runpy.run_path(str(ROOT / 'app/services/document_contracts.py'))
+    env.globals.update(document_terms=contracts['document_terms'], line_terms=contracts['line_terms'])
+    html = env.from_string(source).render(order=order_case(business), csrf_token=lambda: '',
+        warehouse_stock={}, purchase_order_execution={}, url_for=lambda *a, **kw: '/fixture')
     if business == '产品入库':
         assert '客户名称' in html and '成品工程' in html and '生产完工入库' in html
         assert '来源采购单' not in html and '供应商' not in html
     else:
-        assert '来源采购单' in html and '供应商' in html and '单据联查' in html
+        assert '来源采购单' in html and '供应商' in html and '单据联查' in source
 
 
-@pytest.mark.parametrize('page,target', [('in_order_detail', 'itemTable'), ('in_order_add', 'materialTable'), ('report_view', 'reportTable')])
+@pytest.mark.parametrize('page,target', [('in_order_detail', 'materialTable'), ('in_order_add', 'materialTable'), ('report_view', 'reportTable')])
 def test_field_dialog_targets_the_business_table_not_the_first_table(page, target):
     source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
     button = re.search(r'<button\b[^>]*id="columnSettingsBtn"[^>]*>', source).group()

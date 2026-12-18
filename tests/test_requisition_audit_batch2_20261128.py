@@ -127,9 +127,11 @@ def test_p1_2_out_order_detail_layout_controls_and_header_guards():
     assert "resize-handle" not in html
     assert "window.setupDynamicDetailColumnControls({" in html
     assert "function toggleColumnSettings()" in html  # keeps frontend_browser_report_20261103.cjs contract
-    assert '<span class="info-label">用途</span>' in html
-    assert "{{ order.purpose or '-' }}" in html
-    assert "{{ order.picker or '-' }}" in html
+    assert '{% extends "out_order_add.html" %}' in html and '{{ self.document_form() }}' in html
+    form = OUT_DETAIL_HTML.with_name('out_order_add.html').read_text(encoding="utf-8")
+    assert '<span class="info-label">用途</span>' in form
+    assert "{{ order.purpose or '-' }}" in form and 'name="purpose"' in form
+    assert "{{ order.picker or '-' }}" in form and 'name="picker"' in form
     assert "（已停用，请重选）</option>" in html
     assert "alert(msg)" not in html
     assert "if (saveHeader._busy) return;" in html

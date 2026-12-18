@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "sales_order_add.html" %}
 {% set uses_date_picker = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% from '_page_chrome.html' import wms_more_dropdown %}
@@ -121,107 +121,7 @@
     </div>
 
     <!-- 单据信息 -->
-    <div class="order-info-card">
-        <div class="card-header-custom">
-            <i class="bi bi-info-circle"></i> 单据信息
-        </div>
-        <div class="card-body-custom">
-            <div class="info-grid">
-                <div class="info-item">
-                    <span class="info-label">单据编号</span>
-                    <span class="info-value">{{ order.order_no }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">订单日期</span>
-                    <span class="info-value">{{ order.date or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">客户</span>
-                    <span class="info-value">{{ order.customer.name if order.customer else '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">交货日期</span>
-                    <span class="info-value {% if order.delivery_date and order.delivery_date < today %}text-danger{% endif %}">{{ order.delivery_date or '-' }}{% if order.delivery_date and order.delivery_date < today and order.status in ['draft', 'confirmed'] and order.shipment_status not in ['shipped', 'closed'] %} <span class="badge bg-danger ms-1">逾期</span>{% endif %}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">发货仓库</span>
-                    <span class="info-value">{{ order.warehouse or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">发货状态</span>
-                    <span class="info-value">{{ shipment_status_label(order.shipment_status) }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">业务员</span>
-                    <span class="info-value">{{ order.salesperson.name if order.salesperson else '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">项目号</span>
-                    <span class="info-value">{{ order.project_no or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">合同编号</span>
-                    <span class="info-value">{{ contract_labels[0] if contract_labels else order.contract_no or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">工程名称</span>
-                    <span class="info-value">{{ contract_labels[1] if contract_labels else order.project_name or '-' }}{% if order.contract_id and (not contract_labels or order.contract_no == contract_labels[0]) %} <a href="{{ url_for('project_bom_page', id=order.contract_id) }}">工程 BOM</a>{% endif %}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">币别</span>
-                    <span class="info-value">{{ order.currency or 'CNY' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">结算方式</span>
-                    <span class="info-value">{{ order.settlement_method or '-' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">制单人</span>
-                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
-                </div>
-                <div class="info-item">
-                    {% set recent = related_sales_out_orders|selectattr('order_no', 'equalto', order.shipment_order_no)|first %}
-                    <span class="info-label">{{ '最近出库草稿' if recent and recent.status == 'pending' else '关联销售单' }}</span>
-                    <span class="info-value">
-                    {% if recent %}
-                      <a href="{{ url_for('out_order_detail', id=recent.id) }}">{{ recent.order_no }}</a>
-                    {% else %}
-                      {% for outbound in related_sales_out_orders %}
-                        <a href="{{ url_for('out_order_detail', id=outbound.id) }}">{{ outbound.order_no }}</a>{% if not loop.last %} · {% endif %}
-                      {% else %}未生成{% endfor %}
-                    {% endif %}
-                    </span>
-                </div>
-                {% if price_dimension_enabled %}
-                <div class="info-item">
-                    <span class="info-label">未税金额</span>
-                    <span class="info-value amount">¥{{ '%.2f'|format(order.untaxed_amount or 0) }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">税额</span>
-                    <span class="info-value amount">¥{{ '%.2f'|format(order.tax_amount or 0) }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">含税金额</span>
-                    <span class="info-value amount">¥{{ '%.2f'|format(order.total_amount or 0) }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">已发货金额</span>
-                    <span class="info-value amount">¥{{ '%.2f'|format(order.shipped_amount or 0) }}<br><small class="text-muted">未发货：¥ {{ '%.2f'|format(order.remaining_amount or 0) }}</small></span>
-                </div>
-                {% endif %}
-                <div class="info-item">
-                    <span class="info-label">备注</span>
-                    <span class="info-value">{{ order.remark or '' }}</span>
-                </div>
-                <div class="info-item">
-                    <span class="info-label">创建时间</span>
-                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
+    {{ self.document_form() }}
   <!-- 明细表格 -->
   {% if receipt_handoff %}
   <div class="alert alert-info py-2 px-3 mb-3 small">
@@ -244,87 +144,6 @@
     存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
   </div>
   {% endif %}
-  <div class="order-table-container">
-    <div class="order-toolbar">
-        <div class="table-header-custom">
-            <span><i class="bi bi-list-ul"></i> 销售订单明细</span>
-            <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
-        </div>
-    </div>
-    <div class="table-responsive">
-      <table class="table order-table mb-0" id="itemTable" data-detail-sort>
-        <thead>
-          <tr>
-            <th class="resizable-th" data-col="colCode">物料编码<div class="resize-handle"></div></th>
-            <th class="resizable-th" data-col="colName">物料名称<div class="resize-handle"></div></th>
-            <th class="resizable-th" data-col="colSpec">规格<div class="resize-handle"></div></th>
-            <th class="text-center resizable-th" data-col="colUnit">单位<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colQty">订单数量<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colShipped">已发货<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colUnshipped">未发货<div class="resize-handle"></div></th>
-            {% if price_dimension_enabled %}
-            <th class="text-end resizable-th" data-col="colPrice">含税单价<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colTaxRate">税率<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colNetAmount">未税金额<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colTax">税额<div class="resize-handle"></div></th>
-            <th class="text-end resizable-th" data-col="colAmount">含税金额<div class="resize-handle"></div></th>
-            {% endif %}
-            {% if batch_management_enabled %}<th class="resizable-th" data-col="colBatch">批次号<div class="resize-handle"></div></th>{% endif %}
-            <th class="resizable-th" data-col="colSerial">序列号<div class="resize-handle"></div></th>
-            <th class="resizable-th" data-col="colContractNo">合同编号<div class="resize-handle"></div></th>
-            <th class="resizable-th" data-col="colProjectName">工程名称<div class="resize-handle"></div></th>
-            <th class="resizable-th" data-col="colRemark">备注<div class="resize-handle"></div></th>
-            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in order.items %}
-          <tr id="sales-item-{{ item.id }}" data-sales-material="{{ item.material.code }}" data-sales-line="{{ item.id }}"{% if receipt_handoff and receipt_handoff.item_id == item.id %} class="table-info"{% endif %}>
-            <td>{{ item.material.code }}</td>
-            <td>{{ item.material.name }}</td>
-            <td>{{ item.material.spec or '-' }}</td>
-            <td>{{ item.material.unit.name if item.material.unit else '-' }}</td>
-            <td class="text-end">{{ (item.quantity)|quantity }}</td>
-            {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
-            {% set _ship_qty = (item.shipped_quantity or 0) %}
-            <td class="text-end" data-shipped-quantity="{{ _ship_qty|quantity(2) }}" data-returned-quantity="{{ _ret_qty|quantity(2) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ (_ret_qty)|quantity }} / 净 {{ ([0, _ship_qty - _ret_qty]|max)|quantity }}</div>{% endif %}</td>
-            <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) }}</td>
-            {% if price_dimension_enabled %}
-            <td class="text-end">{{ '%.2f'|format(item.price or 0) }}</td>
-            <td class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0)|int }}%</td>
-            <td class="text-end">{{ '%.2f'|format(item.untaxed_amount or 0) }}</td>
-            <td class="text-end">{{ '%.2f'|format(item.tax_amount or 0) }}</td>
-            <td class="text-end">{{ '%.2f'|format(item.tax_included_amount or item.amount or 0) }}</td>
-            {% endif %}
-            {% if batch_management_enabled %}<td>{{ item.batch_no or '-' }}</td>{% endif %}
-            <td>{{ item.serial_no or '-' }}</td>
-            {% set cid, number, project = line_terms(item, order) if line_terms is defined else (item.contract_id, item.contract_no, item.project_name) %}
-            <td>{{ number or '-' }}</td>
-            <td>{{ project or '-' }}{% if cid and cid != order.contract_id %} <a href="{{ url_for('project_bom_page', id=cid) }}">工程 BOM</a>{% endif %}</td>
-            <td>{{ item.remark or '' }}</td>
-            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
-            {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) %}
-            {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(4) %}
-            {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(4) %}
-            <td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" data-unshipped="{{ _row_unshipped }}" data-draft-occupied="{{ _row_draft_occ }}" data-creatable="{{ _row_creatable }}" type="number" min="0" max="{{ _row_creatable }}" step="0.0001" placeholder="未选"{% if receipt_handoff and receipt_handoff.item_id == item.id and receipt_handoff.quantity > 0 %} value="{{ receipt_handoff.quantity }}"{% endif %}>{% if _row_draft_occ > 0 %}<div class="text-warning" style="font-size:11px;">草稿占 {{ _row_draft_occ }}，可新建 {{ _row_creatable }}</div>{% endif %}</td>
-            {% endif %}
-          </tr>
-          {% endfor %}
-        </tbody>
-        <tfoot>
-          <tr class="table-light">
-            {% if price_dimension_enabled %}
-            <td colspan="9" class="text-end"><strong>合计</strong></td>
-            <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
-            <td class="text-end"><strong>{{ '%.2f'|format(order.tax_amount or 0) }}</strong></td>
-            <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
-            {% endif %}
-            <td colspan="{{ 4 + (1 if batch_management_enabled else 0) + (1 if can_manage_sales and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
-          </tr>
-        </tfoot>
-      </table>
-    </div>
-  </div>
 
   {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
   {% set availability_order = order %}
@@ -717,8 +536,127 @@ function showAiAnomalyAnalysis() {
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
-        window.salesOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
+        window.salesOrderDetailGrid = window.WMS.DocumentGrid.attachReadonly('materialTable');
     }
 });
 </script>
+{% endblock %}
+
+{% block document_facts %}
+                <div class="info-item">
+                    <span class="info-label">发货状态</span>
+                    <span class="info-value">{{ shipment_status_label(order.shipment_status) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">合同编号</span>
+                    <span class="info-value">{{ contract_labels[0] if contract_labels else order.contract_no or '-' }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">工程名称</span>
+                    <span class="info-value">{{ contract_labels[1] if contract_labels else order.project_name or '-' }}{% if order.contract_id and (not contract_labels or order.contract_no == contract_labels[0]) %} <a href="{{ url_for('project_bom_page', id=order.contract_id) }}">工程 BOM</a>{% endif %}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">制单人</span>
+                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
+                </div>
+                <div class="info-item">
+                    {% set recent = related_sales_out_orders|selectattr('order_no', 'equalto', order.shipment_order_no)|first %}
+                    <span class="info-label">{{ '最近出库草稿' if recent and recent.status == 'pending' else '关联销售单' }}</span>
+                    <span class="info-value">
+                    {% if recent %}
+                      <a href="{{ url_for('out_order_detail', id=recent.id) }}">{{ recent.order_no }}</a>
+                    {% else %}
+                      {% for outbound in related_sales_out_orders %}
+                        <a href="{{ url_for('out_order_detail', id=outbound.id) }}">{{ outbound.order_no }}</a>{% if not loop.last %} · {% endif %}
+                      {% else %}未生成{% endfor %}
+                    {% endif %}
+                    </span>
+                </div>
+                {% if price_dimension_enabled %}
+                <div class="info-item">
+                    <span class="info-label">未税金额</span>
+                    <span class="info-value amount">¥{{ '%.2f'|format(order.untaxed_amount or 0) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">税额</span>
+                    <span class="info-value amount">¥{{ '%.2f'|format(order.tax_amount or 0) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">含税金额</span>
+                    <span class="info-value amount">¥{{ '%.2f'|format(order.total_amount or 0) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">已发货金额</span>
+                    <span class="info-value amount">¥{{ '%.2f'|format(order.shipped_amount or 0) }}<br><small class="text-muted">未发货：¥ {{ '%.2f'|format(order.remaining_amount or 0) }}</small></span>
+                </div>
+                {% endif %}
+                <div class="info-item">
+                    <span class="info-label">创建时间</span>
+                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
+                </div>
+{% endblock %}
+
+{% block line_actions %}
+    <div class="order-toolbar">
+        <div class="table-header-custom">
+            <span><i class="bi bi-list-ul"></i> 销售订单明细</span>
+            <span class="badge bg-light text-dark">共 {{ order.items|length }} 项</span>
+        </div>
+    </div>
+{% endblock %}
+
+{% block line_columns %}
+            <th class="text-end resizable-th" data-col="colShipped">已发货<div class="resize-handle"></div></th>
+            <th class="text-end resizable-th" data-col="colUnshipped">未发货<div class="resize-handle"></div></th>
+            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}<th class="text-end resizable-th" data-col="colOutbound">本次出库<div class="resize-handle"></div></th>{% endif %}
+{% endblock %}
+
+{% block document_rows %}
+          {% for item in order.items %}
+          <tr id="sales-item-{{ item.id }}" data-sales-material="{{ item.material.code }}" data-sales-line="{{ item.id }}"{% if receipt_handoff and receipt_handoff.item_id == item.id %} class="table-info"{% endif %}>
+            <td data-column-key="row_no">{{ loop.index }}</td>
+            <td data-column-key="material_code">{{ item.material.code }}</td>
+            <td data-column-key="material_name">{{ item.material.name }}</td>
+            <td data-column-key="spec">{{ item.material.spec or '-' }}</td>
+            <td data-column-key="unit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
+            <td data-column-key="quantity" class="text-end">{{ (item.quantity)|quantity }}</td>
+            {% if price_dimension_enabled %}
+            <td data-column-key="price" class="text-end">{{ '%.2f'|format(item.price or 0) }}</td>
+            <td data-column-key="tax_rate" class="text-end">{{ ((item.tax_rate or 0) * 100)|round(0)|int }}%</td>
+            <td data-column-key="untaxed" class="text-end">{{ '%.2f'|format(item.untaxed_amount or 0) }}</td>
+            <td data-column-key="tax" class="text-end">{{ '%.2f'|format(item.tax_amount or 0) }}</td>
+            <td data-column-key="included" class="text-end">{{ '%.2f'|format(item.tax_included_amount or item.amount or 0) }}</td>
+            {% endif %}
+            {% if batch_management_enabled %}<td data-column-key="batch_no">{{ item.batch_no or '-' }}</td>{% endif %}
+            <td data-column-key="serial_no">{{ item.serial_no or '-' }}</td>
+            {% set cid, number, project = line_terms(item, order) if line_terms is defined else (item.contract_id, item.contract_no, item.project_name) %}
+            <td data-column-key="contract_no">{{ number or '-' }}</td>
+            <td data-column-key="project_name">{{ project or '-' }}{% if cid and cid != order.contract_id %} <a href="{{ url_for('project_bom_page', id=cid) }}">工程 BOM</a>{% endif %}</td>
+            <td data-column-key="remark">{{ item.remark or '' }}</td>
+            {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
+            {% set _ship_qty = (item.shipped_quantity or 0) %}
+            <td class="text-end" data-shipped-quantity="{{ _ship_qty|quantity(2) }}" data-returned-quantity="{{ _ret_qty|quantity(2) }}">{{ _ship_qty|quantity }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ (_ret_qty)|quantity }} / 净 {{ ([0, _ship_qty - _ret_qty]|max)|quantity }}</div>{% endif %}</td>
+            <td class="text-end">{{ ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) }}</td>
+            {% if can_manage_sales and order.status=='confirmed' and order.shipment_status not in ['shipped', 'closed'] %}
+            {% set _row_unshipped = ((item.quantity or 0) - (item.shipped_quantity or 0))|round(4) %}
+            {% set _row_draft_occ = (pending_draft_qty_by_item.get(item.id, 0) if pending_draft_qty_by_item is defined else 0)|round(4) %}
+            {% set _row_creatable = (creatable_qty_by_item.get(item.id, _row_unshipped) if creatable_qty_by_item is defined else _row_unshipped)|round(4) %}
+            <td class="text-end"><input class="form-control form-control-sm selected-outbound-quantity" data-item-id="{{ item.id }}" data-unshipped="{{ _row_unshipped }}" data-draft-occupied="{{ _row_draft_occ }}" data-creatable="{{ _row_creatable }}" type="number" min="0" max="{{ _row_creatable }}" step="0.0001" placeholder="未选"{% if receipt_handoff and receipt_handoff.item_id == item.id and receipt_handoff.quantity > 0 %} value="{{ receipt_handoff.quantity }}"{% endif %}>{% if _row_draft_occ > 0 %}<div class="text-warning" style="font-size:11px;">草稿占 {{ _row_draft_occ }}，可新建 {{ _row_creatable }}</div>{% endif %}</td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+{% endblock %}
+
+{% block document_totals %}
+        <tfoot>
+          <tr class="table-light">
+            {% if price_dimension_enabled %}
+            <td colspan="8" class="text-end"><strong>合计</strong></td>
+            <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
+            <td class="text-end"><strong>{{ '%.2f'|format(order.tax_amount or 0) }}</strong></td>
+            <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
+            {% endif %}
+            <td colspan="{{ 6 + (1 if batch_management_enabled else 0) + (1 if can_manage_sales and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
+          </tr>
+        </tfoot>
 {% endblock %}

@@ -1954,7 +1954,7 @@ function csvEscape(value) {
 }
 
 function exportVisibleTable(module) {
-    var table = document.querySelector('#itemTable, #docTable') || document.querySelector('table');
+    var table = document.querySelector('#materialTable, #itemTable, #docTable') || document.querySelector('table');
     if (!table) {
         showToast('当前页面没有可导出的表格', 'warning');
         return;
@@ -2116,7 +2116,7 @@ function smartShare(module) {
 
 function getDocumentBusinessType(module) {
     if (!module || ['in_order', 'out_order'].indexOf(module.key) === -1) return '';
-    var table = document.getElementById('itemTable');
+    var table = document.getElementById('materialTable') || document.getElementById('itemTable');
     if (table && table.dataset && table.dataset.businessType) return table.dataset.businessType;
     var field = document.querySelector('[name="business_type"]');
     if (field && field.value) return field.value;

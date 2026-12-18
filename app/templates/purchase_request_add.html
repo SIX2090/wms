@@ -117,7 +117,17 @@
 </style>
 {% endblock %}
 
-{% set document_layout = 'form' %}
+{% set document_layout = document_layout|default('form') %}
+{% set reading = document_layout == 'view' %}
+{% if reading %}
+{% set order_id = order.id %}
+{% set order_no = order.order_no %}
+{% set order_date = order.date %}
+{% set request_id = order.id %}
+{% set request_no = order.request_no %}
+{% set request_date = order.date %}
+{% endif %}
+
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center">
     <h2><i class="bi bi-cart-plus"></i> {{ page_title or '新增采购申请单' }}</h2>
@@ -135,14 +145,15 @@
 
 <div class="card">
     <div class="card-body">
-        <form method="dialog" id="addForm">
+{% block document_form %}
+        <form method="dialog" data-sheet-form id="addForm">
             {% if not can_manage_purchase_request %}<p class="alert alert-info py-2 small">当前账号仅支持查阅采购申请，新增与保存由采购或管理员办理。</p>{% endif %}
-            <fieldset id="purchaseRequestFields"{% if not can_manage_purchase_request %} disabled{% endif %}>
+            <fieldset id="purchaseRequestFields"{% if reading or not can_manage_purchase_request %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="request_id" value="{{ request_id or '' }}">
             <input type="hidden" name="request_no" value="{{ request_no }}">
 
-            <div class="row mb-3">
+            <div class="row mb-3" data-sheet-fields>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">单据编号</label>
@@ -195,7 +206,32 @@
                         <textarea class="form-control" name="remark" rows="2">{{ (order.remark or '') if order else '' }}</textarea>
                     </div>
                 </div>
+                {% if order %}
+            <div class="col-md-3">
+                <p><strong>状态：</strong>
+                    {% if order.status == 'pending' %}
+                    <span class="badge bg-warning">待审批</span>
+                    {% elif order.status == 'approved' %}
+                    <span class="badge bg-info">已审批</span>
+                    {% elif order.status == 'rejected' %}
+                    <span class="badge bg-danger">已驳回</span>
+                    {% elif order.status == 'completed' %}
+                    <span class="badge bg-success">已完成</span>
+                    {% else %}
+                    <span class="badge bg-secondary">未知</span>
+                    {% endif %}
+                </p>
             </div>
+            <div class="col-md-3">
+                <p><strong>操作人：</strong>{{ order.operator.username if order.operator else '-' }}</p>
+            </div>
+{% endif %}
+            </div>
+            </fieldset>
+            <div class="order-table-container">
+            {% if reading %}
+                {% block line_actions %}{% endblock %}
+            {% else %}
 
             {% if can_manage_purchase_request %}
             <div class="tplus-toolbar mb-3">
@@ -206,8 +242,9 @@
             </div>
             {% endif %}
 
+            {% endif %}
             <div class="tplus-table-wrapper">
-                <table id="materialTable" class="table table-sm mb-0">
+                <table id="materialTable" data-sheet-lines class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
                     <thead>
                         <tr>
                             <th class="row-num" style="width: 38px;" data-column-key="row_no">序号<span class="col-resize"></span></th>
@@ -217,16 +254,19 @@
                             <th style="width: 50px;" data-column-key="unit">单位<span class="col-resize"></span></th>
                             <th style="width: 68px;" data-column-key="stock">当前库存<span class="col-resize"></span></th>
                             <th style="width: 72px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
-                            <th style="width: 76px;" data-column-key="estimated_price"{% if not price_dimension_enabled %} hidden{% endif %}>预估单价<span class="col-resize"></span></th>
-                            <th style="width: 80px;" class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}>预估金额<span class="col-resize"></span></th>
+{% if not reading or price_dimension_enabled %}                            <th style="width: 76px;" data-column-key="estimated_price"{% if not price_dimension_enabled %} hidden{% endif %}>预估单价<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th style="width: 80px;" class="amount-col" data-column-key="estimated_amount"{% if not price_dimension_enabled %} hidden{% endif %}>预估金额<span class="col-resize"></span></th>{% endif %}
                             <th style="width: 102px;" data-column-key="supplier">推荐供应商<span class="col-resize"></span></th>
                             <th style="width: 104px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
                             <th style="width: 108px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
                             <th style="width: 110px;" data-column-key="remark">备注<span class="col-resize"></span></th>
+                        {% block line_columns %}{% endblock %}
                         </tr>
                     </thead>
                     <tbody id="materialTableBody">
+                    {% block document_rows %}{% endblock %}
                     </tbody>
+{% block document_totals %}
                     <tfoot>
                         <tr class="total-row">
                             <td colspan="8" class="text-end"><strong>合计：</strong></td>
@@ -234,11 +274,15 @@
                             <td colspan="4"></td>
                         </tr>
                     </tfoot>
+{% endblock %}
                 </table>
             </div>
+            {% if not reading %}
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:5;" data-quantity-summary="materialTable" data-quantity-selector=".quantity" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
-            </fieldset>
+            {% endif %}
+            </div>
         </form>
+{% endblock %}
     </div>
 </div>
 {% endblock %}

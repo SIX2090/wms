@@ -313,6 +313,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract')
     @login_required
     def subcontract_list(*, navigation=False):
+        from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'processing', 'completed', 'cancelled'))
         deadline_start = parse_date_value(request.args.get('deadline_start'))
@@ -349,7 +350,7 @@ def register_subcontract_routes(app):
             'deadline_start': deadline_start.strftime('%Y-%m-%d') if deadline_start else '',
             'deadline_end': deadline_end.strftime('%Y-%m-%d') if deadline_end else '',
         }
-        return render_template('subcontract.html', orders=orders, pagination=pagination, suppliers=suppliers, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page,
+        return render_template('subcontract.html', today=date.today(), orders=orders, pagination=pagination, suppliers=suppliers, filters=filters, sort_by=sort_by, sort_order=sort_order, per_page=per_page,
                                warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse())
 
     @app.route('/subcontract/progress')
@@ -2050,6 +2051,12 @@ def register_subcontract_routes(app):
     def subcontract_issue_detail_fragment(id):
         from markupsafe import escape as html_escape
         issue = SubcontractIssue.query.get_or_404(id)
+        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
+                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
+                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
+            return render_template('subcontract_issue.html', caption='委外发料单',
+                                   number=issue.issue_no, module='subcontract_issue',
+                                   movement=issue, location_management_enabled=location_management_enabled())
         rows = [
             f'<p class="mb-2">发料单号：{html_escape(issue.issue_no)}</p>',
             '<div class="table-responsive"><table class="table table-sm table-bordered mb-0" data-detail-sort>',
@@ -2068,12 +2075,6 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
-        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
-                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
-                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
-            return render_template('subcontract_movement_detail.html', caption='委外发料单',
-                                   number=issue.issue_no, module='subcontract_issue',
-                                   movement=issue, rows=rows[1:])
         rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_issue/{issue.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']
@@ -2817,6 +2818,13 @@ def register_subcontract_routes(app):
         from services.price_visibility import PricePurpose, can_expose_price
         receive = SubcontractReceive.query.get_or_404(id)
         show_price = can_expose_price(PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled())
+        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
+                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
+                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
+            return render_template('subcontract_receive.html', caption='委外收货单',
+                                   number=receive.receive_no, module='subcontract_receive',
+                                   movement=receive, location_management_enabled=location_management_enabled(),
+                                   show_price=show_price)
         fee_headers = (
             '<th class="text-end">单位加工费</th><th class="text-end">加工费金额</th>' if show_price else ''
         )
@@ -2843,12 +2851,6 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
-        if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
-                (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
-                 request.headers.get('X-Requested-With') != 'XMLHttpRequest')):
-            return render_template('subcontract_movement_detail.html', caption='委外收货单',
-                                   number=receive.receive_no, module='subcontract_receive',
-                                   movement=receive, rows=rows[1:])
         rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_receive/{receive.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']

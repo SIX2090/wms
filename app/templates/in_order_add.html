@@ -25,7 +25,23 @@
 </style>
 {% endblock %}
 
-{% set document_layout = 'form' %}
+{% set reading = document_layout|default('form') == 'view' %}
+{% if reading %}
+{% set order_id = order.id %}
+{% set order_no = order.order_no %}
+{% set order_date = order.date %}
+{% set business_type = order.business_type %}
+{% set default_business_type = business_type %}
+{% set is_product_in = business_type == '产品入库' %}
+{% set is_sales_return = business_type == '销售退货入库' %}
+{% set is_other_in = business_type == '其他入库' %}
+{% set party_field = 'customer_id' if is_sales_return or is_other_in else 'supplier_id' %}
+{% set party_label = '退货客户' if is_sales_return else ('客户' if is_other_in else '供应商') %}
+{% set selected_parties = [order.customer] if party_field == 'customer_id' and order.customer else ([order.supplier] if party_field == 'supplier_id' and order.supplier else []) %}
+{% set default_purpose = order.purpose %}
+{% set prefill = order %}
+{% endif %}
+{% set document_layout = document_layout|default('form') %}
 {% block content %}
 {% if is_other_in and can_create_in %}
 {% with toolbar_mode='in', return_list_url=return_list_url or '/other_in_order', order_id=order_id, order_no=order_no %}
@@ -71,15 +87,16 @@
 {% endif %}
 <div class="card">
     <div class="card-body">
-        <form method="dialog" id="addForm">
-            {% if not can_create_in %}<fieldset disabled>{% endif %}
+        {% block document_form %}
+        <form method="dialog" id="addForm" data-sheet-form>
+            {% if reading or not can_create_in %}<fieldset disabled>{% endif %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" data-draft-ignore="1" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" data-draft-ignore="1" name="order_no" value="{{ order_no }}">
             <input type="hidden" name="business_type" value="{{ business_type or ('产品入库' if is_product_in else '采购入库') }}">
             <input type="hidden" name="purpose" value="{{ default_purpose or '' }}">
             
-            <div class="row mb-3">
+            <div class="row mb-3" data-sheet-fields>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">单据编号</label>
@@ -104,7 +121,7 @@
                     <div class="mb-2">
                         <label class="form-label">{{ party_label or '供应商' }}{% if is_other_in %}<span class="text-muted">（有客供料时必填）</span>{% elif not supplier_required %}<span class="text-muted">（可选）</span>{% endif %}</label>
                         <div class="supplier-input" style="position:relative;">
-                            <input type="text" id="supplierSearch" placeholder="搜索{{ party_label or '供应商' }}..." autocomplete="off" value="{% set selected_party_id = prefill.customer_id if party_field == 'customer_id' else prefill.supplier_id %}{% for party in suppliers if party.id|string == selected_party_id|string %}{{ party.name }}{% endfor %}" style="width:100%;border:1px solid #d9d9d9;padding:6px 10px;border-radius:4px;font-size:13px;">
+                            <input type="text" id="supplierSearch" placeholder="搜索{{ party_label or '供应商' }}..." autocomplete="off" value="{% set selected_party_id = prefill.customer_id if party_field == 'customer_id' else prefill.supplier_id %}{% for party in (selected_parties if reading else suppliers) if party.id|string == selected_party_id|string %}{{ party.name }}{% endfor %}" style="width:100%;border:1px solid #d9d9d9;padding:6px 10px;border-radius:4px;font-size:13px;">
                             <div id="supplierDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;min-width:100%;max-height:200px;overflow-y:auto;background:white;border:1px solid #d9d9d9;border-radius:4px;z-index:9999;box-shadow:0 2px 8px rgba(0,0,0,0.15);margin-top:2px;"></div>
                         </div>
                     </div>
@@ -115,9 +132,10 @@
                         <label class="form-label">仓库 <span class="text-danger">*</span></label>
                         <select class="form-select" name="warehouse_id" data-master-options="warehouse" data-master-active-only required>
                             <option value="">请选择仓库</option>
+                            {% if reading %}<option selected>{{ order.warehouse or '-' }}</option>{% else %}
                             {% for warehouse in warehouses %}
                             <option value="{{ warehouse.id }}" {% if (prefill and prefill.warehouse == warehouse.name) or (not (prefill and prefill.warehouse) and default_warehouse and default_warehouse.id == warehouse.id) %}selected{% endif %}>{{ warehouse.name }}</option>
-                            {% endfor %}
+                            {% endfor %}{% endif %}
                         </select>
                     </div>
                 </div>
@@ -138,7 +156,7 @@
                     <input class="form-control" name="project_name" maxlength="200" value="{{ prefill.project_name or '' }}">
                 </div></div>
                 {% endif %}
-                <div class="col-md-3" id="locationFieldWrap"{% if not location_management_enabled %} hidden{% endif %}>
+                <div class="col-md-3" id="locationFieldWrap"{% if not location_management_enabled and not (reading and order.location) %} hidden{% endif %}>
                     <div class="mb-2">
                         <label class="form-label">库位 <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" name="location" maxlength="100"
@@ -169,7 +187,85 @@
                     </div>
                 </div>
                 {% endif %}
+                {% if order %}
+                <div class="info-item">
+                    <span class="info-label">用途</span>
+                    <span class="info-value">{{ order.purpose or '-' }}</span>
+                </div>
+                {% if not is_product_in %}
+                <div class="info-item">
+                    <span class="info-label">合同编号</span>
+                    {% set number, project = document_terms(order) %}
+                    <span class="info-value">{{ number }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">工程名称</span>
+                    <span class="info-value">{{ project }}</span>
+                </div>
+                <div class="info-item">
+                {% endif %}
+                {% if reading or order.business_type not in ['销售退货入库', '产品入库'] %}
+                {% if order.business_type == '销售退货入库' %}
+                <div class="small">
+                  原销售出库
+                  {% for link in (return_shipment_lines|default({})).values()|unique(attribute='source_document_id') %}
+                  <a href="{{ url_for('out_order_detail', id=link.source_document_id) }}" target="_blank" rel="noopener">{{ link.source_document_no }}</a>
+                  {% else %}<span class="text-warning">来源待核</span>{% endfor %}
+                </div>
+                {% endif %}
+                {% if order.business_type == '销售退货入库' %}
+                <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
+                    {% for source in sales_return_sources %}
+                    {% if source.id %}<a href="{{ url_for('sales_order_detail', id=source.id) }}" target="_blank" rel="noopener">{{ source.order_no }}</a>{% else %}{{ source.order_no }}{% endif %}{{ '、' if not loop.last else '' }}
+                    {% else %}-{% endfor %}
+                </span></div>
+                {% elif order.business_type == '产品入库' %}
+                {% if order.source_work_order %}
+                <div class="info-item"><span class="info-label">来源工单</span><span class="info-value">
+                    <a href="{{ url_for('work_order_detail', id=order.source_work_order.id) }}" target="_blank" rel="noopener">{{ order.source_work_order.work_order_no }}</a>
+                </span></div>
+                {% endif %}
+                {% if finished_sales_line or finished_sales_error %}
+                <div class="info-item"><span class="info-label">原销售订单</span><span class="info-value">
+                    {% if finished_sales_line %}
+                    <a href="{{ url_for('sales_order_detail', id=finished_sales_line.sales_order_id, _anchor='sales-item-' ~ finished_sales_line.id) }}" target="_blank" rel="noopener">{{ finished_sales_line.sales_order.order_no }}</a>
+                    {% else %}{{ finished_sales_error }}{% endif %}
+                </span></div>
+                {% endif %}
+                {% else %}
+                <div class="info-item">
+                    <span class="info-label">来源采购单</span>
+                    <span class="info-value">
+                        {% if order.source_purchase_order %}
+                        <a href="{{ url_for('purchase_order_detail', id=order.source_purchase_order.id) }}" target="_blank" rel="noopener">{{ order.source_purchase_order.order_no }}</a>
+                        {% else %}
+                        -
+                        {% endif %}
+                    </span>
+                </div>
+                {% endif %}
+                {% endif %}
+                <div class="info-item">
+                    <span class="info-label">操作人</span>
+                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
+                </div>
+                {% if price_dimension_enabled %}
+                <div class="info-item">
+                    <span class="info-label">总金额</span>
+                    <span class="info-value amount" id="detailHeaderTotalAmount">¥{{ "%.2f"|format(order.items|sum(attribute='amount', start=0)) }}</span>
+                </div>
+                {% endif %}
+                <div class="info-item">
+                    <span class="info-label">创建时间</span>
+                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
+                </div>
+{% endif %}
             </div>
+            {% if reading or not can_create_in %}</fieldset>{% endif %}
+            <div class="order-table-container">
+            {% if reading %}
+                {% block line_actions %}{% endblock %}
+            {% else %}
 
             <div id="inOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
                 <div class="wms-validation-panel-title">请先处理以下问题</div>
@@ -212,13 +308,14 @@
                 </div>
             </details>
             
-            <div class="table-responsive">
-                <table id="materialTable">
+            {% endif %}
+            <div class="table-responsive"{% if reading %} data-quantity-summary="materialTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field"{% endif %}>
+                <table id="materialTable" data-sheet-lines{% if reading %} class="table order-table mb-0"{% if order.business_type != '产品入库' %} data-detail-sort{% endif %} data-business-type="{{ order.business_type }}"{% if order.business_type == '销售退货入库' %} data-field-settings-key="sales_return_detail_v1"{% endif %}{% if order.business_type == '产品入库' %} data-field-settings-key="product_in_order_detail_v1"{% endif %}{% endif %}>
                     <thead>
-                        <tr>
+                    <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
                             <th data-column-key="material_code" style="width: 150px;">物料编码<span class="col-resize"></span></th>
-                            {% if is_product_in %}<th data-column-key="box_no" style="width: 140px;">箱体编号<span class="col-resize"></span></th>{% endif %}
+                            {% if is_product_in or (reading and is_sales_return) %}<th data-column-key="box_no" style="width: 140px;">{{ '原退箱体编号' if is_sales_return else '箱体编号' }}<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="brand" style="width: 100px;">品牌<span class="col-resize"></span></th>
                             <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
                             <th data-column-key="spec" style="width: 100px;">规格<span class="col-resize"></span></th>
@@ -227,16 +324,26 @@
                             {% if price_dimension_enabled %}<th data-column-key="price" style="width: 100px;">单价<span class="col-resize"></span></th>{% endif %}
                             {% if price_dimension_enabled %}<th data-column-key="amount" style="width: 100px;" class="amount-col">金额<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="stock" style="width: 90px;">当前库存<span class="col-resize"></span></th>
-                            <th data-column-key="batch_no" style="width: 120px;">批次号<span class="col-resize"></span></th>
+                            <th data-column-key="batch_no"{% if reading and not show_batch_col %} class="d-none"{% endif %} style="width: 120px;">批次号<span class="col-resize"></span></th>
                             <th data-column-key="expiry_date" style="width: 130px;">有效期<span class="col-resize"></span></th>
                             {% if is_other_in %}<th data-column-key="is_customer_supplied" style="width: 72px;" class="text-center">客供<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="contract_no" style="width: 140px;">合同编号<span class="col-resize"></span></th>
                             <th data-column-key="project_name" style="width: 180px;">工程名称<span class="col-resize"></span></th>
                             <th data-column-key="remark" style="width: 180px;">备注<span class="col-resize"></span></th>
-                        </tr>
+                        {% if business_type not in ['产品入库', '销售退货入库'] %}
+                        <th class="resizable-th" data-col="colSourcePo" data-column-key="colSourcePo">来源采购单</th>
+                        <th class="text-end resizable-th" data-col="colSourceQty" data-column-key="colSourceQty">采购数量</th>
+                        <th class="text-end resizable-th" data-col="colSourcePushed" data-column-key="colSourcePushed">已下推</th>
+                        <th class="text-end resizable-th" data-col="colSourceCompleted" data-column-key="colSourceCompleted">已入库</th>
+                        <th class="resizable-th" data-col="colSourceStatus" data-column-key="colSourceStatus">来源状态</th>
+                        {% endif %}
+                        {% block line_columns %}{% endblock %}
+                    </tr>
                     </thead>
                     <tbody id="materialTableBody">
+                    {% block document_rows %}{% endblock %}
                     </tbody>
+                    {% block document_totals %}
                     <tfoot>
                         <tr class="total-row" data-total-row="true">
                             <td data-column-key="row_no"></td>
@@ -256,17 +363,26 @@
                             <td data-column-key="contract_no"></td>
                             <td data-column-key="project_name"></td>
                             <td data-column-key="remark"></td>
+                            {% if business_type not in ['产品入库', '销售退货入库'] %}
+                            {% for key in ['colSourcePo', 'colSourceQty', 'colSourcePushed', 'colSourceCompleted', 'colSourceStatus'] %}
+                            <td data-column-key="{{ key }}"></td>
+                            {% endfor %}
+                            {% endif %}
                         </tr>
                     </tfoot>
+                    {% endblock %}
                 </table>
             </div>
+            {% if not reading %}
             <div class="quantity-summary wms-sticky-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector="{{ '.material-name' if is_product_in else '.material-code' }}">
                 <span class="me-3 text-muted">有效行数：<strong id="stickyLineCount" class="text-dark">0</strong> 行</span>
                 <span>数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span>
                 {% if price_dimension_enabled %}<span class="ms-3 wms-price-col">金额合计：<strong id="stickyTotalAmount" class="text-danger">¥0.00</strong></span>{% endif %}
             </div>
-            {% if not can_create_in %}</fieldset>{% endif %}
+            {% endif %}
+            </div>
         </form>
+        {% endblock %}
     </div>
 </div>
 {% endblock %}

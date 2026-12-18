@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "sales_order_add.html" %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 
@@ -87,183 +87,7 @@
 
 <div class="card">
     <div class="card-body">
-        <form id="editForm">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div class="row mb-3">
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">订单编号</label>
-                        <input type="text" class="form-control" name="order_no" value="{{ order.order_no }}" readonly>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">订单日期</label>
-                        <input type="date" class="form-control" name="date" value="{{ order.date.isoformat() if order.date else '' }}" required>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">客户</label>
-                        <select class="form-select" name="customer_id" data-master-options="customer" data-master-caption="code" required>
-                            <option value="">请选择客户</option>
-                            {% for customer in customers %}
-                            <option value="{{ customer.id }}" {% if order.customer_id == customer.id %}selected{% endif %}>{{ customer.code }} - {{ customer.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">交货日期</label>
-                        <input type="date" class="form-control" name="delivery_date" value="{{ order.delivery_date.isoformat() if order.delivery_date else '' }}">
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">发货仓库</label>
-                        {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID)；
-                           原 option 无 value 属性，提交的是文本名称。 #}
-                        <select class="form-select" name="warehouse_id" data-master-options="warehouse" required>
-                            <option value="">请选择</option>
-                            {% for warehouse in warehouses %}
-                            <option value="{{ warehouse.id }}" {% if order.warehouse_id == warehouse.id or order.warehouse == warehouse.name %}selected{% endif %}>{{ warehouse.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">业务员</label>
-                        <select class="form-select" name="salesperson_id" data-master-options="employee" data-master-caption="position">
-                            <option value="">请选择</option>
-                            {% for emp in employees %}
-                            <option value="{{ emp.id }}" {% if order.salesperson_id == emp.id %}selected{% endif %}>{{ emp.name }}{% if emp.position %} - {{ emp.position }}{% endif %}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">项目号</label>
-                        <input type="text" class="form-control" name="project_no" value="{{ order.project_no or '' }}" placeholder="可选">
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">币别</label>
-                        <select class="form-select" name="currency">
-                            <option value="CNY" {% if order.currency == 'CNY' or not order.currency %}selected{% endif %}>CNY 人民币</option>
-                            <option value="USD" {% if order.currency == 'USD' %}selected{% endif %}>USD 美元</option>
-                            <option value="EUR" {% if order.currency == 'EUR' %}selected{% endif %}>EUR 欧元</option>
-                            <option value="HKD" {% if order.currency == 'HKD' %}selected{% endif %}>HKD 港币</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="mb-2">
-                        <label class="form-label">结算方式</label>
-                        <select class="form-select" name="settlement_method">
-                            <option value="">请选择</option>
-                            {% for m in ['现结', '月结30天', '月结60天', '月结90天', '预付'] %}
-                            <option {% if order.settlement_method == m %}selected{% endif %}>{{ m }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-12">
-                    <div class="mb-2">
-                        <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2">{{ order.remark or '' }}</textarea>
-                    </div>
-                </div>
-            </div>
-
-            <div id="salesOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
-                <div class="wms-validation-panel-title">请先处理以下问题</div>
-                <ol id="salesOrderValidationList" class="wms-validation-list"></ol>
-            </div>
-            <div id="entryStatus" style="font-size:12px;color:#b45309;min-height:18px;margin-bottom:8px;"></div>
-
-            <div class="tplus-toolbar mb-3">
-                <button type="button" class="btn btn-primary" id="addRowBtn">
-                    <i class="bi bi-plus"></i> 添加物料
-                </button>
-                <button type="button" class="btn btn-outline-primary" id="copyRowBtn">
-                    <i class="bi bi-files"></i> 复制上一行
-                </button>
-                <button type="button" class="btn btn-outline-success" id="pasteBtn">
-                    <i class="bi bi-clipboard"></i> 粘贴导入
-                </button>
-                <button type="button" class="btn btn-outline-info" id="recentBtn">
-                    <i class="bi bi-clock-history"></i> 最近使用
-                </button>
-                <button type="button" class="btn btn-outline-warning" id="saveTemplateBtn">
-                    <i class="bi bi-bookmark"></i> 存为模板
-                </button>
-                <select id="templateSelect" class="form-select" style="width:auto;min-width:140px;">
-                    <option value="">选择模板...</option>
-                </select>
-                <button type="button" class="btn btn-outline-secondary" id="refreshMaterialsBtn" title="刷新物料列表">
-                    <i class="bi bi-arrow-clockwise"></i> 刷新物料
-                </button>
-                <button type="button" class="btn btn-outline-dark" id="batchUpdateBtn">
-                    <i class="bi bi-pencil-square"></i> 批量修改
-                </button>
-                <button type="button" class="btn btn-outline-secondary" id="columnSettingsBtn">
-                    <i class="bi bi-layout-three-columns"></i> 栏目设置
-                </button>
-            </div>
-
-            <div class="table-responsive">
-                <table id="materialTable" data-prices="{{ 1 if price_dimension_enabled else 0 }}">
-                    <thead>
-                        <tr>
-                            <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
-                            <th data-column-key="material_code" style="width: 150px;">物料编码<span class="col-resize"></span></th>
-                            <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
-                            <th data-column-key="spec" style="width: 100px;">规格<span class="col-resize"></span></th>
-                            <th data-column-key="unit" style="width: 70px;">单位<span class="col-resize"></span></th>
-                            <th data-column-key="quantity" style="width: 100px;">数量<span class="col-resize"></span></th>
-                            <th data-column-key="price" style="width: 100px;">含税单价<span class="col-resize"></span></th>
-                            <th data-column-key="tax_rate" style="width: 90px;">税率<span class="col-resize"></span></th>
-                            <th data-column-key="untaxed" style="width: 110px;" class="amount-col">未税金额<span class="col-resize"></span></th>
-                            <th data-column-key="tax" style="width: 110px;" class="amount-col">税额<span class="col-resize"></span></th>
-                            <th data-column-key="included" style="width: 110px;" class="amount-col">含税金额<span class="col-resize"></span></th>
-                            <th data-column-key="batch_no" style="width: 120px;">批次号<span class="col-resize"></span></th>
-                            <th data-column-key="serial_no" style="width: 120px;">序列号<span class="col-resize"></span></th>
-                            <th data-column-key="contract_no" style="width: 140px;">合同编号<span class="col-resize"></span></th>
-                            <th data-column-key="project_name" style="width: 180px;">工程名称<span class="col-resize"></span></th>
-                            <th data-column-key="remark" style="width: 180px;">备注<span class="col-resize"></span></th>
-                        </tr>
-                    </thead>
-                    <tbody id="materialTableBody"></tbody>
-                    <tfoot>
-                        <tr class="total-row" data-total-row="true">
-                            <td data-column-key="row_no" class="row-num"></td>
-                            <td data-column-key="material_code"></td>
-                            <td data-column-key="material_name"></td>
-                            <td data-column-key="spec"></td>
-                            <td data-column-key="unit"></td>
-                            <td data-column-key="quantity"></td>
-                            <td data-column-key="price"></td>
-                            <td data-column-key="tax_rate" class="text-end"><strong>合计：</strong></td>
-                            <td data-column-key="untaxed" class="amount-col"><strong id="totalUntaxed" class="total-amount">0.00</strong></td>
-                            <td data-column-key="tax" class="amount-col"><strong id="totalTax" class="total-amount">0.00</strong></td>
-                            <td data-column-key="included" class="amount-col"><strong id="totalIncluded" class="total-amount">0.00</strong></td>
-                            <td data-column-key="batch_no"></td>
-                            <td data-column-key="serial_no"></td>
-                            <td data-column-key="contract_no"></td>
-                            <td data-column-key="project_name"></td>
-                            <td data-column-key="remark"></td>
-                        </tr>
-                    </tfoot>
-                </table>
-            </div>
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
-            {% set availability_order = order %}
-            {% include 'sales_availability.html' %}
-        </form>
+        {{ self.document_form() }}
     </div>
 </div>
 
@@ -474,7 +298,7 @@
                 ? (dropdown.querySelector('.material-dropdown-item.active') || dropdown.querySelector('.material-dropdown-item'))
                 : null;
             if (activeItem && isCodeInput) { selectMaterial(row, activeItem.dataset.code); return; }
-            var fields = Array.from(document.querySelectorAll('#editForm input:not([type="hidden"]):not([readonly]), #editForm select, #editForm textarea'));
+            var fields = Array.from(document.querySelectorAll('#addForm input:not([type="hidden"]):not([readonly]), #addForm select, #addForm textarea'));
             var index = fields.indexOf(event.target);
             var next = fields[index + 1];
             if (next) { next.focus(); if (next.select) next.select(); return; }
@@ -1059,7 +883,7 @@
     if (window.WMS && window.WMS.DocumentDraft) {
         window.salesOrderEditDraftGuard = window.WMS.DocumentDraft.attach({
             scope: 'sales_order:edit:' + orderId,
-            form: 'editForm',
+            form: 'addForm',
             bodyId: 'materialTableBody',
             createRow: function() { return addRow(); },
             renumberRows: renumber,
@@ -1078,5 +902,45 @@
 })();
 </script>
 
+
+{% endblock %}
+
+{% block sales_entry_actions %}
+
+            <div id="salesOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
+                <div class="wms-validation-panel-title">请先处理以下问题</div>
+                <ol id="salesOrderValidationList" class="wms-validation-list"></ol>
+            </div>
+            <div id="entryStatus" style="font-size:12px;color:#b45309;min-height:18px;margin-bottom:8px;"></div>
+
+            <div class="tplus-toolbar mb-3">
+                <button type="button" class="btn btn-primary" id="addRowBtn">
+                    <i class="bi bi-plus"></i> 添加物料
+                </button>
+                <button type="button" class="btn btn-outline-primary" id="copyRowBtn">
+                    <i class="bi bi-files"></i> 复制上一行
+                </button>
+                <button type="button" class="btn btn-outline-success" id="pasteBtn">
+                    <i class="bi bi-clipboard"></i> 粘贴导入
+                </button>
+                <button type="button" class="btn btn-outline-info" id="recentBtn">
+                    <i class="bi bi-clock-history"></i> 最近使用
+                </button>
+                <button type="button" class="btn btn-outline-warning" id="saveTemplateBtn">
+                    <i class="bi bi-bookmark"></i> 存为模板
+                </button>
+                <select id="templateSelect" class="form-select" style="width:auto;min-width:140px;">
+                    <option value="">选择模板...</option>
+                </select>
+                <button type="button" class="btn btn-outline-secondary" id="refreshMaterialsBtn" title="刷新物料列表">
+                    <i class="bi bi-arrow-clockwise"></i> 刷新物料
+                </button>
+                <button type="button" class="btn btn-outline-dark" id="batchUpdateBtn">
+                    <i class="bi bi-pencil-square"></i> 批量修改
+                </button>
+                <button type="button" class="btn btn-outline-secondary" id="columnSettingsBtn">
+                    <i class="bi bi-layout-three-columns"></i> 栏目设置
+                </button>
+            </div>
 
 {% endblock %}

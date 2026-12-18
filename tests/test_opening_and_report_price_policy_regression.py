@@ -152,7 +152,8 @@ def test_opening_maintenance_requires_exact_account_role(policy_env, role, page)
         assert detail.status_code == 200
         html = detail.get_data(as_text=True)
         assert '45.67' not in html and '456.7' not in html
-        assert 'openingStockReadTable' in html and 'saveDocument()' not in html
+        assert 'id="openingGrid"' in html and 'saveDocument()' not in html
+        assert 'id="openingStockReadTable"' not in html and 'disabled id="headerDocDate"' in html
     assert client.post('/opening_stock/save', json={}).status_code == 403
 
 

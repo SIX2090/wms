@@ -615,6 +615,7 @@ def register_purchase_order_routes(app):
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         return render_template(
             'purchase_order_add.html',
+            status_label=purchase_order_status_label,
             order=order,
             order_id=order.id,
             order_no=order.order_no,

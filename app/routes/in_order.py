@@ -969,6 +969,31 @@ def register_in_order_routes(
             default_warehouse=get_default_warehouse(),
         )
 
+    def _receipt_execution(order):
+        source_purchase_orders = {}
+        for item in order.items:
+            source_item = item.source_purchase_order_item
+            if source_item and source_item.purchase_order:
+                source_purchase_orders[source_item.purchase_order.id] = source_item.purchase_order
+        return {
+            purchase_order_id: build_purchase_order_execution(purchase_order)
+            for purchase_order_id, purchase_order in source_purchase_orders.items()
+        }
+
+    def _receipt_source_fields(item, execution):
+        source = item.source_purchase_order_item
+        if not source or not source.purchase_order:
+            return None
+        po = source.purchase_order
+        row = execution.get(po.id, {}).get(source.id, {})
+        return {
+            'purchase_order_no': po.order_no,
+            'quantity': row.get('order_quantity', source.quantity),
+            'completed_quantity': row.get('completed_quantity', 0),
+            'pushed_quantity': row.get('pushed_quantity', 0),
+            'status': row.get('status', ''),
+        }
+
     @app.route('/in_order/<int:id>')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
@@ -987,19 +1012,11 @@ def register_in_order_routes(
             joinedload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit),
             joinedload(InOrder.items).joinedload(InOrderItem.source_purchase_order_item).joinedload(PurchaseOrderItem.purchase_order),
         ).get_or_404(id)
-        source_purchase_orders = {}
-        for item in order.items:
-            source_item = item.source_purchase_order_item
-            if source_item and source_item.purchase_order:
-                source_purchase_orders[source_item.purchase_order.id] = source_item.purchase_order
+        purchase_order_execution = _receipt_execution(order)
         return_shipment_lines = {}
         if order.business_type == '销售退货入库':
             from services.sales_returns import sales_return_links
             return_shipment_lines = {link.target_item_id: link for link in sales_return_links(order)}
-        purchase_order_execution = {
-            purchase_order_id: build_purchase_order_execution(purchase_order)
-            for purchase_order_id, purchase_order in source_purchase_orders.items()
-        }
         can_edit_header = order.status == 'pending' and current_user.role in ('admin', 'warehouse')
         suppliers = Supplier.query.order_by(Supplier.name.asc(), Supplier.id.asc()).all() if can_edit_header else []
         customers = Customer.query.order_by(Customer.name.asc(), Customer.id.asc()).all() if can_edit_header else []
@@ -1566,6 +1583,7 @@ def register_in_order_routes(
         )
         order_date = datetime.now().strftime('%Y-%m-%d')
         prices_visible = price_dimension_enabled()
+        execution = _receipt_execution(order) if order else {}
         return render_template('in_order_add.html', order=order,
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
                                  Contract.contract_no, Contract.project_name, Contract.remark
@@ -1613,6 +1631,7 @@ def register_in_order_routes(
                                  'is_customer_supplied': bool(item.is_customer_supplied),
                                  'material_code': item.material.code,
                                  'source_purchase_order_item_id': item.source_purchase_order_item_id,
+                                 'receipt_source': _receipt_source_fields(item, execution),
                                  'quantity': item.quantity,
                                  **({'price': item.price} if prices_visible else {}),
                                  # BUG-2026-09-21-003：行级批次号/有效期必须随编辑回填，

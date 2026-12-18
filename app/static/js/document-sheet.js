@@ -198,7 +198,7 @@
     };
     function columns(grid,key,page,body) {
         const head = grid.tHead?.rows[0];
-        if (!head || !lineOrder[key] || !['itemTable','materialTable'].includes(grid.id)) return;
+        if (!head || !lineOrder[key] || grid.id !== 'materialTable') return;
         const kind = page.dataset.kind || grid.dataset.businessType || body.querySelector('[name="business_type"]')?.value || '';
         grid.dataset.sheetColumns = key + ':' + kind;
         const order = lineOrder[key].split(' ');
@@ -206,20 +206,8 @@
         headers.forEach((cell,i) => {
             const text = cell.textContent.trim();
             const name = ({'序':'序号','采购数量':'数量','订单数量':'数量'})[text] || text;
-            const rank = order.indexOf(name);
-            if (rank >= 0 && !headers.some(h => h.dataset.sheetColumn === name)) cell.dataset.sheetColumn = name;
-            cell.dataset.sheetRank = rank < 0 ? order.length + i : rank;
+            if (order.includes(name) && !headers.some(h => h.dataset.sheetColumn === name)) cell.dataset.sheetColumn = name;
         });
-        // Reorder only the read-only cells. Leave source identifiers and action
-        // controls on the original DOM nodes for exports, labels and workflow actions.
-        if (grid.id !== 'itemTable' || (grid.querySelector('.editable-cell') &&
-            !body.querySelector('a[href*="order_id="],a[href*="/edit"]'))) return;
-        const indices = headers.map((_,i)=>i).sort((a,b)=>Number(headers[a].dataset.sheetRank)-Number(headers[b].dataset.sheetRank));
-        for (const row of grid.rows) {
-            const cells = Array.from(row.cells);
-            if (cells.length !== headers.length || cells.some(c=>c.colSpan!==1)) continue;
-            indices.forEach(i=>row.appendChild(cells[i]));
-        }
     }
 
     // Store preferences by business type and logical field, independently of
@@ -261,47 +249,11 @@
 
     function prepare(body, key, page) {
         const existing = page.dataset.layout === 'view';
-        let form = body.querySelector('#addForm,#editForm,#purchaseOrderForm,#docForm,#adjustmentForm,#sales-quote-form,' +
-            '#shipmentForm,#sales-return-form,#workOrderAddForm,#workOrderEditForm,.opening-doc,[data-sheet-form]');
-        let fields = body.querySelector('[data-sheet-fields]') || form?.querySelector('.row');
-        if (form && key.startsWith('subcontract') && !existing) {
-            const parts = form.querySelectorAll(':scope > .row,:scope > .form-group');
-            if (parts.length) {
-                fields = document.createElement('div');
-                parts[0].before(fields);
-                parts.forEach(group => {
-                    if (group.matches('.row')) {
-                        fields.append(...group.children);
-                        group.remove();
-                    } else fields.append(group);
-                });
-            }
-        }
+        const form = body.querySelector('#addForm,#editForm,#purchaseOrderForm,#docForm,#adjustmentForm,#sales-quote-form,' +
+            '#shipmentForm,#sales-return-form,#workOrderForm,.opening-doc,[data-sheet-form]');
+        const fields = body.querySelector('[data-sheet-fields]') || form?.querySelector('.row');
         let grid = body.querySelector('[data-sheet-lines]') || body.querySelector('#materialTable,#docTable,#adjustmentTable,#openingGrid,#openingStockReadTable,#mrpRequirements');
         if (!grid) grid = body.querySelector('#itemTable,#productTable') || form?.querySelector('table');
-        if (existing && fieldOrder[key] && !form?.hasAttribute('data-sheet-form')) {
-            fields = body.querySelector('.info-grid,.card-body > .row');
-            if (!fields && key.startsWith('subcontract_')) {
-                fields = body.querySelector('[data-movement-header]');
-                grid = body.querySelector('table');
-            }
-            if (fields && grid) {
-                form = document.createElement('form');
-                form.method = 'dialog';
-                const group = fields.closest('.order-info-card,.card') || fields;
-                const lineArea = grid.closest('.order-table-container') || grid.parentElement;
-                group.before(form);
-                form.append(fields);
-                if (group !== fields) {
-                    group.querySelector(':scope > .card-header,:scope > .card-header-custom')?.remove();
-                    if (!group.textContent.trim() && !group.querySelector('button,a,input')) group.remove();
-                }
-                if (!lineArea.querySelector('form') && !lineArea.closest('form')) {
-                    lineArea.querySelectorAll('button:not([type])').forEach(b=>b.type='button');
-                    form.append(lineArea);
-                }
-            }
-        }
         if (form) form.dataset.sheetForm = '';
         if (grid) {
             grid.dataset.sheetLines = '';

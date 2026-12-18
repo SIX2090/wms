@@ -50,7 +50,16 @@
 </style>
 {% endblock %}
 
-{% set document_layout = 'form' %}
+{% set document_layout = document_layout|default('form') %}
+{% set reading = document_layout == 'view' %}
+{% if reading %}
+{% set order_id = order.id %}
+{% set order_no = order.order_no %}
+{% set order_date = order.date %}
+{% set source_sales_order = order.source_sales_order %}
+{% set source_out_order = order.source_out_order %}
+{% endif %}
+
 {% block content %}
 {% if not order and can_edit_after_sale_out %}
 <div class="alert alert-info">手工售后出库会扣库存，但不抵扣退货待补数。客户退货需要补发时，请从
@@ -73,13 +82,14 @@
 
 <div class="card">
     <div class="card-body">
-        <form method="dialog" id="addForm">
-            <fieldset id="afterSaleOutFields" class="border-0 p-0 m-0" style="min-width:0" {% if not can_edit_after_sale_out %}disabled{% endif %}>
+{% block document_form %}
+        <form method="dialog" data-sheet-form id="addForm">
+            <fieldset id="afterSaleOutFields" class="border-0 p-0 m-0" style="min-width:0" {% if reading or not can_edit_after_sale_out %}disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
 
-            <div class="row mb-3">
+            <div class="row mb-3" data-sheet-fields>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label" for="afterSaleOrderNo">单据编号</label>
@@ -119,7 +129,8 @@
                         {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
                         <select id="afterSaleWarehouse" class="form-select" name="warehouse_id" required>
                             <option value="">请选择仓库</option>
-                            {% for warehouse in warehouses %}
+                            {% if reading %}<option selected>{{ order.warehouse or '-' }}</option>{% endif %}
+                            {% for warehouse in warehouses if not reading %}
                             <option value="{{ warehouse.id }}" {% if (order and (order.warehouse_id == warehouse.id or order.warehouse == warehouse.name)) or (not order or not order.warehouse) and default_warehouse and default_warehouse.id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>
                             {% endfor %}
                             {# 历史单据可能挂在已停用/已改名仓库上。名称不能当 ID 提交
@@ -167,7 +178,31 @@
                         <textarea id="afterSaleRemark" class="form-control" name="remark" rows="2">{{ (order.remark or '') if order else '' }}</textarea>
                     </div>
                 </div>
+                {% if order %}
+                {% set terms = document_terms(order) %}
+                <p><strong>原销售订单：</strong>{% if order.source_sales_order %}<a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>{% else %}-{% endif %}</p>
+                <p><strong>原销售出库：</strong>{% if order.source_out_order %}<a href="{{ url_for('out_order_detail', id=order.source_out_order.id) }}" target="_blank" rel="noopener">{{ order.source_out_order.order_no }}</a>{% else %}-{% endif %}</p>
+            <div class="col-md-3">
+                <p><strong>状态：</strong>
+                    {% if order.status == 'pending' %}
+                    <span class="badge bg-warning">待完成</span>
+                    {% elif order.status == 'completed' %}
+                    <span class="badge bg-success">已完成</span>
+                    {% else %}
+                    <span class="badge bg-secondary">未知</span>
+                    {% endif %}
+                </p>
             </div>
+            <div class="col-md-3">
+                <p><strong>操作人：</strong>{{ order.operator.username if order.operator else '-' }}</p>
+            </div>
+{% endif %}
+            </div>
+            </fieldset>
+            <div class="order-table-container">
+            {% if reading %}
+                {% block line_actions %}{% endblock %}
+            {% else %}
 
             <div id="afterSaleOutValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
                 <div class="wms-validation-panel-title">请先处理以下问题</div>
@@ -181,8 +216,9 @@
             </div>
             <div class="text-muted small mb-2">物料选择：↑↓ 切换候选，Enter 选中并录数量，Esc 关闭；{% if price_dimension_enabled %}数量回车到单价，单价回车到下一行。{% else %}数量回车到下一行。{% endif %}输入中文时回车仅确认汉字。</div>
 
+            {% endif %}
             <div class="table-responsive">
-                <table id="materialTable">
+                <table id="materialTable" data-sheet-lines class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
                     <thead>
                         <tr>
                             <th class="row-num" data-column-key="row_no">序号<span class="col-resize"></span></th>
@@ -198,9 +234,13 @@
                             <th style="width: 100px;" class="amount-col" data-column-key="amount">金额<span class="col-resize"></span></th>
 {% endif %}
                             <th style="width: 140px;" data-column-key="remark">备注<span class="col-resize"></span></th>
+                        {% block line_columns %}{% endblock %}
                         </tr>
                     </thead>
-                    <tbody id="materialTableBody"></tbody>
+                    <tbody id="materialTableBody">
+                    {% block document_rows %}{% endblock %}
+                    </tbody>
+{% block document_totals %}
 {% if price_dimension_enabled %}
                     <tfoot>
                         <tr>
@@ -210,12 +250,16 @@
                         </tr>
                     </tfoot>
 {% endif %}
+{% endblock %}
                 </table>
             </div>
+            {% if not reading %}
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
 
-            </fieldset>
+            {% endif %}
+            </div>
         </form>
+{% endblock %}
     </div>
 </div>
 <div class="modal fade" id="afterSaleSourceModal" tabindex="-1" aria-label="选择来源单据">

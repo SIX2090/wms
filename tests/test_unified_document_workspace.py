@@ -25,7 +25,15 @@ def test_edit_current_document_without_posting(query_case):
         form = workspace(c, path+'?mode=edit&order_id=1', 'form')
         assert form.select_one('[name=order_id]')['value'] == str(order.id)
         assert form.select_one('[name=order_no]')['value'] == order.order_no
-        assert workspace(c, path, 'view').select_one('#itemTable')
+        view = workspace(c, path, 'view')
+        assert view.select_one('#addForm fieldset[disabled] [name=date]')
+        assert view.select_one('#addForm #materialTable #materialTableBody')
+        assert not view.select_one('#itemTable')
+        for section in ('[data-sheet-fields] [name]', '#materialTable thead [data-column-key]'):
+            attr = 'name' if 'fields' in section else 'data-column-key'
+            keys = [el[attr] for el in form.select(section)]
+            assert keys
+            assert [el[attr] for el in view.select('#addForm ' + section) if el[attr] in keys] == keys
         assert order.status == 'pending'
     w.db.session.refresh(material)
     assert material.stock == stock
@@ -100,10 +108,123 @@ def test_sheet_turn_returns_only_current_authorized_controls(query_case):
         if mode:
             assert doc.select_one('#addForm [name=order_id]')['value'] == str(out.id)
         else:
-            assert doc.select_one('#itemTable')
+            assert doc.select_one('#addForm #materialTable')
     assert out.status == 'pending'
     user.role = 'sales'
     w.db.session.commit()
     denied = client.get(url + '?mode=edit', headers={**headers, 'Accept': 'application/json'})
     assert denied.status_code == 403
     assert b'id="wmsDocumentBody"' not in denied.data
+
+
+def test_all_movement_types_keep_entry_fields_on_original_url(query_case):
+    """Exercise real subtypes including return documents, not only default receipt/issue."""
+    client, _, warehouse, _, material = query_case[:5]
+    for kind in ('采购入库', '产品入库', '销售退货入库', '其他入库', '领料单', '销售出库', '采购退货出库', '其他出库'):
+        if kind.endswith('入库'):
+            order = w.InOrder(order_no='SHEET-' + kind, status='completed', date=date.today(),
+                              business_type=kind, warehouse=warehouse.name)
+            w.db.session.add(order)
+            w.db.session.flush()
+            w.db.session.add(w.InOrderItem(in_order_id=order.id, material_id=material.id,
+                                           quantity=1, price=1, amount=1))
+            w.db.session.commit()
+            path = '/in_order/'
+        else:
+            order = outbound(query_case, 'SHEET-' + kind, kind)
+            path = '/out_order/'
+        view = workspace(client, path + str(order.id), 'view')
+        assert view.select_one('#addForm [data-sheet-fields] [name=date]')['value'] == str(order.date)
+        assert view.select_one('#addForm [name=business_type]')['value'] == kind
+        grid = view.select_one('#addForm #materialTable')
+        keys = [th['data-column-key'] for th in grid.select('thead th')]
+        assert len(keys) == len(set(keys)) and 'quantity' in keys
+        assert grid.select_one('tbody [data-column-key=material_code]').get_text(strip=True) == material.code
+        for row in grid.select('tbody tr, tfoot tr'):
+            assert [td['data-column-key'] for td in row.select('td')] == keys, kind
+
+
+def test_movement_old_links_render_the_entry_controls_and_values(query_case):
+    import models as m
+    client, _, warehouse, _, material = query_case[:5]
+    supplier = query_case[7].supplier_id
+    order = m.SubcontractOrder(order_no='SHEET-SC', warehouse=warehouse.name, supplier_id=supplier)
+    w.db.session.add(order)
+    w.db.session.flush()
+    for kind, model, line in [('issue', m.SubcontractIssue, m.SubcontractIssueItem),
+                               ('receive', m.SubcontractReceive, m.SubcontractReceiveItem)]:
+        movement = model(subcontract_order_id=order.id, warehouse=warehouse.name,
+                         supplier_id=supplier, **{kind + '_no': 'SHEET-' + kind})
+        w.db.session.add(movement)
+        w.db.session.flush()
+        attrs = {kind + '_id': movement.id}
+        if kind == 'receive':
+            attrs.update(price=12.34, amount=61.70, scrap_quantity=1)
+        w.db.session.add(line(material_id=material.id, unit_id=material.unit_id, quantity=5,
+                              remark='合成委外行', **attrs))
+        w.db.session.commit()
+        path = '/subcontract_' + kind
+        new = workspace(client, path + '?mode=new', 'subcontract-new')
+        view = workspace(client, f'{path}/{movement.id}?full=1', 'view')
+        def names(doc):
+            return [n['name'] for n in doc.select('#addForm [name]') if n['name'] != 'price']
+        assert names(new) and names(new) == names(view)
+        assert view.select_one('#addForm fieldset[disabled] #itemTableBody')
+        assert float(view.select_one('#itemTableBody [name=quantity]')['value']) == 5
+        assert view.select_one('#itemTableBody [name=item_remark]')['value'] == '合成委外行'
+        if kind == 'receive':
+            assert float(view.select_one('#itemTableBody [name=scrap_quantity]')['value']) == 1
+            if not w.price_dimension_enabled():
+                assert not view.select_one('#addForm [name=price]')
+                assert '12.34' not in view.select_one('#addForm').get_text()
+
+
+def test_purchase_sales_and_production_use_the_same_form(query_case):
+    import models as m
+    client, _, warehouse, receipt, material = query_case[:5]
+    supplier = query_case[7].supplier_id
+    customer = m.Customer(name='单据表单测试客户', code='SHEET-C')
+    w.db.session.add(customer)
+    w.db.session.flush()
+    for key, order, form_id, item, attrs in (
+        ('purchase_order', m.PurchaseOrder(order_no='SHEET-PO', supplier_id=supplier),
+         'purchaseOrderForm', m.PurchaseOrderItem, {}),
+        ('purchase_request', m.PurchaseRequest(request_no='SHEET-REQ'),
+         'addForm', m.PurchaseRequestItem, dict(material_code=material.code, material_name=material.name)),
+        ('after_sale_out', m.AfterSaleOutOrder(order_no='SHEET-AF', warehouse=warehouse.name, customer_id=customer.id),
+         'addForm', m.AfterSaleOutOrderItem, dict(price=3, amount=6)),
+        ('sales', m.SalesOrder(order_no='SHEET-SO', customer_id=customer.id, warehouse=warehouse.name,
+                               warehouse_id=warehouse.id), 'addForm', m.SalesOrderItem, {}),
+        ('work_order', m.WorkOrder(work_order_no='SHEET-WO', material_id=material.id, planned_quantity=3,
+                                   issue_warehouse_id=warehouse.id, receipt_warehouse_id=receipt.id),
+         'workOrderForm', None, {}),
+        ('subcontract', m.SubcontractOrder(order_no='SHEET-SCO', supplier_id=supplier, warehouse=warehouse.name),
+         'addForm', None, {}),
+    ):
+        w.db.session.add(order)
+        w.db.session.flush()
+        if item:
+            field = {'sales':'sales_order', 'after_sale_out':'after_sale_out_order'}.get(key, key)
+            attrs[field + '_id'] = order.id
+            w.db.session.add(item(material_id=material.id, quantity=2, **attrs))
+        w.db.session.commit()
+        url = f'/{key}/{order.id}'
+        layout = 'shared' if key == 'work_order' else 'view'
+        new = workspace(client, '/' + key + ('?mode=new' if key == 'subcontract' else '/add'),
+                        'subcontract-new' if key == 'subcontract' else 'form')
+        read = workspace(client, url, layout)
+        edit = workspace(client, url + '?mode=edit', layout if key in ('work_order', 'subcontract') else 'form')
+        fields = []
+        for doc in (new, read, edit):
+            form = doc.select_one(f'#{form_id}[data-sheet-form]')
+            assert form, key
+            names = [n['name'] for n in form.select('[data-sheet-fields] [name]')]
+            assert names, key
+            fields.append(names)
+            if item:
+                assert form.select_one('#materialTable thead [data-column-key=quantity]')
+        assert fields[0] == fields[1] == fields[2], key
+        if item:
+            grid = read.select_one('#materialTable')
+            assert grid.select_one('tbody [data-column-key=quantity]'), key
+            assert len(grid.select('thead th')) == len(grid.select('tbody tr:first-child td')), key

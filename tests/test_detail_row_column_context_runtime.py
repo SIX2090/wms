@@ -55,9 +55,14 @@ def render_detail_fragment(env, source, fragment, **context):
 
 
 def render_detail_table(env, source, **context):
-    start = source.rindex('<table', 0, source.index('id="itemTable"'))
-    end = source.index('</table>', start) + len('</table>')
-    return TableParser(render_detail_fragment(env, source, source[start:end], **context))
+    from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
+    # Render the inherited form itself, including the real mode-specific row blocks.
+    loader = ChoiceLoader([DictLoader({'base.html': '{{ self.document_form() }}'}),
+                           FileSystemLoader(ROOT / 'app/templates')])
+    context.setdefault("current_user", SimpleNamespace(role="admin"))
+    html = env.overlay(loader=loader).from_string(source).render(csrf_token=lambda: '', **context)
+    start = html.rindex('<table', 0, html.index('id="materialTable"'))
+    return TableParser(html[start:html.index('</table>', start) + len('</table>')])
 
 
 @pytest.mark.parametrize('page,business,customer', [

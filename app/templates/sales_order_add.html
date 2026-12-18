@@ -10,7 +10,16 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 {% endblock %}
 
-{% set document_layout = 'form' %}
+{% set document_layout = document_layout|default('form') %}
+{% set reading = document_layout == 'view' %}
+{% if reading %}
+{% set order_id = order.id %}
+{% set order_no = order.order_no %}
+{% set order_date = order.date %}
+{% set customers = [order.customer] if order.customer else [] %}
+{% set employees = [order.salesperson] if order.salesperson else [] %}
+{% endif %}
+
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-2">
     <h2><i class="bi bi-file-earmark-text"></i> 新建销售订单</h2>
@@ -29,19 +38,21 @@
 
 <div class="card">
     <div class="card-body">
-        <form method="dialog" id="addForm">
+{% block document_form %}
+        <form method="dialog" data-sheet-form id="addForm">
+            <fieldset{% if reading %} disabled{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div class="row mb-3">
+            <div class="row mb-3" data-sheet-fields>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">订单编号</label>
-                        <input type="text" class="form-control" name="order_no" value="{{ order_no }}" readonly>
+                        <input type="text" class="form-control" name="order_no" value="{{ order.order_no if order else order_no }}" readonly>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">订单日期</label>
-                        <input type="date" class="form-control" name="date" value="{{ order_date }}">
+                        <input type="date" class="form-control" name="date" value="{{ order.date.isoformat() if order and order.date else order_date }}" required>
                     </div>
                 </div>
                 <div class="col-md-3">
@@ -50,7 +61,7 @@
                         <select class="form-select" name="customer_id" data-master-options="customer" data-master-caption="code" required>
                             <option value="">请选择客户</option>
                             {% for customer in customers %}
-                            <option value="{{ customer.id }}">{{ customer.code }} - {{ customer.name }}</option>
+                            <option value="{{ customer.id }}" {% if order and order.customer_id == customer.id %}selected{% endif %}>{{ customer.code }} - {{ customer.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -58,17 +69,19 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">交货日期</label>
-                        <input type="date" class="form-control" name="delivery_date">
+                        <input type="date" class="form-control" name="delivery_date" value="{{ order.delivery_date.isoformat() if order and order.delivery_date else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">发货仓库</label>
-                        {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
+                        {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID)；
+                           原 option 无 value 属性，提交的是文本名称。 #}
                         <select class="form-select" name="warehouse_id" data-master-options="warehouse" required>
                             <option value="">请选择</option>
-                            {% for warehouse in warehouses %}
-                            <option value="{{ warehouse.id }}" {% if warehouse.is_default %}selected{% endif %}>{{ warehouse.name }}</option>
+                            {% if reading %}<option selected>{{ order.warehouse or '-' }}</option>{% endif %}
+                            {% for warehouse in warehouses if not reading %}
+                            <option value="{{ warehouse.id }}" {% if (order and (order.warehouse_id == warehouse.id or order.warehouse == warehouse.name)) or (not order and warehouse.is_default) %}selected{% endif %}>{{ warehouse.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -79,7 +92,7 @@
                         <select class="form-select" name="salesperson_id" data-master-options="employee" data-master-caption="position">
                             <option value="">请选择</option>
                             {% for emp in employees %}
-                            <option value="{{ emp.id }}">{{ emp.name }}{% if emp.position %} - {{ emp.position }}{% endif %}</option>
+                            <option value="{{ emp.id }}" {% if order and order.salesperson_id == emp.id %}selected{% endif %}>{{ emp.name }}{% if emp.position %} - {{ emp.position }}{% endif %}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -87,17 +100,17 @@
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">项目号</label>
-                        <input type="text" class="form-control" name="project_no" placeholder="可选">
+                        <input type="text" class="form-control" name="project_no" value="{{ (order.project_no or '') if order else '' }}" placeholder="可选">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">币别</label>
                         <select class="form-select" name="currency">
-                            <option value="CNY">CNY 人民币</option>
-                            <option value="USD">USD 美元</option>
-                            <option value="EUR">EUR 欧元</option>
-                            <option value="HKD">HKD 港币</option>
+                            <option value="CNY" {% if not order or order.currency == 'CNY' or not order.currency %}selected{% endif %}>CNY 人民币</option>
+                            <option value="USD" {% if order and order.currency == 'USD' %}selected{% endif %}>USD 美元</option>
+                            <option value="EUR" {% if order and order.currency == 'EUR' %}selected{% endif %}>EUR 欧元</option>
+                            <option value="HKD" {% if order and order.currency == 'HKD' %}selected{% endif %}>HKD 港币</option>
                         </select>
                     </div>
                 </div>
@@ -106,21 +119,26 @@
                         <label class="form-label">结算方式</label>
                         <select class="form-select" name="settlement_method">
                             <option value="">请选择</option>
-                            <option>现结</option>
-                            <option>月结30天</option>
-                            <option>月结60天</option>
-                            <option>月结90天</option>
-                            <option>预付</option>
+                            {% for m in ['现结', '月结30天', '月结60天', '月结90天', '预付'] %}
+                            <option {% if order and order.settlement_method == m %}selected{% endif %}>{{ m }}</option>
+                            {% endfor %}
                         </select>
                     </div>
                 </div>
                 <div class="col-md-12">
                     <div class="mb-2">
                         <label class="form-label">备注</label>
-                        <textarea class="form-control" name="remark" rows="2" placeholder="可填写交付或结算说明"></textarea>
+                        <textarea class="form-control" name="remark" rows="2">{{ (order.remark or '') if order else '' }}</textarea>
                     </div>
                 </div>
+                {% block document_facts %}{% endblock %}
             </div>
+            </fieldset>
+            <div class="order-table-container">
+            {% if reading %}
+                {% block line_actions %}{% endblock %}
+            {% else %}
+{% block sales_entry_actions %}
 
             <div id="salesOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
                 <div class="wms-validation-panel-title">请先处理以下问题</div>
@@ -158,8 +176,10 @@
                 </button>
             </div>
 
+{% endblock %}
+            {% endif %}
             <div class="table-responsive">
-                <table id="materialTable" data-prices="{{ 1 if price_dimension_enabled else 0 }}">
+                <table id="materialTable" data-sheet-lines class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
                     <thead>
                         <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
@@ -168,19 +188,23 @@
                             <th data-column-key="spec" style="width:150px;">规格<span class="col-resize"></span></th>
                             <th data-column-key="unit" style="width:75px;">单位<span class="col-resize"></span></th>
                             <th data-column-key="quantity" style="width:95px;">数量<span class="col-resize"></span></th>
-                            <th data-column-key="price" style="width:110px;">含税单价<span class="col-resize"></span></th>
-                            <th data-column-key="tax_rate" style="width:85px;">税率<span class="col-resize"></span></th>
-                            <th data-column-key="untaxed" style="width:110px;" class="amount-col">未税金额<span class="col-resize"></span></th>
-                            <th data-column-key="tax" style="width:110px;" class="amount-col">税额<span class="col-resize"></span></th>
-                            <th data-column-key="included" style="width:110px;" class="amount-col">含税金额<span class="col-resize"></span></th>
-                            <th data-column-key="batch_no" style="width:120px;">批次号<span class="col-resize"></span></th>
+{% if not reading or price_dimension_enabled %}                            <th data-column-key="price" style="width:110px;">含税单价<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th data-column-key="tax_rate" style="width:85px;">税率<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th data-column-key="untaxed" style="width:110px;" class="amount-col">未税金额<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th data-column-key="tax" style="width:110px;" class="amount-col">税额<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th data-column-key="included" style="width:110px;" class="amount-col">含税金额<span class="col-resize"></span></th>{% endif %}
+{% if not reading or batch_management_enabled %}                            <th data-column-key="batch_no" style="width:120px;">批次号<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="serial_no" style="width:140px;">序列号<span class="col-resize"></span></th>
                             <th data-column-key="contract_no" style="width:140px;">合同编号<span class="col-resize"></span></th>
                             <th data-column-key="project_name" style="width:180px;">工程名称<span class="col-resize"></span></th>
                             <th data-column-key="remark" style="width:180px;">备注<span class="col-resize"></span></th>
+                        {% block line_columns %}{% endblock %}
                         </tr>
                     </thead>
-                    <tbody id="materialTableBody"></tbody>
+                    <tbody id="materialTableBody">
+                    {% block document_rows %}{% endblock %}
+                    </tbody>
+{% block document_totals %}
                     <tfoot>
                         <tr class="total-row" data-total-row="true">
                             <td data-column-key="row_no" class="row-num"></td>
@@ -201,11 +225,16 @@
                             <td data-column-key="remark"></td>
                         </tr>
                     </tfoot>
+{% endblock %}
                 </table>
             </div>
+            {% if not reading %}
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
             {% include 'sales_availability.html' %}
+            {% endif %}
+            </div>
         </form>
+{% endblock %}
     </div>
 </div>
 

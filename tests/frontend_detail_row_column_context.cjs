@@ -66,9 +66,8 @@ if (p.layout !== 'default') {
     const oldHeaders = [...header.children], oldCells = [...original.children];
     order.forEach(h => { original.appendChild(oldCells[oldHeaders.indexOf(h)]); header.appendChild(h); });
 }
-const expectsBrand = !(p.page === 'out' && p.business === '销售出库');
 const brandHeader = header.children.find(h => /^(colBrand|brand)$/.test(h.dataset.columnKey));
-assert.equal(Boolean(brandHeader), expectsBrand, 'only sales deliveries omit the brand column');
+assert(brandHeader, 'brand column must match the entry grid for every movement');
 if (p.layout === 'hidden-reordered') {
     const hidden = brandHeader || header.children.find(h => h.dataset.columnKey === 'material_name');
     hidden.classList.toggle('d-none', true); hidden.style.display = 'none';
@@ -77,7 +76,7 @@ if (p.layout === 'hidden-reordered') {
 let actions; const sent = [], messages = [];
 class FormData { constructor() { this.fields = {}; } append(k, v) { this.fields[k] = String(v); } }
 const ctx = {FormData, document: {
-    querySelector: s => s === '#itemTable tbody' ? tbody : null,
+    querySelector: s => s === '#materialTable tbody' ? tbody : null,
     querySelectorAll: s => s.includes('thead th') ? header.children : s.includes('tbody tr') ? tbody.children : [],
     createElement: tag => new Element(tag),
 }, bindMaterialQuickInput() {}, registerDetailRowActions(a) { actions = a; },
@@ -100,7 +99,7 @@ function aligned(row) {
     const expected = {Code: 'material-code', Brand: 'material-brand', Name: 'material-name', Spec: 'material-spec', Unit: 'material-unit', Stock: 'material-stock', Qty: 'material-qty', Price: 'material-price', Amount: 'material-amount', Remark: 'material-remark'};
     const out = {material_code: 'Code', brand: 'Brand', material_name: 'Name', spec: 'Spec', unit: 'Unit', stock: 'Stock', quantity: 'Qty', price: 'Price', amount: 'Amount', remark: 'Remark'};
     row.children.forEach(cell => {
-        const semantic = p.page === 'in' ? cell.dataset.columnKey.replace(/^col/, '') : out[cell.dataset.columnKey];
+        const semantic = out[cell.dataset.columnKey];
         if (expected[semantic]) assert(cell.querySelector('.' + expected[semantic] + '-field'), cell.dataset.columnKey + ' contains its own input');
     });
     if (p.page === 'in') {
@@ -114,7 +113,7 @@ function aligned(row) {
             assert(source.textContent.includes('手工录入'));
             assert.equal(source.querySelectorAll('input').length, 0);
         } else if (p.business !== '产品入库') assert(row.querySelector('[data-column-key="colSourcePo"]').textContent.includes('手工录入'));
-        if (p.business === '其他入库') assert.equal(row.querySelector('[data-column-key="colCustomerSupplied"]').textContent, '否');
+        if (p.business === '其他入库') assert.equal(row.querySelector('[data-column-key="is_customer_supplied"]').textContent, '否');
     }
 }
 actions.add(); let added = tbody.children[0]; aligned(added);
@@ -134,8 +133,7 @@ if (p.customer) {
 } else {
     actions.copy(original); let copied = original.nextElementSibling; aligned(copied);
     const fields = {code: 'M-01', name: '轴承', spec: '6204', unit: '套', stock: '99.00', qty: '2', price: '0', remark: '说明 & 中'};
-    if (expectsBrand) fields.brand = '品牌';
-    else assert.equal(copied.querySelector('.material-brand-field'), null);
+    fields.brand = '品牌';
     for (const [k, value] of Object.entries(fields)) assert.equal(copied.querySelector('.material-' + k + '-field').value, value, k + ' keeps source semantics');
     assert.equal(copied.querySelector('.material-amount-field').value, '0.00');
     if (p.page === 'in') {

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_contract_display.html' import order_contract_fields %}
 {% set uses_list_cache = true %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
@@ -93,7 +94,15 @@
 </style>
 {% endblock %}
 
-{% set document_layout = 'form' %}
+{% set document_layout = document_layout|default('form') %}
+{% set reading = document_layout == 'view' %}
+{% if reading %}
+{% set order_id = order.id %}
+{% set order_no = order.order_no %}
+{% set order_date = order.date %}
+{% set expected_date = order.expected_date or '' %}
+{% endif %}
+
 {% block content %}
 {% if not price_dimension_enabled %}
 <style>
@@ -118,14 +127,15 @@
 
 <div class="card">
     <div class="card-body">
-        <form method="dialog" id="purchaseOrderForm">
+{% block document_form %}
+        <form method="dialog" data-sheet-form id="purchaseOrderForm">
             {% if not can_manage_purchase_order %}<p class="text-muted small">当前账号可查看采购订单。制单与保存由采购或管理员办理。</p>{% endif %}
-            <fieldset id="purchaseOrderFields"{% if not can_manage_purchase_order %} disabled{% endif %}>
+            <fieldset id="purchaseOrderFields"{% if reading or not can_manage_purchase_order %} disabled{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
 
-            <div class="row mb-3">
+            <div class="row mb-3" data-sheet-fields>
                 <div class="col-md-3">
                     <div class="mb-2">
                         <label class="form-label">采购单号</label>
@@ -160,7 +170,56 @@
                         <input type="text" class="form-control" name="remark" value="{{ (order.remark or '') if order else '' }}">
                     </div>
                 </div>
+                {% if order %}
+                <div class="info-item">
+                    <span class="info-label">状态</span>
+                    <span class="info-value">
+                        {% if order.status == 'completed' %}
+                        <span class="badge bg-success">{{ status_label(order.status) }}</span>
+                        {% elif order.status == 'closed' %}
+                        <span class="badge bg-secondary">{{ status_label(order.status) }}</span>
+                        {% elif order.status == 'partial' %}
+                        <span class="badge bg-info text-dark">{{ status_label(order.status) }}</span>
+                        {% else %}
+                        <span class="badge bg-warning text-dark">{{ status_label(order.status) }}</span>
+                        {% endif %}
+                    </span>
+                </div>
+                {% if price_dimension_enabled %}<div class="info-item">
+                    <span class="info-label">金额</span>
+                    <span class="info-value amount">¥{{ "%.2f"|format(order.total_amount or 0) }}</span>
+                </div>{% endif %}
+                <div class="info-item">
+                    <span class="info-label">来源申请</span>
+                    <span class="info-value">
+                        {% if order.purchase_request %}
+                        <a href="{{ url_for('purchase_request_detail', id=order.purchase_request.id) }}" target="_blank" rel="noopener">{{ order.purchase_request.request_no }}</a>
+                        {% else %}-{% endif %}
+                    </span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">合同编号</span>
+                    <span class="info-value">{{ order_contract_fields(order, 0) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">工程名称</span>
+                    <span class="info-value">{{ order_contract_fields(order, 1) }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">操作人</span>
+                    <span class="info-value">{{ order.operator.username if order.operator else '-' }}</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">创建时间</span>
+                    <span class="info-value">{{ order.created_at.strftime('%Y-%m-%d %H:%M') if order.created_at else '-' }}</span>
+                </div>
+{% endif %}
             </div>
+            </fieldset>
+            <div class="order-table-container">
+            {% if reading %}
+                {% block line_actions %}{% endblock %}
+            {% else %}
 
             <div id="purchaseOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
                 <div class="wms-validation-panel-title">请先处理以下问题</div>
@@ -178,8 +237,9 @@
             </div>
             {% endif %}
 
+            {% endif %}
             <div class="tplus-table-wrapper">
-                <table id="materialTable">
+                <table id="materialTable" data-sheet-lines class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
                     <thead>
                         <tr>
                             <th class="row-num" data-column-key="row_no">序号<span class="col-resize"></span></th>
@@ -188,14 +248,18 @@
                             <th style="width: 120px;" data-column-key="spec">规格<span class="col-resize"></span></th>
                             <th style="width: 80px;" data-column-key="unit">单位<span class="col-resize"></span></th>
                             <th style="width: 100px;" class="num-col" data-column-key="quantity">数量<span class="col-resize"></span></th>
-                            <th style="width: 100px;" class="num-col" data-column-key="price">单价<span class="col-resize"></span></th>
-                            <th style="width: 110px;" class="amount-col" data-column-key="amount">金额<span class="col-resize"></span></th>
+{% if not reading or price_dimension_enabled %}                            <th style="width: 100px;" class="num-col" data-column-key="price">单价<span class="col-resize"></span></th>{% endif %}
+{% if not reading or price_dimension_enabled %}                            <th style="width: 110px;" class="amount-col" data-column-key="amount">金额<span class="col-resize"></span></th>{% endif %}
                             <th style="width: 140px;" data-column-key="contract_no">合同编号<span class="col-resize"></span></th>
                             <th style="width: 180px;" data-column-key="project_name">工程名称<span class="col-resize"></span></th>
                             <th style="width: 140px;" data-column-key="remark">备注<span class="col-resize"></span></th>
+                        {% block line_columns %}{% endblock %}
                         </tr>
                     </thead>
-                    <tbody id="materialTableBody"></tbody>
+                    <tbody id="materialTableBody">
+                    {% block document_rows %}{% endblock %}
+                    </tbody>
+{% block document_totals %}
                     <tfoot>
                         <tr class="total-row">
                             <td colspan="7" class="text-end"><strong>合计：</strong></td>
@@ -205,12 +269,16 @@
                             <td></td>
                         </tr>
                     </tfoot>
+{% endblock %}
                 </table>
             </div>
+            {% if not reading %}
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
 
-            </fieldset>
+            {% endif %}
+            </div>
         </form>
+{% endblock %}
     </div>
 </div>
 {% endblock %}

@@ -7,16 +7,29 @@
 {% import '_list_macros.html' as list_macros %}
 {% set can_manage_subcontract = current_user.role in ['admin', 'production', 'warehouse'] %}
 
-{% block title %}委外入库单{% endblock %}
+{% block title %}{% if movement is defined %}{{ caption }} - {{ number }}{% else %}委外入库单{% endif %}{% endblock %}
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
 {% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_subcontract %} wms-read-only-actionbar{% endif %}{% endblock %}
 
-{% if can_manage_subcontract and request is defined and request.args.get('mode') == 'new' %}
+{% set reading = movement is defined %}
+{% if reading %}
+{% set document_layout = 'view' %}
+{% set status = movement.status %}
+{% elif can_manage_subcontract and request is defined and request.args.get('mode') == 'new' %}
 {% set document_layout = 'subcontract-new' %}
 {% endif %}
 {% block content %}
+{% if reading %}
+<div class="container-fluid py-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        {{ document_print_menu(module, movement.id) }}
+        <a class="btn btn-outline-secondary" data-wms-back href="{{ url_for(module + '_list') }}">返回列表</a>
+    </div>
+    {{ self.movement_form() }}
+</div>
+{% else %}
 <div class="container-fluid">
     <div class="page-header">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -170,16 +183,25 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <div class="modal-body">
-                <form id="addForm">
+                {% block movement_form %}
+                <form id="addForm" method="dialog" data-sheet-form>
+                    <fieldset{% if reading %} disabled{% endif %}>
+                    <div data-sheet-fields class="sheet-fields">
+                        <div class="col-md-6">
+                            <label class="form-label">收货单号</label>
+                            <input class="form-control" readonly value="{{ number if reading else '保存时生成' }}">
+                        </div>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="row mb-3">
                         <div class="col-md-6">
                             <label class="form-label">入库日期</label>
-                            <input type="date" class="form-control" name="date" value="{{ today }}">
+                            <input type="date" class="form-control" name="date" value="{{ movement.date if reading else today }}">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label">委外加工单</label>
+                            <label class="form-label">委外加工单{% if reading and movement.subcontract_order %}
+                            <a href="{{ url_for('subcontract_detail', id=movement.subcontract_order_id) }}" target="_blank" rel="noopener">联查</a>
+                            {% endif %}</label>
                             <select class="form-control" name="subcontract_order_id" id="subcontract_order_id">
+                            {% if reading %}<option selected value="{{ movement.subcontract_order_id or '' }}">{{ movement.subcontract_order.order_no if movement.subcontract_order }}</option>{% endif %}
                                 <option value="">请选择</option>
                                 {% for order in subcontract_orders %}
                                 {# P1-6（2026-09-25）：父委外单只存仓库名称，这里补一份 ID 供下拉按 ID 回填 #}
@@ -187,12 +209,11 @@
                                 {% endfor %}
                             </select>
                         </div>
-                    </div>
-                    <div class="row mb-3">
                         <div class="col-md-6">
                             <label class="form-label">仓库 <span class="text-danger">*</span></label>
                             {# P1-6（2026-09-25）：warehouse(名称) → warehouse_id(ID) #}
                             <select class="form-control" name="warehouse_id" id="receiveWarehouse" required>
+                            {% if reading %}<option selected value="{{ movement.warehouse or '' }}">{{ movement.warehouse }}</option>{% endif %}
                                 <option value="">请选择仓库</option>
                                 {% for warehouse in warehouses %}
                                 <option value="{{ warehouse.id }}" {% if default_warehouse and default_warehouse.id == warehouse.id %}selected{% endif %}>{{ warehouse.name }}</option>
@@ -202,66 +223,70 @@
                         <div class="col-md-6">
                             <label class="form-label">加工厂商</label>
                             <select class="form-control" name="supplier_id" id="supplier_id">
+                            {% if reading %}<option selected value="{{ movement.supplier_id or '' }}">{{ movement.supplier.name if movement.supplier }}</option>{% endif %}
                                 <option value="">请选择</option>
                                 {% for supplier in suppliers %}
                                 <option value="{{ supplier.id }}">{{ supplier.name }}</option>
                                 {% endfor %}
                             </select>
                         </div>
-                    </div>
-                    <div class="row mb-3">
                         <div class="col-md-6">
                             <label class="form-label">备注</label>
-                            <input type="text" class="form-control" name="remark" placeholder="选填">
+                            <input type="text" class="form-control" name="remark" value="{{ movement.remark or '' if reading else '' }}" placeholder="选填">
                         </div>
-                    </div>
-                    {% if location_management_enabled %}
-                    <div class="row mb-3">
+                    {% if location_management_enabled or (reading and movement.location) %}
                         <div class="col-md-6">
                             <label class="form-label">库位 <span class="text-danger">*</span></label>
-                            <input type="text" class="form-control" name="location" maxlength="100" placeholder="请输入库位" required>
+                            <input type="text" class="form-control" name="location" value="{{ movement.location or '' if reading else '' }}" maxlength="100" placeholder="请输入库位" required>
                         </div>
-                    </div>
                     {% endif %}
 
+                    </div>
                     <hr>
-                    <h6>入库明细 <button type="button" class="btn btn-sm btn-outline-primary" onclick="addItemRow()"><i class="bi bi-plus"></i> 添加物料</button></h6>
+                    <h6>入库明细 {% if not reading %}<button type="button" class="btn btn-sm btn-outline-primary" onclick="addItemRow()"><i class="bi bi-plus"></i> 添加物料</button>{% endif %}</h6>
                     <div class="table-responsive">
-                        <table class="table table-sm" id="itemTable">
+                        <table class="table table-sm" id="itemTable" data-sheet-lines{% if reading %} data-detail-sort{% endif %}>
                             <thead>
                                 <tr>
                                     <th data-column-key="material_code">物料编码/名称</th>
                                     <th data-column-key="quantity">收货数量</th>
                                     <th data-column-key="scrap_quantity">报废数量</th>
                                     <th data-column-key="unit">单位</th>
-                                    <th data-column-key="price">单位加工费</th>
+                                    {% if not reading or show_price %}<th data-column-key="price">单位加工费</th>{% endif %}
                                     <th data-column-key="remark">备注</th>
                                 </tr>
                             </thead>
                             <tbody id="itemTableBody">
+                                {% for item in (movement.items if reading else [none]) %}
                                 <tr>
                                     <td data-column-key="material_code">
-                                        <input type="hidden" name="material_id" class="material-id">
-                                        <input type="text" name="material_code" class="form-control form-control-sm material-input" placeholder="扫码或输入编码/名称/规格" data-ks="material" data-ks-put="code">
+                                        <input type="hidden" name="material_id" value="{{ item.material_id if item else '' }}" class="material-id">
+                                        <input type="text" name="material_code" value="{{ item.material.code ~ ' · ' ~ item.material.name if item and item.material else '' }}" class="form-control form-control-sm material-input" placeholder="扫码或输入编码/名称/规格" data-ks="material" data-ks-put="code">
                                     </td>
-                                    <td data-column-key="quantity"><input type="number" class="form-control form-control-sm" name="quantity" value="1" min="0" step="0.01"></td>
-                                    <td data-column-key="scrap_quantity"><input type="number" class="form-control form-control-sm" name="scrap_quantity" value="0" min="0" step="0.01"></td>
+                                    <td data-column-key="quantity"><input type="number" class="form-control form-control-sm" name="quantity" value="{{ item.quantity if item else 1 }}" min="0" step="0.01"></td>
+                                    <td data-column-key="scrap_quantity"><input type="number" class="form-control form-control-sm" name="scrap_quantity" value="{{ item.scrap_quantity or 0 if item else 0 }}" min="0" step="0.01"></td>
                                     <td data-column-key="unit">
                                         <select class="form-control form-control-sm" name="unit_id">
                                             <option value="">请选择</option>
+                                            {% if item and item.unit %}<option selected value="{{ item.unit.id }}">{{ item.unit.name }}</option>{% endif %}
                                             {% for unit in units %}
                                             <option value="{{ unit.id }}">{{ unit.name }}</option>
                                             {% endfor %}
                                         </select>
                                     </td>
-                                    <td data-column-key="price"><input type="number" class="form-control form-control-sm" name="price" value="" min="0" step="0.01"></td>
-                                    <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" placeholder="选填"></td>
+                                    {% if not reading or show_price %}<td data-column-key="price"><input type="number" class="form-control form-control-sm" name="price" value="{{ '%.2f'|format(item.price or 0) if item else '' }}" min="0" step="0.01">
+                                        {% if item %}<small>加工费金额 {{ '%.2f'|format(item.amount or 0) }}</small>{% endif %}</td>{% endif %}
+                                    <td data-column-key="remark"><input type="text" class="form-control form-control-sm" name="item_remark" value="{{ item.remark or '' if item else '' }}" placeholder="选填"></td>
                                 </tr>
+                                {% endfor %}
                             </tbody>
                         </table>
+                        {% if reading and not movement.items %}<p class="text-muted">暂无明细</p>{% endif %}
                     </div>
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="itemTable" data-quantity-selector="[name='quantity']" data-material-selector=".material-input">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="itemTable" data-quantity-selector="[name='quantity']" data-material-selector=".material-input">数量合计：<strong data-quantity-value aria-live="polite">{{ '%.2f'|format(movement.items|sum(attribute='quantity')) if reading else '0.00' }}</strong></div>
+                    </fieldset>
                 </form>
+                {% endblock %}
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
@@ -272,9 +297,11 @@
     </div>
 </div>
 
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
+{% if not reading %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/subcontract-material-selection.js', v=STATIC_VERSION) }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js', v=STATIC_VERSION) }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js', v=STATIC_VERSION) }}"></script>
@@ -716,4 +743,5 @@ async function submitDocumentImport(formId, fileId) {
     }
 }
 </script>
+{% endif %}
 {% endblock %}

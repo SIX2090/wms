@@ -2,7 +2,9 @@
 {% set uses_date_picker = true %}
 {% block title %}新建生产工单{% endblock %}
 
-{% set document_layout = 'form' %}
+{% set document_layout = document_layout|default('form') %}
+{% set existing = order is defined and order %}
+{% set locked = existing and (order.status != 'draft' or not can_manage_wo) %}
 {% block content %}
 <div class="container-fluid py-3">
   <div class="page-header mb-3 d-flex justify-content-between align-items-center">
@@ -13,27 +15,31 @@
     <a data-wms-back href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
   </div>
 
-  <form id="workOrderAddForm" class="card">
+{% block work_order_form %}
+  <form id="workOrderForm" data-sheet-form class="card mb-3"{% if locked %} data-locked{% endif %}>
     <div class="card-body">
-      <div class="row g-3">
+      <fieldset class="row g-3" data-sheet-fields{% if locked %} disabled{% endif %}>
         <div class="col-md-6">
           <label class="form-label" for="woMaterialSearch">生产成品物料 <span class="text-danger">*</span></label>
           <div class="position-relative">
-            <input type="hidden" id="woMaterialId" name="material_id" required>
-            <input type="text" id="woMaterialSearch" class="form-control" autocomplete="off" placeholder="输入成品编码、名称或规格异步搜索...">
+            <input type="hidden" id="woMaterialId" name="material_id" required{% if existing %} value="{{ order.material_id }}"{% endif %}>
+            <input type="text" id="woMaterialSearch"{% if existing %} readonly value="{{ order.material.code ~ ' · ' ~ order.material.name if order.material else '-' }}"{% endif %} class="form-control" autocomplete="off" placeholder="输入成品编码、名称或规格异步搜索...">
             <div id="woMaterialDropdown" class="material-dropdown" style="position:absolute;left:0;right:0;top:100%;z-index:1060;max-height:240px;overflow-y:auto;background:#fff;border:1px solid #dee2e6;border-radius:.25rem;display:none;"></div>
           </div>
-          <div class="form-text text-muted small" id="woMaterialHint">支持全部物料检索，请从下拉列表点击确认成品。</div>
+          <div class="form-text text-muted small" id="woMaterialHint"{% if existing %} hidden{% endif %}>支持全部物料检索，请从下拉列表点击确认成品。</div>
         </div>
         <div class="col-md-4">
           <label class="form-label" for="woBomSelect">采用 BOM（选填）</label>
           <select id="woBomSelect" name="bom_id" class="form-select">
             <option value="">不使用 BOM（仅控成品完工）</option>
+            {% for b in boms %}
+            <option value="{{ b.id }}" {% if order.bom_id == b.id %}selected{% endif %}>{{ b.bom_no }} - {{ b.product_code }}</option>
+            {% endfor %}
           </select>
         </div>
         <div class="col-md-2">
           <label class="form-label">计划生产数量 <span class="text-danger">*</span></label>
-          <input id="woPlannedQty" name="planned_quantity" type="number" min="0.0001" step="any" class="form-control" required placeholder="例如 100">
+          <input id="woPlannedQty" value="{{ order.planned_quantity if existing else '' }}" name="planned_quantity" type="number" min="0.0001" step="any" class="form-control" required placeholder="例如 100">
         </div>
 
         <div class="col-12" id="woBomPreview" hidden>
@@ -44,7 +50,7 @@
           <label class="form-label">默认发料仓库 <span class="text-danger">*</span></label>
           <select name="issue_warehouse_id" class="form-select" required>
             {% for wh in warehouses %}
-            <option value="{{ wh.id }}" {% if default_warehouse and default_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            <option value="{{ wh.id }}" {% if (existing and order.issue_warehouse_id == wh.id) or (not existing and default_warehouse and default_warehouse.id == wh.id) %}selected{% endif %}>{{ wh.name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -52,7 +58,7 @@
           <label class="form-label">成品入库仓库 <span class="text-danger">*</span></label>
           <select name="receipt_warehouse_id" class="form-select" required>
             {% for wh in warehouses %}
-            <option value="{{ wh.id }}" {% if default_warehouse and default_warehouse.id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+            <option value="{{ wh.id }}" {% if (existing and order.receipt_warehouse_id == wh.id) or (not existing and default_warehouse and default_warehouse.id == wh.id) %}selected{% endif %}>{{ wh.name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -61,29 +67,34 @@
           <select name="department_id" class="form-select">
             <option value="">不指定</option>
             {% for d in departments %}
-            <option value="{{ d.id }}">{{ d.name }}</option>
+            <option value="{{ d.id }}" {% if existing and order.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>
             {% endfor %}
           </select>
         </div>
         <div class="col-md-2">
           <label class="form-label">计划开工日期</label>
-          <input name="planned_start_date" type="date" class="form-control">
+          <input name="planned_start_date" value="{{ (order.planned_start_date or '') if existing else '' }}" type="date" class="form-control">
         </div>
         <div class="col-md-2">
           <label class="form-label">计划完工日期</label>
-          <input name="planned_end_date" type="date" class="form-control">
+          <input name="planned_end_date" value="{{ (order.planned_end_date or '') if existing else '' }}" type="date" class="form-control">
         </div>
         <div class="col-12">
           <label class="form-label">备注</label>
-          <input name="remark" type="text" maxlength="500" class="form-control" placeholder="选填生产说明或客户要求">
+          <input name="remark" value="{{ (order.remark or '') if existing else '' }}" type="text" maxlength="500" class="form-control" placeholder="选填生产说明或客户要求">
         </div>
-      </div>
+      </fieldset>
     </div>
+    {% if not locked %}
     <div class="card-footer d-flex justify-content-end gap-2">
+      {% if not existing %}
       <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary">取消</a>
-      <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> 保存草稿</button>
+      {% endif %}
+      <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> {{ '保存草稿修改' if existing else '保存草稿' }}</button>
     </div>
+    {% endif %}
   </form>
+{% endblock %}
 </div>
 {% endblock %}
 
@@ -191,7 +202,7 @@
       }
     });
   }
-  const form = document.getElementById('workOrderAddForm');
+  const form = document.getElementById('workOrderForm');
   if (form) {
     ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', function(e) {
       e.preventDefault();

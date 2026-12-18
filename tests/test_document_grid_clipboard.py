@@ -75,12 +75,12 @@ def test_opening_stock_preserves_paste_modal_and_saved_line_protection():
 
 
 @pytest.mark.parametrize('template,table_id', [
-    ('in_order_detail.html', 'itemTable'),
-    ('out_order_detail.html', 'itemTable'),
-    ('purchase_request_detail.html', 'itemTable'),
-    ('purchase_order_detail.html', 'itemTable'),
-    ('sales_order_detail.html', 'itemTable'),
-    ('after_sale_out_detail.html', 'itemTable'),
+    ('in_order_detail.html', 'materialTable'),
+    ('out_order_detail.html', 'materialTable'),
+    ('purchase_request_detail.html', 'materialTable'),
+    ('purchase_order_detail.html', 'materialTable'),
+    ('sales_order_detail.html', 'materialTable'),
+    ('after_sale_out_detail.html', 'materialTable'),
     ('subcontract_detail.html', 'productTable'),
     ('opening_stock_read.html', 'openingStockReadTable'),
 ])

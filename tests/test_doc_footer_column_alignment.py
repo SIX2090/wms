@@ -65,7 +65,10 @@ def test_T1_sales_order_add_tfoot_matches_thead() -> None:
 
 
 def test_T2_sales_order_edit_tfoot_matches_thead() -> None:
-    src = _read("sales_order_edit.html")
+    edit = _read("sales_order_edit.html")
+    assert '{% extends "sales_order_add.html" %}' in edit
+    assert '{{ self.document_form() }}' in edit and '<table id="materialTable"' not in edit
+    src = _read("sales_order_add.html")
     assert _tfoot_keys(src) == _thead_keys(src), (
         f"销售单编辑页表尾列与表头不一致：\n thead={_thead_keys(src)}\n tfoot={_tfoot_keys(src)}"
     )

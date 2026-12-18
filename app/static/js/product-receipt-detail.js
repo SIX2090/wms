@@ -2,11 +2,11 @@
 (function() {
     'use strict';
     document.addEventListener('DOMContentLoaded', function() {
-        const table = document.getElementById('itemTable');
+        const table = document.getElementById('materialTable');
         if (!table || table.dataset.businessType !== '产品入库') return;
         const body = table.tBodies[0];
-        const numeric = new Set(['colStock', 'colQty', 'colPrice', 'colAmount']);
-        const excluded = new Set(['seq', 'chk', 'label', 'action']);
+        const numeric = new Set(['stock', 'quantity', 'price', 'amount']);
+        const excluded = new Set(['row_no', 'chk', 'label', 'action']);
         const collator = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
         const headers = Array.from(table.querySelectorAll('thead th[data-column-key]'));
         let sortKey = '', direction = 1;

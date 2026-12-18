@@ -76,7 +76,12 @@
 </style>
 {% endblock %}
 
-{% set document_layout = 'shared' %}
+{% set document_layout = document_layout|default('shared') %}
+{% set reading = document_layout == 'view' %}
+{% if reading and doc %}
+{% set editing_doc = doc %}
+{% set warehouses = [doc.warehouse] if doc.warehouse else [] %}
+{% endif %}
 {% block content %}
 <div class="opening-doc">
     <div class="opening-toolbar">
@@ -146,15 +151,16 @@
             </button>
             {% endif %}
         </div>
-        <div class="doc-header">
+{% block opening_form %}
+        <div class="doc-header" data-sheet-fields>
             <div class="row g-3">
                 <div class="col-md-3">
                     <label class="form-label">日期</label>
-                    <input class="form-control" type="date" id="headerDocDate" value="{{ (editing_doc.date.strftime('%Y-%m-%d') if editing_doc and editing_doc.date else doc_date) }}">
+                    <input class="form-control" type="date" {% if reading %}disabled{% endif %} id="headerDocDate" value="{{ (editing_doc.date.strftime('%Y-%m-%d') if editing_doc and editing_doc.date else doc_date) }}">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label">单据仓库</label>
-                    <select class="form-select" id="headerWarehouse">
+                    <select class="form-select" {% if reading %}disabled{% endif %} id="headerWarehouse">
                         <option value="">不指定（各行自选仓库）</option>
                         {% for w in warehouses %}
                             <option value="{{ w.id }}" {% if editing_doc and editing_doc.warehouse_id == w.id %}{{ 'selected' }}{% elif not editing_doc and default_warehouse and default_warehouse.id == w.id %}selected{% endif %}>{{ w.code }} - {{ w.name }}</option>
@@ -163,9 +169,10 @@
                 </div>
                 <div class="col-md-12">
                     <label class="form-label">备注</label>
-                    <textarea class="form-control" id="headerRemark" placeholder="选填，未填行备注时沿用本单备注">{{ editing_doc.remark or '' if editing_doc else '' }}</textarea>
+                    <textarea class="form-control" {% if reading %}disabled{% endif %} id="headerRemark" placeholder="选填，未填行备注时沿用本单备注">{{ editing_doc.remark or '' if editing_doc else '' }}</textarea>
                 </div>
             </div>
+        {% if not reading %}
         </div>
 
         <div class="line-toolbar">
@@ -182,11 +189,14 @@
             <div class="tab" data-tab="summary" onclick="switchTab('summary')">汇总</div>
         </div>
 
+        {% endif %}
         <div id="detailView" class="opening-grid-wrap">
-            <table class="opening-grid" id="openingGrid" data-disable-auto-resize="true"{% if editing_doc %} data-detail-sort{% endif %}>
+            <table class="opening-grid" id="openingGrid" data-sheet-lines data-disable-auto-resize="true"{% if editing_doc %} data-detail-sort{% endif %}>
                 <thead>
                     <tr>
+                        {% if not reading %}
                         <th style="width:38px;" class="text-center" data-column-key="select"><input type="checkbox" id="openingCheckAll" title="全选 / 取消全选" aria-label="全选明细行"></th>
+                        {% endif %}
                         <th style="width:42px;" data-column-key="row_no">序号</th>
                         <th style="width:120px;" data-column-key="warehouse">仓库</th>
                         {% if location_management_enabled %}<th style="width:110px;" data-column-key="location">库位 <span class="text-danger">*</span></th>{% endif %}
@@ -195,14 +205,19 @@
                         <th style="width:100px;" data-column-key="spec">规格</th>
                         <th style="width:70px;" data-column-key="unit">单位</th>
                         <th style="width:100px;" data-column-key="quantity">数量</th>
+                        {% if not reading or price_dimension_enabled %}
                         <th style="width:100px;" data-column-key="price">单价</th>
                         <th style="width:120px;" data-column-key="amount">期初余额</th>
+                        {% endif %}
                         <th style="width:160px;" data-column-key="remark">备注</th>
                     </tr>
                 </thead>
-                <tbody id="openingGridBody"></tbody>
+                <tbody id="openingGridBody">
+                {% block opening_rows %}{% endblock %}
+                </tbody>
             </table>
         </div>
+{% endblock %}
             <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="openingGrid" data-quantity-selector="[data-field='quantity']" data-material-selector="[data-field='material_code']"><small class="me-3">新录数量和单价四舍五入保留两位</small>数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
         <div id="summaryView" class="opening-grid-wrap" style="display:none;">
             <table class="opening-grid" id="summaryGrid">

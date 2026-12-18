@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "purchase_request_add.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% from '_page_chrome.html' import wms_more_dropdown %}
 
@@ -48,67 +48,7 @@
     </div>
 </div>
 
-<div class="card mb-4">
-    <div class="card-header">
-        <h5 class="mb-0">基本信息</h5>
-    </div>
-    <div class="card-body">
-        <div class="row">
-            <div class="col-md-3">
-                <p><strong>单据编号：</strong>{{ order.request_no }}</p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>申请日期：</strong>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>申请人：</strong>{{ order.applicant or '-' }}</p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>申请部门：</strong>{{ order.department or '-' }}</p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>紧急程度：</strong>
-                    {% if order.urgency == 'normal' %}
-                    <span class="badge bg-info">普通</span>
-                    {% elif order.urgency == 'urgent' %}
-                    <span class="badge bg-warning">紧急</span>
-                    {% elif order.urgency == 'emergency' %}
-                    <span class="badge bg-danger">特急</span>
-                    {% else %}
-                    <span class="badge bg-secondary">未知</span>
-                    {% endif %}
-                </p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>期望到货：</strong>{{ order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '-' }}</p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>状态：</strong>
-                    {% if order.status == 'pending' %}
-                    <span class="badge bg-warning">待审批</span>
-                    {% elif order.status == 'approved' %}
-                    <span class="badge bg-info">已审批</span>
-                    {% elif order.status == 'rejected' %}
-                    <span class="badge bg-danger">已驳回</span>
-                    {% elif order.status == 'completed' %}
-                    <span class="badge bg-success">已完成</span>
-                    {% else %}
-                    <span class="badge bg-secondary">未知</span>
-                    {% endif %}
-                </p>
-            </div>
-            <div class="col-md-3">
-                <p><strong>操作人：</strong>{{ order.operator.username if order.operator else '-' }}</p>
-            </div>
-            <div class="col-md-6">
-                <p><strong>申请原因：</strong>{{ order.reason or '-' }}</p>
-            </div>
-            <div class="col-md-12">
-                <p><strong>备注：</strong>{{ order.remark or '' }}</p>
-            </div>
-        </div>
-    </div>
-</div>
+    {{ self.document_form() }}
 
 <div class="card mb-4 trace-panel" id="documentTrace">
     <div class="card-header">
@@ -158,155 +98,6 @@
     </div>
 </div>
 
-<div class="card">
-    <div class="card-body p-0">
-        <div class="order-table-container">
-            <div class="order-toolbar">
-                <div class="table-header-custom">
-                    <span><i class="bi bi-list-ul"></i> 物料明细</span>
-                    <span class="badge bg-primary">{{ valid_items|length }} 项</span>
-                </div>
-                {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-                <div class="d-flex align-items-center gap-2 flex-wrap">
-                    {% set push = namespace(available=false) %}
-                    {% for item in valid_items %}
-                        {% if item_execution.get(item.id, {}).get('remaining_to_order', item.quantity or 0) > 0 %}
-                            {% set push.available = true %}
-                        {% endif %}
-                    {% endfor %}
-                    {% if push.available %}
-                    {% if fallback_suppliers %}
-                    <select id="fallbackSupplier" class="form-select form-select-sm w-auto" aria-label="未指定供应商的明细使用">
-                        <option value="">缺少供应商的明细请选择供应商</option>
-                        {% for supplier in fallback_suppliers %}
-                        <option value="{{ supplier.id }}">{{ supplier.code }} · {{ supplier.name }}</option>
-                        {% endfor %}
-                    </select>
-                    {% endif %}
-                    <span id="pushSelectionSummary" class="text-muted small">已选 0 行</span>
-                    <div class="btn-group btn-group-sm">
-                        <button type="button" class="btn btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }})">
-                            <i class="bi bi-arrow-right-square"></i> 生成采购单
-                        </button>
-                        <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="更多下推方式"></button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <li>
-                                <button type="button" class="dropdown-item" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }}, true)">
-                                    <i class="bi bi-check2-square"></i> 选中下推采购单
-                                </button>
-                            </li>
-                        </ul>
-                    </div>
-                    {% else %}
-                    <span class="text-muted small">无可下推数量</span>
-                    {% endif %}
-                </div>
-                {% endif %}
-            </div>
-            <div class="table-responsive">
-                <table class="table order-table mb-0" id="itemTable" data-detail-sort>
-                    <thead>
-                        <tr>
-                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-                            <th width="40"><input type="checkbox" id="selectAllPushItems" onchange="togglePushItemSelection(this.checked)"></th>
-                            {% endif %}
-                            <th>序号</th>
-                            <th>物料编码</th>
-                            <th>物料名称</th>
-                            <th>规格</th>
-                            <th>单位</th>
-                            <th class="text-end">当前库存</th>
-                            <th>数量</th>
-                            <th class="text-end">已下推</th>
-                            <th class="text-end">已入库</th>
-                            <th class="text-end">未下推</th>
-                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-                            <th class="text-end">本次下推</th>
-                            {% endif %}
-                            <th>执行状态</th>
-                            <th>下游采购单</th>
-{% if price_dimension_enabled %}                            <th>预估单价</th>{% endif %}
-{% if price_dimension_enabled %}                            <th>预估金额</th>{% endif %}
-                            <th>推荐供应商</th>
-                            <th>合同编号</th>
-                            <th>工程名称</th>
-                            <th>备注</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for item in valid_items %}
-                        {% set exec = item_execution.get(item.id, {}) %}
-                        {% set remaining_to_order = exec.get('remaining_to_order', item.quantity or 0) %}
-                        <tr>
-                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-                            <td>
-                                <input type="checkbox" class="push-item-check" data-item-id="{{ item.id }}" {% if remaining_to_order <= 0 %}disabled{% endif %} onchange="updatePushSelectionSummary()">
-                            </td>
-                            {% endif %}
-                            <td>{{ loop.index }}</td>
-                            <td>{{ item.material_code or (item.material.code if item.material else '-') }}</td>
-                            <td>{{ item.material_name or (item.material.name if item.material else '-') }}</td>
-                            <td>{{ item.spec or (item.material.spec if item.material else '-') }}</td>
-                            <td>{{ item.unit.name if item.unit else (item.material.unit.name if item.material and item.material.unit else '-') }}</td>
-                            <td class="text-end">{{ (item.material.stock or 0)|quantity(2) if item.material else '-' }}</td>
-                            <td>{{ (item.quantity)|quantity }}</td>
-                            <td class="text-end" data-ordered-quantity="{{ (exec.get('ordered_quantity', 0))|quantity(2) }}">{{ (exec.get('ordered_quantity', 0))|quantity(2) }}</td>
-                            <td class="text-end" data-received-quantity="{{ (exec.get('received_quantity', 0))|quantity(2) }}">{{ (exec.get('received_quantity', 0))|quantity(2) }}</td>
-                            <td class="text-end" data-remaining-to-order="{{ (remaining_to_order)|quantity(2) }}">{{ (remaining_to_order)|quantity(2) }}</td>
-                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
-                            <td>
-                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remaining_to_order)|quantity(2) }}" step="0.0001" value="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
-                            </td>
-                            {% endif %}
-                            <td data-execution-status="{{ exec.get('status', 'pending') }}">
-                                {% if exec.get('status') == 'completed' %}
-                                <span class="badge bg-success">已完成</span>
-                                {% elif exec.get('status') == 'partial' %}
-                                <span class="badge bg-info text-dark">部分执行</span>
-                                {% else %}
-                                <span class="badge bg-secondary">未执行</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% for po in item_purchase_orders.get(item.id, []) %}
-                                <a href="{{ url_for('purchase_order_detail', id=po.id) }}" target="_blank" rel="noopener">{{ po.order_no }}</a>{% if not loop.last %}, {% endif %}
-                                {% else %}
-                                -
-                                {% endfor %}
-                                {# BUG-2026-09-22-016：手工建单（采购单页新增/导入/复制）不会写
-                                   purchase_request_item_id，无法回溯到具体申请行，故不在此列列举；
-                                   但它们的采购量已按物料计入上方的「已下推」。这里给出提示，避免
-                                   用户看到「已下推」有数、下游单却是空而误判为数据错误。 #}
-                                {% if item.id not in item_purchase_orders or not item_purchase_orders.get(item.id) %}
-                                    {% if exec.get('ordered_quantity', 0) > 0 %}
-                                    <span class="badge bg-light text-dark border"
-                                          title="该物料的采购量来自手工建单或历史单据，未与具体申请行建立关联，故不在本列列举">手工/历史单</span>
-                                    {% endif %}
-                                {% endif %}
-                            </td>
-{% if price_dimension_enabled %}                            <td>¥{{ "%.2f"|format(item.estimated_price or 0) }}</td>{% endif %}
-{% if price_dimension_enabled %}                            <td>¥{{ "%.2f"|format(item.estimated_amount or 0) }}</td>{% endif %}
-                            <td>{{ item.supplier.name if item.supplier else (item.supplier_name or '-') }}</td>
-                            <td>{{ item.contract_no or '' }}</td>
-                            <td>{{ item.project_name or '' }}</td>
-                            <td>{{ item.remark or '' }}</td>
-                        </tr>
-                        {% else %}
-                        <tr><td colspan="{{ (20 if price_dimension_enabled else 18) if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') else (18 if price_dimension_enabled else 16) }}" class="text-center text-muted">暂无明细</td></tr>
-                        {% endfor %}
-                    </tbody>
-                    {% if price_dimension_enabled %}<tfoot>
-                        <tr>
-                            <td colspan="{{ 15 if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') else 13 }}" class="text-end"><strong>合计：</strong></td>
-                            <td><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
-                            <td colspan="4"></td>
-                        </tr>
-                    </tfoot>{% endif %}
-                </table>
-            </div>
-        </div>
-    </div>
-</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -338,7 +129,7 @@
         {label: '备注', field: 'remark', required: false, example: '手工备注'}
     );
     new ExcelImportExport({
-        tableId: 'itemTable',
+        tableId: 'materialTable',
         fileName: '采购申请单明细',
         columns: columns
     });
@@ -502,8 +293,142 @@ function createPurchaseOrder(id, selectedOnly) {
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     if (window.WMS && window.WMS.DocumentGrid) {
-        window.purchaseRequestDetailGrid = window.WMS.DocumentGrid.attachReadonly('itemTable');
+        window.purchaseRequestDetailGrid = window.WMS.DocumentGrid.attachReadonly('materialTable');
     }
 });
 </script>
+{% endblock %}
+
+
+
+{% block line_actions %}
+            <div class="order-toolbar">
+                <div class="table-header-custom">
+                    <span><i class="bi bi-list-ul"></i> 物料明细</span>
+                    <span class="badge bg-primary">{{ valid_items|length }} 项</span>
+                </div>
+                {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    {% set push = namespace(available=false) %}
+                    {% for item in valid_items %}
+                        {% if item_execution.get(item.id, {}).get('remaining_to_order', item.quantity or 0) > 0 %}
+                            {% set push.available = true %}
+                        {% endif %}
+                    {% endfor %}
+                    {% if push.available %}
+                    {% if fallback_suppliers %}
+                    <select id="fallbackSupplier" class="form-select form-select-sm w-auto" aria-label="未指定供应商的明细使用">
+                        <option value="">缺少供应商的明细请选择供应商</option>
+                        {% for supplier in fallback_suppliers %}
+                        <option value="{{ supplier.id }}">{{ supplier.code }} · {{ supplier.name }}</option>
+                        {% endfor %}
+                    </select>
+                    {% endif %}
+                    <span id="pushSelectionSummary" class="text-muted small">已选 0 行</span>
+                    <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-primary" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }})">
+                            <i class="bi bi-arrow-right-square"></i> 生成采购单
+                        </button>
+                        <button type="button" class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="更多下推方式"></button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button type="button" class="dropdown-item" data-document-action="purchaseRequestDetail" data-purchase-request-action="createPurchaseOrder" onclick="createPurchaseOrder({{ order.id }}, true)">
+                                    <i class="bi bi-check2-square"></i> 选中下推采购单
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                    {% else %}
+                    <span class="text-muted small">无可下推数量</span>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+{% endblock %}
+
+{% block line_columns %}
+                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
+                            <th width="40"><input type="checkbox" id="selectAllPushItems" onchange="togglePushItemSelection(this.checked)"></th>
+                            {% endif %}
+                            <th class="text-end">已下推</th>
+                            <th class="text-end">已入库</th>
+                            <th class="text-end">未下推</th>
+                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
+                            <th class="text-end">本次下推</th>
+                            {% endif %}
+                            <th>执行状态</th>
+                            <th>下游采购单</th>
+{% endblock %}
+
+{% block document_rows %}
+                        {% for item in valid_items %}
+                        {% set exec = item_execution.get(item.id, {}) %}
+                        {% set remaining_to_order = exec.get('remaining_to_order', item.quantity or 0) %}
+                        <tr>
+                            <td data-column-key="row_no">{{ loop.index }}</td>
+                            <td data-column-key="material_code">{{ item.material_code or (item.material.code if item.material else '-') }}</td>
+                            <td data-column-key="material_name">{{ item.material_name or (item.material.name if item.material else '-') }}</td>
+                            <td data-column-key="spec">{{ item.spec or (item.material.spec if item.material else '-') }}</td>
+                            <td data-column-key="unit">{{ item.unit.name if item.unit else (item.material.unit.name if item.material and item.material.unit else '-') }}</td>
+                            <td data-column-key="stock" class="text-end">{{ (item.material.stock or 0)|quantity(2) if item.material else '-' }}</td>
+                            <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>
+{% if price_dimension_enabled %}                            <td data-column-key="estimated_price">¥{{ "%.2f"|format(item.estimated_price or 0) }}</td>{% endif %}
+{% if price_dimension_enabled %}                            <td data-column-key="estimated_amount">¥{{ "%.2f"|format(item.estimated_amount or 0) }}</td>{% endif %}
+                            <td data-column-key="supplier">{{ item.supplier.name if item.supplier else (item.supplier_name or '-') }}</td>
+                            <td data-column-key="contract_no">{{ item.contract_no or '' }}</td>
+                            <td data-column-key="project_name">{{ item.project_name or '' }}</td>
+                            <td data-column-key="remark">{{ item.remark or '' }}</td>
+                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
+                            <td>
+                                <input type="checkbox" class="push-item-check" data-item-id="{{ item.id }}" {% if remaining_to_order <= 0 %}disabled{% endif %} onchange="updatePushSelectionSummary()">
+                            </td>
+                            {% endif %}
+                            <td class="text-end" data-ordered-quantity="{{ (exec.get('ordered_quantity', 0))|quantity(2) }}">{{ (exec.get('ordered_quantity', 0))|quantity(2) }}</td>
+                            <td class="text-end" data-received-quantity="{{ (exec.get('received_quantity', 0))|quantity(2) }}">{{ (exec.get('received_quantity', 0))|quantity(2) }}</td>
+                            <td class="text-end" data-remaining-to-order="{{ (remaining_to_order)|quantity(2) }}">{{ (remaining_to_order)|quantity(2) }}</td>
+                            {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
+                            <td>
+                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remaining_to_order)|quantity(2) }}" step="0.0001" value="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
+                            </td>
+                            {% endif %}
+                            <td data-execution-status="{{ exec.get('status', 'pending') }}">
+                                {% if exec.get('status') == 'completed' %}
+                                <span class="badge bg-success">已完成</span>
+                                {% elif exec.get('status') == 'partial' %}
+                                <span class="badge bg-info text-dark">部分执行</span>
+                                {% else %}
+                                <span class="badge bg-secondary">未执行</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% for po in item_purchase_orders.get(item.id, []) %}
+                                <a href="{{ url_for('purchase_order_detail', id=po.id) }}" target="_blank" rel="noopener">{{ po.order_no }}</a>{% if not loop.last %}, {% endif %}
+                                {% else %}
+                                -
+                                {% endfor %}
+                                {# BUG-2026-09-22-016：手工建单（采购单页新增/导入/复制）不会写
+                                   purchase_request_item_id，无法回溯到具体申请行，故不在此列列举；
+                                   但它们的采购量已按物料计入上方的「已下推」。这里给出提示，避免
+                                   用户看到「已下推」有数、下游单却是空而误判为数据错误。 #}
+                                {% if item.id not in item_purchase_orders or not item_purchase_orders.get(item.id) %}
+                                    {% if exec.get('ordered_quantity', 0) > 0 %}
+                                    <span class="badge bg-light text-dark border"
+                                          title="该物料的采购量来自手工建单或历史单据，未与具体申请行建立关联，故不在本列列举">手工/历史单</span>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="{{ (20 if price_dimension_enabled else 18) if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') else (18 if price_dimension_enabled else 16) }}" class="text-center text-muted">暂无明细</td></tr>
+                        {% endfor %}
+{% endblock %}
+
+{% block document_totals %}
+                    {% if price_dimension_enabled %}<tfoot>
+                        <tr>
+                            <td colspan="8" class="text-end"><strong>合计：</strong></td>
+                            <td><strong>¥{{ "%.2f"|format(order.total_amount or 0) }}</strong></td>
+                            <td colspan="{{ 11 if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') else 9 }}"></td>
+                        </tr>
+                    </tfoot>{% endif %}
 {% endblock %}
