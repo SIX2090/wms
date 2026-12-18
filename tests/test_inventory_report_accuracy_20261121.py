@@ -501,3 +501,27 @@ def test_inbound_detail_excel_preserves_literal_remarks(reports):
         cells = [cell for row in load_workbook(BytesIO(book.data)).active for cell in row]
         remarks = [(cell.value, cell.data_type) for cell in cells if cell.value in ('=A1', '#N/A')]
         assert sorted(remarks) == [('#N/A', 's'), ('=A1', 's')]
+
+
+def test_other_in_ledger_label_in_query_export_and_print(reports):
+    client, ids = reports
+    with m.app.app_context():
+        m.InOrder.query.filter_by(order_no='IN1').one().business_type = '其他入库'
+        m.db.session.commit()
+    rows = client.get('/report/api/ledger', query_string=ids).get_json()['data']
+    assert [row['reference_type'] for row in rows if row['reference_no'] == 'IN1'] == ['其他入库单'] * 2
+    for path, extra in [('/report/api/ledger', {'export': 'excel'}), ('/report/ledger/print_excel', {})]:
+        result = client.get(path, query_string={**ids, **extra})
+        assert result.status_code == 200
+        workbook = load_workbook(BytesIO(result.data))
+        assert any('其他入库单' in row for row in workbook.active.values)
+    preview = client.get('/report/ledger/print_preview', query_string=ids)
+    assert preview.status_code == 200 and '其他入库单' in preview.get_data(as_text=True)
+    mobile = client.get('/api/mobile/report/stock_ledger', query_string=dict(warehouse_id=ids['warehouse_id'], material_code='M01'))
+    assert mobile.status_code == 200
+    items = mobile.get_json()['data']['items']
+    assert [row['reference_type'] for row in items if row['reference_no'] == 'IN1'] == ['其他入库单'] * 2
+    detail = client.get('/api/mobile/report/in_out_detail', query_string={**ids, 'start_date': '2026-09-01'})
+    assert detail.status_code == 200
+    items = detail.get_json()['data']['items']
+    assert [row['transaction_type_label'] for row in items if row['reference_no'] == 'IN1'] == ['其他入库单'] * 2

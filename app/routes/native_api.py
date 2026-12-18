@@ -3306,7 +3306,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             resolve_request_warehouse,
             _filter_txn_list_by_warehouse_scope,
         )
-        from services.ledger_references import REPORT_REFERENCE_LINKS, _ledger_document_date_map
+        from services.ledger_references import REPORT_REFERENCE_LINKS, _ledger_document_date_map, ledger_reference_label
         from services.report_filters import _warehouse_scoped_txn_condition, _material_filter_clause
         from services.report_catalog import REFERENCE_TYPE_LABELS
         MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
@@ -3468,10 +3468,8 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         for t, txn_date, incoming, outgoing in page_entries:
             m = t.material
             q = float(t.quantity or 0)
-            base_label = (
-                out_order_labels.get(t.reference_id, '出库单')
-                if t.reference_type == 'out_order'
-                else TRANSACTION_TYPE_LABELS.get(
+            base_label = ledger_reference_label(
+                t, documents, out_order_labels, TRANSACTION_TYPE_LABELS.get(
                     t.transaction_type,
                     REFERENCE_TYPE_LABELS.get(t.reference_type, t.transaction_type or '库存流水'),
                 )

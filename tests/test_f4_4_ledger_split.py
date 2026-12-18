@@ -975,3 +975,4 @@ POST_SPLIT_BUGS['BUG-2026-12-17-007'] = 'fixed'  # code fix; production acceptan
 POST_SPLIT_BUGS['BUG-2026-12-18-013'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-18-014'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-18-015'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-18-016'] = 'fixed'

@@ -21701,7 +21701,7 @@ from services.report_catalog import (
     REPORT_TYPE_ORDER, STATUS_LABELS, TRANSACTION_TYPE_LABELS,
 )
 
-from services.ledger_references import REPORT_REFERENCE_LINKS
+from services.ledger_references import REPORT_REFERENCE_LINKS, ledger_reference_label
 
 
 from services.warehouse_monthly_report import _shift_month_start
@@ -23752,9 +23752,9 @@ def _collect_ledger_rows(filters):
                 source_remark=transaction.remark, documents=documents)
             rows.append({
                 'date': txn_date.isoformat() if txn_date else '',
-                'reference_type': ((out_order_labels.get(transaction.reference_id, '出库单')
-                                    if transaction.reference_type == 'out_order' else
-                                    REFERENCE_TYPE_LABELS.get(transaction.reference_type, transaction.reference_type or '库存流水'))
+                'reference_type': (ledger_reference_label(
+                    transaction, documents, out_order_labels,
+                    REFERENCE_TYPE_LABELS.get(transaction.reference_type, transaction.reference_type or '库存流水'))
                                    + ('（反提交冲销）' if (transaction.transaction_type or '').startswith('revert_')
                                       else ('（入库更正）' if transaction.transaction_type in ('adjust_in_item', 'delete_in_item', 'add_in_item') else ''))),
                 'reference_no': reference_no,

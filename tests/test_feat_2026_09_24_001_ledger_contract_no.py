@@ -293,3 +293,44 @@ class TestLedgerContractNoColumn:
             flow = [r['contract_no'] for r in sorted_rows
                     if r.get('reference_type') not in ('期初结存', '本期合计')]
             assert flow == sorted(flow), flow
+
+
+def test_other_in_ledger_label_uses_source_not_number_prefix():
+    with app_module.app.test_request_context():
+        _reset_db()
+        material, _ = _seed()
+        order = _mk_in_order()
+        order.business_type = '其他入库'
+        _mk_in_item(order, material)
+        txn = _mk_txn(material, 12, 'in_order', order.id)
+        row, = _flow_rows(_filters(material))
+        assert row['reference_type'] == '其他入库单'
+        assert row['reference_no'] == order.order_no
+        assert row['reference_url'] == f'/in_order/{order.id}'
+        assert (row['in_quantity'], row['balance_quantity']) == (12, 12)
+        txn.transaction_type = 'revert_in'
+        txn.quantity = -12
+        db.session.commit()
+        assert _flow_rows(_filters(material))[0]['reference_type'] == '其他入库单（反提交冲销）'
+        order.business_type = '采购入库'
+        txn.transaction_type = 'in'
+        db.session.commit()
+        assert _flow_rows(_filters(material))[0]['reference_type'] == '入库单'
+
+
+def test_ledger_reference_label():
+    """缺失原单时保留原提示，不能借用其他业务同 ID 的单据。"""
+    from types import SimpleNamespace
+    from services.ledger_references import ledger_reference_label
+
+    txn = SimpleNamespace(reference_type='in_order', reference_id=7)
+    other = SimpleNamespace(business_type='其他入库')
+    docs = {('out_order', 7): other}
+    assert ledger_reference_label(txn, docs, {7: '领料单'}, '入库单') == '入库单'
+    docs[('in_order', 7)] = other
+    assert ledger_reference_label(txn, docs, {}, '入库') == '其他入库单'
+    txn.reference_type = 'out_order'
+    assert ledger_reference_label(txn, docs, {7: '领料单'}, '出库') == '领料单'
+    assert ledger_reference_label(txn, docs, {}, '出库') == '出库单'
+    txn.reference_type = 'adjustment'
+    assert ledger_reference_label(txn, docs, {}, '调整单') == '调整单'

@@ -22,6 +22,16 @@ REPORT_REFERENCE_LINKS = {
 }
 
 
+def ledger_reference_label(transaction, documents, out_order_labels, fallback):
+    """按本批次已加载的来源单据显示业务类型，保留各端原有的缺失来源兜底。"""
+    kind, key = transaction.reference_type, transaction.reference_id
+    if kind == 'out_order':
+        return out_order_labels.get(key, '出库单')
+    if kind == 'in_order' and getattr(documents.get((kind, key)), 'business_type', None) == '其他入库':
+        return '其他入库单'
+    return fallback
+
+
 def _ledger_document_date_getters():
     """reference_type -> 来源单据 model（这些模型都带 `date` 单据日期字段）。
 
