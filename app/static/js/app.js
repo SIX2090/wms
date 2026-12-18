@@ -816,6 +816,7 @@ window.WmsTabs = (function() {
 
     return {
         open: openWithCtx,
+        getActiveFrame: () => tabs.get(activeKey)?.frame,
         close: close,
         closeOthers: closeOthers,
         closeAll: closeAll,
@@ -2154,6 +2155,7 @@ function openDocumentById(module, id, row) {
         showToast('没有可打开的单据', 'warning');
         return;
     }
+    window.WmsDocumentReturn?.switching();
     openUrl(preserveEmbeddedUrl(getDocumentDetailUrl(module, id, row)));
 }
 

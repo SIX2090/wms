@@ -8,7 +8,7 @@
             <h4 class="mb-1"><i class="bi bi-diagram-3"></i> 入库单下推</h4>
             <div class="text-muted small">{{ order.business_type }} {{ order.order_no }} · {{ order.warehouse or '未指定仓库' }}</div>
         </div>
-        <a class="btn btn-outline-secondary" href="{{ url_for('in_order_detail', id=order.id) }}"><i class="bi bi-arrow-left"></i> 返回来源单</a>
+        <a data-wms-back class="btn btn-outline-secondary" href="{{ url_for('in_order_detail', id=order.id) }}"><i class="bi bi-arrow-left"></i> 返回来源单</a>
     </div>
 
     <div class="alert alert-info py-2">

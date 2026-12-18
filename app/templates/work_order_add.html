@@ -9,7 +9,7 @@
       <h2 class="mb-1"><i class="bi bi-plus-square"></i> 新建生产工单</h2>
       <div class="text-muted small">先保存为草稿并指定发料仓库、入库仓库与 BOM；点击「下达工单」时锁定用料快照。</div>
     </div>
-    <a href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
+    <a data-wms-back href="{{ url_for('work_order_list') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回列表</a>
   </div>
 
   <form id="workOrderAddForm" class="card">

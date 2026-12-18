@@ -637,6 +637,7 @@ function navigateOpeningDoc(target) {
                 }
                 return;
             }
+            window.WmsDocumentReturn?.switching();
             window.location.href = '/opening_stock/' + targetId;
         })
         .catch(function(error) {

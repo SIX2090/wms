@@ -1466,7 +1466,10 @@ function copyOrder(id, btn) {
                     setTimeout(function() {
                         var url = res.redirect_url || ('/out_order/' + res.id);
                         if (window.parent && window.parent.WmsTabs) {
-                            window.parent.WmsTabs.open(url, '出库草稿 ' + (res.order_no || ''));
+                            const tabs = window.parent.WmsTabs;
+                            const title = '出库草稿 ' + (res.order_no || '');
+                            if (tabs.openFrom) tabs.openFrom(url, title, window);
+                            else tabs.open(url, title);
                         } else {
                             location.href = url;
                         }

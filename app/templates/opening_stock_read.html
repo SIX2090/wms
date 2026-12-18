@@ -10,7 +10,7 @@
     <h2>期初库存明细</h2>
     {% if doc %}
     <div class="d-flex gap-3 align-items-center mb-3">
-        <a href="{{ url_for('opening_stock_list') }}">返回查询</a>
+        <a data-wms-back href="{{ url_for('opening_stock_list') }}">返回查询</a>
         <strong>{{ doc.doc_no }}</strong><span>{{ doc.date or '' }}</span>
         <span>{{ doc.remark or '' }}</span>{{ document_print_menu('opening_stock', doc.id) }}
     </div>

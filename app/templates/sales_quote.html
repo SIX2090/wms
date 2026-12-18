@@ -5,7 +5,7 @@
 {% block extra_css %}<style>@media print { .quote-actions { display: none !important; } }</style>{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
-  <div class="d-flex justify-content-between mb-3"><h2>{{ quote.quote_no if quote else '新建销售报价单' }}</h2><a class="btn btn-outline-secondary quote-actions" href="{{ url_for('sales_quote_list') }}">返回报价列表</a></div>
+  <div class="d-flex justify-content-between mb-3"><h2>{{ quote.quote_no if quote else '新建销售报价单' }}</h2><a data-wms-back class="btn btn-outline-secondary quote-actions" href="{{ url_for('sales_quote_list') }}">返回报价列表</a></div>
   {% if quote %}
   <p>{{ quote.customer.name }} · 报价日期 {{ quote.date }} · 有效期至 {{ quote.valid_until }} · {{ quote.currency }}
     · {{ '已过期' if quote.status in ['draft','confirmed'] and quote.valid_until < today else {'draft':'草稿','confirmed':'已确认','converted':'已转订单','superseded':'已修订'}[quote.status] }}</p>

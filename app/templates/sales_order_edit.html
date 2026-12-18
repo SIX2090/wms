@@ -78,7 +78,7 @@
         <button type="button" class="btn btn-primary btn-sm" data-wms-save id="saveBtn">
             <i class="bi bi-save"></i> 保存修改
         </button>
-        <a href="{{ url_for('sales_order_detail', id=order.id) }}" class="btn btn-outline-secondary btn-sm">
+        <a data-wms-back href="{{ url_for('sales_order_detail', id=order.id) }}" class="btn btn-outline-secondary btn-sm">
             <i class="bi bi-arrow-left"></i> 返回
         </a>
     </div>

@@ -261,7 +261,8 @@ function getRecentVisits() {
             }
             event.preventDefault();
             const title = (link.dataset && link.dataset.tabTitle) || link.getAttribute('title') || (link.textContent || '').trim() || parsed.pathname;
-            parentTabs.open(parsed.pathname + parsed.search + parsed.hash, title);
+            if (parentTabs.openFrom) parentTabs.openFrom(parsed.pathname + parsed.search + parsed.hash, title, window);
+            else parentTabs.open(parsed.pathname + parsed.search + parsed.hash, title);
         });
     });
 })();

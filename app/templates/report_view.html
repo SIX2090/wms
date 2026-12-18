@@ -1169,7 +1169,8 @@ function bindReportDocLinks() {
             }
             event.preventDefault();
             const title = (link.dataset.docTitle || link.textContent || '').trim() || '单据详情';
-            parentTabs.open(href, title);
+            if (parentTabs.openFrom) parentTabs.openFrom(href, title, window);
+            else parentTabs.open(href, title);
         });
     });
 }

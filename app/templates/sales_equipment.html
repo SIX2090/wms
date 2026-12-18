@@ -12,7 +12,7 @@
      data-receipts="{{ receipts|tojson|forceescape }}">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
         <div><h1 class="h4">逐台设备与发货</h1><p class="mb-0">{{ order.order_no }} · {{ order.customer.name if order.customer else '—' }} · {{ order.warehouse }}</p></div>
-        <a class="btn btn-outline-secondary" href="{{ url_for('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">返回销售订单</a>
+        <a data-wms-back class="btn btn-outline-secondary" href="{{ url_for('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">返回销售订单</a>
     </div>
     <details class="mb-3">
         <summary>订单明细（粘贴时可使用行 ID）</summary>

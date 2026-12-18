@@ -1,0 +1,156 @@
+/* Shared document navigation. Keep href as the no-source and post-delete fallback. */
+(function () {
+    'use strict';
+    if (typeof WMS_ACTION_MODULES === 'undefined') return;
+    const frame = window.frameElement;
+    const owner = document.getElementById('tabBar')?.dataset.tabOwner;
+    // Recognize standard document routes and explicitly allow additional read-only
+    // entry pages. Never accept an arbitrary action path just because it is local.
+    // New standard documents only need their listUrl in WMS_ACTION_MODULES
+    // and an <a data-wms-back href="..."> with a safe direct-entry fallback.
+    const modules = new Set([
+        'other_in_order', 'other_out_order', 'work_order', 'sales/quotes', 'sales/shipments',
+        'sales/returns', 'sales/outbound', 'sales/outbound_selection', 'ai/document_jobs',
+        'ai/agent_tasks', 'mrp'
+    ]);
+    for (const item of Object.values(WMS_ACTION_MODULES)) {
+        for (const path of [item.listUrl, ...(item.listAliases || [])]) {
+            if (path) modules.add(path.slice(1));
+        }
+    }
+    const entries = new Set([
+        '/', '/index', '/pending_documents', '/approval', '/operation_audit', '/contract',
+        '/contract/progress', '/opening_stock/progress', '/purchase_order/followup',
+        '/subcontract/progress',
+        '/report', '/report/dashboard', '/purchase_report', '/stock_query',
+        '/sales/dashboard', '/sales/exceptions', '/sales/reconciliation', '/sales/report',
+        '/sales/outflow_report', '/sales/trend_report', '/sales/execution_report',
+        '/sales/availability', '/sales/availability/selection', '/sales/contracts/fulfillment',
+        '/mobile', '/mobile/', '/mobile/me', '/mobile/scan', '/mobile/connect', '/mobile/material'
+    ]);
+    function businessPage(path) {
+        const module = path.slice(1).replace(/\/(?:add|new|list|\d+(?:\/(?:edit|push|amend|equipment))?)$/, '');
+        return modules.has(module) || entries.has(path) || /^\/report\/view\/[a-z_]+$/.test(path) ||
+            /^\/contract\/\d+\/project-bom(?:\/workbench)?$/.test(path);
+    }
+
+    // Only actual same-origin business pages, never a user-supplied redirect parameter.
+    function address(raw) {
+        if (!raw) return '';
+        let url;
+        try { url = new URL(raw, location.origin); } catch (_) { return ''; }
+        if (url.origin !== location.origin || url.username || url.password ||
+            !businessPage(url.pathname)) return '';
+        for (const key of url.searchParams.keys()) {
+            if (/token|signature|password|secret|^sig$/i.test(key)) return '';
+        }
+        url.searchParams.delete('embedded');
+        return url.pathname + url.search + url.hash;
+    }
+
+    // Preserve the live caller for the desktop workspace. Reuse the tab
+    // manager's open/activate logic, including its dirty-form and capacity guards.
+    const tabs = window.WmsTabs;
+    if (tabs?.getActiveFrame) {
+        tabs.openFrom = function (url, title, sourceWindow) {
+            const source = tabs.getActiveContext();
+            const sourceFrame = tabs.getActiveFrame();
+            const origin = address(sourceWindow.location.href);
+            const detail = address(url);
+            tabs.open(url, title);
+            const dest = tabs.getActiveFrame();
+            if (!origin || !detail || !source || sourceFrame?.contentWindow !== sourceWindow ||
+                !dest || dest === sourceFrame || address(tabs.getActiveContext()?.url) !== detail ||
+                sourceFrame.wmsReturnSource?.url === detail) return;
+            if (dest.wmsReturn?.url === detail) dest.wmsReturn.trail = [origin];
+            dest.wmsReturnSource = {
+                detail, url: origin,
+                activate() {
+                    if (!sourceFrame.isConnected || sourceFrame.contentWindow !== sourceWindow ||
+                        address(sourceWindow.location.href) !== origin) return false;
+                    tabs.activate(source.key);
+                    return true;
+                }
+            };
+        };
+    }
+
+    const current = address(location.href);
+    if (!owner) return;
+    if (!current) {
+        if (frame) frame.wmsReturn = null;
+        return;
+    }
+    const stored = history.state?.wmsReturn;
+    const previous = frame?.wmsReturn;
+    let source = address(document.referrer);
+    let trail = [];
+    if (stored?.owner === owner && stored.url === current) {
+        trail = stored.trail;
+    } else if (frame && !previous && source === address(parent.location.href)) {
+        // The shell renders the same URL a second time in an iframe. Sidebar tabs
+        // have no caller. A browser tab opened with noopener retains its referrer.
+        const outer = parent.history?.state?.wmsReturn;
+        if (outer?.owner === owner && outer.url === current) trail = outer.trail;
+    } else if (source) {
+        if (previous?.owner === owner && previous.url === source) trail = previous.trail;
+        const index = trail.lastIndexOf(current);
+        if (index >= 0) {
+            trail = trail.slice(0, index);
+        } else if (source !== current && !previous?.switching) {
+            const from = new URL(source, location.origin);
+            const to = location.pathname;
+            // A save must not reopen the draft that was just posted. Editing a
+            // document and landing on its detail is a single step in the trail.
+            if (from.pathname === to + '/edit' || from.pathname === to + '/amend' ||
+                (from.pathname.endsWith('/add') && from.searchParams.has('order_id') &&
+                 to.endsWith('/' + from.searchParams.get('order_id')))) {
+                source = '';
+            }
+            if (source && from.pathname !== to) trail = trail.concat(source).slice(-16);
+        }
+    }
+    // An app tab opened from a list may navigate through edit, save and next
+    // before the operator returns. Keep the caller even across these transitions.
+    const originTab = frame?.wmsReturnSource;
+    if (originTab?.detail === current && address(originTab.url)) trail = [address(originTab.url)];
+    const state = {owner, url:current, trail};
+    history.replaceState({...history.state, wmsReturn:state}, '');
+    if (frame) frame.wmsReturn = state;
+
+    function target() {
+        const caller = frame?.wmsReturnSource;
+        if (caller?.detail === current) return address(caller.url);
+        return address(trail[trail.length - 1]);
+    }
+    const selector = 'a[data-wms-back]';
+    if (target()) {
+        document.querySelectorAll(selector).forEach(function (link) {
+            const label = link.lastChild;
+            if (label?.nodeType === 3 && /返回|退货单列表/.test(label.textContent)) label.textContent = ' 返回';
+        });
+    }
+    document.addEventListener('click', function (event) {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+            event.altKey || event.shiftKey) return;
+        const link = event.target.closest?.(selector);
+        if (!link || link.hasAttribute('download')) return;
+        const dest = target();
+        if (!dest || dest === current) return;
+        event.preventDefault();
+        const caller = frame?.wmsReturnSource;
+        if (caller && address(caller.url) === dest && caller.activate()) return;
+        const url = new URL(dest, location.origin);
+        if (frame || new URLSearchParams(location.search).get('embedded') === '1') {
+            url.searchParams.set('embedded', '1');
+        }
+        location.assign(url.href);
+    });
+
+    // First/previous/next/last and document search replace the current detail.
+    window.WmsDocumentReturn = {
+        switching() {
+            if (frame && /\/\d+(?:\/edit)?$/.test(location.pathname)) state.switching = true;
+        }
+    };
+})();

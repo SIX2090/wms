@@ -12,7 +12,7 @@
             </div>
         </div>
         <div class="d-flex gap-2">
-            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('ai_agent_task_list') }}">返回列表</a>
+            <a data-wms-back class="btn btn-outline-secondary btn-sm" href="{{ url_for('ai_agent_task_list') }}">返回列表</a>
             {% if task.next_action_url %}
             <a class="btn btn-primary btn-sm" href="{{ task.next_action_url }}">打开下一步</a>
             {% endif %}
