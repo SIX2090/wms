@@ -298,8 +298,10 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
 def register_bom_routes(app):
     @app.route('/bom')
     @login_required
-    def bom_list():
+    def bom_list(*, navigation=False):
         query, filters, sort_by, sort_order = _bom_query_from_args()
+        if navigation:
+            return query
         boms = query.all()
         units = Unit.query.all()
         return render_template(

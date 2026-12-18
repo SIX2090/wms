@@ -82,7 +82,20 @@
         return;
     }
     const stored = history.state?.wmsReturn;
-    const previous = frame?.wmsReturn;
+    // Standalone pages have no parent iframe. Accept a one-use handoff
+    // only for this user's exact source and destination in the same tab.
+    const handoffKey = 'wms.document.turn';
+    let previous = frame?.wmsReturn;
+    if (!frame) {
+        try {
+            const handoff = JSON.parse(sessionStorage.getItem(handoffKey) || 'null');
+            sessionStorage.removeItem(handoffKey);
+            if (handoff?.owner === owner && handoff.next === current &&
+                handoff.url === address(document.referrer) && Array.isArray(handoff.trail)) {
+                previous = {...handoff, trail:handoff.trail.map(address).filter(Boolean), switching:true};
+            }
+        } catch (_) { /* Storage unavailable. Keep the safe fallback. */ }
+    }
     let source = address(document.referrer);
     let trail = [];
     if (stored?.owner === owner && stored.url === current) {
@@ -149,8 +162,13 @@
 
     // First/previous/next/last and document search replace the current detail.
     window.WmsDocumentReturn = {
-        switching() {
-            if (frame && /\/\d+(?:\/edit)?$/.test(location.pathname)) state.switching = true;
+        switching(destination) {
+            if (frame) state.switching = true;
+            else if (address(destination)) {
+                try {
+                    sessionStorage.setItem(handoffKey, JSON.stringify({...state, next:address(destination)}));
+                } catch (_) { /* Use normal referrer handling. */ }
+            }
         }
     };
 })();

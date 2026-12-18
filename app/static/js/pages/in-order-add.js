@@ -754,7 +754,7 @@ function markRowError(row, selector) {
     }
 }
 
-function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates) {
+function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates, onPosted) {
     if (inOrderSubmitting) return;
     const rows = Array.from(document.querySelectorAll('#materialTableBody tr'));
     clearInOrderValidation();
@@ -929,7 +929,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     return (pending.length ? Promise.all(pending).then(save) : save())
     .then(data => {
         if (data.code === 'DUPLICATE_DOCUMENT') {
-            showDocumentDuplicateIssue('/in_order', data, numbers => submitForm(saveAndNew, completeAfterSave, numbers));
+            showDocumentDuplicateIssue('/in_order', data, numbers => submitForm(saveAndNew, completeAfterSave, numbers, onPosted));
             return;
         }
         if (data.status !== 'success') {
@@ -959,6 +959,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                 if (completeRes && completeRes.status === 'success') {
                     showDocumentSavedToast('已入库 ' + (data.order_no || '') +
                         (completeRes.auto_requisition_id ? '。' + completeRes.msg : ''));
+                    if (typeof onPosted === 'function') return onPosted();
                     const destination = saveAndNew ? returnAddUrl : `/in_order/${data.id}`;
                     window.location.href = typeof preserveEmbeddedUrl === 'function'
                         ? preserveEmbeddedUrl(destination) : destination;

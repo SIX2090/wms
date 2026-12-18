@@ -122,7 +122,7 @@ def register_after_sale_out_routes(app):
 
     @app.route('/after_sale_out')
     @login_required
-    def after_sale_out_list():
+    def after_sale_out_list(*, navigation=False):
         from sqlalchemy.orm import selectinload, joinedload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -163,6 +163,8 @@ def register_after_sale_out_routes(app):
             ).outerjoin(Material, AfterSaleOutOrderItem.material_id == Material.id).filter(db.or_(*conditions)).distinct()
         sort_col = getattr(AfterSaleOutOrder, sort_by, AfterSaleOutOrder.created_at)
         query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         filters = {
             'status': status_filter,

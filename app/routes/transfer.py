@@ -62,7 +62,7 @@ def register_transfer_routes(app):
 
     @app.route('/transfer')
     @login_required
-    def transfer_list():
+    def transfer_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         from flask import render_template, request
         """库存调拨单列表"""
@@ -102,6 +102,8 @@ def register_transfer_routes(app):
                 Material, TransferOrderItem.material_id == Material.id
             ).filter(db.or_(*conditions)).distinct()
         sort_col = getattr(TransferOrder, sort_by, TransferOrder.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         transfers = pagination.items
         warehouses = get_active_warehouses()

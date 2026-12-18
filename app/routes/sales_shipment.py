@@ -131,7 +131,7 @@ def register_sales_shipment_routes(app):
     @app.route('/sales/shipments')
     @login_required
     @require_role('warehouse', 'sales', 'finance')
-    def sales_shipment_list():
+    def sales_shipment_list(*, navigation=False):
         q = request.args.get('q', '').strip()
         receipt = request.args.get('receipt', '')
         query = SalesShipment.query
@@ -168,6 +168,9 @@ def register_sales_shipment_routes(app):
                 query = query.filter(SalesShipment.shipped_on <= date.fromisoformat(end))
         except ValueError:
             abort(400)
+        if navigation:
+            return query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
+            SalesShipment.shipped_on.desc(), SalesShipment.id.desc())
         page = query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
             SalesShipment.shipped_on.desc(), SalesShipment.id.desc()).paginate(
                 page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)

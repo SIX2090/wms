@@ -81,7 +81,7 @@ def register_requisition_routes(app):
 
     @app.route('/requisition')
     @login_required
-    def requisition_list():
+    def requisition_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         allowed_sorts = {'req_no', 'date', 'production_order', 'purpose', 'status', 'created_at'}
@@ -123,6 +123,10 @@ def register_requisition_routes(app):
         per_page = request.args.get('per_page', default=20, type=int)
         if per_page not in (20, 50, 100, 200):
             per_page = 20
+        if navigation:
+            return query.order_by(
+            sort_col.asc() if sort_order == 'asc' else sort_col.desc()
+        )
         pagination = query.order_by(
             sort_col.asc() if sort_order == 'asc' else sort_col.desc()
         ).paginate(page=page, per_page=per_page, error_out=False)

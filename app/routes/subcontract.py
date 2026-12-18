@@ -312,7 +312,7 @@ def register_subcontract_routes(app):
 
     @app.route('/subcontract')
     @login_required
-    def subcontract_list():
+    def subcontract_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'processing', 'completed', 'cancelled'))
         deadline_start = parse_date_value(request.args.get('deadline_start'))
@@ -336,6 +336,8 @@ def register_subcontract_routes(app):
             query = query.filter(SubcontractOrder.deadline <= deadline_end)
         query = _apply_subcontract_search(query, search)
         sort_col = getattr(SubcontractOrder, sort_by, SubcontractOrder.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         orders = pagination.items
         suppliers = Supplier.query.all()
@@ -1865,7 +1867,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_issue')
     @app.route('/subcontract/issue')
     @login_required
-    def subcontract_issue_list():
+    def subcontract_issue_list(*, navigation=False):
         """委外发料单列表"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
@@ -1886,6 +1888,8 @@ def register_subcontract_routes(app):
         query = _apply_status_date_filters(query, SubcontractIssue, status_filter, date_start, date_end)
         query = _apply_subcontract_issue_search(query, search)
         sort_col = getattr(SubcontractIssue, sort_by, SubcontractIssue.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         issues = pagination.items
         subcontract_orders = SubcontractOrder.query.filter(
@@ -2063,6 +2067,10 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
+        if request.args.get('full') == '1':
+            return render_template('subcontract_movement_detail.html', caption='委外发料单',
+                                   number=issue.issue_no, module='subcontract_issue', rows=rows)
+        rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_issue/{issue.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']
         return response
@@ -2592,7 +2600,7 @@ def register_subcontract_routes(app):
     @app.route('/subcontract_receive')
     @app.route('/subcontract/receive')
     @login_required
-    def subcontract_receive_list():
+    def subcontract_receive_list(*, navigation=False):
         """委外收货单列表"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
@@ -2613,6 +2621,8 @@ def register_subcontract_routes(app):
         query = _apply_status_date_filters(query, SubcontractReceive, status_filter, date_start, date_end)
         query = _apply_subcontract_receive_search(query, search)
         sort_col = getattr(SubcontractReceive, sort_by, SubcontractReceive.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         receives = pagination.items
         subcontract_orders = SubcontractOrder.query.filter_by(status='processing').all()
@@ -2829,6 +2839,10 @@ def register_subcontract_routes(app):
         rows.append('</tbody></table></div>')
         from flask import make_response
         from services.document_edit_guard import page_revision
+        if request.args.get('full') == '1':
+            return render_template('subcontract_movement_detail.html', caption='委外收货单',
+                                   number=receive.receive_no, module='subcontract_receive', rows=rows)
+        rows.append(f'<a class="btn btn-outline-primary btn-sm" href="/subcontract_receive/{receive.id}?full=1">打开整单并连续翻阅</a>')
         response = make_response(''.join(rows))
         response.headers['X-WMS-Document-Read-Revision'] = page_revision()['token']
         return response

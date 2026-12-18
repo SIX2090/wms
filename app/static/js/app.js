@@ -694,7 +694,7 @@ window.WmsTabs = (function() {
                 }
                 const trackEdit = function(event) {
                     const field = event.target.closest?.('input, select, textarea, [contenteditable="true"]');
-                    if (!field || (!event.isTrusted && !field._flatpickr)) return;
+                    if (!field || field.closest?.('#cbDocumentSearchModal') || (!event.isTrusted && !field._flatpickr)) return;
                     if (!field.form && field.matches('[type="checkbox"], [type="radio"]')) return;
                     if (field.matches('[type="hidden"], [readonly]') && !field._flatpickr) return;
                     const form = field.closest('form');
@@ -2124,7 +2124,8 @@ function getDocumentBusinessType(module) {
     return aliases[params.get('type')] || params.get('business_type') || '';
 }
 
-function getDocumentNavigationApiUrl(module, keyword) {
+function getDocumentNavigationApiUrl(module, keyword, page) {
+    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.query(keyword, page);
     var params = new URLSearchParams();
     var currentId = getCurrentRecordId();
     if (currentId) params.set('current_id', currentId);
@@ -2135,8 +2136,8 @@ function getDocumentNavigationApiUrl(module, keyword) {
     return '/api/document_navigation/' + encodeURIComponent(module.key) + (query ? '?' + query : '');
 }
 
-function fetchDocumentNavigation(module, keyword) {
-    return WMS.api.getRaw(getDocumentNavigationApiUrl(module, keyword), {
+function fetchDocumentNavigation(module, keyword, page) {
+    return WMS.api.getRaw(getDocumentNavigationApiUrl(module, keyword, page), {
         headers: { 'Accept': 'application/json' }
     })
     .then(function(data) {
@@ -2150,7 +2151,8 @@ function getDocumentDetailUrl(module, id, row) {
     return buildModuleUrl(module.detailUrl, id) || ((module.listUrl || '') + '/' + encodeURIComponent(id));
 }
 
-function openDocumentById(module, id, row) {
+function openDocumentById(module, id, row, keyword) {
+    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.open(id, row, keyword);
     if (!id) {
         showToast('没有可打开的单据', 'warning');
         return;
@@ -2250,7 +2252,7 @@ function showDocumentSearchModal(module) {
                     showToast('未找到匹配单据', 'warning');
                     return;
                 }
-                openDocumentById(module, data.list[0].id, data.list[0]);
+                openDocumentById(module, data.list[0].id, data.list[0], keyword);
             }).catch(function(error) {
                 if (!isCurrentEntry()) return;
                 showToast(error.message || '查找单据失败', 'danger', 3600);
@@ -2318,14 +2320,30 @@ function showDocumentSearchModal(module) {
         return isCurrentModal() && queryGeneration === generation && input.value.trim() === keyword;
     }
 
-    function load(keyword, generation) {
+    function load(keyword, generation, page) {
         if (!isCurrentSearch(keyword, generation)) return;
         meta.textContent = '正在加载单据...';
-        fetchDocumentNavigation(module, keyword)
+        fetchDocumentNavigation(module, keyword, page)
         .then(function(data) {
             if (!isCurrentSearch(keyword, generation)) return;
             latestRows = data.list || [];
             renderDocumentSearchResults(results, meta, data, module.key);
+            if (data.page && data.total > 80) {
+                var pages = Math.ceil(data.total / 80);
+                meta.textContent = '共 ' + data.total + ' 张 · 第 ' + data.page + ' / ' + pages + ' 页 ';
+                [-1, 1].forEach(function(step) {
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn btn-sm btn-outline-secondary ms-2';
+                    btn.textContent = step < 0 ? '上一页' : '下一页';
+                    btn.disabled = data.page + step < 1 || data.page + step > pages;
+                    btn.addEventListener('click', function() {
+                        if (isCurrentSearch(keyword, generation)) load(keyword, invalidateResults(), data.page + step);
+                    });
+                    meta.appendChild(btn);
+                });
+                results.scrollTop = 0;
+            }
             displayedGeneration = generation;
             displayedKeyword = keyword;
         })
@@ -2369,8 +2387,9 @@ function showDocumentSearchModal(module) {
             return String(item.id) === String(rowEl.dataset.id);
         });
         if (row) {
+            var selectedKeyword = displayedKeyword;
             modal.hide();
-            openDocumentById(module, row.id, row);
+            openDocumentById(module, row.id, row, selectedKeyword);
         }
     });
 

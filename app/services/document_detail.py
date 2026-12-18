@@ -24,7 +24,10 @@ def document_list_return(source_url, allowed_paths):
         'date_start', 'date_end', 'sort', 'order', 'page', 'per_page',
         'contract_no', 'project_name', 'supplier_id', 'supplier_name', 'picker',
         'customer_id', 'salesperson_id', 'shipment_status', 'confirm_status',
-        'adjustment_type', 'deadline_start', 'deadline_end',
+        'adjustment_type', 'deadline_start', 'deadline_end', 'view', 'zero_issue', 'pending_fee',
+        'q', 'customer', 'department_id', 'employee_id', 'receipt', 'source_id', 'from_warehouse_id',
+        'to_warehouse_id', 'material_id', 'category_id', 'overdue', 'order_id', 'start_date', 'end_date',
+        'product_id', 'source_type', 'purchase_order_id', 'subcontract_order_id',
     }
     filters = [(key, value) for key, value in parse_qsl(source.query, keep_blank_values=True)
                if key in filter_names]

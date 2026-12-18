@@ -79,13 +79,15 @@ def register_sales_quote_routes(app):
     @app.route('/sales/quotes')
     @require_role('warehouse', 'sales', 'finance')
     @login_required
-    def sales_quote_list():
+    def sales_quote_list(*, navigation=False):
         search = request.args.get('search', '').strip()
         query = SalesQuotation.query.join(Customer)
         if search:
             query = query.filter(db.or_(SalesQuotation.quote_no.icontains(search, autoescape=True),
                                         Customer.name.icontains(search, autoescape=True),
                                         Customer.code.icontains(search, autoescape=True)))
+        if navigation:
+            return query.order_by(SalesQuotation.date.desc(), SalesQuotation.id.desc())
         quotes = query.order_by(SalesQuotation.date.desc(), SalesQuotation.id.desc()).paginate(per_page=25, error_out=False)
         return render_template('sales_quote_list.html', quotes=quotes, search=search, today=date.today())
 

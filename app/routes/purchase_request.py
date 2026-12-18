@@ -116,7 +116,7 @@ def _request_edit_has_purchase(request_order):
 def register_purchase_request_routes(app):
     @app.route('/purchase_request')
     @login_required
-    def purchase_request_list():
+    def purchase_request_list(*, navigation=False):
         from sqlalchemy.orm import joinedload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -135,6 +135,8 @@ def register_purchase_request_routes(app):
 
         sort_col = getattr(PurchaseRequest, sort_by, PurchaseRequest.created_at)
         query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         execution_stats = {}
         for request_order in pagination.items:

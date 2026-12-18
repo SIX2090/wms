@@ -186,7 +186,7 @@ def register_purchase_order_routes(app):
     @app.route('/purchase_order')
     @purchase_order_read_required
     @login_required
-    def purchase_order_list():
+    def purchase_order_list(*, navigation=False):
         from sqlalchemy.orm import joinedload
         # BUG-2026-07-28-003 修复：直接访问 /purchase_order 必须落到列表页；
         # 不再无脑重定向到新增页。保留 ?view=add/new 显式跳新增的兼容行为，
@@ -236,6 +236,8 @@ def register_purchase_order_routes(app):
 
         sort_col = getattr(PurchaseOrder, sort_by, PurchaseOrder.created_at)
         query = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc(), PurchaseOrder.id.desc())
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         qty_stats = {}
         for order in pagination.items:

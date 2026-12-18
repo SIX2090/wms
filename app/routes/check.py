@@ -425,7 +425,7 @@ def _stage_check_delete(check):
 def register_check_routes(app):
     @app.route('/check')
     @login_required
-    def check_list():
+    def check_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         page = max(1, request.args.get('page', default=1, type=int))
@@ -464,6 +464,8 @@ def register_check_routes(app):
                 Material, InventoryCheckItem.material_id == Material.id
             ).filter(db.or_(*conditions)).distinct()
         sort_col = getattr(InventoryCheck, sort_by, InventoryCheck.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         checks = pagination.items
         draft_ids = {check.id for check in checks if check.status == 'pending'}

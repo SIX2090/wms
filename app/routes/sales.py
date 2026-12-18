@@ -506,7 +506,7 @@ def register_sales_routes(app):
 
     @app.route('/sales')
     @login_required
-    def sales_order_list():
+    def sales_order_list(*, navigation=False):
         from datetime import date, datetime
         from sqlalchemy.orm import joinedload
         warehouses = get_active_warehouses()
@@ -573,6 +573,9 @@ def register_sales_routes(app):
         requested_per_page = request.args.get('per_page', 20, type=int)
         per_page = requested_per_page if requested_per_page in (20, 50, 100, 200) else 20
         from services.document_contracts import document_terms
+        if navigation:
+            return query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson),
+                                   joinedload(SalesOrder.items))
         pagination = query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson),
                                    joinedload(SalesOrder.items)).paginate(page=request.args.get('page', 1, type=int), per_page=per_page, error_out=False)
 

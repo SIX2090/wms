@@ -335,9 +335,11 @@ def register_work_order_routes(app):
     @app.route('/work_order')
     @require_role('warehouse', 'production', 'finance', 'sales')
     @login_required
-    def work_order_list():
+    def work_order_list(*, navigation=False):
 
         rows, filters = _build_filtered_work_orders(request.args)
+        if navigation:
+            return [row['order'].id for row in rows]
         summary = {
             'total': len(rows),
             'draft': sum(1 for r in rows if r['order'].status == 'draft'),

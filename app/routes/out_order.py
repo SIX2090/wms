@@ -554,7 +554,7 @@ def register_out_order_routes(app):
     @app.route('/other_out_order')
     @require_role('warehouse', 'finance', 'purchase', 'production', 'sales')
     @login_required
-    def out_order_list():
+    def out_order_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -661,6 +661,8 @@ def register_out_order_routes(app):
         else:
             confirm_status_filter = ''
         query = query.order_by(*_out_order_detail_ordering(sort_by, sort_order))
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         from services.outbound_qr_confirm import load_out_order_confirm_map
         confirm_map = load_out_order_confirm_map([order.id for order, _ in pagination.items])

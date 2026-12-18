@@ -20288,7 +20288,32 @@ from services.document_watch import (
     PENDING_DOCUMENT_MODULES,
 )
 
+from models import MrpRun, SalesQuotation, SalesShipment, WorkOrder
+
 DOCUMENT_NAVIGATION_MODULES = {
+    'purchase_order': {
+        'model': PurchaseOrder, 'number': 'order_no', 'date': 'date',
+        'detail_url': '/purchase_order/{id}',
+        'title': lambda item: _document_nav_related(item, 'supplier') or '',
+        'search': ['remark', 'contract_no', 'project_name'],
+    },
+    'work_order': {
+        'model': WorkOrder, 'number': 'work_order_no', 'date': 'planned_start_date',
+        'detail_url': '/work_order/{id}', 'title': lambda item: _document_nav_related(item, 'material'),
+        'search': ['contract_no', 'project_name'],
+    },
+    'mrp': {
+        'model': MrpRun, 'number': 'run_no', 'date': 'created_at',
+        'detail_url': '/mrp/{id}', 'title': 'scope_type',
+    },
+    'sales_quote': {
+        'model': SalesQuotation, 'number': 'quote_no', 'date': 'date',
+        'detail_url': '/sales/quotes/{id}', 'title': lambda item: _document_nav_related(item, 'customer'),
+    },
+    'sales_shipment': {
+        'model': SalesShipment, 'number': 'waybill', 'date': 'shipped_on',
+        'detail_url': '/sales/shipments/{id}', 'title': 'carrier', 'search': ['origin', 'remark'],
+    },
     'opening_stock': {
         # ARCH-OS-DOC-01：期初库存单据导航（用户要求「首 上下末功能要有」）。
         # model 是单据头（不是明细行）——导航的单位是"单据"，与用户
@@ -20395,7 +20420,7 @@ DOCUMENT_NAVIGATION_MODULES = {
         'model': SubcontractIssue,
         'number': 'issue_no',
         'date': 'date',
-        'detail_url': '/subcontract_issue/{id}',
+        'detail_url': '/subcontract_issue/{id}?full=1',
         'title': lambda item: _document_nav_related(item, 'supplier') or _document_nav_related(item, 'subcontract_order', 'order_no') or '',
         'search': ['issue_no', 'remark', lambda item: _document_nav_related(item, 'supplier'), lambda item: _document_nav_related(item, 'subcontract_order', 'order_no')],
     },
@@ -20403,7 +20428,7 @@ DOCUMENT_NAVIGATION_MODULES = {
         'model': SubcontractReceive,
         'number': 'receive_no',
         'date': 'date',
-        'detail_url': '/subcontract_receive/{id}',
+        'detail_url': '/subcontract_receive/{id}?full=1',
         'title': lambda item: _document_nav_related(item, 'supplier') or _document_nav_related(item, 'subcontract_order', 'order_no') or '',
         'search': ['receive_no', 'remark', lambda item: _document_nav_related(item, 'supplier'), lambda item: _document_nav_related(item, 'subcontract_order', 'order_no')],
     },

@@ -807,7 +807,7 @@ def register_in_order_routes(
     @app.route('/in_order')
     @app.route('/other_in_order')
     @login_required
-    def in_order_list():
+    def in_order_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 20, type=int)
@@ -893,6 +893,8 @@ def register_in_order_routes(
             query = query.order_by(sort_col.asc(), InOrder.id, InOrderItem.id)
         else:
             query = query.order_by(sort_col.desc(), InOrder.id, InOrderItem.id)
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         items = [
             type('InOrderListRow', (), {

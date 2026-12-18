@@ -87,7 +87,7 @@ def register_opening_stock_routes(app):
     @app.route('/opening_stock/list')
     @app.route('/opening_stock')
     @login_required
-    def opening_stock_list():
+    def opening_stock_list(*, navigation=False):
         """期初库存单据列表（BUG-2026-09-15-009：单据列表 + 单据编辑分离）。
 
         列表页只列**单据**（单据号/日期/仓库/明细行数/合计金额/备注），点开某张
@@ -102,7 +102,7 @@ def register_opening_stock_routes(app):
         search = (request.args.get('search') or '').strip()
         warehouse_id = request.args.get('warehouse_id', type=int)
 
-        if is_read_only_role():
+        if is_read_only_role() and not navigation:
             warehouse, error = resolve_request_warehouse(request.args, include_inactive=True)
             pagination = None
             if warehouse:
@@ -130,6 +130,8 @@ def register_opening_stock_routes(app):
                 OpeningStockDoc.lines.any(OpeningStock.warehouse_id == warehouse_id),
             ))
         query = query.order_by(OpeningStockDoc.created_at.desc(), OpeningStockDoc.id.desc())
+        if navigation:
+            return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 
         docs = []

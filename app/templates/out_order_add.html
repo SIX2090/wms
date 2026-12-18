@@ -1019,7 +1019,7 @@ function exportDetailRows() {
 }
 
 let outOrderSubmitting = false;
-function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates) {
+function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDuplicates, onPosted) {
     if (outOrderSubmitting) return;
     const rows = document.querySelectorAll('#materialTableBody tr');
     
@@ -1176,7 +1176,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     return WMS.api.postRaw('/out_order/add', data, { handlesErrors: true })
         .then(saved => {
             if (saved.code === 'DUPLICATE_DOCUMENT') {
-                showDocumentDuplicateIssue('/out_order', saved, numbers => submitForm(saveAndNew, completeAfterSave, numbers));
+                showDocumentDuplicateIssue('/out_order', saved, numbers => submitForm(saveAndNew, completeAfterSave, numbers, onPosted));
                 return;
             }
             if (saved.status !== 'success') {
@@ -1199,6 +1199,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             }, { handlesErrors: true, headers: saved.revision ? { 'X-WMS-Document-Revision': saved.revision } : {} })).then(done => {
                 if (done && done.status === 'success') {
                     showDocumentSavedToast('已完成 ' + (saved.order_no || ''));
+                    if (typeof onPosted === 'function') return onPosted();
                     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn && data.business_type === '领料单') {
                         window.location.href = typeof preserveEmbeddedUrl === 'function'
                             ? preserveEmbeddedUrl(returnAddUrl) : returnAddUrl;

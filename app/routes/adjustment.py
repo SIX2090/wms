@@ -106,7 +106,7 @@ def _stage_adjustment_deletion(adjustment, reason):
 def register_adjustment_routes(app):
     @app.route('/adjustment')
     @login_required
-    def adjustment_list():
+    def adjustment_list(*, navigation=False):
         from sqlalchemy.orm import joinedload, selectinload
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed', 'cancelled'))
         adjustment_type = (request.args.get('adjustment_type') or '').strip()
@@ -149,6 +149,8 @@ def register_adjustment_routes(app):
                 Material, AdjustmentOrderItem.material_id == Material.id
             ).filter(db.or_(*conditions)).distinct()
         sort_col = getattr(AdjustmentOrder, sort_by, AdjustmentOrder.created_at)
+        if navigation:
+            return query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc())
         pagination = query.order_by(sort_col.asc() if sort_order == 'asc' else sort_col.desc()).paginate(page=page, per_page=per_page, error_out=False)
         adjustments = pagination.items
         filters = {
