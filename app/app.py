@@ -7233,61 +7233,33 @@ def _ai_today_received_materials(limit=12, warehouse=None, *, business_type=None
         reply += f'当前显示前 {len(cards)} 条，点击下方仓库按钮可查看全部明细。'
     return reply, cards
 
-# AI_TASK: WMS-AI-THINK-001-SCOPE
-def _ai_today_issued_materials(limit=200, warehouse=None, *, business_type=None, today=None, with_actions=False):
-    from services.warehouse_identity import warehouse_aliases
-    from urllib.parse import urlencode
-
-    today = today or date.today()
+def _ai_today_issued_materials(limit=12, warehouse=None):
+    today = date.today()
     filters = [OutOrder.date == today, OutOrder.status == 'completed']
     if warehouse:
-        filters.append(_warehouse_document_match_clause(OutOrder.warehouse, warehouse))
-    if business_type == '领料单':
-        filters.append(OutOrder.requisition_filter())
-    elif business_type:
-        filters.append(OutOrder.business_type == business_type)
-    details = (OutOrderItem.query
-               .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
-               .join(Material, OutOrderItem.material_id == Material.id)
-               .filter(*filters))
-    groups = (details.with_entities(OutOrder.warehouse, OutOrder.business_type,
-                                    db.func.count(db.distinct(OutOrder.id)), db.func.count(OutOrderItem.id))
-              .group_by(OutOrder.warehouse, OutOrder.business_type).all())
-    total_orders = sum(group[2] for group in groups)
-    total_rows = sum(group[3] for group in groups)
-    rows = (details.options(joinedload(OutOrderItem.material).joinedload(Material.unit),
-                            joinedload(OutOrderItem.out_order))
-            .order_by(OutOrder.id.desc(), OutOrderItem.id.asc()).limit(limit).all())
+        filters.append(_document_warehouse_scope(OutOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
+    rows = (
+        OutOrderItem.query
+        .options(joinedload(OutOrderItem.material).joinedload(Material.unit), joinedload(OutOrderItem.out_order))
+        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
+        .join(Material, OutOrderItem.material_id == Material.id)
+        .filter(*filters)
+        .order_by(OutOrder.id.desc(), OutOrderItem.id.asc())
+        .limit(limit)
+        .all()
+    )
     cards = []
     for item in rows:
-        material, order = item.material, item.out_order
+        material = item.material
+        order = item.out_order
         cards.append({
-            'title': f'{material.code} {material.name}'.strip(),
-            'meta': (f'{order.business_type or "领料单"} {normalize_stock_quantity(item.quantity or 0)} '
-                     f'{material.unit.name if material.unit else ""}，仓库 {order.warehouse}，单据 {order.order_no}'),
-            'url': url_for('out_order_detail', id=order.id),
+            'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
+            'meta': f'出库 {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，单据 {order.order_no if order else ""}',
+            'url': url_for('out_order_detail', id=order.id) if order else '',
         })
-    label = business_type or '出库'
-    reply = (f'今天共有 {total_orders} 张{label}，共 {total_rows} 行明细。' if total_rows
-             else f'今天还没有{label}记录。')
-    if total_rows > len(cards):
-        reply += f'下方显示前 {len(cards)} 行，完整明细请按仓库和业务查看。'
-    if not with_actions:
-        return reply, cards
-    warehouses = [warehouse] if warehouse else Warehouse.query.order_by(Warehouse.id).all()
-    actions = []
-    # 无 type 的 /out_order 才是兼容历史扫码单的领料范围，不能用同端点的其他出库别名。
-    types = {'销售出库': 'sale', '采购退货出库': 'purchase_return', '其他出库': 'other_out'}
-    for wh in warehouses:
-        aliases = warehouse_aliases(wh)
-        kinds = {kind if kind in types else '领料单' for name, kind, _, _ in groups if name in aliases}
-        for kind in sorted(kinds):
-            params = dict(warehouse_id=wh.id, status='completed', date_start=today.isoformat(), date_end=today.isoformat())
-            if kind in types:
-                params['type'] = types[kind]
-            actions.append({'label': f'查看{wh.name}的{kind}', 'url': '/out_order?' + urlencode(params)})
-    return reply, cards, actions
-
+    total_orders = OutOrder.query.filter(*filters).count()
+    reply = f'今天共有 {total_orders} 张出库/领料单，下面列出前 {len(cards)} 条出库物料。' if cards else '今天还没有出库/领料物料记录。'
+    return reply, cards
 
 def _ai_supplier_deliveries(supplier_name, days=1, limit=20, warehouse=None):
     """BUG-2026-10-07-008：按供应商查入库单。
@@ -7831,7 +7803,7 @@ def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_
         _ai_draft_idempotency().fail(slot.record, str(exc))
         raise
 
-def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, business_type='产品入库', remark=None, external_message_id=None):
+def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, business_type='产品入库', remark=None, external_message_id=None, confirmed_supplier_id=None, confirmed_date=None):
     allowed, error = _ai_draft_execution_allowed('in_order_draft', manual_confirmation)
     if not allowed:
         return None, error
@@ -7874,7 +7846,8 @@ def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_t
     try:
         order = InOrder(
             order_no=generate_order_no('PI'),
-            date=date.today(),
+            date=confirmed_date or date.today(),
+            supplier_id=confirmed_supplier_id,
             business_type=business_type or '产品入库',
             purpose='AI助手生成草稿',
             warehouse=warehouse.name,
@@ -9004,8 +8977,8 @@ def _ai_rule_based_response(message):
 
     compact = message.replace(' ', '')
     if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('出库', '领料', '领了', '发出', '领用', '用了', '采购退货')):
-        from ai.read_queries import today_issued_response
-        return today_issued_response(message)
+        from ai.read_queries import _movement_response
+        return _movement_response(message, False)
 
     if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('到货', '到了', '入库', '到料', '来料', '收货')):
         from ai.read_queries import today_received_response
@@ -9534,6 +9507,14 @@ def _ai_parse_pdf_bytes(file_bytes, name):
         app.logger.warning(f'解析 PDF {name} 失败: {e}')
         return ''
 
+def _ai_note_usage(data):
+    if has_request_context() and isinstance(data, dict):
+        usage = data.get('usage')
+        tokens = usage.get('total_tokens') if isinstance(usage, dict) else None
+        if type(tokens) is int and 0 < tokens < 100000000:
+            g.ai_reported_tokens = getattr(g, 'ai_reported_tokens', 0) + tokens
+
+
 def _ai_normalize_intent(raw):
     if not isinstance(raw, dict):
         return None
@@ -9605,7 +9586,7 @@ def _ai_call_llm_intent(message, overrides=None):
         '问助手名字、怎么称呼你、你是谁或自我介绍选择 assistant_identity。'
         '只有明确询问所用模型、模型名称或接入状态才选择 model_status。问物料名称或库存按业务意图处理；'
         '问现在几点/当地时间/今天日期选择 current_time，指定城市时在 params.timezone 给出 IANA 时区，不推算时间；完全不属于仓库业务或系统操作的问题选择 general_chat；'
-        '问今天概况选择 today_summary；问今天入库/到货选择 today_received_materials；问今天出库/领料选择 today_issued_materials。'
+        '问今天概况选择 today_summary；问今天入库/到货选择 today_received_materials；问今天出库/领料选择 today_issued_materials。params 保留原文明确的 supplier、material_code、business_type 和 status。'
         '问「某供应商今天/最近送了什么货」选择 query_supplier_deliveries，params 必须填 supplier（供应商名或编码），可选填 days（默认1=今天，7=最近7天）。'
         '生成领料单/出库单选择 create_out_order_draft；生成入库单/产品入库选择 create_in_order_draft；'
         '调拨/转移/转库（从一个仓库转到另一个仓库）选择 create_transfer_draft；'
@@ -9626,7 +9607,7 @@ def _ai_call_llm_intent(message, overrides=None):
         'model': _ai_llm_model(overrides, purpose='text'),
         'messages': [
             {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': message[:1000]},
+            {'role': 'user', 'content': message},
         ],
         'temperature': 0,
         'max_tokens': _ai_llm_max_tokens(overrides),
@@ -9650,6 +9631,7 @@ def _ai_call_llm_intent(message, overrides=None):
             )
         response.raise_for_status()
         data = response.json()
+        _ai_note_usage(data)
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
         return _ai_normalize_intent(_ai_extract_json_object(content))
     except Exception as exc:
@@ -9728,6 +9710,7 @@ def _ai_call_llm_chat(message):
             )
             db.session.add(run_row)
             db.session.commit()
+            g.ai_history_run_id = run_row.id
         except Exception as rec_exc:  # noqa: BLE001
             try:
                 db.session.rollback()
@@ -9745,6 +9728,7 @@ def _ai_call_llm_chat(message):
         )
         response.raise_for_status()
         data = response.json()
+        _ai_note_usage(data)
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
         _record_llm_run('completed')
         if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
@@ -9820,6 +9804,7 @@ def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, ch
             return None, None, public_ocr_error_message(_ai_llm_error_message(response))
         response.raise_for_status()
         data = response.json()
+        _ai_note_usage(data)
         content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
         if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
             # 未完整返回的识别结果不能用于提取单据或生成草稿。
@@ -11253,6 +11238,9 @@ def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
         'customer': (extracted or {}).get('customer') or '',
         'adjustment_type': (extracted or {}).get('adjustment_type') or '',
         'source_purchase_order_id': source_purchase_order_id,
+        'supplier': (extracted or {}).get('supplier') or '',
+        'date': (extracted or {}).get('date') or '',
+        'order_no': (extracted or {}).get('order_no') or '',
         'source_purchase_order_no': source_purchase_order_no,
         'document_job_id': document_job_id,
         'external_message_id': _ai_extract_external_message_id(context) or (extracted or {}).get('external_message_id') or '',
@@ -11392,6 +11380,7 @@ def _ai_document_job_confirmation_payload(job):
         'source_text': job.source_text_summary or '',
         'customer': job.customer or '',
         'supplier': job.supplier or '',
+        'order_no': job.order_no or '',
         'adjustment_type': '',
         'source_purchase_order_id': job.source_purchase_order_id,
         'source_purchase_order_no': job.source_purchase_order.order_no if job.source_purchase_order else '',
@@ -11650,7 +11639,7 @@ def _ai_check_draft_creation_gate(document_job_id):
 
 # AI_TASK: AI-R08-F02 确认台人工确认后生成入库/出库等单据草稿；
 # inbound_business_type 承载确认台入库类型选择（其他入库/采购入库等）
-def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustment_type='', customer='', source_purchase_order_id=None, confirmation_token=None, document_job_id=None, inbound_business_type='other_in', external_message_id=None):
+def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustment_type='', customer='', source_purchase_order_id=None, confirmation_token=None, document_job_id=None, inbound_business_type='other_in', external_message_id=None, header=None):
     doc_type = (doc_type or '').strip()
     if doc_type == 'sales_out':
         doc_type = 'sales_out_order'
@@ -11777,6 +11766,23 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             _ai_draft_idempotency().fail(slot.record, str(exc))
             raise
     if doc_type == 'in_order':
+        header = header or {}
+        supplier_id = None
+        supplier_text = header.get('supplier')
+        if supplier_text:
+            suppliers = Supplier.query.filter(db.or_(Supplier.name == supplier_text,
+                                                     Supplier.code == supplier_text)).limit(2).all()
+            if len(suppliers) != 1:
+                return None, '供应商不存在或不唯一，请核对档案全名或编码。'
+            supplier_id = suppliers[0].id
+        try:
+            receipt_date = date.fromisoformat(header['date']) if header.get('date') else date.today()
+        except (TypeError, ValueError):
+            return None, '入库日期格式有误，请重新选择。'
+        if receipt_date > date.today():
+            return None, '入库日期不能晚于今天。'
+        reference = header.get('order_no')
+        receipt_note = ((f'外部单号 {reference[:100]} ' if reference else '') + (source_text or ''))[:200]
         if inbound_business_type != 'purchase_in':
             warehouse = _ai_resolve_draft_warehouse(source_text)
             if warehouse is None:
@@ -11812,10 +11818,10 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                 return None, slot.conflict_reason
             try:
                 order = InOrder(
-                    order_no=generate_order_no('IN'), date=date.today(),
+                    order_no=generate_order_no('IN'), date=receipt_date, supplier_id=supplier_id,
                     business_type='其他入库', purpose='AI拍照识别入库', warehouse=warehouse.name,
                     status='pending', operator_id=current_user.id,
-                    remark=(source_text or 'AI拍照识别，经人工确认生成草稿')[:200],
+                    remark=receipt_note or 'AI拍照识别，经人工确认生成草稿',
                 )
                 db.session.add(order)
                 db.session.flush()
@@ -11861,16 +11867,19 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             context_po_result = _ai_try_create_in_order_from_context_purchase_order(
                 matched,
                 {'page_url': f'/purchase_order/{source_purchase_order_id}'},
-                source_text or 'AI识别结果确认',
+                receipt_note or 'AI识别结果确认',
+                confirmed_supplier_id=supplier_id, confirmed_date=receipt_date,
                 confirmation_token=confirmation_token,
                 document_job_id=document_job_id,
                 external_message_id=external_message_id,
             )
             if context_po_result:
                 return context_po_result
+            return None, '来源采购订单无效，请重新选择。'
         po_result = _ai_try_create_in_order_from_purchase_order_matches(
             matched,
-            source_text or 'AI识别结果确认',
+            receipt_note or 'AI识别结果确认',
+            confirmed_supplier_id=supplier_id, confirmed_date=receipt_date,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
             external_message_id=external_message_id,
@@ -11887,7 +11896,8 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
             source='confirmation',
             resolved_items=[(row['material'], row['quantity']) for row in matched],
             business_type='采购入库',
-            remark=(source_text or '')[:200],
+            remark=receipt_note,
+            confirmed_supplier_id=supplier_id, confirmed_date=receipt_date,
             external_message_id=external_message_id,
         )
     elif doc_type in ('out_order', 'sales_out_order'):
@@ -14238,7 +14248,7 @@ def _ai_f02_query_rollback_events(start_date, end_date):
         app.logger.warning(f'AI-R17-F02 回滚记录查询异常: {exc}')
     return events
 
-def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None):
+def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None, confirmed_supplier_id=None, confirmed_date=None):
     if current_user.role not in ('admin', 'warehouse', 'purchase'):
         return None
     candidates = _ai_find_purchase_order_candidates_for_matches(matched, limit=2)
@@ -14246,6 +14256,8 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
         return None
     candidate = candidates[0]
     order = candidate['order']
+    if confirmed_supplier_id and confirmed_supplier_id != order.supplier_id:
+        return None
     business_items = sorted(
         ((int(k), round(float(v or 0), 6)) for k, v in candidate['submitted_qty_by_id'].items()),
         key=lambda row: (row[0], row[1]),
@@ -14272,6 +14284,7 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
     in_order, error = _create_in_order_from_purchase_order_core(
         order,
         remark=(source_text or f'AI识别送货单并匹配采购订单 {order.order_no}')[:200],
+        receipt_date=confirmed_date,
         submitted_qty_by_id=candidate['submitted_qty_by_id'],
     )
     if error:
@@ -14300,7 +14313,7 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
     )
     return response, None
 
-def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None):
+def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None, confirmed_supplier_id=None, confirmed_date=None):
     page_url = (context or {}).get('page_url') or ''
     po_match = re.search(r'/purchase_order/(\d+)(?:\D|$)', page_url)
     if not po_match or current_user.role not in ('admin', 'warehouse', 'purchase'):
@@ -14316,6 +14329,8 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
     if not order:
         return None
 
+    if confirmed_supplier_id and confirmed_supplier_id != order.supplier_id:
+        return (None, '确认的供应商与来源采购订单不一致，请核对。')
     qty_by_material = _ai_purchase_match_qty_map(matched)
     if not qty_by_material:
         return None, '送货单没有识别到可匹配当前采购订单的物料数量'
@@ -14366,6 +14381,7 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
     in_order, error = _create_in_order_from_purchase_order_core(
         order,
         remark=(source_text or f'AI识别送货单并按当前采购订单 {order.order_no} 下推')[:200],
+        receipt_date=confirmed_date,
         submitted_qty_by_id=submitted,
     )
     if error:
@@ -19475,8 +19491,8 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return _ai_inventory_discrepancy_response(message, context)
 
     if intent == 'today_issued_materials':
-        from ai.read_queries import today_issued_response
-        return today_issued_response(message)
+        from ai.read_queries import _movement_response
+        return _movement_response(message, False)
 
     if intent == 'today_received_materials':
         from ai.read_queries import today_received_response
@@ -19814,16 +19830,16 @@ def _ai_handle_warehouse_assistant_request(payload):
     try:
         if not images and not files:
             intent_payload, query_response = _ai_understand_question(message)
-            from ai.read_queries import read_query_response
+            from ai.read_queries import history_summary, read_query_response
             query_history = payload.get('history')
             if not isinstance(query_history, list):
                 query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
             if query_response is None:
-                query_response = read_query_response(message, context, query_history)
+                query_response = read_query_response(message, context, query_history, intent_payload)
             if query_response is not None:
                 body = query_response.get_json(silent=True) or {}
                 _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', str(body.get('reply') or ''))
+                _ai_append_history(user_id, 'assistant', history_summary(body))
                 return query_response
         # BUG-2026-10-07-009 / PC-P1-17：文件内容拼到 message 前面后再次执行高风险指令拦截
         if files:
@@ -20098,20 +20114,20 @@ def _ai_handle_chat_stream_request(payload):
         )
 
     context = {'page_url': page_url, 'page_title': page_title}
-    from ai.read_queries import read_query_response
+    from ai.read_queries import history_summary, read_query_response
     query_history = payload.get('history')
     if not isinstance(query_history, list):
         query_history = _ai_get_history(user_id)
     intent_payload, query_response = _ai_understand_question(message)
     if query_response is None:
-        query_response = read_query_response(message, context, query_history)
+        query_response = read_query_response(message, context, query_history, intent_payload)
     if query_response is not None:
         def _query_generate():
             body = query_response.get_json(silent=True) or {}
             reply = str(body.get('reply') or '')
             yield from stream_response_payload(reply, body.get('cards'), body.get('actions'))
             _ai_append_history(user_id, 'user', message)
-            _ai_append_history(user_id, 'assistant', reply)
+            _ai_append_history(user_id, 'assistant', history_summary(body))
         return Response(stream_with_context(_query_generate()), content_type='text/event-stream; charset=utf-8',
                         headers={'Cache-Control':'no-cache', 'X-Accel-Buffering':'no'})
     # PC-P1-16：流式对话入口与 /api/ai/warehouse_assistant 对齐，文本制单先走确认台响应
@@ -20261,9 +20277,9 @@ def _ai_handle_chat_stream_request(payload):
     seen_history = history_payload if isinstance(history_payload, list) else _ai_get_history(user_id)
     for item in seen_history[-AI_CHAT_HISTORY_MAX_TURNS * 2:]:
         if isinstance(item, dict) and item.get('role') in ('user', 'assistant') and item.get('content'):
-            messages.append({'role': item['role'], 'content': str(item['content'])[:1000]})
+            messages.append({'role': item['role'], 'content': str(item['content'])})
     chat_message = _ai_strip_general_chat_marker(message)
-    messages.append({'role': 'user', 'content': chat_message[:1000]})
+    messages.append({'role': 'user', 'content': chat_message})
 
     payload_body = {
         'model': _ai_llm_model(purpose='text'),
@@ -20274,6 +20290,7 @@ def _ai_handle_chat_stream_request(payload):
     }
     if payload_body['model'] == 'gpt-6.3-astra':
         payload_body['reasoning_effort'] = _ai_chat_effort(chat_message)
+        payload_body['stream_options'] = {'include_usage': True}
     headers = _ai_llm_headers()
 
     def generate():
@@ -20300,6 +20317,8 @@ def _ai_handle_chat_stream_request(payload):
                             break
                         try:
                             data = json.loads(chunk)
+                            if data.get('usage'):
+                                _ai_note_usage(data)
                             choice = (data.get('choices') or [{}])[0]
                             delta = (choice.get('delta') or {}).get('content') or ''
                             if choice.get('finish_reason') == 'length':

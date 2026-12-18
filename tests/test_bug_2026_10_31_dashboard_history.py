@@ -97,6 +97,7 @@ def test_ai_mom_same_completed_facts(dashboard_rows):
 def test_dashboard_warehouse_collision_and_zero_baseline(dashboard_rows, monkeypatch):
     from flask_login import login_user
     a, b = dashboard_rows
+    wms.set_system_setting('ai_feature_rollout_mode', 'all')
     user = wms.User(username='dashboard-reader', password_hash='unused', role='warehouse')
     wms.db.session.add(user)
     wms.db.session.commit()

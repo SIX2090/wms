@@ -261,6 +261,7 @@ $('#materialSearch').on('input', function() {
     const filtered = allMaterials.filter(m => 
         m.code.toLowerCase().includes(query) || 
         m.name.toLowerCase().includes(query) ||
+        (m.brand && m.brand.toLowerCase().includes(query)) ||
         (m.spec && m.spec.toLowerCase().includes(query))
     );
     
@@ -279,10 +280,10 @@ $('#materialSearch').on('input', function() {
             name.className = 'dropdown-name';
             name.textContent = m.name;
             option.appendChild(name);
-            if (m.spec) {
+            if (m.spec || m.brand) {
                 const spec = document.createElement('span');
                 spec.className = 'dropdown-spec';
-                spec.textContent = m.spec;
+                spec.textContent = [m.spec, m.brand].filter(Boolean).join(' · ');
                 option.appendChild(spec);
             }
             option.addEventListener('click', function() {

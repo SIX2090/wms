@@ -92,6 +92,9 @@ def test_user_blocked_from_llm_endpoints(endpoint):
 def test_warehouse_allowed_llm_endpoints(endpoint):
     """warehouse 角色放行（通过角色门禁，非 403）。"""
     client = _make_client("warehouse")
+    with app_module.app.app_context():
+        app_module.set_system_setting("ai_feature_rollout_mode", "all")
+        app_module.db.session.commit()
     resp = client.post(endpoint, json={"message": "hi", "idempotency_key": "k"})
     assert resp.status_code != 403, f"{endpoint}: {resp.get_data(as_text=True)}"
 

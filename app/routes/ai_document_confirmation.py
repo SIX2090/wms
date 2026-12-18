@@ -171,6 +171,8 @@ def register_ai_document_confirmation_routes(app, *,
                 adjustment_type=payload.get('adjustment_type') or '',
                 customer=(request.form.get('customer') or payload.get('customer') or '').strip(),
                 source_purchase_order_id=payload.get('source_purchase_order_id'),
+                header={key: (request.form.get('header_' + key, payload.get(key)) or '').strip()
+                        for key in ('supplier', 'date', 'order_no')},
                 confirmation_token=token,
                 document_job_id=document_job_id,
                 inbound_business_type=(request.form.get('inbound_business_type') or 'other_in').strip(),

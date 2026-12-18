@@ -273,9 +273,10 @@ def register_report_routes(
     @login_required
     @require_role('admin', 'warehouse', 'purchase', 'sales', 'production')
     def report_dashboard_ai_insights():
+        from ai.legacy import business_access
         from flask_login import current_user
         rollout_mode = (get_system_setting('ai_feature_rollout_mode', 'all') or 'all').strip().lower()
-        if rollout_mode == 'off' and getattr(current_user, 'role', '') != 'admin':
+        if (rollout_mode == 'off' and current_user.role != 'admin') or not business_access():
             return api_error('当前系统已关闭 AI 分析功能，请联系管理员', 403)
         warehouse, warehouse_error = resolve_request_warehouse(request.args)
         if warehouse is None:

@@ -53,12 +53,13 @@ def register_ai_advice_routes(app, *,
             return api_error('此操作不接受额外参数', 400)
         from services.ai_report_analytics import compute_supplier_evaluation_metrics
 
-        include_prices = price_dimension_enabled()
+        from ai.legacy import report_prices_visible
+        include_prices = report_prices_visible()
         suppliers = Supplier.query.all()
         if not suppliers:
             return jsonify({'status': 'success', 'evaluations': [], 'price_enabled': include_prices, 'msg': '暂无供应商数据'})
 
-        ninety_days_ago = date.today() - timedelta(days=90)
+        ninety_days_ago = date.today() - timedelta(days=89)
         supplier_by_name = {(s.name or '').strip(): s.id for s in suppliers if (s.name or '').strip()}
 
         # 预加载近 90 天已完成采购退货出库，按原采购入库单供应商或客户名称归属，统一扣减净额与计算退货率
@@ -68,7 +69,7 @@ def register_ai_advice_routes(app, *,
         ).filter(
             OutOrder.status == 'completed',
             OutOrder.business_type == '采购退货出库',
-            OutOrder.date >= ninety_days_ago,
+            OutOrder.date.between(ninety_days_ago, date.today()),
         ).all()
         return_stats = {}
         for ret_order in return_orders:
@@ -81,6 +82,7 @@ def register_ai_advice_routes(app, *,
                 continue
             bucket = return_stats.setdefault(sid, {'amount': 0.0, 'qty': 0.0})
             bucket['amount'] += float(ret_order.total_amount or 0)
+            bucket.setdefault('units', set()).update(it.material.unit_id for it in ret_order.items if it.material)
             bucket['qty'] += sum(float(it.quantity or 0) for it in ret_order.items)
 
         evaluations = []
@@ -96,7 +98,7 @@ def register_ai_advice_routes(app, *,
                     InOrder.business_type.is_(None),
                     InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
                 ),
-                InOrder.date >= ninety_days_ago,
+                InOrder.date.between(ninety_days_ago, date.today()),
                 InOrder.status == 'completed',
             ).all()
 
@@ -116,7 +118,7 @@ def register_ai_advice_routes(app, *,
                     InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
                 ),
                 InOrder.status == 'completed',
-                InOrder.date >= ninety_days_ago,
+                InOrder.date.between(ninety_days_ago, date.today()),
                 InOrderItem.price > 0,
             ).with_entities(InOrderItem.material_id, InOrderItem.price).all()
             material_price_groups = {}
@@ -153,6 +155,8 @@ def register_ai_advice_routes(app, *,
                 material_price_groups=material_price_groups,
             )
 
+            units = {it.material.unit_id for o in recent_orders for it in o.items if it.material}
+            units.update(ret_info.get('units', ()))
             evaluations.append({
                 'supplier_id': supplier.id,
                 'supplier_name': supplier.name,
@@ -164,7 +168,7 @@ def register_ai_advice_routes(app, *,
                 'gross_amount': metrics['gross_amount'],
                 'return_amount': metrics['return_amount'],
                 'total_amount': metrics['total_amount'],
-                'return_rate': metrics['return_rate'],
+                'return_rate': metrics['return_rate'] if len(units) == 1 and total_in_qty > 0 else None,
                 'on_time_rate': metrics['on_time_rate'],
                 'material_count': len(material_ids),
                 'avg_price_cv': metrics['avg_price_cv'],
@@ -178,15 +182,17 @@ def register_ai_advice_routes(app, *,
 
 【供应商概况】共{len(evaluations)}家供应商在近90天有采购交货记录
 
-【供应商明细】
+【供应商明细】仅列交货次数前10家。无交期样本不得推断准时率，单位混合不评退货率。
 """
         for i, e in enumerate(evaluations[:10], 1):
             prompt += f"{i}. {e['supplier_name']}（{e['supplier_code']}）\n"
             on_time_str = f"{e['on_time_rate']}%" if e['on_time_rate'] is not None else '无交期样本'
-            prompt += f"   交货次数：{e['order_count']}次，月均{e['delivery_freq']}次，准时率：{on_time_str}，退货率：{e['return_rate']}%\n"
+            rate = '不可比较' if e['return_rate'] is None else str(e['return_rate']) + '%'
+            prompt += f"   交货次数：{e['order_count']}次，月均{e['delivery_freq']}次，准时率：{on_time_str}，退货率：{rate}\n"
             amount_str = f"净采购金额：{e['total_amount']}元，" if include_prices else ''
             prompt += f"   {amount_str}物料种类：{e['material_count']}种\n"
-            prompt += f"   价格稳定性：{e['price_stability']}（变异系数{e['avg_price_cv']}）\n\n"
+            if include_prices:
+                prompt += f"   价格稳定性：{e['price_stability']}（变异系数{e['avg_price_cv']}）\n\n"
 
         prompt += """请生成简洁的供应商评估建议（200字内），包括：
 1. 核心供应商识别（交货稳定、准时率高、退货率低的供应商）
@@ -195,15 +201,21 @@ def register_ai_advice_routes(app, *,
 要求语言简洁实用，可直接指导采购决策。"""
 
         try:
+            if not include_prices:
+                prompt += '未开放价格，不讨论价格和金额。'
+                for row in evaluations:
+                    for key in ('total_amount', 'gross_amount', 'return_amount', 'avg_price_cv', 'price_cv_sample_count'):
+                        row.pop(key, None)
+                    row['price_stability'] = '未开放'
             ai_analysis = _ai_call_llm_chat(prompt)
             return jsonify({
                 'status': 'success',
                 'evaluations': evaluations,
                 'price_enabled': include_prices,
-                'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考数据进行评估。',
+                'ai_analysis': ('文字仅分析交货次数前10家。' + ai_analysis) if ai_analysis and len(evaluations) > 10 else ai_analysis or 'AI分析暂不可用，请参考数据进行评估。',
                 'summary': {
                     'total': len(evaluations),
-                    'total_amount': round(sum(e['total_amount'] for e in evaluations), 2),
+                    **({'total_amount': round(sum(e['total_amount'] for e in evaluations), 2)} if include_prices else {}),
                     'price_unstable': len([e for e in evaluations if e['price_stability'] in ('波动', '剧烈波动')]),
                 }
             })
@@ -249,18 +261,18 @@ def register_ai_advice_routes(app, *,
             target_warehouse = resolve_warehouse_text(req_warehouse_name)
 
         # PC-P1-15：排除停用物料并按主键稳定排序（保留原有插入序契约）
-        materials = (
-            Material.query
-            .filter(db.or_(Material.status.is_(None), Material.status != 'inactive'))
-            .order_by(Material.id.asc())
-            .all()
-        )
-        material_options = [{'id': m.id, 'code': m.code, 'name': m.name, 'spec': m.spec or '', 'unit': m.unit.name if m.unit else ''} for m in materials]
-
         if not material_id:
+            materials = (
+                Material.query
+                .options(joinedload(Material.unit))
+                .filter(db.or_(Material.status.is_(None), Material.status != 'inactive'))
+                .order_by(Material.id.asc())
+                .all()
+            )
+            material_options = [{'id': m.id, 'code': m.code, 'name': m.name, 'brand': m.brand or '', 'spec': m.spec or '', 'unit': m.unit.name if m.unit else ''} for m in materials]
             return jsonify({
                 'status': 'success',
-                'materials': material_options[:100],
+                'materials': material_options,
                 'msg': '请选择要推荐的物料'
             })
 
@@ -431,7 +443,6 @@ def register_ai_advice_routes(app, *,
                 'current_locations': current_dist,
                 'recommendations': top_recommendations,
                 'ai_analysis': ai_analysis or 'AI分析暂不可用，请参考数据进行库位规划。',
-                'materials': material_options[:100],
             })
         except Exception as e:
             app.logger.error(f'库位推荐失败: {e}')
@@ -480,13 +491,12 @@ def register_ai_advice_routes(app, *,
         history_days = 180
         history_start = date.today() - timedelta(days=history_days)
         history = demand_forecast_history(history_start, warehouse=target_warehouse)
-        # 先找有实际净消耗的物料，再保留原有的 50 项预测上限。
+        # 先找有实际净消耗的物料，覆盖全部符合条件的编码。
         selected_materials = (
             materials_query.with_entities(Material.id)
             .join(history, Material.id == history.c.material_id)
             .group_by(Material.id, Material.code)
             .order_by(Material.code.asc(), Material.id.asc())
-            .limit(50)
             .cte('forecast_materials')
         )
         history_rows = (
@@ -523,7 +533,7 @@ def register_ai_advice_routes(app, *,
 
         forecast_material_ids = [material.id for material in daily_by_material.keys()]
         sales_committed_map = _ai_sales_committed_qty_by_material(forecast_material_ids, warehouse=target_warehouse)
-        in_transit_map = get_purchase_in_transit_by_material(forecast_material_ids)
+        in_transit_map = {} if target_warehouse is not None else get_purchase_in_transit_by_material(forecast_material_ids)
 
         for material, daily_out in daily_by_material.items():
             # 计算统计指标
@@ -543,7 +553,9 @@ def register_ai_advice_routes(app, *,
 
             cv = std / mean if (days_with_out >= 2 and mean > 0) else 0
 
-            if cv < 0.3:
+            if days_with_out < 2:
+                stability = '样本不足'
+            elif cv < 0.3:
                 stability = '稳定'
             elif cv < 0.7:
                 stability = '波动'
@@ -624,6 +636,12 @@ def register_ai_advice_routes(app, *,
 
         try:
             ai_analysis = _ai_call_llm_chat(prompt) if need_restock else '本次分析未发现需补货的物料。'
+            notes = '按净消耗估算，少于两个消耗日为样本不足。'
+            if target_warehouse is not None:
+                notes += '分仓不扣减未分仓的采购在途。'
+            if len(need_restock) > 10:
+                notes += '文字仅分析前10项，完整结果见表格。'
+            ai_analysis = notes + (ai_analysis or '文字分析暂不可用。')
             return jsonify({
                 'status': 'success',
                 'forecasts': forecasts,

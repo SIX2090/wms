@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -241,7 +243,7 @@ fun VoiceAssistantOverlay(
                     shape = RoundedCornerShape(20.dp),
                     title = { Text("语音指令", fontWeight = FontWeight.SemiBold) },
                     text = {
-                        Column {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
                             if (voiceState.heardText.isNotBlank()) {
                                 Text(
                                     "识别内容：${voiceState.heardText}",
@@ -252,11 +254,11 @@ fun VoiceAssistantOverlay(
                             }
                             if (llmReply != null) {
                                 Text(
-                                    llmReply.text.take(600),
+                                    llmReply.text,
                                     fontSize = 15.sp,
                                     lineHeight = 22.sp
                                 )
-                                llmReply.cards.take(8).forEach { card ->
+                                llmReply.cards.forEach { card ->
                                     if (card.title.isNullOrBlank() && card.meta.isNullOrBlank()) {
                                         return@forEach
                                     }

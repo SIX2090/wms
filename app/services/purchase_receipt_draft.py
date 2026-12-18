@@ -20,7 +20,7 @@ from services.warehouse_validation import validate_inventory_warehouse
 from utils import recalculate_order_total, round_money_product, round_to_2_decimals
 
 
-def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', submitted_qty_by_id=None):
+def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', submitted_qty_by_id=None, *, receipt_date=None):
     from flask import g, has_request_context
     _web_command_receipt = has_request_context() and getattr(g, 'web_document_receipt', None)
     if not purchase_order_to_in_order_enabled():
@@ -72,7 +72,7 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
 
     in_order = InOrder(
         order_no=generate_order_no('IN'),
-        date=date.today(),
+        date=receipt_date or date.today(),
         supplier_id=order.supplier_id,
         business_type='采购入库',
         purpose=f'采购单 {order.order_no} 入库',

@@ -316,6 +316,8 @@ def test_e01_role_hygiene_and_ai_insights_gate(env):
     assert "manager" not in approval_roles
     assert {"admin", "purchase"}.issubset(approval_roles)
 
+    wms.set_system_setting('ai_feature_rollout_mode', 'all')
+    wms.db.session.commit()
     ai_roles = getattr(wms.app.view_functions["report_dashboard_ai_insights"], "_required_roles", set())
     assert ai_roles == frozenset({"admin", "warehouse", "purchase", "sales", "production"})
 

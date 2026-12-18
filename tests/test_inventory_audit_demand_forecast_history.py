@@ -127,7 +127,7 @@ def test_forecast_unlinked_reverts_do_not_offset_independent_warehouses_or_busin
     assert row['forecast_qty'] == 0.83
 
 
-def test_forecast_limits_valid_items_to_original_fifty(followup_client):
+def test_forecast_includes_all_valid_items_beyond_original_fifty(followup_client):
     client, (_, _, warehouse_id, _, _) = followup_client
     materials = [wms.Material(code=f'Z-ACTIVE-{i:02}', name='有效消耗物料') for i in range(57)]
     wms.db.session.add_all(materials)
@@ -137,7 +137,7 @@ def test_forecast_limits_valid_items_to_original_fifty(followup_client):
     wms.db.session.commit()
 
     payload = forecast(client)
-    assert payload['summary']['total'] == 50
+    assert payload['summary']['total'] == 57
     assert {row['material_code'] for row in payload['forecasts']} == {
-        f'Z-ACTIVE-{i:02}' for i in range(50)
+        f'Z-ACTIVE-{i:02}' for i in range(57)
     }

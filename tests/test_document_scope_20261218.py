@@ -192,3 +192,21 @@ def test_followup_pages(query_case):
     grouped = page(client, '/ai/sales_workbench?section=merge_candidates')
     assert grouped.select_one('h1 .badge').text == '1'
     assert '23 笔订单' in grouped.select_one('tbody').text
+
+
+def test_workbench_section_respects_rollout(query_case):
+    client, user, *_ = query_case
+    user.role = 'warehouse'
+    w.set_system_setting('ai_feature_global_enabled', '1')
+    w.set_system_setting('ai_feature_rollout_mode', 'allowlist')
+    w.set_system_setting('ai_feature_allowed_user_ids', str(user.id + 99))
+    w.db.session.commit()
+    paths = ['/ai/warehouse_workbench?section=today_outbound_pending',
+             '/ai/purchase_workbench?section=pending_arrival',
+             '/ai/sales_workbench?section=pending_shipment']
+    for path in paths:
+        assert client.get(path).status_code == 403
+    w.set_system_setting('ai_feature_allowed_user_ids', str(user.id))
+    w.db.session.commit()
+    for path in paths:
+        assert client.get(path).status_code == 200
