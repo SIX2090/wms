@@ -445,13 +445,13 @@ function focusNextEditable(current) {
     if (last) last.querySelector('.material-code').focus();
 }
 
-function calcAmount(row, deferTotal = false) {
+function calcAmount(row) {
     if (typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const amount = window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
-    if (!deferTotal && !row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
+    if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
 
 function calcTotal() {
@@ -1561,23 +1561,29 @@ async function parsePastedData() {
         if (!pasteArea.isConnected) return;
         const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !receiptRowHasDetails(row));
-        parsed.forEach(entry => {
-            const material = materials.find(m => m.code === entry.code);
-            if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
-            const row = emptyRows[successCount] || addNewRow(true);
-            fillMaterialFields(row, material, { forcePrice: true });
-            row.dataset.sourcePurchaseOrderItemId = '';
-            row.dataset.sourcePurchaseOrderNo = '';
-            const sourceInput = row.querySelector('.line-source-in-item-id');
-            if (sourceInput) sourceInput.value = '';
-            row.querySelector('.material-qty').value = formatQtyTrim(entry.qty);
-            const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
-            row.querySelector('.material-price').value = price.toFixed(2);
-            row.querySelector('.material-batch-no').value = entry.batchNo;
-            row.querySelector('.material-expiry').value = entry.expiry;
-            calcAmount(row, true);
-            successCount++;
-        });
+        const table = document.getElementById('materialTable');
+        if (table) table.dataset.detailSortSuspend = '1';
+        try {
+            parsed.forEach(entry => {
+                const material = materials.find(m => m.code === entry.code);
+                if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
+                const row = emptyRows[successCount] || addNewRow(true);
+                fillMaterialFields(row, material, { forcePrice: true });
+                row.dataset.sourcePurchaseOrderItemId = '';
+                row.dataset.sourcePurchaseOrderNo = '';
+                const sourceInput = row.querySelector('.line-source-in-item-id');
+                if (sourceInput) sourceInput.value = '';
+                row.querySelector('.material-qty').value = formatQtyTrim(entry.qty);
+                const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
+                row.querySelector('.material-price').value = price.toFixed(2);
+                row.querySelector('.material-batch-no').value = entry.batchNo;
+                row.querySelector('.material-expiry').value = entry.expiry;
+                calcAmount(row);
+                successCount++;
+            });
+        } finally {
+            if (table) delete table.dataset.detailSortSuspend;
+        }
         calcTotal();
         if (failList.length) {
             pasteArea.value = failedLines.join('\n');
