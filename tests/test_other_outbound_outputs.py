@@ -12,7 +12,9 @@ def test_other_outbound_entry_print_export_and_posting(scene):
     wms.User.query.filter_by(username='u1-integration').one().role = 'warehouse'
     wms.db.session.commit()
     form = BeautifulSoup(client.get('/other_out_order/add').data, 'html.parser')
-    assert form.select_one('[name=business_type] option[selected]')['value'] == '其他出库'
+    fields = form.select('[name=business_type]')
+    assert len(fields) == 1 and fields[0].name == 'input'
+    assert fields[0]['value'] == '其他出库' and fields[0].has_attr('readonly')
     oid = accepted(client.post('/out_order/add', json={
         'business_type': '其他出库', 'warehouse_id': second, 'location': 'Rack-1',
         'customer': '现场领用单位', 'items': [dict(code='U1-M', quantity=4, price=2)],

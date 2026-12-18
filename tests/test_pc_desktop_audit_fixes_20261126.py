@@ -1188,7 +1188,9 @@ def test_pc_p1_14_15_16_17_18_ai_analytics_transfer_vision_and_retention():
     job_id = job.id
 
     # 验证采购跟单未关联通知能识别 delivery_note
-    unlinked_count, unlinked_rows = app_module._ai_pf_query_unlinked_notices()
+    with app_module.app.test_request_context('/ai/purchase_workbench'):
+        assert login_user(admin)
+        unlinked_count, unlinked_rows = app_module._ai_pf_query_unlinked_notices()
     assert unlinked_count >= 1
     assert any(row["id"] == job_id for row in unlinked_rows)
 

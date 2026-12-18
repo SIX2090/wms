@@ -4800,7 +4800,10 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 'action': 'fallback_local',
                 'reason': 'permission_denied',
             }, '当前账号不能使用语音助手')
-        intent_payload = _ai_call_llm_intent(text)
+        from ai.read_queries import is_purchase_arrival_query
+        arrival = is_purchase_arrival_query(text)
+        intent_payload = ({'intent': 'today_received_materials', 'params': {}} if arrival
+                          else _ai_call_llm_intent(text))
         if not intent_payload:
             return api_json_success({
                 'action': 'fallback_local',
@@ -4845,7 +4848,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             screen_key = None
         if intent == 'today_received_materials':
             from ai.read_queries import inbound_business_types
-            if inbound_business_types(text):
+            if arrival or inbound_business_types(text):
                 # 通用出入库明细页不能携带此类型，直接回复后台筛选后的明细。
                 screen_key = None
         if (

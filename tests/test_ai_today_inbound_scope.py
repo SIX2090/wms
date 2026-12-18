@@ -142,3 +142,62 @@ def test_purchase_preview_total(mixed):
     assert '15 条' in data['reply'] and '前 12 条' in data['reply']
     assert len(data['cards']) == 12 and numbers(data) == {'MANUAL'}
     assert len(data['actions']) == 2 and '全部明细' in data['reply']
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('model', [False, True])
+@pytest.mark.parametrize('text', ['昨天到了哪些材料', '昨天到了哪些材料？', '昨日收到了什么物料', '昨天哪些材料到货了'])
+def test_spoken_purchase_arrival(query_case, stream, model, text, monkeypatch):
+    monkeypatch.setattr(w, '_ai_llm_configured', lambda: model)
+    monkeypatch.setattr(w, '_ai_call_llm_intent', lambda *a: {'intent': 'query_material'} if model else None)
+    yesterday = date.today() - timedelta(days=1)
+    for number, kind, status, size in [('EARLY', '采购入库', 'completed', 1),
+                                      ('OLD-MISC', '其他入库', 'completed', 1),
+                                      ('DRAFT', '采购入库', 'pending', 1),
+                                      ('SECOND', '采购入库', 'completed', 23)]:
+        order = w.InOrder(order_no=number, date=yesterday, business_type=kind,
+                          status=status, warehouse=query_case[2].name)
+        w.db.session.add(order)
+        w.db.session.flush()
+        for _ in range(size):
+            w.db.session.add(w.InOrderItem(in_order_id=order.id, material_id=query_case[4].id,
+                                          quantity=1, price=1, amount=1))
+    w.db.session.commit()
+    data = ask(query_case, text, stream)
+    assert '昨天共有 2 张采购入库单' in data['reply'] and '24 条' in data['reply']
+    assert len(data['cards']) == 24
+    assert {card['meta'].split('单据 ')[-1] for card in data['cards']} == {'EARLY', 'SECOND'}
+    assert w.InOrder.query.count() == 7 and query_case[4].stock == 108
+    assert data['actions']
+    for action in data['actions']:
+        link = urlsplit(action['url'])
+        params = parse_qs(link.query)
+        assert link.path == '/in_order'
+        assert params['date_start'] == params['date_end'] == [yesterday.isoformat()]
+        assert params['business_type'] == ['采购入库'] and params['status'] == ['completed']
+
+
+def test_spoken_arrival_voice_and_local(mixed, monkeypatch):
+    text = '昨天到了哪些材料？'
+    with w.app.test_request_context('/'):
+        login_user(mixed[1])
+        data = w._ai_rule_based_response(text).get_json()
+        assert numbers(data) == {'EARLY'}
+    w.db.session.add(w.ApiToken(token='synthetic-arrivals', user_id=mixed[1].id,
+                                expires_at=datetime.now() + timedelta(hours=1), revoked=False))
+    w.db.session.commit()
+    monkeypatch.setattr(w, '_ai_call_llm_intent', lambda text: {'intent':'query_material','params':{}})
+    response = w.app.test_client().post('/api/mobile/voice_intent', json={'text': text},
+                                       headers={'Authorization':'Bearer synthetic-arrivals'})
+    assert response.status_code == 200
+    data = response.get_json()['data']
+    assert data['action'] == 'reply' and '昨天共有 1 张采购入库单' in data['speak']
+    assert numbers(data) == {'EARLY'}
+
+
+def test_arrival_is_not_every_material_question(mixed):
+    from ai.read_queries import is_purchase_arrival_query
+    for text in ('昨天哪些材料还没到货', '哪些材料预计今天到货', '昨天收到了哪些送货通知',
+                 '昨天到了哪些客户', '今天哪些材料领了', '昨天收到哪些销售退货', '昨天采购订单待到货有哪些'):
+        assert not is_purchase_arrival_query(text)
+    assert numbers(ask(mixed, '今天到了哪些材料')) == {'QA-IN-1','QA-IN-2','MANUAL'}

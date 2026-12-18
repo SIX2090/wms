@@ -8968,6 +8968,9 @@ def _ai_try_local_skills(message, context=None):
     return None, ''
 
 def _ai_rule_based_response(message):
+    from ai.read_queries import is_purchase_arrival_query, today_received_response
+    if is_purchase_arrival_query(message):
+        return today_received_response(message, limit=200)
     stage4_response = _ai_stage4_deep_analysis_response(message)
     if stage4_response:
         return stage4_response
@@ -8981,7 +8984,6 @@ def _ai_rule_based_response(message):
         return _movement_response(message, False)
 
     if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('到货', '到了', '入库', '到料', '来料', '收货')):
-        from ai.read_queries import today_received_response
         return today_received_response(message)
 
     if any(word in compact for word in ('今天', '今日', '概况', '汇总', '看板')) and not any(word in compact for word in ('生成', '创建', '新增')):
@@ -19495,8 +19497,8 @@ def _ai_execute_intent(message, intent_payload, context=None):
         return _movement_response(message, False)
 
     if intent == 'today_received_materials':
-        from ai.read_queries import today_received_response
-        return today_received_response(message)
+        from ai.read_queries import is_purchase_arrival_query, today_received_response
+        return today_received_response(message, limit=200 if is_purchase_arrival_query(message) else 12)
 
     if intent == 'query_supplier_deliveries':
         supplier_param = str(params.get('supplier') or '').strip()

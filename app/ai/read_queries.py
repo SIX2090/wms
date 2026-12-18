@@ -387,6 +387,24 @@ def history_summary(body):
     return reply
 
 
+_QUERY_PERIOD = re.compile(r'今天|今日|昨天|昨日|本周|这周|本月|这个月|这月|上周|上个月|上月|最近\d+天')
+
+
+def is_purchase_arrival_query(message):
+    '''口语询问已到材料。采购进度、通知、退货和其他单据不能混作实际收货。'''
+    text = re.sub(r'\s+', '', message or '')
+    if not _QUERY_PERIOD.search(text) or re.search(
+            r'预计|计划|应该|应到|待到|未到|没到|未收|没收|还差|通知|订单|客户|退货|发货|出库|领料|领了|'
+            r'其他入库|其它入库|产品入库|成品入库|完工入库|草稿|待完成|未完成|生成|创建|新增|开单|如何|为什么|怎么', text):
+        return False
+    if not re.search(r'哪些|哪几|什么|多少|明细|清单|汇总|啥', text):
+        return False
+    if re.search(r'到货|收货|来料|到料|来货|货到了', text):
+        return True
+    return bool(re.search(r'材料|物料|货物|原料|配件|什么货|哪些货', text)
+                and re.search(r'(?<![查找看听])到了|收到', text))
+
+
 def _movement_period(message):
     from datetime import date, timedelta
     today = date.today()
@@ -411,6 +429,8 @@ def _movement_types(message, inbound):
     excluded = {kind for kind in kinds if re.search(
         r'(?:不含|不是|不算|不包括|不要|排除|除去|除了?)' + kind + '|' + kind + r'(?:除外|不算|不要|排除|以外)', text)}
     included = {kind for kind in kinds if kind in text} - excluded
+    if inbound and not included and not excluded and is_purchase_arrival_query(message):
+        included.add('采购入库')
     return included, excluded, kinds
 
 
@@ -583,17 +603,19 @@ def today_received_response(message, *, supplier_name=None, limit=12):
 
 def _period_query(message, intent_payload=None):
     w = _app()
-    if not re.search(r'今天|今日|昨天|昨日|本周|这周|本月|这个月|这月|上周|上个月|上月|最近\d+天', message):
+    if not _QUERY_PERIOD.search(message):
         return None
     if re.search(r'流水|变动|生成|新增|创建|制作|如何|怎么|为什么|操作步骤|单号|PO\d', message, re.I):
         return None
-    if not re.search(r'哪些|什么|多少|几张|列出|查询|查看|明细|清单|汇总|最多|排名|导出|金额|几家|有什么|领了啥', message):
+    if not re.search(r'哪些|什么|多少|几张|列出|查询|查看|明细|清单|汇总|最多|排名|导出|金额|几家|有什么|哪几|啥', message):
         return None
     if re.search(r'待入库.*采购单|采购(?:订单|单).*(?:待入库|待收|未到货)', message):
         if not w._ai_capability_allowed('purchase_insights'):
             return w._ai_permission_denied_response('purchase_insights')
         return w._ai_json_response('待到货请按采购订单的预计到货日期和待收数量核对。未建立采购订单时无法判断交期。',
                                    actions=[{'label': '查看采购订单', 'url': '/purchase_order'}])
+    if is_purchase_arrival_query(message):
+        return _movement_response(message, True, limit=200)
     received = bool(re.search(r'入库|到货|收货|送了', message))
     issued = bool(re.search(r'出库|领料|领了|发出|领用|采购退货', message))
     # 只接受原话中能核实的模型参数。模型不能增加查询权限或覆盖显式条件。

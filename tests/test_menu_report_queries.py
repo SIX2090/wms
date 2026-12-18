@@ -55,7 +55,9 @@ def test_duplicate_business_query_lists_are_not_rendered_in_any_menu(role):
 def test_duplicate_document_lists_are_not_rendered_in_any_menu(role):
     menu = shell(role)
     links = [link for link in menu.links if urlsplit(link).path in DOCUMENT_LIST_PATHS]
-    assert links == [], f'{role} has unexpected document list links: {links}'
+    expected = ['/out_order?type=purchase_return'] if role in ('admin', 'warehouse', 'purchase') else []
+    assert ''.join(menu.text).count('采购退货明细表') == len(expected)
+    assert links == expected, f'{role} has unexpected document list links: {links}'
     text = ''.join(menu.text)
     for label in ('全部入库单列表', '采购入库单列表', '产品入库单列表', '领料单列表',
                   '其他入库单列表', '其他出库单列表', '售后出库单列表'):
@@ -119,7 +121,7 @@ def test_other_business_types_have_explicit_report_queries():
     links = shell('admin').links
     assert any(
         urlsplit(link).path == '/report/view/in_detail'
-        and parse_qs(urlsplit(link).query).get('business_type') == ['其他入库']
+        and parse_qs(urlsplit(link).query) == {'business_type': ['其他入库'], 'scope': ['other_in']}
         for link in links
     )
     paths = {urlsplit(link).path for link in links}

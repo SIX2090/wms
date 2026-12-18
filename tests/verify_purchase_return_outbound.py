@@ -627,7 +627,10 @@ def test_t11_add_page_purchase_return_mode():
     assert "新增采购退货出库单" in html, "页面标题必须是采购退货出库单"
     assert "退货供应商" in html, "往来方标签必须是退货供应商"
     assert 'id="sourceInOrderNo"' in html, "必须渲染来源采购入库单号输入框"
-    assert 'value="采购退货出库" selected' in html, "业务类型下拉必须默认选中采购退货出库"
+    from bs4 import BeautifulSoup
+    fields = BeautifulSoup(html, 'html.parser').select('[name=business_type]')
+    assert len(fields) == 1 and fields[0].name == 'input'
+    assert fields[0]['value'] == '采购退货出库' and fields[0].has_attr('readonly')
 
 
 def test_t12_no_ai_capability_registered():
