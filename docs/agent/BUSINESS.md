@@ -6,6 +6,7 @@
 
 | 业务 | 首先核对 | 代码或资料入口 |
 |---|---|---|
+| 全系统单据 | 2026-12-18 使用人确认，取消独立详情页。每类单据一套表单，查看、翻单及修改保留原有功能 | [单据统一方案及验收清单](DOCUMENT_PAGE.md) |
 | 采购 | 申请、订单、收货和退货分开核算，区分预占、实收、已确认及未确认的在途量 | [订单](../../app/routes/purchase_order.py) · [履约](../../app/services/purchase_fulfillment.py) · [追料](../../app/services/purchase_followup.py) |
 | 销售 | 按客户、合同与订单行核对下推、分仓可发、实发、退货及补发 | [销售流程](../SALES_WORKFLOW.md) · [履约](../../app/services/sales_fulfillment.py) · [退货](../../app/services/sales_returns.py) |
 | 生产 | 从 BOM 到工单，核对按仓按日的材料供应、领退料和累计完工，保留订单行 | [算料](../../app/services/mrp_engine.py) · [工单联动](../../app/services/work_order_sync.py) · [销售来源](../../app/services/work_order_sales.py) |
