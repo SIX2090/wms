@@ -153,7 +153,7 @@ function runFor(reportType, withDomCards) {
   vm.createContext(ctx);
   vm.runInContext(escapeFn + '\n' + formatAndSummary + '\n' + printFn, ctx);
   ctx.renderSummary(null);
-  ctx.renderSummary({ count: 12, quantity: 34, amount: 56 });
+  ctx.renderSummary({ count: 12, quantity: 34, amount: 56, unit_totals: [{unit:'件', quantity:34}] });
   ctx.renderPrintArea(
     [{ field: 'material_code', title: '物料编码' }, { field: 'quantity', title: '数量', type: 'number' }],
     [{ material_code: 'M01', quantity: 34 }],
@@ -178,7 +178,7 @@ for (const rt of ['in_detail', 'out_detail', 'requisition_detail', 'other_out_de
 
 const inv = runFor('inventory', true);
 assert.equal(inv.cards.summaryCount.textContent, '12');
-assert.equal(inv.cards.summaryQuantity.textContent, '34');
+assert.equal(inv.cards.summaryQuantity.textContent, '34 件');
 assert.equal(inv.cards.summaryAmount.textContent, '¥56.00');
 assert.equal(inv.area.innerHTML.includes('print-summary'), true);
 assert.match(inv.area.innerHTML, /筛选结果汇总/);

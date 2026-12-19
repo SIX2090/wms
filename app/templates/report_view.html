@@ -483,79 +483,46 @@
 </div>
 {% endif %}
 
-{% if report_type == 'purchase_in_detail' %}
-<section class="row g-3 mb-3" id="summaryCards">
+{% if report_type not in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}
+<section class="row g-3 mb-3" id="summaryCards"{% if report_type in ('material_movement', 'warehouse_monthly') %} hidden{% endif %}>
+    {% if report_type in ('material_movement', 'warehouse_monthly') %}
+    {% set quantity_fields = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity') if report_type == 'warehouse_monthly' else ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity') %}
+    {% for key in quantity_fields %}
+    <div class="col-sm-6 col-xl" data-report-quantity-card hidden>
+        <div class="card border-0 shadow-sm summary-card"><div class="card-body">
+            <div class="summary-label">{{ summary_labels[key] }}</div>
+            <div class="summary-value" id="summary-{{ key }}"></div>
+        </div></div>
+    </div>
+    {% endfor %}
+    {% else %}
     <div class="col-sm-6 col-xl">
         <div class="card border-0 shadow-sm summary-card"><div class="card-body">
             <div class="summary-label">{{ summary_labels.count }}</div>
             <div class="summary-value" id="summaryCount">0</div>
         </div></div>
     </div>
-    <div class="col-sm-6 col-xl">
+    {% set quantity_cards = [('quantity', 'summaryQuantity')] %}
+    {% if report_type == 'purchase_in_detail' %}
+      {% set quantity_cards = quantity_cards + [('returned_quantity', 'summaryReturnedQuantity'), ('net_quantity', 'summaryNetQuantity')] %}
+    {% endif %}
+    {% for key, id in quantity_cards %}
+    <div class="col-sm-6 col-xl" data-report-quantity-card hidden>
         <div class="card border-0 shadow-sm summary-card"><div class="card-body">
-            <div class="summary-label">{{ summary_labels.quantity }}</div>
-            <div class="summary-value" id="summaryQuantity">0</div>
+            <div class="summary-label">{{ summary_labels[key] }}</div>
+            <div class="summary-value" id="{{ id }}"></div>
         </div></div>
     </div>
-    <div class="col-sm-6 col-xl">
-        <div class="card border-0 shadow-sm summary-card"><div class="card-body">
-            <div class="summary-label">{{ summary_labels.returned_quantity }}</div>
-            <div class="summary-value" id="summaryReturnedQuantity">0</div>
-        </div></div>
-    </div>
-    <div class="col-sm-6 col-xl">
-        <div class="card border-0 shadow-sm summary-card"><div class="card-body">
-            <div class="summary-label">{{ summary_labels.net_quantity }}</div>
-            <div class="summary-value" id="summaryNetQuantity">0</div>
-        </div></div>
-    </div>
-    <div class="col-sm-6 col-xl" id="reportAmountCard"{% if not price_dimension_enabled %} hidden{% endif %}>
+    {% endfor %}
+    <div class="col-sm-6 col-xl" id="reportAmountCard"{% if report_type in ('purchase_in_detail', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition', 'inventory', 'inventory_analysis', 'inventory_aging', 'summary', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'return_quality_analysis') and not price_dimension_enabled %} hidden{% endif %}>
         <div class="card border-0 shadow-sm summary-card"><div class="card-body">
             <div class="summary-label">{{ summary_labels.amount }}</div>
             <div class="summary-value" id="summaryAmount">0</div>
         </div></div>
     </div>
-</section>
-{% elif report_type not in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}
-<section class="row g-3 mb-3" id="summaryCards">
-    {% if report_type in ('material_movement', 'warehouse_monthly') %}
-    {% set quantity_fields = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity') if report_type == 'warehouse_monthly' else ('opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity') %}
-    {% for key in quantity_fields %}
-    <div class="col-sm-6 col-xl-3">
-        <div class="card border-0 shadow-sm summary-card"><div class="card-body">
-            <div class="summary-label">{{ summary_labels[key] }}</div>
-            <div class="summary-value" id="summary-{{ key }}">0</div>
-        </div></div>
-    </div>
-    {% endfor %}
-    {% else %}
-    <div class="col-md-4">
-        <div class="card border-0 shadow-sm summary-card">
-            <div class="card-body">
-                <div class="summary-label">{{ summary_labels.count }}</div>
-                <div class="summary-value" id="summaryCount">0</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-4">
-        <div class="card border-0 shadow-sm summary-card">
-            <div class="card-body">
-                <div class="summary-label">{{ summary_labels.quantity }}</div>
-                <div class="summary-value" id="summaryQuantity">0</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-4" id="reportAmountCard"{% if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'requisition', 'inventory', 'inventory_analysis', 'inventory_aging', 'summary', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'return_quality_analysis') and not price_dimension_enabled %} hidden{% endif %}>
-        <div class="card border-0 shadow-sm summary-card">
-            <div class="card-body">
-                <div class="summary-label">{{ summary_labels.amount }}</div>
-                <div class="summary-value" id="summaryAmount">0</div>
-            </div>
-        </div>
-    </div>
     {% endif %}
 </section>
-<div class="alert alert-light border py-2 px-3 mb-3 small d-none" id="summaryBreakdown" role="note"></div>
+{% if report_type != 'purchase_in_detail' %}<div class="alert alert-light border py-2 px-3 mb-3 small d-none" id="summaryBreakdown" role="note"></div>{% endif %}
 {% endif %}
 
 <section class="card border-0 shadow-sm" id="reportTableSection">
@@ -1010,65 +977,73 @@ function formatValue(value, type) {
 
 
 function renderSummary(summary) {
-    if (typeof reportType !== 'undefined' && reportType === 'warehouse_monthly') {
-        ['beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity'].forEach(key => {
-            document.getElementById('summary-' + key).textContent = summary
-                ? window.WMSMaterialMovement.formatUnitTotal(summary, key) : '—';
-        });
-        document.getElementById('monthlyReportCount').textContent = summary
-            ? `物料数：${summary.material_count || 0}；统计期间：${summary.start_month} 至 ${summary.end_month}`
-            : '物料数：—';
-        return;
+    function summaryDisplayUnits(summary) {
+        const units = new Set();
+        for (const key of ['unit_totals', 'returned_unit_totals', 'net_unit_totals']) {
+            for (const item of Array.isArray(summary?.[key]) ? summary[key] : []) {
+                const unit = String(item?.unit || '').trim();
+                if (unit && unit !== '未设单位') units.add(unit);
+                else units.add(null);
+            }
+        }
+        const mixed = summary?.mixed_units === true || units.size > 1 ||
+            ['quantity_text', 'returned_quantity_text', 'net_quantity_text'].some(key => /[\/／]/.test(summary?.[key] || ''));
+        return {mixed, unit: !mixed && units.size === 1 ? Array.from(units)[0] : null};
     }
-    if (typeof reportType !== 'undefined' && reportType === 'material_movement') {
-        ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity'].forEach(key => {
-            document.getElementById('summary-' + key).textContent = summary
-                ? window.WMSMaterialMovement.formatUnitTotal(summary, key) : '—';
-        });
-        document.getElementById('materialMovementCount').textContent = '物料数：' + (summary ? String(summary.count || 0) : '—');
+
+    function updateReportQuantityCard(id, summary, key, itemsKey, display) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        let text = '';
+        if (summary && !display.mixed) {
+            const entries = summary[itemsKey];
+            if (display.unit && Array.isArray(entries)) {
+                const match = entries.find(item => String(item?.unit || '').trim() === display.unit);
+                const amount = match?.[key] ?? (key.endsWith('quantity') ? match?.quantity : null) ?? summary[key];
+                if (amount !== null && amount !== undefined && Number.isFinite(Number(amount))) {
+                    text = formatValue(amount, 'number') + ' ' + display.unit;
+                }
+            } else if (!Array.isArray(entries) && summary.mixed_units === false) {
+                const labelled = String(summary[key + '_text'] || '').trim();
+                if (labelled && !/[\/／]/.test(labelled) && !labelled.includes('未设单位') && /[\d]\s+\S/.test(labelled)) text = labelled;
+            }
+        }
+        el.textContent = text;
+        const card = el.closest?.('[data-report-quantity-card]');
+        if (card) card.hidden = !text;
+    }
+
+    const display = summaryDisplayUnits(summary);
+    if (typeof reportType !== 'undefined' && ['warehouse_monthly', 'material_movement'].includes(reportType)) {
+        const monthly = reportType === 'warehouse_monthly';
+        const keys = monthly ? ['beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity']
+            : ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity'];
+        keys.forEach(key => updateReportQuantityCard('summary-' + key, summary, key, 'unit_totals', display));
+        const cards = document.getElementById('summaryCards');
+        if (cards) cards.hidden = !cards.querySelector('[data-report-quantity-card]:not([hidden])');
+        const counter = document.getElementById(monthly ? 'monthlyReportCount' : 'materialMovementCount');
+        if (counter) counter.textContent = !summary ? '物料数：—' : monthly
+            ? `物料数：${summary.material_count || 0}；统计期间：${summary.start_month} 至 ${summary.end_month}`
+            : `物料数：${summary.count || 0}`;
         return;
     }
     const countEl = document.getElementById('summaryCount');
-    const qtyEl = document.getElementById('summaryQuantity');
-    const retQtyEl = document.getElementById('summaryReturnedQuantity');
-    const netQtyEl = document.getElementById('summaryNetQuantity');
     const amountEl = document.getElementById('summaryAmount');
     const breakdownEl = document.getElementById('summaryBreakdown');
-    if (!countEl && !qtyEl && !amountEl && !retQtyEl && !netQtyEl) {
-        return;
-    }
-    if (!summary) {
-        [countEl, qtyEl, retQtyEl, netQtyEl, amountEl].forEach(el => {
-            if (el) el.textContent = '—';
-        });
-        if (breakdownEl) {
-            breakdownEl.textContent = '';
-            breakdownEl.classList.add('d-none');
-        }
-        return;
-    }
-    const formatUnitItems = (items, fallbackVal) => {
-        if (Array.isArray(items) && items.length) {
-            return items.map(it => `${formatValue(it.quantity, 'number')} ${it.unit}`).join(' / ');
-        }
-        return formatValue(fallbackVal || 0, 'number');
-    };
-    if (countEl) countEl.textContent = formatValue(summary.count || 0, summaryTypes.count);
-    if (qtyEl) qtyEl.textContent = (Array.isArray(summary.unit_totals) && window.WMSMaterialMovement && typeof window.WMSMaterialMovement.formatUnitTotal === 'function')
-        ? window.WMSMaterialMovement.formatUnitTotal(summary, 'quantity')
-        : (summary.quantity_text || formatValue(summary.quantity || 0, summaryTypes.quantity));
-    if (retQtyEl) retQtyEl.textContent = formatUnitItems(summary.returned_unit_totals, summary.returned_quantity);
-    if (netQtyEl) netQtyEl.textContent = formatUnitItems(summary.net_unit_totals, summary.net_quantity);
+    updateReportQuantityCard('summaryQuantity', summary, 'quantity', 'unit_totals', display);
+    updateReportQuantityCard('summaryReturnedQuantity', summary, 'returned_quantity', 'returned_unit_totals', display);
+    updateReportQuantityCard('summaryNetQuantity', summary, 'net_quantity', 'net_unit_totals', display);
+    if (countEl) countEl.textContent = summary ? formatValue(summary.count || 0, summaryTypes.count) : '—';
     if (amountEl) {
-        const rawAmount = (typeof reportType !== 'undefined' && reportType === 'purchase_in_detail' && Object.hasOwn(summary, 'net_amount'))
-            ? summary.net_amount
-            : summary.amount;
-        const amount = summary.amount_text || formatValue(rawAmount, summaryTypes.amount);
-        amountEl.textContent = summary.uncounted_groups
-            ? amount + '（' + summary.uncounted_groups + ' 组物料待盘齐）' : amount;
+        const raw = (typeof reportType !== 'undefined' && reportType === 'purchase_in_detail' && summary && Object.hasOwn(summary, 'net_amount'))
+            ? summary.net_amount : summary?.amount;
+        const amount = summary ? (summary.amount_text || formatValue(raw, summaryTypes.amount)) : '—';
+        amountEl.textContent = summary?.uncounted_groups ? amount + '（' + summary.uncounted_groups + ' 组物料待盘齐）' : amount;
     }
     if (breakdownEl) {
-        const text = summary.breakdown_text ? String(summary.breakdown_text) : '';
+        const raw = String(summary?.breakdown_text || '');
+        // Hide cross-unit value strings, not the counts, money cards, results or print data.
+        const text = display.mixed || /\s[\/／]\s/.test(raw) ? '' : raw;
         breakdownEl.textContent = text;
         breakdownEl.classList.toggle('d-none', !text);
     }
@@ -1594,6 +1569,8 @@ loadData();
         linear-gradient(180deg, #ffffff 0%, #f7faff 100%);
 }
 
+#summaryCards[hidden], #summaryCards > [hidden] { display: none !important; }
+
 .summary-label {
     color: #6c757d;
     font-size: 0.9rem;
@@ -1604,8 +1581,6 @@ loadData();
     font-size: 1.35rem;
     line-height: 1.5;
     overflow-wrap: anywhere;
-    max-height: 6rem;
-    overflow-y: auto;
     font-weight: 700;
     color: #1f2d3d;
 }

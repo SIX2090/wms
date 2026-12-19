@@ -17,15 +17,24 @@ const data = { count: 2, unit_totals: [
     { unit: '米<&>', opening_quantity: 20, in_quantity: 0, out_quantity: 5, balance_quantity: 15 }
 ] };
 if (scenario === 'units' || scenario === 'error') {
+    ctx.formatValue = v => String(v);
+    const cards = Object.fromEntries(Object.keys(nodes).filter(k => k.startsWith('summary-')).map(k => [k,{hidden:true}]));
+    for (const [key, card] of Object.entries(cards)) nodes[key].closest = () => card;
+    nodes.summaryCards = {hidden:true, querySelector() { return Object.values(cards).find(card => !card.hidden); }};
     vm.runInContext(slice('function renderSummary(', '\nfunction renderTable('), ctx);
     ctx.renderSummary(data);
-    assert.equal(nodes['summary-balance_quantity'].textContent, '11 件 / 15 米<&>');
+    assert.equal(nodes['summary-balance_quantity'].textContent, '');
+    assert.equal(nodes.summaryCards.hidden, true);
+    ctx.renderSummary({count:2,unit_totals:[data.unit_totals[0]]});
+    assert.equal(nodes['summary-balance_quantity'].textContent, '11 件');
+    assert.equal(nodes.summaryCards.hidden, false);
     assert.equal(nodes.materialMovementCount.textContent, '物料数：2');
     if (scenario === 'error') {
         ctx.renderSummary(null);
         assert.equal(nodes.materialMovementCount.textContent, '物料数：—');
         for (const key of ['opening_quantity', 'in_quantity', 'out_quantity', 'balance_quantity'])
-            assert.equal(nodes['summary-' + key].textContent, '—');
+            assert.equal(nodes['summary-' + key].textContent, '');
+        assert.equal(nodes.summaryCards.hidden, true);
     }
 } else if (scenario === 'print') {
     const start = shared.indexOf('function escapeHtml('), end = shared.indexOf('\nfunction openAdd(', start);
