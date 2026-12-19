@@ -582,8 +582,10 @@ def register_out_order_routes(app):
             query = query.filter(db.false())
         query = _apply_out_order_search(query, search)
         picker_filter = (request.args.get('picker') or '').strip()
+        picker_exact = request.args.get('picker_exact') == '1'
         if picker_filter:
-            query = query.filter(OutOrder.picker.like(f'%{picker_filter}%'))
+            query = query.filter(db.func.trim(OutOrder.picker) == picker_filter if picker_exact
+                                 else OutOrder.picker.like(f'%{picker_filter}%'))
         contract_no_filter = (request.args.get('contract_no') or '').strip()
         project_name_filter = (request.args.get('project_name') or '').strip()
         # BUG-2026-09-18-012：列表/导出均按明细行展开（一个单据有几条明细就渲染几行），
@@ -687,6 +689,7 @@ def register_out_order_routes(app):
             'date_end': date_end.strftime('%Y-%m-%d') if date_end else '',
             'business_type': explicit_bt,
             'picker': picker_filter,
+            'picker_exact': picker_exact,
             'contract_no': contract_no_filter,
             'project_name': project_name_filter,
             'warehouse_id': warehouse.id if warehouse else '',
@@ -2741,8 +2744,10 @@ def register_out_order_routes(app):
         query = _apply_status_date_filters(query, OutOrder, status_filter, date_start, date_end)
         query = _apply_out_order_search(query, search)
         picker_filter = (request.args.get('picker') or '').strip()
+        picker_exact = request.args.get('picker_exact') == '1'
         if picker_filter:
-            query = query.filter(OutOrder.picker.like(f'%{picker_filter}%'))
+            query = query.filter(db.func.trim(OutOrder.picker) == picker_filter if picker_exact
+                                 else OutOrder.picker.like(f'%{picker_filter}%'))
         # AI-WMS-FILTER-002：导出必须与列表页筛选口径一致
         # （口径已由 BUG-2026-09-18-012 统一为「明细级」）
         contract_no_filter = (request.args.get('contract_no') or '').strip()

@@ -260,3 +260,26 @@ def test_duplicate_warning_force_submit_writes_audit_reason(bom_case):
     assert audit is not None
     assert '人工确认忽略疑似重复提醒' in (audit.reason or '')
     assert 'IN-DUP-001' in (audit.reason or '')
+
+def test_query_presets_isolate_actor_role_and_business_scope():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required for query preset runtime verification')
+    script = r'''
+const assert = require('node:assert/strict');
+const {scopeKey,clean,queryUrl} = require(process.argv[1]);
+const scope = new URLSearchParams('type=purchase_in&embedded=1');
+assert.ok(scopeKey('7','warehouse','/in_order',scope));
+assert.notEqual(scopeKey('7','warehouse','/in_order',scope),scopeKey('8','warehouse','/in_order',scope));
+assert.notEqual(scopeKey('7','warehouse','/in_order',scope),scopeKey('7','purchase','/in_order',scope));
+assert.notEqual(scopeKey('7','warehouse','/in_order',scope),scopeKey('7','warehouse','/in_order',new URLSearchParams('type=other_in')));
+assert.equal(scopeKey('','warehouse','/in_order',scope),'');
+const names=new Set(['warehouse_id','status','search','sort','page','type','csrf_token','password']);
+const pairs=[null,['warehouse_id','2'],[],['status','pending'],['sort','date'],['page','3'],
+    ['type','other_in'],['csrf_token','private'],['password','secret'],['from','https://example.invalid']];
+assert.deepEqual(clean(pairs,names),[['warehouse_id','2'],['status','pending'],['sort','date'],['type','other_in']]);
+const uri=new URL('https://wms.invalid/in_order?type=purchase_in&embedded=1&page=9');
+assert.equal(queryUrl(uri,pairs,names),'/in_order?warehouse_id=2&status=pending&sort=date&type=purchase_in&embedded=1');
+assert.equal(queryUrl(uri,[],names),'/in_order?type=purchase_in&embedded=1');
+'''
+    subprocess.run([node, '-e', script, str(ROOT/'app/static/js/document-list-presets.js')],check=True)

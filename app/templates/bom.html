@@ -40,7 +40,7 @@
     {% endcall %}
   </div>
 </div>
-<form method="get" class="row g-2 align-items-end mb-3">
+<form data-wms-query-presets method="get" class="row g-2 align-items-end mb-3">
   {% if request.args.get('embedded') == '1' %}<input type="hidden" name="embedded" value="1">{% endif %}
   <div class="col-md-3"><label for="bomStatus" class="form-label">状态</label>
     <select id="bomStatus" name="status" class="form-select">

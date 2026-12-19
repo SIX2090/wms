@@ -364,3 +364,20 @@ def test_invalid_common_field_shapes_are_400_without_creating_a_run(query_case, 
 @pytest.mark.parametrize('text,expected', [('今天概况','今天'), ('你会什么，哪些事情不能替我做','人工')])
 def test_basic_overview_and_help_are_available_without_model(query_case, stream, text, expected):
     assert expected in ask(query_case,text,stream)['reply']
+
+
+def test_purchase_receipt_line_trace_never_shows_draft_or_unrelated_warehouse(query_case):
+    from bs4 import BeautifulSoup
+
+    po = query_case[-1]
+    receipt = wms.InOrder.query.filter_by(order_no='QA-IN-1').one()
+    response = query_case[0].get(f'/purchase_order/{po.id}')
+    assert response.status_code == 200
+    page = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+    trace = page.select_one(f'[data-purchase-line-receipts="{po.items[0].id}"]')
+    assert trace
+    links = trace.select('a[data-document-origin]')
+    assert [edge['href'] for edge in links] == [f'/in_order/{receipt.id}']
+    assert 'QA-IN-1' in trace.get_text() and 'QA-IN-2' not in trace.get_text()
+    assert 'QA-IN-3' not in trace.get_text()
+    assert '4' in trace.select_one('li').get_text()

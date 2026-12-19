@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_paste_numeric_validation_and_cache_misses(page, text, expected):
     actual = _run_paste(page, text)
     assert [(r['code'], float(r['qty']), r['price']) for r in actual['rows']] == [(c,float(q),p) for c,q,p in expected]
+    assert actual['draftSaves'] == bool(expected)
     if not expected:
         assert actual['removed'] is False
         assert actual['text'] == text
@@ -32,6 +33,7 @@ def test_paste_numeric_validation_and_cache_misses(page, text, expected):
 def test_partial_failure_keeps_only_failed_rows_for_retry(page):
     result = _run_paste(page, 'M1\t2\t0\nM1\t-1\t5')
     assert len(result['rows']) == 1
+    assert result['draftSaves'] == 1
     assert result['text'] == 'M1\t-1\t5'
     assert not result['removed']
 
@@ -43,6 +45,33 @@ def test_failed_lookup_does_not_mutate_rows_or_discard_paste(page):
     assert result['text'] == 'M350\t2\t5'
     assert not result['removed']
     assert result['disabled'] is False
+    assert result['draftSaves'] == 0
+
+
+@pytest.mark.parametrize('page', ['in', 'out'])
+def test_existing_blank_row_import_marks_a_draft_without_new_dom_rows(page):
+    result = _run_paste(page, 'M1\t2\t0', seed_empty=True)
+    assert [(row['code'], float(row['qty'])) for row in result['rows']] == [('M1',2)]
+    assert result['newRows'] == 0
+    assert result['draftSaves'] == 1
+
+
+def test_outbound_paste_keeps_single_entry_placeholder_after_bulk():
+    result = _run_paste('out', 'M1\t1\nM1\t2\nM1\t3', seed_empty=True)
+    assert [row['qty'] for row in result['rows']] == ['1', '2', '3']
+    assert result['newRows'] == 2
+    assert result['entryRowEnsures'] == [True]
+
+
+@pytest.mark.parametrize('page', ['in', 'out'])
+def test_unexpected_row_error_prevents_reimporting_already_inserted_rows(page):
+    result = _run_paste(page, 'M1\t2\nM1\t3', fail_after_first=True)
+    assert len(result['rows']) == 2
+    assert result['rows'][0]['qty'] == '2'
+    assert result['rows'][1]['qty'] == '3'
+    assert result['disabled'] is True
+    assert result['removed'] is False
+    assert result['draftSaves'] == 1
 
 
 @pytest.mark.parametrize('page', ['in', 'out'])
@@ -100,7 +129,7 @@ function showToast(){} function alert(){} function calcAmount(){} function calcT
 
 def _run_paste(page, text, fail=False, repeat=False, cancel=False, doc_type='requisition',
                warehouse='仓库A', switch=False, refreshing=False, batch_enabled=True, material_code='M1',
-               quantity_only=False):
+               quantity_only=False, seed_empty=False, fail_after_first=False):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js required')
@@ -111,13 +140,14 @@ def _run_paste(page, text, fail=False, repeat=False, cancel=False, doc_type='req
         start -= 6
     function = source[start:source.index('\nfunction findEmptyRow()',start)]
     script = r'''
-const rows=[],calls=[]; let removed=false, rowScans=0;
+const rows=[],calls=[]; let removed=false, rowScans=0, draftSaves=0, newRows=0;const entryRowEnsures=[];
 const pasteArea={value:TEXT,isConnected:true,readOnly:false};
 const warehouseField={value:WAREHOUSE,selectedOptions:[{textContent:WAREHOUSE}]};
 const button={disabled:false}; const result={textContent:'',style:{}};
 const modal={remove(){removed=true;},appendChild(){}};
 const document={documentElement:{dataset:{batchManagement:BATCH_ENABLED ? 'on' : 'off'}},
- getElementById(id){return {pasteArea,pasteModal:modal,pasteImportResult:result}[id];},
+ getElementById(id){return {pasteArea,pasteModal:modal,pasteImportResult:result,
+    materialTableBody: SEED_EMPTY ? {rows} : undefined}[id];},
  querySelectorAll(selector){
    if(selector!=='#docTableBody tr')throw new Error('unexpected selector '+selector);
    rowScans++;
@@ -127,24 +157,27 @@ const document={documentElement:{dataset:{batchManagement:BATCH_ENABLED ? 'on' :
 const materials=[{code:MATERIAL_CODE,price:12}];
 const salesQuantityOnly=QUANTITY_ONLY;
 const docType=DOC_TYPE;
-const WMS={api:{get:async url=>{calls.push(url);if(FAIL)throw new Error('network');if(CANCEL)pasteArea.isConnected=false;
+const WMS={activeDocumentDraft:{scheduleSave(){draftSaves++;}},api:{get:async url=>{calls.push(url);if(FAIL)throw new Error('network');if(CANCEL)pasteArea.isConnected=false;
  const stock=new URL('http://fixture'+url).searchParams.get('warehouse')==='仓库A' ? 10 : new URL('http://fixture'+url).searchParams.get('warehouse')==='仓库B' ? 90 : 100;
  if(SWITCH){warehouseField.value='仓库B';warehouseField.selectedOptions=[{textContent:'仓库B'}];}
  return [{code:'M350',price:12,stock}];}}};
 function showToast(){} function alert(){}
 function findEmptyRow(){return null;}
-function addNewRow(){const fields={};const r={dataset:{},querySelector(s){return fields[s] ||= {value:'',focus(){}};}};rows.push(r);return r;}
+function ensureIssueEntryRow(deferred){entryRowEnsures.push(deferred);}
+function addNewRow(){const fields={};const r={dataset:{},querySelector(s){return fields[s] ||= {value:'',focus(){}};}};rows.push(r);newRows++;return r;}
+if(SEED_EMPTY){addNewRow();newRows=0;}
 function fillMaterialFields(r,m){r.querySelector('.material-code').value=m.code;r.querySelector('.material-stock').value=m.stock;}
 function findMaterialByCode(code){return materials.find(m=>m.code===code);}
 function createRow(){return addNewRow();}
-function calcAmount(){} function calcTotal(){} function calcRow(){} function updateCheckDiff(){}
+let calcCount=0;
+function calcAmount(){if(++calcCount===2 && FAIL_AFTER_FIRST)throw new Error('fixture failure');} function calcTotal(){} function calcRow(){} function updateCheckDiff(){}
 function formatQtyTrim(q){return String(Number(q.toFixed(2)));}
 function formatQty(q){return String(Number(q.toFixed(2)));}
-''' .replace('TEXT', json.dumps(text)).replace('FAIL', json.dumps(fail)).replace('CANCEL',json.dumps(cancel)).replace('DOC_TYPE',json.dumps(doc_type)).replace('WAREHOUSE',json.dumps(warehouse)).replace('SWITCH',json.dumps(switch)).replace('BATCH_ENABLED', json.dumps(batch_enabled)).replace('MATERIAL_CODE', json.dumps(material_code)).replace('QUANTITY_ONLY', json.dumps(quantity_only)) + '\nconst window={WMS};\n' + (ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8') + '\nWMS.materialCache.isRefreshing=()=>'+json.dumps(refreshing)+';\n' + function + r'''
+''' .replace('FAIL_AFTER_FIRST',json.dumps(fail_after_first)).replace('TEXT', json.dumps(text)).replace('FAIL', json.dumps(fail)).replace('CANCEL',json.dumps(cancel)).replace('DOC_TYPE',json.dumps(doc_type)).replace('WAREHOUSE',json.dumps(warehouse)).replace('SWITCH',json.dumps(switch)).replace('BATCH_ENABLED', json.dumps(batch_enabled)).replace('MATERIAL_CODE', json.dumps(material_code)).replace('QUANTITY_ONLY', json.dumps(quantity_only)).replace('SEED_EMPTY',json.dumps(seed_empty)) + '\nconst window={WMS};\n' + (ROOT/'app/static/js/material-cache.js').read_text(encoding='utf-8') + '\nWMS.materialCache.isRefreshing=()=>'+json.dumps(refreshing)+';\n' + function + r'''
 const first=parsePastedData();
 Promise.all([first,REPEAT ? parsePastedData() : Promise.resolve()]).then(()=>process.stdout.write(JSON.stringify({
  rows:rows.map(r=>({code:r.querySelector('.material-code').value,qty:r.querySelector('.material-qty').value||r.querySelector('.line-qty').value||r.querySelector('.adjust-qty').value||r.querySelector('.actual-stock').value,price:r.querySelector('.material-price').value,stock:r.querySelector('.material-stock').value,batch:r.querySelector('.material-batch-no').value,expiry:r.querySelector('.material-expiry').value})),
- calls,removed,rowScans,text:pasteArea.value,disabled:button.disabled,cachedCodes:materials.map(m=>m.code)
+ calls,removed,rowScans,draftSaves,newRows,entryRowEnsures,text:pasteArea.value,disabled:button.disabled,cachedCodes:materials.map(m=>m.code)
 }))).catch(err=>{process.stderr.write(String(err));process.exitCode=1;});
 '''.replace('REPEAT',json.dumps(repeat))
     r = subprocess.run([node,'-e',script],text=True,encoding='utf-8',capture_output=True,check=True)

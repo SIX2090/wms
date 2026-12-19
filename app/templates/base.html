@@ -359,9 +359,14 @@
     <script defer src="{{ url_for('static', filename='js/pages/shell-navigation.js') }}?v={{ static_asset_version('js/pages/shell-navigation.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% if h5_app %}<link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-app.css') }}?v={{ static_asset_version('css/mobile-app.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">{% endif %}
     {% endif %}
+    {% if current_user is defined and current_user.is_authenticated %}
+    <meta name="wms-preference-actor" content="{{ current_user.id }}" data-role="{{ current_user.role }}">
+    <script defer src="{{ url_for('static', filename='js/document-list-presets.js') }}?v={{ static_asset_version('js/document-list-presets.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+    {% endif %}
     {% if document_layout is defined %}
     <script src="{{ url_for('static', filename='js/document-sheet.js') }}?v={{ static_asset_version('js/document-sheet.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/document-sheet.css') }}?v={{ static_asset_version('css/document-sheet.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
+    <script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <meta id="sheetStyles">
     {% endif %}
     {% block extra_css %}{% endblock %}

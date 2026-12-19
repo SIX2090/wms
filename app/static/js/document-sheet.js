@@ -217,7 +217,8 @@
     // the backend's column keys for entry, posting history and linked documents.
     function preferences(table,state,write) {
         if (!table.dataset.sheetColumns) return state;
-        const name = 'wms:sheet:fields:' + table.dataset.sheetColumns;
+        const key = 'wms:sheet:fields:' + table.dataset.sheetColumns;
+        const name = globalThis.wmsPreferenceStorageKey?.(key,table) || key;
         const ids = new Map();
         for (const th of table.tHead.rows[0].cells) {
             if (th.dataset.sheetColumn) ids.set(th.dataset.columnKey,th.dataset.sheetColumn);

@@ -35,8 +35,8 @@ def test_work_order_single_button(existing):
     rendered=env.from_string(declarations+header).render(current_user=SimpleNamespace(role='production'),readonly=False,doc_type='requisition',can_save=True,can_complete=existing,complete_url='/complete/0',list_url='/requisition')
     from bs4 import BeautifulSoup
     buttons = BeautifulSoup(rendered, 'html.parser').select('button[data-wms-save-complete="requisition"]')
-    assert len(buttons) == 1 and buttons[0].get_text(strip=True) == '保存'
-    assert buttons[0]['data-wms-save-complete-label'] == '保存'
+    assert len(buttons) == 1 and buttons[0].get_text(strip=True) == '完成领料'
+    assert buttons[0]['data-wms-save-complete-label'] == '完成领料'
     assert 'submitForm(false)' not in rendered
     assert 'completeDocument()' not in rendered
     assert 'data-wms-save-complete="requisition"' in rendered
@@ -52,9 +52,9 @@ def test_normal_requisition_single_button():
     )
     from bs4 import BeautifulSoup
     button = BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-complete]')
-    assert button.get_text(strip=True) == '保存'
-    assert button['data-wms-save-complete-label'] == '保存'
-    assert '保存并新增' not in rendered
+    assert button.get_text(strip=True) == '完成领料'
+    assert button['data-wms-save-complete-label'] == '完成领料'
+    assert not BeautifulSoup(rendered, 'html.parser').select('[data-wms-save-new]')
     # 连续录入需要后端提供新增地址，保存仍在同一条完成链上。
     continuous=Template(permission + header).render(
         is_other_out=False, is_sale_order=False, is_purchase_return=False,
@@ -64,6 +64,7 @@ def test_normal_requisition_single_button():
     actions = BeautifulSoup(continuous, 'html.parser')
     assert len(actions.select('button[data-wms-save-complete]')) == 1
     assert actions.select_one('button[data-wms-save-new]')['onclick'] == 'submitForm(true, true)'
+    assert actions.select_one('button[data-wms-save-new]').get_text(strip=True) == '完成领料并新增'
 
 
 @pytest.mark.parametrize('scenario', [

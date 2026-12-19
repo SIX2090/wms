@@ -93,6 +93,35 @@
     });
     filterRows();
 
+    const returnControls = () => Array.from(form.querySelectorAll('#materialTableBody [data-source-id]'));
+    WMS.DocumentDraft?.attach({
+        form, bodyId: 'materialTableBody',
+        scope: 'sales-return:' + (form.elements.order_id.value || 'new'),
+        dateFields: ['date'],
+        headerFilter: field => ['date', 'warehouse_id', 'location', 'remark'].includes(field.name),
+        captureRows: () => returnControls().map(field => ({
+            sourceId: field.dataset.sourceId, kind: field.type, limit: field.max || '',
+            step: field.step || '', disabled: field.disabled,
+            quantity: field.type === 'checkbox' ? (field.checked ? '1' : '') : field.value
+        })),
+        restoreRows: savedRows => {
+            const saved = new Map(savedRows.map(item => [item.sourceId, item]));
+            for (const field of returnControls()) {
+                const item = saved.get(field.dataset.sourceId);
+                if (!item || field.disabled || item.kind !== field.type ||
+                    item.limit !== (field.max || '') || item.step !== (field.step || '')) continue;
+                if (field.type === 'checkbox') field.checked = item.quantity === '1';
+                else {
+                    const old = field.value;
+                    field.value = item.quantity;
+                    if (!field.validity.valid) field.value = old;
+                }
+            }
+            updateSummary();
+            if (warehouseField && warehouseField.value !== stockFor) syncStock();
+        }
+    });
+
     // Session history can restore controls after the initial script (and after
     // pageshow itself) without dispatching input/change events.
     events(window).addEventListener('pageshow', event => {

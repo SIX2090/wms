@@ -12,7 +12,7 @@
   {% endif %}
 </div>
 <div class="card">
-  <form class="card-body d-flex flex-wrap gap-2 align-items-center" method="get">
+  <form data-wms-query-presets class="card-body d-flex flex-wrap gap-2 align-items-center" method="get">
     {% if request.args.get('embedded') %}<input type="hidden" name="embedded" value="1">{% endif %}
     {% if source_number %}<input type="hidden" name="source_id" value="{{ filters.source_id }}"><span class="badge text-bg-primary">送货单 {{ source_number }}</span>{% endif %}
     <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm w-auto flex-grow-1" aria-label="查询发货信息" placeholder="送货单号、客户、合同编号、工程名称、运单号、物流公司或地址">

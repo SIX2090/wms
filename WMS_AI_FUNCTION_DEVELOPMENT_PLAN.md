@@ -9,6 +9,9 @@
 <!-- AI_TASK: WMS-AI-THINK-001-SCOPE -->
 2026-12-18 WMS-AI-THINK-001-SCOPE，关联 BUG-2026-12-18-024。今日出库与领料分开，仓库、采购、销售工作台从原队列查看完整明细。仅作只读查询，生产待确认。BUG-2026-12-18-025 补齐日期内已到材料的采购入库口语查询。
 
+<!-- AI_TASK: WMS-AI-THINK-001-SCOPE-FIX-NAMED-PICKER -->
+2026-12-19 WMS-AI-THINK-001-SCOPE-FIX-NAMED-PICKER：已有查询范围能力的子修复（BUG-2026-12-19-002），不是新 AI 功能。今日指定领料人按精确姓名，读查询、单据列表、翻单和导出同范围；无匹配不扩大，同名提示补充。隔离用例见 test_document_scope_20261218.py 及 test_ai_text_query_regressions.py，最终提交、CI、上线尚待验证。
+
 <!-- AI_TASK: WMS-AI-THINK-001-INBOUND -->
 2026-12-18 WMS-AI-THINK-001-INBOUND，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-18-021。今日入库查询的业务类型、结果和列表条件保持一致。测试、CI、上线分别验收。
 

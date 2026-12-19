@@ -952,13 +952,21 @@ def register_purchase_order_routes(app):
         # 追溯关联采购退货单，汇总已退货与净实收数量
         in_order_ids = [in_ord.id for in_ord in related_in_orders if in_ord.id]
         in_item_to_po_item = {}
+        completed_receipts_by_item = {item_id: {} for item_id in item_ids}
         po_items_by_material = {}
         for po_item in order.items:
             po_items_by_material.setdefault(po_item.material_id, []).append(po_item.id)
         for in_ord in related_in_orders:
             for in_item in (in_ord.items or ()):
                 if in_item.source_purchase_order_item_id in item_ids:
-                    in_item_to_po_item[in_item.id] = in_item.source_purchase_order_item_id
+                    source_item_id = in_item.source_purchase_order_item_id
+                    in_item_to_po_item[in_item.id] = source_item_id
+                    if in_ord.status == 'completed':
+                        # Line trace presents only explicit stored references.
+                        # A historical material-only match is not a line link.
+                        receipts = completed_receipts_by_item[source_item_id]
+                        linked = receipts.setdefault(in_ord.id, {'order': in_ord, 'quantity': 0})
+                        linked['quantity'] += float(in_item.quantity or 0)
                 else:
                     cands = po_items_by_material.get(in_item.material_id, [])
                     if len(cands) == 1:
@@ -1012,6 +1020,7 @@ def register_purchase_order_routes(app):
             'purchase_order_detail.html',
             order=order,
             related_in_orders=related_in_orders,
+            completed_receipts_by_item=completed_receipts_by_item,
             related_return_orders=related_return_orders,
             returned_qty_by_item=returned_qty_by_item,
             purchase_return_summary=purchase_return_summary,

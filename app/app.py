@@ -8979,7 +8979,10 @@ def _ai_rule_based_response(message):
         return local_response
 
     compact = message.replace(' ', '')
-    if any(word in compact for word in ('今天', '今日')) and any(word in compact for word in ('出库', '领料', '领了', '发出', '领用', '用了', '采购退货')):
+    if any(word in compact for word in ('今天', '今日')) and (
+        any(word in compact for word in ('出库', '领料', '领了', '发出', '领用', '用了', '采购退货'))
+        or re.search(r'出了(?:多少|哪些|什么)', compact)
+    ):
         from ai.read_queries import _movement_response
         return _movement_response(message, False)
 

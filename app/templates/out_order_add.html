@@ -136,22 +136,22 @@
         </button>
         <span data-wms-save-note class="small text-muted align-self-center">当前账号可录入草稿，完成领料请交给仓管。</span>
         {% elif not is_sale_order and not is_purchase_return %}
-        <button type="button" class="btn btn-primary" data-wms-save-complete="requisition" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
-            <i class="bi bi-check-circle"></i> 保存
+        <button type="button" class="btn btn-primary" data-wms-save-complete="requisition" data-wms-save-complete-label="完成领料" onclick="submitForm(false, true)">
+            <i class="bi bi-check-circle"></i> 完成领料
         </button>
-            <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
+            <span data-wms-save-note class="small text-muted align-self-center">完成领料后扣减所选仓库库存。</span>
         {% if return_add_url %}
         <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">
-            <i class="bi bi-plus-square"></i> 保存并新增
+            <i class="bi bi-plus-square"></i> 完成领料并新增
         </button>
         {% endif %}
         {% else %}
-        <button type="button" class="btn btn-primary" data-wms-save-complete="out" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
-            <i class="bi bi-save"></i> 保存
+        <button type="button" class="btn btn-primary" data-wms-save-complete="out" data-wms-save-complete-label="{{ '确认退货出库' if is_purchase_return else '确认出库' }}" onclick="submitForm(false, true)">
+            <i class="bi bi-check-circle"></i> {{ '确认退货出库' if is_purchase_return else '确认出库' }}
         </button>
-        <span data-wms-save-note class="small text-muted align-self-center">保存即完成出库，扣减本仓库存。</span>
+        <span data-wms-save-note class="small text-muted align-self-center">确认后扣减所选仓库库存。</span>
         <button type="button" class="btn btn-success" data-wms-save-new onclick="submitForm(true, true)">
-            <i class="bi bi-plus-square"></i> 保存并新增
+            <i class="bi bi-plus-square"></i> {{ '确认退货出库并新增' if is_purchase_return else '确认出库并新增' }}
         </button>
         {% endif %}
         {% endif %}
@@ -564,7 +564,7 @@ function fillMaterialFields(row, material, options = {}) {
         priceInput.value = Number.isFinite(price) ? price.toFixed(2) : '0.00';
     }
     if (typeof applyHeaderContractToRow === 'function') applyHeaderContractToRow(row);
-    ensureIssueEntryRow();
+    if (!options.deferEntryRow) ensureIssueEntryRow();
 }
 
 function applyHeaderContractToRow(row) {
@@ -629,10 +629,10 @@ function setupHeaderContractSync() {
     projectInput.addEventListener('blur', syncHeaderContractToMaterialRows);
 }
 
-function ensureIssueEntryRow() {
+function ensureIssueEntryRow(deferOrder = false) {
     if (isSaleOrder || isOtherOut || isPurchaseReturn) return;
     const last = document.getElementById('materialTableBody').lastElementChild;
-    if (!last || last.querySelector('.material-code').value.trim()) addNewRow();
+    if (!last || last.querySelector('.material-code').value.trim()) addNewRow(deferOrder);
 }
 
 function clearMaterialFields(row) {
@@ -755,13 +755,13 @@ function _initOutOrderRow(row, rowIndex) {
     });
 }
 
-function addNewRow() {
+function addNewRow(deferOrder = false) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return;
     const row = tbody.insertRow();
     _initOutOrderRow(row, tbody.rows.length);
 
-    if (window.outOrderColumnController) {
+    if (!deferOrder && window.outOrderColumnController) {
         window.outOrderColumnController.applyOrder();
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
@@ -894,7 +894,7 @@ function calcAmount(row) {
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const amount = window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
-    calcTotal();
+    if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
 
 function calcTotal() {
@@ -2141,6 +2141,8 @@ async function parsePastedData() {
     const failList = [];
     const parsed = [];
     let successCount = 0;
+    let writingRows = false;
+    let needsManualReview = false;
 
     const reject = (line, idx, message) => {
         failedLines.push(line);
@@ -2180,22 +2182,40 @@ async function parsePastedData() {
         }
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
-        parsed.forEach(entry => {
-            const material = materials.find(m => m.code === entry.code);
-            if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
-            const row = findEmptyRow() || addNewRow();
-            fillMaterialFields(row, material, { forcePrice: true });
-            const sourceInput = row.querySelector('.line-source-in-item-id');
-            if (sourceInput) sourceInput.value = '';
-            row.querySelector('.material-qty').value = String(Number(entry.qty.toFixed(2)));
-            if (!salesQuantityOnly) {
-                const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
-                row.querySelector('.material-price').value = price.toFixed(2);
-            }
+        const byCode = new Map(materials.map(material => [material.code, material]));
+        const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
+            .filter(row => !row.querySelector('.material-code').value.trim() && !outboundRowHasDetails(row));
+        const table = document.getElementById('materialTable');
+        const previousSuspend = table?.dataset?.detailSortSuspend;
+        if (table?.dataset) table.dataset.detailSortSuspend = '1';
+        try {
+            parsed.forEach(entry => {
+                const material = byCode.get(entry.code);
+                if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
+                writingRows = true;
+                const row = emptyRows[successCount] || addNewRow(true);
+                fillMaterialFields(row, material, { forcePrice: true, deferEntryRow: true });
+                const sourceInput = row.querySelector('.line-source-in-item-id');
+                if (sourceInput) sourceInput.value = '';
+                row.querySelector('.material-qty').value = String(Number(entry.qty.toFixed(2)));
+                if (!salesQuantityOnly) {
+                    const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
+                    row.querySelector('.material-price').value = price.toFixed(2);
+                }
 
-            calcAmount(row);
-            successCount++;
-        });
+                calcAmount(row);
+                successCount++;
+            });
+        } finally {
+            if (table?.dataset) {
+                if (previousSuspend === undefined) delete table.dataset.detailSortSuspend;
+                else table.dataset.detailSortSuspend = previousSuspend;
+            }
+        }
+        if (successCount) {
+            if (typeof ensureIssueEntryRow === 'function') ensureIssueEntryRow(true);
+            window.outOrderColumnController?.applyOrder();
+        }
         calcTotal();
         if (failList.length) {
             pasteArea.value = failedLines.join('\n');
@@ -2213,10 +2233,19 @@ async function parsePastedData() {
             showToast('成功导入 ' + successCount + ' 条记录', 'success');
         }
     } catch (error) {
-        showToast('物料查询失败，未导入，请重试：' + error.message, 'danger');
+        const changedWarehouse = error.message === '仓库已变化或库存正在刷新，请核对仓库后重新导入';
+        if (writingRows) {
+            needsManualReview = true;
+            showToast('已尝试写入部分明细。请关闭导入框核对明细，再粘贴确认未导入的行。','warning');
+        } else {
+            showToast(changedWarehouse ? error.message : '物料查询失败，未导入，请重试。','danger');
+        }
     } finally {
+        // Pasting into an already present empty row does not create a child
+        // list mutation or dispatch a user input event on the main form.
+        if (writingRows) WMS.activeDocumentDraft?.scheduleSave?.();
         pasteArea.readOnly = false;
-        if (button) button.disabled = false;
+        if (button) button.disabled = needsManualReview;
     }
 }
 

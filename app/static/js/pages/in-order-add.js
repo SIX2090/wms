@@ -1329,8 +1329,10 @@ function restoreReceiptRowMeta(row, meta) {
         const widthKey = document.querySelector('[name="business_type"]')?.value === '产品入库'
             ? 'product_in_order_detail_col_widths_v1' : 'in_order_detail_col_widths_v1';
         try {
-            const priorWidths = localStorage.getItem('in_order_col_widths_v3');
-            if (priorWidths && !localStorage.getItem(widthKey)) localStorage.setItem(widthKey, priorWidths);
+            const table = document.getElementById('materialTable');
+            const ownKey = key => globalThis.wmsPreferenceStorageKey?.(key,table) || key;
+            const priorWidths = localStorage.getItem(ownKey('in_order_col_widths_v3'));
+            if (priorWidths && !localStorage.getItem(ownKey(widthKey))) localStorage.setItem(ownKey(widthKey), priorWidths);
         } catch (_) { /* Browser settings storage may be disabled. */ }
         window.inOrderColumnController = setupDynamicDetailColumnControls({
             tableSelector: '#materialTable',
@@ -1539,6 +1541,8 @@ async function parsePastedData() {
     const failList = [];
     const parsed = [];
     let successCount = 0;
+    let writingRows = false;
+    let needsManualReview = false;
     const normalizeExpiry = (raw) => {
         let s = String(raw || '').trim();
         if (!s) return '';
@@ -1597,14 +1601,17 @@ async function parsePastedData() {
         }
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
+        const byCode = new Map(materials.map(material => [material.code, material]));
         const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !receiptRowHasDetails(row));
         const table = document.getElementById('materialTable');
-        if (table) table.dataset.detailSortSuspend = '1';
+        const previousSuspend = table?.dataset?.detailSortSuspend;
+        if (table?.dataset) table.dataset.detailSortSuspend = '1';
         try {
             parsed.forEach(entry => {
-                const material = materials.find(m => m.code === entry.code);
+                const material = byCode.get(entry.code);
                 if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
+                writingRows = true;
                 const row = emptyRows[successCount] || addNewRow(true);
                 fillMaterialFields(row, material, { forcePrice: true });
                 row.dataset.sourcePurchaseOrderItemId = '';
@@ -1621,7 +1628,10 @@ async function parsePastedData() {
                 successCount++;
             });
         } finally {
-            if (table) delete table.dataset.detailSortSuspend;
+            if (table?.dataset) {
+                if (previousSuspend === undefined) delete table.dataset.detailSortSuspend;
+                else table.dataset.detailSortSuspend = previousSuspend;
+            }
         }
         calcTotal();
         if (failList.length) {
@@ -1640,10 +1650,19 @@ async function parsePastedData() {
             showToast('成功导入 ' + successCount + ' 条记录', 'success');
         }
     } catch (error) {
-        showToast('物料查询失败，未导入，请重试：' + error.message, 'danger');
+        const changedWarehouse = error.message === '仓库已变化或库存正在刷新，请核对仓库后重新导入';
+        if (writingRows) {
+            needsManualReview = true;
+            showToast('已尝试写入部分明细。请关闭导入框核对明细，再粘贴确认未导入的行。','warning');
+        } else {
+            showToast(changedWarehouse ? error.message : '物料查询失败，未导入，请重试。','danger');
+        }
     } finally {
+        // Pasting into an already present empty row does not create a child
+        // list mutation or dispatch a user input event on the main form.
+        if (writingRows) WMS.activeDocumentDraft?.scheduleSave?.();
         pasteArea.readOnly = false;
-        if (button) button.disabled = false;
+        if (button) button.disabled = needsManualReview;
     }
 }
 

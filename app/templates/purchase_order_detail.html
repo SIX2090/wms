@@ -92,7 +92,7 @@
                     <tr>
                         <td>{{ loop.index }}</td>
                         <td><span class="badge bg-primary">下游</span></td>
-                        <td><a href="{{ url_for('in_order_detail', id=in_order.id) }}" target="_blank" rel="noopener">{{ in_order.order_no }}</a></td>
+                        <td><a data-document-origin href="{{ url_for('in_order_detail', id=in_order.id) }}" target="_blank" rel="noopener">{{ in_order.order_no }}</a></td>
                         <td>{{ in_order.date.strftime('%Y-%m-%d') if in_order.date else '-' }}</td>
                         <td>{{ in_order.warehouse or '-' }}</td>
                         {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(in_order.total_amount or 0) }}</td>{% endif %}
@@ -149,7 +149,7 @@
                             {% if ret_order.purchase_return_disposition == 'replace' %}供应商补发
                             {% elif ret_order.purchase_return_disposition == 'terminate' %}终止该部分采购{% endif %}
                         </td>
-                        <td><a href="{{ url_for('out_order_detail', id=ret_order.id) }}" target="_blank" rel="noopener">{{ ret_order.order_no }}</a></td>
+                        <td><a data-document-origin href="{{ url_for('out_order_detail', id=ret_order.id) }}" target="_blank" rel="noopener">{{ ret_order.order_no }}</a></td>
                         <td>{{ ret_order.date.strftime('%Y-%m-%d') if ret_order.date else '-' }}</td>
                         <td>{{ ret_order.warehouse or '-' }}</td>
                         <td class="text-end">{{ "%.2f"|format(ret_order.items|sum(attribute='quantity') if ret_order.items else 0) }}</td>
@@ -477,7 +477,22 @@ function copyPurchaseOrder(id, btn) {
                         <td class="text-end" data-pushed-quantity="{{ (exec.get('pushed_quantity', item.received_quantity or 0))|quantity(2) }}">{{ (exec.get('pushed_quantity', item.received_quantity or 0))|quantity(2) }}</td>
                         {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
                         {% set _comp_qty = exec.get('completed_quantity', 0) %}
-                        <td class="text-end" data-completed-quantity="{{ (_comp_qty)|quantity(2) }}" data-returned-quantity="{{ (_ret_qty)|quantity(2) }}">{{ (_comp_qty)|quantity(2) }}{% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ (_ret_qty)|quantity(2) }} / 净 {{ ([0, _comp_qty - _ret_qty]|max)|quantity(2) }}</div>{% endif %}</td>
+                        {% set line_receipts = (completed_receipts_by_item|default({})).get(item.id, {}) %}
+                        <td class="text-end" data-completed-quantity="{{ (_comp_qty)|quantity(2) }}" data-returned-quantity="{{ (_ret_qty)|quantity(2) }}">
+                            {% if line_receipts %}
+                            <details data-purchase-line-receipts="{{ item.id }}">
+                                <summary class="text-primary" aria-label="查看本行已入库记录">{{ (_comp_qty)|quantity(2) }}</summary>
+                                <ul class="list-unstyled text-start small mb-0">
+                                    {% for linked in line_receipts.values() %}
+                                    <li><a data-document-origin href="{{ url_for('in_order_detail', id=linked.order.id) }}" target="_blank" rel="noopener">{{ linked.order.order_no }}</a> · {{ linked.quantity|quantity(2) }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                            {% else %}
+                            {{ (_comp_qty)|quantity(2) }}
+                            {% endif %}
+                            {% if _ret_qty > 0 %}<div class="text-danger" style="font-size:11px;">退 {{ (_ret_qty)|quantity(2) }} / 净 {{ ([0, _comp_qty - _ret_qty]|max)|quantity(2) }}</div>{% endif %}
+                        </td>
                         <td class="text-end" data-pending-receive-quantity="{{ (exec.get('pending_receive_quantity', 0))|quantity(2) }}">{{ (exec.get('pending_receive_quantity', 0))|quantity(2) }}</td>
                         <td class="text-end {% if remain_qty > 0 %}text-primary fw-semibold{% endif %}" data-remaining-to-push="{{ (remain_qty)|quantity(2) }}">{{ (remain_qty)|quantity(2) }}</td>
                         <td data-execution-status="{{ exec.get('status', 'pending') }}">

@@ -74,11 +74,11 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
         </h2>
         <div class="d-flex gap-2 flex-wrap">
             {% if doc_type == 'transfer' and can_save and complete_url %}
-            <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="transfer" data-wms-save-complete-label="保存" onclick="submitForm(true)"><i class="bi bi-save"></i> 保存</button>
-            <span data-wms-save-note class="small text-muted align-self-center">保存即完成调拨，同时更新调出仓和调入仓库存。</span>
+            <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="transfer" data-wms-save-complete-label="完成调拨" onclick="submitForm(true)"><i class="bi bi-check-circle"></i> 完成调拨</button>
+            <span data-wms-save-note class="small text-muted align-self-center">完成后同时更新调出仓和调入仓库存。</span>
             {% elif doc_type == 'requisition' and can_save and complete_url %}
-            <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="requisition" data-wms-save-complete-label="保存" onclick="submitForm(true)"><i class="bi bi-check-circle"></i> 保存</button>
-            <span data-wms-save-note class="small text-muted align-self-center">保存后即完成领料，扣减所选仓库库存。</span>
+            <button type="button" class="btn btn-success btn-sm" data-wms-save-complete="requisition" data-wms-save-complete-label="完成领料" onclick="submitForm(true)"><i class="bi bi-check-circle"></i> 完成领料</button>
+            <span data-wms-save-note class="small text-muted align-self-center">完成后扣减所选仓库库存。</span>
             {% else %}
             {% if can_save %}
             <button type="button" class="btn btn-primary btn-sm" data-wms-save onclick="submitForm(false)"><i class="bi bi-save"></i> {{ '保存草稿' if doc_type in ['check', 'transfer'] else '保存' }}</button>
@@ -807,6 +807,7 @@ function deleteRow(btn) {
     ensureIssueEntryRow();
     renumberRows();
     calcTotal();
+    window.WMS?.activeDocumentDraft?.scheduleSave?.();
 }
 function copyRowAfter(row) {
     if (!row) {
@@ -1635,12 +1636,32 @@ function refreshWarehouses() {
     }
     if (window.WMS && window.WMS.DocumentDraft) {
         const docId = (document.querySelector('#docForm [name="order_id"], #docForm [name="id"]')?.value || 'new');
+        const originalRows = new Map(Array.from(document.getElementById('docTableBody').rows).map(row => {
+            const id = String(row.dataset.checkLineId || row._bomOriginal?.line_id || '');
+            return [id, {
+                checkLineId: row.dataset.checkLineId,
+                systemStockFrozen:row.dataset.systemStockFrozen,
+                systemStock:row.querySelector('.system-stock')?.value,
+                bomOriginal:row._bomOriginal ? {...row._bomOriginal} : null
+            }];
+        }).filter(([id]) => id));
         window.docTableDraftGuard = window.WMS.DocumentDraft.attach({
             scope: 'doc_table:' + docType + ':' + docId,
             form: 'docForm',
             bodyId: 'docTableBody',
             readonly: !!(readonly || !documentRoleAllowed),
             createRow: () => createRow(null),
+            captureRowMeta:row => ({id:String(row.dataset.checkLineId || row._bomOriginal?.line_id || '')}),
+            restoreRowMeta:(row, meta) => {
+                const original = originalRows.get(String(meta?.id || ''));
+                if (original?.checkLineId) row.dataset.checkLineId = original.checkLineId;
+                else delete row.dataset.checkLineId;
+                row.dataset.systemStockFrozen = original?.systemStockFrozen || 'false';
+                if (original && row.querySelector('.system-stock')) {
+                    row.querySelector('.system-stock').value = original.systemStock ?? '';
+                }
+                row._bomOriginal = original?.bomOriginal ? {...original.bomOriginal} : null;
+            },
             renumberRows: renumberRows,
             recalcRow: (row) => calcRow(row),
             recalcTotal: () => calcTotal(),

@@ -62,6 +62,33 @@
         const existing = JSON.parse(document.getElementById('saved-quote-lines').textContent);
         if (existing.length) existing.forEach(addLine);
         else addLine();
+        lines.id = 'wmsSalesQuoteDraftLines';
+        const lineNames = ['code', 'quantity', 'price', 'tax_rate'];
+        WMS.DocumentDraft?.attach({
+            form, bodyId: lines.id, scope: 'sales-quote',
+            dateFields: ['date', 'valid_until'],
+            headerFilter: field => ['customer_id','date','valid_until','currency','notes'].includes(field.name),
+            captureRows: () => [...lines.rows].map(row => Object.fromEntries(lineNames.flatMap(name => {
+                const field = row.querySelector('[name="' + name + '"]');
+                return !field || field.disabled || field.readOnly ? [] : [[name, field.value]];
+            }))).filter(row => row.code?.trim() || row.quantity || row.price || row.tax_rate),
+            restoreRows: savedRows => {
+                // Rebuild with the real row constructor so the material picker
+                // and remove-line behavior are unchanged after recovery.
+                for (const row of [...lines.rows]) row.remove();
+                for (const values of savedRows.length ? savedRows : [{}]) {
+                    addLine();
+                    const row = lines.rows[lines.rows.length - 1];
+                    for (const name of lineNames) {
+                        if (!Object.hasOwn(values, name)) continue;
+                        const field = row.querySelector('[name="' + name + '"]');
+                        if (field && !field.disabled && !field.readOnly) field.value = values[name];
+                    }
+                }
+                edited = true;
+            }
+        });
+
         ;(globalThis.WmsSheet?.events(form) || form).addEventListener('input', () => { edited = true; });
         form.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); edited = true; });
         lines.addEventListener('click', event => {

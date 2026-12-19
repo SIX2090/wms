@@ -25,6 +25,9 @@
 
     function hasMeaningfulDraft(draft) {
         if (!draft || typeof draft !== 'object') return false;
+        if (typeof draft.rowsChanged === 'boolean') {
+            return draft.rowsChanged || Object.keys(draft.header || {}).length > 0;
+        }
         if (Array.isArray(draft.rows) && draft.rows.some(row => row && typeof row === 'object' && Object.values(row).some(v => {
             if (typeof v === 'boolean') return v;
             const s = String(v == null ? '' : v).trim();
@@ -71,6 +74,43 @@
         } catch (_e) { /* 忽略隐私模式异常 */ }
     }
 
+    function pageScope(doc, form, scope, config = {}) {
+        const page = doc.getElementById('wmsDocumentPage');
+        if (!page?.dataset?.sheetOwner || !page.dataset.role || !root.location) return null;
+        const params = new URLSearchParams(root.location.search);
+        const path = root.location.pathname;
+        const existing = /\/\d+(?:\/(?:edit|amend))?\/?$/.test(path) || /^\d+$/.test(params.get('order_id') || '');
+        const revision = doc.querySelector('meta[name="document-revision"]')?.content ||
+            form?.dataset?.version || form?.querySelector('input[name="revision"]')?.value ||
+            config.revision || '';
+        if (existing && !revision) return null;
+        // Address, business subtype and exact server revision are distinct from
+        // toolbar/search preferences. Do not persist raw query text or CSRF.
+        const origin = ['type','business_type','warehouse_id','from_warehouse','supplier_id','order_id',
+            'source_id','shipment_id','sales_id','source_purchase_order_id','source_sales_order_id',
+            'stock_warehouse_id','subcontract_order_id','work_order_id','quote_id','customer_id','bom_id','mode'];
+        const source = origin.flatMap(k => params.getAll(k).filter(val => /^[a-z0-9_-]{1,60}$/i.test(val)).map(val => [k,val]));
+        // A single random page-family identity per top-level browser tab prevents
+        // two separately opened blank documents from sharing a local draft.
+        let tabContext = '';
+        try {
+            const session = root.sessionStorage;
+            const name = 'wms:doc_draft:tab';
+            tabContext = session.getItem(name);
+            if (!tabContext) {
+                tabContext = Array.from(root.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
+                session.setItem(name, tabContext);
+            }
+        } catch (_) { return null; }
+        const sourceFields = ['warehouse_id','from_warehouse','issue_warehouse_id','business_type',
+            'source_purchase_order_id','source_sales_order_id','source_id'].map(name =>
+            form?.querySelector('[name="' + name + '"]')?.value || '');
+        return {
+            key: JSON.stringify([page.dataset.sheetOwner,page.dataset.role,tabContext,path,scope,page.dataset.kind || '',source,sourceFields]),
+            revision,existing
+        };
+    }
+
     function attach(config) {
         if (!config || config.readonly) return null;
         const doc = config.document || root.document;
@@ -80,11 +120,16 @@
         const form = typeof config.form === 'string' ? doc.getElementById(config.form) : config.form;
         if (!form) return null;
         const body = config.bodyId ? doc.getElementById(config.bodyId) : null;
-        if (!body) return null;
+        if (!body && !config.headersOnly) return null;
 
         const scope = String(config.scope || '').trim();
         if (!scope) return null;
-        const storageKey = STORAGE_PREFIX + scope;
+        const page = doc.getElementById('wmsDocumentPage');
+        const context = pageScope(doc, form, scope, config);
+        // Unversioned existing workspaces fail closed: native leave protection
+        // stays active, but no unverified draft can populate server fields.
+        if (page && !context) return null;
+        const storageKey = STORAGE_PREFIX + (context ? 'context:' + context.key : scope);
         const ttlMs = config.ttlMs || DEFAULT_TTL_MS;
         const rowKeys = Array.isArray(config.rowKeys) ? config.rowKeys : [];
 
@@ -106,40 +151,59 @@
             listeners.push({ target, type, fn, opts });
         }
 
+        function configuredDate(el) {
+            return (config.dateFields || []).includes(el.name || el.id || '') &&
+                (el.type === 'date' || el.type === 'hidden' || !!el._flatpickr);
+        }
+
         function isHeaderControl(el) {
             if (!el || !el.tagName) return false;
             const tag = el.tagName.toUpperCase();
             if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') return false;
-            if (body.contains(el)) return false;
-            if (el.disabled) return false;
+            if (body?.contains(el)) return false;
+            if (el.disabled || el.readOnly || (config.headerFilter && !config.headerFilter(el))) return false;
             if (el.dataset && el.dataset.draftIgnore === '1') return false;
             const type = String(el.type || '').toLowerCase();
-            if (type === 'file' || type === 'submit' || type === 'button' || type === 'reset' || type === 'password') return false;
+            if (['file','submit','button','reset','password','radio'].includes(type) ||
+                (type === 'hidden' && !configuredDate(el))) return false;
             const key = el.id || el.name || '';
-            if (!key || key === 'csrf_token' || key.toLowerCase().includes('csrf')) return false;
+            if (!key || /^(__proto__|constructor|prototype)$/i.test(key) ||
+                /csrf|token|password|revision/i.test(key)) return false;
             return true;
         }
 
+        function headerKey(el) {
+            // The accessibility decorator may assign a generated ID after a
+            // sheet is mounted. The named business field does not change.
+            return el.id && !el.id.startsWith('wms-document-field-') ? '#' + el.id :
+                (el.name ? '[name="' + el.name + '"]' : '');
+        }
+
         function defaultCaptureHeader() {
-            const header = {};
+            const header = Object.create(null);
             const controls = form.querySelectorAll('input, select, textarea');
             controls.forEach(el => {
                 if (!isHeaderControl(el)) return;
-                const key = el.id ? ('#' + el.id) : ('[name="' + el.name + '"]');
+                const key = headerKey(el);
+                if (!key) return;
                 header[key] = el.type === 'checkbox' ? !!el.checked : String(el.value ?? '');
             });
+            if (typeof config.captureHeaderExtras === 'function') Object.assign(header,config.captureHeaderExtras());
             return header;
         }
 
         function defaultRestoreHeader(header) {
             if (!header || typeof header !== 'object') return;
             Object.keys(header).forEach(selector => {
-                const el = selector.startsWith('#')
-                    ? doc.getElementById(selector.slice(1))
-                    : form.querySelector(selector);
+                const el = Array.from(form.querySelectorAll('input, select, textarea')).find(field =>
+                    headerKey(field) === selector);
                 if (!isHeaderControl(el)) return;
                 const val = header[selector];
-                if (el.type === 'checkbox') {
+                if (configuredDate(el) && el._flatpickr) {
+                    if (val === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(val))) el._flatpickr.setDate(val, true, 'Y-m-d');
+                } else if (el.tagName === 'SELECT' && !Array.from(el.options).some(option => option.value === String(val) && !option.disabled)) {
+                    return;
+                } else if (el.type === 'checkbox') {
                     el.checked = !!val;
                     el.dispatchEvent(new Event('change', { bubbles: true }));
                 } else {
@@ -147,6 +211,7 @@
                     el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
                 }
             });
+            if (typeof config.restoreHeaderExtras === 'function') config.restoreHeaderExtras(header);
         }
 
         function getCellControl(tr, colKey) {
@@ -157,13 +222,14 @@
 
         function defaultCaptureRows() {
             const out = [];
-            Array.from(body.rows || []).forEach(tr => {
+            Array.from(body?.rows || []).forEach(tr => {
                 if (tr.classList && tr.classList.contains('total-row')) return;
                 const cells = Array.from(tr.cells || []);
                 if (!cells.length || cells.some(c => (c.colSpan || 1) > 1)) return;
                 const keys = rowKeys.length
                     ? rowKeys
-                    : cells.map(c => c.dataset && c.dataset.columnKey).filter(k => k && k !== 'row_no' && k !== 'actions' && k !== 'select');
+                    : cells.map(c => c.dataset && c.dataset.columnKey)
+                        .filter(k => k && !['row_no','actions','select','chk','selection'].includes(k)).sort();
                 const rowObj = {};
                 let meaningful = false;
                 keys.forEach(k => {
@@ -186,18 +252,25 @@
         }
 
         function defaultRestoreRows(savedRows) {
-            if (!Array.isArray(savedRows) || !savedRows.length) return;
+            if (!body || !Array.isArray(savedRows)) return;
             const createRow = config.createRow;
             while (body.rows.length < savedRows.length && typeof createRow === 'function') {
+                const before = body.rows.length;
                 createRow();
+                if (body.rows.length === before) break;
             }
             // AUD-025：恢复草稿时清理多余尾行（避免原本 5 行删剩 2 行后刷新恢复时第 3-5 行复活）
-            while (body.rows.length > savedRows.length) {
+            const rowFloor = savedRows.length || 1;
+            while (body.rows.length > rowFloor) {
                 const extraRow = body.rows[body.rows.length - 1];
                 if (!extraRow) break;
                 extraRow.remove();
             }
             const currentRows = Array.from(body.rows || []);
+            if (!savedRows.length && currentRows[0]) {
+                currentRows[0].remove();
+                if (typeof createRow === 'function') createRow();
+            }
             savedRows.forEach((rowObj, idx) => {
                 const tr = currentRows[idx];
                 if (!tr || !rowObj) return;
@@ -229,14 +302,48 @@
             if (typeof config.recalcTotal === 'function') config.recalcTotal();
         }
 
+        const captureHeader = config.captureHeader || defaultCaptureHeader;
+        const captureRows = config.headersOnly ? () => [] : (config.captureRows || defaultCaptureRows);
+        // Column rearrangement and visual table sorting are not data edits.
+        // Retain original row order in the draft; sort only its comparison.
+        const rowSignature = rows => rows.map(row => JSON.stringify(row)).sort().join('\u001e');
+        let initialHeader = captureHeader();
+        let initialRows = rowSignature(captureRows());
+        // A source may be amended without its ID or the create URL changing.
+        // Existing documents already use the explicit server revision.
+        const sourceBasis = context && !context.existing && !config.headersOnly ? initialRows : null;
+        let warnedSourceChange = false;
+        function matchesCurrentSource(draft) {
+            if (sourceBasis === null || draft.sourceBasis === sourceBasis) return true;
+            if (!warnedSourceChange && typeof root.showToast === 'function') {
+                warnedSourceChange = true;
+                root.showToast('来源明细已变化，未恢复旧草稿。请核对当前明细后继续。', 'warning', 9000);
+            }
+            return false;
+        }
         function captureDraft() {
-            const header = typeof config.captureHeader === 'function' ? config.captureHeader() : defaultCaptureHeader();
-            const rows = typeof config.captureRows === 'function' ? config.captureRows() : defaultCaptureRows();
-            return { savedAt: Date.now(), scope, header, rows };
+            const header = Object.fromEntries(Object.entries(captureHeader()).filter(([field,value]) =>
+                Object.hasOwn(initialHeader,field) && initialHeader[field] !== value));
+            const rows = captureRows();
+            const rowsChanged = !config.headersOnly && rowSignature(rows) !== initialRows;
+            // New forms can be generated from more than a URL (defaults and
+            // prefilled source). Never restore into changed initial row data.
+            return {savedAt:Date.now(),scope,header,rows,rowsChanged,revision:context?.revision || '',sourceBasis};
+        }
+
+        function readDraft() {
+            const value = safeStorageGet(storage,storageKey);
+            if (value && context && (value.scope !== scope || value.revision !== context.revision)) {
+                safeStorageRemove(storage,storageKey);
+                return null;
+            }
+            return value && matchesCurrentSource(value) ? value : null;
         }
 
         function persistNow() {
             if (restoring || clearedAfterSubmit) return false;
+            // Do not overwrite an unresolved recovery decision with pristine data.
+            if (bannerEl && !userTouched) return false;
             const draft = captureDraft();
             if (!hasMeaningfulDraft(draft)) {
                 safeStorageRemove(storage, storageKey);
@@ -261,6 +368,9 @@
 
         function clear() {
             clearedAfterSubmit = true;
+            userTouched = false;
+            initialHeader = captureHeader();
+            initialRows = rowSignature(captureRows());
             if (saveTimer) {
                 clearTimeout(saveTimer);
                 saveTimer = null;
@@ -270,17 +380,19 @@
         }
 
         function restore(draft) {
-            if (!draft) return false;
+            if (!draft || (context && draft.revision !== context.revision) || !matchesCurrentSource(draft)) return false;
             restoring = true;
             clearedAfterSubmit = false;
             try {
                 if (typeof config.restoreHeader === 'function') config.restoreHeader(draft.header);
                 else defaultRestoreHeader(draft.header);
-                if (typeof config.restoreRows === 'function') config.restoreRows(draft.rows);
-                else defaultRestoreRows(draft.rows);
+                if (draft.rowsChanged !== false && !config.headersOnly) {
+                    if (typeof config.restoreRows === 'function') config.restoreRows(draft.rows);
+                    else defaultRestoreRows(draft.rows);
+                }
                 hideBanner();
                 if (typeof root.showToast === 'function') {
-                    root.showToast('已恢复 ' + (draft.rows ? draft.rows.length : 0) + ' 行未保存草稿，请核对后保存', 'success', 4000);
+                    root.showToast('已恢复未保存草稿，请核对后保存', 'success', 4000);
                 }
                 userTouched = true;
                 return true;
@@ -309,7 +421,11 @@
             restoreBtn.type = 'button';
             restoreBtn.className = 'btn btn-sm btn-warning wms-doc-draft-restore';
             restoreBtn.textContent = '恢复草稿';
-            restoreBtn.addEventListener('click', () => restore(draft));
+            restoreBtn.addEventListener('click', () => {
+                if (userTouched && hasMeaningfulDraft(captureDraft()) &&
+                    !root.confirm('恢复先前草稿会替换当前未保存输入。确定恢复？')) return;
+                restore(draft);
+            });
             actions.appendChild(restoreBtn);
 
             const discardBtn = doc.createElement('button');
@@ -334,7 +450,7 @@
         }
 
         // 启动时检测是否存在未过期草稿
-        const existing = safeStorageGet(storage, storageKey);
+        const existing = readDraft();
         if (existing) {
             if (isDraftExpired(existing, Date.now(), ttlMs) || !hasMeaningfulDraft(existing)) {
                 safeStorageRemove(storage, storageKey);
@@ -353,9 +469,13 @@
             userTouched = true;
             scheduleSave();
         });
-        if (typeof root.MutationObserver === 'function') {
+        if (body && typeof root.MutationObserver === 'function') {
             rowObserver = new root.MutationObserver(() => {
-                if (restoring || clearedAfterSubmit || !userTouched || bannerEl) return;
+                if (restoring || clearedAfterSubmit) return;
+                // Reverting an already captured structural edit must cancel
+                // its stale recovery value, not look like a first neutral paint.
+                if (!userTouched && rowSignature(captureRows()) === initialRows) return;
+                userTouched = true;
                 scheduleSave();
             });
             try {
@@ -377,12 +497,16 @@
 
         const instance = {
             storageKey,
-            isDirty: () => userTouched && !clearedAfterSubmit,
+            tracksRows: !config.headersOnly,
+            isDirty: () => userTouched && !clearedAfterSubmit && hasMeaningfulDraft(captureDraft()),
             saveNow: persistNow,
-            scheduleSave,
+            scheduleSave() {
+                userTouched = true;
+                scheduleSave();
+            },
             clear,
-            restore: () => restore(safeStorageGet(storage, storageKey)),
-            read: () => safeStorageGet(storage, storageKey),
+            restore: () => restore(readDraft()),
+            read: readDraft,
             destroy() {
                 if (saveTimer) {
                     clearTimeout(saveTimer);
@@ -410,6 +534,7 @@
         isDraftExpired,
         hasMeaningfulDraft,
         formatSavedTime,
+        pageScope,
         attach
     };
 

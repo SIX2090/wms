@@ -137,7 +137,7 @@
                 <tbody>
                     {% for row in rows %}
                     <tr {% if not row.ok %}class="table-danger table-danger-subtle"{% endif %}>
-                        <td><a href="{{ url_for('sales_order_detail', id=row.order.id) }}" target="_blank" rel="noopener">{{ row.order.order_no }}</a></td>
+                        <td><a data-document-origin href="{{ url_for('sales_order_detail', id=row.order.id) }}" target="_blank" rel="noopener">{{ row.order.order_no }}</a></td>
                         <td>{{ row.order.warehouse or '-' }}</td>
                         <td class="text-end">{% if row.shipped_qty is none %}待核对{% else %}{{ (row.shipped_qty)|quantity }}{% endif %}</td>
                         <td class="text-end">{% if row.completed_qty is none %}待核对{% else %}{{ (row.completed_qty)|quantity }}{% endif %}</td>

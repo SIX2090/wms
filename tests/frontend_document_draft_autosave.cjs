@@ -260,6 +260,165 @@ function buildTestPage() {
     assert.equal(sourceDraft.isDirty(), false);
     sourceDraft.destroy();
 
+    // Header-only edits compare with server defaults, even if accessibility
+    // adds a runtime ID after attach. Clearing the original value is a change.
+    const onlyHeader = makeStorage();
+    const headerPage = buildTestPage();
+    headerPage.remark.id = '';
+    headerPage.remark.value = 'server note';
+    const h1 = draftMod.attach({document:headerPage.doc,form:headerPage.form,
+        bodyId:'testBody',scope:'purchase:header-test',storage:onlyHeader});
+    assert.equal(h1.saveNow(),false, 'untouched server header must not create a draft');
+    headerPage.remark.id = 'wms-document-field-88';
+    headerPage.remark.value = '';
+    headerPage.remark.dispatchEvent(new Event('input', {bubbles:true}));
+    assert.equal(h1.isDirty(),true);
+    assert.equal(h1.saveNow(),true);
+    assert.equal(h1.read().header['[name="remark"]'],'');
+    assert.deepEqual(h1.read().rows,[]);
+    headerPage.remark.value = 'server note';
+    assert.equal(h1.isDirty(),false, 'return to server value is not dirty');
+    assert.equal(h1.saveNow(),false, 'reverted edit must remove its stale draft');
+    h1.destroy();
+
+    // A same-browser note never appears under a different actor, role, route,
+    // warehouse or stale revision. Read-only permission is still enforced.
+    const guardedStorage = makeStorage();
+    global.location = {pathname:'/purchase_order/7',search:'?mode=edit'};
+    global.sessionStorage = makeStorage();
+    Object.defineProperty(global,'crypto',{configurable:true,value:{getRandomValues(buffer){
+        buffer.fill(991);return buffer;
+    }}});
+    const workspace = (owner,role,rev,warehouse) => {
+        const page = buildTestPage();
+        const id = makeNode('div');id.id='wmsDocumentPage';
+        id.dataset.sheetOwner=owner;id.dataset.role=role;page.doc.appendChild(id);
+        const native = page.doc.querySelector.bind(page.doc);
+        page.doc.querySelector = selector => selector.startsWith('meta[') ? {content:rev} : native(selector);
+        const f = page.form.querySelector.bind(page.form);
+        page.form.querySelector = selector => selector==='[name="warehouse_id"]' ? {value:warehouse} : f(selector);
+        const inst = draftMod.attach({document:page.doc,form:page.form,bodyId:'testBody',scope:'purchase:7',storage:guardedStorage});
+        return [page,inst];
+    };
+    let [pw,dw]=workspace('7','warehouse','rev-a','A');
+    pw.remark.value='isolated private note';
+    assert.equal(dw.saveNow(),true);
+    const originalKey=dw.storageKey;
+    dw.destroy();
+    for (const partial of [
+        ['8','warehouse','rev-a','A'],['7','viewer','rev-a','A'],['7','warehouse','rev-a','B']
+    ]) {
+        [,dw]=workspace(...partial);
+        assert.equal(dw.read(),null,'foreign context cannot restore draft');
+        dw.destroy();
+    }
+    [,dw]=workspace('7','warehouse','rev-a','A');
+    assert.equal(dw.read().header['#headerRemark'],'isolated private note');
+    dw.destroy();
+    [,dw]=workspace('7','warehouse','rev-b','A');
+    assert.equal(dw.read(),null,'new server revision must reject the stale draft');
+    assert.equal(guardedStorage.getItem(originalKey),null);
+    dw.destroy();
+    [,dw]=workspace('7','warehouse','','A');
+    assert.equal(dw,null,'existing record without reliable revision cannot attach local recovery');
+
+    // Specialised editors may keep validated business intent, never the
+    // hidden field itself. Recovery dispatches it only to the owning adapter.
+    const ownerAdapter = buildTestPage();
+    let savedIntent = '';
+    let recoveredIntent = '';
+    const adapter = draftMod.attach({
+        document:ownerAdapter.doc, form:ownerAdapter.form, headersOnly:true,
+        scope:'specialised-adapter', storage:makeStorage(),
+        captureHeaderExtras:() => ({trustedPickerIntent:savedIntent}),
+        restoreHeaderExtras:payload => { recoveredIntent = payload.trustedPickerIntent; }
+    });
+    savedIntent='CODE-A';
+    adapter.scheduleSave();
+    assert.equal(adapter.saveNow(),true);
+    savedIntent='';
+    assert.equal(adapter.restore(),true);
+    assert.equal(recoveredIntent,'CODE-A');
+    adapter.destroy();
+
+    // A new, source-backed form still has no existing server document revision.
+    // The same origin ID with changed server-prefilled rows must not restore.
+    global.location = {pathname:'/purchase_order/add',search:'?source_purchase_order_id=7'};
+    const sourceBasisForm = quantity => {
+        const page = buildTestPage();
+        const sheet = makeNode('div');
+        sheet.id='wmsDocumentPage';sheet.dataset.sheetOwner='7';sheet.dataset.role='warehouse';
+        page.doc.appendChild(sheet);
+        const row=page.tbody.rows[0];
+        row.querySelector('.material-code').value='SOURCE';
+        row.querySelector('.material-qty').value=String(quantity);
+        const inst=draftMod.attach({document:page.doc,form:page.form,bodyId:'testBody',scope:'purchase:new',storage:guardedStorage});
+        return [page,inst];
+    };
+    let [sourceBasisPage,sourceBasisDraft]=sourceBasisForm(2);
+    sourceBasisPage.remark.value='my pending source-backed edit';
+    assert.equal(sourceBasisDraft.saveNow(),true);
+    const sourceBasisKey=sourceBasisDraft.storageKey;
+    sourceBasisDraft.destroy();
+    [,sourceBasisDraft]=sourceBasisForm(2);
+    assert.equal(sourceBasisDraft.read().header['#headerRemark'],'my pending source-backed edit');
+    sourceBasisDraft.destroy();
+    [sourceBasisPage,sourceBasisDraft]=sourceBasisForm(3);
+    assert.equal(sourceBasisDraft.read(),null,'same source identity, different initial rows must not restore');
+    assert.equal(sourceBasisDraft.restore(),false);
+    assert.equal(sourceBasisPage.tbody.rows[0].querySelector('.material-qty').value,'3');
+    assert.ok(guardedStorage.getItem(sourceBasisKey),'old draft is not erased when a new source snapshot appears');
+    sourceBasisDraft.destroy();
+
+    // Row deletion as the first operation emits no form input/change event.
+    // The MutationObserver must persist the remaining business row on its own.
+    let changedRows;
+    global.MutationObserver = class {
+        constructor(fn) { changedRows = fn; }
+        observe() {}
+        disconnect() {}
+    };
+    const rowsStore = makeStorage();
+    const setupRows = () => {
+        const page = buildTestPage();
+        page.createRow();
+        page.tbody.rows.forEach((row,index) => {
+            row.dataset.originalLine = String(80 + index);
+            row.querySelector('.material-code').value = 'MAT-' + index;
+            row.querySelector('.material-qty').value = String(index + 2);
+        });
+        const instance = draftMod.attach({
+            document:page.doc,form:page.form,bodyId:'testBody',scope:'rows:order',storage:rowsStore,
+            createRow:page.createRow,
+            captureRowMeta:row => ({id:row.dataset.originalLine}),
+            restoreRowMeta:(row,meta) => { row.dataset.originalLine = meta.id; }
+        });
+        return [page,instance];
+    };
+    let [rowsPage, rowsDraft] = setupRows();
+    const first = rowsPage.tbody.rows[0];
+    first.remove();rowsPage.tbody.appendChild(first);changedRows();
+    assert.equal(rowsDraft.isDirty(),false,'pure row reorder must not count as an edit');
+    first.remove();changedRows();
+    assert.equal(rowsDraft.isDirty(),true,'the first action may delete an existing row');
+    await new Promise(resolve => setTimeout(resolve,450));
+    assert.equal(rowsDraft.read().rows[0].rowMeta.id,'81','no form event or manual flush is required');
+    rowsPage.tbody.appendChild(first);changedRows();
+    await new Promise(resolve => setTimeout(resolve,450));
+    assert.equal(rowsDraft.isDirty(),false);
+    assert.equal(rowsDraft.read(),null,'a structural revert must clear the stale draft automatically');
+    first.remove();changedRows();
+    await new Promise(resolve => setTimeout(resolve,450));
+    assert.equal(rowsDraft.read().rows[0].rowMeta.id,'81');
+    rowsDraft.destroy();
+    [rowsPage, rowsDraft] = setupRows();
+    assert.equal(rowsDraft.restore(),true);
+    assert.equal(rowsPage.tbody.rows.length,1);
+    assert.equal(rowsPage.tbody.rows[0].dataset.originalLine,'81','restore must keep the surviving original line ID');
+    assert.equal(rowsPage.tbody.rows[0].querySelector('.material-qty').value,'3');
+    rowsDraft.clear();rowsDraft.destroy();
+    delete global.MutationObserver;
+
     console.log('ALL document-draft-autosave TESTS PASSED');
 })().catch(err => {
     console.error(err);

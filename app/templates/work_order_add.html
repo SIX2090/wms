@@ -187,22 +187,82 @@
     updateBomPreview();
   }
 
+  let selectedProductCode = '';
+  let productLookup = 0;
+  function useProduct(mat) {
+    matIdInput.value = String(mat.id || '');
+    selectedProductCode = String(mat.code || '');
+    matSearchInput.value = selectedProductCode + ' - ' + (mat.name || '') + (mat.spec ? ' (' + mat.spec + ')' : '');
+    rebuildBomOptionsForCode(selectedProductCode);
+  }
   if (matSearchInput && matDropdown && window.WMS && window.WMS.MaterialPicker) {
     window.WMS.MaterialPicker.create({
       input: matSearchInput,
       dropdown: matDropdown,
       onSelect: function(mat) {
-        if (matIdInput) matIdInput.value = String(mat.id || '');
-        matSearchInput.value = (mat.code || '') + ' - ' + (mat.name || '') + (mat.spec ? ' (' + mat.spec + ')' : '');
-        rebuildBomOptionsForCode(mat.code || '');
+        productLookup++;
+        useProduct(mat);
+        WMS.activeDocumentDraft?.scheduleSave?.();
       },
       onClear: function() {
+        productLookup++;
+        selectedProductCode = '';
         if (matIdInput) matIdInput.value = '';
         rebuildBomOptionsForCode('');
+        WMS.activeDocumentDraft?.scheduleSave?.();
       }
     });
   }
   const form = document.getElementById('workOrderForm');
+  if (form && !form.hasAttribute('data-locked') && {{ (not existing or request.args.get('mode') == 'edit')|tojson }}) {
+    const productIsEditable = !matSearchInput.readOnly;
+    const orderFields = ['planned_quantity','bom_id','issue_warehouse_id','receipt_warehouse_id','department_id',
+      'planned_start_date','planned_end_date','remark'];
+    WMS.DocumentDraft?.attach({
+      form, headersOnly:true, scope:'work-order',
+      dateFields:['planned_start_date','planned_end_date'],
+      headerFilter:field => orderFields.includes(field.name),
+      captureHeaderExtras: () => productIsEditable ? {
+        workOrderProduct: JSON.stringify([selectedProductCode,matIdInput.value,matSearchInput.value,bomSelect.value])
+      } : {},
+      restoreHeaderExtras: header => {
+        if (!productIsEditable || !header.workOrderProduct) return;
+        let saved;
+        try { saved = JSON.parse(header.workOrderProduct); } catch (_) { return; }
+        if (!Array.isArray(saved) || saved.length !== 4) return;
+        const [code,id,term,bom] = saved;
+        matSearchInput.value = typeof term === 'string' ? term.slice(0,200) : '';
+        matIdInput.value = '';
+        selectedProductCode = '';
+        if (!code || !/^\d+$/.test(String(id))) return;
+        const serial = ++productLookup;
+        const search = matSearchInput.value;
+        const warehouse = issueWarehouse.value;
+        const warn = () => showToast('未确认草稿成品，请重新选择成品和 BOM。', 'warning', 6500);
+        // Only authenticate the material identity here: this API's optional
+        // warehouse argument is a name/code, whereas the form stores a numeric
+        // warehouse ID. Stock/BOM availability is checked by its own controller.
+        const params = new URLSearchParams({code:String(code),quantity_only:'1'});
+        WMS.api.get('/material/api/by_codes?' + params).then(materials => {
+          if (!form.isConnected || serial !== productLookup || matSearchInput.value !== search || issueWarehouse.value !== warehouse) return;
+          const item = Array.isArray(materials) && materials.find(m => m.code === code && String(m.id) === String(id));
+          if (!item) return warn();
+          useProduct(item);
+          if (Array.from(bomSelect.options).some(option => option.value === bom && !option.disabled)) {
+            bomSelect.value = bom;
+            updateBomPreview();
+          } else if (bom) {
+            bomSelect.value = '';
+            updateBomPreview();
+            showToast('原 BOM 不再适用，请重新选择。', 'warning', 6500);
+          }
+          WMS.activeDocumentDraft?.scheduleSave?.();
+        }).catch(() => {
+          if (form.isConnected && serial === productLookup) warn();
+        });
+      }
+    });
+  }
   if (form) {
     ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', function(e) {
       e.preventDefault();

@@ -69,10 +69,10 @@
     <h2><i class="bi bi-box-arrow-up"></i> {{ page_title or '新增售后出库单' }}</h2>
     <div class="d-flex gap-2 flex-wrap wms-entry-secondary-actions">
         {% if can_edit_after_sale_out %}
-        <button type="button" class="btn btn-primary" data-wms-save-complete="after_sale_out" data-wms-save-complete-label="保存" onclick="submitForm()">
-            <i class="bi bi-save"></i> 保存
+        <button type="button" class="btn btn-primary" data-wms-save-complete="after_sale_out" data-wms-save-complete-label="确认售后出库" onclick="submitForm()">
+            <i class="bi bi-check-circle"></i> 确认售后出库
         </button>
-        <span data-wms-save-note class="small text-muted align-self-center">保存即完成售后出库，扣减本仓库存。</span>
+        <span data-wms-save-note class="small text-muted align-self-center">确认后扣减所选仓库库存。</span>
         {% endif %}
         <a data-wms-back href="{{ filtered_list_return('/after_sale_out') }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表

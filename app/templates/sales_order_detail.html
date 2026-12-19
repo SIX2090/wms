@@ -125,14 +125,14 @@
   <!-- 明细表格 -->
   {% if receipt_handoff %}
   <div class="alert alert-info py-2 px-3 mb-3 small">
-    来源完工入库 <a href="{{ url_for('in_order_detail', id=receipt_handoff.receipt.id) }}" target="_blank" rel="noopener">{{ receipt_handoff.receipt.order_no }}</a>。
+    来源完工入库 <a data-document-origin href="{{ url_for('in_order_detail', id=receipt_handoff.receipt.id) }}" target="_blank" rel="noopener">{{ receipt_handoff.receipt.order_no }}</a>。
     {% if receipt_handoff.warehouse and receipt_handoff.receipt.warehouse != receipt_handoff.warehouse.name %}
       完工入库仓为 {{ receipt_handoff.receipt.warehouse or '未指定' }}，本订单发货仓为 {{ receipt_handoff.warehouse.name }}，请核对库存，必要时先调拨。
     {% elif receipt_handoff.warehouse_error %}
       {{ receipt_handoff.warehouse_error }}。
     {% endif %}
     {% if receipt_handoff.conflict %}
-      历史出库单 <a href="{{ url_for('out_order_detail', id=receipt_handoff.conflict.id) }}" target="_blank" rel="noopener">{{ receipt_handoff.conflict.order_no }}</a> 已完成，销售来源行待核对。请先核对历史发货记录。
+      历史出库单 <a data-document-origin href="{{ url_for('out_order_detail', id=receipt_handoff.conflict.id) }}" target="_blank" rel="noopener">{{ receipt_handoff.conflict.order_no }}</a> 已完成，销售来源行待核对。请先核对历史发货记录。
     {% elif receipt_handoff.quantity > 0 %}
       已填入建议发货数量，请按实际发货数量核对后下推。
     {% endif %}
@@ -141,7 +141,7 @@
   {% if pending_sales_outbound_orders is defined and pending_sales_outbound_orders %}
   <div class="alert alert-warning py-2 px-3 mb-3 small" data-pending-sales-outbound-banner>
     <i class="bi bi-exclamation-triangle me-1"></i>
-    存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
+    存在待处理销售出库草稿（{% for draft in pending_sales_outbound_orders %}<a data-document-origin href="{{ url_for('out_order_detail', id=draft.id) }}" target="_blank" rel="noopener" class="fw-semibold">{{ draft.order_no }}</a>{% if not loop.last %}、{% endif %}{% endfor %}），已占用数量计入下方「草稿占用」；完成或删除原草稿前，再次下推将直接打开原草稿。
   </div>
   {% endif %}
 
@@ -162,7 +162,7 @@
         <tbody>
         {% for outbound in related_sales_out_orders %}
           <tr>
-            <td><a href="{{ url_for('out_order_detail', id=outbound.id) }}" target="_blank" rel="noopener">{{ outbound.order_no }}</a></td>
+            <td><a data-document-origin href="{{ url_for('out_order_detail', id=outbound.id) }}" target="_blank" rel="noopener">{{ outbound.order_no }}</a></td>
             <td>{{ outbound.date or '-' }}</td>
             <td>{{ outbound.warehouse or '-' }}</td>
             <td><span class="badge {% if outbound.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if outbound.status == 'completed' else '待处理' }}</span></td>
@@ -191,7 +191,7 @@
         <tbody>
         {% for ret_in in (related_sales_return_orders if related_sales_return_orders is defined else []) %}
           <tr>
-            <td><a href="{{ url_for('in_order_detail', id=ret_in.id) }}" target="_blank" rel="noopener">{{ ret_in.order_no }}</a></td>
+            <td><a data-document-origin href="{{ url_for('in_order_detail', id=ret_in.id) }}" target="_blank" rel="noopener">{{ ret_in.order_no }}</a></td>
             <td>{{ ret_in.date or '-' }}</td>
             <td>{{ ret_in.warehouse or '-' }}</td>
             <td><span class="badge {% if ret_in.status == 'completed' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ '已完成' if ret_in.status == 'completed' else '待处理' }}</span></td>
@@ -222,14 +222,14 @@
         <tbody>
         {% for wo in related_work_orders %}
           <tr>
-            <td><a href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
+            <td><a data-document-origin href="{{ url_for('work_order_detail', id=wo.id) }}" target="_blank" rel="noopener">{{ wo.work_order_no }}</a></td>
             <td>{{ wo.material.code if wo.material else '-' }} {{ wo.material.name if wo.material else '' }}</td>
             <td class="text-end">{{ (wo.planned_quantity or 0)|quantity }}</td>
             <td class="text-end">{{ (wo.completed_quantity or 0)|quantity }}</td>
             <td>{{ wo.planned_end_date or '-' }}</td>
             <td>{{ '草稿' if wo.status == 'draft' else ('已下达' if wo.status == 'released' else ('生产中' if wo.status == 'in_progress' else ('已完工' if wo.status == 'completed' else '已结案'))) }}</td>
             <td>{% for receipt in (finished_receipts_by_work_order|default({})).get(wo.id, []) %}
-              <a href="{{ url_for('in_order_detail', id=receipt.id) }}" target="_blank" rel="noopener">{{ receipt.order_no }}</a>{{ '（草稿）' if receipt.status == 'pending' else '' }}{{ '、' if not loop.last else '' }}
+              <a data-document-origin href="{{ url_for('in_order_detail', id=receipt.id) }}" target="_blank" rel="noopener">{{ receipt.order_no }}</a>{{ '（草稿）' if receipt.status == 'pending' else '' }}{{ '、' if not loop.last else '' }}
             {% else %}—{% endfor %}</td>
           </tr>
         {% else %}
@@ -564,10 +564,10 @@ function showAiAnomalyAnalysis() {
                     <span class="info-label">{{ '最近出库草稿' if recent and recent.status == 'pending' else '关联销售单' }}</span>
                     <span class="info-value">
                     {% if recent %}
-                      <a href="{{ url_for('out_order_detail', id=recent.id) }}">{{ recent.order_no }}</a>
+                      <a data-document-origin href="{{ url_for('out_order_detail', id=recent.id) }}">{{ recent.order_no }}</a>
                     {% else %}
                       {% for outbound in related_sales_out_orders %}
-                        <a href="{{ url_for('out_order_detail', id=outbound.id) }}">{{ outbound.order_no }}</a>{% if not loop.last %} · {% endif %}
+                        <a data-document-origin href="{{ url_for('out_order_detail', id=outbound.id) }}">{{ outbound.order_no }}</a>{% if not loop.last %} · {% endif %}
                       {% else %}未生成{% endfor %}
                     {% endif %}
                     </span>

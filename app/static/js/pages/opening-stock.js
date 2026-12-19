@@ -132,7 +132,10 @@ const DRAFT_KEY_PREFIX = 'wms.opening_stock.draft.';
 const DRAFT_SAVE_DEBOUNCE_MS = 400;
 // 草稿作用域：新建页是 'new'，编辑页是该单据 id
 const DRAFT_SCOPE = OPENING_DOC && OPENING_DOC.id ? String(OPENING_DOC.id) : 'new';
-const DRAFT_KEY = DRAFT_KEY_PREFIX + DRAFT_SCOPE;
+const scopedOpeningDraft = window.WMS?.DocumentDraft?.pageScope(
+    document, document.querySelector('.opening-doc'), 'opening_stock:' + DRAFT_SCOPE);
+const DRAFT_KEY = scopedOpeningDraft ? DRAFT_KEY_PREFIX + scopedOpeningDraft.key : '';
+let draftHeaderBaseline, draftRowsBaseline;
 globalThis.DRAFT_SCOPE = DRAFT_SCOPE;
 Object.assign(globalThis, {batchDeleteSelectedRows, doPasteImport});
 let draftSaveTimer = null;
@@ -179,10 +182,13 @@ function collectDraftHeader() {
 
 function readDraft() {
     try {
+        if (!DRAFT_KEY) return null;
         const raw = localStorage.getItem(DRAFT_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (!parsed || !Array.isArray(parsed.rows) || !parsed.rows.length) return null;
+        if (!parsed || parsed.revision !== scopedOpeningDraft.revision ||
+            !Number.isFinite(Date.parse(parsed.saved_at)) || Date.now() - Date.parse(parsed.saved_at) > 7 * 86400000 ||
+            !Array.isArray(parsed.rows)) return null;
         return parsed;
     } catch (e) {
         // 无痕模式 / 数据被外部改坏 / 配额异常：当作没有草稿
@@ -191,20 +197,28 @@ function readDraft() {
 }
 
 /** 立即落盘（供 debounce 与 beforeunload 共用）。 */
+function draftChanged() {
+    return draftHeaderBaseline !== undefined &&
+        (draftHeaderBaseline !== JSON.stringify(collectDraftHeader()) ||
+        draftRowsBaseline !== JSON.stringify(collectDraftRows()));
+}
+function markOpeningDraftClean() {
+    draftHeaderBaseline = JSON.stringify(collectDraftHeader());
+    draftRowsBaseline = JSON.stringify(collectDraftRows());
+}
 function persistDraftNow() {
     try {
-        const draftRows = collectDraftRows();
-        const header = collectDraftHeader();
-        if (!draftRows.length) {
-            // 全清空了：草稿本身也该消失，否则下次进来会提示"有草稿"却恢复出空表
+        if (!DRAFT_KEY) return;
+        if (!draftChanged()) {
             localStorage.removeItem(DRAFT_KEY);
             return;
         }
         localStorage.setItem(DRAFT_KEY, JSON.stringify({
             scope: DRAFT_SCOPE,
+            revision: scopedOpeningDraft.revision,
             saved_at: new Date().toISOString(),
-            header: header,
-            rows: draftRows,
+            header: collectDraftHeader(),
+            rows: collectDraftRows(),
         }));
     } catch (e) {
         // 写失败（配额满/隐私模式）静默降级，不打断录入
@@ -218,10 +232,11 @@ function scheduleDraftSave() {
     draftSaveTimer = setTimeout(persistDraftNow, DRAFT_SAVE_DEBOUNCE_MS);
 }
 
-function clearDraft() {
+function clearDraft(resetBaseline = false) {
     if (draftSaveTimer) { clearTimeout(draftSaveTimer); draftSaveTimer = null; }
+    if (resetBaseline) markOpeningDraftClean();
     try {
-        localStorage.removeItem(DRAFT_KEY);
+        if (DRAFT_KEY) localStorage.removeItem(DRAFT_KEY);
     } catch (e) {
         // 忽略：清不掉也不影响主流程
     }
@@ -242,13 +257,13 @@ function draftSavedAgoText(savedAt) {
 /**
  * 页面加载时检查草稿并显形提示条。
  *
- * 只在"当前网格没有任何有效行"时提示——如果本单在服务端已有明细（编辑页）
- * 或用户已经开始录入，说明他手上就是最新的，再弹恢复提示纯属打扰。
+ * 现有单据也可提示；仅本账号、同来源且同服务器版本的草稿可恢复。
+ * 已存在的服务端明细不是未保存输入。
  */
 function checkDraftOnLoad() {
     const banner = document.getElementById('draftBanner');
     if (!banner) return;
-    if (collectDraftRows().length) return;   // 当前已有内容，不打扰
+    if (draftChanged()) return;
 
     const draft = readDraft();
     if (!draft) return;
@@ -271,6 +286,7 @@ function restoreDraft() {
         hideDraftBanner();
         return;
     }
+    if (draftChanged() && !window.confirm('恢复先前草稿会替换当前未保存输入。确定恢复？')) return;
     draftRestoring = true;
     try {
         rows = draft.rows.map(item => ({
@@ -1318,6 +1334,7 @@ function renderSummary() {
     // selectedFlags 为空数组、syncCheckAllState 读到 undefined 会误判全选态
     syncSelectedFlags(rows.length);
     renderRows();
+    markOpeningDraftClean();
     // P1-D：渲染完再看有没有可恢复的草稿（此时才拿得到"当前是否已有内容"）
     checkDraftOnLoad();
     // 统一 Excel 级表格选区与双向复制粘贴（保留原草稿、已建账行删除保护与粘贴导入弹窗）
@@ -1635,7 +1652,9 @@ function initOpeningStockDocumentGrid() {
         window.WMS.activeDocumentDraft = {
             scheduleSave: scheduleDraftSave,
             persistNow: persistDraftNow,
-            clear: clearDraft
+            tracksRows: true,
+            isDirty: draftChanged,
+            clear() { clearDraft(true); hideDraftBanner(); }
         };
     }
 }

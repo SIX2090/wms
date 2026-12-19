@@ -34,7 +34,7 @@
     <div class="card mb-3" id="opening-query-panel">
         <div class="card-header"><i class="bi bi-search"></i> 查询期初库存单据</div>
         <div class="card-body">
-            <form method="get" action="/opening_stock" class="row g-3 align-items-end">
+            <form data-wms-query-presets method="get" action="/opening_stock" class="row g-3 align-items-end">
                 <div class="col-md-3">
                     <label class="form-label">关键字</label>
                     <input type="text" class="form-control" name="search" value="{{ filters.search or '' }}" placeholder="单据号/备注/仓库">

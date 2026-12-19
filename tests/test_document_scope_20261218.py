@@ -99,6 +99,9 @@ def test_today_issued_response_scope(query_case, stream):
         data = ask(query_case, '今天'+text, stream)
         assert '1 张' in data['reply'] and number in str(data['cards']), data
     assert '5 张' in ask(query_case, '今日出库明细', stream)['reply']
+    colloquial = ask(query_case, '今天出了多少材料？', stream)
+    assert '5 张' in colloquial['reply'] and '数量合计' in colloquial['reply']
+    assert all(n not in str(colloquial['cards']) for n in ('EARLY','DRAFT'))
 
 
 def test_workbench_scope(query_case):
@@ -212,3 +215,28 @@ def test_workbench_section_respects_rollout(query_case):
     w.db.session.commit()
     for path in paths:
         assert client.get(path).status_code == 200
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_named_picker_query_and_its_list_do_not_mix_other_workers(query_case, stream):
+    order = outbound(query_case,'QA-EXACT-WORKER','领料单')
+    order.picker = '林一'
+    other = outbound(query_case,'QA-DIFFERENT-WORKER','领料单')
+    other.picker = '林一备'
+    other.status = 'completed'
+    w.db.session.commit()
+    for question in ('林一今天领了哪些材料？', '今天林一领了什么？'):
+        result = ask(query_case,question,stream)
+        assert '领料人「林一」' in result['reply'] and '1 张' in result['reply'],result
+        assert 'QA-EXACT-WORKER' in str(result['cards']) and 'QA-DIFFERENT-WORKER' not in str(result['cards'])
+        for action in result['actions']:
+            assert parse_qs(urlsplit(action['url']).query)['picker_exact'] == ['1']
+            html = page(query_case[0],action['url']).select_one('tbody').get_text()
+            assert 'QA-DIFFERENT-WORKER' not in html
+    unknown = ask(query_case,'今天吴陌生领了什么？',stream)
+    assert not unknown['cards'] and '没有' in unknown['reply']
+    for _ in range(2):
+        w.db.session.add(w.Employee(name='林一'))
+    w.db.session.commit()
+    ambiguous = ask(query_case,'今天林一领了什么？',stream)
+    assert not ambiguous['cards'] and '同名' in ambiguous['reply']

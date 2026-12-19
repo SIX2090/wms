@@ -255,3 +255,35 @@ def test_purchase_sales_and_production_use_the_same_form(query_case):
             grid = read.select_one('#materialTable')
             assert grid.select_one('tbody [data-column-key=quantity]'), key
             assert len(grid.select('thead th')) == len(grid.select('tbody tr:first-child td')), key
+
+
+def test_compatibility_views_render_the_same_business_form_block():
+    # An inherited file name or shared DOM id alone is not a unified form.
+    from pathlib import Path
+    from jinja2 import Environment, nodes
+
+    templates = Path(__file__).resolve().parents[1] / 'app/templates'
+    env = Environment(extensions=['jinja2.ext.do', 'jinja2.ext.loopcontrols'])
+    subjects = [
+        ('in_order_detail', 'in_order_add', 'document_form'),
+        ('out_order_detail', 'out_order_add', 'document_form'),
+        ('purchase_order_detail', 'purchase_order_add', 'document_form'),
+        ('purchase_request_detail', 'purchase_request_add', 'document_form'),
+        ('sales_order_detail', 'sales_order_add', 'document_form'),
+        ('sales_order_edit', 'sales_order_add', 'document_form'),
+        ('after_sale_out_detail', 'after_sale_out_add', 'document_form'),
+        ('sales_return_entry', 'in_order_add', 'document_form'),
+        ('work_order_detail', 'work_order_add', 'work_order_form'),
+        ('opening_stock_read', 'opening_stock', 'opening_form'),
+    ]
+    for wrapper, source, form in subjects:
+        derived = env.parse((templates/f'{wrapper}.html').read_text(encoding='utf-8'))
+        ancestor = env.parse((templates/f'{source}.html').read_text(encoding='utf-8'))
+        assert any(isinstance(n.template, nodes.Const) and n.template.value == f'{source}.html'
+                   for n in derived.find_all(nodes.Extends)), wrapper
+        assert any(n.name == form for n in ancestor.find_all(nodes.Block)), source
+        assert not any(n.name == form for n in derived.find_all(nodes.Block)), wrapper
+        content = next(n for n in derived.find_all(nodes.Block) if n.name == 'content')
+        assert any(isinstance(n.node, nodes.Getattr) and n.node.attr == form and
+                   isinstance(n.node.node, nodes.Name) and n.node.node.name == 'self'
+                   for n in content.find_all(nodes.Call)), wrapper

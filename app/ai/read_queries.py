@@ -648,6 +648,26 @@ def _material_title(material):
     return ' '.join(str(s) for s in (material.code, material.name, material.spec, material.brand) if s)
 
 
+def _named_requisition_picker(message, warehouse):
+    # Do not silently answer a named picker question with a warehouse total.
+    compact = re.sub(r'\s+', '', message)
+    if warehouse:
+        compact = compact.replace(warehouse.name, '').replace(warehouse.code or '', '')
+    compact = re.sub(r'^(?:请问|麻烦|请查询|查询|查看)+', '', compact).strip('，,：:')
+    day = r'(?:今天|今日|昨天|昨日|本周|上周|本月|上月)'
+    verb = r'(?:领了|领用|领走|领料|领取)'
+    name_chars = r'[\u4e00-\u9fff·]{2,8}'
+    match = (re.search(r'(?:领料人|领用人)(?:为|是|叫|：|:)\s*(' + name_chars + r')(?=[，,。?？]|$|' + day + ')', compact)
+             or re.match(r'^(' + name_chars + r')' + day + verb, compact)
+             or re.match(r'^' + day + r'(' + name_chars + r')' + verb, compact))
+    if not match:
+        return None
+    candidate = match[1]
+    if candidate in {'实际','完成','所有','已经','已经完成','一共','总共','多少','哪些人','是谁','有哪些人','我们','他们'}:
+        return None
+    return candidate
+
+
 def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     if limit is None:
         limit = 12 if inbound else 200
@@ -676,6 +696,16 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     filters = [order.date.between(start, end), order.status == status]
     if not inbound and kind == '领料单':
         filters.append(order.requisition_filter())
+        picker = _named_requisition_picker(message, warehouse)
+        if picker:
+            if any(sep in picker for sep in ('以及','或者','和','与')):
+                return w._ai_json_response('请每次指定一位领料人的姓名。')
+            if w.Employee.query.filter(w.Employee.name == picker).limit(2).count() > 1:
+                return w._ai_json_response('存在同名员工，历史单据只保存姓名，不能可靠地区分个人。请选择可区分的仓库或按单据核对。')
+            filters.append(w.db.func.trim(order.picker) == picker)
+            params.update(picker=picker,picker_exact='1')
+            scope += f'，领料人「{picker}」'
+            message = message.replace(picker, '', 1)
     elif kind:
         filters.append(order.business_type == kind)
     elif excluded:
@@ -809,7 +839,7 @@ def _period_query(message, intent_payload=None):
     if is_purchase_arrival_query(message):
         return _movement_response(message, True, limit=200)
     received = bool(re.search(r'入库|到货|收货|送了', message))
-    issued = bool(re.search(r'出库|领料|领了|发出|领用|采购退货', message))
+    issued = bool(re.search(r'出库|领料|领了|发出|领用|采购退货|出了(?:多少|哪些|什么)', message))
     # 只接受原话中能核实的模型参数。模型不能增加查询权限或覆盖显式条件。
     params = (intent_payload or {}).get('params') or {}
     supplier = params.get('supplier') if isinstance(params, dict) else None

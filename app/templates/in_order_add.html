@@ -66,21 +66,21 @@
     {% else %}
     <div class="d-flex gap-2 wms-entry-secondary-actions">
         {% if can_create_in and business_type == '采购入库' %}
-        <button type="button" class="btn btn-success" data-wms-save-complete="1" data-wms-save-complete-label="保存" onclick="submitForm(false, true)" title="完成入库后查看本单，连续录单请用保存并新增">
-            <i class="bi bi-check-circle"></i> 保存
+        <button type="button" class="btn btn-success" data-wms-save-complete="1" data-wms-save-complete-label="确认入库" onclick="submitForm(false, true)" title="确认入库后增加本仓库存；连续录单可用确认入库并新增">
+            <i class="bi bi-check-circle"></i> 确认入库
         </button>
         {% elif can_create_in %}
-        <button type="button" class="btn btn-success" data-wms-save-complete="product" data-wms-save-complete-label="保存" onclick="submitForm(false, true)">
-            <i class="bi bi-save"></i> 保存
+        <button type="button" class="btn btn-success" data-wms-save-complete="product" data-wms-save-complete-label="确认入库" onclick="submitForm(false, true)">
+            <i class="bi bi-check-circle"></i> 确认入库
         </button>
-        <span data-wms-save-note class="small text-muted align-self-center">保存即完成入库，增加本仓库存。</span>
+        <span data-wms-save-note class="small text-muted align-self-center">确认后增加所选仓库库存。</span>
         {% endif %}
         <a data-wms-back href="{{ return_list_url or '/in_order' }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> 返回列表
         </a>
         {% if can_create_in %}
         <button type="button" class="btn btn-outline-primary" data-wms-save-new onclick="submitForm(true, true)">
-            <i class="bi bi-plus-square"></i> 保存并新增
+            <i class="bi bi-plus-square"></i> 确认入库并新增
         </button>
         {% endif %}
     </div>
@@ -436,6 +436,7 @@
 (function() {
     const _draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '采购入库').trim();
     const _draftOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim() || 'new';
+    const workspaceDraft = !!document.getElementById('wmsDocumentPage');
     const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId;
     const AUTO_SAVE_INTERVAL = 30000; // 30秒自动保存
     let autoSaveTimer = null;
@@ -451,6 +452,7 @@
 
     // 保存草稿到 localStorage
     function saveDraft(force) {
+        if (workspaceDraft) return window.inOrderDraftGuard?.saveNow();
         if (!force && !isDirty) return;
         const formData = collectFormData();
         if (!force && !hasDraftContent(formData)) return;
@@ -518,6 +520,7 @@
 
     // 恢复草稿
     function restoreDraft() {
+        if (workspaceDraft) return window.inOrderDraftGuard?.restore();
         try {
             const stored = localStorage.getItem(DRAFT_KEY);
             if (!stored) return;
@@ -678,7 +681,7 @@
         const form = document.querySelector('#addForm');
         if (form) form.dataset.modified = 'false';
         try {
-            localStorage.removeItem(DRAFT_KEY);
+            if (!workspaceDraft) localStorage.removeItem(DRAFT_KEY);
         } catch (e) {
             // 忽略存储清理异常
         }
@@ -734,7 +737,7 @@
 
         // 离开页面前提示（仅在真实编辑且非提交跳转时触发）
         ;(globalThis.WmsSheet?.events(window) || window).addEventListener('beforeunload', function(e) {
-            if (form && form.dataset.modified === 'true' && !inOrderSubmitting) {
+            if (!workspaceDraft && form && form.dataset.modified === 'true' && !inOrderSubmitting) {
                 e.preventDefault();
                 e.returnValue = '';
             }

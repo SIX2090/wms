@@ -26,6 +26,7 @@
         }
         rows.append(line);
         if (window.initFlatpickrDates) window.initFlatpickrDates(line);
+        return line;
     }
 
     function removeNote(line) {
@@ -46,7 +47,8 @@
         const value = date.disabled ? '' : form.dataset.today;
         const picker = date._flatpickr;
         if (picker) {
-            (picker.mobileInput || picker.altInput).disabled = date.disabled;
+            const display = picker.mobileInput || picker.altInput;
+            if (display) display.disabled = date.disabled;
             picker.setDate(value);
         } else date.value = value;
     });
@@ -343,11 +345,106 @@
         preview.showModal();
     }
 
+    const manualNoteNames = ['number','customer','contract_no','project_name','destination'];
+    const readDraftNotes = () => [...rows.rows].map(line => {
+        const source = line.dataset.source || '';
+        const keys = source ? ['number','destination'] : manualNoteNames;
+        return {source, returned:field(line,'returned').checked, day:field(line,'returned_on').value,
+            ...Object.fromEntries(keys.map(key => [key,field(line,key).value]))};
+    });
+    function applyDraftNote(line, record) {
+        for (const key of record.source ? ['destination'] : manualNoteNames) {
+            const input = field(line,key);
+            if (!input.readOnly && !input.disabled) input.value = record[key] || '';
+        }
+        const returned = field(line,'returned');
+        if (!returned.disabled) {
+            returned.checked = record.returned === true;
+            returned.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+        const date = field(line,'returned_on');
+        if (!date.disabled && (!record.day || /^\d{4}-\d{2}-\d{2}$/.test(record.day))) {
+            if (date._flatpickr) date._flatpickr.setDate(record.day || '');
+            else date.value = record.day || '';
+        }
+    }
+    let sourceRestore = 0;
+    let sourceRestorePending = false;
+    async function recoverLinkedNotes(missing) {
+        const sequenceId = ++sourceRestore;
+        sourceRestorePending = true;
+        const baseline = JSON.stringify(readDraftNotes());
+        const banner = byId('shipmentError');
+        const stillCurrent = () => form.isConnected && sequenceId === sourceRestore && JSON.stringify(readDraftNotes()) === baseline;
+        try {
+            banner.textContent = '正在核对草稿中的来源单据…';
+            const matched = [];
+            for (const record of missing.slice(0,10)) {
+                if (!record.number || !/^\d+$/.test(String(record.source))) continue;
+                try {
+                    const params = new URLSearchParams({q:record.number,page:1,unlinked:0});
+                    const result = await WMS.api.getRaw(form.dataset.sources + '?' + params);
+                    if (!stillCurrent()) break;
+                    const item = result?.status === 'success' && Array.isArray(result.data) &&
+                        result.data.find(note => String(note.source_id) === record.source && note.number === record.number);
+                    if (item) matched.push([item,record]);
+                } catch (_) { if (!stillCurrent()) break; }
+            }
+            if (!stillCurrent()) {
+                if (form.isConnected && sequenceId === sourceRestore) banner.textContent = '明细已继续编辑，未自动加入剩余来源，请核对后重新选择。';
+                return;
+            }
+            const existing = new Set(readDraftNotes().map(row => row.source));
+            const origin = form.elements.origin.value;
+            for (const [item,record] of matched) {
+                if (existing.has(record.source)) continue;
+                applyDraftNote(appendNote(item),record);
+                existing.add(record.source);
+            }
+            form.elements.origin.value = origin;
+            banner.textContent = missing.some(record => !existing.has(record.source)) ?
+                '部分来源未能核对，未恢复这些来源。请重新选择并核对后再保存。' : '';
+            if (matched.length) WMS.activeDocumentDraft?.scheduleSave?.();
+        } finally {
+            if (sequenceId === sourceRestore) sourceRestorePending = false;
+        }
+    }
+    WMS.DocumentDraft?.attach({
+        form, bodyId:'noteRows', scope:'sales-shipment:' + (form.dataset.id || 'new'),
+        dateFields:['shipped_on'],
+        headerFilter: input => ['shipped_on','carrier','origin','waybill','payment','signed','remark'].includes(input.name),
+        captureRows: readDraftNotes,
+        restoreRows: saved => {
+            const original = [...rows.rows];
+            const available = new Map(original.filter(row => row.dataset.source).map(row => [row.dataset.source,row]));
+            const kept = [];
+            const missingSource = [];
+            for (const record of saved) {
+                const line = record.source ? available.get(record.source) : appendNote();
+                if (!line || kept.includes(line)) { missingSource.push(record); continue; }
+                applyDraftNote(line,record);
+                kept.push(line);
+            }
+            if (kept.length || !missingSource.length) {
+                for (const line of original) {
+                    if (!kept.includes(line)) removeNote(line);
+                }
+                for (const line of kept) rows.append(line);
+                if (!kept.length) appendNote();
+            }
+            if (missingSource.length) recoverLinkedNotes(missingSource);
+        }
+    });
+
     form.onsubmit = async event => {
         event.preventDefault();
         const save = form.querySelector('[type=submit]');
         if (save.disabled) return;
         const error = byId('shipmentError');
+        if (sourceRestorePending) {
+            error.textContent = '正在核对草稿中的来源单据，请稍候再保存。';
+            return;
+        }
         error.textContent = '';
         if (!rows.rows.length) {
             error.textContent = '请选择送货单或添加手工行';

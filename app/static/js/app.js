@@ -503,7 +503,8 @@ window.WmsTabs = (function() {
         const data = Array.from(tabs.values()).map(function(tab) {
             return { key: tab.key, url: tab.url, title: tab.title };
         });
-        localStorage.setItem('wms_open_tabs', JSON.stringify({ owner: document.getElementById('tabBar')?.dataset?.tabOwner, activeKey: activeKey, tabs: data }));
+        localStorage.setItem('wms_open_tabs', JSON.stringify({ owner: document.getElementById('tabBar')?.dataset?.tabOwner,
+            activeKey, activeUrl:tabs.get(activeKey)?.url, tabs:data }));
     }
 
     function activate(key) {
@@ -565,7 +566,8 @@ window.WmsTabs = (function() {
     function tabIsDirty(tab) {
         try {
             const win = tab.frame.contentWindow;
-            const pageState = win.WmsPageHasUnsavedChanges?.();
+            const pageState = win.WmsDocumentBrowse?.hasUnsavedChanges?.() ??
+                win.WmsPageHasUnsavedChanges?.();
             if (typeof pageState === 'boolean') return pageState;
             return tab.dirty || !!win.WMS?.activeDocumentDraft?.isDirty?.() ||
                 !!tab.frame.contentDocument?.querySelector('#addForm[data-modified="true"]');
@@ -575,17 +577,31 @@ window.WmsTabs = (function() {
     }
     function confirmClose(keys) {
         const openKeys = keys.filter(function(key) { return tabs.has(key); });
-        const dirtyTabs = openKeys.map(key => tabs.get(key)).filter(tabIsDirty);
+        const openTabs = openKeys.map(key => tabs.get(key));
+        if (openTabs.some(tab => {
+            try { return tab.frame.contentWindow.WmsDocumentBrowse?.isBusy?.(); } catch (_) { return false; }
+        })) {
+            showToast('请等待当前操作完成后再关闭页面。','warning');
+            return;
+        }
+        const dirtyTabs = openTabs.filter(tabIsDirty);
         if (dirtyTabs.length) {
             const discardOnly = dirtyTabs.every(tab => {
-                try { return tab.frame.contentWindow.WmsPageHasUnsavedChanges?.() === true; }
+                try {
+                    const win = tab.frame.contentWindow;
+                    return win.WmsDocumentBrowse?.hasUnsavedChanges?.() === true ||
+                        win.WmsPageHasUnsavedChanges?.() === true;
+                }
                 catch (_) { return false; }
             });
             return confirmDialog('要关闭的页面有未保存的修改。', {
                 okText: discardOnly ? '放弃修改' : '关闭页面',
                 cancelText: '继续编辑'
             }).then(function(confirmed) {
-                if (confirmed) openKeys.forEach(removeTab);
+                if (confirmed) openKeys.forEach(key => {
+                    try { tabs.get(key)?.frame.contentWindow.WmsDocumentBrowse?.discard?.(); } catch (_) {}
+                    removeTab(key);
+                });
             });
         }
         openKeys.forEach(removeTab);
@@ -593,6 +609,13 @@ window.WmsTabs = (function() {
     function close(key) {
         return confirmClose([key]);
     }
+    // A top-level refresh/close can remove every iframe without running an
+    // in-app tab action. Cover inactive dirty tabs as well as the active one.
+    window.addEventListener('beforeunload', event => {
+        if (!Array.from(tabs.values()).some(tabIsDirty)) return;
+        event.preventDefault();
+        event.returnValue = true;
+    });
 
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
@@ -746,7 +769,9 @@ window.WmsTabs = (function() {
             if (url && title && new URL(url, window.location.origin).pathname !== '/contract/progress') open(url, title);
         }
         const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
-        if (reload && tabs.has(restored?.activeKey)) activate(restored.activeKey);
+        const priorActive = restored?.activeUrl || savedTabs.find(tab => tab.key === restored?.activeKey)?.url;
+        const active = priorActive && Array.from(tabs.values()).find(tab => tab.url === normalizeUrl(priorActive));
+        if (reload && active) activate(active.key);
         else open(currentUrl, currentTitle);
     }
 
@@ -867,6 +892,15 @@ function rememberWmsColumnDefaults(table, headers) {
     });
 }
 
+// Keep existing keys for unrelated screens; document and document-list
+// layouts belong to the signed-in user and current role on this browser.
+function wmsPreferenceStorageKey(key, table) {
+    const actor = document.querySelector('meta[name=wms-preference-actor]');
+    if (!actor?.content || !actor.dataset.role) return key;
+    if (!table?.closest?.('#wmsDocumentBody') && !document.querySelector('form[data-wms-query-presets]')) return key;
+    return 'wms:personal-layout:' + JSON.stringify([actor.content,actor.dataset.role,key]);
+}
+
 // setupResizableTable 已拆分至 static/js/table-enhancements.js
 
 // 动态明细表字段位置和列宽控制
@@ -884,8 +918,9 @@ function setupDynamicDetailColumnControls(config) {
     table.dataset.colResizeReady = 'true';
     table.classList.add('wms-detail-column-table');
 
-    const orderKey = config.orderKey || 'wms_detail_column_order_' + (table.id || window.location.pathname);
-    const widthKey = config.widthKey || 'wms_detail_column_widths_' + (table.id || window.location.pathname);
+    const ownKey = key => globalThis.wmsPreferenceStorageKey?.(key,table) || key;
+    const orderKey = ownKey(config.orderKey || 'wms_detail_column_order_' + (table.id || window.location.pathname));
+    const widthKey = ownKey(config.widthKey || 'wms_detail_column_widths_' + (table.id || window.location.pathname));
     const lockedColumns = new Set(config.lockedColumns || []);
     const minWidths = config.minWidths || {};
     const defaultHeaderCells = Array.from(headerRow.children);
@@ -916,7 +951,7 @@ function setupDynamicDetailColumnControls(config) {
     // Keep existing shared preferences when there is no independent drag order.
     const sharedState = table.dataset?.disableFieldSettings === 'true'
         ? null
-        : readJson('wms:field-settings:v3:' + (table.dataset?.fieldSettingsKey || window.location.pathname + ':' + (table.id || 'document-grid')), null);
+        : readJson(ownKey('wms:field-settings:v3:' + (table.dataset?.fieldSettingsKey || window.location.pathname + ':' + (table.id || 'document-grid'))), null);
     const fallbackOrder = sharedState && Array.isArray(sharedState.order) ? sharedState.order : initialOrder;
 
     const getMinWidth = function(cellOrKey) {
@@ -2842,104 +2877,6 @@ function insertGlobalActionBar() {
     content.insertBefore(bar, content.firstChild);
 }
 
-// Saved document details sort existing row nodes so controls keep their item IDs.
-function setupDetailRowSorting(table) {
-    if (!table || table.dataset.detailSortReady || !table.tHead || !table.tBodies.length) return;
-    table.dataset.detailSortReady = '1';
-    const body = table.tBodies[0];
-    const headers = Array.from(table.tHead.rows[table.tHead.rows.length - 1].cells);
-    const excluded = new Set(['seq', 'row_no', 'chk', 'selection', 'action', 'actions', 'label']);
-    const numberLabels = new Set(['数量', '当前库存', '系统库存', '实际库存', '差异', '调整数量', '用量',
-        '冻结账面', '本行实盘', '物料实盘合计', '物料净差异',
-        '单价', '金额', '成本', '期初余额', '采购数量', '已下推', '已入库', '申请数量', '已采购',
-        '已出库', '未出库', '本次出库', '未税单价', '未税金额', '税率', '税额', '含税单价', '含税金额',
-        '待入库', '未下推', '本次入库', '本次下推', '预估单价', '预估金额', '已发数量', '已收数量',
-        '订单数量', '已出数量', '未出数量', '已出库数量', '未出库数量', '已发货', '未发货',
-        '收货数量', '报废数量', '税率(%)']);
-    const collator = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
-    let active = null, direction = 1, dragging = false;
-    const keyOf = header => header.dataset.columnKey || header.dataset.col;
-    const numberHeader = headers.find(header => ['seq', 'row_no'].includes(keyOf(header)) ||
-        ['序', '序号'].includes(header.textContent.trim()));
-    const dataRows = () => Array.from(body.rows).filter(row =>
-        row.cells.length === headers.length && !row.classList.contains('total-row') &&
-        Array.from(row.cells).every(cell => cell.colSpan <= 1));
-
-    function cellFor(row, header) {
-        const key = keyOf(header);
-        return (key && Array.from(row.cells).find(cell => cell.dataset.columnKey === key)) ||
-            row.cells[Array.from(header.parentNode.cells).indexOf(header)];
-    }
-    function value(row, header) {
-        const cell = cellFor(row, header);
-        if (!cell) return null;
-        const control = cell.querySelector('input:not([type="hidden"]):not([type="checkbox"]),select,textarea');
-        const raw = String(control ? control.value : (cell.dataset.value ?? cell.textContent)).trim();
-        if (!raw || raw === '-') return null;
-        if (header.dataset.detailSortType !== 'number') return raw;
-        const number = Number(raw.replace(/[¥￥,%\s]/g, ''));
-        return Number.isFinite(number) ? number : null;
-    }
-    function applySort() {
-        if (!active || table.dataset.detailSortSuspend === '1') return;
-        const rows = dataRows(), original = new Map(rows.map((row, index) => [row, index]));
-        const sorted = rows.slice().sort(function(left, right) {
-            const a = value(left, active), b = value(right, active);
-            if (a === null || b === null) return a === b ? original.get(left) - original.get(right) : (a === null ? 1 : -1);
-            const compared = active.dataset.detailSortType === 'number' ? a - b : collator.compare(a, b);
-            return direction * compared || original.get(left) - original.get(right);
-        });
-        // Leave merged summaries and empty-state rows outside the sortable set.
-        if (sorted.some((row, index) => row !== rows[index])) {
-            const anchor = rows.length ? rows[rows.length - 1].nextSibling : null;
-            sorted.forEach(row => body.insertBefore(row, anchor));
-        }
-        sorted.forEach(function(row, index) {
-            const number = row.querySelector('.row-num,.row-no') || (numberHeader && cellFor(row, numberHeader));
-            if (number && !number.querySelector('input,button')) number.textContent = String(index + 1);
-        });
-    }
-    function activate(header) {
-        direction = active === header ? -direction : 1;
-        active = header;
-        applySort();
-        headers.forEach(function(th) {
-            const indicator = th.querySelector('.cb-sort-indicator');
-            if (!indicator) return;
-            th.setAttribute('aria-sort', th === active ? (direction === 1 ? 'ascending' : 'descending') : 'none');
-            indicator.textContent = th === active ? (direction === 1 ? ' ↑' : ' ↓') : ' ↕';
-        });
-    }
-    headers.forEach(function(header) {
-        const label = (header.dataset.defaultLabel || header.textContent).trim();
-        if (excluded.has(keyOf(header)) || ['序', '序号', '操作', '标签', '选择'].includes(label) || header.querySelector('input,button')) return;
-        if (numberLabels.has(label)) header.dataset.detailSortType = 'number';
-        if (!header.dataset.defaultLabel) header.dataset.defaultLabel = label;
-        header.style.cursor = 'pointer';
-        header.classList.add('cb-detail-sortable');
-        header.tabIndex = 0;
-        header.setAttribute('aria-sort', 'none');
-        const indicator = document.createElement('span');
-        indicator.className = 'cb-sort-indicator';
-        indicator.setAttribute('aria-hidden', 'true');
-        indicator.textContent = ' ↕';
-        header.appendChild(indicator);
-        header.addEventListener('click', function(event) {
-            if (dragging || event.defaultPrevented || event.target.closest('a,button,input,select,textarea,.resize-handle,.cb-col-resizer,.col-resize,.wms-fill-down-btn')) return;
-            activate(header);
-        });
-        header.addEventListener('keydown', function(event) {
-            if (event.target === header && (event.key === 'Enter' || event.key === ' ')) {
-                event.preventDefault();
-                activate(header);
-            }
-        });
-    });
-    table.addEventListener('dragstart', function() { dragging = true; });
-    table.addEventListener('dragend', function() { setTimeout(function() { dragging = false; }, 0); });
-    // Re-rendered grids (including opening stock) keep their original data-index.
-    new MutationObserver(applySort).observe(body, {childList: true});
-}
 
 // DOM加载完成后初始化
 document.addEventListener('DOMContentLoaded', function() {
@@ -3085,7 +3022,7 @@ function initNavigationShortcuts() {
         return Array.from(document.querySelectorAll(
             '.modal.show, .offcanvas.show, .offcanvas.showing, dialog[open], [role="dialog"], ' +
             '.cb-confirm-overlay.show, .ai-assistant-panel.open, .wms-row-context-menu.show, ' +
-            '.module-menu.open .module-flyout, .dropdown-menu.show, .wms-contract-dropdown, .ks-menu, .cb-column-panel.show, ' +
+            '.module-menu.open .module-flyout, .dropdown-menu.show, .wms-contract-dropdown, .ks-menu, .cb-column-panel.show, .wms-document-more[open], ' +
             '.picker-dropdown, .material-dropdown, .supplier-dropdown, #supplierDropdown, #customerDropdown, ' +
             '#projectNameDropdown, #sourceInOrderDropdown, .flatpickr-calendar.open'
         )).some(visible);
@@ -3135,7 +3072,8 @@ function initNavigationShortcuts() {
     }
 
     function storageKey(table) {
-        return 'wms:field-settings:v3:' + (table.dataset?.fieldSettingsKey || location.pathname + ':' + (table.id || 'document-grid'));
+        const key = 'wms:field-settings:v3:' + (table.dataset?.fieldSettingsKey || location.pathname + ':' + (table.id || 'document-grid'));
+        return globalThis.wmsPreferenceStorageKey?.(key,table) || key;
     }
 
     function prepareTable(table) {

@@ -31,8 +31,9 @@ def test_purchase_toolbar_single_action():
     source = SOURCE.read_text(encoding='utf-8')
     rendered = _header(SOURCE.name, is_other_in=False, business_type='采购入库')
     save_button = BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-complete]')
-    assert save_button.get_text(strip=True) == '保存'
-    assert save_button['data-wms-save-complete-label'] == '保存'
+    assert save_button.get_text(strip=True) == '确认入库'
+    assert save_button['data-wms-save-complete-label'] == '确认入库'
+    assert BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-new]').get_text(strip=True) == '确认入库并新增'
     assert 'onclick="submitForm(false, true)"' in rendered
     assert 'onclick="submitForm(false, false)"' not in rendered
     assert 'onclick="submitForm(true, false)"' not in rendered
@@ -195,11 +196,11 @@ main().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
     (False, 'requisition', None, None),
     (True, 'requisition', '保存完成并新增领料单', None),
     (False, 'requisition', None, 'production'),
-    (True, 'out', '保存', 'sales'),
+    (True, 'out', '确认出库', 'sales'),
 ])
 def test_global_toolbar_keeps_tools_and_routes_save(combined, marker, label, ordinary_form):
     native_save_label = None
-    expected_ordinary_label = '保存草稿' if ordinary_form == 'production' else '保存'
+    expected_ordinary_label = {'production': '保存草稿', 'sales': '确认出库'}.get(ordinary_form, '保存')
     if ordinary_form:
         draft_only = ordinary_form == 'production'
         rendered_header = _header(

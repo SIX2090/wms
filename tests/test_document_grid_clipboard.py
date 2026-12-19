@@ -131,8 +131,8 @@ def test_audit_fixes_page_hooks_and_guards():
     assert 'isCellLocked:' in opening_src
     assert '未匹配到仓库' in opening_src
     assert 'clearSelection' in opening_src
-    app_src = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
-    assert "table.dataset.detailSortSuspend === '1'" in app_src
+    table_src = (ROOT / 'app/static/js/table-enhancements.js').read_text(encoding='utf-8')
+    assert "table.dataset.detailSortSuspend === '1'" in table_src
 
 
 def test_material_api_by_codes_case_insensitive_lookup(bom_case):

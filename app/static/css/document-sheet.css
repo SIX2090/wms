@@ -143,3 +143,32 @@
 }
 #wmsDocumentBody[data-entry="subcontract"] .modal-content { padding:1rem; }
 [data-hide-sales-brand] [data-column-key="brand"] { display: none !important; }
+
+/* The movement samples retain their original actions and printed heading. */
+@media screen {
+    #wmsDocumentBody .wms-screen-duplicate-heading { display: none; }
+}
+#wmsDocumentPage[data-compact-toolbar] .wms-document-more { position: relative; }
+#wmsDocumentPage[data-compact-toolbar] .wms-document-more-items {
+    position: absolute;
+    inset-block-start: calc(100% + .25rem);
+    inset-inline-end: 0;
+    z-index: 103;
+    display: grid;
+    min-width: 10rem;
+    padding: .3rem;
+    background: var(--bs-body-bg, #fff);
+    border: 1px solid var(--bs-border-color, #dde5ef);
+    border-radius: .35rem;
+    box-shadow: 0 .25rem .65rem rgba(12,24,48,.16);
+}
+#wmsDocumentPage[data-compact-toolbar] .wms-document-more:not([open]) > .wms-document-more-items { display: none; }
+#wmsDocumentPage[data-compact-toolbar] .wms-document-more-items > button { text-align: start; }
+@media (max-width: 640px) {
+    #wmsDocumentPage[data-compact-toolbar] .wms-document-more-items { inset-inline-end: auto; }
+}
+
+#wmsDocumentPage .wms-document-lines-jump { display: none; }
+@media (max-width: 640px) {
+    #wmsDocumentPage .wms-document-lines-jump { display: inline-flex; }
+}

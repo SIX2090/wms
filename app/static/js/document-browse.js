@@ -45,7 +45,7 @@
         '#headerWarehouse' : 'select[name="' + warehouseField + '"]');
     const scopeWarehouse = () => (!current && whField()?.value) || params.get('nav_wh') || params.get(whParam);
     const filters = new Set(['status','warehouse_id','warehouse','warehouse_code','type','business_type',
-        'date_start','date_end','sort','order','search','q','contract_no','project_name','picker',
+        'date_start','date_end','sort','order','search','q','contract_no','project_name','picker','picker_exact',
         'confirm_status','supplier_id','supplier_name','customer_id','customer','department_id','employee_id',
         'salesperson_id','shipment_status','adjustment_type','deadline_start','deadline_end','receipt',
         'source_id','from_warehouse_id','to_warehouse_id','material_id','category_id','overdue','order_id',
@@ -98,24 +98,72 @@
         return '/api/document_navigation/' + key + '?' + args;
     }
 
-    let edited = false, pending = false, turning = false, generation = 0;
+    let pending = false, turning = false, leaving = false, generation = 0;
     const controls = {};
+    const baseline = new WeakMap();
+    const touched = new Set();
+    let gridAtOpen = null;
+    const editableSelector = 'input,select,textarea,[contenteditable=true]';
+    function fieldValue(field) {
+        if (field.matches('[type=checkbox],[type=radio]')) return field.checked;
+        if (field.matches('select[multiple]')) return Array.from(field.selectedOptions, opt => opt.value).join('\u001f');
+        if (field.matches('[contenteditable=true]')) return field.textContent;
+        return field.value;
+    }
+    function editableField(field) {
+        return field?.matches?.(editableSelector) &&
+            field.closest('#wmsDocumentBody') &&
+            document.getElementById('wmsDocumentPage')?.dataset.mode !== '查看' &&
+            !field.closest('#cbDocumentSearchModal,.wms-turn-dialog,.cb-doc-nav,form[method=get],.wms-doc-draft-banner') &&
+            !field.matches('[type=hidden],[type=button],[type=submit],[type=reset],[readonly],[disabled]');
+    }
+    function gridState() {
+        if ((window.WMS?.activeDocumentDraft?.tracksRows) ||
+            document.getElementById('wmsDocumentPage')?.dataset.mode === '查看') return null;
+        const grid = document.querySelector('#wmsDocumentBody [data-sheet-lines]');
+        if (!grid) return null;
+        const rows = Array.from(grid.tBodies || []).flatMap(body => Array.from(body.rows));
+        return rows.map(row => Array.from(row.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea'))
+            .filter(field => !field.disabled && !field.readOnly && field.value.trim() !== '')
+            .map(field => [field.name || field.closest('td')?.dataset.columnKey || field.className, field.value])
+            .map(part => JSON.stringify(part)).sort().join('|')).filter(Boolean).sort().join('\u001e');
+    }
+    function takeBaseline() {
+        gridAtOpen = gridState();
+        document.querySelectorAll('#wmsDocumentBody :is(' + editableSelector + ')').forEach(field => {
+            if (editableField(field)) baseline.set(field, fieldValue(field));
+        });
+    }
+    function movedFromBaseline() {
+        return Array.from(touched).some(field => !field.isConnected ||
+            (editableField(field) && baseline.get(field) !== fieldValue(field)));
+    }
     function changed(event) {
         const field = event.target;
-        if (!field.matches?.('input,select,textarea,[contenteditable=true]') ||
-            field.closest('#cbDocumentSearchModal,.wms-turn-dialog,.cb-doc-nav,form[method=get]') ||
-            field.matches('[type=hidden],[readonly],[disabled]')) return;
+        if (!editableField(field)) return;
         if ((event.isTrusted || field._flatpickr) && (field.form ||
-            !field.matches('[type=checkbox],[type=radio]'))) edited = true;
+            !field.matches('[type=checkbox],[type=radio]'))) {
+            if (!baseline.has(field)) baseline.set(field,
+                field.matches('[type=checkbox],[type=radio]') ? field.defaultChecked : field.defaultValue);
+            touched.add(field);
+        }
         if (!current && field === whField()) refresh();
     }
+    function outstandingImport() {
+        const paste = document.querySelector('#pasteModal #pasteArea, #pasteImportModal.show #pasteImportText');
+        if (paste?.value.trim() && paste.getClientRects().length) return true;
+        return Array.from(document.querySelectorAll('#wmsDocumentBody input[type=file],#excelImportModal.show input[type=file]'))
+            .some(field => field.files?.length && field.getClientRects().length);
+    }
     function dirty() {
-        return edited || window.WMS?.activeDocumentDraft?.isDirty?.();
+        return outstandingImport() || movedFromBaseline() || (gridAtOpen !== null && gridState() !== gridAtOpen) ||
+            !!window.WMS?.activeDocumentDraft?.isDirty?.();
     }
     function discard() {
         window.WMS?.activeDocumentDraft?.clear?.();
         if (window.frameElement) window.parent.WmsTabs?.clearDirty?.(window);
-        edited = false;
+        touched.clear();
+        gridAtOpen = gridState();
     }
     function confirmLeave(continueTo) {
         if (!dirty()) { continueTo(); return; }
@@ -141,7 +189,7 @@
                 pending = true;
                 try {
                     await window.submitForm(false, true, undefined, () => {
-                        edited = false;
+                        discard();
                         continueTo();
                     });
                 } finally { pending = false; }
@@ -175,6 +223,7 @@
             if (committed || savedRecord) {
                 // Never leave a half-mounted form or an already saved draft available for resubmission.
                 window.WmsDocumentReturn?.switching(target);
+                leaving = true;
                 location.replace(target);
                 return;
             }
@@ -256,6 +305,60 @@
             label.textContent = '翻单不可用';
             if (which) showToast(error.message || '查询失败', 'warning');
         }
+    }
+
+    function compactDocumentToolbar(page, body, bar, movementKind) {
+        const movementEditor = ['领料单','采购入库','其他入库','产品入库','销售退货入库',
+            '其他出库','销售出库','采购退货出库'].includes(movementKind);
+        page.dataset.compactToolbar = movementEditor ? 'movement' : 'workspace';
+        const duplicate = movementEditor && body.querySelector('.page-header > h2');
+        if (duplicate) duplicate.classList.add('wms-screen-duplicate-heading');
+        if (movementEditor && page.dataset.mode !== '查看' &&
+            body.querySelector('#materialTable input.material-code:not(:disabled):not([readonly])')) {
+            const jump = document.createElement('button');
+            jump.type = 'button';
+            jump.className = 'btn btn-sm btn-outline-primary wms-document-lines-jump';
+            jump.textContent = '录入明细';
+            jump.addEventListener('click', () => {
+                const code = Array.from(body.querySelectorAll('#materialTable input.material-code:not(:disabled):not([readonly])'))
+                    .find(input => input.getClientRects().length > 0);
+                const qty = code?.value.trim() ? code.closest('tr')?.querySelector('input.material-qty:not(:disabled):not([readonly])') : null;
+                const target = qty?.getClientRects().length ? qty : code;
+                if (!target) return;
+                target.style.scrollMarginTop = (page.offsetHeight + 12) + 'px';
+                target.scrollIntoView({block:'start',inline:'nearest'});
+                target.focus({preventScroll:true});
+            });
+            page.querySelector('.wms-document-heading').append(jump);
+        }
+        if (!bar) return;
+        const lowFrequency = new Set(['settings','import','export','template','share']);
+        const secondary = Array.from(bar.children).filter(btn =>
+            lowFrequency.has(btn.dataset.wmsAction) && !btn.hidden);
+        if (!secondary.length) return;
+        const more = document.createElement('details');
+        more.className = 'wms-document-more';
+        const trigger = document.createElement('summary');
+        trigger.className = 'btn btn-sm btn-outline-secondary';
+        trigger.textContent = '更多操作';
+        const menu = document.createElement('div');
+        menu.className = 'wms-document-more-items';
+        // Move the original nodes. Do not add actions or change permissions.
+        more.append(trigger,menu);
+        bar.insertBefore(more,secondary[0]);
+        secondary.forEach(item => menu.append(item));
+        bar.querySelectorAll(':scope > .cb-actionbar-divider').forEach(item => item.remove());
+        menu.addEventListener('click', event => {
+            if (event.target.closest('button')) more.open = false;
+        });
+        more.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && more.open) {
+                event.preventDefault();
+                event.stopPropagation();
+                more.open = false;
+                trigger.focus();
+            }
+        });
     }
 
     // The same workspace is mounted on old URLs and the canonical document URL.
@@ -433,9 +536,24 @@
             create.onclick = () => move(url.pathname + url.search);
         }
         if (globalBar && current && !editing && localEdit) globalBar.hidden = true;
+        const movementKind = body.querySelector('[name=business_type]')?.value || kind;
+        compactDocumentToolbar(page,body,globalBar,movement ? movementKind : '');
         page.hidden = false;
     }
 
+    const navigationKeys = {Home:'first',PageUp:'prev',PageDown:'next',End:'last',F:'search'};
+    function navigationShortcut(event) {
+        if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey ||
+            event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
+        const target = event.target;
+        if (target?.closest?.('input,textarea,select,[contenteditable],td,[role=grid],.wms-document-more[open]') ||
+            document.querySelector('.modal.show, dialog[open], .dropdown-menu.show, .cb-column-panel.show, .wms-document-more[open]')) return;
+        const command = navigationKeys[event.code === 'KeyF' ? 'F' : event.key];
+        const button = command && document.querySelector('#wmsDocumentPage [data-turn="' + command + '"]');
+        if (!button || button.disabled || !button.getClientRects().length) return;
+        event.preventDefault();
+        button.click();
+    }
     function mount() {
         window.WmsSheet?.bind(key);
         const area = document.querySelector('.embedded-content') || document.querySelector('.main-content');
@@ -472,7 +590,10 @@
             btn.type = 'button';
             btn.className = 'btn btn-sm btn-outline-secondary cb-doc-nav-btn';
             btn.dataset.turn = name;
-            btn.title = text;
+            const shortcut = Object.keys(navigationKeys).find(k => navigationKeys[k] === name);
+            const hint = shortcut ? 'Alt+Shift+' + shortcut : '';
+            btn.title = hint ? text + '（' + hint + '）' : text;
+            if (hint) btn.setAttribute('aria-keyshortcuts',hint);
             btn.innerHTML = '<i class="bi bi-' + icon + '"></i> ' + text;
             if (name === 'search') btn.onclick = () => showDocumentSearchModal(mod);
             else {
@@ -504,17 +625,41 @@
             warehouse.dispatchEvent(new Event('change', {bubbles:true}));
         }
         const listen = window.WmsSheet?.listen || ((el,...args) => el.addEventListener(...args));
-        listen(document,'input',changed,true);
-        listen(document,'change',changed,true);
-        if (document.querySelector('#addForm[data-return-add], #workOrderForm:not([data-locked])')) {
-            // Browser back/reload has no action link. Keep the native guard on
-            // these editors and release it with the current sheet.
-            listen(window,'beforeunload', event => {
-                if (!dirty() && !turning && !pending && !window.WmsSheet?.writing) return;
-                event.preventDefault();
-                event.returnValue = true;
+        takeBaseline();
+        if (page && page.dataset.mode !== '查看' && !window.WMS?.activeDocumentDraft) {
+            const sheetBody = document.getElementById('wmsDocumentBody');
+            const form = sheetBody?.querySelector('[data-sheet-form]') || sheetBody;
+            const specialisedHeaders = {
+                workOrderForm: ['planned_quantity','bom_id','issue_warehouse_id','receipt_warehouse_id','department_id',
+                    'planned_start_date','planned_end_date','remark'],
+                shipmentForm: ['shipped_on','carrier','waybill','origin','payment','signed','remark']
+            }[form?.id];
+            // Outsourcing and outbound share the 'addForm' ID; bind approval-
+            // sensitive fields only to the outsourcing controller's own form.
+            const headerFields = specialisedHeaders || (key === 'subcontract' ?
+                ['editDate','date','deadline','warehouse_id','supplier_id','contact','phone','remark'] : null);
+            window.WMS?.DocumentDraft?.attach({
+                scope:key + ':header:' + (current || 'new'),
+                form,
+                dateFields: headerFields?.filter(name => /date|deadline|shipped_on/i.test(name)) || [],
+                headersOnly:true,
+                // Do not try to restore source selectors, prices, row IDs
+                // or detached table controls in a specialised editor.
+                headerFilter:field => !field.closest('table,.modal') &&
+                    (headerFields ? headerFields.includes(field.name || field.id) :
+                        editableField(field) && /(?:remark|notes?|description|reason)$/i.test(field.name || field.id))
             });
         }
+        listen(document,'input',changed,true);
+        listen(document,'change',changed,true);
+        if (page) listen(window,'keydown',navigationShortcut);
+        // Native reload/back/close are not links. Bind to every workspace and
+        // let the sheet lifecycle release the listener when a new record mounts.
+        if (page) listen(window,'beforeunload', event => {
+            if (leaving || !hasUnsavedChanges()) return;
+            event.preventDefault();
+            event.returnValue = true;
+        });
         listen(document,'click', event => {
             const link = event.target.closest?.('a[data-wms-back], a[data-wms-leave]');
             if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey ||
@@ -533,11 +678,19 @@
         refresh();
     }
 
+    function isBusy() {
+        return !!(turning || pending || window.WmsSheet?.writing);
+    }
+    function hasUnsavedChanges() {
+        return dirty() || isBusy();
+    }
     function saved(url) {
         const target = new URL(url || location.pathname,location.origin);
         if (target.origin !== location.origin) return;
+        discard();
         if (target.pathname !== root && !target.pathname.startsWith(root + '/') &&
             !['/other_in_order/add','/other_out_order/add','/sales/returns/new'].includes(target.pathname)) {
+            leaving = true;
             location.assign(preserveEmbeddedUrl(target.pathname + target.search));
             return;
         }
@@ -554,7 +707,6 @@
                 if (scopeWarehouse()) target.searchParams.set('nav_wh',scopeWarehouse());
             }
         }
-        edited = false;
         return switchSheet(target.pathname + target.search,false,true);
     }
     function pager(meta, data, navigate) {
@@ -573,7 +725,7 @@
     function newOther() {
         if (movement) move('/other_' + key + '/add');
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther};
+    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

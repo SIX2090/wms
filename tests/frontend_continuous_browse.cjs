@@ -6,13 +6,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const code = fs.readFileSync(path.resolve(__dirname, '../app/static/js/document-browse.js'), 'utf8');
 const origin = 'https://wms.invalid';
-function load(address, referrer = '') {
+function load(address, referrer = '', scratch = {}) {
     const location = new URL(address, origin);
     let target;
     location.replace = url => { target = new URL(url, origin); };
     const sandbox = {
         URL, URLSearchParams, location, history:{}, addEventListener() {},
-        document:{referrer, querySelector() { return null; }},
+        document:{
+            referrer,
+            querySelector(selector) {
+                return selector.startsWith('#pasteModal') ? (scratch.paste || null) : null;
+            },
+            querySelectorAll(selector) {
+                return selector.includes('input[type=file]') ? (scratch.files || []) : [];
+            }
+        },
         WMS_ACTION_MODULES:{
             in_order:{navigator:true, addUrl:'/in_order/add'},
             out_order:{navigator:true, addUrl:'/out_order/add'}
@@ -59,3 +67,12 @@ assert.equal(load('/other_in_order/add').params().get('business_type'), '其他�
 assert.equal(load('/out_order/1?from_list=https://example.org/out_order').params().has('nav_list'), false);
 assert.equal(load('/out_order/1/print').controller, undefined);
 assert.equal(load('/out_order').controller, undefined);
+
+// Pending editable clipboard/file data is protected even before entering the form.
+const visible = () => [1];
+const hidden = () => [];
+assert.equal(load('/out_order/add').controller.hasUnsavedChanges(),false);
+assert.equal(load('/out_order/add','',{paste:{value:'A001\t2',getClientRects:visible}}).controller.hasUnsavedChanges(),true);
+assert.equal(load('/out_order/add','',{paste:{value:'A001\t2',getClientRects:hidden}}).controller.hasUnsavedChanges(),false);
+assert.equal(load('/in_order/add','',{files:[{files:[{}],getClientRects:visible}]}).controller.hasUnsavedChanges(),true);
+assert.equal(load('/in_order/add','',{files:[{files:[],getClientRects:visible}]}).controller.hasUnsavedChanges(),false);
