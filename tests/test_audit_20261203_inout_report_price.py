@@ -11,7 +11,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import io
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -21,7 +20,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
 REPORT_ROUTE = APP_DIR / 'routes' / 'report.py'
-_IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TEST_ISOLATED') == '1'
+# Platform controls selection; _isolated_ctx verifies the current runtime proof.
+_IS_LINUX = sys.platform.startswith('linux')
 
 
 def test_aud003b_inout_export_price_switch_contract_ast():
@@ -120,7 +120,7 @@ def _isolated_ctx():
         w.db.session.remove()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not _IS_LINUX, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
 @pytest.mark.parametrize('endpoint', ['/report/inout/print', '/report/inout/export'])
 def test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on(endpoint):
     """验证真实 0 金额与非零金额样本在价格开关关/开两种状态下的 Excel 单元格实际值。"""
