@@ -156,6 +156,7 @@ const ctx = {
     }
 };
 ctx.window = ctx;
+ctx.addEventListener = () => {};
 vm.runInNewContext(p.script, ctx);
 const activeLinks = () => links.filter(link => link.classList.contains('active')).map(link => link.getAttribute('href'));
 ctx.WmsTabs.open('/check', '库存盘点');

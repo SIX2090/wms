@@ -249,6 +249,7 @@ const ctx = {
   showToast() {},
   document: {
     body: { appendChild() { savedTips++; } },
+    getElementById() { return null; },
     createElement() { return { className: '', innerHTML: '', style: {}, remove() {} }; },
     addEventListener(type, fn) { if (type === 'DOMContentLoaded') docReady = fn; },
     querySelector(sel) {

@@ -62,6 +62,24 @@ def _apply_status_date_filters(query, model, status_filter, date_start, date_end
     return query
 
 
+def _exact_material_query_value(args):
+    values = args.getlist('material_id')
+    if not values:
+        return None
+    value = values[0]
+    if (len(values) != 1 or not value.isascii() or not value.isdecimal()
+            or not 1 <= len(value) <= 19 or not 1 <= int(value) <= 2**63 - 1):
+        return 'invalid'
+    return str(int(value))
+
+
+def _apply_exact_material_filter(query, item, args):
+    value = _exact_material_query_value(args)
+    if value is None:
+        return query
+    return query.filter(db.false() if value == 'invalid' else item.material_id == int(value))
+
+
 def _apply_in_order_search(query, search):
     if not search:
         return query

@@ -121,7 +121,7 @@ def test_stock_document_only_check_keeps_incremental_save(existing, doc, label, 
                        complete_url='/complete', can_complete=existing, complete_label=label,
                        order_id=7 if existing else '', document_print_menu=lambda *_: '')
     buttons = BeautifulSoup(html, 'html.parser').select('button[onclick]')
-    expected = [('保存草稿', 'submitForm(false)'), (label, finish)] if doc == 'check' else [('保存', 'submitForm(true)')]
+    expected = [('保存草稿', 'submitForm(false)'), (label, finish)] if doc == 'check' else [(label, 'submitForm(true)')]
     assert [(btn.get_text(strip=True), btn['onclick']) for btn in buttons] == expected
     if doc != 'check':
         assert buttons[0]['data-wms-save-complete'] == doc

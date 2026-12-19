@@ -48,6 +48,7 @@ from models import (
 )
 from services.document_detail import _release_document_push_lines
 from services.document_filters import (
+    _apply_exact_material_filter, _exact_material_query_value,
     _apply_header_or_item_contract_filters, _apply_out_order_search, _apply_status_date_filters,
     _get_order_list_filters,
 )
@@ -581,6 +582,7 @@ def register_out_order_routes(app):
         elif warehouse_error:
             query = query.filter(db.false())
         query = _apply_out_order_search(query, search)
+        query = _apply_exact_material_filter(query, OutOrderItem, request.args)
         picker_filter = (request.args.get('picker') or '').strip()
         picker_exact = request.args.get('picker_exact') == '1'
         if picker_filter:
@@ -685,6 +687,7 @@ def register_out_order_routes(app):
             'status': status_filter,
             'confirm_status': confirm_status_filter,
             'search': search,
+            'material_id': _exact_material_query_value(request.args),
             'date_start': date_start.strftime('%Y-%m-%d') if date_start else '',
             'date_end': date_end.strftime('%Y-%m-%d') if date_end else '',
             'business_type': explicit_bt,
@@ -2743,6 +2746,7 @@ def register_out_order_routes(app):
         )
         query = _apply_status_date_filters(query, OutOrder, status_filter, date_start, date_end)
         query = _apply_out_order_search(query, search)
+        query = _apply_exact_material_filter(query, OutOrderItem, request.args)
         picker_filter = (request.args.get('picker') or '').strip()
         picker_exact = request.args.get('picker_exact') == '1'
         if picker_filter:

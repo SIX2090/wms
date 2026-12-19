@@ -743,7 +743,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
         if len(materials) != 1:
             return w._ai_json_response('请用物料编码指定一项，核对规格和品牌后重查。' if materials else '未找到指定物料，请核对编码。',
                                        [{'title': _material_title(m), 'meta': '请按编码重查'} for m in materials[:12]])
-        params['search'] = materials[0].code
+        params['material_id'] = materials[0].id
         filters.append(item.material_id == materials[0].id)
         scope += '，' + _material_title(materials[0])
     q = item.query.join(order, link == order.id).join(w.Material, item.material_id == w.Material.id).filter(*filters)

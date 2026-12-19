@@ -240,3 +240,116 @@ def test_named_picker_query_and_its_list_do_not_mix_other_workers(query_case, st
     w.db.session.commit()
     ambiguous = ask(query_case,'今天林一领了什么？',stream)
     assert not ambiguous['cards'] and '同名' in ambiguous['reply']
+
+
+def test_exact_picker_remains_narrow_on_actual_second_page(query_case):
+    for index in range(11):
+        row = outbound(query_case, f'PAGE-EXACT-{index:02}', '领料单')
+        row.picker = '张一'
+    other = outbound(query_case, 'PAGE-FUZZY', '领料单')
+    other.picker = '张一鸣'
+    w.db.session.commit()
+    client = query_case[0]
+    first = page(client, '/out_order?per_page=10&status=completed&picker=张一&picker_exact=1&sort=order_no&order=asc')
+    links = [a['href'] for a in first.select('a.page-link[href]')
+             if parse_qs(urlsplit(a['href']).query).get('page') == ['2']]
+    assert links
+    for link in links:
+        query = parse_qs(urlsplit(link).query)
+        assert query['picker_exact'] == ['1'] and query['picker'] == ['张一']
+        table = page(client, link).select_one('tbody').get_text()
+        assert 'PAGE-EXACT-10' in table and 'PAGE-FUZZY' not in table
+
+
+@pytest.mark.parametrize('inbound', [True, False])
+def test_ai_exact_material_detail_pagination_export_and_manual_search(query_case, inbound):
+    from datetime import timedelta
+    from io import BytesIO
+    from urllib.parse import urlencode
+    from openpyxl import load_workbook
+
+    client, _, wa, wb, material, other, _, _ = query_case
+    other.code = 'A0010'
+    today = date.today()
+    older = today - timedelta(days=1)
+    order_model, item_model, order_key, kind, path = (
+        (w.InOrder, w.InOrderItem, 'in_order_id', '采购入库', '/in_order') if inbound else
+        (w.OutOrder, w.OutOrderItem, 'out_order_id', '领料单', '/out_order'))
+    if inbound:
+        w.InOrder.query.update({'date': older})
+
+    def order(name, lines, warehouse=wa, status='completed', day=today, business=kind):
+        doc = order_model(order_no=name, warehouse=warehouse.name, status=status,
+                          date=day, business_type=business)
+        w.db.session.add(doc)
+        w.db.session.flush()
+        for mat, quantity in lines:
+            w.db.session.add(item_model(**{order_key: doc.id}, material_id=mat.id,
+                                        quantity=quantity, price=1, amount=quantity))
+        return doc.id
+
+    target = order('MATERIAL-00', [(material, 4), (other, 17)])
+    prefix = order('MATERIAL-PREFIX', [(other, 18)])
+    for index in range(1, 11):
+        order(f'MATERIAL-{index:02}', [(material, 1)])
+    order('MATERIAL-WAREHOUSE', [(material, 29)], warehouse=wb)
+    order('MATERIAL-DRAFT', [(material, 71)], status='pending')
+    order('MATERIAL-PAST', [(material, 83)], day=older)
+    order('MATERIAL-OTHER-KIND', [(material, 97)], business='其他入库' if inbound else '销售出库')
+    w.db.session.commit()
+
+    result = ask(query_case, f'今天{wa.name} A001 {kind}合计多少')
+    assert '14套' in result['reply'], result
+    assert all('A0010' not in card['title'] for card in result['cards'])
+    details = next(action['url'] for action in result['actions'] if urlsplit(action['url']).path == path)
+    assert parse_qs(urlsplit(details).query)['material_id'] == [str(material.id)]
+    first_url = details + '&per_page=10&sort=order_no&order=asc'
+
+    def rows(html):
+        return [(tr.select_one('[data-column-key=material_code]').get_text(strip=True),
+                 tr.select_one('[data-column-key=quantity]').get_text(strip=True),
+                 tr.get_text(' ', strip=True))
+                for tr in html.select('tbody tr') if tr.select_one('[data-column-key=material_code]')]
+
+    first_page = page(client, first_url)
+    next_url = next(a['href'] for a in first_page.select('a.page-link[href]')
+                    if parse_qs(urlsplit(a['href']).query).get('page') == ['2'])
+    query = parse_qs(urlsplit(next_url).query)
+    assert query['sort'] == ['order_no'] and query['order'] == ['asc']
+    assert query['material_id'] == [str(material.id)]
+    listed = rows(first_page) + rows(page(client, next_url))
+    assert len(listed) == 11 and all(code == 'A001' for code, _, _ in listed)
+    assert sum(float(qty) for _, qty, _ in listed) == 14
+    assert 'MATERIAL-10' in listed[-1][2]
+    reverse = rows(page(client, details + '&per_page=10&sort=order_no&order=desc'))
+    assert len(reverse) == 10 and 'MATERIAL-10' in reverse[0][2]
+    assert all(code == 'A001' for code, _, _ in reverse)
+    assert any(urlsplit(a['href']).path == f'{path}/{target}' for a in first_page.select('a[href]'))
+
+    export = next(a['href'] for a in first_page.select('a[href]') if a['href'].startswith(path + '/export?'))
+    assert parse_qs(urlsplit(export).query)['material_id'] == [str(material.id)]
+    response = client.get(export)
+    assert response.status_code == 200
+    book = list(load_workbook(BytesIO(response.data), read_only=True).active.values)
+    assert len(book) == 12 and all('A001' in row and 'A0010' not in row for row in book[1:])
+    header = book[0]
+    qty_col = header.index('数量')
+    assert sum(float(row[qty_col]) for row in book[1:]) == 14
+
+    for invalid in ('material_id=', 'material_id=wrong', 'material_id=0', 'material_id=-1',
+                    'material_id=9999999999999999999999', 'material_id=999999999',
+                    f'material_id={material.id}&material_id={other.id}'):
+        assert not rows(page(client, path + '?' + invalid)), invalid
+        invalid_export = client.get(path + f'/export?warehouse_id={wa.id}&' + invalid)
+        assert invalid_export.status_code == 200, invalid
+        empty_sheet = load_workbook(BytesIO(invalid_export.data), read_only=True)
+        try:
+            assert len(list(empty_sheet.active.values)) == 1, invalid
+        finally:
+            empty_sheet.close()
+    fuzzy = rows(page(client, path + '?' + urlencode({'search': 'A001', 'status': 'completed',
+                                                       'warehouse_id': wa.id})))
+    assert {'A001', 'A0010'} <= {code for code, _, _ in fuzzy}
+    anonymous = w.app.test_client()
+    assert anonymous.get(details).status_code in (302, 401, 403)
+    assert anonymous.get(export).status_code in (302, 401, 403)

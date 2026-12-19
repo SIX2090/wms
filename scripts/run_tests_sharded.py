@@ -43,6 +43,41 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_WORKERS = 4
 
 
+# Exact release evidence survives temporary container report cleanup.
+_RELEASE_EVIDENCE_NODE_IDS = (
+    'tests/test_mrp_batch3_20261210.py::test_part_b_mrp_end_to_end_calculation_push_and_isolation',
+    'tests/test_work_order_batch1_20261209.py::test_part_b_work_order_lifecycle_sales_push_and_rbac',
+    'tests/test_work_order_batch2_20261209.py::test_part_b_work_order_execution_loop_and_report_sync',
+    'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_rbac_and_page_entry',
+    'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_bearer_scan_and_push_idempotent',
+    'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_verify_conflicts_and_complete',
+    'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_quick_pick_over_issue_and_location',
+    'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_print_qrcode_endpoints',
+    'tests/test_audit_20261203_inout_report_price.py::test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on[/report/inout/print]',
+    'tests/test_audit_20261203_inout_report_price.py::test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on[/report/inout/export]',
+)
+_RELEASE_EVIDENCE_KEYS = {}
+for _node_id in _RELEASE_EVIDENCE_NODE_IDS:
+    _path, _, _name = _node_id.partition('::')
+    _RELEASE_EVIDENCE_KEYS[(_path.removesuffix('.py').replace('/', '.'), _name)] = _node_id
+
+
+def _print_release_evidence(cases) -> None:
+    # This is observational only: do not change selection or the test gate.
+    observed = {}
+    for case in cases:
+        node_id = _RELEASE_EVIDENCE_KEYS.get((case.get('classname'), case.get('name')))
+        if node_id is None:
+            continue
+        tags = {child.tag for child in case}
+        status = ('FAIL' if tags & {'failure', 'error'} else
+                  'SKIP' if 'skipped' in tags else 'PASS')
+        observed[node_id] = 'AMBIGUOUS' if node_id in observed else status
+    for node_id in _RELEASE_EVIDENCE_NODE_IDS:
+        if node_id in observed:
+            print(f'[wms-linux-evidence] {observed[node_id]} {node_id}', flush=True)
+
+
 def report_failures(report: Path) -> bool:
     """Publish actual pytest failures without requiring private log download."""
     try:
@@ -52,6 +87,7 @@ def report_failures(report: Path) -> bool:
     except (OSError, ET.ParseError, ValueError) as exc:
         print('[error] 无法核实 pytest 报告：' + str(exc), flush=True)
         return False
+    _print_release_evidence(cases)
     failures = []
     for case in cases:
         for failure in list(case):

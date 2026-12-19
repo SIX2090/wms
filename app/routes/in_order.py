@@ -49,6 +49,7 @@ from services.document_detail import (
     _purchase_returned_quantity_by_source_item, _release_document_push_lines,
 )
 from services.document_filters import (
+    _apply_exact_material_filter, _exact_material_query_value,
     _apply_header_or_item_contract_filters, _apply_in_order_search, _apply_order_partner_text_filter,
     _apply_status_date_filters, _get_order_list_filters,
 )
@@ -880,6 +881,7 @@ def register_in_order_routes(
         if business_type_filter:
             query = query.filter(InOrder.business_type == business_type_filter)
         query = _apply_in_order_search(query, search)
+        query = _apply_exact_material_filter(query, InOrderItem, request.args)
         contract_no_filter = (request.args.get('contract_no') or '').strip()
         project_name_filter = (request.args.get('project_name') or '').strip()
         query = _apply_header_or_item_contract_filters(
@@ -928,6 +930,7 @@ def register_in_order_routes(
         filters = {
             'status': status_filter,
             'search': search,
+            'material_id': _exact_material_query_value(request.args),
             'business_type': business_type_filter,
             'type_param': _type_reverse.get(business_type_filter, ''),
             'date_start': date_start.strftime('%Y-%m-%d') if date_start else '',

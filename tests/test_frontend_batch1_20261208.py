@@ -59,7 +59,7 @@ def test_in_order_and_opening_stock_draft_integration():
     assert 'scheduleSave: scheduleDraftSave' in opening_js
     assert 'persistNow: persistDraftNow' in opening_js
     assert 'function persistDraftNow(' in opening_js
-    assert 'clear: clearDraft' in opening_js
+    assert 'clear() { clearDraft(true); hideDraftBanner(); }' in opening_js
 
 
 def test_no_raw_business_fetch_outside_infrastructure():

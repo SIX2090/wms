@@ -241,7 +241,8 @@ def test_aud025_033_034_frontend_contracts_and_dead_templates_removed():
 
     # AUD-025: 粘贴/删除行联动草稿保存 + 恢复时清理多余尾行
     assert 'activeDocumentDraft.scheduleSave' in clipboard_js
-    assert 'while (body.rows.length > savedRows.length)' in autosave_js
+    assert 'const rowFloor = savedRows.length || 1;' in autosave_js
+    assert 'while (body.rows.length > rowFloor)' in autosave_js
     # AUD-033: 拆分按钮组不加间距且外层容器不裁切下拉菜单
     assert 'inline-flex' in detail_css and 'overflow: visible' in detail_css
     # AUD-033: 期初表格列数与真实表头一致（13/12）

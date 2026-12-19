@@ -989,3 +989,7 @@ POST_SPLIT_BUGS['BUG-2026-12-18-026'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-18-027'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-18-028'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-18-029'] = 'fixed'
+
+# Candidate-specific registrations must not shift the historical baseline.
+POST_SPLIT_BUGS['BUG-2026-12-19-001'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-19-002'] = 'fixed'

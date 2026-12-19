@@ -19,7 +19,7 @@ function makeRuntime(storage) {
    querySelector(sel){if(sel==='.tab-close')return this.close||(this.close=new Element('button'));if(sel==='.tab-title')return this.titleNode||(this.titleNode=new Element('span'));return null;}
  }
  const nodes={tabBar:new Element('div'),tabFrameWrap:new Element('div')};
- const window={location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
+ const window={addEventListener(){},location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
  const ctx={window,URL,URLSearchParams,Map,Array,JSON,setTimeout(){},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v,removeItem:k=>delete storage[k]},document:{getElementById:k=>nodes[k]||null,querySelectorAll:()=>[],createElement:t=>new Element(t)}};
  vm.runInNewContext(script,ctx);
  return {tabs:window.WmsTabs,nodes,ctx};

@@ -78,7 +78,7 @@ function element(){return {dataset:{},children:[],classList:{toggle(){}},setAttr
 const bar=element(),wrap=element();const ctx={URL,URLSearchParams,Map,setTimeout(){},localStorage:{setItem:(k,v)=>stored[k]=v,getItem:k=>stored[k]},
  document:{querySelectorAll:()=>[],getElementById:id=>id==='tabBar'?bar:wrap,createElement(tag){const node=element();if(tag==='iframe')frames.push(node);return node;}},
  location:{origin:'http://fixture.test',pathname:'/check',search:'',hash:''}};
-ctx.window=ctx;vm.createContext(ctx);vm.runInContext(require('node:fs').readFileSync(0,'utf8'),ctx);
+ctx.window=ctx;ctx.addEventListener = () => {};vm.createContext(ctx);vm.runInContext(require('node:fs').readFileSync(0,'utf8'),ctx);
 ctx.WmsTabs.open('/check/add','新增');assert.equal(frames.length,1);
 frames[0].contentDocument={title:'查看盘点单',getElementById:()=>null,addEventListener(){}};frames[0].contentWindow={location:{href:'http://fixture.test/check/8?embedded=1'}};frames[0].load();
 assert.equal(ctx.WmsTabs.getActiveContext().url,'/check/8','saved detail replaces stale new-document URL');

@@ -107,6 +107,7 @@
 {% endfor %}
 <script type="application/json" id="work-order-add-config">{{ {
   "boms": _wo_boms_payload,
+  "draftEditing": not existing or (request is defined and request.args.get("mode") == "edit"),
   "addUrl": url_for("work_order_add"),
   "listUrl": url_for("work_order_list")
 }|tojson }}</script>
@@ -214,7 +215,7 @@
     });
   }
   const form = document.getElementById('workOrderForm');
-  if (form && !form.hasAttribute('data-locked') && {{ (not existing or request.args.get('mode') == 'edit')|tojson }}) {
+  if (form && !form.hasAttribute('data-locked') && pageCfg.draftEditing === true) {
     const productIsEditable = !matSearchInput.readOnly;
     const orderFields = ['planned_quantity','bom_id','issue_warehouse_id','receipt_warehouse_id','department_id',
       'planned_start_date','planned_end_date','remark'];

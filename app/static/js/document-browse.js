@@ -45,7 +45,7 @@
         '#headerWarehouse' : 'select[name="' + warehouseField + '"]');
     const scopeWarehouse = () => (!current && whField()?.value) || params.get('nav_wh') || params.get(whParam);
     const filters = new Set(['status','warehouse_id','warehouse','warehouse_code','type','business_type',
-        'date_start','date_end','sort','order','search','q','contract_no','project_name','picker','picker_exact',
+        'date_start','date_end','sort','order','search','material_id','q','contract_no','project_name','picker','picker_exact',
         'confirm_status','supplier_id','supplier_name','customer_id','customer','department_id','employee_id',
         'salesperson_id','shipment_status','adjustment_type','deadline_start','deadline_end','receipt',
         'source_id','from_warehouse_id','to_warehouse_id','material_id','category_id','overdue','order_id',

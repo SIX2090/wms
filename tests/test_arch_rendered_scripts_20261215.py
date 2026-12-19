@@ -3,6 +3,7 @@ from datetime import date
 from pathlib import Path
 import runpy
 import json
+import types
 import re
 from types import SimpleNamespace as Obj
 import unittest
@@ -63,7 +64,7 @@ CONFIGS = {
     'out_order_detail': {'outGridConfig': 'orderId prices label allowImport', 'outDetailConfig': 'orderId prices warehouse labels hasBoxes showBrand label finish reservation canEdit'},
     'document_table_form': {'docFormConfig': 'docType saveUrl completeUrl revertUrl detailUrl readonly documentRoleAllowed hasCountedByCol requisitionLocationRequired checkLocationRequired materials units existingItems canPaste'},
     'out_order_add': {'outAddConfig': 'materials units customers suppliers isSaleOrder isOtherOut isPurchaseReturn purchaseReturnRequiresOrder returnAddUrl prefill priceDimensionEnabled editItems returnListUrl'},
-    'subcontract_detail': {'subDetailConfig': 'materials canEdit showPrice orderId importUrl'},
+    'subcontract_detail': {'subDetailConfig': 'materials canEdit showPrice orderId importUrl draftEditing'},
     'opening_stock': {'openingConfig': 'doc ids names codes showPrice locations rows'},
     'print_batch_labels': {'labelConfig': 'materials token anonymous scope template'},
     'report_view': {'reportConfig': 'type title summaryLabels summaryTypes'},
@@ -108,6 +109,11 @@ class RenderedScripts(unittest.TestCase):
                 elif name == 'subDetailConfig':
                     self.assertEqual(data['canEdit'], active)
                     self.assertEqual(data['showPrice'], active)
+                    self.assertIs(data['draftEditing'], False)
+                    for mode, expected in (('edit', True), ('view', False)):
+                        request = types.SimpleNamespace(args={'mode': mode})
+                        rendered = env.from_string(blocks[i][1]).render(**dict(ctx, request=request))
+                        self.assertIs(json.loads(rendered)['draftEditing'], expected)
                 elif name == 'outAddConfig':
                     self.assertEqual(data['priceDimensionEnabled'], active)
                     self.assertEqual(data['isSaleOrder'], active)

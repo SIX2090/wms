@@ -633,6 +633,7 @@
 <script type="application/json" id="subDetailConfigData">{
     "materials": {{ materials | tojson }},
     "canEdit": {{ can_edit_products | tojson }},
+    "draftEditing": {{ (request is defined and request.args.get("mode") == "edit") | tojson }},
     "showPrice": {{ price_dimension_enabled|default(false) | tojson }},
     "orderId": {{ order.id | tojson }},
     "importUrl": {{ url_for('import_subcontract_products', id=order.id) | tojson }}
@@ -916,7 +917,7 @@ function bindInlineProductRow(row) {
 
 // Use the real inline row constructor; immutable saved products and price
 // fields continue to come solely from the current server revision.
-const subcontractDraftForm = {% if request.args.get('mode') == 'edit' %}document.getElementById('addForm'){% else %}null{% endif %};
+const subcontractDraftForm = subDetailConfig.draftEditing === true ? document.getElementById('addForm') : null;
 if (subcontractDraftForm && subDetailConfig.canEdit === true) {
     WMS.DocumentDraft?.attach({
         form:subcontractDraftForm, bodyId:'productTableBody', scope:'subcontract:' + subDetailConfig.orderId,

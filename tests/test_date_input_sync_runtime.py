@@ -39,6 +39,7 @@ def sources():
         'copy': material[copy_start:material.index('window.findMaterialImage =', copy_start)],
         'optional': function(material, 'setInputValueIfExists'),
         'restore': function(opening, 'restoreDraft'),
+        'draftChanged': function(opening, 'draftChanged'),
         'paste': function(opening, 'showPasteModal'),
         'header': function(opening, 'getHeaderDocDate'),
         'clear': function(quality, 'clearFilters'),
@@ -63,7 +64,7 @@ const boot={Modal:class{show(){}hide(){}}};boot.Modal.getInstance=()=>new boot.M
 const ctx={console,document:{getElementById:node,addEventListener(){}},bootstrap:boot,WMS:{api:{getRaw:()=>Promise.resolve({status:'success',material:{id:1,code:'M1',name:'物料',expiry_date:fixtureDate}}),post:()=>Promise.resolve({material:{id:1,expiry_date:fixtureDate}})}},
  setTimeout:fn=>timers.push(fn),setQuickSelectValue(){},loadEditMaterialImages(){},showToast(){},
  readDraft:()=>fixtureDraft,hideDraftBanner(){},syncSelectedFlags(){},renderRows(){},invalidatePasteLookup(){},
- loadSnapshot(){ctx.lastFilters=ctx.getFilters();},draftRestoring:false,rows:[],selectedFlags:[],addForm:node('addForm')};
+ loadSnapshot(){ctx.lastFilters=ctx.getFilters();},draftHeaderBaseline:undefined,draftRestoring:false,rows:[],selectedFlags:[],addForm:node('addForm')};
 ctx.window=ctx;vm.createContext(ctx);for(const code of Object.values(p.sources))if(code)vm.runInContext(code,ctx);
 const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
 function seed(id,v='2025-02-03'){node(id)._flatpickr.setDate(v,false,'Y-m-d');}

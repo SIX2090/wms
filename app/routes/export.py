@@ -29,6 +29,7 @@ from models import (
     PurchaseRequestItem, Warehouse,
 )
 from services.document_filters import (
+    _apply_exact_material_filter,
     _apply_header_or_item_contract_filters, _apply_in_order_search, _apply_order_partner_text_filter,
     _apply_purchase_request_search, _apply_status_date_filters, _get_order_list_filters,
     _status_from_search_keyword,
@@ -200,6 +201,7 @@ def register_export_routes(app):
         )
         query = _apply_status_date_filters(query, InOrder, status_filter, date_start, date_end)
         query = _apply_in_order_search(query, search)
+        query = _apply_exact_material_filter(query, InOrderItem, request.args)
         supplier_id = request.args.get('supplier_id', type=int) or 0
         # BUG-2026-08-29-003：与列表页一致，supplier_id 为空时按文本模糊匹配往来单位
         supplier_name_filter = (request.args.get('supplier_name') or '').strip()

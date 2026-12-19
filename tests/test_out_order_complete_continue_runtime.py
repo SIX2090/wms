@@ -51,7 +51,7 @@ function response(stage){const outcome=p.scenario;const status=outcome==='comple
 (async()=>{
  let click;
  if(p.nextEntry){const control=buttons.find(n=>n.attrs.onclick==='submitForm(true, true)');assert(control,'form exposes save and add');click=()=>control.click();}
- else if(p.embedded){ctx.insertGlobalActionBar();const proxy=bar.children.find(n=>n.attrs['data-wms-save-complete-proxy']==='1');assert(proxy,'production toolbar has a primary proxy');assert.equal(proxy.title,'保存');click=()=>proxy.click();}
+ else if(p.embedded){ctx.insertGlobalActionBar();const proxy=bar.children.find(n=>n.attrs['data-wms-save-complete-proxy']==='1');assert(proxy,'production toolbar has a primary proxy');assert.equal(proxy.title,'完成领料');click=()=>proxy.click();}
  else if(p.kind==='normal'){assert(primary);click=()=>primary.click();}
  else if(p.kind==='other')click=()=>ctx.handleOtherOrderToolbar('save');
  else {assert(primary);click=()=>primary.click();}

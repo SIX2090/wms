@@ -153,9 +153,11 @@ async function exercise(browser,fixture,migrated){
   const id=i+1,detail='/'+family+'/'+id,action=detail+'/complete';
   await page.goto(fixture.origin+(family==='out_order'?'/other_out_order/add':'/in_order/add')+'?order_id='+id+'&embedded=1');
   await page.locator('[name="remark"]').fill('同场景草稿-'+label+'-'+i);
-  const control=migrated?page.getByRole('button',{name:/^[\s\uE000-\uF8FF]*保存$/u}):await ordinarySaveControl(page);
+  const control=migrated?page.locator('button[data-wms-save-complete]:visible, button[data-wms-save-complete-proxy]:visible'):await ordinarySaveControl(page);
   if(migrated){
    check(await control.count()===1,'Expected one save-and-post control');
+   const expectedPostingLabel=family==='in_order'?'确认入库':'确认出库';
+   check((await control.innerText()).trim()===expectedPostingLabel,'Unexpected posting label');
    check(await control.getAttribute('data-wms-save-complete')!==null ||
          await control.getAttribute('data-wms-save-complete-proxy')!==null,'Missing stock posting action');
   }
