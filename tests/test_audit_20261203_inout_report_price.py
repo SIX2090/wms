@@ -37,22 +37,16 @@ def test_aud003b_inout_export_price_switch_contract_ast():
 
 
 @contextlib.contextmanager
-def _isolated_ctx():
+def _isolated_ctx(monkeypatch):
     from scripts.verify_db_guard import require_isolated_test_runtime
     require_isolated_test_runtime()
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
     import app as w
-    from flask import g
     from werkzeug.security import generate_password_hash
 
-    w.app.config['TESTING'] = True
-    w.app.config['WTF_CSRF_ENABLED'] = False
-    if not getattr(w.app, '_aud003b_clear_login_user', False):
-        @w.app.before_request
-        def _clear_login_user():
-            g.pop('_login_user', None)
-        w.app._aud003b_clear_login_user = True
+    monkeypatch.setitem(w.app.config, 'TESTING', True)
+    monkeypatch.setitem(w.app.config, 'WTF_CSRF_ENABLED', False)
 
     with w.app.app_context():
         w.db.drop_all()
@@ -109,30 +103,37 @@ def _isolated_ctx():
         ])
         w.db.session.commit()
 
-        def _client(uid):
-            c = w.app.test_client()
-            with c.session_transaction() as sess:
-                sess['_user_id'] = str(uid)
-                sess['_fresh'] = True
-            return c
+        ids = {'wh_id': wh.id, 'admin_id': admin_u.id, 'fin_id': fin_u.id}
 
-        yield w, _client, {'wh_id': wh.id, 'admin_id': admin_u.id, 'fin_id': fin_u.id}
-        w.db.session.remove()
+    # Leave the setup app context so each request gets a fresh Flask g.
+    def _client(uid):
+        c = w.app.test_client()
+        with c.session_transaction() as sess:
+            sess['_user_id'] = str(uid)
+            sess['_fresh'] = True
+        return c
+
+    try:
+        yield w, _client, ids
+    finally:
+        with w.app.app_context():
+            w.db.session.remove()
 
 
 @pytest.mark.skipif(not _IS_LINUX, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
 @pytest.mark.parametrize('endpoint', ['/report/inout/print', '/report/inout/export'])
-def test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on(endpoint):
+def test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on(endpoint, monkeypatch):
     """验证真实 0 金额与非零金额样本在价格开关关/开两种状态下的 Excel 单元格实际值。"""
     from openpyxl import load_workbook
 
-    with _isolated_ctx() as (w, make_client, ids):
+    with _isolated_ctx(monkeypatch) as (w, make_client, ids):
         admin_c = make_client(ids['admin_id'])
         fin_c = make_client(ids['fin_id'])
 
         # 1) 关闭价格（默认 '0'）：金额单元格必须留空 None，不能写成 0
-        w.set_system_setting('price_dimension_enabled', '0')
-        w.db.session.commit()
+        with w.app.app_context():
+            w.set_system_setting('price_dimension_enabled', '0')
+            w.db.session.commit()
         resp_off = admin_c.get(f"{endpoint}?warehouse_id={ids['wh_id']}")
         assert resp_off.status_code == 200
         wb_off = load_workbook(io.BytesIO(resp_off.data))
@@ -151,8 +152,9 @@ def test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on(endpoi
         assert in_fin['IN-PAID-01'][8] is None
 
         # 2) 开启价格（'1'）：真实 0 元保留 0，非零金额保留原值
-        w.set_system_setting('price_dimension_enabled', '1')
-        w.db.session.commit()
+        with w.app.app_context():
+            w.set_system_setting('price_dimension_enabled', '1')
+            w.db.session.commit()
         resp_on = admin_c.get(f"{endpoint}?warehouse_id={ids['wh_id']}")
         assert resp_on.status_code == 200
         wb_on = load_workbook(io.BytesIO(resp_on.data))
