@@ -166,8 +166,20 @@ def test_purchase_in_detail_menus_permissions_and_print_contracts():
     assert 'id="order_no"' in rv_html
     assert 'id="source_mode"' in rv_html
     assert 'id="hasReturn"' in rv_html
-    assert 'id="summaryReturnedQuantity"' in rv_html
-    assert 'id="summaryNetQuantity"' in rv_html
+    from tests.test_detail_report_layout_cleanup_20261209 import _render_report
+
+    # Check the actual Jinja output, not its pre-loop implementation.
+    for enabled in (False, True):
+        rendered = _render_report('purchase_in_detail', price_dimension_enabled=enabled)
+        for identifier in ('summaryQuantity', 'summaryReturnedQuantity', 'summaryNetQuantity'):
+            quantity = rendered.select_one(f'#summaryCards [data-report-quantity-card][hidden] #{identifier}')
+            assert quantity is not None and not quantity.get_text(strip=True)
+            assert len(rendered.select(f'#{identifier}')) == 1
+        amount = rendered.select_one('#reportAmountCard')
+        assert amount is not None and amount.has_attr('hidden') is (not enabled)
+    inventory = _render_report('inventory', price_dimension_enabled=True)
+    assert inventory.select_one('#summaryCards #summaryQuantity') is not None
+    assert inventory.select_one('#summaryReturnedQuantity, #summaryNetQuantity') is None
 
     preview_py = _read_text('app/services/report_print_preview.py')
     assert "'purchase_in_detail'" in preview_py

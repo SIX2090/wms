@@ -158,10 +158,13 @@ def test_saving_untouched_check_does_not_count_default_quantity(bom_case):
 
 
 def test_report_unit_totals_remain_readable_without_unbounded_cards():
-    css = (ROOT / 'app/templates/report_view.html').read_text(encoding='utf-8')
-    rule = re.search(r'\.summary-value\s*\{([^}]+)', css).group(1)
-    assert 'overflow-y: auto' in rule
-    assert 'max-height:' in rule
+    source = (ROOT / 'app/templates/report_view.html').read_text(encoding='utf-8')
+    rule = re.search(r'\.summary-value\s*\{([^}]+)', source).group(1)
+    # Single-unit values can wrap on narrow screens; do not reintroduce
+    # scrolling cards or truncate them. Mixed values are tested in the runtime.
+    assert 'overflow-wrap: anywhere' in rule
+    assert not re.search(r'(?:overflow(?:-[xy])?\s*:\s*(?:auto|scroll|hidden)|\bmax-height\s*:)', rule)
+    assert re.search(r'#summaryCards\[hidden\],\s*#summaryCards\s*>\s*\[hidden\]\s*\{\s*display\s*:\s*none\s*;', source)
 
 
 def test_sales_outbound_detail_does_not_claim_requisition(bom_case):
