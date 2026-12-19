@@ -16,6 +16,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.factory.wms.data.model.UnitTotal
+import com.factory.wms.util.formatQuantity
 import com.factory.wms.data.model.*
 import com.factory.wms.ui.screens.*
 import com.factory.wms.ui.theme.WmsTheme
@@ -97,16 +99,16 @@ class NativeSummaryLayoutTest(private val fontScale: Float, private val quantity
     }
 
     @Test fun inOutSummaryStaysComplete() = checkQuantities(
-        expected = { q, _ -> listOf(formatQty(q)) }
-    ) { q, _ -> InOutSummaryContent(InOutDetailSummary(1, q, q)) }
+        expected = { q, unit -> listOf(formatQuantity(q) + " " + unit) }
+    ) { q, unit -> InOutSummaryContent(InOutDetailSummary(1, q, q, inUnitsData = listOf(UnitTotal(unit, q)), outUnitsData = listOf(UnitTotal(unit, q)))) }
 
     @Test fun dailySummaryStaysComplete() = checkQuantities(
-        expected = { q, _ -> listOf(formatQty(q)) }
-    ) { q, _ -> DailyReportSummaryContent(DailyReportSummary(1, 2, q, 0.0)) }
+        expected = { q, unit -> listOf(formatQuantity(q) + " " + unit) }
+    ) { q, unit -> DailyReportSummaryContent(DailyReportSummary(1, 2, q, 0.0, unitTotalsData = listOf(UnitTotal(unit, q)))) }
 
     @Test fun stockDailySummaryStaysComplete() = checkQuantities(
-        expected = { q, _ -> listOf(formatQty(q)) }
-    ) { q, _ -> StockDailySummaryContent(StockDailySummary(1, 2, 3, q)) }
+        expected = { q, unit -> listOf(formatQuantity(q) + " " + unit) }
+    ) { q, unit -> StockDailySummaryContent(StockDailySummary(1, 2, 3, q, unitTotalsData = listOf(UnitTotal(unit, q)))) }
 
     @Test fun ledgerSummaryStaysComplete() = checkQuantities(
         expected = { q, _ -> listOf(formatQty(q)) }

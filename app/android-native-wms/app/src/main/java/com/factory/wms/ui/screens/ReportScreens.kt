@@ -1,6 +1,6 @@
 package com.factory.wms.ui.screens
 
-import com.factory.wms.data.model.quantityLabel
+import com.factory.wms.data.model.singleReportQuantityLabel
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.stableOccurrenceKey
 import com.factory.wms.ui.theme.readableOn
@@ -319,17 +319,17 @@ internal fun DailyReportItemRow(
 internal fun DailyReportSummaryContent(summary: DailyReportSummary) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val quantity = summary.unitTotalsData.quantityLabel(summary.unitTotals) ?: formatQty(summary.quantity)
+    val quantity = summary.unitTotalsData.singleReportQuantityLabel(summary.unitTotals)
     val valueStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val measured = measurer.measure(quantity, style = valueStyle, softWrap = false).size.width
-        val inline = density.fontScale <= 1.3f && measured < with(density) { ((maxWidth - 48.dp) / 3).toPx() }
+        val measured = quantity?.let { measurer.measure(it, style = valueStyle, softWrap = false).size.width } ?: 0
+        val inline = quantity == null || (density.fontScale <= 1.3f && measured < with(density) { ((maxWidth - 48.dp) / 3).toPx() })
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (inline) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     SummaryCell("单据", "${summary.orderCount}", modifier = Modifier.weight(1f))
                     SummaryCell("明细", "${summary.itemCount}", modifier = Modifier.weight(1f))
-                    SummaryCell("总数量", quantity, modifier = Modifier.weight(1f))
+                    quantity?.let { SummaryCell("总数量", it, modifier = Modifier.weight(1f)) }
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -337,7 +337,7 @@ internal fun DailyReportSummaryContent(summary: DailyReportSummary) {
                     SummaryCell("明细", "${summary.itemCount}", modifier = Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SummaryCell("总数量", quantity, modifier = Modifier.weight(1f))
+                    quantity?.let { SummaryCell("总数量", it, modifier = Modifier.weight(1f)) }
                 }
             }
         }

@@ -19,9 +19,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.factory.wms.data.model.InOutDetailSummary
+import com.factory.wms.data.model.UnitTotal
 import com.factory.wms.ui.screens.InOutSummaryContent
 import com.factory.wms.ui.theme.WmsTheme
-import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.viewmodel.report.InOutDirection
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -87,43 +87,43 @@ class InOutSummaryDirectionTest {
     @Test fun allDirectionShowsCountInboundAndOutbound() {
         renderSummary {
             InOutSummaryContent(
-                summary = InOutDetailSummary(totalCount = 14, totalInQuantity = 25.0, totalOutQuantity = 18.5),
+                summary = InOutDetailSummary(totalCount = 14, totalInQuantity = 25.0, totalOutQuantity = 18.5, inUnitsData = listOf(UnitTotal("件", 25.0)), outUnitsData = listOf(UnitTotal("件", 18.5))),
                 direction = InOutDirection.ALL
             )
         }
         compose.onNodeWithText("笔数").assertIsDisplayed()
         compose.onNodeWithText("14").assertIsDisplayed()
         compose.onNodeWithText("入库合计").assertIsDisplayed()
-        compose.onNodeWithText(formatQty(25.0)).assertIsDisplayed()
+        compose.onNodeWithText("25 件").assertIsDisplayed()
         compose.onNodeWithText("出库合计").assertIsDisplayed()
-        compose.onNodeWithText(formatQty(18.5)).assertIsDisplayed()
+        compose.onNodeWithText("18.5 件").assertIsDisplayed()
     }
 
     @Test fun inboundDirectionHidesOutboundTotal() {
         renderSummary {
             InOutSummaryContent(
-                summary = InOutDetailSummary(totalCount = 7, totalInQuantity = 25.0, totalOutQuantity = 0.0),
+                summary = InOutDetailSummary(totalCount = 7, totalInQuantity = 25.0, totalOutQuantity = 0.0, inUnitsData = listOf(UnitTotal("件", 25.0))),
                 direction = InOutDirection.IN
             )
         }
         compose.onNodeWithText("笔数").assertIsDisplayed()
         compose.onNodeWithText("7").assertIsDisplayed()
         compose.onNodeWithText("入库合计").assertIsDisplayed()
-        compose.onNodeWithText(formatQty(25.0)).assertIsDisplayed()
+        compose.onNodeWithText("25 件").assertIsDisplayed()
         compose.onNodeWithText("出库合计").assertDoesNotExist()
     }
 
     @Test fun outboundDirectionHidesInboundTotal() {
         renderSummary {
             InOutSummaryContent(
-                summary = InOutDetailSummary(totalCount = 7, totalInQuantity = 0.0, totalOutQuantity = 25.0),
+                summary = InOutDetailSummary(totalCount = 7, totalInQuantity = 0.0, totalOutQuantity = 25.0, outUnitsData = listOf(UnitTotal("件", 25.0))),
                 direction = InOutDirection.OUT
             )
         }
         compose.onNodeWithText("笔数").assertIsDisplayed()
         compose.onNodeWithText("7").assertIsDisplayed()
         compose.onNodeWithText("出库合计").assertIsDisplayed()
-        compose.onNodeWithText(formatQty(25.0)).assertIsDisplayed()
+        compose.onNodeWithText("25 件").assertIsDisplayed()
         compose.onNodeWithText("入库合计").assertDoesNotExist()
     }
 
@@ -131,12 +131,12 @@ class InOutSummaryDirectionTest {
         val bigQty = 12345678.5
         renderSummary(fontScale = 2f) {
             InOutSummaryContent(
-                summary = InOutDetailSummary(totalCount = 99, totalInQuantity = bigQty, totalOutQuantity = 0.0),
+                summary = InOutDetailSummary(totalCount = 99, totalInQuantity = bigQty, totalOutQuantity = 0.0, inUnitsData = listOf(UnitTotal("件", bigQty))),
                 direction = InOutDirection.IN
             )
         }
         assertTextNoOverflow("入库合计")
-        assertTextNoOverflow(formatQty(bigQty))
+        assertTextNoOverflow("12345678.5 件")
         compose.onNodeWithText("出库合计").assertDoesNotExist()
     }
 
@@ -144,12 +144,26 @@ class InOutSummaryDirectionTest {
         val bigQty = 12345678.5
         renderSummary(fontScale = 2f) {
             InOutSummaryContent(
-                summary = InOutDetailSummary(totalCount = 88, totalInQuantity = 0.0, totalOutQuantity = bigQty),
+                summary = InOutDetailSummary(totalCount = 88, totalInQuantity = 0.0, totalOutQuantity = bigQty, outUnitsData = listOf(UnitTotal("件", bigQty))),
                 direction = InOutDirection.OUT
             )
         }
         assertTextNoOverflow("出库合计")
-        assertTextNoOverflow(formatQty(bigQty))
+        assertTextNoOverflow("12345678.5 件")
         compose.onNodeWithText("入库合计").assertDoesNotExist()
     }
+    @Test fun mixedUnitsNeverRenderAggregatesOrJoinedZeros() {
+        renderSummary {
+            InOutSummaryContent(
+                InOutDetailSummary(14, 30.0, 0.0,
+                    inUnitsData = listOf(UnitTotal("件", 20.0), UnitTotal("包", 10.0)),
+                    outUnitsData = listOf(UnitTotal("件", 0.0), UnitTotal("包", 0.0)))
+            )
+        }
+        compose.onNodeWithText("14").assertIsDisplayed()
+        compose.onNodeWithText("入库合计").assertDoesNotExist()
+        compose.onNodeWithText("出库合计").assertDoesNotExist()
+        compose.onNodeWithText("30").assertDoesNotExist()
+    }
+
 }

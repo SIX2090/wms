@@ -1,6 +1,6 @@
 package com.factory.wms.ui.screens
 
-import com.factory.wms.data.model.quantityLabel
+import com.factory.wms.data.model.singleReportQuantityLabel
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
@@ -495,31 +495,27 @@ internal fun InOutSummaryContent(
     summary: InOutDetailSummary,
     direction: InOutDirection = InOutDirection.ALL
 ) {
+    val inbound = if (direction != InOutDirection.OUT) {
+        summary.inUnitsData.singleReportQuantityLabel(summary.inUnits)
+    } else null
+    val outbound = if (direction != InOutDirection.IN) {
+        summary.outUnitsData.singleReportQuantityLabel(summary.outUnits)
+    } else null
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        when (direction) {
-            InOutDirection.ALL -> {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
-                    InOutSummaryCell("入库合计", summary.inUnitsData.quantityLabel(summary.inUnits) ?: formatQty(summary.totalInQuantity), Success, modifier = Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InOutSummaryCell("出库合计", summary.outUnitsData.quantityLabel(summary.outUnits) ?: formatQty(summary.totalOutQuantity), Error, modifier = Modifier.weight(1f))
-                }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
+            if (inbound != null) {
+                InOutSummaryCell("入库合计", inbound, Success, modifier = Modifier.weight(1f))
+            } else if (outbound != null) {
+                InOutSummaryCell("出库合计", outbound, Error, modifier = Modifier.weight(1f))
             }
-            InOutDirection.IN -> {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
-                    InOutSummaryCell("入库合计", summary.inUnitsData.quantityLabel(summary.inUnits) ?: formatQty(summary.totalInQuantity), Success, modifier = Modifier.weight(1f))
-                }
-            }
-            InOutDirection.OUT -> {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InOutSummaryCell("笔数", "${summary.totalCount}", modifier = Modifier.weight(1f))
-                    InOutSummaryCell("出库合计", summary.outUnitsData.quantityLabel(summary.outUnits) ?: formatQty(summary.totalOutQuantity), Error, modifier = Modifier.weight(1f))
-                }
+        }
+        if (inbound != null && outbound != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                InOutSummaryCell("出库合计", outbound, Error, modifier = Modifier.weight(1f))
             }
         }
     }

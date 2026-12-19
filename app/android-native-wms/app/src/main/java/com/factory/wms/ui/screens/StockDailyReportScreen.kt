@@ -1,6 +1,6 @@
 package com.factory.wms.ui.screens
 
-import com.factory.wms.data.model.quantityLabel
+import com.factory.wms.data.model.singleReportQuantityLabel
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.theme.readableOn
 import androidx.compose.ui.graphics.compositeOver
@@ -374,7 +374,9 @@ internal fun StockDailySummaryContent(summary: StockDailySummary) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StockDailySummaryCell("零库存", "${summary.zeroMaterials}", modifier = Modifier.weight(1f))
-            StockDailySummaryCell("合计数量", summary.unitTotalsData.quantityLabel(summary.unitTotals) ?: formatQty(summary.totalQuantity), modifier = Modifier.weight(1f))
+            summary.unitTotalsData.singleReportQuantityLabel(summary.unitTotals)?.let {
+                StockDailySummaryCell("合计数量", it, modifier = Modifier.weight(1f))
+            }
         }
     }
 }
