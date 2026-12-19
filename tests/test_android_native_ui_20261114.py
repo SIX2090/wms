@@ -123,25 +123,28 @@ def test_report_summaries_wrap_without_competing_for_one_row():
         body = function(source, name)
         assert "Column(" in body
         if filename == "ReportScreens.kt":
-            assert "measurer.measure(quantity" in body
+            assert "summary.unitTotalsData.singleReportQuantityLabel(summary.unitTotals)" in body
+            assert "quantity?.let { measurer.measure(it, style = valueStyle, softWrap = false)" in body
+            assert "density.fontScale <= 1.3f && measured <" in body
             assert "if (inline)" in body and "} else {" in body
+            for required in ("单据", "明细"):
+                assert body.count(f'SummaryCell("{required}",') == 2
+            assert body.count('quantity?.let { SummaryCell("总数量", it,') == 2
+            assert body.count("Row(Modifier.fillMaxWidth()") == 3
             assert body.count("modifier = Modifier.weight(1f)") == count * 2
         elif filename == "InOutDetailReportScreen.kt":
-            assert "when (direction)" in body
-            all_seg = body.split("InOutDirection.ALL -> {", 1)[1].split("InOutDirection.IN -> {", 1)[0]
-            in_seg = body.split("InOutDirection.IN -> {", 1)[1].split("InOutDirection.OUT -> {", 1)[0]
-            out_seg = body.split("InOutDirection.OUT -> {", 1)[1]
-            assert all_seg.count("Row(Modifier.fillMaxWidth()") == 2
-            assert all_seg.count("modifier = Modifier.weight(1f)") == count
-            assert in_seg.count("Row(Modifier.fillMaxWidth()") == 1
-            assert in_seg.count("modifier = Modifier.weight(1f)") == 2
-            assert '"入库合计"' in in_seg and '"出库合计"' not in in_seg
-            assert out_seg.count("Row(Modifier.fillMaxWidth()") == 1
-            assert out_seg.count("modifier = Modifier.weight(1f)") == 2
-            assert '"出库合计"' in out_seg and '"入库合计"' not in out_seg
+            # Two rows when both totals qualify; a single first row otherwise,
+            # always retaining the count. Direction and omission tested separately.
+            assert body.count("Row(Modifier.fillMaxWidth()") == 2
+            assert body.count('InOutSummaryCell("笔数", "${summary.totalCount}",') == 1
+            assert "if (inbound != null && outbound != null)" in body
+            assert body.count("modifier = Modifier.weight(1f)") == count + 1
         else:
             assert body.count("Row(Modifier.fillMaxWidth()") == 2
             assert body.count("modifier = Modifier.weight(1f)") == count
+            if filename == "StockDailyReportScreen.kt":
+                assert "summary.unitTotalsData.singleReportQuantityLabel(summary.unitTotals)?.let" in body
+                assert 'StockDailySummaryCell("合计数量", it,' in body
         assert "quantityDisplayText(value)" in source
         assert "containerColor = Primary.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.background)" in source
 

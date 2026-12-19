@@ -159,11 +159,20 @@ def test_T7_home_entry_card():
 
 def test_T8_version_bumped():
     src = _read(GRADLE)
-    # 版本号随每次发版递增（BUG-2026-09-14-027）：当前基线 132/3.10.6，
-    # 该功能首次发布于 26/3.9.2；后续递增版本号时同步更新本基线。
-    assert 'versionCode = 134' in src, 'versionCode 未递增（无法覆盖安装，BUG-2026-09-14-027）'
-    assert 'versionName = "3.10.8"' in src
+    # 135/3.10.9 was already distributed. Check the real Gradle assignments,
+    # not a comment or a release-specific string that breaks every next update.
+    codes = re.findall(r'^\s*versionCode\s*=\s*(\d+)\s*$', src, re.M)
+    names = re.findall(r'^\s*versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$', src, re.M)
+    assert len(codes) == len(names) == 1, '必须明确配置一个 Android 版本'
+    assert int(codes[0]) >= 135, '不能倒退到已发布 135 以下'
+    assert tuple(map(int, names[0].split('.'))) >= (3, 10, 9), '版本名称不能低于已发布版本'
+    # Adjacent versions with the existing 3.10 numbering remain coherent.
+    v = tuple(map(int, names[0].split('.')))
+    if v[:2] == (3, 10):
+        assert int(codes[0]) == 126 + v[2], '版本编号和名称须同步递增'
     assert 'AI-MOB-LDG-F01' in src, '版本 changelog 注释缺失'
+    # Global tag/APK collision and incompatible updates remain separately
+    # enforced by test_android_update_release.py and the release pipeline.
 
 
 def test_T9_jvm_test_exists():

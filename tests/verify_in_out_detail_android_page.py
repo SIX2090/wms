@@ -121,13 +121,22 @@ check("T4b 方向三 chips（全部/入库/出库）",
 check("T4c 开始后翻禁越结束、结束后翻禁越今天",
       "nextEnabled = uiState.startDate < uiState.endDate" in screen
       and "nextEnabled = uiState.endDate < todayStr" in screen)
-check("T4d 汇总卡三格（笔数/入库合计/出库合计）并按筛选方向隐藏反向合计",
-      'InOutSummaryCell("笔数"' in screen and 'InOutSummaryCell("入库合计"' in screen
-      and 'InOutSummaryCell("出库合计"' in screen
-      and 'InOutSummaryContent(summary, uiState.direction)' in screen
-      and 'when (direction)' in screen
-      and 'InOutDirection.IN ->' in screen
-      and 'InOutDirection.OUT ->' in screen)
+summary_body = _kotlin_function_body(screen, "InOutSummaryContent")
+direction_tests = (TEST / "InOutSummaryDirectionTest.kt").read_text(encoding="utf-8")
+mixed_test = _kotlin_function_body(direction_tests, "mixedUnitsNeverRenderAggregatesOrJoinedZeros")
+check("T4d 保留笔数；按方向显示单单位合计，混单位不显示合计",
+      'InOutSummaryContent(summary, uiState.direction)' in screen
+      and 'InOutSummaryCell("笔数", "${summary.totalCount}",' in summary_body
+      and re.search(r"direction != InOutDirection\.OUT\) \{\s*"
+                    r"summary\.inUnitsData\.singleReportQuantityLabel\(summary\.inUnits\)\s*\} else null", summary_body)
+      and re.search(r"direction != InOutDirection\.IN\) \{\s*"
+                    r"summary\.outUnitsData\.singleReportQuantityLabel\(summary\.outUnits\)\s*\} else null", summary_body)
+      and re.search(r'if \(inbound != null\) \{\s*InOutSummaryCell\("入库合计", inbound,', summary_body)
+      and re.search(r'else if \(outbound != null\) \{\s*InOutSummaryCell\("出库合计", outbound,', summary_body)
+      and 'if (inbound != null && outbound != null)' in summary_body
+      and 'compose.onNodeWithText("14").assertIsDisplayed()' in mixed_test
+      and 'compose.onNodeWithText("入库合计").assertDoesNotExist()' in mixed_test
+      and 'compose.onNodeWithText("出库合计").assertDoesNotExist()' in mixed_test)
 check("T4e 空态区分过滤/无流水两种文案",
       "该范围内无出入库流水" in screen and "未找到匹配流水" in screen)
 check("T4f 数量带符号着色（出库 -红 / 入库 +绿 / 区分入库更正）",

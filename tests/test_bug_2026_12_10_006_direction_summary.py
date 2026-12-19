@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -72,25 +73,30 @@ def test_android_inout_summary_respects_selected_direction():
 
     body = _kotlin_function_body(screen_src, "InOutSummaryContent")
     assert "direction: InOutDirection = InOutDirection.ALL" in body
-    assert "when (direction)" in body
-
-    all_seg = body.split("InOutDirection.ALL -> {", 1)[1].split("InOutDirection.IN -> {", 1)[0]
-    in_seg = body.split("InOutDirection.IN -> {", 1)[1].split("InOutDirection.OUT -> {", 1)[0]
-    out_seg = body.split("InOutDirection.OUT -> {", 1)[1]
-
-    assert '"笔数"' in all_seg and '"入库合计"' in all_seg and '"出库合计"' in all_seg
-    assert '"笔数"' in in_seg and '"入库合计"' in in_seg and '"出库合计"' not in in_seg
-    assert '"笔数"' in out_seg and '"出库合计"' in out_seg and '"入库合计"' not in out_seg
+    for name, other, units in (("inbound", "OUT", "in"), ("outbound", "IN", "out")):
+        assert re.search(
+            rf"val {name} = if \(direction != InOutDirection\.{other}\) \{{\s*"
+            rf"summary\.{units}UnitsData\.singleReportQuantityLabel\(summary\.{units}Units\)"
+            r"\s*\} else null", body,
+        )
+    assert 'InOutSummaryCell("笔数", "${summary.totalCount}",' in body
+    assert re.search(r'if \(inbound != null\) \{\s*InOutSummaryCell\("入库合计", inbound,', body)
+    assert re.search(r'else if \(outbound != null\) \{\s*InOutSummaryCell\("出库合计", outbound,', body)
+    assert re.search(r'if \(inbound != null && outbound != null\) \{\s*Row\([^\n]+\n'
+                     r'\s*InOutSummaryCell\("出库合计", outbound,', body)
 
     kt_test_src = ANDROID_DIRECTION_TEST.read_text(encoding="utf-8")
-    for expected in (
-        "InOutDirection.ALL",
-        "InOutDirection.IN",
-        "InOutDirection.OUT",
-        'compose.onNodeWithText("出库合计").assertDoesNotExist()',
-        'compose.onNodeWithText("入库合计").assertDoesNotExist()',
+    for test_name, labels in (
+        ("allDirectionShowsCountInboundAndOutbound", {"入库合计": "assertIsDisplayed", "出库合计": "assertIsDisplayed"}),
+        ("inboundDirectionHidesOutboundTotal", {"入库合计": "assertIsDisplayed", "出库合计": "assertDoesNotExist"}),
+        ("outboundDirectionHidesInboundTotal", {"入库合计": "assertDoesNotExist", "出库合计": "assertIsDisplayed"}),
+        ("mixedUnitsNeverRenderAggregatesOrJoinedZeros", {"入库合计": "assertDoesNotExist", "出库合计": "assertDoesNotExist"}),
     ):
-        assert expected in kt_test_src
+        tested = _kotlin_function_body(kt_test_src, test_name)
+        count = '14' if test_name.startswith('mixedUnits') else '笔数'
+        assert f'compose.onNodeWithText("{count}").assertIsDisplayed()' in tested
+        for label, assertion in labels.items():
+            assert f'compose.onNodeWithText("{label}").{assertion}()' in tested
 
 
 def test_return_quality_summary_hides_opposite_direction_breakdown():
