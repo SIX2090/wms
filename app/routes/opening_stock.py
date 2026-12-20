@@ -26,7 +26,7 @@ from core.settings import location_management_enabled, price_dimension_enabled
 from db import db
 from models import Material, OpeningStock, OpeningStockDoc, Warehouse
 from services.document_line_values import is_future_date
-from services.mobile_payloads import api_json_success, api_material_payload
+from services.mobile_payloads import api_json_success, api_material_payload, build_material_locations_map
 from services.opening_lines import (
     _apply_opening_stock_balance, _opening_stock_negative_hint, _opening_stock_normalize_items,
     _opening_stock_payload_from_request, _opening_stock_preserve_validated_line,
@@ -1194,11 +1194,14 @@ def register_opening_stock_routes(app):
         # 大小写不敏感匹配（与原前端 materialData.find 的 toLowerCase 比较同口径，
         # 粘贴来源的大小写差异不应导致"物料不存在"误报）
         lowered = [code.lower() for code in codes]
-        materials = Material.query.filter(db.func.lower(Material.code).in_(lowered)).all()
+        materials = Material.query.options(joinedload(Material.unit)).filter(
+            db.func.lower(Material.code).in_(lowered)).all()
+        locations_map = (build_material_locations_map([m.id for m in materials])
+                         if location_management_enabled() else None)
         found_lowered = {(m.code or '').lower() for m in materials}
         missing = [code for code, low in zip(codes, lowered) if low not in found_lowered]
         return api_json_success({
-            'items': [api_material_payload(m) for m in materials],
+            'items': [api_material_payload(m, locations_map=locations_map) for m in materials],
             'missing': missing,
         })
 

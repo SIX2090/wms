@@ -4,6 +4,7 @@ import re
 from flask import jsonify, request
 from flask_login import current_user
 from sqlalchemy import case
+from sqlalchemy.orm import joinedload
 
 from core.auth import get_bearer_user
 from core.responses import api_error, api_json_error
@@ -39,7 +40,7 @@ def register_material_lookup_routes(
         _q = Material.query
         if _sf is not None:
             _q = _q.filter(_sf)
-        materials = _q.order_by(Material.code.asc()).limit(1000).all()
+        materials = _q.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(1000).all()
         # BUG-2026-09-10-004：库位分布批量预取——原实现逐物料查 LocationInventory，
         # 1000 条物料即 1000 次库位查询（N+1）；现合并为一次 IN 分组查询。
         _locations_map = (
@@ -107,7 +108,7 @@ def register_material_lookup_routes(
         # 调用方据此知晓"全部命中 N 条、本次返回前 100 条"，不得把默认上限当全量。
         filtered = query.order_by(Material.code.asc())
         total = query.order_by(None).count()
-        materials = filtered.limit(MATERIAL_SEARCH_API_LIMIT).all()
+        materials = filtered.options(joinedload(Material.unit)).limit(MATERIAL_SEARCH_API_LIMIT).all()
         # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
         _wh_obj, _wh_raw = None, (params.warehouse or '').strip()
         if _wh_raw or params.warehouse_id:

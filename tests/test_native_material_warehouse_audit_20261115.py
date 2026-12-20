@@ -44,13 +44,24 @@ class MaterialWarehouseContractTest(unittest.TestCase):
         class Column:
             def like(self, _): return self
             def asc(self): return self
+        unit = Column()
+        def joinedload(column):
+            self.assertIs(column, unit)
+            return ('joined', column)
         class Query:
+            loaded = None
+            def options(self, option):
+                self.loaded = option
+                return self
             def filter(self, *_): return self
             def filter_by(self, **_): return self
             def order_by(self, *_): return self
             def count(self): return 1
             def limit(self, _): return self
-            def all(self): return [material]
+            def all(self):
+                if self.loaded != ('joined', unit):
+                    raise AssertionError('batch material lookup must load the unit')
+                return [material]
             def first(self): return material
         def validate(value, warehouse_id=None):
             if warehouse_id is not None:
@@ -58,7 +69,8 @@ class MaterialWarehouseContractTest(unittest.TestCase):
             return (SimpleNamespace(id={'A':1,'B':2}[value],name=value,code=value),None) if value in ('A','B') else (None,'仓库不存在或已停用')
         def payload(item, warehouse=None, **_):
             return {'code':item.code,'stock':{'A':7,'B':13}[warehouse.code] if warehouse else item.stock}
-        namespace = dict(request=request,jsonify=jsonify,re=re,Material=SimpleNamespace(query=Query(),
+        namespace = dict(request=request,jsonify=jsonify,re=re,joinedload=joinedload,
+            Material=SimpleNamespace(query=Query(),unit=unit,
             code=Column(),name=Column(),spec=Column(),brand=Column()),db=SimpleNamespace(or_=lambda *_:None),
             material_selectable_filter=lambda _:None,MATERIAL_SEARCH_API_LIMIT=100,
             validate_inventory_warehouse=validate,get_warehouse_stock_quantities=lambda _: {},
