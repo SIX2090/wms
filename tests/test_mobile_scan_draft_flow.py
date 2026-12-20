@@ -237,14 +237,31 @@ class TestScanDraftConfirm:
             assert job is not None, "确认后应发送打印任务"
 
     def test_confirm_out_deducts_stock(self, client):
+        from services.warehouse_stock_service import apply_opening_balance, verify_material_three_ledgers
+
+        def assert_balanced(expected):
+            ok, balances = verify_material_three_ledgers(m_id)
+            assert ok, balances
+            assert balances["one"] == balances["three"] == expected
+
         with app_module.app.app_context():
             m = _seed_material("M001", "物料A", stock=10)
             m_id = m.id
+            warehouse = app_module.Warehouse.query.filter_by(code="W001").one()
+            operator_id = app_module.User.query.filter_by(username="admin").one().id
+            ok, error = apply_opening_balance(m, 10, warehouse=warehouse, operator_id=operator_id)
+            assert ok, error
+            db.session.commit()
+            assert_balanced(10)
         resp = client.post(
             "/mobile/api/scan_batch_draft",
             json={"mode": "out", "lines": [{"material_code": "M001", "quantity": 3}]},
         )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
         order_id = resp.get_json()["data"]["order_id"]
+        with app_module.app.app_context():
+            assert db.session.get(app_module.OutOrder, order_id).status == "pending"
+            assert_balanced(10)
 
         confirm = client.post(
             f"/mobile/api/scan_draft_confirm/{order_id}",
@@ -256,6 +273,7 @@ class TestScanDraftConfirm:
             order = OutOrder.query.get(order_id)
             assert order.status == "completed"
             assert _stock_of(m_id) == 7
+            assert_balanced(7)
             job = PrintJob.query.filter_by(job_type="out_order", target_id=order_id).first()
             assert job is not None
 

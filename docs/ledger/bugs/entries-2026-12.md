@@ -2218,4 +2218,12 @@
 - 修复：控制器在原隔离容器存活期间用 docker exec 读取临时挂载，限定报告名称并拒绝链接，检查预期 XML 用例、浏览器提交号和截图完整性。导出异常单列告警、单独通知 PID 1，保留真实测试退出码。未修改容器网络、权限、数据库守卫或流水线阈值。
 - 同类点已排查：分片及变更测试 XML 和摘要、浏览器截图与 proof、verify 失败摘要及性能 JSON 共用此导出入口。仓库内其他业务出口不依赖该容器移交。
 - 回归：tests/test_ci_isolation_runner.py 的 test_controller_exports_live_tmpfs_before_ack、test_export_reports_checks_browser_proof_and_junit、test_container_parent_exports_reports_before_preserving_exit_code。旧控制器在模拟空移交时两次误确认，新控制器保留原退出码并移交 XML，另验缺件、截断、错误版本、链接和空报告。
-- 生效确认：2026-12-20 本地合成验收。目标提交的 Linux 归档、下载与内容核验待确认。本项仅影响 CI，不涉及生产重启。
+- 生效确认：2026-12-20 本地合成验收。提交 c3d3d44f8 的 WMS CI 50597952582 已上传 10 份归档，逐件下载核对 SHA256、JUnit XML、四张截图及浏览器提交号，15 个重点 Linux 节点均通过。本项仅影响 CI，不涉及生产重启。
+
+### BUG-2026-12-20-004: 手机扫码出库回归样本缺少期初流水
+
+- 触发与影响：test_confirm_out_deducts_stock 新建物料时给总账赋值 10，但未提供原仓期初流水。出库 3 后余额 7、累计流水 −3，导致测试日志出现三账告警，原断言仅看分仓可用量和打印任务。此缺口限于测试样本，未据此判断生产错账。
+- 修复：该用例复用 apply_opening_balance，明确合成默认仓和已有合成操作员。建账后、草稿保存后、确认后分别核对总账与流水为 10、10、7，并检查待确认状态。原单据完成、分仓余额及自动打印断言均保留。
+- 同类点已排查：检查扫码草稿及确认入口、移动端、原生接口、打印策略、脚本和对应测试。该模块仅本场景有非零初值，相关报表和销售夹具有对应流水。未改业务记账、打印或账号逻辑。
+- 回归：tests/test_mobile_scan_draft_flow.py 的 TestScanDraftConfirm.test_confirm_out_deducts_stock。保留新断言撤去建账时，草稿前总账 10、流水 0 即失败。隔离暂停外部操作时另测库位开、关两态，正式 Linux CI 继续验证打印任务。
+- 生效确认：仅测试修复，无需生产部署。目标提交 CI 待确认。
