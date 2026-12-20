@@ -1,5 +1,6 @@
 """Synthetic snapshot checks. No WMS application or database access."""
 from unittest.mock import patch
+from pathlib import Path
 import stat
 import pytest
 
@@ -18,7 +19,8 @@ def test_audit_test_capacity(tmp_path):
     assert set(first['parts']) == {'runtime', 'node-runtime', 'logs', 'source'}
     assert first['parts']['runtime']['bytes'] == 3
     for part in ('runtime', 'node-runtime'):
-        assert second['parts'][part]['identical_to'] == str(roots[0].resolve() / part)
+        assert second['parts'][part]['identical_to'] == str(roots[0].absolute() / part)
+        assert Path(second['parts'][part]['identical_to']).samefile(roots[0] / part)
         assert 'identical_to' not in other['parts'][part]
     assert second['parts']['source']['sha256'] is None
     assert second['parts']['logs']['sha256'] is None
@@ -41,3 +43,15 @@ def test_snapshot_rejects_links():
     for mode, attributes in [(stat.S_IFLNK, 0), (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT)]:
         with pytest.raises(ValueError):
             _check_entry(SimpleNamespace(st_mode=mode, st_file_attributes=attributes))
+
+
+def test_snapshot_restricted_ancestors(tmp_path):
+    # A restricted account can enumerate its own directory but cannot open
+    # arbitrary ancestors to get a canonical path from a Windows handle.
+    child = tmp_path / 'child'
+    child.mkdir()
+    with patch.object(Path, 'resolve', side_effect=PermissionError('parent')):
+        row, = audit_test_capacity([tmp_path], 0)
+        assert Path(row['path']).samefile(tmp_path)
+        with pytest.raises(ValueError, match='目录重复'):
+            audit_test_capacity([tmp_path, child / '..'], 0)

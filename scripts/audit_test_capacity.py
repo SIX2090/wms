@@ -49,13 +49,17 @@ def audit_test_capacity(snapshots, reserve, requested=0):
     originals = {}
     seen = set()
     for root in snapshots:
-        _check_entry(root.lstat())
-        path = root.resolve(strict=True)
-        if not path.is_dir() or path in seen:
+        # LPAC can stat its own files but cannot open arbitrary ancestors
+        # with GetFinalPathNameByHandle. Compare directory identities instead.
+        info = root.lstat()
+        _check_entry(info)
+        path = root.absolute()
+        identity = (info.st_dev, info.st_ino) if info.st_ino else path
+        if not stat.S_ISDIR(info.st_mode) or identity in seen:
             raise ValueError('目录重复或不存在')
-        seen.add(path)
+        seen.add(identity)
         free = shutil.disk_usage(path).free
-        row = {'path': str(path), 'free': free, 'created_or_changed': path.stat().st_ctime,
+        row = {'path': str(path), 'free': free, 'created_or_changed': info.st_ctime,
                'low_space': free < reserve + requested, 'parts': {}}
         for name in ('runtime', 'node-runtime', 'source', 'logs'):
             part = path / name
