@@ -20508,10 +20508,7 @@ def _share_pdf_money(value):
         return '¥0.00'
 
 def _share_pdf_qty(value):
-    try:
-        return f'{float(value or 0):.2f}'
-    except (TypeError, ValueError):
-        return '0.00'
+    return format_quantity(value, min_decimals=2) or '0.00'
 
 
 from services.wechat_config import (
@@ -21378,9 +21375,11 @@ def _build_order_share_image(order, module_key):
         for col_index, value in enumerate(raw_values):
             available = col_widths[col_index] - 16
             max_lines = 2 if col_index in (2, 3) else 1
-            if col_index == 4:
+            # 单位及数值列须保留完整文本，长数量或金额按实际绘制字体换行。
+            if col_index >= 4:
                 max_lines = max(1, len(str(value)))
-            wrapped.append(_wrap_image_text(draw, value, table_font, available, max_lines=max_lines))
+            font = amount_font if col_index == 8 else table_font
+            wrapped.append(_wrap_image_text(draw, value, font, available, max_lines=max_lines))
         row_height = max(54, 18 + max(len(lines) for lines in wrapped) * line_height)
         rows.append((wrapped, row_height))
     if not rows:
@@ -21461,8 +21460,8 @@ def _build_order_share_image(order, module_key):
             color = '#dc2626' if col_index == 8 else '#111827'
             text_x = x + 8
             if col_index in (0, 5, 6, 7, 8):
-                line = lines[0] if lines else ''
-                text_x = x + col_widths[col_index] - 8 - _image_text_width(draw, line, font)
+                widest = max((_image_text_width(draw, line, font) for line in lines), default=0)
+                text_x = x + col_widths[col_index] - 8 - widest
             _draw_wrapped_text(draw, (text_x, row_y + 13), lines, font, color, line_height)
             x += col_widths[col_index]
         row_y += row_height
