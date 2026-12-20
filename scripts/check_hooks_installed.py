@@ -71,8 +71,23 @@ def main():
         print("  修复: bash .githooks/install-hooks.sh")
         return 1
 
-    # current 可能是绝对路径或相对路径，统一结尾比较
-    if current.endswith(EXPECTED_HOOKS_SUFFIX) or current == str(githooks_dir):
+    # Git resolves relative hook directories from the worktree root.
+    if (REPO_ROOT / current).resolve() == githooks_dir.resolve():
+        # install-hooks.sh chmods local files, which can conceal a lost Git mode.
+        try:
+            listing = subprocess.run(
+                ['git', 'ls-files', '--stage', '--', '.githooks/pre-commit', '.githooks/pre-push'],
+                cwd=REPO_ROOT, capture_output=True, text=True, timeout=5, check=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            print("✗ 无法读取 Git 索引中的钩子模式")
+            return 1
+        entries = [line.split() for line in listing.stdout.splitlines()]
+        executable = {entry[3] for entry in entries
+                      if len(entry) == 4 and entry[0] == '100755' and entry[2] == '0'}
+        if executable != {'.githooks/pre-commit', '.githooks/pre-push'}:
+            print("✗ Git 索引未完整记录 pre-commit 和 pre-push 的 100755 模式")
+            return 1
         print(f"✓ core.hooksPath 已正确指向 {EXPECTED_HOOKS_SUFFIX}")
         # BUG-2026-09-29-001：hooksPath 正确不代表钩子会执行——git 要求钩子文件
         # 带可执行位，否则静默跳过（只打一行 ignored 提示）。这里显式校验。
@@ -85,8 +100,8 @@ def main():
         print(f"  当前值: {current}")
         return 0
 
-    print(f"✗ core.hooksPath 指向非 .githooks 目录: {current}")
-    print(f"  期望结尾: {EXPECTED_HOOKS_SUFFIX}")
+    print(f"✗ core.hooksPath 未指向当前仓库的钩子目录: {current}")
+    print(f"  期望路径: {githooks_dir}")
     print("  修复: bash .githooks/install-hooks.sh")
     return 1
 
