@@ -46,7 +46,13 @@ def _integrity_ok(path):
 def _schema_error(path):
     try:
         with closing(_read_connection(path)) as conn:
+            # table_info 也能枚举同名视图的列，核心业务表必须有独立的存储页。
+            tables = {row[0] for row in conn.execute(
+                "SELECT lower(name) FROM sqlite_master WHERE type='table' AND rootpage > 0"
+            )}
             for table, required in REQUIRED_SCHEMA.items():
+                if table not in tables:
+                    return f'{table} 缺少实体表'
                 # 表名固定为内部白名单，不接受用户SQL标识符。
                 columns = {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
                 if not required.issubset(columns):

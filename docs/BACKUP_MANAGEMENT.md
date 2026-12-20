@@ -21,3 +21,5 @@
 2026-11-04（IMP-03）：备份先在目标目录创建临时快照，完整性校验通过后才原子发布；失败保留已有备份。源目标同文件（含硬链接）、目标带SQLite事务旁文件均拒绝；文件名含`#`等字符按URI编码。命令行`python scripts/online_backup.py <源库> <备份路径>`须与`app/sqlite_snapshot.py`一起随仓库/安装包使用，不单独分发一个脚本。
 
 恢复测试必须显式使用`python scripts/restore_backup.py <备份> --db <隔离目标绝对路径> --yes`，不能遗漏`--db`而使用默认业务库；`--yes`只跳过确认，不跳过占用、结构、完整性及留底。92张模型表的合成演练、发布覆盖层阻断项和生产边界见[发布与恢复记录](audit/2026-11-04-imp03-release-and-recovery.md)。
+
+2026-12-20 更新（BUG-2026-12-20-008）。离线恢复和安装、服务启动调用的 `--validate-only` 检查要求 `material`、`warehouse`、`stock_transaction`、`in_order`、`out_order`、`user` 和 `system_setting` 均为实体表，并具有所需字段。同名视图即使列名齐全也不能替代这些表。保留 SQLite 表名大小写兼容和额外报表视图。该检查只覆盖恢复所需的核心结构，启动前仍需按[结构升级说明](SCHEMA_UPGRADE.md)核对完整模型及历史数据。

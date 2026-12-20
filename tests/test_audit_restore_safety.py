@@ -65,6 +65,38 @@ def test_restore_rejects_missing_required_column(restore, tmp_path):
     assert _stock(target) == 2
 
 
+@pytest.mark.parametrize('table', sorted(SCHEMA))
+@pytest.mark.parametrize('mode', ['--validate-only', '--yes'])
+def test_restore_rejects_view_in_place_of_required_table(restore, tmp_path, table, mode):
+    source = _db(tmp_path / 'backup.db', 7)
+    with closing(sqlite3.connect(source)) as conn:
+        # 同名视图的 table_info 也有全部列，但并非可供 WMS 写入的业务表。
+        conn.execute(f'ALTER TABLE "{table}" RENAME TO legacy_rows')
+        conn.execute(f'CREATE VIEW "{table}" AS SELECT * FROM legacy_rows')
+        conn.commit()
+        assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)
+        assert {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')} >= restore.REQUIRED_SCHEMA[table]
+    target = _db(tmp_path / 'target.db', 2)
+    before = source.read_bytes(), target.read_bytes()
+    assert restore.main([str(source), '--db', str(target), mode]) == 2
+    assert (source.read_bytes(), target.read_bytes()) == before
+    assert not list(tmp_path.glob('*.before_restore_*'))
+
+
+def test_restore_keeps_valid_tables_with_legacy_case_and_extra_views(restore, tmp_path):
+    source = _db(tmp_path / 'backup.db', 7)
+    with closing(sqlite3.connect(source)) as conn:
+        conn.execute('ALTER TABLE material RENAME TO legacy_material')
+        conn.execute('ALTER TABLE legacy_material RENAME TO Material')
+        conn.execute('CREATE VIEW report AS SELECT code,stock FROM Material')
+        conn.commit()
+    target = _db(tmp_path / 'target.db', 2)
+    assert restore.main([str(source), '--db', str(target), '--yes']) == 0
+    assert _stock(target) == 7
+    with closing(sqlite3.connect(target)) as conn:
+        assert conn.execute('SELECT * FROM report').fetchall() == [('TEST', 7.0)]
+
+
 def test_restore_refuses_idle_open_wal_connection(restore, tmp_path):
     source = _db(tmp_path / 'backup.db', 7)
     target = _db(tmp_path / 'target.db')
