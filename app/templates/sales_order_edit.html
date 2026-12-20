@@ -107,6 +107,7 @@
     "materials": material_list,
     "defaultTaxRate": default_tax_rate|default(0.13),
     "existingItems": existing_items,
+    "priceDimensionEnabled": price_dimension_enabled|default(false),
     "originalFinancialHeader": ({'included': order.total_amount, 'untaxed': order.untaxed_amount, 'tax': order.tax_amount} if price_dimension_enabled else {}),
     "editUrl": url_for('sales_order_edit', id=order.id),
     "orderId": order.id
@@ -881,14 +882,21 @@
         });
     }
     if (window.WMS && window.WMS.DocumentDraft) {
+        const draftLines = new Map(existingItems.map(item => [String(item.line_id), item]));
         window.salesOrderEditDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'sales_order:edit:' + orderId,
+            scope: 'sales_order:edit:' + orderId +
+                (_salesEditCfg.priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
             form: 'addForm',
             bodyId: 'materialTableBody',
             createRow: function() { return addRow(); },
             renumberRows: renumber,
             recalcRow: recalcRow,
             recalcTotal: recalc,
+            captureRowMeta: row => ({id: row._salesSnapshot?.line_id || ''}),
+            restoreRowMeta: (row, meta) => {
+                row._salesSnapshot = draftLines.get(String(meta?.id || '')) || null;
+                row.dataset.salesLineId = String(row._salesSnapshot?.line_id || '');
+            },
             restoreMaterialCode: function(row, code) {
                 row.querySelector('.material-code').value = code || '';
                 var mat = code ? findMaterial(code) : null;
