@@ -736,7 +736,7 @@ def _backfill_opening_stock_docs(cursor):
     ``ensure_opening_stock_doc_table()``（BUG-2026-09-16-006）共用，避免两处
     回填口径漂移（R6）。用户确认口径：同一天同一仓库的历史记录归成一张单；
     同一天不同仓库各自一张（单据头有 warehouse_id，"一个仓库一张单"更符合
-    直觉）。date 为 NULL 的行保守不归单，留 doc_id 为 NULL 等人工处理。
+    直觉）。缺日期或非标准日期留待人工核对，doc_id 保持为空。
     只加"归属"，不改任何 quantity/price/amount，Material.stock 不变。
 
     前提：opening_stock 表存在且有 doc_id 列、opening_stock_doc 表存在。
@@ -752,10 +752,16 @@ def _backfill_opening_stock_docs(cursor):
         return 0
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     backfilled = 0
+    invalid_groups = 0
     for grp_date, grp_wh in groups:
+        # 回写按原始日期精确匹配。仅给可原样匹配的日期取号，避免每次重试新增空单。
         try:
-            grp_date_obj = datetime.strptime(str(grp_date)[:10], '%Y-%m-%d').date()
+            grp_date_obj = datetime.strptime(str(grp_date), '%Y-%m-%d').date()
         except (ValueError, TypeError):
+            invalid_groups += 1
+            continue
+        if str(grp_date) != grp_date_obj.isoformat():
+            invalid_groups += 1
             continue
         doc_no = _next_opening_stock_doc_no(cursor, grp_date_obj)
         cursor.execute(
@@ -782,6 +788,9 @@ def _backfill_opening_stock_docs(cursor):
                 (doc_id, grp_date_obj.isoformat(), grp_wh),
             )
         backfilled += 1
+    if invalid_groups:
+        logging.getLogger(__name__).warning(
+            '[DB] %s 组期初日期格式异常，已保留原始明细，未自动归单，请人工核对', invalid_groups)
     return backfilled
 
 

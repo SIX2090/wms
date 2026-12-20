@@ -1,6 +1,7 @@
 """Exercise the real migration number function against a new memory-only database."""
 import ast
 import datetime
+import logging
 import os
 from pathlib import Path
 import socket
@@ -24,7 +25,7 @@ def main():
     if len(functions) != 2 or {node.name for node in functions} != {
             '_next_opening_stock_doc_no', '_backfill_opening_stock_docs'}:
         raise AssertionError('migration functions missing or ambiguous')
-    env = {'datetime': datetime.datetime}
+    env = {'datetime': datetime.datetime, 'logging': logging, '__name__': __name__}
     exec(compile(ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[])),
                  '<real-migration-function>', 'exec'), env)
 
@@ -99,6 +100,20 @@ def main():
             self.assertEqual(self.conn.execute('SELECT doc_id FROM opening_stock').fetchone(), (None,))
             self.assertEqual(self.conn.execute('SELECT count(*) FROM opening_stock_doc').fetchone(), (2,))
 
+        def test_only_noncanonical_dates_leave_existing_documents_and_numbering_untouched(self):
+            self.insert('QS26110008')
+            self.conn.executemany('INSERT INTO opening_stock (date, warehouse_id) VALUES (?, ?)',
+                                  [('2026-11-01 00:00:00', 1), ('2026-11-01 13:00:00', 1),
+                                   ('2026-11-01T00:00:00', None), ('2026-11-01 ', 2)])
+            for _ in range(2):
+                count = env['_backfill_opening_stock_docs'](self.conn.cursor())
+                self.assertEqual(count, 0)
+                self.assertEqual(self.conn.execute('SELECT doc_no FROM opening_stock_doc').fetchall(),
+                                 [('QS26110008',)])
+                self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM opening_stock WHERE doc_id IS NULL')
+                                 .fetchone(), (4,))
+                self.assertEqual(self.next_number(), 'QS26110009')
+
         def test_startup_fallback_sqlite_row_factory(self):
             self.conn.row_factory = sqlite3.Row
             self.insert('QS26119999', 'QS261110000')
@@ -110,7 +125,7 @@ def main():
             self.assertEqual(result['doc_no'], 'QS261110001')
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(MigrationNumber)
-    if suite.countTestCases() != 8:
+    if suite.countTestCases() != 9:
         raise RuntimeError('synthetic migration test list incomplete')
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(not result.wasSuccessful())

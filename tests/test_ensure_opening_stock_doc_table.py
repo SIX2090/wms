@@ -220,6 +220,36 @@ def test_idempotent_repeat_run(tmp_path):
             "SELECT id, doc_id FROM opening_stock ORDER BY id").fetchall() == assigned_first
 
 
+def test_noncanonical_dates_never_create_empty_headers(tmp_path, caplog):
+    """BUG-2026-12-20-006：非标准日期留待核对，不能截断日期创建无明细单据。"""
+    from app import ensure_opening_stock_doc_table
+
+    db_path = _make_legacy_db(tmp_path / "legacy-dates.db")
+    original = "SELECT id, material_id, warehouse_id, date, quantity, price, amount FROM opening_stock ORDER BY id"
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO opening_stock (material_id, warehouse_id, date, quantity, price, amount) "
+            "VALUES (?, ?, ?, 2, 3, 6)",
+            [(3, 2, "2026-09-01 08:30:00"), (2, None, "2026-09-05T13:45:00"),
+             (1, None, "2026-9-5"), (3, None, "2026-02-30")],
+        )
+        before = conn.execute(original).fetchall()
+        balances = conn.execute("SELECT id, stock FROM material ORDER BY id").fetchall()
+
+    expected = [("2026-09-01", 1, 2), ("2026-09-01", 2, 1), ("2026-09-05", 2, 1)]
+    for _ in range(3):
+        caplog.clear()
+        ensure_opening_stock_doc_table(db_path=str(db_path))
+        assert [(day, wh, count) for _, day, wh, count in _docs_with_lines(db_path)] == expected
+        with sqlite3.connect(db_path) as conn:
+            assert conn.execute(original).fetchall() == before
+            assert conn.execute("SELECT id, stock FROM material ORDER BY id").fetchall() == balances
+            assert conn.execute(
+                "SELECT id FROM opening_stock WHERE doc_id IS NULL ORDER BY id"
+            ).fetchall() == [(5,), (6,), (7,), (8,), (9,)]
+        assert "4 组期初日期格式异常" in caplog.text
+
+
 def test_existing_table_and_assigned_rows_untouched(tmp_path):
     """表已存在且历史已归单时静默跳过，结构与数据一律不动。"""
     from app import ensure_opening_stock_doc_table
