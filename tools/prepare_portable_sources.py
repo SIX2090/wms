@@ -39,7 +39,7 @@ def prepare_sources(root, destination):
         raise ValueError('Output must be a new direct child of the repository dist directory.')
     if destination.exists():
         raise ValueError('Output already exists; choose a new package name. Nothing was removed.')
-    top = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--show-toplevel'], text=True).strip()
+    top = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--show-toplevel'], encoding='utf-8').strip()
     if Path(top).resolve() != root.resolve():
         raise ValueError('RootDir must be the Git repository root.')
     subprocess.run(['git', '-C', str(root), 'diff', '--exit-code', 'HEAD', '--', 'app', 'tools'],

@@ -1003,3 +1003,4 @@ POST_SPLIT_BUGS['BUG-2026-12-20-007'] = 'fixed'
 POST_SPLIT_BUGS.update({f'BUG-2026-12-20-{number:03}': 'fixed' for number in range(8, 16)})
 POST_SPLIT_BUGS['BUG-2026-12-20-016'] = 'deferred'  # 手工销售订单数量精度待业务决定。
 POST_SPLIT_BUGS.update({f'BUG-2026-12-20-{number:03}': 'fixed' for number in range(17, 23)})
+POST_SPLIT_BUGS['BUG-2026-12-20-024'] = 'fixed'

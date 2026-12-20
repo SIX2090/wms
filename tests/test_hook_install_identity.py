@@ -26,3 +26,16 @@ class TestHookIdentity(unittest.TestCase):
     def test_repository_hook_directory(self):
         self.assertEqual(self.check('./.githooks'), 0)
         self.assertEqual(self.check(str(checker.REPO_ROOT / '.githooks')), 0)
+
+
+    def test_git_paths_ignore_legacy_console_encoding(self):
+        path = 'C:/工程债验收/.githooks'
+
+        def git(args, **kwargs):
+            raw = (path if 'config' in args else 'C:/工程债验收').encode('utf-8')
+            value = raw.decode(kwargs.get('encoding') or 'gbk') if kwargs.get('text') or kwargs.get('encoding') else raw
+            return subprocess.CompletedProcess(args, 0, value, '')
+
+        with patch.object(checker.subprocess, 'run', side_effect=git):
+            self.assertTrue(checker.in_git_repo())
+            self.assertEqual(checker.get_current_hooks_path(), path)

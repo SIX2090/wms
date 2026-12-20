@@ -28,7 +28,7 @@ def get_current_hooks_path():
             ["git", "config", "--get", "core.hooksPath"],
             cwd=str(REPO_ROOT),
             capture_output=True,
-            text=True,
+            encoding='utf-8',
             timeout=5,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -46,7 +46,6 @@ def in_git_repo():
             ["git", "rev-parse", "--show-toplevel"],
             cwd=str(REPO_ROOT),
             capture_output=True,
-            text=True,
             timeout=5,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -107,4 +106,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # 旧 Windows 控制台可能不能表示钩子状态符号或路径中的字符。
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(errors='backslashreplace')
     sys.exit(main())

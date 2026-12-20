@@ -166,3 +166,30 @@ def test_batch_normalization_preserves_program_utf8(repository):
         expected = committed.decode('utf-8').replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-8') if name.endswith('.bat') else committed
         assert (destination / name).read_bytes() == expected, name
         assert value.strip().splitlines()[-1] in (destination / name).read_text(encoding='utf-8')
+
+
+def test_portable_git_root_uses_utf8_independent_of_host_encoding(tmp_path, monkeypatch):
+    root = tmp_path / '工程债验收'
+    root.mkdir()
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('app/app.py', b'# committed application')
+
+    def git_bytes(args, **kwargs):
+        assert args[:3] == ['git', '-C', str(root)]
+        if args[3:] == ['rev-parse', '--show-toplevel']:
+            raw = str(root).encode('utf-8')
+            return raw.decode(kwargs.get('encoding') or 'gbk') if kwargs.get('text') or kwargs.get('encoding') else raw
+        assert args[3:] == ['archive', '--format=zip', 'HEAD', 'app', 'tools']
+        return archive.getvalue()
+
+    def clean(args, **kwargs):
+        assert args[3:] == ['diff', '--exit-code', 'HEAD', '--', 'app', 'tools']
+        assert kwargs['check'] is True
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, 'check_output', git_bytes)
+    monkeypatch.setattr(subprocess, 'run', clean)
+    output = root / 'dist' / 'verified'
+    assert builder.prepare_sources(root, output) == 1
+    assert (output / 'app/app.py').read_bytes() == b'# committed application'
