@@ -318,3 +318,70 @@ def test_sales_historical_return_guard_four_places(sales_guard_case, shipped, re
             assert "1.2351" in message and "已发货数量 1.235" in message
         assert sales_outbound_revert_check(outbound)[0] is may_revert
         w.db.session.rollback()
+
+
+
+@pytest.mark.parametrize("quantity,sent,left,amount", [
+    (3.125, 3.1245, .0005, "6.25"),
+    ("1.2345", 1.23, .0045, "2.47"),
+    (.0001, .0001, 0, "0.00"),
+])
+def test_sales_excel_source_quantity_and_balance(sales_guard_case, quantity, sent, left, amount):
+    """BUG-2026-12-20-017: Excel 来源、金额、实发和待发量均按原数量核算。"""
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from tests.test_sales_contract_identity_20261213 import _post_excel
+
+    client, ids = sales_guard_case
+    with w.app.app_context():
+        w.db.session.add(w.Contract(contract_no="SO-HT", project_name="合成项目", status="active"))
+        w.set_system_setting("price_dimension_enabled", "1")
+        w.db.session.commit()
+    row = ["SO-XLS", "测试客户甲", "销售甲仓", "SG-M1", quantity, 2, "CNY",
+           date.today().isoformat(), "SO-HT", "合成项目"]
+    imported = _post_excel(SimpleNamespace(client=client), [row])
+    assert imported.status_code == 200 and imported.json["item_count"] == 1, imported.json
+    with w.app.app_context():
+        order = w.SalesOrder.query.filter_by(order_no="SO-XLS").one()
+        line, = order.items
+        assert line.quantity == float(quantity)
+        assert line.amount == order.total_amount == Decimal(amount)
+        assert order.status == "draft" and line.shipped_quantity == 0
+        origin = dict(ids, so=order.id, soi=line.id)
+
+    def remaining():
+        response = client.get("/api/sales_order/selectable")
+        assert response.status_code == 200 and not response.json["truncated"]
+        return [item["remaining_quantity"] for item in response.json["items"]
+                if item["sales_order_item_id"] == origin["soi"]]
+
+    assert client.post(f"/sales/{origin['so']}/confirm", json={}).status_code == 200
+    assert remaining() == [float(quantity)]
+    draft = _push(client, origin, sent)
+    assert draft.status_code == 200, draft.json
+    _check_stock(origin, 60, 40, 0)
+    route = f"/out_order/{draft.json['id']}"
+    assert document_post(client, route + "/complete?force=true", json={}).status_code == 200
+    _check_stock(origin, 60 - sent, 40, sent)
+    assert remaining() == ([left] if left else [])
+    assert document_post(client, route + "/revert", json={}).status_code == 200
+    _check_stock(origin, 60, 40, 0)
+    assert remaining() == [float(quantity)]
+
+
+def test_sales_excel_excess_precision_does_not_create_order(sales_guard_case):
+    from types import SimpleNamespace
+    from tests.test_sales_contract_identity_20261213 import _post_excel
+
+    client, ids = sales_guard_case
+    rows = [[number, "测试客户甲", "销售甲仓", "SG-M1", qty, 2]
+            for number, qty in (("SO-BAD1", 3.12501), ("SO-BAD2", "1.23456"), ("SO-GOOD", 2))]
+    result = _post_excel(SimpleNamespace(client=client), rows)
+    assert result.status_code == 200, result.json
+    assert result.json["count"] == result.json["item_count"] == 1
+    assert result.json["warnings"].count("销售订单数量最多保留四位小数") == 2
+    with w.app.app_context():
+        assert w.SalesOrder.query.filter(w.SalesOrder.order_no.in_(["SO-BAD1", "SO-BAD2"])).count() == 0
+        order = w.SalesOrder.query.filter_by(order_no="SO-GOOD").one()
+        assert len(order.items) == 1 and order.items[0].quantity == 2
+    _check_stock(ids, 60, 40, 0)

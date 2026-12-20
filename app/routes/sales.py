@@ -345,7 +345,8 @@ def register_sales_routes(app):
                 order_no = _get_excel_cell(row, col_map, 'order_no')
                 customer_name = _get_excel_cell(row, col_map, 'customer')
                 material_code = _get_excel_cell(row, col_map, 'material_code')
-                quantity = _get_excel_number(row, col_map, 'quantity')
+                # 销售来源数量按原值校验四位上限，不能先用通用数字读取器舍入到两位。
+                quantity = parse_float_value(_get_excel_cell(row, col_map, 'quantity'), 0)
                 warehouse_value = _get_excel_cell(row, col_map, 'warehouse')
                 if warehouse_value not in warehouse_cache:
                     warehouse_cache[warehouse_value] = validate_sales_warehouse(warehouse_value)
