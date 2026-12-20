@@ -239,7 +239,7 @@
 
             {% endif %}
             <div class="tplus-table-wrapper">
-                <table id="materialTable" data-sheet-lines class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
+                <table id="materialTable" data-sheet-lines data-quantity-only="{{ '0' if price_dimension_enabled else '1' }}" class="table table-sm mb-0{% if reading %} order-table{% endif %}"{% if reading %} data-detail-sort{% endif %}>
                     <thead>
                         <tr>
                             <th class="row-num" data-column-key="row_no">序号<span class="col-resize"></span></th>
@@ -273,7 +273,7 @@
                 </table>
             </div>
             {% if not reading %}
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code"><span data-wms-field-summary="quantity">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span></div>
 
             {% endif %}
             </div>

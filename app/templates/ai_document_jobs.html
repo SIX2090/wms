@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}AI文档任务{% endblock %}
 
 {% block content %}
@@ -31,42 +32,43 @@
         {% endfor %}
     </div>
 
+    {{ list_columns_toolbar('aiDocumentJobsRegister') }}
     <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
+        <table id="aiDocumentJobsRegister" data-wms-column-context="list" class="table table-sm table-hover align-middle">
             <thead class="table-light">
                 <tr>
-                    <th style="width: 150px;">时间</th>
-                    <th style="width: 110px;">状态</th>
-                    <th style="width: 100px;">来源</th>
-                    <th style="width: 120px;">单据类型</th>
-                    <th>识别摘要</th>
-                    <th style="width: 90px;">行数</th>
-                    <th style="width: 160px;">生成结果</th>
+                    <th data-column-key="time" style="width: 150px;">时间</th>
+                    <th data-column-key="status" data-field-settings-required="true" style="width: 110px;">状态</th>
+                    <th data-column-key="source" style="width: 100px;">来源</th>
+                    <th data-column-key="document_type" data-field-settings-required="true" style="width: 120px;">单据类型</th>
+                    <th data-column-key="summary">识别摘要</th>
+                    <th data-column-key="line_count" style="width: 90px;">行数</th>
+                    <th data-column-key="result" data-field-settings-required="true" style="width: 160px;">生成结果</th>
                     {% if current_user.role == 'admin' %}
-                    <th style="width: 120px;">用户</th>
+                    <th data-column-key="username" style="width: 120px;">用户</th>
                     {% endif %}
-                    <th style="width: 90px;">操作</th>
+                    <th data-column-key="actions" data-field-settings-required="true" style="width: 90px;">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for job in jobs %}
                 <tr>
-                    <td>{{ job.created_at.strftime('%Y-%m-%d %H:%M') if job.created_at else '-' }}</td>
-                    <td>
+                    <td data-column-key="time">{{ job.created_at.strftime('%Y-%m-%d %H:%M') if job.created_at else '-' }}</td>
+                    <td data-column-key="status">
                         <span class="badge {% if job.status == 'draft_created' %}bg-success{% elif job.status == 'failed' %}bg-danger{% elif job.status == 'pending_confirmation' %}bg-warning text-dark{% elif job.status == 'recognizing' %}bg-info text-dark{% elif job.status == 'uploading' %}bg-primary{% else %}bg-secondary{% endif %}">
                             {{ {'uploading': '上传中', 'recognizing': '识别中', 'recognized': '已识别', 'pending_confirmation': '待确认', 'draft_created': '已生成草稿', 'failed': '失败', 'cancelled': '已取消'}.get(job.status, job.status) }}
                         </span>
                     </td>
-                    <td>{{ job.source|ai_doc_label('source') }}</td>
-                    <td>{{ job.document_type|ai_doc_label('doc_type') if job.document_type else '-' }}</td>
-                    <td class="text-truncate" style="max-width: 420px;" title="{{ job.source_text_summary or '' }}">
+                    <td data-column-key="source">{{ job.source|ai_doc_label('source') }}</td>
+                    <td data-column-key="document_type">{{ job.document_type|ai_doc_label('doc_type') if job.document_type else '-' }}</td>
+                    <td data-column-key="summary" class="text-truncate" style="max-width: 420px;" title="{{ job.source_text_summary or '' }}">
                         {{ job.source_text_summary or job.order_no or '-' }}
                         {% if job.error_message %}
                         <div class="text-danger small">{{ job.error_message }}</div>
                         {% endif %}
                     </td>
-                    <td>{{ job.items|length }}</td>
-                    <td>
+                    <td data-column-key="line_count">{{ job.items|length }}</td>
+                    <td data-column-key="result">
                         {% if job.generated_document_no %}
                         {{ job.generated_document_type|ai_doc_label('doc_type') }} {{ job.generated_document_no }}
                         {% elif job.source_purchase_order %}
@@ -76,9 +78,9 @@
                         {% endif %}
                     </td>
                     {% if current_user.role == 'admin' %}
-                    <td>{{ job.user.username if job.user else '-' }}</td>
+                    <td data-column-key="username">{{ job.user.username if job.user else '-' }}</td>
                     {% endif %}
-                    <td>
+                    <td data-column-key="actions">
                         <a class="btn btn-outline-primary btn-sm" href="{{ url_for('ai_document_job_detail', id=job.id) }}" target="_blank" rel="noopener">详情</a>
                     </td>
                 </tr>

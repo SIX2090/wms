@@ -897,7 +897,7 @@ function rememberWmsColumnDefaults(table, headers) {
 function wmsPreferenceStorageKey(key, table) {
     const actor = document.querySelector('meta[name=wms-preference-actor]');
     if (!actor?.content || !actor.dataset.role) return key;
-    if (!table?.closest?.('#wmsDocumentBody') && !document.querySelector('form[data-wms-query-presets]')) return key;
+    if (table?.dataset?.personalLayoutScope !== 'material' && !table?.closest?.('#wmsDocumentBody') && !document.querySelector('form[data-wms-query-presets]')) return key;
     return 'wms:personal-layout:' + JSON.stringify([actor.content,actor.dataset.role,key]);
 }
 
@@ -940,7 +940,10 @@ function setupDynamicDetailColumnControls(config) {
 
     const readJson = function(key, fallback) {
         try {
-            const value = JSON.parse(localStorage.getItem(key) || 'null');
+            let raw = localStorage.getItem(key);
+            if (raw === null && key === orderKey && config.legacyOrderKey && key !== config.legacyOrderKey) raw = localStorage.getItem(config.legacyOrderKey);
+            if (raw === null && key === widthKey && config.legacyWidthKey && key !== config.legacyWidthKey) raw = localStorage.getItem(config.legacyWidthKey);
+            const value = JSON.parse(raw || 'null');
             return value == null ? fallback : value;
         } catch (error) {
             return fallback;
@@ -1237,7 +1240,8 @@ function setupDynamicDetailColumnControls(config) {
         reset: function() {
             // Persist explicit defaults so a reload cannot revive an older shared order.
             saveOrder(defaultOrder);
-            localStorage.removeItem(widthKey);
+            if (config.legacyWidthKey && widthKey !== config.legacyWidthKey) localStorage.setItem(widthKey, '{}');
+            else localStorage.removeItem(widthKey);
             applyOrder();
         }
     };
@@ -2988,7 +2992,7 @@ function initKeyboardShortcuts() {
             if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
             e.preventDefault();
             if (e.repeat || (e.target && e.target.isContentEditable) ||
-                document.querySelector('.modal.show, .cb-confirm-overlay.show, #completeConfirmModal')) return;
+                document.querySelector('.modal.show, .cb-confirm-overlay.show, #completeConfirmModal, #wmsFieldSettingsBackdrop:not([hidden])')) return;
             var content = document.querySelector('.embedded-content');
             var saveBtn = content && Array.from(content.querySelectorAll('button[data-wms-save]')).find(function(button) {
                 var visible = button.wmsSaveProxy || button;
@@ -3051,322 +3055,6 @@ function initNavigationShortcuts() {
 }
 
 // 最近访问管理已拆分至 static/js/document-share-and-visits.js
-
-// Unified document-grid field settings, modelled after mainstream Chinese ERP column settings.
-(function() {
-    'use strict';
-    var activeController = null;
-    var fieldSettingsReturnFocus = null;
-
-    function closeFieldSettings(host) {
-        host.hidden = true;
-        activeController = null;
-        if (fieldSettingsReturnFocus && fieldSettingsReturnFocus.isConnected) fieldSettingsReturnFocus.focus();
-        fieldSettingsReturnFocus = null;
-    }
-
-    function fieldSettingsControls(host) {
-        return Array.from(host.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')).filter(function(control) {
-            return !control.disabled && control.tabIndex >= 0 && control.getClientRects().length > 0;
-        });
-    }
-
-    function storageKey(table) {
-        const key = 'wms:field-settings:v3:' + (table.dataset?.fieldSettingsKey || location.pathname + ':' + (table.id || 'document-grid'));
-        return globalThis.wmsPreferenceStorageKey?.(key,table) || key;
-    }
-
-    function prepareTable(table) {
-        if (!table || !table.tHead || !table.tHead.rows.length) return false;
-        var headers = Array.from(table.tHead.rows[table.tHead.rows.length - 1].cells);
-        if (!headers.length) return false;
-        headers.forEach(function(th, index) {
-            if (!th.dataset.columnKey) th.dataset.columnKey = th.dataset.col || 'column_' + index;
-        });
-        Array.from(table.rows).forEach(function(row) {
-            if (row.cells.length !== headers.length) return;
-            Array.from(row.cells).forEach(function(cell, index) {
-                if (!cell.dataset.columnKey) cell.dataset.columnKey = headers[index].dataset.columnKey;
-            });
-        });
-        return true;
-    }
-
-    function columnsOf(table) {
-        var headers = Array.from(table.querySelectorAll('thead th[data-column-key]'));
-        rememberWmsColumnDefaults(table, headers);
-        return headers.map(function(th, index) {
-            var key = th.dataset.columnKey;
-            // BUG-2026-07-28-006 修复：checkbox 列（仅含 <input type="checkbox"> 及可选 .visually-hidden 辅助标签，无可见文本节点）
-            // 不要回退到 key 作为 label，否则会显示「COLU...」或与复选框重叠的「选择□」。
-            var contentChildren = Array.from(th.children).filter(function(child) {
-                return !(child.classList && (child.classList.contains('cb-col-resizer') || child.classList.contains('wms-fill-down-btn') || child.classList.contains('visually-hidden')));
-            });
-            var hasOnlyCheckbox = contentChildren.length === 1
-                && contentChildren[0].tagName === 'INPUT'
-                && (contentChildren[0].type || '').toLowerCase() === 'checkbox';
-            var rawText = Array.from(th.childNodes).filter(function(n) { return n.nodeType === 3; }).map(function(n) { return n.textContent; }).join('').trim();
-            var label = hasOnlyCheckbox ? '' : (th.dataset.defaultLabel || rawText || key);
-            th.dataset.defaultLabel = label;
-            // Business fields, including newly added columns, are configurable by default.
-            // Only the row-number and action columns are structural controls.
-            return { key: key, label: label, defaultLabel: label, selection: hasOnlyCheckbox, defaultIndex: Number(th.dataset.wmsDefaultColumnIndex), locked: hasOnlyCheckbox || ['row_no','actions'].indexOf(key) !== -1 };
-        }).sort(function(a, b) { return a.defaultIndex - b.defaultIndex; });
-    }
-
-    function readState(table, columns) {
-        var fallback = { order: columns.map(function(c) { return c.key; }), hidden: [], labels: {} };
-        try {
-            var saved = JSON.parse(localStorage.getItem(storageKey(table)) || 'null');
-            if (!saved || !Array.isArray(saved.order)) return globalThis.WmsSheet?.preferences?.(table,fallback) || fallback;
-            columns.forEach(function(c) { if (saved.order.indexOf(c.key) === -1) saved.order.push(c.key); });
-            saved.order = saved.order.filter(function(key) { return columns.some(function(c) { return c.key === key; }); });
-            saved.hidden = Array.isArray(saved.hidden) ? saved.hidden : [];
-            saved.hidden = saved.hidden.filter(function(key) {
-                var column = columns.find(function(item) { return item.key === key; });
-                return column && !column.locked;
-            });
-            saved.labels = saved.labels && typeof saved.labels === 'object' ? saved.labels : {};
-            columns.forEach(function(column) {
-                if (column.selection || (column.label && saved.labels[column.key] === column.key &&
-                    table.querySelector('thead th[data-column-key="' + CSS.escape(column.key) + '"] input[type="checkbox"]'))) {
-                    delete saved.labels[column.key];
-                }
-            });
-            return globalThis.WmsSheet?.preferences?.(table,saved) || saved;
-        } catch (e) { return fallback; }
-    }
-
-    function setHeaderLabel(th, label) {
-        // BUG-2026-07-28-006 修复：checkbox 列无可见 label（允许保留 .visually-hidden 无障碍文本），
-        // 不要插入可见文本节点，否则 44-50px 窄列会显示「选择□」或「COLU...」。
-        var contentChildren = Array.from(th.children).filter(function(child) {
-            return !(child.classList && (child.classList.contains('cb-col-resizer') || child.classList.contains('wms-fill-down-btn') || child.classList.contains('visually-hidden')));
-        });
-        var hasOnlyCheckbox = contentChildren.length === 1
-            && contentChildren[0].tagName === 'INPUT'
-            && (contentChildren[0].type || '').toLowerCase() === 'checkbox';
-        if (hasOnlyCheckbox) {
-            Array.from(th.childNodes).filter(function(node) { return node.nodeType === 3; }).forEach(function(node) { node.textContent = ''; });
-            return;
-        }
-        var textNode = Array.from(th.childNodes).find(function(node) { return node.nodeType === 3; });
-        if (textNode) textNode.textContent = label;
-        else th.insertBefore(document.createTextNode(label), th.firstChild);
-    }
-
-    function applyState(controller) {
-        var table = controller.table;
-        var state = controller.state;
-        // 当表格已由 setupDynamicDetailColumnControls 接管列顺序（拖动调整）时，
-        // 跳过"字段设置"系统的行重排，避免其 MutationObserver 在拖动后把列顺序改回默认。
-        if (table.dataset.dynamicDetailColumnsReady !== 'true') {
-            Array.from(table.rows).forEach(function(row) {
-                var keyedCells = Array.from(row.children).filter(function(item) { return item.dataset && item.dataset.columnKey; });
-                var current = keyedCells.map(function(item) { return item.dataset.columnKey; }).join('|');
-                var desired = state.order.filter(function(key) { return keyedCells.some(function(item) { return item.dataset.columnKey === key; }); }).join('|');
-                if (current !== desired) {
-                    state.order.forEach(function(key) {
-                        var cell = keyedCells.find(function(item) { return item.dataset.columnKey === key; });
-                        if (cell) row.appendChild(cell);
-                    });
-                }
-            });
-        }
-        controller.columns.forEach(function(column) {
-            var hidden = state.hidden.indexOf(column.key) !== -1;
-            table.querySelectorAll('[data-column-key="' + CSS.escape(column.key) + '"]').forEach(function(cell) {
-                cell.classList.toggle('wms-field-column-hidden', hidden);
-            });
-            var th = table.querySelector('thead th[data-column-key="' + CSS.escape(column.key) + '"]');
-            if (th) setHeaderLabel(th, state.labels[column.key] || column.defaultLabel);
-        });
-    }
-
-    function save(controller) {
-        var dynamic = controller.table._wmsDetailColumnController;
-        if (controller.orderIntent && dynamic && typeof dynamic.setOrder === 'function') {
-            dynamic.setOrder(controller.state.order);
-            controller.state.order = Array.from(controller.table.querySelectorAll('thead th[data-column-key]')).map(function(th) { return th.dataset.columnKey; });
-        }
-        localStorage.setItem(storageKey(controller.table), JSON.stringify(controller.state));
-        globalThis.WmsSheet?.preferences?.(controller.table,controller.state,true);
-        applyState(controller);
-    }
-
-    function refreshSavedFieldSettings(controller) {
-        // The modal edits a separate working copy. Observe the saved configuration,
-        // rather than restoring the stale state captured when the table was initialized.
-        if (controller.table.tHead) controller.columns = columnsOf(controller.table);
-        controller.state = readState(controller.table, controller.columns);
-        applyState(controller);
-    }
-
-    function findGrid(button) {
-        var tableId = button.getAttribute('data-field-settings-table');
-        if (tableId) {
-            var target = document.getElementById(tableId);
-            return prepareTable(target) ? target : null;
-        }
-        var scope = button.closest('form,.card,.content-card,.main-content') || document;
-        var tables = Array.from(scope.querySelectorAll('table')).filter(prepareTable);
-        return tables.find(function(table) { return table.querySelector('tbody'); }) || tables[0] || null;
-    }
-
-    function ensureModal() {
-        var existing = document.getElementById('wmsFieldSettingsBackdrop');
-        if (existing) return existing;
-        var host = document.createElement('div');
-        host.id = 'wmsFieldSettingsBackdrop';
-        host.className = 'wms-field-settings-backdrop';
-        host.hidden = true;
-        host.innerHTML = '<section class="wms-field-settings" role="dialog" aria-modal="true" aria-labelledby="wmsFieldSettingsTitle">' +
-            '<header class="wms-field-settings__title"><span id="wmsFieldSettingsTitle">栏目设置</span><button type="button" class="wms-field-settings__icon-btn" data-fs-close aria-label="关闭">&times;</button></header>' +
-            '<nav class="wms-field-settings__tabs"><button type="button" class="wms-field-settings__tab active" data-fs-tab="detail">明细</button></nav>' +
-            '<div class="wms-field-settings__tools"><input class="wms-field-settings__search" data-fs-search aria-label="搜索字段名称" placeholder="请输入字段名称"><button class="wms-field-settings__btn" type="button" data-fs-locate>定位</button></div>' +
-            '<div class="wms-field-settings__content">' +
-            '<div class="wms-field-settings__panel" data-fs-panel="detail"><div class="wms-field-settings__table-wrap"><table class="wms-field-settings__table"><thead><tr><th style="width:52px">序号</th><th>字段名称</th><th>显示名称</th><th style="width:66px">显示</th></tr></thead><tbody data-fs-body></tbody></table><div class="wms-field-settings__empty" data-fs-empty hidden>当前区域暂无可设置字段</div></div>' +
-            '<div class="wms-field-settings__move"><button type="button" data-fs-move="top" title="置顶" aria-label="字段置顶">⇈</button><button type="button" data-fs-move="up" title="上移" aria-label="字段上移">↑</button><button type="button" data-fs-move="down" title="下移" aria-label="字段下移">↓</button><button type="button" data-fs-move="bottom" title="置底" aria-label="字段置底">⇊</button></div></div>' +
-            '</div>' +
-            '<div class="wms-field-settings__hint">调整内容将保存在当前浏览器，并应用于当前单据页面。</div>' +
-            '<footer class="wms-field-settings__footer"><button type="button" class="wms-field-settings__btn" data-fs-reset>恢复默认</button><div class="wms-field-settings__footer-right"><button type="button" class="wms-field-settings__btn primary" data-fs-ok>确定</button><button type="button" class="wms-field-settings__btn" data-fs-close>取消</button></div></footer></section>';
-        document.body.appendChild(host);
-        host.querySelectorAll('[data-fs-close]').forEach(function(btn) { btn.addEventListener('click', function() { closeFieldSettings(host); }); });
-        host.addEventListener('click', function(e) { if (e.target === host) closeFieldSettings(host); });
-        host.querySelector('[data-fs-ok]').addEventListener('click', function() { if (activeController) save(activeController); closeFieldSettings(host); });
-        document.addEventListener('keydown', function(event) {
-            if (host.hidden || (typeof activeConfirm !== 'undefined' && activeConfirm)) return;
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                closeFieldSettings(host);
-            } else if (event.key === 'Tab') {
-                var controls = fieldSettingsControls(host);
-                var index = controls.indexOf(document.activeElement);
-                if (controls.length && (index < 0 || (!event.shiftKey && index === controls.length - 1) || (event.shiftKey && index === 0))) {
-                    event.preventDefault();
-                    controls[event.shiftKey ? controls.length - 1 : 0].focus();
-                }
-            }
-        }, true);
-        document.addEventListener('focusin', function(event) {
-            if (!host.hidden && !host.contains(event.target) && !(typeof activeConfirm !== 'undefined' && activeConfirm)) {
-                host.querySelector('[data-fs-search]').focus();
-            }
-        });
-        host.querySelector('[data-fs-reset]').addEventListener('click', function() {
-            if (!activeController) return;
-            activeController.state = { order: activeController.columns.map(function(c) { return c.key; }), hidden: [], labels: {} };
-            activeController.orderIntent = true;
-            renderRows(host, activeController);
-        });
-        host.querySelectorAll('[data-fs-tab]').forEach(function(tab) { tab.addEventListener('click', function() {
-            host.querySelectorAll('[data-fs-tab]').forEach(function(item) { item.classList.toggle('active', item === tab); });
-            var tabName = tab.dataset.fsTab;
-            // 切换面板显示
-            host.querySelectorAll('[data-fs-panel]').forEach(function(panel) {
-                panel.style.display = panel.dataset.fsPanel === tabName ? '' : 'none';
-            });
-            // 只有明细标签显示移动按钮
-            var moveButtons = host.querySelector('.wms-field-settings__move');
-            if (moveButtons) {
-                moveButtons.style.visibility = tabName === 'detail' ? 'visible' : 'hidden';
-            }
-        }); });
-        host.querySelector('[data-fs-search]').addEventListener('input', function() { if (activeController) renderRows(host, activeController); });
-        host.querySelector('[data-fs-locate]').addEventListener('click', function() { var row = host.querySelector('[data-fs-body] tr:not([hidden])'); if (row) { row.click(); row.scrollIntoView({block:'nearest'}); } });
-        host.querySelectorAll('[data-fs-move]').forEach(function(btn) { btn.addEventListener('click', function() { moveSelected(host, btn.dataset.fsMove); }); });
-        return host;
-    }
-
-    function renderRows(modal, controller) {
-        var tbody = modal.querySelector('[data-fs-body]');
-        var keyword = modal.querySelector('[data-fs-search]').value.trim().toLowerCase();
-        tbody.innerHTML = '';
-        controller.state.order.forEach(function(key, index) {
-            if ((key === 'batch_no' || key === 'colBatchNo') && document.documentElement?.dataset?.batchManagement === 'off') return;
-            var column = controller.columns.find(function(c) { return c.key === key; });
-            if (!column) return;
-            var label = controller.state.labels[key] || column.defaultLabel;
-            var row = document.createElement('tr');
-            row.dataset.key = key;
-            row.hidden = !!keyword && (column.defaultLabel + ' ' + label).toLowerCase().indexOf(keyword) === -1;
-            row.innerHTML = '<td>' + (index + 1) + '</td><td>' + escapeHtml(column.defaultLabel) + '</td><td><input type="text" maxlength="30"></td><td><input type="checkbox"' + (column.locked ? ' disabled title="系统必显字段"' : '') + '></td>';
-            Array.from(row.cells).forEach(function(cell, cellIndex) { cell.dataset.fsLabel = ['序号', '字段名称', '显示名称', '显示'][cellIndex]; });
-            row.querySelector('input[type=text]').setAttribute('aria-label', (column.defaultLabel || '选择列') + '显示名称');
-            row.querySelector('input[type=text]').value = column.selection ? '选择列' : label;
-            row.querySelector('input[type=text]').disabled = !!column.selection;
-            row.querySelector('input[type=text]').addEventListener('input', function() { controller.state.labels[key] = this.value.trim() || column.defaultLabel; });
-            var checkbox = row.querySelector('input[type=checkbox]');
-            checkbox.setAttribute('aria-label', '显示' + (column.defaultLabel || '选择列'));
-            checkbox.checked = controller.state.hidden.indexOf(key) === -1;
-            checkbox.addEventListener('change', function() { controller.state.hidden = this.checked ? controller.state.hidden.filter(function(item) { return item !== key; }) : controller.state.hidden.concat(key).filter(function(item, i, arr) { return arr.indexOf(item) === i; }); });
-            function selectRow() { tbody.querySelectorAll('tr').forEach(function(r) { r.classList.remove('selected'); }); row.classList.add('selected'); }
-            row.addEventListener('click', selectRow);
-            row.addEventListener('focusin', selectRow);
-            tbody.appendChild(row);
-        });
-    }
-
-    function moveSelected(modal, direction) {
-        if (!activeController) return;
-        var selected = modal.querySelector('[data-fs-body] tr.selected');
-        if (!selected) return;
-        var order = activeController.state.order;
-        var from = order.indexOf(selected.dataset.key);
-        var to = direction === 'top' ? 0 : direction === 'bottom' ? order.length - 1 : direction === 'up' ? Math.max(0, from - 1) : Math.min(order.length - 1, from + 1);
-        if (from === to) return;
-        order.splice(to, 0, order.splice(from, 1)[0]);
-        activeController.orderIntent = true;
-        renderRows(modal, activeController);
-        var next = modal.querySelector('[data-fs-body] tr[data-key="' + CSS.escape(selected.dataset.key) + '"]');
-        if (next) next.classList.add('selected');
-    }
-
-    function open(button) {
-        var table = findGrid(button);
-        if (!table) { if (window.showToast) showToast('当前页面没有可设置的明细栏目', 'warning'); return; }
-        var columns = columnsOf(table);
-        activeController = { table: table, columns: columns, state: readState(table, columns), orderIntent: false };
-        if (table.dataset && table.dataset.dynamicDetailColumnsReady === 'true') {
-            activeController.state.order = Array.from(table.querySelectorAll('thead th[data-column-key]')).map(function(th) { return th.dataset.columnKey; });
-        }
-        var modal = ensureModal();
-        // Keep focus inside an enclosing Bootstrap modal's own focus boundary.
-        var dialogParent = button.closest('.modal.show') || document.body;
-        if (modal.parentElement !== dialogParent) dialogParent.appendChild(modal);
-        modal.querySelector('[data-fs-search]').value = '';
-        modal.querySelector('[data-fs-tab="detail"]').click();
-        renderRows(modal, activeController);
-        if (modal.hidden) fieldSettingsReturnFocus = button;
-        modal.hidden = false;
-        modal.querySelector('[data-fs-search]').focus();
-    }
-
-    function initializeTables() {
-        document.querySelectorAll('table').forEach(function(table) {
-            if (table.dataset && table.dataset.disableFieldSettings === 'true') return;
-            if (!prepareTable(table) || table.dataset.fieldSettingsReady) return;
-            table.dataset.fieldSettingsReady = '1';
-            var columns = columnsOf(table);
-            var controller = { table: table, columns: columns, state: readState(table, columns) };
-            applyState(controller);
-            new MutationObserver(function() { refreshSavedFieldSettings(controller); }).observe(table.tBodies[0] || table, { childList: true, subtree: true });
-        });
-    }
-
-    document.addEventListener('click', function(event) {
-        var button = event.target.closest('button,a');
-        if (!button || button.closest('#wmsFieldSettingsBackdrop')) return;
-        var text = (button.textContent || '').replace(/\s+/g, '');
-        if (text !== '字段设置' && text !== '栏目设置' && button.id !== 'columnSettingsBtn') return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        open(button);
-    }, true);
-    document.addEventListener('DOMContentLoaded', initializeTables);
-    window.WmsFieldSettings = { open: open, refresh: initializeTables };
-})();
 
 // Global fill-down controls for editable document detail columns.
 (function() {
@@ -3867,12 +3555,22 @@ function copyMobileCardCellContent(cell, target) {
     Array.from(copy.childNodes).forEach(function(node) { target.appendChild(node); });
 }
 
-function initMobileListCards() {
-    if (!isMobileViewport()) return;
-    document.querySelectorAll('table.wms-mobile-table').forEach(function(table) {
+function initMobileListCards(tableToRefresh) {
+    if (!tableToRefresh && !isMobileViewport()) return;
+    var tables = tableToRefresh ? [tableToRefresh] : document.querySelectorAll('table.wms-mobile-table');
+    tables.forEach(function(table) {
         if (table.classList.contains('wms-entry-grid') || table.dataset.mobileLiveTable !== undefined
             || table.querySelector('tbody input:not([type=hidden],[type=checkbox]), tbody select, tbody textarea')) return;
-        if (table.dataset.mobileCardsReady === 'true') return;
+        if (table.dataset.mobileCardsReady === 'true' && table !== tableToRefresh) return;
+        if (table === tableToRefresh) {
+            table._wmsListCards?.remove();
+            if (table._wmsListCardSelectionSync) table.removeEventListener('change', table._wmsListCardSelectionSync);
+            delete table._wmsListCards;
+            delete table._wmsListCardSelectionSync;
+            delete table.dataset.mobileCardsReady;
+            table.closest('.wms-mobile-table-scroll, .table-responsive, .table-responsive-wrapper')
+                ?.classList.remove('wms-mobile-list-source-hidden');
+        }
         var tbody = table.querySelector('tbody');
         if (!tbody) return;
         var rows = Array.from(tbody.querySelectorAll('tr')).filter(function(row) {
@@ -3880,13 +3578,17 @@ function initMobileListCards() {
         });
         if (!rows.length) return;
 
-        var labels = headerLabelsForTable(table);
+        var allLabels = headerLabelsForTable(table);
         var cards = document.createElement('div');
         cards.className = 'wms-mobile-card-list';
         var syncCheckCallbacks = [];
 
         rows.forEach(function(row) {
-            var cells = Array.from(row.children).filter(function(cell) { return cell.tagName === 'TD' || cell.tagName === 'TH'; });
+            var visibleCells = Array.from(row.cells).map(function(cell, index) { return { cell: cell, label:allLabels[index] }; })
+                .filter(function(field) { return !field.cell.hidden && !field.cell.classList.contains('d-none') &&
+                    !field.cell.classList.contains('wms-field-column-hidden') && !field.cell.classList.contains('cb-detail-hidden'); });
+            var cells = visibleCells.map(function(field) { return field.cell; });
+            var labels = visibleCells.map(function(field) { return field.label; });
             var card = document.createElement('article');
             card.className = 'wms-mobile-list-card';
 
@@ -3992,15 +3694,17 @@ function initMobileListCards() {
         });
 
         if (syncCheckCallbacks.length) {
-            table.addEventListener('change', function() {
+            table._wmsListCardSelectionSync = function() {
                 syncCheckCallbacks.forEach(function(fn) { fn(); });
-            });
+            };
+            table.addEventListener('change', table._wmsListCardSelectionSync);
         }
 
         var wrapper = table.closest('.wms-mobile-table-scroll, .table-responsive, .table-responsive-wrapper');
         if (wrapper) {
             wrapper.classList.add('wms-mobile-list-source-hidden');
             wrapper.insertAdjacentElement('afterend', cards);
+            table._wmsListCards = cards;
         }
         table.dataset.mobileCardsReady = 'true';
     });

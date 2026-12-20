@@ -25,17 +25,17 @@
       [data-quote-picker] .material-dropdown-item { cursor: pointer; padding: .35rem; border-bottom: 1px solid #e5e7eb; }
       [data-quote-picker] .material-dropdown-item:is(:hover,.active) { background: #e6f4ff; }
     </style>
-    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>物料编码</th><th>数量</th><th>含税单价</th><th>税率 %</th><th>操作</th></tr></thead><tbody data-quote-lines></tbody></table></div>
+    <div class="table-responsive"><table data-wms-doc-primary-grid class="table align-middle"><thead><tr><th data-column-key="column_0" data-field-settings-required="true">物料编码</th><th data-column-key="column_1" data-field-settings-required="true">数量</th><th data-column-key="column_2" data-field-settings-required="true">含税单价</th><th data-column-key="column_3" data-field-settings-required="true">税率 %</th><th data-column-key="column_4" data-field-settings-required="true">操作</th></tr></thead><tbody data-quote-lines></tbody></table></div>
     <template id="sales-quote-row"><tr>
-      <td style="min-width: 14rem">
+      <td data-column-key="column_0" style="min-width: 14rem">
         <input class="form-control" name="code" maxlength="50" aria-label="物料编码" placeholder="编码或名称，输入后选择" autocomplete="off" required>
         <div class="dropdown-menu position-static w-100 p-2" style="max-height: 14rem; overflow-y: auto" data-quote-picker></div>
         <small class="text-muted" data-quote-material></small>
       </td>
-      <td><input class="form-control" type="number" name="quantity" min="0.0001" step="0.0001" aria-label="数量" required></td>
-      <td><input class="form-control" type="number" name="price" min="0" step="any" aria-label="含税单价" required></td>
-      <td><input class="form-control" type="number" name="tax_rate" min="0" max="100" step="any" value="13" aria-label="税率百分比" required></td>
-      <td><button class="btn btn-outline-secondary btn-sm" type="button" data-remove-line>移除</button></td>
+      <td data-column-key="column_1"><input class="form-control" type="number" name="quantity" min="0.0001" step="0.0001" aria-label="数量" required></td>
+      <td data-column-key="column_2"><input class="form-control" type="number" name="price" min="0" step="any" aria-label="含税单价" required></td>
+      <td data-column-key="column_3"><input class="form-control" type="number" name="tax_rate" min="0" max="100" step="any" value="13" aria-label="税率百分比" required></td>
+      <td data-column-key="column_4"><button class="btn btn-outline-secondary btn-sm" type="button" data-remove-line>移除</button></td>
     </tr></template>
     <script type="application/json" id="saved-quote-lines">{{ (quote.items if quote else [])|tojson }}</script>
     <button type="button" class="btn btn-outline-primary btn-sm mb-3" data-add-line>添加物料</button>
@@ -49,7 +49,7 @@
     <label class="col-md-3">{{ title }}<input class="form-control" value="{{ value }}" readonly></label>
     {% endfor %}
   </div>
-  <div class="table-responsive"><table class="table"><thead><tr><th>物料编码</th><th>名称</th><th>数量</th>{% if show_price %}<th>含税单价</th><th>税率</th><th>含税金额</th>{% endif %}</tr></thead>
+  <div class="table-responsive"><table data-wms-doc-primary-grid class="table"><thead><tr><th>物料编码</th><th>名称</th><th>数量</th>{% if show_price %}<th>含税单价</th><th>税率</th><th>含税金额</th>{% endif %}</tr></thead>
     <tbody>{% for row in quote.items %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.quantity|quantity }}</td>{% if show_price %}<td>{{ row.price }}</td><td>{{ (row.tax_rate * 100)|round(2) }}%</td><td>{{ '%.2f'|format(row.amount) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
   {% if quote.notes %}<p>条款备注 {{ quote.notes }}</p>{% endif %}
   </form>

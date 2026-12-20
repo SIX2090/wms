@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
@@ -46,24 +47,25 @@
                 {% endif %}
             </div>
         </form>
-        <table class="table table-bordered table-hover" id="unitTable">
+        {{ list_columns_toolbar('unitTable') }}
+<table class="table table-bordered table-hover" id="unitTable" data-wms-column-context="master">
             <thead>
                 <tr>
-                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
-                    {{ sort_th('单位编号', 'code', sort_by, sort_order) }}
-                    {{ sort_th('单位名称', 'name', sort_by, sort_order) }}
-                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                    <th>操作</th>
+                    <th data-column-key="chk" width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
+                    {{ sort_th('单位编号', 'code', sort_by, sort_order, column_key='code') }}
+                    {{ sort_th('单位名称', 'name', sort_by, sort_order, column_key='name') }}
+                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                    <th data-column-key="actions">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for unit in units %}
                 <tr>
-                    <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ unit.id }}">{% endif %}</td>
-                    <td>{{ unit.code }}</td>
-                    <td>{{ unit.name }}</td>
-                    <td>{{ unit.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-                    <td>
+                    <td data-column-key="chk">{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ unit.id }}">{% endif %}</td>
+                    <td data-column-key="code">{{ unit.code }}</td>
+                    <td data-column-key="name">{{ unit.name }}</td>
+                    <td data-column-key="created_at">{{ unit.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-primary" data-master-edit="{{ unit.id }}" title="编辑">
                             <i class="bi bi-pencil"></i>

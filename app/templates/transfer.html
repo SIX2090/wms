@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -84,34 +85,35 @@
 
 <div class="card">
     <div class="card-body p-0">
-        <div class="table-responsive-wrapper">
-        <table class="table table-bordered table-hover table-sm mb-0" id="transferTable">
+        {{ list_columns_toolbar('transferTable') }}
+<div class="table-responsive-wrapper">
+        <table class="table table-bordered table-hover table-sm mb-0" id="transferTable" data-wms-column-context="list">
             <thead>
                 <tr>
-                    <th width="56" class="text-center">
+                    <th data-column-key="chk" width="56" class="text-center">
                         选择<br><input type="checkbox" id="checkAll" title="全选当前页可删除的草稿"{% if not can_delete or not (transfers|selectattr('status', 'equalto', 'pending')|list) %} disabled{% endif %}>
                     </th>
-                    <th data-sortable="transfer_no" class="sortable-header">调拨单号 {% if sort_by=='transfer_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="from_warehouse" class="sortable-header">调出仓库 {% if sort_by=='from_warehouse' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="to_warehouse" class="sortable-header">调入仓库 {% if sort_by=='to_warehouse' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th>备注</th>
-                    <th>操作人</th>
-                    <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th>操作</th>
+                    <th data-column-key="order_no" data-sortable="transfer_no" class="sortable-header">调拨单号 {% if sort_by=='transfer_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="from_warehouse" data-sortable="from_warehouse" class="sortable-header">调出仓库 {% if sort_by=='from_warehouse' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="to_warehouse" data-sortable="to_warehouse" class="sortable-header">调入仓库 {% if sort_by=='to_warehouse' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="remark">备注</th>
+                    <th data-column-key="operator">操作人</th>
+                    <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="actions">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for transfer in transfers %}
                 <tr data-id="{{ transfer.id }}">
-                    <td><input type="checkbox" class="itemCheck check-item" value="{{ transfer.id }}"{% if not can_delete or transfer.status != 'pending' %} disabled title="仅草稿调拨单可以删除"{% endif %}></td>
-                    <td><a href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" target="_blank" rel="noopener">{{ transfer.transfer_no }}</a></td>
-                    <td>{{ transfer.date }}</td>
-                    <td>{{ transfer.from_warehouse or '-' }}{% if transfer.from_location and transfer.from_location != transfer.from_warehouse %}<small class="d-block text-muted">库位 {{ transfer.from_location }}</small>{% endif %}</td>
-                    <td>{{ transfer.to_warehouse or '-' }}{% if transfer.to_location and transfer.to_location != transfer.to_warehouse %}<small class="d-block text-muted">库位 {{ transfer.to_location }}</small>{% endif %}</td>
-                    <td>{{ transfer.remark or '' }}</td>
-                    <td>{{ transfer.operator.username if transfer.operator else '-' }}</td>
-                    <td>
+                    <td data-column-key="chk"><input type="checkbox" class="itemCheck check-item" value="{{ transfer.id }}"{% if not can_delete or transfer.status != 'pending' %} disabled title="仅草稿调拨单可以删除"{% endif %}></td>
+                    <td data-column-key="order_no"><a href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" target="_blank" rel="noopener">{{ transfer.transfer_no }}</a></td>
+                    <td data-column-key="date">{{ transfer.date }}</td>
+                    <td data-column-key="from_warehouse">{{ transfer.from_warehouse or '-' }}{% if transfer.from_location and transfer.from_location != transfer.from_warehouse %}<small class="d-block text-muted">库位 {{ transfer.from_location }}</small>{% endif %}</td>
+                    <td data-column-key="to_warehouse">{{ transfer.to_warehouse or '-' }}{% if transfer.to_location and transfer.to_location != transfer.to_warehouse %}<small class="d-block text-muted">库位 {{ transfer.to_location }}</small>{% endif %}</td>
+                    <td data-column-key="remark">{{ transfer.remark or '' }}</td>
+                    <td data-column-key="operator">{{ transfer.operator.username if transfer.operator else '-' }}</td>
+                    <td data-column-key="status">
                         {% if transfer.status == 'pending' %}
                         <span class="badge bg-warning">草稿</span>
                         {% elif transfer.status == 'completed' %}
@@ -120,7 +122,7 @@
                         <span class="badge bg-secondary">{{ transfer.status or '未知' }}</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" title="{{ '编辑' if can_delete and transfer.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
                             <i class="bi bi-pencil"></i>

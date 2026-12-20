@@ -110,7 +110,7 @@ function buildParams(){return new URLSearchParams();}
 function setLoading(v){masks.push(v);} function renderSummary(v){rendered.push(v && v.count);}
 function renderTable(){} function renderPagination(){} function renderTruncation(){} function escapeHtml(s){return s;}
 function fetch(){return new Promise(resolve=>pending.push(resolve));}
-eval(extract('validReportDates')); eval(extract('clearInvalidReport')); eval(extract('loadData'));
+eval(extract('refreshReportMobileCards')); eval(extract('validReportDates')); eval(extract('clearInvalidReport')); eval(extract('loadData'));
 (async()=>{
  const older=loadData(),newer=loadData();
  pending[1]({ok:true,json:async()=>({status:'success',summary:{count:1}})}); await newer;
@@ -137,7 +137,7 @@ function setLoading(value){loading=value;}
 function renderSummary(value){summary=value;} function renderTable(){tableBody.innerHTML='过期结果';}
 function renderPagination(value){total=value;} function renderTruncation(value){truncated=value;}
 function fetch(){return new Promise(resolve=>pending.push(resolve));}
-eval(extract('validReportDates')); eval(extract('loadData'));
+eval(extract('refreshReportMobileCards')); eval(extract('validReportDates')); eval(extract('loadData'));
 const start=source.indexOf("filterForm.addEventListener('change'");
 assert.ok(start>=0);
 eval(source.slice(start,source.indexOf("resetBtn.addEventListener('click'",start)));

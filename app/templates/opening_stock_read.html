@@ -1,5 +1,6 @@
 {% extends "opening_stock.html" %}
 {% from '_document_print_menu.html' import document_print_menu %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% block title %}期初库存明细{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
 {% block extra_css %}{{ super() }}
@@ -28,17 +29,18 @@
     {% if doc %}
     <div class="opening-doc" data-sheet-form>{{ self.opening_form() }}</div>
     {% else %}
+    {{ list_columns_toolbar("openingStockReadTable") }}
     <div class="table-responsive">
-    <table class="table table-striped align-middle" id="openingStockReadTable">
-        <thead><tr><th>单据号</th><th>建账日期</th><th>仓库</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>单位</th><th>数量</th>{% if price_dimension_enabled %}<th>单价</th><th>金额</th>{% endif %}<th>备注</th></tr></thead>
+    <table class="table table-striped align-middle" id="openingStockReadTable" data-wms-column-context="list">
+        <thead><tr><th data-column-key="order_no" data-field-settings-required="true">单据号</th><th data-column-key="date">建账日期</th><th data-column-key="warehouse" data-field-settings-required="true">仓库</th><th data-column-key="material_code" data-field-settings-required="true">物料编码</th><th data-column-key="material_name" data-field-settings-required="true">物料名称</th><th data-column-key="spec">规格</th><th data-column-key="unit" data-field-settings-required="true">单位</th><th data-column-key="quantity" data-field-settings-required="true">数量</th>{% if price_dimension_enabled %}<th data-column-key="price">单价</th><th data-column-key="amount">金额</th>{% endif %}<th data-column-key="remark">备注</th></tr></thead>
         <tbody>
         {% for line in lines %}
-        <tr><td>{% if doc %}{{ doc.doc_no }}{% elif line.doc %}<a href="{{ url_for('opening_stock_doc_detail', id=line.doc.id) }}" target="_blank" rel="noopener">{{ line.doc.doc_no }}</a>{% else %}未归单{% endif %}</td>
-            <td>{{ line.date or '' }}</td><td>{{ line.warehouse.name if line.warehouse else '未指定' }}</td>
-            <td>{{ line.material.code if line.material else '' }}</td><td>{{ line.material.name if line.material else '' }}</td>
-            <td>{{ line.material.spec or '' if line.material else '' }}</td><td>{{ line.material.unit.name if line.material and line.material.unit else '' }}</td>
-            <td>{{ line.quantity if line.quantity is not none else '' }}</td>{% if price_dimension_enabled %}<td>{{ line.price if line.price is not none else '' }}</td>
-            <td>{{ line.amount if line.amount is not none else '' }}</td>{% endif %}<td>{{ line.remark or '' }}</td></tr>
+        <tr><td data-column-key="order_no">{% if doc %}{{ doc.doc_no }}{% elif line.doc %}<a href="{{ url_for('opening_stock_doc_detail', id=line.doc.id) }}" target="_blank" rel="noopener">{{ line.doc.doc_no }}</a>{% else %}未归单{% endif %}</td>
+            <td data-column-key="date">{{ line.date or '' }}</td><td data-column-key="warehouse">{{ line.warehouse.name if line.warehouse else '未指定' }}</td>
+            <td data-column-key="material_code">{{ line.material.code if line.material else '' }}</td><td data-column-key="material_name">{{ line.material.name if line.material else '' }}</td>
+            <td data-column-key="spec">{{ line.material.spec or '' if line.material else '' }}</td><td data-column-key="unit">{{ line.material.unit.name if line.material and line.material.unit else '' }}</td>
+            <td data-column-key="quantity">{{ line.quantity if line.quantity is not none else '' }}</td>{% if price_dimension_enabled %}<td data-column-key="price">{{ line.price if line.price is not none else '' }}</td>
+            <td data-column-key="amount">{{ line.amount if line.amount is not none else '' }}</td>{% endif %}<td data-column-key="remark">{{ line.remark or '' }}</td></tr>
         {% else %}
         <tr><td colspan="{{ 11 if price_dimension_enabled else 9 }}" class="text-center text-muted">{{ error or '没有符合条件的期初明细' }}</td></tr>
         {% endfor %}

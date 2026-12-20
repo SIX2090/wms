@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -78,38 +79,39 @@
 
 <div class="card">
     <div class="card-body p-0">
-        <div class="table-responsive-wrapper">
-        <table class="table table-bordered table-hover table-sm mb-0" id="afterSaleOutTable">
+        {{ list_columns_toolbar('afterSaleOutTable') }}
+<div class="table-responsive-wrapper">
+        <table class="table table-bordered table-hover table-sm mb-0" id="afterSaleOutTable" data-wms-column-context="list">
             <thead>
                 <tr>
-                    <th width="56" class="text-center"><input aria-label="全选当前页单据" type="checkbox" id="checkAll" data-document-list-change="select-all" title="全选当前页"></th>
-                    <th width="70">序号</th>
-                    <th data-sortable="order_no" class="sortable-header">单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="customer" class="sortable-header">客户 {% if sort_by=='customer' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th>联系人</th>
-                    <th data-sortable="reason" class="sortable-header">售后原因 {% if sort_by=='reason' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="chk" width="56" class="text-center"><input aria-label="全选当前页单据" type="checkbox" id="checkAll" data-document-list-change="select-all" title="全选当前页"></th>
+                    <th data-column-key="row_no" width="70">序号</th>
+                    <th data-column-key="order_no" data-sortable="order_no" class="sortable-header">单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="customer" data-sortable="customer" class="sortable-header">客户 {% if sort_by=='customer' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="contact">联系人</th>
+                    <th data-column-key="reason" data-sortable="reason" class="sortable-header">售后原因 {% if sort_by=='reason' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     {% if price_dimension_enabled is not defined or price_dimension_enabled %}
-                    <th data-sortable="total_amount" class="sortable-header">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="amount" data-sortable="total_amount" class="sortable-header">金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
                     {% endif %}
-                    <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th width="90">操作</th>
+                    <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="actions" width="90">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for order in pagination.items %}
                 <tr>
-                    <td><input aria-label="选择售后出库单" type="checkbox" class="order-check check-item" value="{{ order.id }}"></td>
-                    <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                    <td><a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
-                    <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
-                    <td>{{ order.customer or '-' }}{% set terms = document_terms(order) %}<small class="d-block text-muted">{{ terms[0] }} · {{ terms[1] }}</small>{% if order.id in exchange_ids|default([]) %} <span class="badge bg-info text-dark">售后补发单</span>{% endif %}</td>
-                    <td>{{ order.contact or '-' }}</td>
-                    <td>{{ order.reason or '-' }}</td>
+                    <td data-column-key="chk"><input aria-label="选择售后出库单" type="checkbox" class="order-check check-item" value="{{ order.id }}"></td>
+                    <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
+                    <td data-column-key="order_no"><a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
+                    <td data-column-key="date">{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
+                    <td data-column-key="customer">{{ order.customer or '-' }}{% set terms = document_terms(order) %}<small class="d-block text-muted">{{ terms[0] }} · {{ terms[1] }}</small>{% if order.id in exchange_ids|default([]) %} <span class="badge bg-info text-dark">售后补发单</span>{% endif %}</td>
+                    <td data-column-key="contact">{{ order.contact or '-' }}</td>
+                    <td data-column-key="reason">{{ order.reason or '-' }}</td>
                     {% if price_dimension_enabled is not defined or price_dimension_enabled %}
-                    <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
+                    <td data-column-key="amount">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>
                     {% endif %}
-                    <td>
+                    <td data-column-key="status">
                         {% if order.status == 'pending' %}
                         <span class="badge bg-warning text-dark">待完成</span>
                         {% elif order.status == 'completed' %}
@@ -118,7 +120,7 @@
                         <span class="badge bg-secondary">未知</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         <a href="{{ filtered_detail_url('after_sale_out_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" target="_blank" rel="noopener">
                             <i class="bi bi-eye"></i>
@@ -140,7 +142,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="10" class="text-center text-muted">暂无售后出库单</td></tr>
+                <tr><td colspan="{{ 10 if price_dimension_enabled is not defined or price_dimension_enabled else 9 }}" class="text-center text-muted">暂无售后出库单</td></tr>
                 {% endfor %}
             </tbody>
         </table>

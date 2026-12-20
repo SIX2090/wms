@@ -1,8 +1,14 @@
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const template=fs.readFileSync(require('path').join(__dirname,'..','app','templates','report_view.html'),'utf8');
-function extract(name){const start=template.indexOf('function '+name+'(');const next=template.indexOf('\nfunction ',start+1);return template.slice(start,next);}
+function extract(name){
+ const start=template.indexOf('function '+name+'(');
+ // Stop at the top-level closing brace, before any page-level event bindings.
+ const end=template.indexOf('\n}',start+1);
+ assert(start>=0 && end>start,'Missing report function '+name);
+ return template.slice(start,end+2);
+}
 let src=extract('loadData'); // async keyword is immediately before function
-src='async '+src;
+src=extract('refreshReportMobileCards')+'\nasync '+src;
 const quantityCard={hidden:true};
 const breakdownClasses=new Set(['d-none']);
 const nodes={

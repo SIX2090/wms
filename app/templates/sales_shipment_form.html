@@ -3,15 +3,15 @@
 {% block title %}{{ '编辑发货信息' if row else '登记发货' }}{% endblock %}
 {% macro note_line(n) %}
 <tr data-source="{{ n.source_id or '' }}">
-  <td><input class="form-control form-control-sm" name="number" aria-label="送货单号" maxlength="80" value="{{ n.number }}" placeholder="纸质单号（选填）" {% if n.source_id %}readonly{% endif %}></td>
-  <td><input class="form-control form-control-sm" name="customer" aria-label="客户" maxlength="100" value="{{ n.customer }}" required {% if n.source_id %}readonly{% endif %}></td>
-  <td><input class="form-control form-control-sm" name="contract_no" aria-label="合同编号" maxlength="50" value="{{ n.contract_no }}" {% if n.source_id %}readonly{% endif %}></td>
-  <td><input class="form-control form-control-sm" name="project_name" aria-label="工程名称" maxlength="200" value="{{ n.project_name }}" {% if n.source_id %}readonly{% endif %}></td>
-  <td><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required>
+  <td data-column-key="column_0"><input class="form-control form-control-sm" name="number" aria-label="送货单号" maxlength="80" value="{{ n.number }}" placeholder="纸质单号（选填）" {% if n.source_id %}readonly{% endif %}></td>
+  <td data-column-key="column_1"><input class="form-control form-control-sm" name="customer" aria-label="客户" maxlength="100" value="{{ n.customer }}" required {% if n.source_id %}readonly{% endif %}></td>
+  <td data-column-key="column_2"><input class="form-control form-control-sm" name="contract_no" aria-label="合同编号" maxlength="50" value="{{ n.contract_no }}" {% if n.source_id %}readonly{% endif %}></td>
+  <td data-column-key="column_3"><input class="form-control form-control-sm" name="project_name" aria-label="工程名称" maxlength="200" value="{{ n.project_name }}" {% if n.source_id %}readonly{% endif %}></td>
+  <td data-column-key="column_4"><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required>
     <small class="text-muted text-break" data-contact-hint>{% if n.contact_hint %}客户档案参考 · {{ n.contact_hint }}{% endif %}</small></td>
-  <td><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
-  <td><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
-  <td><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>
+  <td data-column-key="column_5"><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
+  <td data-column-key="column_6"><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
+  <td data-column-key="column_7"><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>
 </tr>
 {% endmacro %}
 {% set document_layout = 'shared' %}
@@ -32,8 +32,8 @@
       <button class="btn btn-sm btn-outline-primary" type="button" id="pickNote">选择送货单</button>
     </div>
     <div class="table-responsive">
-      <table data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
-        <thead class="table-light"><tr><th>送货单号</th><th>客户</th><th>合同编号</th><th style="width:18%">工程名称</th><th style="width:20%">终点</th><th>送货单回单</th><th>签回日期</th><th>操作</th></tr></thead>
+      <table data-wms-doc-primary-grid data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
+        <thead class="table-light"><tr><th data-column-key="column_0">送货单号</th><th data-column-key="column_1" data-field-settings-required="true">客户</th><th data-column-key="column_2">合同编号</th><th data-column-key="column_3" style="width:18%">工程名称</th><th data-column-key="column_4" data-field-settings-required="true" style="width:20%">终点</th><th data-column-key="column_5" data-field-settings-required="true">送货单回单</th><th data-column-key="column_6" data-field-settings-required="true">签回日期</th><th data-column-key="column_7" data-field-settings-required="true">操作</th></tr></thead>
         <tbody id="noteRows">
           {% for n in notes %}{{ note_line(n) }}{% else %}{{ note_line({}) }}{% endfor %}
         </tbody>

@@ -122,7 +122,7 @@ async function loadWorkbench() {
             const badgeClass = section.count > 0 ? `bg-${color}` : 'bg-secondary';
 
             html += `
-                <div class="card mb-3">
+                <div class="card mb-3" data-wms-ai-workbench-section="${escapeHtml(section.key)}">
                     <div class="card-header py-2">
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
@@ -180,6 +180,7 @@ async function loadWorkbench() {
         }
 
         container.innerHTML = html;
+        window.WmsFieldSettings?.mountWorkbench(container);
         document.getElementById('footerInfo').textContent =
             '生成时间：' + wb.generated_at + '。工作台只读，所有操作需跳转到对应业务流程页面人工执行。';
     } catch (e) {

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quantity_summary = true %}
 {% set uses_quick_select = true %}
@@ -107,36 +108,37 @@
             <h6 class="m-0 font-weight-bold text-primary">委外加工单列表</h6>
         </div>
         <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-bordered" id="dataTable" data-disable-auto-resize="true" width="100%" cellspacing="0">
+            {{ list_columns_toolbar('dataTable') }}
+<div class="table-responsive">
+                <table class="table table-bordered" id="dataTable" data-wms-column-context="list" data-disable-auto-resize="true" width="100%" cellspacing="0">
                     <thead>
                         <tr>
-                            <th><input type="checkbox" id="selectAll"></th>
-                            <th>序号</th>
-                            <th data-sortable="order_no" class="sortable-header">委外加工单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="supplier_id" class="sortable-header">加工厂商 {% if sort_by=='supplier_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th>联系人</th>
-                            <th>联系电话</th>
-                            <th data-sortable="deadline" class="sortable-header">交货期限 {% if sort_by=='deadline' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            {% if price_dimension_enabled %}<th data-sortable="total_amount" class="sortable-header">总金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
-                            <th>操作人</th>
-                            <th>操作</th>
+                            <th data-column-key="chk"><input type="checkbox" id="selectAll"></th>
+                            <th data-column-key="row_no">序号</th>
+                            <th data-column-key="order_no" data-sortable="order_no" class="sortable-header">委外加工单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="supplier" data-sortable="supplier_id" class="sortable-header">加工厂商 {% if sort_by=='supplier_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="contact">联系人</th>
+                            <th data-column-key="phone">联系电话</th>
+                            <th data-column-key="deadline" data-sortable="deadline" class="sortable-header">交货期限 {% if sort_by=='deadline' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            {% if price_dimension_enabled %}<th data-column-key="amount" data-sortable="total_amount" class="sortable-header">总金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
+                            <th data-column-key="operator">操作人</th>
+                            <th data-column-key="actions">操作</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for order in orders %}
                         <tr>
-                            <td><input type="checkbox" class="itemCheck check-item" value="{{ order.id }}"></td>
-                            <td>{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) if pagination is defined and pagination else loop.index }}</td>
-                            <td>{{ order.order_no }}</td>
-                            <td>{{ order.date }}</td>
-                            <td>{{ order.supplier.name if order.supplier else '' }}</td>
-                            <td>{{ order.contact or '' }}</td>
-                            <td>{{ order.phone or '' }}</td>
-                            <td>{{ order.deadline or '' }}</td>
-                            <td>
+                            <td data-column-key="chk"><input type="checkbox" class="itemCheck check-item" value="{{ order.id }}"></td>
+                            <td data-column-key="row_no">{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) if pagination is defined and pagination else loop.index }}</td>
+                            <td data-column-key="order_no">{{ order.order_no }}</td>
+                            <td data-column-key="date">{{ order.date }}</td>
+                            <td data-column-key="supplier">{{ order.supplier.name if order.supplier else '' }}</td>
+                            <td data-column-key="contact">{{ order.contact or '' }}</td>
+                            <td data-column-key="phone">{{ order.phone or '' }}</td>
+                            <td data-column-key="deadline">{{ order.deadline or '' }}</td>
+                            <td data-column-key="status">
                                 {% if order.status == 'pending' %}
                                 <span class="badge bg-secondary">待处理</span>
                                 {% elif order.status == 'processing' %}
@@ -147,9 +149,9 @@
                                 <span class="badge bg-danger">已取消</span>
                                 {% endif %}
                             </td>
-                            {% if price_dimension_enabled %}<td class="text-end">¥{{ '%.2f'|format(order.total_amount or 0) }}</td>{% endif %}
-                            <td>{{ order.operator.username if order.operator else '' }}</td>
-                            <td>
+                            {% if price_dimension_enabled %}<td data-column-key="amount" class="text-end">¥{{ '%.2f'|format(order.total_amount or 0) }}</td>{% endif %}
+                            <td data-column-key="operator">{{ order.operator.username if order.operator else '' }}</td>
+                            <td data-column-key="actions">
                                 <div class="wms-row-actions">
                                 <a href="{{ filtered_detail_url('subcontract_detail', id=order.id) }}" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener">详情</a>
                                 {{ document_print_menu('subcontract', order.id, icon_only=true) }}
@@ -166,7 +168,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="12" class="text-center text-muted py-4">暂无委外加工单{% if can_manage_subcontract %}，点击「新增委外加工单」开始创建{% endif %}</td></tr>
+                        <tr><td colspan="{{ 12 if price_dimension_enabled else 11 }}" class="text-center text-muted py-4">暂无委外加工单{% if can_manage_subcontract %}，点击「新增委外加工单」开始创建{% endif %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
@@ -315,7 +317,7 @@
                 {% endif %}
             </table>
         </div>
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="productTable" data-quantity-selector=".inline-product-qty, .product-qty-cell" data-material-selector=".inline-product-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="productTable" data-quantity-selector=".inline-product-qty, .product-qty-cell" data-material-selector=".inline-product-code"><span data-wms-field-summary="quantity">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span></div>
     </div>
                 </form>
 {% endblock %}

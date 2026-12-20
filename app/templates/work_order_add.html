@@ -16,7 +16,7 @@
   </div>
 
 {% block work_order_form %}
-  <form id="workOrderForm" data-sheet-form class="card mb-3"{% if locked %} data-locked{% endif %}>
+  <form id="workOrderForm" data-sheet-form{% if not existing %} data-wms-doc-fields-only{% endif %} class="card mb-3"{% if locked %} data-locked{% endif %}>
     <div class="card-body">
       <fieldset class="row g-3" data-sheet-fields{% if locked %} disabled{% endif %}>
         <div class="col-md-6">
@@ -33,7 +33,7 @@
           <select id="woBomSelect" name="bom_id" class="form-select">
             <option value="">不使用 BOM（仅控成品完工）</option>
             {% for b in boms %}
-            <option value="{{ b.id }}" {% if order.bom_id == b.id %}selected{% endif %}>{{ b.bom_no }} - {{ b.product_code }}</option>
+            <option value="{{ b.id }}" {% if existing and order.bom_id == b.id %}selected{% endif %}>{{ b.bom_no }} - {{ b.product_code }}</option>
             {% endfor %}
           </select>
         </div>

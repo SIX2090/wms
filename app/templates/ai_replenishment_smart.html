@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}补货建议（周转分析）{% endblock %}
 
 {% block content %}
@@ -78,40 +79,41 @@
         {% endfor %}
     </div>
 
+    {{ list_columns_toolbar("replenishmentAnalysisColumns", "补货周转分析") }}
     <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
+        <table id="replenishmentAnalysisColumns" data-wms-column-context="report" class="table table-sm table-hover align-middle">
             <thead class="table-light">
                 <tr>
-                    <th class="text-end" style="width: 70px;">优先级</th>
-                    <th style="width: 110px;">物料编码</th>
-                    <th style="min-width: 160px;">名称</th>
-                    <th style="width: 140px;">规格</th>
-                    <th style="width: 70px;">单位</th>
-                    <th class="text-end" style="width: 90px;">当前库存</th>
-                    <th class="text-end" style="width: 100px;">近{{ report.summary.days }}天出库</th>
-                    <th class="text-end" style="width: 80px;">日均消耗</th>
-                    <th class="text-end" style="width: 80px;">可用天数</th>
-                    <th class="text-end" style="width: 85px;" title="有效采购订单尚未完成实收的数量">采购待收</th>
-                    <th class="text-end" style="width: 100px;">建议补货量</th>
-                    <th class="text-center" style="width: 60px;">趋势</th>
-                    <th style="min-width: 200px;">系统建议</th>
+                    <th data-column-key="priority" data-field-settings-required="true" class="text-end" style="width: 70px;">优先级</th>
+                    <th data-column-key="material_code" data-field-settings-required="true" style="width: 110px;">物料编码</th>
+                    <th data-column-key="material_name" data-field-settings-required="true" style="min-width: 160px;">名称</th>
+                    <th data-column-key="spec" style="width: 140px;">规格</th>
+                    <th data-column-key="unit" data-field-settings-required="true" style="width: 70px;">单位</th>
+                    <th data-column-key="stock" class="text-end" style="width: 90px;">当前库存</th>
+                    <th data-column-key="outbound" class="text-end" style="width: 100px;">近{{ report.summary.days }}天出库</th>
+                    <th data-column-key="avg_daily" class="text-end" style="width: 80px;">日均消耗</th>
+                    <th data-column-key="days" class="text-end" style="width: 80px;">可用天数</th>
+                    <th data-column-key="on_order" class="text-end" style="width: 85px;" title="有效采购订单尚未完成实收的数量">采购待收</th>
+                    <th data-column-key="suggested" data-field-settings-required="true" class="text-end" style="width: 100px;">建议补货量</th>
+                    <th data-column-key="trend" class="text-center" style="width: 60px;">趋势</th>
+                    <th data-column-key="recommendation" data-field-settings-required="true" style="min-width: 200px;">系统建议</th>
                 </tr>
             </thead>
             <tbody>
                 {% for row in report.rows %}
                 <tr class="{% if row.needs_review %}table-warning{% endif %}">
-                    <td class="text-end fw-semibold">{{ row.priority_score }}</td>
-                    <td><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
-                    <td>{{ row.name }}</td>
-                    <td class="text-truncate" style="max-width: 150px;">{{ row.spec or '-' }}</td>
-                    <td>{{ row.unit }}</td>
-                    <td class="text-end">{{ (row.current_stock)|quantity }}</td>
-                    <td class="text-end">{{ (row.outbound_qty)|quantity }}</td>
-                    <td class="text-end">{{ row.avg_daily }}</td>
-                    <td class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
-                    <td class="text-end">{{ row.on_order }}</td>
-                    <td class="text-end fw-semibold">{{ (row.suggested_qty)|quantity }}</td>
-                    <td class="text-center">
+                    <td data-column-key="priority" class="text-end fw-semibold">{{ row.priority_score }}</td>
+                    <td data-column-key="material_code"><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
+                    <td data-column-key="material_name">{{ row.name }}</td>
+                    <td data-column-key="spec" class="text-truncate" style="max-width: 150px;">{{ row.spec or '-' }}</td>
+                    <td data-column-key="unit">{{ row.unit }}</td>
+                    <td data-column-key="stock" class="text-end">{{ (row.current_stock)|quantity }}</td>
+                    <td data-column-key="outbound" class="text-end">{{ (row.outbound_qty)|quantity }}</td>
+                    <td data-column-key="avg_daily" class="text-end">{{ row.avg_daily }}</td>
+                    <td data-column-key="days" class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
+                    <td data-column-key="on_order" class="text-end">{{ row.on_order }}</td>
+                    <td data-column-key="suggested" class="text-end fw-semibold">{{ (row.suggested_qty)|quantity }}</td>
+                    <td data-column-key="trend" class="text-center">
                         {% if row.trend == 'increasing' %}
                         <span class="text-danger fw-bold" title="消耗上升">{{ row.trend_symbol }}</span>
                         {% elif row.trend == 'decreasing' %}
@@ -120,7 +122,7 @@
                         <span class="text-secondary fw-bold" title="消耗稳定">{{ row.trend_symbol }}</span>
                         {% endif %}
                     </td>
-                    <td class="small">
+                    <td data-column-key="recommendation" class="small">
                         {{ row.ai_suggestion }}
                         <span class="text-muted" title="建议依据：{{ '规则引擎' if row.suggestion_basis == 'rule' else '大模型' }}；置信度按库存缺口比例/样本天数折算，非模型概率">{{ row.suggestion_confidence }}</span>
                         {% if row.needs_review %}

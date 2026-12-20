@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {# AI-C13-FIX-FORECAST-LIFECYCLE-001: existing forecast UI lifecycle repair #}
 {% block title %}需求预测{% endblock %}
 
@@ -158,20 +159,21 @@
                 </div>
             </div>
             <div class="card-body p-0">
+                {{ list_columns_toolbar("aiDemandForecastTable", "预测明细") }}
                 <div class="table-responsive">
-                    <table class="table table-hover mb-0">
+                    <table id="aiDemandForecastTable" data-wms-column-context="list" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true" class="table table-hover mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>物料编码</th>
-                                <th>物料名称</th>
-                                <th>分类</th>
-                                <th class="text-end">当前库存</th>
-                                <th class="text-end">日均出库</th>
-                                <th class="text-end">预测需求</th>
-                                <th class="text-end">缺口</th>
-                                <th>需求稳定性</th>
-                                <th>状态</th>
-                                <th>紧急程度</th>
+                                <th data-column-key="material_code" data-field-settings-required="true">物料编码</th>
+                                <th data-column-key="material_name" data-field-settings-required="true">物料名称</th>
+                                <th data-column-key="category">分类</th>
+                                <th data-column-key="stock" data-field-settings-required="true" class="text-end">当前库存</th>
+                                <th data-column-key="average" class="text-end">日均出库</th>
+                                <th data-column-key="forecast" data-field-settings-required="true" class="text-end">预测需求</th>
+                                <th data-column-key="gap" data-field-settings-required="true" class="text-end">缺口</th>
+                                <th data-column-key="stability">需求稳定性</th>
+                                <th data-column-key="status" data-field-settings-required="true">状态</th>
+                                <th data-column-key="urgency" data-field-settings-required="true">紧急程度</th>
                             </tr>
                         </thead>
                         <tbody id="forecastTable"></tbody>
@@ -308,7 +310,7 @@ function renderForecast(data) {
 function renderTable(data) {
     const tbody = $('#forecastTable');
     if (!data || data.length === 0) {
-        tbody.html('<tr><td colspan="10" class="text-center text-muted py-4">暂无预测数据</td></tr>');
+        tbody.html('<tr><td data-wms-empty-fullspan colspan="10" class="text-center text-muted py-4">暂无预测数据</td></tr>');
         return;
     }
     
@@ -322,16 +324,16 @@ function renderTable(data) {
             f.urgency === '常规' ? `<span class="urgency-badge urgency-normal">${escapeHtml(f.urgency)}</span>` : '-';
         
         return `<tr>
-            <td><strong>${escapeHtml(f.material_code)}</strong></td>
-            <td>${escapeHtml(f.material_name)}</td>
-            <td>${escapeHtml(f.category)}</td>
-            <td class="text-end">${escapeHtml(f.current_stock)} ${escapeHtml(f.unit)}</td>
-            <td class="text-end">${escapeHtml(f.avg_daily)}</td>
-            <td class="text-end">${escapeHtml(f.forecast_qty)}</td>
-            <td class="text-end ${f.gap > 0 ? 'text-danger' : ''}">${f.gap > 0 ? '+' : ''}${escapeHtml(f.gap)}</td>
-            <td><span class="stability-tag ${stabilityClass}">${escapeHtml(f.stability)}</span></td>
-            <td><span class="action-badge ${actionClass}">${escapeHtml(f.action)}</span></td>
-            <td>${urgencyHtml}</td>
+            <td data-column-key="material_code"><strong>${escapeHtml(f.material_code)}</strong></td>
+            <td data-column-key="material_name">${escapeHtml(f.material_name)}</td>
+            <td data-column-key="category">${escapeHtml(f.category)}</td>
+            <td data-column-key="stock" class="text-end">${escapeHtml(f.current_stock)} ${escapeHtml(f.unit)}</td>
+            <td data-column-key="average" class="text-end">${escapeHtml(f.avg_daily)}</td>
+            <td data-column-key="forecast" class="text-end">${escapeHtml(f.forecast_qty)}</td>
+            <td data-column-key="gap" class="text-end ${f.gap > 0 ? 'text-danger' : ''}">${f.gap > 0 ? '+' : ''}${escapeHtml(f.gap)}</td>
+            <td data-column-key="stability"><span class="stability-tag ${stabilityClass}">${escapeHtml(f.stability)}</span></td>
+            <td data-column-key="status"><span class="action-badge ${actionClass}">${escapeHtml(f.action)}</span></td>
+            <td data-column-key="urgency">${urgencyHtml}</td>
         </tr>`;
     }).join(''));
 }

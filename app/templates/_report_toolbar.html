@@ -1,4 +1,4 @@
-{% macro report_toolbar(kind, export_action='', export_url='', warehouse='', scope='', download_href='#', blocked=false) %}
+{% macro report_toolbar(kind, export_action='', export_url='', warehouse='', scope='', download_href='#', blocked=false, fields_target='') %}
 <div id="reportToolbar" class="flex-wrap align-items-center gap-2 mb-3 no-print wms-responsive-actions"
      role="toolbar" aria-label="报表工具栏" data-report-workbench
      data-report-kind="{{ kind }}" data-export-action="{{ export_action }}"
@@ -37,7 +37,7 @@
         </div>
     </details>
     {% else %}
-    <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn" title="显示、隐藏及调整报表栏目"><i class="bi bi-list-columns"></i> 栏目设置</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn"{% if fields_target %} data-field-settings-table="{{ fields_target }}"{% elif kind in ('stock','trend','price_analysis') %} data-field-settings-selector="[data-report-primary-columns]"{% elif kind in ('outflow','reconciliation') %} data-field-settings-table="{{ 'outflowTable' if kind == 'outflow' else 'reconTable' }}"{% endif %} title="显示、隐藏及调整报表栏目"><i class="bi bi-list-columns"></i> 栏目设置</button>
     {% endif %}
 </div>
 {% endmacro %}

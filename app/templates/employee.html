@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set can_maintain = current_user.role == 'admin' %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
@@ -60,31 +61,32 @@
                 </div>
             </form>
 
-            <div class="table-responsive">
-            <table class="table table-bordered table-hover" id="employeeTable">
+            {{ list_columns_toolbar('employeeTable') }}
+<div class="table-responsive">
+            <table class="table table-bordered table-hover" id="employeeTable" data-wms-column-context="master">
                 <thead>
                     <tr>
-                        <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
-                        {{ sort_th('员工编码', 'code', sort_by, sort_order) }}
-                        {{ sort_th('姓名', 'name', sort_by, sort_order) }}
-                        {{ sort_th('职位', 'position', sort_by, sort_order) }}
-                        {{ sort_th('电话', 'phone', sort_by, sort_order) }}
-                        <th>部门</th>
-                        {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                        <th>操作</th>
+                        <th data-column-key="chk" width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
+                        {{ sort_th('员工编码', 'code', sort_by, sort_order, column_key='code') }}
+                        {{ sort_th('姓名', 'name', sort_by, sort_order, column_key='name') }}
+                        {{ sort_th('职位', 'position', sort_by, sort_order, column_key='position') }}
+                        {{ sort_th('电话', 'phone', sort_by, sort_order, column_key='phone') }}
+                        <th data-column-key="department">部门</th>
+                        {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                        <th data-column-key="actions">操作</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for emp in employees %}
                     <tr>
-                        <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ emp.id }}">{% endif %}</td>
-                        <td>{{ emp.code or '-' }}</td>
-                        <td>{{ emp.name }}</td>
-                        <td>{{ emp.position or '-' }}</td>
-                        <td>{{ emp.phone or '-' }}</td>
-                        <td>{{ emp.department.name if emp.department else '-' }}</td>
-                        <td>{{ emp.created_at.strftime('%Y-%m-%d') if emp.created_at else '-' }}</td>
-                        <td>
+                        <td data-column-key="chk">{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ emp.id }}">{% endif %}</td>
+                        <td data-column-key="code">{{ emp.code or '-' }}</td>
+                        <td data-column-key="name">{{ emp.name }}</td>
+                        <td data-column-key="position">{{ emp.position or '-' }}</td>
+                        <td data-column-key="phone">{{ emp.phone or '-' }}</td>
+                        <td data-column-key="department">{{ emp.department.name if emp.department else '-' }}</td>
+                        <td data-column-key="created_at">{{ emp.created_at.strftime('%Y-%m-%d') if emp.created_at else '-' }}</td>
+                        <td data-column-key="actions">
                             <div class="wms-row-actions">
                             {% if can_maintain %}<button class="btn btn-sm btn-outline-primary" onclick="editEmployee({{ emp.id }})">
                                 <i class="bi bi-pencil"></i> 编辑

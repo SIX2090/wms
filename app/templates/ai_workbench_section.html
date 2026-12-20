@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ section.title }}明细{% endblock %}
 {% block content %}
-<div class="container-fluid px-3">
+<div class="container-fluid px-3" data-wms-ai-workbench-section="{{ section.key }}" data-wms-ai-workbench-detail="true">
     <div class="d-flex align-items-center justify-content-between mb-3">
         <h1 class="h5 mb-0">{{ section.title }}明细 <span class="badge bg-secondary">{{ total }}</span></h1>
         <a class="btn btn-outline-secondary btn-sm" href="{{ request.path }}" data-wms-back>返回工作台</a>

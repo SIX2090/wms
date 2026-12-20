@@ -127,7 +127,11 @@ def test_static_template_css_and_csp_contracts():
         assert f'id="{btn_id}"' in html, f"Missing preserved button #{btn_id}"
 
     # 4. Table setup: field-settings opt-out, active sort attribute, column order, pure status + actions column
-    assert 'id="materialTable" data-disable-field-settings="true"' in html
+    tables = [attrs for tag, attrs, _ in _HtmlInspector(html).nodes
+              if tag == "table" and attrs.get("id") == "materialTable"]
+    assert len(tables) == 1
+    assert tables[0]["data-disable-field-settings"] == "true"
+    assert tables[0]["data-personal-layout-scope"] == "material"
     for sort_field in ("code", "name", "brand", "spec", "storage_location", "stock", "price", "category_id", "supplier_id"):
         assert f"if sort_by=='{sort_field}' %}} data-sort-active=\"1\"" in html, f"Missing data-sort-active for {sort_field}"
 
@@ -172,10 +176,7 @@ def test_static_template_css_and_csp_contracts():
 def test_app_js_checkbox_visually_hidden_disable_and_sortable_active_runtime():
     """Execute real app.js WmsFieldSettings, setupDynamicDetailColumnControls & setupSortableHeaders in Node."""
     app_src = APP_JS.read_text(encoding="utf-8")
-    field_settings_src = app_src[
-        app_src.index("// Unified document-grid field settings,"):
-        app_src.index("// Global fill-down controls")
-    ]
+    field_settings_src = (APP_JS.parent / 'field-settings.js').read_text(encoding='utf-8')
     dynamic_src = app_src[
         app_src.index("function setupDynamicDetailColumnControls("):
         app_src.index("function autoSetupResizableTables(")
@@ -653,7 +654,11 @@ def test_rendered_material_page_parity_csp_and_layout(material_ui_client, embedd
     assert f"category_id={cat_id}" in html
     assert "sort=name" in html and "order=desc" in html
     assert 'id="materialSelectionBar" hidden' in html
-    assert 'id="materialTable" data-disable-field-settings="true"' in html
+    tables = [attrs for tag, attrs, _ in _HtmlInspector(html).nodes
+              if tag == "table" and attrs.get("id") == "materialTable"]
+    assert len(tables) == 1
+    assert tables[0]["data-disable-field-settings"] == "true"
+    assert tables[0]["data-personal-layout-scope"] == "material"
 
     # Active sort header gets data-sort-active="1"; inactive code header does not
     name_th = re.search(r'<th[^>]*data-column-key="name"[^>]*>', html)

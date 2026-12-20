@@ -12,6 +12,11 @@
 
     function append(device) {
         const row = rows.insertRow();
+        const cell = key => {
+            const td = row.insertCell();
+            td.dataset.columnKey = key;
+            return td;
+        };
         row.dataset.deviceId = device.id || '';
         row.dataset.receiptItemId = device.receipt_item_id || '';
         row.dataset.inDraft = device.in_draft ? '1' : '';
@@ -20,7 +25,7 @@
         check.setAttribute('aria-label', '选择此台设备');
         check.checked = Boolean(device.in_draft || (!device.id && !device.used));
         check.disabled = !editable || Boolean(device.used);
-        row.insertCell().append(check);
+        cell('chk').append(check);
         const select = document.createElement('select');
         select.className = 'form-select form-select-sm';
         select.setAttribute('aria-label', '来源销售明细');
@@ -30,7 +35,7 @@
         }
         select.value = device.line_id || lines[0]?.id || '';
         select.disabled = !editable || Boolean(device.id || device.receipt_item_id);
-        row.insertCell().append(select);
+        cell('source_line').append(select);
         for (const [field, title] of [['box_no', '箱体编号'], ['name', '设备名称'], ['spec', '型号']]) {
             const input = document.createElement('input');
             input.type = 'text';
@@ -40,10 +45,10 @@
             input.setAttribute('aria-label', title);
             input.value = device[field] || '';
             input.readOnly = !editable || Boolean(device.used) || (field === 'box_no' && Boolean(device.receipt_item_id && device.box_no));
-            row.insertCell().append(input);
+            cell(field).append(input);
         }
-        row.insertCell().textContent = '1';
-        const actions = row.insertCell();
+        cell('quantity').textContent = '1';
+        const actions = cell('actions');
         actions.textContent = device.shipped ? '已发货' : device.used || device.in_draft ? '草稿占用' : '待发';
         if (device.outbound_id) {
             const link = document.createElement('a');

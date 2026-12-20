@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% import "_list_macros.html" as list_macros %}
@@ -64,43 +65,44 @@
 
 <div class="card">
     <div class="card-body p-0">
-        <div class="table-responsive-wrapper">
-            <table class="table table-bordered table-hover table-sm mb-0" id="salesOutboundTable" aria-describedby="salesOutboundTableCaption">
+        {{ list_columns_toolbar('salesOutboundTable') }}
+<div class="table-responsive-wrapper">
+            <table class="table table-bordered table-hover table-sm mb-0" id="salesOutboundTable" data-wms-column-context="list" aria-describedby="salesOutboundTableCaption">
                 <caption id="salesOutboundTableCaption" class="visually-hidden">销售出库列表</caption>
                 <thead>
                     <tr>
-                        <th width="56" class="text-center" scope="col">选择<br><input type="checkbox" id="checkAllSalesOutbound" title="全选当前页"></th>
-                        <th width="50" scope="col">序号</th>
-                        <th data-sortable="order_no" class="sortable-header" scope="col">出库单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th data-sortable="date" class="sortable-header" scope="col">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th scope="col">客户</th>
-                        <th scope="col">仓库</th>
-                        <th scope="col">来源销售订单</th>
-                        <th class="text-end" scope="col">数量</th>
-                        {% if price_dimension_enabled %}<th class="text-end" scope="col">金额</th>{% endif %}
-                        <th data-sortable="status" class="sortable-header" scope="col">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th width="120" scope="col">操作</th>
+                        <th data-column-key="chk" width="56" class="text-center" scope="col">选择<br><input type="checkbox" id="checkAllSalesOutbound" title="全选当前页"></th>
+                        <th data-column-key="row_no" width="50" scope="col">序号</th>
+                        <th data-column-key="order_no" data-sortable="order_no" class="sortable-header" scope="col">出库单号 {% if sort_by=='order_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="date" data-sortable="date" class="sortable-header" scope="col">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="customer" scope="col">客户</th>
+                        <th data-column-key="warehouse" scope="col">仓库</th>
+                        <th data-column-key="source_order" scope="col">来源销售订单</th>
+                        <th data-column-key="quantity" class="text-end" scope="col">数量</th>
+                        {% if price_dimension_enabled %}<th data-column-key="amount" class="text-end" scope="col">金额</th>{% endif %}
+                        <th data-column-key="status" data-sortable="status" class="sortable-header" scope="col">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="actions" width="120" scope="col">操作</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for order in pagination.items %}
                     <tr>
-                        <td><input type="checkbox" class="sales-outbound-check check-item" value="{{ order.id }}" {% if order.status == 'pending' %}data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能批量完成或删除"{% endif %}></td>
-                        <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                        <td><a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
-                        <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
-                        <td>{{ order.customer or '-' }}</td>
-                        <td>{{ order.warehouse or '-' }}</td>
-                        <td>
+                        <td data-column-key="chk"><input type="checkbox" class="sales-outbound-check check-item" value="{{ order.id }}" {% if order.status == 'pending' %}data-document-revision="{{ document_row_revision('out_order', order) if document_row_revision is defined else '' }}"{% else %}disabled title="已完成单据不能批量完成或删除"{% endif %}></td>
+                        <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
+                        <td data-column-key="order_no"><a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a></td>
+                        <td data-column-key="date">{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
+                        <td data-column-key="customer">{{ order.customer or '-' }}</td>
+                        <td data-column-key="warehouse">{{ order.warehouse or '-' }}</td>
+                        <td data-column-key="source_order">
                             {% if order.source_sales_order %}
                             <a href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>
                             {% elif order.items|selectattr('source_sales_order_item_id')|first %}多订单/明细来源
                             {% else %}—{% endif %}
                         </td>
-                        <td class="text-end">{{ (order.items|sum(attribute='quantity'))|quantity }}</td>
-                        {% if price_dimension_enabled %}<td class="text-end">{{ (amount_labels|default({})).get(order.id, '币别待核') }}</td>{% endif %}
-                        <td>{{ list_macros.status_badge(order.status, 'outbound') }}</td>
-                        <td>
+                        <td data-column-key="quantity" class="text-end">{{ (order.items|sum(attribute='quantity'))|quantity }}</td>
+                        {% if price_dimension_enabled %}<td data-column-key="amount" class="text-end">{{ (amount_labels|default({})).get(order.id, '币别待核') }}</td>{% endif %}
+                        <td data-column-key="status">{{ list_macros.status_badge(order.status, 'outbound') }}</td>
+                        <td data-column-key="actions">
                             <div class="wms-row-actions">
                             <a href="{{ filtered_detail_url('out_order_detail', id=order.id) if filtered_detail_url is defined else url_for('out_order_detail', id=order.id) }}" class="btn btn-sm btn-outline-primary" title="查看详情" aria-label="查看出库单详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>

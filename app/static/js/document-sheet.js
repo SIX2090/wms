@@ -215,7 +215,7 @@
 
     // Store preferences by business type and logical field, independently of
     // the backend's column keys for entry, posting history and linked documents.
-    function preferences(table,state,write) {
+    function preferences(table,state,write,withMissingColumns) {
         if (!table.dataset.sheetColumns) return state;
         const key = 'wms:sheet:fields:' + table.dataset.sheetColumns;
         const name = globalThis.wmsPreferenceStorageKey?.(key,table) || key;
@@ -232,7 +232,14 @@
                 if (state.hidden.includes(id)) shared.hidden.push(field);
                 if (state.labels[id]) shared.labels[field] = state.labels[id];
             }
-            localStorage.setItem(name,JSON.stringify(shared));
+            // 与单页设置一致，跨录入和查看共享时也要保留本页未渲染的列。
+            let saved = shared;
+            if (withMissingColumns) {
+                try {
+                    saved = withMissingColumns(shared,JSON.parse(localStorage.getItem(name) || 'null'));
+                } catch (e) { /* 旧设置损坏时以当前设置覆盖。 */ }
+            }
+            localStorage.setItem(name,JSON.stringify(saved));
             return state;
         }
         const shared = JSON.parse(localStorage.getItem(name) || 'null');

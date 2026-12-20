@@ -10,6 +10,7 @@
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="mb-0"><i class="bi bi-cart-plus"></i> 采购申请单管理</h2>
         <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-field-settings-table="purchaseRequestTable"><i class="bi bi-layout-three-columns" aria-hidden="true"></i> 栏目设置</button>
             {% if current_user.role in ['admin', 'purchase'] %}
             <a href="/purchase_request/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购申请</a>
             <form id="purchaseRequestImportForm" action="/purchase_request/import" method="post" enctype="multipart/form-data" class="d-none">
@@ -73,37 +74,37 @@
 <div class="card">
     <div class="card-body p-0">
         <div class="table-responsive-wrapper">
-        <table class="table table-bordered table-hover table-sm mb-0" id="purchaseRequestTable">
+        <table class="table table-bordered table-hover table-sm mb-0" id="purchaseRequestTable" data-wms-column-context="list">
             <thead>
                 <tr>
-                    <th width="56" class="text-center">选择<br><input type="checkbox" id="checkAll" onclick="toggleAll()" title="全选当前页"></th>
-                    <th width="70">序号</th>
-                    <th data-sortable="request_no" class="sortable-header"{% if sort_by=='request_no' %} data-sort-active="1"{% endif %}>单号 {% if sort_by=='request_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="date" class="sortable-header"{% if sort_by=='date' %} data-sort-active="1"{% endif %}>日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="applicant" class="sortable-header"{% if sort_by=='applicant' %} data-sort-active="1"{% endif %}>申请人 {% if sort_by=='applicant' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="department" class="sortable-header"{% if sort_by=='department' %} data-sort-active="1"{% endif %}>部门 {% if sort_by=='department' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="urgency" class="sortable-header"{% if sort_by=='urgency' %} data-sort-active="1"{% endif %}>紧急程度 {% if sort_by=='urgency' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="expected_date" class="sortable-header"{% if sort_by=='expected_date' %} data-sort-active="1"{% endif %}>期望到货 {% if sort_by=='expected_date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th class="text-end">申请数量</th>
-                    <th class="text-end">已下推</th>
-                    <th class="text-end">已入库</th>
-                    <th class="text-end">未下推</th>
-                    <th>执行状态</th>
-{% if price_dimension_enabled %}                    <th data-sortable="total_amount" class="sortable-header"{% if sort_by=='total_amount' %} data-sort-active="1"{% endif %}>预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
-                    <th data-sortable="status" class="sortable-header"{% if sort_by=='status' %} data-sort-active="1"{% endif %}>状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th width="90">操作</th>
+                    <th data-column-key="chk" width="56" class="text-center">选择<br><input type="checkbox" id="checkAll" onclick="toggleAll()" title="全选当前页"></th>
+                    <th data-column-key="row_no" width="70">序号</th>
+                    <th data-column-key="order_no" data-sortable="request_no" class="sortable-header"{% if sort_by=='request_no' %} data-sort-active="1"{% endif %}>单号 {% if sort_by=='request_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="date" data-sortable="date" class="sortable-header"{% if sort_by=='date' %} data-sort-active="1"{% endif %}>日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="applicant" data-sortable="applicant" class="sortable-header"{% if sort_by=='applicant' %} data-sort-active="1"{% endif %}>申请人 {% if sort_by=='applicant' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="department" data-sortable="department" class="sortable-header"{% if sort_by=='department' %} data-sort-active="1"{% endif %}>部门 {% if sort_by=='department' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="urgency" data-sortable="urgency" class="sortable-header"{% if sort_by=='urgency' %} data-sort-active="1"{% endif %}>紧急程度 {% if sort_by=='urgency' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="expected_date" data-sortable="expected_date" class="sortable-header"{% if sort_by=='expected_date' %} data-sort-active="1"{% endif %}>期望到货 {% if sort_by=='expected_date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="quantity" class="text-end">申请数量</th>
+                    <th data-column-key="ordered_qty" class="text-end">已下推</th>
+                    <th data-column-key="received_qty" class="text-end">已入库</th>
+                    <th data-column-key="remaining_qty" class="text-end">未下推</th>
+                    <th data-column-key="execution_status">执行状态</th>
+{% if price_dimension_enabled %}                    <th data-column-key="amount" data-sortable="total_amount" class="sortable-header"{% if sort_by=='total_amount' %} data-sort-active="1"{% endif %}>预估金额 {% if sort_by=='total_amount' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>{% endif %}
+                    <th data-column-key="status" data-sortable="status" class="sortable-header"{% if sort_by=='status' %} data-sort-active="1"{% endif %}>状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="actions" width="90">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for order in pagination.items %}
                 <tr>
-                    <td><input type="checkbox" class="order-check check-item" value="{{ order.id }}"></td>
-                    <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                    <td><a href="{{ url_for('purchase_request_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.request_no }}</a></td>
-                    <td>{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
-                    <td>{{ order.applicant or '-' }}</td>
-                    <td>{{ order.department or '-' }}</td>
-                    <td>
+                    <td data-column-key="chk"><input type="checkbox" class="order-check check-item" value="{{ order.id }}"></td>
+                    <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
+                    <td data-column-key="order_no"><a href="{{ url_for('purchase_request_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.request_no }}</a></td>
+                    <td data-column-key="date">{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
+                    <td data-column-key="applicant">{{ order.applicant or '-' }}</td>
+                    <td data-column-key="department">{{ order.department or '-' }}</td>
+                    <td data-column-key="urgency">
                         {% if order.urgency == 'normal' %}
                         <span class="badge bg-info">普通</span>
                         {% elif order.urgency == 'urgent' %}
@@ -114,13 +115,13 @@
                         <span class="badge bg-secondary">未知</span>
                         {% endif %}
                     </td>
-                    <td>{{ order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '-' }}</td>
+                    <td data-column-key="expected_date">{{ order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '-' }}</td>
                     {% set stats = execution_stats.get(order.id, {}) %}
-                    <td class="text-end" data-request-quantity="{{ (stats.get('request_quantity', 0))|quantity(2) }}">{{ (stats.get('request_quantity', 0))|quantity(2) }}</td>
-                    <td class="text-end" data-ordered-quantity="{{ (stats.get('ordered_quantity', 0))|quantity(2) }}">{{ (stats.get('ordered_quantity', 0))|quantity(2) }}</td>
-                    <td class="text-end" data-received-quantity="{{ (stats.get('received_quantity', 0))|quantity(2) }}">{{ (stats.get('received_quantity', 0))|quantity(2) }}</td>
-                    <td class="text-end {% if stats.get('remaining_to_order', 0) > 0 %}text-primary fw-semibold{% endif %}" data-remaining-to-order="{{ (stats.get('remaining_to_order', 0))|quantity(2) }}">{{ (stats.get('remaining_to_order', 0))|quantity(2) }}</td>
-                    <td data-execution-status="{{ stats.get('status', 'pending') }}">
+                    <td data-column-key="quantity" class="text-end" data-request-quantity="{{ (stats.get('request_quantity', 0))|quantity(2) }}">{{ (stats.get('request_quantity', 0))|quantity(2) }}</td>
+                    <td data-column-key="ordered_qty" class="text-end" data-ordered-quantity="{{ (stats.get('ordered_quantity', 0))|quantity(2) }}">{{ (stats.get('ordered_quantity', 0))|quantity(2) }}</td>
+                    <td data-column-key="received_qty" class="text-end" data-received-quantity="{{ (stats.get('received_quantity', 0))|quantity(2) }}">{{ (stats.get('received_quantity', 0))|quantity(2) }}</td>
+                    <td data-column-key="remaining_qty" class="text-end {% if stats.get('remaining_to_order', 0) > 0 %}text-primary fw-semibold{% endif %}" data-remaining-to-order="{{ (stats.get('remaining_to_order', 0))|quantity(2) }}">{{ (stats.get('remaining_to_order', 0))|quantity(2) }}</td>
+                    <td data-column-key="execution_status" data-execution-status="{{ stats.get('status', 'pending') }}">
                         {% if stats.get('status') == 'completed' %}
                         <span class="badge bg-success">已完成</span>
                         {% elif stats.get('status') == 'partial' %}
@@ -133,8 +134,8 @@
                         <span class="badge bg-warning text-dark">未执行</span>
                         {% endif %}
                     </td>
-{% if price_dimension_enabled %}                    <td>¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
-                    <td>
+{% if price_dimension_enabled %}                    <td data-column-key="amount">¥{{ "%.2f"|format(order.total_amount or 0) }}</td>{% endif %}
+                    <td data-column-key="status">
                         {% if order.status == 'pending' %}
                         <span class="badge bg-warning text-dark">待审批</span>
                         {% elif order.status == 'approved' %}
@@ -147,7 +148,7 @@
                         <span class="badge bg-secondary">未知</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                             <a href="{{ url_for('purchase_request_detail', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="查看详情" target="_blank" rel="noopener">
                                 <i class="bi bi-eye"></i>
@@ -174,7 +175,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="16" class="text-center text-muted">暂无采购申请单</td></tr>
+                <tr><td colspan="{{ 15 + (1 if price_dimension_enabled else 0) }}" class="text-center text-muted">暂无采购申请单</td></tr>
                 {% endfor %}
             </tbody>
         </table>

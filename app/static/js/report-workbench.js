@@ -147,9 +147,15 @@
         if (scope) scope.addEventListener('change', loadTemplates);
         root.querySelectorAll('[data-report-fields]').forEach(function (button) {
             var table = document.getElementById(button.dataset.reportFields);
-            var localButton = table && table.closest('.card').querySelector('button');
+            var localButton = table && table.closest('.card')?.querySelector('[data-field-settings-table="' + table.id + '"]');
             button.disabled = !localButton;
-            if (localButton) button.addEventListener('click', function () { localButton.click(); });
+            if (localButton) button.addEventListener('click', function () {
+                var menu = button.closest('details');
+                button._wmsFieldSettingsGrid = table;
+                button._wmsFieldSettingsFocusTarget = menu?.querySelector('summary');
+                if (menu) menu.open = false;
+                window.WmsFieldSettings?.open(button);
+            });
         });
         root.querySelector('#reportPrintMenu').addEventListener('keydown', function (event) {
             if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary').focus(); }

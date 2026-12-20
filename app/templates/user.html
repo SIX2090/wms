@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from '_list_macros.html' import sort_th %}
+{% from '_list_macros.html' import sort_th, list_columns_toolbar %}
 {% from '_page_chrome.html' import wms_more_dropdown, wms_row_more_dropdown %}
 {% block title %}用户管理{% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% endblock %}
@@ -59,27 +59,28 @@
                 {% endif %}
             </div>
         </form>
+        {{ list_columns_toolbar("userTable", "用户账号") }}
         <div class="table-responsive">
-        <table class="table table-bordered table-hover" id="userTable">
+        <table class="table table-bordered table-hover" id="userTable" data-wms-column-context="list" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true">
             <thead>
                 <tr>
-                    <th width="50"><input type="checkbox" id="checkAll" {% if not users|selectattr("status", "in", ["disabled", "inactive"])|rejectattr("id", "equalto", current_user.id)|list %}disabled{% endif %}></th>
-                    {{ sort_th('ID', 'id', sort_by, sort_order) }}
-                    {{ sort_th('用户名', 'username', sort_by, sort_order) }}
-                    {{ sort_th('角色', 'role', sort_by, sort_order) }}
-                    {{ sort_th('状态', 'status', sort_by, sort_order) }}
-                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                    <th>操作</th>
+                    <th data-column-key="chk" data-field-settings-required="true" width="50"><input type="checkbox" id="checkAll" {% if not users|selectattr("status", "in", ["disabled", "inactive"])|rejectattr("id", "equalto", current_user.id)|list %}disabled{% endif %}></th>
+                    {{ sort_th('ID', 'id', sort_by, sort_order, column_key='id', column_required=true) }}
+                    {{ sort_th('用户名', 'username', sort_by, sort_order, column_key='username', column_required=true) }}
+                    {{ sort_th('角色', 'role', sort_by, sort_order, column_key='role', column_required=true) }}
+                    {{ sort_th('状态', 'status', sort_by, sort_order, column_key='status', column_required=true) }}
+                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                    <th data-column-key="actions" data-field-settings-required="true">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for user in users %}
                 {% set user_status = user.status or 'normal' %}
                 <tr>
-                    <td><input type="checkbox" class="check-item" value="{{ user.id }}" {% if user.id == current_user.id or user_status not in ['disabled', 'inactive'] %}disabled{% endif %}></td>
-                    <td>{{ user.id }}</td>
-                    <td>{{ user.username }}</td>
-                    <td>
+                    <td data-column-key="chk"><input type="checkbox" class="check-item" value="{{ user.id }}" {% if user.id == current_user.id or user_status not in ['disabled', 'inactive'] %}disabled{% endif %}></td>
+                    <td data-column-key="id">{{ user.id }}</td>
+                    <td data-column-key="username">{{ user.username }}</td>
+                    <td data-column-key="role">
                         {% if user.role == 'admin' %}
                         <span class="badge bg-danger">管理员</span>
                         {% elif user.role == 'warehouse' %}
@@ -98,7 +99,7 @@
                         <span class="badge bg-info text-dark">普通用户（历史角色）</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-column-key="status">
                         {% if user_status == 'disabled' %}
                         <span class="badge bg-secondary">禁用</span>
                         {% elif user_status == 'inactive' %}
@@ -107,8 +108,8 @@
                         <span class="badge bg-success">正常/启用</span>
                         {% endif %}
                     </td>
-                    <td>{{ user.created_at.strftime('%Y-%m-%d %H:%M') if user.created_at else '-' }}</td>
-                    <td>
+                    <td data-column-key="created_at">{{ user.created_at.strftime('%Y-%m-%d %H:%M') if user.created_at else '-' }}</td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         <button type="button" class="btn btn-sm btn-outline-primary" onclick='editUser({{ user.id }}, {{ user.username|tojson }}, {{ user.role|tojson }}, {{ user_status|tojson }})'>
                             <i class="bi bi-pencil"></i> 编辑
@@ -140,7 +141,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="7" class="text-center text-muted">暂无用户数据</td></tr>
+                <tr><td data-wms-empty-fullspan colspan="7" class="text-center text-muted">暂无用户数据</td></tr>
                 {% endfor %}
             </tbody>
         </table>

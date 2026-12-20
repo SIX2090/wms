@@ -2,9 +2,17 @@
 {% set uses_date_picker = true %}
 {% block title %}合同履约明细{% endblock %}
 {% block content %}
-<style>@media print { .contract-screen-only { display: none !important; } }</style>
+<style>@media print { .contract-screen-only { display: none !important; } #contractFulfillmentSummary .wms-field-column-hidden, #contractFulfillmentLines .wms-field-column-hidden { display: table-cell !important; } }</style>
 <div class="container-fluid py-3">
   <h2>合同履约明细</h2>
+  {% if not printing and filters.warehouse_id and not error %}
+  <div class="contract-screen-only d-flex flex-wrap gap-2 mb-2" role="group" aria-label="履约报表栏目">
+    {% if summary %}
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-field-settings-table="contractFulfillmentSummary" aria-label="合同汇总栏目设置">合同汇总栏目</button>
+    {% endif %}
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-field-settings-table="contractFulfillmentLines" aria-label="订单行明细栏目设置">订单行明细栏目</button>
+  </div>
+  {% endif %}
   <p>日期和仓库按销售订单筛选。实发、实退和补发为关联单据截至当前的累计完成量，联查中列出实际发生仓。待发含草稿占用，普通退货不恢复待发量。关联有效订单量取已确认或已结案订单明细。</p>
   {% if error %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% endif %}
   {% if printing %}
@@ -39,11 +47,11 @@
   {% if summary %}
   <h3 class="h5 mt-3">合同汇总</h3>
   <div class="table-responsive">
-    <table class="table table-sm">
-      <thead><tr>{% for key, label in summary_columns %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+    <table{% if not printing %} id="contractFulfillmentSummary" data-field-settings-key="contract-fulfillment-summary" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm">
+      <thead><tr>{% for key, label in summary_columns %}<th{% if not printing %} data-column-key="{{ key }}"{% if key in ('contract','customer','unit','currency') %} data-field-settings-required="true"{% endif %}{% endif %}>{{ label }}</th>{% endfor %}</tr></thead>
       <tbody>
       {% for row in summary %}
-      <tr>{% for key, label in summary_columns %}<td>{% if key == 'contract' %}<a href="#contract-line-{{ row.first_line }}">{{ row.contract or '待核' }}</a>{% else %}{{ row[key] }}{% endif %}</td>{% endfor %}</tr>
+      <tr>{% for key, label in summary_columns %}<td{% if not printing %} data-column-key="{{ key }}"{% endif %}>{% if key == 'contract' %}<a href="#contract-line-{{ row.first_line }}">{{ row.contract or '待核' }}</a>{% else %}{{ row[key] }}{% endif %}</td>{% endfor %}</tr>
       {% endfor %}
       </tbody>
     </table>
@@ -51,15 +59,15 @@
   {% endif %}
   <h3 class="h5 mt-3">订单行明细</h3>
   <div class="table-responsive">
-    <table class="table table-sm align-middle">
-      <thead><tr>{% for key, label in columns %}<th>{{ label }}</th>{% endfor %}<th>关联单据 / 实际仓</th></tr></thead>
+    <table{% if not printing %} id="contractFulfillmentLines" data-field-settings-key="contract-fulfillment-lines" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm align-middle">
+      <thead><tr>{% for key, label in columns %}<th{% if not printing %} data-column-key="{{ key }}"{% if key in ('contract','order_no','line_id','warehouse','material','unit','currency') %} data-field-settings-required="true"{% endif %}{% endif %}>{{ label }}</th>{% endfor %}<th{% if not printing %} data-column-key="references" data-field-settings-required="true"{% endif %}>关联单据 / 实际仓</th></tr></thead>
       <tbody>
       {% for row in rows %}
       <tr id="contract-line-{{ row.line_id }}">
         {% for key, label in columns %}
-        <td>{% if key == 'order_no' %}<a href="{{ url_for('sales_order_detail', id=row.order_id) }}#sales-item-{{ row.line_id }}" target="_blank" rel="noopener">{{ row[key] }}</a>{% else %}{{ row[key] if row[key] is not none else '—' }}{% endif %}</td>
+        <td{% if not printing %} data-column-key="{{ key }}"{% endif %}>{% if key == 'order_no' %}<a href="{{ url_for('sales_order_detail', id=row.order_id) }}#sales-item-{{ row.line_id }}" target="_blank" rel="noopener">{{ row[key] }}</a>{% else %}{{ row[key] if row[key] is not none else '—' }}{% endif %}</td>
         {% endfor %}
-        <td>
+        <td{% if not printing %} data-column-key="references"{% endif %}>
           {% for key, label, endpoint in references %}
             {% for identity, number, warehouse in row.references.get(key, ())|sort %}
               <div>{{ label }} <a href="{{ url_for(endpoint, id=identity) }}">{{ number }}</a> / {{ warehouse or '待核' }}</div>
@@ -67,7 +75,7 @@
           {% endfor %}
         </td>
       </tr>
-      {% else %}<tr><td colspan="{{ columns|length + 1 }}" class="text-center text-muted">没有符合条件的订单明细</td></tr>{% endfor %}
+      {% else %}<tr><td{% if not printing %} data-wms-empty-fullspan{% endif %} colspan="{{ columns|length + 1 }}" class="text-center text-muted">没有符合条件的订单明细</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set can_run_mrp = current_user.role in ['admin', 'warehouse', 'production'] %}
 {% block title %}轻 MRP（LRP）物料需求计划工作台{% endblock %}
@@ -197,47 +198,48 @@
 
   <div class="card">
     <div class="card-header"><strong><i class="bi bi-clock-history"></i> 历史算料批次</strong></div>
+    {{ list_columns_toolbar("mrpHistory", "历史算料批次") }}
     <div class="table-responsive">
-      <table id="mrpHistory" class="table table-hover table-sm align-middle mb-0" data-disable-auto-resize="true">
+      <table id="mrpHistory" data-wms-column-context="list" data-wms-column-layout="grouped" data-mobile-live-table class="table table-hover table-sm align-middle mb-0" data-disable-auto-resize="true">
         <thead class="table-light">
           <tr>
-            <th>算料批号</th>
-            <th>需求范围</th>
-            <th>仓库范围</th>
-            <th>参算物料 / 净缺口项</th>
-            <th>口径</th>
-            <th>状态</th>
-            <th>操作人</th>
-            <th>计算时间</th>
-            <th>操作</th>
+            <th data-column-key="order_no" data-field-settings-required="true">算料批号</th>
+            <th data-column-key="demand_scope" data-field-settings-required="true">需求范围</th>
+            <th data-column-key="warehouse_scope" data-field-settings-required="true">仓库范围</th>
+            <th data-column-key="short_counts" data-field-settings-required="true">参算物料 / 净缺口项</th>
+            <th data-column-key="calculation">口径</th>
+            <th data-column-key="status" data-field-settings-required="true">状态</th>
+            <th data-column-key="operator">操作人</th>
+            <th data-column-key="time">计算时间</th>
+            <th data-column-key="actions" data-field-settings-required="true">操作</th>
           </tr>
         </thead>
         <tbody>
           {% for r in runs_page.items %}
           <tr>
-            <td>
+            <td data-column-key="order_no">
               <a href="{{ url_for('mrp_detail', id=r.id) }}" class="fw-bold" target="_blank" rel="noopener">{{ r.run_no }}</a>
               {% if r.cycle_warning %}<span class="badge bg-danger ms-1">BOM环路警示</span>{% endif %}
             </td>
-            <td>{{ scope_labels.get(r.scope_type, r.scope_type) }}</td>
-            <td>{{ r.warehouse.name if r.warehouse else '全部仓库' }}</td>
-            <td>
+            <td data-column-key="demand_scope">{{ scope_labels.get(r.scope_type, r.scope_type) }}</td>
+            <td data-column-key="warehouse_scope">{{ r.warehouse.name if r.warehouse else '全部仓库' }}</td>
+            <td data-column-key="short_counts">
               {{ r.total_material_count }} 项 /
               <span class="{{ 'text-danger fw-bold' if r.shortage_count > 0 else 'text-success' }}">{{ r.shortage_count }} 项缺料</span>
             </td>
-            <td class="small text-muted">
+            <td data-column-key="calculation" class="small text-muted">
               {% if r.include_in_transit %}扣在途 {% endif %}
               {% if r.include_allocations %}扣占用 {% endif %}
               {% if r.include_safety_stock %}含安全库存{% endif %}
             </td>
-            <td>
+            <td data-column-key="status">
               <span class="badge {{ 'bg-success' if r.status == 'pushed' else ('bg-warning text-dark' if r.status == 'partial_pushed' else 'bg-secondary') }}">
                 {{ status_labels.get(r.status, r.status) }}
               </span>
             </td>
-            <td>{{ r.operator.username if r.operator else '-' }}</td>
-            <td class="small">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '-' }}</td>
-            <td>
+            <td data-column-key="operator">{{ r.operator.username if r.operator else '-' }}</td>
+            <td data-column-key="time" class="small">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '-' }}</td>
+            <td data-column-key="actions">
               <a href="{{ url_for('mrp_detail', id=r.id) }}" class="btn btn-outline-primary btn-sm py-0" target="_blank" rel="noopener">详情</a>
               <a href="{{ url_for('mrp_export', id=r.id) }}" class="btn btn-outline-secondary btn-sm py-0">导出</a>
               {% if can_run_mrp and r.status == 'computed' %}
@@ -246,7 +248,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="9" class="text-center text-muted py-4">暂无轻 MRP 算料记录</td></tr>
+          <tr><td data-wms-empty-fullspan colspan="9" class="text-center text-muted py-4">暂无轻 MRP 算料记录</td></tr>
           {% endfor %}
         </tbody>
       </table>

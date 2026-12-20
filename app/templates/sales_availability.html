@@ -4,7 +4,7 @@
   <summary class="fw-semibold">分仓可发量</summary>
   <p class="small mb-1 mt-2" data-availability-message role="status"></p>
   <div class="table-responsive">
-    <table class="table table-sm mb-0" hidden>
+    <table data-disable-field-settings="true" class="table table-sm mb-0" hidden>
       <thead><tr><th>物料编码</th><th>本仓账面</th><th>其他订单未发占用</th><th>本仓可发量</th>{% if availability_selection %}<th>本行未发量</th><th>单行可下推</th>{% endif %}</tr></thead>
       <tbody></tbody>
     </table>

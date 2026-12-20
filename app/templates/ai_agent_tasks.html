@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}AI Agent任务{% endblock %}
 
 {% block content %}
@@ -37,33 +38,34 @@
         {% endfor %}
     </div>
 
+    {{ list_columns_toolbar('aiAgentTasksRegister') }}
     <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
+        <table id="aiAgentTasksRegister" data-wms-column-context="list" class="table table-sm table-hover align-middle">
             <thead class="table-light">
                 <tr>
-                    <th style="width: 150px;">时间</th>
-                    <th style="width: 140px;">任务类型</th>
-                    <th style="width: 110px;">状态</th>
-                    <th>目标</th>
-                    <th>摘要</th>
+                    <th data-column-key="time" style="width: 150px;">时间</th>
+                    <th data-column-key="agent_type" data-field-settings-required="true" style="width: 140px;">任务类型</th>
+                    <th data-column-key="status" data-field-settings-required="true" style="width: 110px;">状态</th>
+                    <th data-column-key="objective" data-field-settings-required="true">目标</th>
+                    <th data-column-key="summary">摘要</th>
                     {% if current_user.role == 'admin' %}
-                    <th style="width: 120px;">用户</th>
+                    <th data-column-key="username" style="width: 120px;">用户</th>
                     {% endif %}
-                    <th style="width: 90px;">操作</th>
+                    <th data-column-key="actions" data-field-settings-required="true" style="width: 90px;">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for task in tasks %}
                 <tr>
-                    <td>{{ task.created_at.strftime('%Y-%m-%d %H:%M') if task.created_at else '-' }}</td>
-                    <td>{{ task.agent_type|ai_agent_label('agent_type') }}</td>
-                    <td><span class="badge {% if task.status == 'completed' %}bg-success{% elif task.status == 'failed' %}bg-danger{% else %}bg-secondary{% endif %}">{{ task.status|ai_agent_label('task_status') }}</span></td>
-                    <td class="text-truncate" style="max-width: 360px;">{{ task.objective|ai_agent_text }}</td>
-                    <td class="text-truncate" style="max-width: 420px;">{{ task.summary|ai_agent_text or '-' }}</td>
+                    <td data-column-key="time">{{ task.created_at.strftime('%Y-%m-%d %H:%M') if task.created_at else '-' }}</td>
+                    <td data-column-key="agent_type">{{ task.agent_type|ai_agent_label('agent_type') }}</td>
+                    <td data-column-key="status"><span class="badge {% if task.status == 'completed' %}bg-success{% elif task.status == 'failed' %}bg-danger{% else %}bg-secondary{% endif %}">{{ task.status|ai_agent_label('task_status') }}</span></td>
+                    <td data-column-key="objective" class="text-truncate" style="max-width: 360px;">{{ task.objective|ai_agent_text }}</td>
+                    <td data-column-key="summary" class="text-truncate" style="max-width: 420px;">{{ task.summary|ai_agent_text or '-' }}</td>
                     {% if current_user.role == 'admin' %}
-                    <td>{{ task.user.username if task.user else '-' }}</td>
+                    <td data-column-key="username">{{ task.user.username if task.user else '-' }}</td>
                     {% endif %}
-                    <td><a class="btn btn-outline-primary btn-sm" href="{{ url_for('ai_agent_task_detail', id=task.id) }}" target="_blank" rel="noopener">详情</a></td>
+                    <td data-column-key="actions"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('ai_agent_task_detail', id=task.id) }}" target="_blank" rel="noopener">详情</a></td>
                 </tr>
                 {% endfor %}
                 {% if not tasks %}

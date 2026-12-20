@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}逐台设备与发货 - {{ order.order_no }}{% endblock %}
 {% block content %}
 {% set can_edit_devices = order.status in ('draft', 'confirmed') and order.shipment_status not in ('closed', 'shipped') %}
@@ -40,9 +41,10 @@
     </div>
     {% endif %}
     {% endif %}
+    {{ list_columns_toolbar('salesEquipmentRegister') }}
     <div class="table-responsive">
-        <table class="table table-sm align-middle" data-mobile-live-table>
-            <thead><tr><th><input type="checkbox" id="selectEquipment" aria-label="全选可操作设备"></th><th>原销售行及物料编码</th><th>箱体编号</th><th>设备名称</th><th>型号</th><th>数量</th><th>状态</th></tr></thead>
+        <table id="salesEquipmentRegister" data-wms-column-context="list" data-wms-column-layout="grouped" data-disable-auto-resize="true" class="table table-sm align-middle" data-mobile-live-table>
+            <thead><tr><th data-column-key="chk" data-field-settings-required="true"><input type="checkbox" id="selectEquipment" aria-label="全选可操作设备"></th><th data-column-key="source_line" data-field-settings-required="true">原销售行及物料编码</th><th data-column-key="box_no" data-field-settings-required="true">箱体编号</th><th data-column-key="name"{% if can_edit_devices %} data-field-settings-required="true"{% endif %}>设备名称</th><th data-column-key="spec"{% if can_edit_devices %} data-field-settings-required="true"{% endif %}>型号</th><th data-column-key="quantity">数量</th><th data-column-key="actions" data-field-settings-required="true">状态</th></tr></thead>
             <tbody id="equipmentRows"></tbody>
         </table>
     </div>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}库存健康度（规则）{% endblock %}
 
 {% block content %}
@@ -93,42 +94,43 @@
         </div>
     </div>
 
+    {{ list_columns_toolbar("inventoryHealthColumns", "库存健康") }}
     <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
+        <table id="inventoryHealthColumns" data-wms-column-context="report" class="table table-sm table-hover align-middle">
             <thead class="table-light">
                 <tr>
-                    <th style="width: 80px;">健康分</th>
-                    <th style="width: 120px;">物料编码</th>
-                    <th style="min-width: 180px;">名称</th>
-                    <th style="width: 150px;">规格</th>
-                    <th style="width: 80px;">单位</th>
-                    <th class="text-end" style="width: 90px;">当前库存</th>
-                    <th class="text-end" style="width: 90px;">最低库存</th>
-                    <th class="text-end" style="width: 90px;">最大库存</th>
-                    <th class="text-end" style="width: 100px;">近{{ report.summary.days }}天出库</th>
-                    <th class="text-end" style="width: 90px;">可用天数</th>
-                    <th style="width: 100px;">风险类型</th>
-                    <th style="min-width: 200px;">AI优化建议</th>
+                    <th data-column-key="score" data-field-settings-required="true" style="width: 80px;">健康分</th>
+                    <th data-column-key="material_code" data-field-settings-required="true" style="width: 120px;">物料编码</th>
+                    <th data-column-key="material_name" data-field-settings-required="true" style="min-width: 180px;">名称</th>
+                    <th data-column-key="spec" style="width: 150px;">规格</th>
+                    <th data-column-key="unit" data-field-settings-required="true" style="width: 80px;">单位</th>
+                    <th data-column-key="stock" class="text-end" style="width: 90px;">当前库存</th>
+                    <th data-column-key="min_stock" class="text-end" style="width: 90px;">最低库存</th>
+                    <th data-column-key="max_stock" class="text-end" style="width: 90px;">最大库存</th>
+                    <th data-column-key="outbound" class="text-end" style="width: 100px;">近{{ report.summary.days }}天出库</th>
+                    <th data-column-key="days" class="text-end" style="width: 90px;">可用天数</th>
+                    <th data-column-key="risk" data-field-settings-required="true" style="width: 100px;">风险类型</th>
+                    <th data-column-key="recommendation" data-field-settings-required="true" style="min-width: 200px;">AI优化建议</th>
                 </tr>
             </thead>
             <tbody>
                 {% for row in report.rows %}
                 <tr>
-                    <td>
+                    <td data-column-key="score">
                         <span class="badge {% if row.health_score >= 80 %}bg-success{% elif row.health_score >= 60 %}bg-warning text-dark{% else %}bg-danger{% endif %}">
                             {{ row.health_score }}
                         </span>
                     </td>
-                    <td><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
-                    <td>{{ row.name }}</td>
-                    <td class="text-truncate" style="max-width: 160px;">{{ row.spec or '-' }}</td>
-                    <td>{{ row.unit }}</td>
-                    <td class="text-end">{{ (row.current_stock)|quantity }}</td>
-                    <td class="text-end">{{ (row.min_stock)|quantity }}</td>
-                    <td class="text-end">{{ (row.max_stock)|quantity }}</td>
-                    <td class="text-end">{{ (row.outbound_qty)|quantity }}</td>
-                    <td class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
-                    <td>
+                    <td data-column-key="material_code"><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
+                    <td data-column-key="material_name">{{ row.name }}</td>
+                    <td data-column-key="spec" class="text-truncate" style="max-width: 160px;">{{ row.spec or '-' }}</td>
+                    <td data-column-key="unit">{{ row.unit }}</td>
+                    <td data-column-key="stock" class="text-end">{{ (row.current_stock)|quantity }}</td>
+                    <td data-column-key="min_stock" class="text-end">{{ (row.min_stock)|quantity }}</td>
+                    <td data-column-key="max_stock" class="text-end">{{ (row.max_stock)|quantity }}</td>
+                    <td data-column-key="outbound" class="text-end">{{ (row.outbound_qty)|quantity }}</td>
+                    <td data-column-key="days" class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
+                    <td data-column-key="risk">
                         {% if row.risk_type == 'shortage' %}
                         <span class="badge bg-danger">缺货风险</span>
                         {% elif row.risk_type == 'overstock' %}
@@ -139,7 +141,7 @@
                         <span class="badge bg-success">正常</span>
                         {% endif %}
                     </td>
-                    <td class="small">{{ row.ai_suggestion }}</td>
+                    <td data-column-key="recommendation" class="small">{{ row.ai_suggestion }}</td>
                 </tr>
                 {% endfor %}
                 {% if not report.rows %}

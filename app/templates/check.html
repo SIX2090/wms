@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -82,30 +83,31 @@
 
 <div class="card">
     <div class="card-body p-0">
-        <div class="table-responsive-wrapper">
-        <table class="table table-bordered table-hover table-sm mb-0" id="checkTable">
+        {{ list_columns_toolbar('checkTable') }}
+<div class="table-responsive-wrapper">
+        <table class="table table-bordered table-hover table-sm mb-0" id="checkTable" data-wms-column-context="list">
             <thead>
                 <tr>
-                    <th width="56" class="text-center">
+                    <th data-column-key="chk" width="56" class="text-center">
                         选择<br><input type="checkbox" id="selectAll" {% if not can_edit %}disabled{% endif %} title="全选当前页">
                     </th>
-                    <th data-sortable="check_no" class="sortable-header">盘点单号 {% if sort_by=='check_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th>备注</th>
-                    <th>操作人</th>
-                    <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                    <th>操作</th>
+                    <th data-column-key="order_no" data-sortable="check_no" class="sortable-header">盘点单号 {% if sort_by=='check_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="remark">备注</th>
+                    <th data-column-key="operator">操作人</th>
+                    <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                    <th data-column-key="actions">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for check in checks %}
                 <tr data-id="{{ check.id }}">
-                    <td><input type="checkbox" class="itemCheck check-item" value="{{ check.id }}" {% if not can_edit or check.id not in deletable_ids %}disabled{% endif %}></td>
-                    <td><a href="{{ filtered_detail_url('check_detail', id=check.id) }}" target="_blank" rel="noopener">{{ check.check_no }}</a></td>
-                    <td>{{ check.date }}</td>
-                    <td>{{ check.remark or '' }}</td>
-                    <td>{{ check.operator.username if check.operator else '-' }}</td>
-                    <td>
+                    <td data-column-key="chk"><input type="checkbox" class="itemCheck check-item" value="{{ check.id }}" {% if not can_edit or check.id not in deletable_ids %}disabled{% endif %}></td>
+                    <td data-column-key="order_no"><a href="{{ filtered_detail_url('check_detail', id=check.id) }}" target="_blank" rel="noopener">{{ check.check_no }}</a></td>
+                    <td data-column-key="date">{{ check.date }}</td>
+                    <td data-column-key="remark">{{ check.remark or '' }}</td>
+                    <td data-column-key="operator">{{ check.operator.username if check.operator else '-' }}</td>
+                    <td data-column-key="status">
                         {% if check.status == 'pending' %}
                         <span class="badge bg-warning">草稿</span>
                         {% elif check.status == 'completed' %}
@@ -114,7 +116,7 @@
                         <span class="badge bg-secondary">{{ check.status or '未知' }}</span>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('check_detail', id=check.id) }}" title="{{ '编辑' if can_edit and check.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
                             <i class="bi bi-pencil"></i>

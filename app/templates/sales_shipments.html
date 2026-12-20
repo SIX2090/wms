@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% block title %}发货信息{% endblock %}
 {% block content %}
@@ -28,13 +29,14 @@
     <button class="btn btn-sm btn-primary">查询</button>
     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">清除</a>
   </form>
+  {{ list_columns_toolbar('salesShipmentGroupedTable') }}
   <div class="table-responsive">
-    <table data-disable-auto-resize="true" class="table table-hover align-middle mb-0 text-nowrap">
+    <table id="salesShipmentGroupedTable" data-wms-column-context="list" data-wms-column-layout="grouped" data-disable-auto-resize="true" data-mobile-live-table class="table table-hover align-middle mb-0 text-nowrap">
       <thead class="table-light"><tr>
-        <th>发货日期</th><th>物流公司 / 运单号</th><th>起点</th><th>送货单 / 客户</th><th>合同编号</th><th>工程名称</th><th>终点</th>
-        <th>送货单回单</th><th>物流签收</th>
-        {% if show_price %}<th class="text-end">运费（元）</th>{% endif %}
-        <th>付款方式</th><th>备注</th><th>最后经办</th>
+        <th data-column-key="shipped_date" data-field-settings-required="true">发货日期</th><th data-column-key="tracking" data-field-settings-required="true">物流公司 / 运单号</th><th data-column-key="origin">起点</th><th data-column-key="order_no">送货单 / 客户</th><th data-column-key="contract_no">合同编号</th><th data-column-key="project_name">工程名称</th><th data-column-key="destination">终点</th>
+        <th data-column-key="receipt">送货单回单</th><th data-column-key="signoff">物流签收</th>
+        {% if show_price %}<th data-column-key="freight" class="text-end">运费（元）</th>{% endif %}
+        <th data-column-key="payment">付款方式</th><th data-column-key="remark">备注</th><th data-column-key="operator">最后经办</th>
       </tr></thead>
       <tbody>
       {% for row in pagination.items %}
@@ -42,13 +44,13 @@
         {% for n in row.notes %}
         <tr>
           {% if loop.first %}
-          <td rowspan="{{ span }}">{{ row.shipped_on }}
+          <td data-column-key="shipped_date" rowspan="{{ span }}">{{ row.shipped_on }}
             {% if can_write %}<br><a class="btn btn-outline-primary btn-sm mt-1" href="{{ url_for('sales_shipment_form', id=row.id) }}">编辑 / 签回</a>{% endif %}
           </td>
-          <td rowspan="{{ span }}">{{ row.carrier }}<br><strong>{{ row.waybill or '—' }}</strong></td>
-          <td rowspan="{{ span }}" class="text-wrap" style="min-width:9rem">{{ row.origin }}</td>
+          <td data-column-key="tracking" rowspan="{{ span }}">{{ row.carrier }}<br><strong>{{ row.waybill or '—' }}</strong></td>
+          <td data-column-key="origin" rowspan="{{ span }}" class="text-wrap" style="min-width:9rem">{{ row.origin }}</td>
           {% endif %}
-          <td>
+          <td data-column-key="order_no">
             {% if (n.source_id, n.number, n.customer) in live %}
               <a href="{{ url_for('out_order_detail', id=n.source_id) }}" target="_blank" rel="noopener">{{ n.number }}</a>
             {% else %}
@@ -56,22 +58,22 @@
             {% endif %}
             <div class="text-secondary small">{{ n.customer }}</div>
           </td>
-          <td class="text-wrap text-break" style="min-width:7rem">{{ n.contract_no or '—' }}</td>
-          <td class="text-wrap text-break" style="min-width:9rem">{{ n.project_name or '—' }}</td>
-          <td class="text-wrap" style="min-width:9rem">{{ n.destination }}</td>
-          <td>{% if n.returned_on %}<span class="badge bg-success">已签回</span><br>{{ n.returned_on }}
+          <td data-column-key="contract_no" class="text-wrap text-break" style="min-width:7rem">{{ n.contract_no or '—' }}</td>
+          <td data-column-key="project_name" class="text-wrap text-break" style="min-width:9rem">{{ n.project_name or '—' }}</td>
+          <td data-column-key="destination" class="text-wrap" style="min-width:9rem">{{ n.destination }}</td>
+          <td data-column-key="receipt">{% if n.returned_on %}<span class="badge bg-success">已签回</span><br>{{ n.returned_on }}
               {% else %}<span class="badge bg-warning text-dark">未签回</span>{% endif %}</td>
           {% if loop.first %}
-          <td rowspan="{{ span }}">{{ '已签收' if row.signed else '未签收' }}</td>
-          {% if show_price %}<td rowspan="{{ span }}" class="text-end">{{ row.freight if row.freight is not none else '待补' }}</td>{% endif %}
-          <td rowspan="{{ span }}">{{ row.payment or '—' }}</td>
-          <td rowspan="{{ span }}" class="text-wrap" style="max-width:16rem">{{ row.remark or '—' }}</td>
-          <td rowspan="{{ span }}">{{ row.operator.username if row.operator else '—' }}</td>
+          <td data-column-key="signoff" rowspan="{{ span }}">{{ '已签收' if row.signed else '未签收' }}</td>
+          {% if show_price %}<td data-column-key="freight" rowspan="{{ span }}" class="text-end">{{ row.freight if row.freight is not none else '待补' }}</td>{% endif %}
+          <td data-column-key="payment" rowspan="{{ span }}">{{ row.payment or '—' }}</td>
+          <td data-column-key="remark" rowspan="{{ span }}" class="text-wrap" style="max-width:16rem">{{ row.remark or '—' }}</td>
+          <td data-column-key="operator" rowspan="{{ span }}">{{ row.operator.username if row.operator else '—' }}</td>
           {% endif %}
         </tr>
         {% endfor %}
       {% else %}
-        <tr><td colspan="{{ 12 + show_price|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
+        <tr><td data-wms-empty-fullspan colspan="{{ 12 + show_price|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
       {% endfor %}
       </tbody>
     </table>

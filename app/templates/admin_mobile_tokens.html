@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}移动设备 Token{% endblock %}
 {% block content %}
 <div class="container-fluid px-3">
@@ -9,22 +10,23 @@
         </div>
         <a class="btn btn-outline-secondary" href="{{ url_for('admin_console') }}"><i class="bi bi-arrow-left"></i> 返回控制台</a>
     </div>
+    {{ list_columns_toolbar("mobileTokenRegister", "移动 Token") }}
     <div class="table-responsive">
-        <table class="table table-sm align-middle">
-            <thead><tr><th>账号</th><th>Token 前缀</th><th>创建时间</th><th>到期时间</th><th>状态</th><th class="text-end">操作</th></tr></thead>
+        <table id="mobileTokenRegister" data-wms-column-context="list" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true" class="table table-sm align-middle">
+            <thead><tr><th data-column-key="username" data-field-settings-required="true">账号</th><th data-column-key="token_prefix" data-field-settings-required="true">Token 前缀</th><th data-column-key="created_at">创建时间</th><th data-column-key="expires_at" data-field-settings-required="true">到期时间</th><th data-column-key="status" data-field-settings-required="true">状态</th><th data-column-key="actions" data-field-settings-required="true" class="text-end">操作</th></tr></thead>
             <tbody>
             {% for token in tokens %}
             <tr>
-                <td>{{ token.user.username if token.user else '-' }}</td>
-                <td>{% if token.token and token.token.startswith('sha256:') %}<span class="text-muted">（哈希存储，不可回显）</span>{% else %}<code>{{ token.token[:12] }}...</code>{% endif %}</td>
-                <td>{{ token.created_at.strftime('%Y-%m-%d %H:%M') if token.created_at else '-' }}</td>
-                <td>{{ token.expires_at.strftime('%Y-%m-%d %H:%M') if token.expires_at else '-' }}</td>
-                <td>
+                <td data-column-key="username">{{ token.user.username if token.user else '-' }}</td>
+                <td data-column-key="token_prefix">{% if token.token and token.token.startswith('sha256:') %}<span class="text-muted">（哈希存储，不可回显）</span>{% else %}<code>{{ token.token[:12] }}...</code>{% endif %}</td>
+                <td data-column-key="created_at">{{ token.created_at.strftime('%Y-%m-%d %H:%M') if token.created_at else '-' }}</td>
+                <td data-column-key="expires_at">{{ token.expires_at.strftime('%Y-%m-%d %H:%M') if token.expires_at else '-' }}</td>
+                <td data-column-key="status">
                     {% if token.revoked %}<span class="badge text-bg-secondary">已撤销</span>
                     {% elif token.expires_at and token.expires_at < now %}<span class="badge text-bg-warning">已过期</span>
                     {% else %}<span class="badge text-bg-success">有效</span>{% endif %}
                 </td>
-                <td class="text-end">
+                <td data-column-key="actions" class="text-end">
                     {% if not token.revoked %}
                     <form method="post" action="{{ url_for('revoke_mobile_token', token_id=token.id) }}" class="d-inline" data-wms-confirm="确认撤销此移动 Token？" data-wms-confirm-title="撤销移动 Token">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -33,7 +35,7 @@
                     {% else %}-{% endif %}
                 </td>
             </tr>
-            {% else %}<tr><td colspan="6" class="text-center text-muted py-4">暂无移动 Token</td></tr>{% endfor %}
+            {% else %}<tr><td data-wms-empty-fullspan colspan="6" class="text-center text-muted py-4">暂无移动 Token</td></tr>{% endfor %}
             </tbody>
         </table>
     </div>

@@ -118,7 +118,8 @@ def test_sales_quantity_fractional_return(sales_guard_case):
 def test_sales_quantity_page_contracts():
     app_dir = Path(__file__).resolve().parents[1] / "app"
     quote = (app_dir / "templates/sales_quote.html").read_text("utf-8")
-    assert "<th>操作</th>" in quote and "document-material-picker.js" in quote
+    assert '<th data-column-key="column_4" data-field-settings-required="true">操作</th>' in quote
+    assert "document-material-picker.js" in quote
     selection = (app_dir / "templates/sales_outbound_selection.html").read_text("utf-8")
     assert 'step="0.0001"' in selection
     assert 'id="selectionTable" data-disable-auto-resize="true"' in selection

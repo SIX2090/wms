@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set can_maintain = current_user.role in ('admin', 'warehouse') %}
 {% set uses_quick_select = true %}
 {% from '_list_macros.html' import sort_th %}
@@ -146,32 +147,33 @@
                 {% endif %}
             </div>
         </form>
-        <table class="table table-bordered table-hover" id="categoryTable">
+        {{ list_columns_toolbar('categoryTable') }}
+<table class="table table-bordered table-hover" id="categoryTable" data-wms-column-context="master">
             <thead>
                 <tr>
-                    <th width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
-                    {{ sort_th('分类编码', 'code', sort_by, sort_order) }}
-                    {{ sort_th('分类名称', 'name', sort_by, sort_order) }}
-                    <th>上级分类</th>
-                    <th>层级</th>
-                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                    <th>操作</th>
+                    <th data-column-key="chk" width="50">{% if can_maintain %}<input type="checkbox" id="checkAll">{% endif %}</th>
+                    {{ sort_th('分类编码', 'code', sort_by, sort_order, column_key='code') }}
+                    {{ sort_th('分类名称', 'name', sort_by, sort_order, column_key='name') }}
+                    <th data-column-key="parent">上级分类</th>
+                    <th data-column-key="level">层级</th>
+                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                    <th data-column-key="actions">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for row in category_rows %}
                 {% set cat = row.category %}
                 <tr>
-                    <td>{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ cat.id }}">{% endif %}</td>
-                    <td>{{ cat.code }}</td>
-                    <td class="category-name-cell">
+                    <td data-column-key="chk">{% if can_maintain %}<input type="checkbox" class="check-item" value="{{ cat.id }}">{% endif %}</td>
+                    <td data-column-key="code">{{ cat.code }}</td>
+                    <td data-column-key="name" class="category-name-cell">
                         {% if row.branch %}<span class="category-branch">{{ row.branch }}</span>{% endif %}
                         <i class="bi {{ 'bi-folder2-open' if row.has_children else 'bi-tag' }} category-folder"></i>{{ cat.name }}
                     </td>
-                    <td>{{ cat.parent.name if cat.parent else '根分类' }}</td>
-                    <td><span class="category-level-badge lv{{ row.level + 1 }}" title="根分类到当前共 {{ row.level + 1 }} 层">{{ row.level + 1 }} 级</span></td>
-                    <td>{{ cat.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-                    <td>
+                    <td data-column-key="parent">{{ cat.parent.name if cat.parent else '根分类' }}</td>
+                    <td data-column-key="level"><span class="category-level-badge lv{{ row.level + 1 }}" title="根分类到当前共 {{ row.level + 1 }} 层">{{ row.level + 1 }} 级</span></td>
+                    <td data-column-key="created_at">{{ cat.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         {% if can_maintain %}<button type="button" class="btn btn-sm btn-outline-primary" data-master-edit="{{ cat.id }}" aria-label="编辑分类 {{ cat.name }}" title="编辑分类">
                             <i class="bi bi-pencil" aria-hidden="true"></i>

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set uses_quantity_summary = true %}
@@ -103,39 +104,40 @@
             </div>
         </div>
         <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-bordered" id="dataTable" width="100%" cellspacing="0">
+            {{ list_columns_toolbar('dataTable') }}
+<div class="table-responsive">
+                <table class="table table-bordered" id="dataTable" data-wms-column-context="list" width="100%" cellspacing="0">
                     <thead>
                         <tr>
-                            <th><input type="checkbox" id="selectAll"></th>
-                            <th>序号</th>
-                            <th data-sortable="issue_no" class="sortable-header">发料单号 {% if sort_by=='issue_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="subcontract_order_id" class="sortable-header">委外加工单 {% if sort_by=='subcontract_order_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="supplier_id" class="sortable-header">加工厂商 {% if sort_by=='supplier_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                            <th>操作人</th>
-                            <th>操作</th>
+                            <th data-column-key="chk"><input type="checkbox" id="selectAll"></th>
+                            <th data-column-key="row_no">序号</th>
+                            <th data-column-key="order_no" data-sortable="issue_no" class="sortable-header">发料单号 {% if sort_by=='issue_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="subcontract_order" data-sortable="subcontract_order_id" class="sortable-header">委外加工单 {% if sort_by=='subcontract_order_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="supplier" data-sortable="supplier_id" class="sortable-header">加工厂商 {% if sort_by=='supplier_id' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                            <th data-column-key="operator">操作人</th>
+                            <th data-column-key="actions">操作</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for issue in issues %}
                         <tr>
-                            <td><input type="checkbox" class="itemCheck check-item" value="{{ issue.id }}"></td>
-                            <td>{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) if pagination is defined and pagination else loop.index }}</td>
-                            <td>{{ issue.issue_no }}</td>
-                            <td>{{ issue.date }}</td>
-                            <td>{{ issue.subcontract_order.order_no if issue.subcontract_order else '-' }}</td>
-                            <td>{{ issue.supplier.name if issue.supplier else '' }}</td>
-                            <td>
+                            <td data-column-key="chk"><input type="checkbox" class="itemCheck check-item" value="{{ issue.id }}"></td>
+                            <td data-column-key="row_no">{{ loop.index + (((pagination.page if pagination is defined and pagination and pagination.page is defined else 1) - 1) * (pagination.per_page if pagination is defined and pagination and pagination.per_page is defined else (per_page|default(20)|int))) if pagination is defined and pagination else loop.index }}</td>
+                            <td data-column-key="order_no">{{ issue.issue_no }}</td>
+                            <td data-column-key="date">{{ issue.date }}</td>
+                            <td data-column-key="subcontract_order">{{ issue.subcontract_order.order_no if issue.subcontract_order else '-' }}</td>
+                            <td data-column-key="supplier">{{ issue.supplier.name if issue.supplier else '' }}</td>
+                            <td data-column-key="status">
                                 {% if issue.status == 'pending' %}
                                 <span class="badge bg-warning text-dark">待发料</span>
                                 {% elif issue.status == 'completed' %}
                                 <span class="badge bg-success">已发料</span>
                                 {% endif %}
                             </td>
-                            <td>{{ issue.operator.username if issue.operator else '' }}</td>
-                            <td>
+                            <td data-column-key="operator">{{ issue.operator.username if issue.operator else '' }}</td>
+                            <td data-column-key="actions">
                                 <div class="wms-row-actions">
                                 <a class="btn btn-outline-primary btn-sm" data-document-origin href="/subcontract_issue/{{ issue.id }}?full=1">打开单据</a>
                                 {{ document_print_menu('subcontract_issue', issue.id, icon_only=true) }}
@@ -274,7 +276,7 @@
                         </table>
                         {% if reading and not movement.items %}<p class="text-muted">暂无明细</p>{% endif %}
                     </div>
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="itemTable" data-quantity-selector="[name='quantity']" data-material-selector=".material-input">数量合计：<strong data-quantity-value aria-live="polite">{{ '%.2f'|format(movement.items|sum(attribute='quantity')) if reading else '0.00' }}</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="itemTable" data-quantity-selector="[name='quantity']" data-material-selector=".material-input"><span data-wms-field-summary="quantity">数量合计：<strong data-quantity-value aria-live="polite">{{ '%.2f'|format(movement.items|sum(attribute='quantity')) if reading else '0.00' }}</strong></span></div>
                     </fieldset>
                 </form>
                 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% block title %}操作审计{% endblock %}
 
@@ -115,19 +116,20 @@
         <span class="text-muted small">共 {{ pagination.total }} 条</span>
     </div>
     <div class="card-body p-0">
+        {{ list_columns_toolbar('operationAuditRegisterTable') }}
         <div class="table-responsive">
-            <table class="table table-bordered table-hover mb-0 align-middle">
+            <table id="operationAuditRegisterTable" data-wms-column-context="list" data-wms-column-layout="grouped" data-disable-auto-resize="true" data-mobile-live-table class="table table-bordered table-hover mb-0 align-middle">
                 <thead>
                     <tr>
-                        <th style="width:70px;">序号</th>
-                        <th style="width:145px;">时间</th>
-                        <th style="width:100px;">用户</th>
-                        <th style="width:110px;">动作</th>
-                        <th style="width:110px;">对象</th>
-                        <th>内容</th>
-                        <th style="width:120px;">IP</th>
-                        <th style="width:90px;">来源</th>
-                        <th style="width:80px;">状态</th>
+                        <th data-column-key="sequence" style="width:70px;">序号</th>
+                        <th data-column-key="time" data-field-settings-required="true" style="width:145px;">时间</th>
+                        <th data-column-key="username" data-field-settings-required="true" style="width:100px;">用户</th>
+                        <th data-column-key="operation" data-field-settings-required="true" style="width:110px;">动作</th>
+                        <th data-column-key="target" data-field-settings-required="true" style="width:110px;">对象</th>
+                        <th data-column-key="content" data-field-settings-required="true">内容</th>
+                        <th data-column-key="ip" style="width:120px;">IP</th>
+                        <th data-column-key="source" style="width:90px;">来源</th>
+                        <th data-column-key="status" data-field-settings-required="true" style="width:80px;">状态</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -178,11 +180,11 @@
                     } %}
                     {% for row in rows %}
                     <tr{% if row.detail_id %} id="audit-{{ row.detail_id }}"{% endif %}>
-                        <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                        <td>{{ row.time.strftime('%Y-%m-%d %H:%M') if row.time else '-' }}</td>
-                        <td>{{ row.username }}</td>
-                        <td>{{ row.operation }}</td>
-                        <td>
+                        <td data-column-key="sequence">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
+                        <td data-column-key="time">{{ row.time.strftime('%Y-%m-%d %H:%M') if row.time else '-' }}</td>
+                        <td data-column-key="username">{{ row.username }}</td>
+                        <td data-column-key="operation">{{ row.operation }}</td>
+                        <td data-column-key="target">
                             <span title="{{ row.target_type }}">{{ audit_target_labels.get(row.target_type, row.target_type) }}</span>
                             {% if row.target_id %}
                             <span class="text-muted">#{{ row.target_id }}</span>
@@ -191,7 +193,7 @@
                             <div class="text-break">{{ row.target_name }}</div>
                             {% endif %}
                         </td>
-                        <td class="text-break">
+                        <td data-column-key="content" class="text-break">
                             {{ row.content or '-' }}
                             {% if row.stock_detail is defined %}
                             <a class="ms-2" href="{{ url_with_query(audit_detail=none) }}#audit-{{ row.detail_id }}">收起变动明细</a>
@@ -199,9 +201,9 @@
                             <a class="ms-2" href="{{ url_with_query(audit_detail=row.detail_id) }}#audit-{{ row.detail_id }}">查看变动明细</a>
                             {% endif %}
                         </td>
-                        <td>{{ row.ip_address }}</td>
-                        <td><span class="badge bg-light text-dark" title="{{ row.source }}">{{ audit_source_labels.get(row.source, row.source) }}</span></td>
-                        <td>
+                        <td data-column-key="ip">{{ row.ip_address }}</td>
+                        <td data-column-key="source"><span class="badge bg-light text-dark" title="{{ row.source }}">{{ audit_source_labels.get(row.source, row.source) }}</span></td>
+                        <td data-column-key="status">
                             {% if row.status == 'success' %}
                             <span class="badge bg-success">成功</span>
                             {% elif row.status == 'failed' %}
@@ -213,7 +215,7 @@
                     </tr>
                     {% if row.stock_detail is defined %}
                     <tr>
-                        <td colspan="9" class="p-3">
+                        <td data-wms-empty-fullspan colspan="9" class="p-3">
                             {% with detail = row.stock_detail %}
                             {% include 'operation_audit_stock_detail.html' %}
                             {% endwith %}
@@ -221,7 +223,7 @@
                     </tr>
                     {% endif %}
                     {% else %}
-                    <tr><td colspan="9" class="text-center text-muted py-4">暂无审计记录</td></tr>
+                    <tr><td data-wms-empty-fullspan colspan="9" class="text-center text-muted py-4">暂无审计记录</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

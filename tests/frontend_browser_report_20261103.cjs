@@ -2,6 +2,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const root = process.argv[2], scenario = process.argv[3];
 const app = fs.readFileSync(root + '/app/static/js/app.js', 'utf8');
+const fields = fs.readFileSync(root + '/app/static/js/field-settings.js', 'utf8');
 function fn(source, name) {
     const start = source.indexOf('function ' + name + '(');
     assert(start >= 0, name);
@@ -13,12 +14,14 @@ if (scenario === 'selection-settings') {
     const tools = ['cb-col-resizer','wms-fill-down-btn'].map(k=>({classList:{contains:x=>x===k}}));
     const th = {dataset:{columnKey:'column_0',defaultLabel:'column_0'},children:[checkbox,...tools],childNodes:[],
         querySelector:()=>checkbox};
-    const table = {querySelectorAll:()=>[th],querySelector:()=>th};
+    const table = {dataset:{},querySelectorAll:()=>[th],querySelector:()=>th};
     const ctx = {rememberWmsColumnDefaults(){th.dataset.wmsDefaultColumnIndex='0';},
         localStorage:{getItem:()=>JSON.stringify({order:['column_0'],hidden:['column_0'],labels:{column_0:'column_0'}})},
         location:{pathname:'/warehouse'},CSS:{escape:x=>x}};
     vm.createContext(ctx);
-    vm.runInContext(fn(app,'storageKey')+'\n'+fn(app,'columnsOf')+'\n'+fn(app,'readState'),ctx);
+    const helpers = ['legacySettingsKey','storageKey','isDocumentFormAnchor','columnsOf','readPreferenceRecord','readState'];
+    vm.runInContext(helpers.map(name=>fn(fields,name)).join('\n'),ctx);
+    assert.equal(ctx.readPreferenceRecord(table).hidden[0],'column_0');
     const columns = ctx.columnsOf(table), state = ctx.readState(table,columns);
     assert.equal(columns[0].locked,true);
     assert.equal(state.hidden.length,0);
@@ -40,7 +43,7 @@ if (scenario === 'selection-settings') {
         assert(ctx.buttons.some(b=>b.key==='add'));
     }
 } else if (scenario === 'implemented-tabs') {
-    const source=app.slice(app.indexOf('function ensureModal()'),app.indexOf('function renderRows('));
+    const source=fn(fields,'ensureModal');
     assert(!source.includes('功能开发中'));
     assert(!source.includes('data-fs-tab="header"'));
     assert(!source.includes('data-fs-tab="footer"'));

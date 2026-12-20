@@ -11,14 +11,19 @@ function setupResizableTable(config) {
     if (!headerCells.length) return null;
 
     const key = config.storageKey || 'cb_resizable_table_' + (config.tableId || table.id || window.location.pathname);
-    const storageKey = globalThis.wmsPreferenceStorageKey?.(key,table) || key;
+    const legacyKey = globalThis.wmsPreferenceStorageKey?.(key,table) || key;
+    const scope = table.dataset?.wmsLayoutScope;
+    const storageKey = scope && globalThis.wmsPreferenceStorageKey
+        ? globalThis.wmsPreferenceStorageKey('cb_resizable_table_' + scope, table) : legacyKey;
     const excludedColumns = new Set(config.excludeColumns || []);
     const minWidth = config.minWidth || 60;
     const enableColumnReorder = config.enableColumnReorder !== false;
     let state = { widths: {}, columnOrder: [] };
 
     try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        let raw = localStorage.getItem(storageKey);
+        if (raw === null && storageKey !== legacyKey) raw = localStorage.getItem(legacyKey);
+        const saved = JSON.parse(raw || '{}');
         state = { widths: {}, columnOrder: [], ...saved };
     } catch (error) {
         state = { widths: {}, columnOrder: [] };
@@ -205,9 +210,10 @@ function setupResizableTable(config) {
                     }
                 });
 
-                const newOrder = Array.from(theadRow.querySelectorAll('th')).map(function(th) { return th.dataset.columnKey; });
-                state.columnOrder = newOrder;
-                persistState();
+                if (!scope || !globalThis.WmsFieldSettings?.saveListOrder?.(table)) {
+                    state.columnOrder = Array.from(theadRow.querySelectorAll('th')).map(function(th) { return th.dataset.columnKey; });
+                    persistState();
+                }
             });
         });
     }
@@ -227,8 +233,14 @@ function setupResizableTable(config) {
         document.head.appendChild(style);
     }
 
-    if (enableColumnReorder && state.columnOrder && state.columnOrder.length > 0) {
-        applyColumnOrder();
+    if (enableColumnReorder && Array.isArray(state.columnOrder) && state.columnOrder.length > 0) {
+        if (scope && globalThis.WmsFieldSettings) {
+            // 旧拖动顺序只作后备，由栏目控制器按字段键同时排列头、身。
+            table._wmsLegacyColumnOrder = [...new Set(state.columnOrder)];
+            if (table._wmsFieldSettingsController) globalThis.WmsFieldSettings.reconcile(table);
+        } else {
+            applyColumnOrder();
+        }
     }
 
     columns.forEach(function(column) {

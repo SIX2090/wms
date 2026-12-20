@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set uses_quick_select = true %}
 {% set uses_date_picker = true %}
-{% from '_list_macros.html' import sort_th %}
+{% from '_list_macros.html' import sort_th, list_columns_toolbar %}
 {% block title %}库存预警{% endblock %}
 
 {% block content %}
@@ -183,23 +183,24 @@
         </div>
     </div>
     <div class="card-body p-0">
+        {{ list_columns_toolbar('alertTable') }}
         <div class="table-responsive">
-            <table class="table table-bordered table-hover table-sm mb-0" id="alertTable">
+            <table class="table table-bordered table-hover table-sm mb-0" id="alertTable" data-wms-column-context="list">
                 <thead>
                     <tr>
-                        <th style="width: 42px;"><input type="checkbox" id="checkAll"></th>
-                        <th>序号</th>
-                        {{ sort_th('物料编码', 'code', sort_by, sort_order) }}
-                        {{ sort_th('物料名称', 'name', sort_by, sort_order) }}
-                        {{ sort_th('规格型号', 'spec', sort_by, sort_order) }}
-                        {{ sort_th('分类', 'category', sort_by, sort_order) }}
-                        {{ sort_th('供应商', 'supplier', sort_by, sort_order) }}
-                        {{ sort_th('当前库存', 'stock', sort_by, sort_order) }}
-                        {{ sort_th('最低库存', 'min_stock', sort_by, sort_order) }}
-                        {{ sort_th('安全库存', 'safety_stock', sort_by, sort_order) }}
-                        {{ sort_th('在途/已请购', 'in_transit_total', sort_by, sort_order) }}
-                        {{ sort_th('建议补货量', 'suggested_qty', sort_by, sort_order) }}
-                        {{ sort_th('预警状态', 'status', sort_by, sort_order) }}
+                        <th data-column-key="chk" data-field-settings-required="true" style="width: 42px;"><input type="checkbox" id="checkAll"></th>
+                        <th data-column-key="row_no" data-field-settings-required="true">序号</th>
+                        {{ sort_th('物料编码', 'code', sort_by, sort_order, column_key='code', column_required=true) }}
+                        {{ sort_th('物料名称', 'name', sort_by, sort_order, column_key='name', column_required=true) }}
+                        {{ sort_th('规格型号', 'spec', sort_by, sort_order, column_key='spec') }}
+                        {{ sort_th('分类', 'category', sort_by, sort_order, column_key='category') }}
+                        {{ sort_th('供应商', 'supplier', sort_by, sort_order, column_key='supplier') }}
+                        {{ sort_th('当前库存', 'stock', sort_by, sort_order, column_key='stock', column_required=true) }}
+                        {{ sort_th('最低库存', 'min_stock', sort_by, sort_order, column_key='min_stock') }}
+                        {{ sort_th('安全库存', 'safety_stock', sort_by, sort_order, column_key='safety_stock') }}
+                        {{ sort_th('在途/已请购', 'in_transit_total', sort_by, sort_order, column_key='in_transit_total') }}
+                        {{ sort_th('建议补货量', 'suggested_qty', sort_by, sort_order, column_key='suggested_qty', column_required=true) }}
+                        {{ sort_th('预警状态', 'status', sort_by, sort_order, column_key='status', column_required=true) }}
                     </tr>
                 </thead>
                 <tbody>
@@ -217,17 +218,17 @@
                         data-suggested-qty="{{ (material.suggested_qty if material.suggested_qty is defined else 0)|quantity }}"
                         data-status="{{ material.status }}"
                         data-inactive="{{ '1' if (material.is_inactive is defined and material.is_inactive) else '0' }}">
-                        <td><input type="checkbox" class="check-item alert-check" value="{{ material.id }}"></td>
-                        <td>{{ loop.index }}</td>
-                        <td>{{ material.code }}</td>
-                        <td>{{ material.name }}</td>
-                        <td>{{ material.spec or '-' }}</td>
-                        <td>{{ material.category or '-' }}</td>
-                        <td>{{ material.supplier or '-' }}</td>
-                        <td>{{ (material.stock)|quantity }}</td>
-                        <td>{{ (material.min_stock)|quantity }}</td>
-                        <td>{{ (material.safety_stock)|quantity }}</td>
-                        <td>
+                        <td data-column-key="chk"><input type="checkbox" class="check-item alert-check" value="{{ material.id }}"></td>
+                        <td data-column-key="row_no">{{ loop.index }}</td>
+                        <td data-column-key="code">{{ material.code }}</td>
+                        <td data-column-key="name">{{ material.name }}</td>
+                        <td data-column-key="spec">{{ material.spec or '-' }}</td>
+                        <td data-column-key="category">{{ material.category or '-' }}</td>
+                        <td data-column-key="supplier">{{ material.supplier or '-' }}</td>
+                        <td data-column-key="stock">{{ (material.stock)|quantity }}</td>
+                        <td data-column-key="min_stock">{{ (material.min_stock)|quantity }}</td>
+                        <td data-column-key="safety_stock">{{ (material.safety_stock)|quantity }}</td>
+                        <td data-column-key="in_transit_total">
                             {% set in_transit_val = material.in_transit_total if material.in_transit_total is defined else 0 %}
                             {% if in_transit_val > 0 %}
                             <span title="在途采购 {{ (material.in_transit_po_qty if material.in_transit_po_qty is defined else 0)|quantity }} + 待下单请购 {{ (material.pending_pr_qty if material.pending_pr_qty is defined else 0)|quantity }}">
@@ -237,7 +238,7 @@
                             <span class="text-muted">0</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-column-key="suggested_qty">
                             {% set sug_val = material.suggested_qty if material.suggested_qty is defined else 0 %}
                             {% if sug_val > 0 %}
                             <strong class="text-danger">{{ sug_val|quantity }}</strong>
@@ -247,7 +248,7 @@
                             <span class="text-muted">0</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-column-key="status">
                             {% if material.status == 'low' %}
                             <span class="badge bg-danger">{{ material.status_label }}</span>
                             {% elif material.status == 'danger' %}

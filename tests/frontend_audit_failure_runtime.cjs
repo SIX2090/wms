@@ -74,7 +74,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
   assert.equal(calls.length,0,'invalid config must be rejected before request');assert(messages.length);return;
  }
  if(scenario==='checkbox-resizer'){
-  const source=read('app/static/js/app.js'),box={tagName:'INPUT',type:'checkbox',classList:{contains:()=>false}},resizer={tagName:'SPAN',classList:{contains:k=>k==='cb-col-resizer'}},text={nodeType:3,textContent:'column_0'};
+  const source=read('app/static/js/field-settings.js'),box={tagName:'INPUT',type:'checkbox',classList:{contains:()=>false}},resizer={tagName:'SPAN',classList:{contains:k=>k==='cb-col-resizer'}},text={nodeType:3,textContent:'column_0'};
   const th={children:[box,resizer],firstElementChild:box,childNodes:[text,box,resizer],insertBefore(){throw Error('must not insert checkbox label');}};
   const ctx={Array};vm.createContext(ctx);vm.runInContext(fn(source,'setHeaderLabel'),ctx);ctx.setHeaderLabel(th,'column_0');assert.equal(text.textContent,'');return;
  }

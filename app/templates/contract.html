@@ -2,7 +2,7 @@
 {% set uses_quick_select = true %}
 {% set can_manage_contract = current_user.role in ['admin', 'warehouse'] %}
 {% set can_import_contract = current_user.role == 'admin' %}
-{% from '_list_macros.html' import sort_th, per_page_select %}
+{% from '_list_macros.html' import sort_th, per_page_select, list_columns_toolbar %}
 {% from '_page_chrome.html' import wms_more_dropdown %}
 {% block title %}合同/工程档案{% endblock %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar wms-unified-page{% if not can_manage_contract %} wms-read-only-actionbar{% endif %}{% endblock %}
@@ -89,24 +89,25 @@
                 </div>
             </form>
 
+            {{ list_columns_toolbar('contractTable') }}
             <div class="table-responsive">
-            <table class="table table-striped table-hover" id="contractTable">
+            <table class="table table-striped table-hover" id="contractTable" data-wms-column-context="list">
                 <thead>
                     <tr>
-                        {% if can_manage_contract %}<th width="50"><input type="checkbox" id="checkAll"></th>{% endif %}
-                        {{ sort_th('合同编号', 'contract_no', sort_by, sort_order) }}
-                        {{ sort_th('工程名称', 'project_name', sort_by, sort_order) }}
-                        {{ sort_th('状态', 'status', sort_by, sort_order) }}
-                        <th>备注</th>
-                        {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                        {% if can_manage_contract %}<th>操作</th>{% endif %}
+                        {% if can_manage_contract %}<th data-column-key="chk" data-field-settings-required="true" width="50"><input type="checkbox" id="checkAll"></th>{% endif %}
+                        {{ sort_th('合同编号', 'contract_no', sort_by, sort_order, column_key='code', column_required=true) }}
+                        {{ sort_th('工程名称', 'project_name', sort_by, sort_order, column_key='project_name') }}
+                        {{ sort_th('状态', 'status', sort_by, sort_order, column_key='status', column_required=true) }}
+                        <th data-column-key="remark">备注</th>
+                        {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                        {% if can_manage_contract %}<th data-column-key="actions" data-field-settings-required="true">操作</th>{% endif %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for c in contracts %}
                     <tr>
-                        {% if can_manage_contract %}<td><input type="checkbox" class="check-item" value="{{ c.id }}"></td>{% endif %}
-                        <td>
+                        {% if can_manage_contract %}<td data-column-key="chk"><input type="checkbox" class="check-item" value="{{ c.id }}"></td>{% endif %}
+                        <td data-column-key="code">
                             <a class="copy-text" href="{{ url_for('project_bom_workbench' if c.status == 'active' and current_user.role in ('admin', 'production') else 'project_bom_page', id=c.id) }}">{{ c.contract_no }}</a>
                             <a class="ms-2" href="{{ url_for('project_bom_page', id=c.id) }}">生效总表 / 缺料</a>
                             {% if c.status == 'active' and current_user.role in ('admin', 'production') %}
@@ -116,13 +117,13 @@
                                 <i class="bi bi-clipboard"></i>
                             </button>
                         </td>
-                        <td>
+                        <td data-column-key="project_name">
                             <span class="copy-text">{{ c.project_name }}</span>
                             <button type="button" class="btn-copy-icon" onclick="copyCellValue(this)" title="复制工程名称" data-copy="{{ c.project_name }}">
                                 <i class="bi bi-clipboard"></i>
                             </button>
                         </td>
-                        <td>
+                        <td data-column-key="status">
                             {% if c.status == 'active' %}
                             <span class="badge bg-success">启用</span>
                             {% elif c.status == 'inactive' %}
@@ -131,10 +132,10 @@
                             <span class="badge bg-warning text-dark">状态异常</span>
                             {% endif %}
                         </td>
-                        <td>{{ c.remark or '' }}</td>
-                        <td>{{ c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '-' }}</td>
+                        <td data-column-key="remark">{{ c.remark or '' }}</td>
+                        <td data-column-key="created_at">{{ c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '-' }}</td>
                         {% if can_manage_contract %}
-                        <td>
+                        <td data-column-key="actions">
                             <div class="wms-row-actions">
                             <button type="button" class="btn btn-sm btn-outline-primary" onclick="editContract({{ c.id }})">编辑</button>
                             <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteContract({{ c.id }}, this)">删除</button>

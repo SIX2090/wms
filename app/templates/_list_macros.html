@@ -6,8 +6,8 @@
 #}
 
 {# ----- 排序列头 ----- #}
-{% macro sort_th(label, field, sort_by, sort_order, extra_class='', width='', style='') -%}
-<th data-sortable="{{ field }}" class="sortable-header {{ extra_class }}"{% if sort_by == field %} data-sort-active="1"{% endif %}{% if width %} width="{{ width }}"{% endif %}{% if style %} style="{{ style }}"{% endif %}>
+{% macro sort_th(label, field, sort_by, sort_order, extra_class='', width='', style='', column_key='', column_required=false) -%}
+<th{% if column_key %} data-column-key="{{ column_key }}"{% endif %}{% if column_required %} data-field-settings-required="true"{% endif %} data-sortable="{{ field }}" class="sortable-header {{ extra_class }}"{% if sort_by == field %} data-sort-active="1"{% endif %}{% if width %} width="{{ width }}"{% endif %}{% if style %} style="{{ style }}"{% endif %}>
     {{ label }} {% if sort_by == field %}<i class="bi bi-caret-{{ 'up' if sort_order == 'asc' else 'down' }}-fill small"></i>{% endif %}
 </th>
 {%- endmacro %}
@@ -198,3 +198,12 @@
     </div>
 </div>
 {%- endmacro %}
+
+
+{%- macro list_columns_toolbar(table_id, scope_label='') -%}
+<div class="d-flex px-2 py-2 no-print">
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-field-settings-table="{{ table_id }}"{% if scope_label %} aria-label="{{ scope_label }}栏目设置"{% endif %}>
+        <i class="bi bi-layout-three-columns" aria-hidden="true"></i> 栏目设置
+    </button>
+</div>
+{%- endmacro -%}

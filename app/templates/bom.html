@@ -32,7 +32,7 @@
       {% endif %}
       <li><a class="dropdown-item" href="{{ url_for('export_bom', search=filters.search, status=filters.status, sort=sort_by, order=sort_order) }}"><i class="bi bi-file-earmark-excel"></i> 导出</a></li>
       <li><a class="dropdown-item" href="/export/template/bom"><i class="bi bi-download"></i> 下载模板</a></li>
-      <li><button type="button" id="columnSettingsBtn" class="dropdown-item"><i class="bi bi-layout-three-columns"></i> 栏目设置</button></li>
+      <li><button type="button" id="columnSettingsBtn" data-field-settings-table="bomTable" class="dropdown-item"><i class="bi bi-layout-three-columns"></i> 栏目设置</button></li>
       {% if can_edit %}
       <li><hr class="dropdown-divider"></li>
       <li><button type="button" id="batchDeleteBtn" class="dropdown-item text-danger"><i class="bi bi-trash"></i> 删除已选</button></li>
@@ -51,7 +51,7 @@
   <div class="col-auto d-flex flex-wrap gap-2"><button type="submit" class="btn btn-primary">查询</button><a class="btn btn-outline-secondary" href="/bom{% if request.args.get('embedded') == '1' %}?embedded=1{% endif %}">清空条件</a></div>
 </form>
 <div class="card"><div class="card-header">BOM列表 <span class="text-muted small">共 {{ boms|length }} 份</span></div><div class="table-responsive">
-<table id="bomTable" data-disable-auto-resize="true" class="table table-hover align-middle mb-0"><thead><tr>
+<table id="bomTable" data-wms-column-context="list" data-disable-auto-resize="true" class="table table-hover align-middle mb-0"><thead><tr>
   {% if can_edit %}<th data-column-key="actions" data-default-label="选择"><input type="checkbox" id="selectAll" aria-label="全选当前列表"></th>{% endif %}
   {{ sort_th('BOM编号', 'bom_no', sort_by, sort_order) }}
   {{ sort_th('产品编码', 'product_code', sort_by, sort_order) }}

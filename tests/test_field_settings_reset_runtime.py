@@ -7,8 +7,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
-    'toolbar-column-settings',
-    'column-order-keeps-active-input',
+    'toolbar-column-settings', 'external-layout-adapter-transaction', 'explicit-report-actor-isolation', 'explicit-report-preserves-unavailable-columns',
+    'column-order-keeps-active-input', 'quantity-only-dialog', 'warehouse-list-layout', 'sheet-absent-price',
     'business-profile-common-first', 'business-profile-dynamic-first',
     'business-columns-plain', 'business-columns-report', 'business-columns-dynamic',
     'plain-reset-button', 'plain-reset-escape', 'plain-reset-backdrop',

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set uses_date_picker = true %}
 {% set can_approve = current_user.role in ['admin', 'purchase'] %}
-{% from '_list_macros.html' import sort_th %}
+{% from '_list_macros.html' import sort_th, list_columns_toolbar %}
 {% block title %}审批中心{% endblock %}
 {% block body_class %}{{ super() }}{% if not can_approve %} wms-read-only-actionbar{% endif %}{% endblock %}
 
@@ -89,28 +89,29 @@
         <h5 class="mb-0">审批列表</h5>
     </div>
     <div class="card-body p-0">
+        {{ list_columns_toolbar('approvalRegisterTable') }}
         <div class="table-responsive">
-            <table class="table table-bordered table-hover mb-0">
+            <table id="approvalRegisterTable" data-wms-column-context="list" class="table table-bordered table-hover mb-0">
                 <thead>
                     <tr>
-                        <th>序号</th>
-                        <th>单据类型</th>
-                        {{ sort_th('单据编号', 'request_no', sort_by, sort_order) }}
-                        {{ sort_th('申请人', 'applicant', sort_by, sort_order) }}
-                        {{ sort_th('申请时间', 'created_at', sort_by, sort_order) }}
-                        {{ sort_th('状态', 'status', sort_by, sort_order) }}
-                        <th>操作</th>
+                        <th data-column-key="sequence">序号</th>
+                        <th data-column-key="kind" data-field-settings-required="true">单据类型</th>
+                        {{ sort_th('单据编号', 'request_no', sort_by, sort_order, column_key='request_no', column_required=true) }}
+                        {{ sort_th('申请人', 'applicant', sort_by, sort_order, column_key='applicant') }}
+                        {{ sort_th('申请时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                        {{ sort_th('状态', 'status', sort_by, sort_order, column_key='status', column_required=true) }}
+                        <th data-column-key="action" data-field-settings-required="true">操作</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for approval in approvals %}
                     <tr>
-                        <td>{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
-                        <td>{{ approval.type }}</td>
-                        <td><a data-document-origin href="{{ approval.detail_url }}" target="_blank" rel="noopener">{{ approval.order_no }}</a></td>
-                        <td>{{ approval.applicant }}</td>
-                        <td>{{ approval.created_at.strftime('%Y-%m-%d %H:%M') if approval.created_at else '-' }}</td>
-                        <td>
+                        <td data-column-key="sequence">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
+                        <td data-column-key="kind">{{ approval.type }}</td>
+                        <td data-column-key="request_no"><a data-document-origin href="{{ approval.detail_url }}" target="_blank" rel="noopener">{{ approval.order_no }}</a></td>
+                        <td data-column-key="applicant">{{ approval.applicant }}</td>
+                        <td data-column-key="created_at">{{ approval.created_at.strftime('%Y-%m-%d %H:%M') if approval.created_at else '-' }}</td>
+                        <td data-column-key="status">
                             {% if approval.status == 'pending' %}
                             <span class="badge bg-warning text-dark">待审批</span>
                             {% elif approval.status == 'approved' %}
@@ -123,7 +124,7 @@
                             <span class="badge bg-secondary">未知</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-column-key="action">
                             {% if approval.status == 'pending' and can_approve %}
                             <button type="button" class="btn btn-sm btn-outline-success" onclick="approveItem({{ approval.id }}, this)">通过</button>
                             <button type="button" class="btn btn-sm btn-outline-danger" onclick="rejectItem({{ approval.id }}, this)">驳回</button>

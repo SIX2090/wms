@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% macro purchase_link(plan) %}
     {% if current_user.role in ['admin', 'warehouse', 'purchase'] %}
     <a href="{{ url_for('purchase_order_detail', id=plan.order_id) }}" target="_blank" rel="noopener">{{ plan.order_no }}</a>
@@ -19,19 +20,20 @@
     <button type="submit" class="btn btn-primary">查询</button>
 </form>
 {% if warehouse %}
+{{ list_columns_toolbar('purchaseWorkOrderFollowupTable') }}
 <div class="table-responsive">
-    <table class="table table-sm align-middle">
-        <thead><tr><th>工单</th><th>物料</th><th>需料日</th><th>待领需求</th><th>现存分配</th><th>按时到货</th><th>预计仍缺</th><th>采购跟进</th></tr></thead>
+    <table id="purchaseWorkOrderFollowupTable" data-wms-column-context="list" class="table table-sm align-middle">
+        <thead><tr><th data-column-key="order_no" data-field-settings-required="true">工单</th><th data-column-key="material" data-field-settings-required="true">物料</th><th data-column-key="required_date">需料日</th><th data-column-key="demand">待领需求</th><th data-column-key="stocked">现存分配</th><th data-column-key="on_time">按时到货</th><th data-column-key="shortage" data-field-settings-required="true">预计仍缺</th><th data-column-key="actions" data-field-settings-required="true">采购跟进</th></tr></thead>
         <tbody>
         {% for row in rows %}
         <tr>
-            <td>{% if current_user.role != 'purchase' %}<a href="{{ url_for('work_order_detail', id=row.work_order.id) }}" target="_blank" rel="noopener">{{ row.work_order.work_order_no }}</a>
+            <td data-column-key="order_no">{% if current_user.role != 'purchase' %}<a href="{{ url_for('work_order_detail', id=row.work_order.id) }}" target="_blank" rel="noopener">{{ row.work_order.work_order_no }}</a>
                 {% else %}{{ row.work_order.work_order_no }}{% endif %}</td>
-            <td>{{ row.material.code }} {{ row.material.name }} {{ row.material.unit.name if row.material.unit else '' }}</td>
-            <td>{{ row.required_date or '待定' }}</td>
-            <td>{{ row.quantity }}</td><td>{{ row.stock_used }}</td><td>{{ row.arrival_quantity }}</td>
-            <td{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage }}</td>
-            <td>
+            <td data-column-key="material">{{ row.material.code }} {{ row.material.name }} {{ row.material.unit.name if row.material.unit else '' }}</td>
+            <td data-column-key="required_date">{{ row.required_date or '待定' }}</td>
+            <td data-column-key="demand">{{ row.quantity }}</td><td data-column-key="stocked">{{ row.stock_used }}</td><td data-column-key="on_time">{{ row.arrival_quantity }}</td>
+            <td data-column-key="shortage"{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage }}</td>
+            <td data-column-key="actions">
                 {% for plan in row.arrivals %}
                 <div>{{ purchase_link(plan) }} {{ plan.receipt_date }} 到 {{ plan.quantity }}</div>
                 {% endfor %}

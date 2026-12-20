@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 
 {% block title %}委外进度跟踪{% endblock %}
 
@@ -21,32 +22,33 @@
             </div>
         </div>
         <div class="card-body">
+            {{ list_columns_toolbar('dataTable') }}
             <div class="table-responsive">
-                <table class="table table-bordered" id="dataTable" width="100%" cellspacing="0">
+                <table class="table table-bordered" id="dataTable" data-wms-column-context="list" width="100%" cellspacing="0">
                     <thead>
                         <tr>
-                            <th>序号</th>
-                            <th>委外单号</th>
-                            <th>日期</th>
-                            <th>加工厂商</th>
-                            <th>状态</th>
-                            <th>交货期限</th>
-                            <th>发料进度</th>
-                            <th>入库进度</th>
+                            <th data-column-key="row_no" data-field-settings-required="true">序号</th>
+                            <th data-column-key="order_no" data-field-settings-required="true">委外单号</th>
+                            <th data-column-key="date">日期</th>
+                            <th data-column-key="supplier">加工厂商</th>
+                            <th data-column-key="status" data-field-settings-required="true">状态</th>
+                            <th data-column-key="deadline">交货期限</th>
+                            <th data-column-key="issue_progress" data-field-settings-required="true">发料进度</th>
+                            <th data-column-key="receive_progress" data-field-settings-required="true">入库进度</th>
                             {% if include_prices|default(price_dimension_enabled) %}
-                            <th>已收加工费 / 计划参考货值</th>
+                            <th data-column-key="cost">已收加工费 / 计划参考货值</th>
                             {% endif %}
-                            <th>操作</th>
+                            <th data-column-key="actions" data-field-settings-required="true">操作</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for item in progress_data %}
                         <tr>
-                            <td>{{ loop.index }}</td>
-                            <td><a href="{{ url_for('subcontract_detail', id=item.order.id) }}" target="_blank" rel="noopener">{{ item.order.order_no }}</a></td>
-                            <td>{{ item.order.date }}</td>
-                            <td>{{ item.order.supplier.name if item.order.supplier else '-' }}</td>
-                            <td>
+                            <td data-column-key="row_no">{{ loop.index }}</td>
+                            <td data-column-key="order_no"><a href="{{ url_for('subcontract_detail', id=item.order.id) }}" target="_blank" rel="noopener">{{ item.order.order_no }}</a></td>
+                            <td data-column-key="date">{{ item.order.date }}</td>
+                            <td data-column-key="supplier">{{ item.order.supplier.name if item.order.supplier else '-' }}</td>
+                            <td data-column-key="status">
                                 {% if item.order.status == 'pending' %}
                                 <span class="badge bg-secondary">待处理</span>
                                 {% elif item.order.status == 'processing' %}
@@ -57,23 +59,23 @@
                                 <span class="badge bg-danger">已取消</span>
                                 {% endif %}
                             </td>
-                            <td>{{ item.order.deadline or '-' }}</td>
-                            <td>
+                            <td data-column-key="deadline">{{ item.order.deadline or '-' }}</td>
+                            <td data-column-key="issue_progress">
                                 已发料 {{ item.issue_count }} 单
                             </td>
-                            <td>
+                            <td data-column-key="receive_progress">
                                 已收货 {{ item.receive_count }} 单
                                 {% for material, planned, received in item.products %}
                                 <div>{{ material.code if material else '未知物料' }}：实收 {{ received|float|round(2) }} / 计划 {{ planned|float|round(2) }}</div>
                                 {% endfor %}
                             </td>
                             {% if include_prices|default(price_dimension_enabled) %}
-                            <td class="text-end">
+                            <td data-column-key="cost" class="text-end">
                                 <div>加工费：¥{{ '%.2f'|format(item.completed_receive_fee|default(0)) }}</div>
                                 <small class="text-muted">计划参考：¥{{ '%.2f'|format(item.planned_ref_amount|default(item.order.total_amount or 0)) }}</small>
                             </td>
                             {% endif %}
-                            <td>
+                            <td data-column-key="actions">
                                 <a href="{{ url_for('subcontract_detail', id=item.order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
                                 {% if item.order.status == 'pending' %}
                                 <a href="/subcontract/issue" class="btn btn-primary btn-sm">去发料</a>

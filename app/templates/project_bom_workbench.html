@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>工程 BOM 工作台 · {{ contract.contract_no }}</title>
-{% for asset in ['cdn/bootstrap-icons-1.10.0.css', 'css/project-bom-workbench.css'] %}
+{% for asset in ['cdn/bootstrap-icons-1.10.0.css', 'css/project-bom-workbench.css', 'css/field-settings.css'] %}
 <link rel="stylesheet" href="{{ url_for('static', filename=asset, v=config.STATIC_VERSION) }}">
 {% endfor %}
 </head>
@@ -19,7 +19,7 @@
 <div id="popover" hidden></div><div id="suggest" style="display:none"></div>
 <dialog id="dlg"></dialog><div id="toast" role="status"></div><div id="paper"></div>
 <script type="application/json" id="sheetData">{{ data|tojson }}</script>
-{% for script in ['api.js', 'document-grid-clipboard.js', 'document-material-picker.js', 'xlsx.full.min.js', 'pages/project-bom-workbench.js'] %}
+{% for script in ['api.js', 'document-grid-clipboard.js', 'document-material-picker.js', 'xlsx.full.min.js', 'field-settings.js', 'pages/project-bom-workbench.js'] %}
 <script src="{{ url_for('static', filename='js/' ~ script, v=config.STATIC_VERSION) }}" defer></script>
 {% endfor %}
 </body></html>

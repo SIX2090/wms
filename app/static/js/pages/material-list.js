@@ -596,16 +596,22 @@ function clearMaterialSelection() {
     updateToolbarButtons();
 }
 
+function materialColumnPreferenceKey() {
+    var table = document.getElementById('materialTable');
+    return window.wmsPreferenceStorageKey?.(MATERIAL_COL_STORAGE_KEY, table) || MATERIAL_COL_STORAGE_KEY;
+}
+
 function loadMaterialColVisibility() {
     try {
-        var saved = JSON.parse(localStorage.getItem(MATERIAL_COL_STORAGE_KEY) || 'null');
+        var key = materialColumnPreferenceKey();
+        var saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(MATERIAL_COL_STORAGE_KEY) || 'null');
         if (Array.isArray(saved) && saved.length) return new Set(saved);
     } catch(e) {}
     return null;
 }
 
 function saveMaterialColVisibility(hiddenSet) {
-    localStorage.setItem(MATERIAL_COL_STORAGE_KEY, JSON.stringify(Array.from(hiddenSet)));
+    localStorage.setItem(materialColumnPreferenceKey(), JSON.stringify(Array.from(hiddenSet)));
 }
 
 function buildMaterialColOptions() {
@@ -661,7 +667,31 @@ function applyMaterialColVisibility(hiddenSet) {
     });
 }
 
-function toggleMaterialColumnSettings() {
+function toggleMaterialColumnSettings(button) {
+    var table = document.getElementById('materialTable');
+    if (table && window.WmsFieldSettings?.openAdapter) {
+        var definitions = new Map(getMaterialColDefaults().map(function(c) { return [c.key,c.label]; }));
+        var activeKeys = Array.from(table.querySelectorAll('thead th[data-column-key]'))
+            .map(function(th) { return th.dataset.columnKey; }).filter(function(key) { return definitions.has(key); });
+        var known = new Set(activeKeys);
+        var columns = Array.from(definitions).filter(function(entry) { return known.has(entry[0]); })
+            .map(function(entry) { return {key:entry[0], defaultLabel:entry[1]}; });
+        var hidden = loadMaterialColVisibility() || new Set();
+        if (window.WmsFieldSettings.openAdapter(button, {
+            columns:columns, allowOrder:!!window.materialColumnController,
+            current:{order:activeKeys, hidden:Array.from(hidden)},
+            defaults:{hidden:[]},
+            apply:function(state, intent) {
+                var next = new Set(Array.from(hidden).filter(function(key) { return !known.has(key); }).concat(state.hidden));
+                saveMaterialColVisibility(next);
+                if (intent.reset) window.materialColumnController?.reset();
+                // A user can reset widths and then still move columns before confirming.
+                if (intent.sorted) window.materialColumnController?.setOrder(state.order);
+                applyMaterialColVisibility(next);
+                if (table.dataset.mobileCardsReady === 'true' && typeof initMobileListCards === 'function') initMobileListCards(table);
+            }
+        })) return;
+    }
     var panel = document.getElementById('materialColSettingsPanel');
     if (!panel) return;
     var isOpen = panel.classList.contains('show');
@@ -672,10 +702,12 @@ function toggleMaterialColumnSettings() {
 }
 
 function resetMaterialColumns() {
-    localStorage.removeItem(MATERIAL_COL_STORAGE_KEY);
-    localStorage.removeItem(MATERIAL_COL_ORDER_KEY);
-    localStorage.removeItem(MATERIAL_COL_WIDTHS_KEY);
-    localStorage.removeItem(MATERIAL_LEGACY_FIELD_SETTINGS_KEY);
+    if (materialColumnPreferenceKey() === MATERIAL_COL_STORAGE_KEY) {
+        localStorage.removeItem(MATERIAL_COL_STORAGE_KEY);
+        localStorage.removeItem(MATERIAL_COL_ORDER_KEY);
+        localStorage.removeItem(MATERIAL_COL_WIDTHS_KEY);
+        localStorage.removeItem(MATERIAL_LEGACY_FIELD_SETTINGS_KEY);
+    } else saveMaterialColVisibility(new Set());
     if (window.materialColumnController && typeof window.materialColumnController.reset === 'function') {
         window.materialColumnController.reset();
     }
@@ -702,6 +734,8 @@ document.addEventListener('DOMContentLoaded', function() {
             tableSelector: '#materialTable',
             orderKey: MATERIAL_COL_ORDER_KEY,
             widthKey: MATERIAL_COL_WIDTHS_KEY,
+            legacyOrderKey: MATERIAL_COL_ORDER_KEY,
+            legacyWidthKey: MATERIAL_COL_WIDTHS_KEY,
             lockedColumns: MATERIAL_LOCKED_COLUMNS,
             minWidths: {
                 select: 44,
@@ -1369,7 +1403,7 @@ const materialPageActions = {
     submitBatchEdit: function(node) { submitBatchEdit(); },
     submitFilterForm: function(node) { node.form.submit(); },
     toggleBatchEditField: function(node) { toggleBatchEditField(node); },
-    toggleMaterialColumnSettings: function(node) { toggleMaterialColumnSettings(); },
+    toggleMaterialColumnSettings: function(node) { toggleMaterialColumnSettings(node); },
     toggleMaterialStatus: function(node) { toggleMaterialStatus(Number(node.dataset.materialId), node.dataset.materialValue); },
     toolbarBatchEdit: function(node) { toolbarBatchEdit(); },
     toolbarCopy: function(node) { toolbarCopy(); },

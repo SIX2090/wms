@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -95,21 +96,22 @@
 
 <div class="card">
     <div class="card-body p-0">
-        <div class="table-responsive-wrapper">
-            <table class="table table-bordered table-hover table-sm mb-0" id="adjustmentTable">
+        {{ list_columns_toolbar('adjustmentTable') }}
+<div class="table-responsive-wrapper">
+            <table class="table table-bordered table-hover table-sm mb-0" id="adjustmentTable" data-wms-column-context="list">
                 <thead>
                     <tr>
-                        <th width="56" class="text-center">选择<br><input type="checkbox" id="checkAll" {% if not can_edit or not deletable_ids %}disabled{% endif %} title="全选当前页可删除的单据"></th>
-                        <th data-sortable="adjustment_no" class="sortable-header">调整单号 {% if sort_by=='adjustment_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th data-sortable="adjustment_type" class="sortable-header">类型 {% if sort_by=='adjustment_type' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th>物料</th>
-                        <th class="text-end">数量</th>
-                        <th class="text-end">明细数</th>
-                        <th>原因</th>
-                        <th>操作人</th>
-                        <th data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
-                        <th>操作</th>
+                        <th data-column-key="chk" width="56" class="text-center">选择<br><input type="checkbox" id="checkAll" {% if not can_edit or not deletable_ids %}disabled{% endif %} title="全选当前页可删除的单据"></th>
+                        <th data-column-key="order_no" data-sortable="adjustment_no" class="sortable-header">调整单号 {% if sort_by=='adjustment_no' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="date" data-sortable="date" class="sortable-header">日期 {% if sort_by=='date' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="adjustment_type" data-sortable="adjustment_type" class="sortable-header">类型 {% if sort_by=='adjustment_type' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="material">物料</th>
+                        <th data-column-key="quantity" class="text-end">数量</th>
+                        <th data-column-key="detail_count" class="text-end">明细数</th>
+                        <th data-column-key="reason">原因</th>
+                        <th data-column-key="operator">操作人</th>
+                        <th data-column-key="status" data-sortable="status" class="sortable-header">状态 {% if sort_by=='status' %}<i class="bi bi-caret-{{ 'up' if sort_order=='asc' else 'down' }}-fill small"></i>{% endif %}</th>
+                        <th data-column-key="actions">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -117,10 +119,10 @@
                     {% set first_item = adjustment.items[0] if adjustment.items else none %}
                     {% set total_quantity = adjustment.items|sum(attribute='quantity', start=0) %}
                     <tr data-id="{{ adjustment.id }}">
-                        <td class="text-center"><input type="checkbox" class="check-item" value="{{ adjustment.id }}" {% if not can_edit or adjustment.id not in deletable_ids %}disabled title="仅普通未过账草稿和已撤回的单据可以删除"{% endif %}></td>
-                        <td><a href="{{ filtered_detail_url('adjustment_detail', id=adjustment.id) }}" target="_blank" rel="noopener">{{ adjustment.adjustment_no }}</a></td>
-                        <td>{{ adjustment.date }}</td>
-                        <td>
+                        <td data-column-key="chk" class="text-center"><input type="checkbox" class="check-item" value="{{ adjustment.id }}" {% if not can_edit or adjustment.id not in deletable_ids %}disabled title="仅普通未过账草稿和已撤回的单据可以删除"{% endif %}></td>
+                        <td data-column-key="order_no"><a href="{{ filtered_detail_url('adjustment_detail', id=adjustment.id) }}" target="_blank" rel="noopener">{{ adjustment.adjustment_no }}</a></td>
+                        <td data-column-key="date">{{ adjustment.date }}</td>
+                        <td data-column-key="adjustment_type">
                             {% if adjustment.adjustment_type == 'surplus' %}
                             <span class="badge bg-success">盘盈</span>
                             {% elif adjustment.adjustment_type == 'loss' %}
@@ -129,18 +131,18 @@
                             <span class="badge bg-secondary">{{ adjustment.adjustment_type or '-' }}</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-column-key="material">
                             {% if first_item and first_item.material %}
                             {{ first_item.material.code }} - {{ first_item.material.name }}
                             {% else %}
                             -
                             {% endif %}
                         </td>
-                        <td class="text-end">{{ "%.2f"|format(total_quantity if total_quantity >= 0 else -total_quantity) }}</td>
-                        <td class="text-end">{{ adjustment.items|length }}</td>
-                        <td>{{ first_item.reason if (first_item and first_item.reason) else (adjustment.remark or '') }}</td>
-                        <td>{{ adjustment.operator.username if adjustment.operator else '-' }}</td>
-                        <td>
+                        <td data-column-key="quantity" class="text-end">{{ "%.2f"|format(total_quantity if total_quantity >= 0 else -total_quantity) }}</td>
+                        <td data-column-key="detail_count" class="text-end">{{ adjustment.items|length }}</td>
+                        <td data-column-key="reason">{{ first_item.reason if (first_item and first_item.reason) else (adjustment.remark or '') }}</td>
+                        <td data-column-key="operator">{{ adjustment.operator.username if adjustment.operator else '-' }}</td>
+                        <td data-column-key="status">
                             {% if adjustment.status == 'pending' %}
                             <span class="badge bg-warning">{{ '已冲回草稿' if adjustment.id in posted_ids else '草稿' }}</span>
                             {% elif adjustment.status == 'completed' %}
@@ -151,7 +153,7 @@
                             <span class="badge bg-secondary">{{ adjustment.status or '未知' }}</span>
                             {% endif %}
                         </td>
-                        <td>
+                        <td data-column-key="actions">
                             <div class="wms-row-actions">
                             <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('adjustment_detail', id=adjustment.id) }}" title="{{ '编辑' if can_edit and adjustment.status == 'pending' and adjustment.source_type not in ['check','check_scan'] else '查看' }}" target="_blank" rel="noopener">
                                 <i class="bi bi-pencil-square"></i>

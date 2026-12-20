@@ -435,7 +435,7 @@
             </details>
             {% endif %}
             <div class="table-responsive"{% if reading %} data-quantity-summary="materialTable" data-quantity-selector=".material-qty-field, [data-field=quantity]" data-material-selector=".material-code-field"{% endif %}>
-                <table id="materialTable" data-sheet-lines{% if is_sale_order or (reading and order.business_type == "销售出库") %} data-hide-sales-brand{% endif %}{% if reading %} class="table order-table mb-0" data-quantity-only="{{ '1' if hide_sale_detail_price else '0' }}" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}{% endif %}>
+                <table id="materialTable" data-sheet-lines{% if is_sale_order or (reading and order.business_type == "销售出库") %} data-hide-sales-brand{% endif %} data-quantity-only="{{ '1' if price_dimension_enabled is defined and not price_dimension_enabled else '0' }}"{% if reading %} class="table order-table mb-0" data-business-type="{{ order.business_type or '领料单' }}" data-detail-sort{% if box_numbers %} data-field-settings-key="product_sales_out_detail_v1"{% endif %}{% endif %}>
                     <thead>
                     <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
@@ -479,7 +479,7 @@
                 </table>
             </div>
             {% if not reading %}
-            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></div>
+            <div class="quantity-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector=".material-code"><span data-wms-field-summary="quantity">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span></div>
             
             {% endif %}
             </div>

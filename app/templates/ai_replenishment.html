@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}补货建议（安全库存）{% endblock %}
 
 {% block content %}
@@ -75,49 +76,50 @@
         {% endfor %}
     </div>
 
+    {{ list_columns_toolbar("replenishmentPlanningColumns", "补货建议") }}
     <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle">
+        <table id="replenishmentPlanningColumns" data-wms-column-context="report" class="table table-sm table-hover align-middle">
             <thead class="table-light">
                 <tr>
-                    <th style="width: 90px;">风险</th>
-                    <th style="width: 120px;">物料编码</th>
-                    <th style="min-width: 180px;">物料名称</th>
-                    <th style="width: 150px;">规格</th>
-                    <th style="width: 110px;">供应商</th>
-                    <th class="text-end" style="width: 90px;">现存</th>
-                    <th class="text-end" style="width: 90px;">最低</th>
-                    <th class="text-end" style="width: 90px;">近{{ report.summary.days }}天出库</th>
-                    <th class="text-end" style="width: 90px;">日均</th>
-                    <th class="text-end" style="width: 90px;">可用天数</th>
-                    <th class="text-end" style="width: 90px;" title="有效采购订单尚未完成实收的数量">采购待收</th>
-                    <th class="text-end" style="width: 110px;">预测结余</th>
-                    <th class="text-end" style="width: 110px;">建议补货</th>
-                    <th class="text-end" style="width: 110px;">金额</th>
-                    <th style="width: 90px;">状态</th>
+                    <th data-column-key="risk" data-field-settings-required="true" style="width: 90px;">风险</th>
+                    <th data-column-key="material_code" data-field-settings-required="true" style="width: 120px;">物料编码</th>
+                    <th data-column-key="material_name" data-field-settings-required="true" style="min-width: 180px;">物料名称</th>
+                    <th data-column-key="spec" style="width: 150px;">规格</th>
+                    <th data-column-key="supplier" style="width: 110px;">供应商</th>
+                    <th data-column-key="stock" class="text-end" style="width: 90px;">现存</th>
+                    <th data-column-key="min_stock" class="text-end" style="width: 90px;">最低</th>
+                    <th data-column-key="outbound" class="text-end" style="width: 90px;">近{{ report.summary.days }}天出库</th>
+                    <th data-column-key="avg_daily" class="text-end" style="width: 90px;">日均</th>
+                    <th data-column-key="days" class="text-end" style="width: 90px;">可用天数</th>
+                    <th data-column-key="on_order" class="text-end" style="width: 90px;" title="有效采购订单尚未完成实收的数量">采购待收</th>
+                    <th data-column-key="projected" class="text-end" style="width: 110px;">预测结余</th>
+                    <th data-column-key="suggested" data-field-settings-required="true" class="text-end" style="width: 110px;">建议补货</th>
+                    {% if price_enabled|default(true) %}<th data-column-key="amount" class="text-end" style="width: 110px;">金额</th>{% endif %}
+                    <th data-column-key="status" data-field-settings-required="true" style="width: 90px;">状态</th>
                 </tr>
             </thead>
             <tbody>
                 {% for row in report.rows %}
                 <tr>
-                    <td>
+                    <td data-column-key="risk">
                         <span class="badge {% if row.risk_level == 'critical' %}bg-danger{% elif row.risk_level == 'high' %}bg-warning text-dark{% elif row.risk_level == 'medium' %}bg-info text-dark{% else %}bg-success{% endif %}">
                             {{ row.risk_label }}
                         </span>
                     </td>
-                    <td><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
-                    <td>{{ row.name }}</td>
-                    <td class="text-truncate" style="max-width: 160px;">{{ row.spec or '-' }}</td>
-                    <td class="text-truncate" style="max-width: 130px;">{{ row.supplier or '-' }}</td>
-                    <td class="text-end">{{ (row.current_stock)|quantity }} {{ row.unit }}</td>
-                    <td class="text-end">{{ (row.min_stock)|quantity }} {{ row.unit }}</td>
-                    <td class="text-end">{{ (row.outbound_qty)|quantity }} {{ row.unit }}</td>
-                    <td class="text-end">{{ row.avg_daily }} {{ row.unit }}</td>
-                    <td class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
-                    <td class="text-end">{{ row.on_order }} {{ row.unit }}</td>
-                    <td class="text-end {% if row.projected_stock < 0 %}text-danger{% endif %}">{{ (row.projected_stock)|quantity }} {{ row.unit }}</td>
-                    <td class="text-end fw-semibold">{{ (row.suggested_qty)|quantity }} {{ row.unit }}</td>
-                    <td class="text-end">{{ ('%.2f'|format(row.estimated_amount)) if price_enabled|default(true) else '-' }}</td>
-                    <td>
+                    <td data-column-key="material_code"><a href="{{ url_for('material_list', search=row.code) }}">{{ row.code }}</a></td>
+                    <td data-column-key="material_name">{{ row.name }}</td>
+                    <td data-column-key="spec" class="text-truncate" style="max-width: 160px;">{{ row.spec or '-' }}</td>
+                    <td data-column-key="supplier" class="text-truncate" style="max-width: 130px;">{{ row.supplier or '-' }}</td>
+                    <td data-column-key="stock" class="text-end">{{ (row.current_stock)|quantity }} {{ row.unit }}</td>
+                    <td data-column-key="min_stock" class="text-end">{{ (row.min_stock)|quantity }} {{ row.unit }}</td>
+                    <td data-column-key="outbound" class="text-end">{{ (row.outbound_qty)|quantity }} {{ row.unit }}</td>
+                    <td data-column-key="avg_daily" class="text-end">{{ row.avg_daily }} {{ row.unit }}</td>
+                    <td data-column-key="days" class="text-end">{{ row.days_of_supply if row.days_of_supply is not none else '-' }}</td>
+                    <td data-column-key="on_order" class="text-end">{{ row.on_order }} {{ row.unit }}</td>
+                    <td data-column-key="projected" class="text-end {% if row.projected_stock < 0 %}text-danger{% endif %}">{{ (row.projected_stock)|quantity }} {{ row.unit }}</td>
+                    <td data-column-key="suggested" class="text-end fw-semibold">{{ (row.suggested_qty)|quantity }} {{ row.unit }}</td>
+                    {% if price_enabled|default(true) %}<td data-column-key="amount" class="text-end">{{ '%.2f'|format(row.estimated_amount) }}</td>{% endif %}
+                    <td data-column-key="status">
                         {% if row.pending_request %}
                         <span class="badge bg-secondary">已有请购</span>
                         {% elif row.action_required %}
@@ -129,7 +131,7 @@
                 </tr>
                 {% endfor %}
                 {% if not report.rows %}
-                <tr><td colspan="15" class="text-center text-muted py-4">当前没有符合条件的补货建议。</td></tr>
+                <tr><td colspan="{{ 15 if price_enabled|default(true) else 14 }}" class="text-center text-muted py-4">当前没有符合条件的补货建议。</td></tr>
                 {% endif %}
             </tbody>
         </table>

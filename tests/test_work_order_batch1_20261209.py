@@ -81,6 +81,28 @@ def _jinja_env() -> jinja2.Environment:
 # Part A1: A9 纯函数独立单元测试
 # ==============================================================================
 
+@pytest.mark.parametrize(('boms', 'existing', 'selected'), (
+    ([], False, []),
+    ([1, 2], False, []),
+    ([1, 2], True, ['2']),
+    ([1], True, []),
+))
+def test_work_order_bom_select_new_and_existing(boms, existing, selected):
+    env = _jinja_env()
+    template = env.get_template('work_order_add.html')
+    values = {'boms': [SimpleNamespace(id=i, bom_no=f'BOM-{i}', product_code='P',
+              product_name='Sample', version='1.0') for i in boms], 'warehouses': [],
+              'departments': [], 'can_manage_wo': True}
+    if existing:
+        values['order'] = SimpleNamespace(status='draft', bom_id=2, material=None)
+    # Build the real template block, with the same template globals as the route.
+    context = template.new_context(values)
+    list(template.root_render_func(context))
+    result = BeautifulSoup(''.join(template.blocks['work_order_form'](context)), 'html.parser')
+    assert [opt['value'] for opt in result.select('#woBomSelect option')] == ['', *map(str, boms)]
+    assert [opt['value'] for opt in result.select('#woBomSelect option[selected]')] == selected
+
+
 def test_work_order_status_label():
     assert WORK_ORDER_STATUS_LABELS['released'] == '已下达'
     assert WORK_ORDER_SOURCE_LABELS['sales_order'] == '销售订单下推'

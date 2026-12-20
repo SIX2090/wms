@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_list_macros.html" import list_columns_toolbar %}
 {% block title %}供应商智能评估{% endblock %}
 
 {% block content %}
@@ -81,21 +82,24 @@
         </div>
     </div>
     <div class="card-body p-0">
+        {{ list_columns_toolbar("aiSupplierEvaluationTable", "供应商评估") }}
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
+            <table id="aiSupplierEvaluationTable" data-price-enabled="{{ '1' if price_dimension_enabled else '0' }}" data-wms-column-context="list" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true" class="table table-hover mb-0">
                 <thead class="table-light">
                     <tr>
-                        <th>供应商编码</th>
-                        <th>供应商名称</th>
-                        <th>联系人</th>
-                        <th class="text-end">交货次数</th>
-                        <th class="text-end">月均交货</th>
-                        <th class="text-end">准时率</th>
-                        <th class="text-end">退货率</th>
-                        <th class="text-end">物料种类</th>
-                        <th class="text-end">净采购金额</th>
-                        <th>价格稳定性</th>
-                        <th class="text-end">变异系数</th>
+                        <th data-column-key="supplier_code" data-field-settings-required="true">供应商编码</th>
+                        <th data-column-key="supplier_name" data-field-settings-required="true">供应商名称</th>
+                        <th data-column-key="contact">联系人</th>
+                        <th data-column-key="orders" class="text-end">交货次数</th>
+                        <th data-column-key="delivery_freq" class="text-end">月均交货</th>
+                        <th data-column-key="on_time" data-field-settings-required="true" class="text-end">准时率</th>
+                        <th data-column-key="return_rate" data-field-settings-required="true" class="text-end">退货率</th>
+                        <th data-column-key="material_count" class="text-end">物料种类</th>
+                        {% if price_dimension_enabled %}
+                        <th data-column-key="amount" class="text-end">净采购金额</th>
+                        <th data-column-key="price_stability">价格稳定性</th>
+                        <th data-column-key="price_cv" class="text-end">变异系数</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody id="evalTable">
@@ -128,11 +132,12 @@
 {% block extra_js %}
 <script>
 let currentEvalData = [];
-let currentEvalPriceEnabled = true;
+let currentEvalPriceEnabled = false;
 
 function loadSupplierEvaluation() {
     if (loadSupplierEvaluation.pending) return;
     loadSupplierEvaluation.pending = true;
+    const supplierPagePriceEnabled = document.getElementById('aiSupplierEvaluationTable')?.dataset?.priceEnabled === '1';
     currentEvalData = [];
     var btn = document.getElementById('loadEvalBtn');
     var aiCard = document.getElementById('aiAnalysisCard');
@@ -158,7 +163,7 @@ function loadSupplierEvaluation() {
                 typeof res.summary[name] !== 'number' || !Number.isFinite(res.summary[name]) || res.summary[name] < 0)) {
                 throw new Error('供应商评估汇总格式无效，请重新生成');
             }
-            currentEvalPriceEnabled = res.price_enabled !== false;
+            currentEvalPriceEnabled = supplierPagePriceEnabled && res.price_enabled !== false;
             // 显示汇总卡片
             if (res.summary) {
                 document.getElementById('totalSuppliers').textContent = res.summary.total;
@@ -211,21 +216,40 @@ function renderEvalTable(evalData) {
         var cvText = !currentEvalPriceEnabled || e.price_stability === '样本不足' ? '-' : ((Number(e.avg_price_cv || 0) * 100).toFixed(1) + '%');
         // XSS 防护：供应商编码/名称/联系人等后端字段必须经 escapeHtml 转义
         html += '<tr data-stability="' + escapeHtml(e.price_stability) + '">';
-        html += '<td><code>' + escapeHtml(e.supplier_code) + '</code></td>';
-        html += '<td>' + escapeHtml(e.supplier_name) + '</td>';
-        html += '<td>' + escapeHtml(e.contact) + '</td>';
-        html += '<td class="text-end"><strong>' + escapeHtml(e.order_count) + '</strong> 次</td>';
-        html += '<td class="text-end text-muted">' + escapeHtml(e.delivery_freq) + ' 次/月</td>';
-        html += '<td class="text-end">' + escapeHtml(onTimeText) + '</td>';
-        html += '<td class="text-end">' + escapeHtml(returnRateText) + '</td>';
-        html += '<td class="text-end">' + escapeHtml(e.material_count) + ' 种</td>';
-        html += '<td class="text-end">' + escapeHtml(amountText) + '</td>';
-        html += '<td>' + stabilityBadge + '</td>';
-        html += '<td class="text-end text-muted">' + escapeHtml(cvText) + '</td>';
+        html += '<td data-column-key="supplier_code"><code>' + escapeHtml(e.supplier_code) + '</code></td>';
+        html += '<td data-column-key="supplier_name">' + escapeHtml(e.supplier_name) + '</td>';
+        html += '<td data-column-key="contact">' + escapeHtml(e.contact) + '</td>';
+        html += '<td data-column-key="orders" class="text-end"><strong>' + escapeHtml(e.order_count) + '</strong> 次</td>';
+        html += '<td data-column-key="delivery_freq" class="text-end text-muted">' + escapeHtml(e.delivery_freq) + ' 次/月</td>';
+        html += '<td data-column-key="on_time" class="text-end">' + escapeHtml(onTimeText) + '</td>';
+        html += '<td data-column-key="return_rate" class="text-end">' + escapeHtml(returnRateText) + '</td>';
+        html += '<td data-column-key="material_count" class="text-end">' + escapeHtml(e.material_count) + ' 种</td>';
+        if (currentEvalPriceEnabled) html += '<td data-column-key="amount" class="text-end">' + escapeHtml(amountText) + '</td>';
+        if (currentEvalPriceEnabled) html += '<td data-column-key="price_stability">' + stabilityBadge + '</td>';
+        if (currentEvalPriceEnabled) html += '<td data-column-key="price_cv" class="text-end text-muted">' + escapeHtml(cvText) + '</td>';
         html += '</tr>';
     });
     
+    const table = tbody.closest('table');
+    const priceFields = ['amount', 'price_stability', 'price_cv'];
+    if (!currentEvalPriceEnabled) {
+        table.tHead.querySelectorAll('th[data-column-key]').forEach(function(th) {
+            if (priceFields.includes(th.dataset.columnKey)) th.remove();
+        });
+    } else {
+        const head = table.tHead.rows[0];
+        ['净采购金额', '价格稳定性', '变异系数'].forEach(function(label, index) {
+            if (head.querySelector('[data-column-key="' + priceFields[index] + '"]')) return;
+            const th = document.createElement('th');
+            th.dataset.columnKey = priceFields[index];
+            th.textContent = label;
+            if (index !== 1) th.className = 'text-end';
+            head.appendChild(th);
+        });
+    }
     tbody.innerHTML = html;
+    // Reapply personal settings to the current response shape, not stale price columns.
+    window.WmsFieldSettings?.reconcile(table);
 }
 
 function getStabilityBadge(stability) {

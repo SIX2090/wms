@@ -8,7 +8,7 @@ const root = process.argv[2];
 const scenario = process.argv[3];
 const app = fs.readFileSync(root + '/app/static/js/app.js', 'utf8');
 const report = fs.readFileSync(root + '/app/templates/report_view.html', 'utf8');
-const common = app.slice(app.indexOf('// Unified document-grid field settings,'), app.indexOf('// Global fill-down controls'));
+const common = fs.readFileSync(root + '/app/static/js/field-settings.js', 'utf8');
 const dynamicSource = app.slice(app.indexOf('function setupDynamicDetailColumnControls('), app.indexOf('function autoSetupResizableTables('));
 function fn(text, name) {
     const start = text.indexOf('function ' + name + '(');
@@ -74,7 +74,9 @@ function fixture(options = {}) {
     keys.forEach(key => header.appendChild(cell(key)));
     function addRow(rowKeys = keys) { const row = new Element('tr'); rowKeys.forEach(key => row.appendChild(cell(key))); body.appendChild(row); return row; }
     addRow();
-    table.id = options.report ? 'reportTable' : 'details'; table.tHead = {rows: [header]}; table.tBodies = [body];
+    table.id = options.report ? 'reportTable' : 'details';
+    if (options.columnContext) table.dataset.wmsColumnContext = options.columnContext;
+    table.tHead = {rows: [header]}; table.tBodies = [body];
     Object.defineProperty(table, 'rows', {get: () => [header, ...body.children]});
     table.querySelector = selector => selector === 'thead tr' ? header : selector === 'tbody' ? body : selector.startsWith('thead th[') ? header.children.find(item => item.dataset.columnKey === selector.match(/="([^"]+)"/)[1]) : null;
     table.querySelectorAll = selector => selector === 'thead th[data-column-key]' ? header.children : selector === 'tbody tr, tfoot tr' ? body.children : selector.startsWith('[data-column-key=') ? table.rows.flatMap(row => row.children).filter(item => item.dataset.columnKey === selector.match(/="([^"]+)"/)[1]) : [];
@@ -99,6 +101,9 @@ function fixture(options = {}) {
     }
     document = {
         body: new Element('body'), activeElement: null,
+        querySelector: selector => selector === 'meta[name=wms-preference-actor]' && options.actor
+            ? {content: options.actor[0], dataset: {role: options.actor[1]}}
+            : null,
         querySelectorAll: selector => selector === 'table' ? [table] : [],
         getElementById: id => id === 'wms-detail-column-style' ? {} : id === table.id ? table : id === 'wmsFieldSettingsBackdrop' ? host || null : null,
         createElement: tag => tag === 'tr' ? settingsRow() : ['th', 'input'].includes(tag) ? new Element(tag) : (host = makeHost()),
@@ -139,10 +144,182 @@ function fixture(options = {}) {
     const dynamic = () => ctx.setupDynamicDetailColumnControls({tableSelector: table, orderKey: 'own-order', widthKey: 'own-width', lockedColumns: options.locked || []});
     function flush(added = []) { for (const observer of observers) observer.handler([{type: 'childList', addedNodes: added}]); }
     const clickToolbar = () => (listeners.click || []).forEach(handler => handler({target: button, preventDefault() {}, stopImmediatePropagation() {}}));
-    return {ctx, store, writes, table, header, body, controls, fieldKey, initialize, order, bodyOrder, labels, open, reset, ok, cancel, rename, move, dynamic, flush, addRow, cell, rowOf, clickToolbar};
+    return {ctx, store, writes, table, header, body, controls, fieldKey, initialize, order, bodyOrder, labels, open, reset, ok, cancel, rename, move, dynamic, flush, addRow, cell, rowOf, clickToolbar, button};
 }
 
 function run() {
+    if (scenario === 'external-layout-adapter-transaction') {
+        const f=fixture();
+        const state={writes:[], options:{frozen:true}};
+        const config={
+            columns:[{key:'quantity',defaultLabel:'数量',locked:true},{key:'memo',defaultLabel:'备注'},{key:'price',defaultLabel:'单价'}],
+            allowOrder:false,
+            current:{order:['quantity','memo','price'],hidden:['memo','quantity'],options:{frozen:false}},
+            defaults:{hidden:['price'],options:{frozen:true}},
+            apply(next,intent) {state.writes.push({next:clean(next),intent:clean(intent)});}
+        };
+        const open=()=>f.ctx.WmsFieldSettings.openAdapter(f.button,config);
+        open();
+        assert.equal(f.rowOf('quantity').querySelector('input[type=checkbox]').disabled,true);
+        assert.equal(f.rowOf('quantity').querySelector('input[type=checkbox]').checked,true);
+        assert.equal(f.rowOf('memo').querySelector('input[type=text]').disabled,true);
+        f.reset(); f.cancel('escape'); assert.equal(state.writes.length,0);
+        open(); f.ok(); assert.equal(state.writes.length,0);
+        open(); f.reset(); f.ok();
+        assert.deepEqual(state.writes[0].next.hidden,['price']);
+        assert.deepEqual(state.writes[0].intent.options,{frozen:true});
+        assert.equal(state.writes[0].intent.reset,true);
+        return;
+    }
+
+    if (scenario === 'explicit-report-preserves-unavailable-columns') {
+        const store = new Map();
+        const make = keys => fixture({report:true, toolbar:true, actor:['100','finance'], columnContext:'report', store, keys});
+        const on = make();
+        on.initialize();
+        on.open();
+        on.rename('price','saved price title');
+        const checkbox = on.rowOf('price').querySelector('input[type=checkbox]');
+        checkbox.checked = false;
+        checkbox.handlers.change.forEach(handler => handler.call(checkbox));
+        on.move('price','top');
+        on.ok();
+
+        const off = make(['quantity','memo']);
+        off.initialize();
+        off.open();
+        assert.equal(off.rowOf('price'),undefined,'unavailable columns remain outside the picker');
+        off.rename('memo','saved memo title');
+        off.ok();
+
+        const restored = make();
+        restored.initialize();
+        restored.open();
+        assert.equal(restored.order()[0],'price');
+        assert.equal(restored.labels().price,'saved price title');
+        assert.equal(restored.labels().memo,'saved memo title');
+        assert.equal(restored.rowOf('price').querySelector('input[type=checkbox]').checked,false);
+        return;
+    }
+    if (scenario === 'explicit-report-actor-isolation') {
+        const store = new Map();
+        const make = (actor, keys) => fixture({report:true, toolbar:true, columnContext:'report', actor, store, keys});
+        const own = make(['100','finance']);
+        const original = JSON.stringify({order:['quantity','memo','price'],hidden:[],labels:{memo:'legacy'}});
+        store.set(own.fieldKey, original);
+        own.initialize();
+        assert.equal(own.labels().memo, 'legacy');
+        own.open(); own.ok();
+        assert.equal(own.writes.length, 0, 'open/confirm without edits does not write');
+        own.open(); own.rename('memo','finance-only'); own.ok();
+        const financeKey = 'wms:personal-layout:' + JSON.stringify(['100','finance',own.fieldKey]);
+        assert.equal(JSON.parse(store.get(financeKey)).labels.memo,'finance-only');
+        assert.equal(store.get(own.fieldKey),original);
+        for (const actor of [['100','readonly'],['101','finance']]) {
+            const read = make(actor, ['quantity','memo']);
+            read.initialize();
+            assert.equal(read.labels().memo,'legacy');
+            read.open();
+            assert.equal(read.rowOf('price'), undefined, 'missing server-rendered columns do not reappear');
+            read.rename('memo','discard');read.cancel('escape');
+            assert.equal(read.writes.length,0);
+            read.open();read.rename('memo','private');read.ok();
+            const key = 'wms:personal-layout:' + JSON.stringify([actor[0],actor[1],read.fieldKey]);
+            assert.equal(JSON.parse(store.get(key)).labels.memo,'private');
+        }
+        assert.equal(JSON.parse(store.get(financeKey)).labels.memo,'finance-only');
+        assert.equal(store.get(own.fieldKey),original);
+        return;
+    }
+    if (scenario === 'sheet-absent-price') {
+        const source = fs.readFileSync(root + '/app/static/js/document-sheet.js', 'utf8');
+        const start = source.indexOf('    function preferences(');
+        const end = source.indexOf('\n    }', start);
+        assert(start >= 0 && end > start);
+        const store = new Map();
+        const shared = 'wms:sheet:fields:in_order:采购入库';
+        function page(keys) {
+            const f = fixture({keys, store});
+            f.table.dataset.sheetColumns = 'in_order:采购入库';
+            const fields = {quantity:'数量', memo:'备注', price:'单价'};
+            for (const th of f.header.cells) th.dataset.sheetColumn = fields[th.dataset.columnKey];
+            vm.runInContext(source.slice(start, end + 6) + '\nwindow.WmsSheet = {preferences};', f.ctx);
+            f.initialize(); f.open();
+            return f;
+        }
+        const on = page(['quantity','memo','price']);
+        on.rename('price','旧单价'); on.move('price','top'); on.ok();
+        const off = page(['quantity','memo']);
+        assert.equal(off.rowOf('price'), undefined);
+        off.rename('memo','只改备注'); off.ok();
+        assert.deepEqual(JSON.parse(store.get(shared)).order, ['单价','数量','备注']);
+        assert.deepEqual(JSON.parse(store.get(off.fieldKey)).order, ['price','quantity','memo']);
+        const restored = page(['quantity','memo','price']);
+        assert.deepEqual(restored.order(), ['price','quantity','memo']);
+        assert.equal(restored.labels().price, '旧单价');
+        assert.equal(restored.labels().memo, '只改备注');
+        return;
+    }
+    if (scenario === 'quantity-only-dialog') {
+        const keys = ['quantity', 'price', 'amount', 'brand', 'memo'];
+        const f = fixture({keys});
+        f.table.dataset.quantityOnly = '1';
+        f.table.dataset.hideSalesBrand = '';
+        f.store.set(f.fieldKey, JSON.stringify({order:keys, hidden:['price'], labels:{price:'旧单价', memo:'旧备注'}}));
+        f.initialize(); f.open();
+        for (const key of ['price', 'amount', 'brand']) assert.equal(f.rowOf(key), undefined, key);
+        f.move('memo', 'up'); f.ok();
+        assert.deepEqual(f.order(), ['memo', 'price', 'amount', 'brand', 'quantity']);
+        assert.deepEqual(f.bodyOrder(), f.order());
+        f.open(); f.reset(); f.ok();
+        const on = fixture({keys, store:f.store});
+        on.initialize(); on.open();
+        assert.deepEqual(on.order(), keys);
+        assert.equal(on.labels().memo, 'memo');
+        assert.equal(on.labels().price, '旧单价');
+        assert.equal(on.rowOf('price').querySelector('input[type=checkbox]').checked, false);
+        assert(on.rowOf('amount') && on.rowOf('brand'));
+        return;
+    }
+    if (scenario === 'warehouse-list-layout') {
+        const store = new Map();
+        function page(scope, actor = ['21','warehouse']) {
+            const f = fixture({store, actor, columnContext:'list'});
+            f.table.dataset.wmsLayoutScope = scope;
+            const query = f.ctx.document.querySelector;
+            f.ctx.document.querySelector = s => s === 'form[data-wms-query-presets]' ? {} : query(s);
+            vm.runInContext(fn(app,'wmsPreferenceStorageKey'), f.ctx);
+            f.initialize(); f.open();
+            return f;
+        }
+        const oldKey = 'wms:personal-layout:' + JSON.stringify(['21','warehouse','wms:field-settings:v3:/isolated:details']);
+        const oldValue = JSON.stringify({order:['memo','quantity','price'], hidden:[], labels:{memo:'原备注'}});
+        store.set(oldKey, oldValue);
+        const a = page('outOrderTable:领料单:1');
+        assert.equal(a.labels().memo, '原备注');
+        assert.equal(a.writes.length, 0);
+        a.rename('memo','一仓领料'); a.ok();
+        assert.equal(store.get(oldKey), oldValue);
+        assert.equal(page('outOrderTable:领料单:2').labels().memo, '原备注');
+        assert.equal(page('outOrderTable:销售出库:1').labels().memo, '原备注');
+        assert.equal(page('inOrderTable:采购入库:1').labels().memo, '原备注');
+        assert.equal(page('outOrderTable:领料单:1',['21','finance']).labels().memo, 'memo');
+        assert.equal(page('outOrderTable:领料单:1',['22','warehouse']).labels().memo, 'memo');
+        const dragged = page('outOrderTable:领料单:1');
+        dragged.cancel();
+        dragged.header.appendChild(dragged.header.children[0]);
+        assert.equal(dragged.ctx.WmsFieldSettings.saveListOrder(dragged.table), true);
+        dragged.flush();
+        const a2 = page('outOrderTable:领料单:1');
+        assert.deepEqual(a2.order(), ['quantity','price','memo']);
+        assert.deepEqual(a2.bodyOrder(), a2.order());
+        assert.deepEqual(page('outOrderTable:领料单:2').order(), ['memo','quantity','price']);
+        assert.equal(a2.labels().memo,'一仓领料');
+        a2.reset(); a2.ok();
+        assert.equal(page('outOrderTable:领料单:1').labels().memo,'memo');
+        assert.equal(store.get(oldKey), oldValue);
+        return;
+    }
     if (scenario === 'column-order-keeps-active-input') {
         const f = fixture();
         const controller = f.dynamic();
@@ -283,7 +460,7 @@ function run() {
     if (scenario.startsWith('report-')) {
         const g = fixture({report: true, keys: []});
         Object.assign(g.ctx, {tableHeaderRow: g.header, tableBody: g.body, currentColumns: [], currentRows: [], currentSortField: '', currentSortOrder: 'asc', reportType: 'ledger', STATUS_LABELS: {}, STATUS_BADGES: {}, loadData() {}});
-        const code = ['formatValue', 'renderTable', 'bindReportDocLinks', 'applyReportFieldSettings', '_defaultLedgerColumns'].map(name => fn(report, name)).join('\n');
+        const code = ['formatValue', 'renderTable', 'refreshReportMobileCards', 'applyReportFieldSettings', '_defaultLedgerColumns'].map(name => fn(report, name)).join('\n');
         vm.runInContext(code, g.ctx);
         const columns = clean(g.ctx._defaultLedgerColumns()), originalOrder = columns.map(column => column.field);
         g.store.set(g.fieldKey, JSON.stringify({order: [...originalOrder].reverse(), hidden: ['remark'], labels: {remark: 'custom-remark'}}));

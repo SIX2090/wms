@@ -76,6 +76,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (!cell) return;
                 row.insertBefore(cell, cells[toIndex] || null);
             });
+            window.WmsFieldSettings?.saveListOrder?.(listTable);
         });
 
         Array.from(listThead.children).forEach(function(th) {

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% set can_manage_customers = current_user.role in ('admin', 'warehouse') %}
@@ -76,35 +77,36 @@
                 {% endif %}
             </div>
         </form>
-        <div class="table-responsive">
+        {{ list_columns_toolbar('customerTable') }}
+<div class="table-responsive">
         <output class="small text-primary" data-selection-count aria-live="polite"></output>
-        <table class="table table-bordered table-hover" id="customerTable">
+        <table class="table table-bordered table-hover" id="customerTable" data-wms-column-context="master">
             <thead>
                 <tr>
-                    {% if can_manage_customers %}<th width="50"><input type="checkbox" id="checkAll" aria-label="选择本页全部可用记录"></th>{% endif %}
-                    {{ sort_th('ID', 'id', sort_by, sort_order) }}
-                    {{ sort_th('客户编号', 'code', sort_by, sort_order) }}
-                    {{ sort_th('客户名称', 'name', sort_by, sort_order) }}
-                    {{ sort_th('联系人', 'contact', sort_by, sort_order) }}
-                    {{ sort_th('电话', 'phone', sort_by, sort_order) }}
-                    <th>地址</th>
-                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}
-                    {% if can_manage_customers %}<th>操作</th>{% endif %}
+                    {% if can_manage_customers %}<th data-column-key="chk" width="50"><input type="checkbox" id="checkAll" aria-label="选择本页全部可用记录"></th>{% endif %}
+                    {{ sort_th('ID', 'id', sort_by, sort_order, column_key='id') }}
+                    {{ sort_th('客户编号', 'code', sort_by, sort_order, column_key='code') }}
+                    {{ sort_th('客户名称', 'name', sort_by, sort_order, column_key='name') }}
+                    {{ sort_th('联系人', 'contact', sort_by, sort_order, column_key='contact') }}
+                    {{ sort_th('电话', 'phone', sort_by, sort_order, column_key='phone') }}
+                    <th data-column-key="address">地址</th>
+                    {{ sort_th('创建时间', 'created_at', sort_by, sort_order, column_key='created_at') }}
+                    {% if can_manage_customers %}<th data-column-key="actions">操作</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
                 {% for customer in customers %}
                 <tr>
-                    {% if can_manage_customers %}<td><input type="checkbox" class="check-item" value="{{ customer.id }}"></td>{% endif %}
-                    <td>{{ customer.id }}</td>
-                    <td>{{ customer.code }}</td>
-                    <td>{{ customer.name }}</td>
-                    <td>{{ customer.contact or '-' }}</td>
-                    <td>{{ customer.phone or '-' }}</td>
-                    <td>{{ customer.address or '-' }}</td>
-                    <td>{{ customer.created_at.strftime('%Y-%m-%d') if customer.created_at else '-' }}</td>
+                    {% if can_manage_customers %}<td data-column-key="chk"><input type="checkbox" class="check-item" value="{{ customer.id }}"></td>{% endif %}
+                    <td data-column-key="id">{{ customer.id }}</td>
+                    <td data-column-key="code">{{ customer.code }}</td>
+                    <td data-column-key="name">{{ customer.name }}</td>
+                    <td data-column-key="contact">{{ customer.contact or '-' }}</td>
+                    <td data-column-key="phone">{{ customer.phone or '-' }}</td>
+                    <td data-column-key="address">{{ customer.address or '-' }}</td>
+                    <td data-column-key="created_at">{{ customer.created_at.strftime('%Y-%m-%d') if customer.created_at else '-' }}</td>
                     {% if can_manage_customers %}
-                    <td>
+                    <td data-column-key="actions">
                         <div class="wms-row-actions">
                         <button class="btn btn-sm btn-outline-primary" onclick="editCustomer({{ customer.id }})" aria-label="编辑客户 {{ customer.name }}" title="编辑客户">
                             <i class="bi bi-pencil" aria-hidden="true"></i>

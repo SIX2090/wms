@@ -14,7 +14,7 @@
   const icon = (k) => (k ? '<i class="bi bi-' + k + '"></i>' : '');
   function btn(a, t, i = '', cls = '', title = '', off = false) {
     return (
-      '<button type="button" data-a="' +
+      '<button type="button"' + (a === 'settings' ? ' data-field-settings-adapter' : '') + ' data-a="' +
       esc(a) +
       '" class="' +
       cls +
@@ -828,7 +828,7 @@
           btn('export', '导出', 'download') +
           btn('print', '打印预览', 'printer')
         : '') +
-      (tab === 0 ? btn('settings', '列设置', 'layout-three-columns') : '') +
+      (tab === 0 ? btn('settings', '栏目设置', 'layout-three-columns') : '') +
       btn('full', '', full ? 'fullscreen-exit' : 'arrows-fullscreen', 'flat', full ? '退出全屏编辑' : '全屏编辑');
     $('#views').hidden = tab === 6;
     if (tab === 6) return;
@@ -2575,7 +2575,24 @@
       y,
     );
   }
-  function settings() {
+  function settings(opener) {
+    const locks = new Set(['code', 'name', 'spec', 'unit', 'qty', 'plan']);
+    const columns = mainKeys.filter((k) => !['check', 'no'].includes(k))
+      .map((k) => ({key:k, defaultLabel:labels[k], locked:locks.has(k)}));
+    if (window.WmsFieldSettings?.openAdapter(opener, {
+      columns, allowOrder:false,
+      current:{order:columns.map((c) => c.key), hidden:[...hidden], options:{frozen, resetWidths:false}},
+      defaults:{hidden:['pos','cat'], options:{frozen:true, resetWidths:true}},
+      toggles:[{key:'frozen',label:'冻结到物料编码列'},{key:'resetWidths',label:'恢复默认列宽'}],
+      returnFocus:() => document.querySelector('[data-a=settings]'),
+      apply(next, intent) {
+        hidden = new Set(next.hidden);
+        frozen = intent.options.frozen;
+        if (intent.options.resetWidths) colWidths = {};
+        render();
+        layout();
+      },
+    })) return;
     modal(
       '个人显示设置',
       '<div class="cols">' +
@@ -2721,7 +2738,7 @@
         $('#feedback').textContent = '已保存本机版式';
         return;
       case 'settings':
-        return settings();
+        return settings(el);
       case 'resetWidths':
         colWidths = {};
         render();
@@ -3034,6 +3051,10 @@
     let k = e.key.toLowerCase(),
       ctrl = e.ctrlKey || e.metaKey;
     if (dlg.open) return;
+    if (window.WmsFieldSettings?.isOpen()) {
+      if (ctrl && ['s', 'p', 'f'].includes(k)) e.preventDefault();
+      return;
+    }
     if (k === 'escape') {
       pop.hidden = true;
       if (edit) {
