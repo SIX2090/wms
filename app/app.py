@@ -7639,27 +7639,34 @@ def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, r
     return response, None
 
 
-def _ai_draft_url_if_exists(draft_type, draft_id):
+# AI-R01-FIX-20261220-001 任务回写和原单查找使用同一套模型、业务单号和详情入口。
+_AI_DRAFT_MODELS = {
+    'in_order': (InOrder, 'order_no', 'in_order_detail'),
+    'out_order': (OutOrder, 'order_no', 'out_order_detail'),
+    'sales_out_order': (OutOrder, 'order_no', 'out_order_detail'),
+    'transfer': (TransferOrder, 'transfer_no', 'transfer_detail'),
+    'check': (InventoryCheck, 'check_no', 'check_detail'),
+    'adjustment': (AdjustmentOrder, 'adjustment_no', 'adjustment_detail'),
+    'purchase_request': (PurchaseRequest, 'request_no', 'purchase_request_detail'),
+}
+
+
+def _ai_draft_url_if_exists(draft_type, draft_id, expected_no=None):
     """校验业务草稿在库中仍存在，并返回其详情 URL。"""
     if not draft_id:
         return None, None
-    mapping = {
-        'in_order': (InOrder, 'order_no', 'in_order_detail'),
-        'out_order': (OutOrder, 'order_no', 'out_order_detail'),
-        'sales_out_order': (OutOrder, 'order_no', 'out_order_detail'),
-        'transfer': (TransferOrder, 'transfer_no', 'transfer_detail'),
-        'check': (InventoryCheck, 'check_no', 'check_detail'),
-        'adjustment': (AdjustmentOrder, 'adjustment_no', 'adjustment_detail'),
-        'purchase_request': (PurchaseRequest, 'request_no', 'purchase_request_detail'),
-    }
-    entry = mapping.get(draft_type)
+    entry = _AI_DRAFT_MODELS.get(draft_type)
     if not entry:
         return None, None
     model, no_attr, endpoint = entry
     obj = db.session.get(model, int(draft_id))
     if not obj:
         return None, None
-    return getattr(obj, no_attr, None) or '', url_for(endpoint, id=obj.id)
+    order_no = getattr(obj, no_attr, None) or ''
+    # 旧单删除后相同主键可能已分配给另一张单，不能返回错误的链接。
+    if expected_no and expected_no != order_no:
+        return None, None
+    return order_no, url_for(endpoint, id=obj.id)
 
 
 def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id):
@@ -7681,7 +7688,7 @@ def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id
             bk = {}
         if str(bk.get('external_message_id') or '').strip() != ext_id:
             continue
-        order_no, url = _ai_draft_url_if_exists(rec.draft_type, rec.draft_id)
+        order_no, url = _ai_draft_url_if_exists(rec.draft_type, rec.draft_id, rec.draft_no)
         if not url:
             continue
         replay = None
@@ -7716,11 +7723,12 @@ def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document
             continue
         if _ai_normalize_source_text(job.source_text_summary) != norm_text:
             continue
-        order_no, url = _ai_draft_url_if_exists(job.draft_type or jtype, job.draft_id)
+        order_no, url = _ai_draft_url_if_exists(
+            job.generated_document_type or jtype, job.generated_document_id, job.generated_document_no)
         if url:
             return {
-                'order_no': order_no or job.draft_order_no or '',
-                'draft_id': job.draft_id,
+                'order_no': order_no,
+                'draft_id': job.generated_document_id,
                 'url': url,
                 'created_at': job.created_at.strftime('%Y-%m-%d %H:%M') if job.created_at else '',
                 'document_job_id': job.id,
@@ -11116,16 +11124,11 @@ def _ai_generated_document_ref(doc_type, draft):
         return '', None, ''
     order_no = draft.get('order_no') or ''
     generated_type = _ai_document_generated_type(doc_type)
-    model = {
-        'in_order': InOrder,
-        'out_order': OutOrder,
-        'transfer': TransferOrder,
-        'adjustment': AdjustmentOrder,
-        'check': InventoryCheck,
-        'purchase_request': PurchaseRequest,
-    }.get(generated_type)
-    number_field = 'request_no' if generated_type == 'purchase_request' else 'order_no'
-    row = model.query.filter_by(**{number_field: order_no}).first() if model and order_no else None
+    entry = _AI_DRAFT_MODELS.get(generated_type)
+    if not entry or not order_no:
+        return generated_type, None, order_no
+    model, number_field, _ = entry
+    row = model.query.filter_by(**{number_field: order_no}).first()
     return generated_type, row.id if row else None, order_no
 
 def _ai_mark_document_job_draft_created(job_id, doc_type, draft):

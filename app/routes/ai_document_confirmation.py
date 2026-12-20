@@ -30,8 +30,9 @@ def register_ai_document_confirmation_routes(app, *,
         payload = pending.get(token)
         if not payload:
             existing_rec = _ai_draft_idempotency().find_by_confirmation(token)
-            if existing_rec and existing_rec.status == 'completed':
-                order_no, url = _ai_draft_url_if_exists(existing_rec.draft_type, existing_rec.draft_id)
+            if existing_rec and existing_rec.user_id == current_user.id and existing_rec.status == 'completed':
+                order_no, url = _ai_draft_url_if_exists(
+                    existing_rec.draft_type, existing_rec.draft_id, existing_rec.draft_no)
                 if url:
                     flash(f'该确认已生成草稿 {order_no or existing_rec.draft_no}，已为您打开原草稿。', 'info')
                     return redirect(url)
@@ -74,12 +75,13 @@ def register_ai_document_confirmation_routes(app, *,
             if document_job_id:
                 existing_job_rec = (
                     AIDraftIdempotency.query
-                    .filter_by(document_job_id=int(document_job_id), status='completed')
+                    .filter_by(user_id=current_user.id, document_job_id=int(document_job_id), status='completed')
                     .order_by(AIDraftIdempotency.id.desc())
                     .first()
                 )
                 if existing_job_rec:
-                    order_no, url = _ai_draft_url_if_exists(existing_job_rec.draft_type, existing_job_rec.draft_id)
+                    order_no, url = _ai_draft_url_if_exists(
+                        existing_job_rec.draft_type, existing_job_rec.draft_id, existing_job_rec.draft_no)
                     if url:
                         pending.pop(token, None)
                         session['_ai_document_confirmations'] = pending
