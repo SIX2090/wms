@@ -2,6 +2,8 @@
 # 采购入库明细表（purchase_in_detail）列定义、退货冲减行指标与分单位汇总服务。
 from __future__ import annotations
 
+from math import isfinite
+
 _EPSILON = 1e-9
 
 
@@ -75,6 +77,25 @@ def _pack_unit_totals(unit_map):
     else:
         scalar = None
     return scalar, items
+
+
+def purchase_in_summary_rows(groups):
+    """退货与历史分位尾差行复用明细计算，其余按已落的入库金额汇总。"""
+    for unit, count, qty, returned, net_qty, amount, price, line_id in groups:
+        if line_id is None:
+            yield unit, count, qty, returned, net_qty, amount, amount
+            continue
+        if count != 1:
+            raise ValueError('采购入库明细汇总行不唯一')
+        # 无退货或已全退时不依赖单价，异页历史单价异常不影响已结金额。
+        needs_price = returned > _EPSILON and round(net_qty, 4) > 0
+        try:
+            line = compute_purchase_in_line_metrics(qty, price if needs_price else 0, amount, returned)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError('采购入库明细存在异常数值，请核对原单') from exc
+        if not isfinite(line['net_amount']):
+            raise ValueError('采购入库明细存在异常数值，请核对原单')
+        yield unit, count, qty, returned, net_qty, line['amount'], line['net_amount']
 
 
 def summarize_purchase_in_unit_rows(unit_rows, include_prices=True):

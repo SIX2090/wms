@@ -405,3 +405,22 @@ class TestPurchaseInDetailEndToEnd:
         prev_html = prev_resp.get_data(as_text=True)
         assert 'IN-PID-LINKED' in prev_html
         assert '净入库金额' not in prev_html
+
+
+def test_purchase_in_summary_rows():
+    from services.purchase_in_detail_report import purchase_in_summary_rows, summarize_purchase_in_unit_rows
+
+    groups = [('个', 3, 4, 0, 4, 19.05, 5, None),
+              ('个', 1, 1, 0.6, 0.4, 1.01, 1.01, 7),
+              ('个', 1, 1, 0.6, 0.4, 1.01, 1.01, 8),
+              ('件', 1, 1, 1, 0, 2.25, '异常单价', 9),
+              ('件', 1, 1, 0, 1, 7.124, 10.02, 10)]
+    summary = summarize_purchase_in_unit_rows(purchase_in_summary_rows(groups))
+    assert summary['count'] == 7 and summary['net_quantity'] is None
+    assert summary['amount'] == 30.44 and summary['net_amount'] == 26.97
+    assert summary['net_unit_totals'] == [{'unit': '个', 'quantity': 4.8}, {'unit': '件', 'quantity': 1}]
+    with pytest.raises(ValueError, match='汇总行不唯一'):
+        list(purchase_in_summary_rows([('个', 2, 2, 1.2, 0.8, 2.02, 1.01, 8)]))
+    for malformed in ('61.45元', 'NaN', 'Infinity'):
+        with pytest.raises(ValueError, match='^采购入库明细存在异常数值，请核对原单$'):
+            list(purchase_in_summary_rows([('个', 1, 2, 1, 1, 2.02, malformed, 8)]))

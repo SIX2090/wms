@@ -26139,7 +26139,7 @@ def _filtered_purchase_in_detail_query(filters, returned_subq=None):
     )
 
 
-def _purchase_in_detail_row(item, returned_qty=0, source_po_id=None, source_po_no=''):
+def _purchase_in_detail_row(item, returned_qty=0, source_po_id=None, source_po_no='', *, include_prices=True):
     """采购入库明细行映射（含来源采购单链接、已退货量、净入库量与净入库金额）。"""
     from services.purchase_in_detail_report import compute_purchase_in_line_metrics
     order = item.in_order
@@ -26147,7 +26147,7 @@ def _purchase_in_detail_row(item, returned_qty=0, source_po_id=None, source_po_n
     if material is None:
         return None
     metrics = compute_purchase_in_line_metrics(
-        item.quantity, item.price, item.amount, returned_qty,
+        item.quantity, item.price if include_prices else 0, item.amount if include_prices else 0, returned_qty,
     )
     return {
         'date': order.date.isoformat() if order.date else '',
@@ -26181,7 +26181,7 @@ def _purchase_in_detail_row(item, returned_qty=0, source_po_id=None, source_po_n
 
 def _sql_paged_purchase_in_detail_report(filters):
     """采购入库明细表 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
-    from services.purchase_in_detail_report import summarize_purchase_in_unit_rows
+    from services.purchase_in_detail_report import purchase_in_summary_rows, summarize_purchase_in_unit_rows
     columns = _purchase_in_detail_columns()
     include_prices = bool(filters.get('include_prices', True))
     if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
@@ -26209,15 +26209,27 @@ def _sql_paged_purchase_in_detail_report(filters):
             summary['amount'] = 0
             summary['net_amount'] = 0
     else:
-        unit_rows = base.with_entities(
+        unit_query = base.with_entities(
             Unit.name,
             func.count(InOrderItem.id),
             func.coalesce(func.sum(InOrderItem.quantity), 0),
             func.coalesce(func.sum(ret_qty_expr), 0),
             func.coalesce(func.sum(net_qty_expr), 0),
-            func.coalesce(func.sum(InOrderItem.amount), 0),
-            func.coalesce(func.sum(net_amt_expr), 0),
-        ).group_by(Unit.id, Unit.name).all()
+        ).group_by(Unit.id, Unit.name)
+        if include_prices:
+            # 仅退货行和保留分位尾差的历史金额按明细结算，其余在 SQL 按单位合计。
+            separate_line = case(
+                (ret_qty_expr > 0, InOrderItem.id),
+                (InOrderItem.amount != func.round(InOrderItem.amount, 2), InOrderItem.id),
+            )
+            grouped = unit_query.add_columns(
+                func.coalesce(func.sum(InOrderItem.amount), 0),
+                func.max(InOrderItem.price),
+                separate_line,
+            ).group_by(separate_line).yield_per(1000)
+            unit_rows = purchase_in_summary_rows(grouped)
+        else:
+            unit_rows = unit_query.add_columns(literal(0), literal(0))
         summary = summarize_purchase_in_unit_rows(unit_rows, include_prices=include_prices)
         total = summary['count']
 
@@ -26267,7 +26279,7 @@ def _sql_paged_purchase_in_detail_report(filters):
 
     rows = []
     for item, ret_qty, po_id, po_no in records:
-        row = _purchase_in_detail_row(item, ret_qty, po_id, po_no or '')
+        row = _purchase_in_detail_row(item, ret_qty, po_id, po_no or '', include_prices=include_prices)
         if row is not None:
             rows.append(row)
     if not include_prices:
