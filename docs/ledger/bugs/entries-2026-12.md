@@ -2210,3 +2210,12 @@
 - 修复：沿用账号和角色边界，按已查询的业务类型和仓库保存列表布局及列宽。旧个人键只读回退，入库旧拖动顺序按字段对齐表头和明细。拖动落点同步保存栏目顺序。
 - 回归入口：tests/test_field_settings_reset_runtime.py 的 warehouse-list-layout、tests/test_requisition_report_split_and_ux_20261128.py。隔离 Chrome 按账号、岗位、仓库、业务切换并验证刷新、恢复和旧记录。
 - 生效确认：本地回归，生产尚未部署。生产需重启 WMS 服务生效。
+
+### BUG-2026-12-20-003: Linux 隔离测试结束后没有移交分片报告和浏览器截图
+
+- 触发与影响：WMS CI 50594171248 的分片已从 JUnit 读出关键节点结果，浏览器已完成桌面及三种窄屏检查，但 8 个分片、变更测试和浏览器的上传步骤均找不到文件，归档列表为空。历史运行 50541503273 也缺少归档。控制台结果仍有效，无法用下载件逐项复核。
+- 根因：容器把 output 挂载为 tmpfs，控制器通过 docker cp 从容器外复制该目录，可能只看到空的挂载点，且复制命令成功便通知 PID 1 退出，没有校验交接内容。
+- 修复：控制器在原隔离容器存活期间用 docker exec 读取临时挂载，限定报告名称并拒绝链接，检查预期 XML 用例、浏览器提交号和截图完整性。导出异常单列告警、单独通知 PID 1，保留真实测试退出码。未修改容器网络、权限、数据库守卫或流水线阈值。
+- 同类点已排查：分片及变更测试 XML 和摘要、浏览器截图与 proof、verify 失败摘要及性能 JSON 共用此导出入口。仓库内其他业务出口不依赖该容器移交。
+- 回归：tests/test_ci_isolation_runner.py 的 test_controller_exports_live_tmpfs_before_ack、test_export_reports_checks_browser_proof_and_junit、test_container_parent_exports_reports_before_preserving_exit_code。旧控制器在模拟空移交时两次误确认，新控制器保留原退出码并移交 XML，另验缺件、截断、错误版本、链接和空报告。
+- 生效确认：2026-12-20 本地合成验收。目标提交的 Linux 归档、下载与内容核验待确认。本项仅影响 CI，不涉及生产重启。

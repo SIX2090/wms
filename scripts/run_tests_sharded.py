@@ -55,11 +55,17 @@ _RELEASE_EVIDENCE_NODE_IDS = (
     'tests/test_mobile_requisition_scan_20261210.py::test_part_b_mobile_requisition_print_qrcode_endpoints',
     'tests/test_audit_20261203_inout_report_price.py::test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on[/report/inout/print]',
     'tests/test_audit_20261203_inout_report_price.py::test_aud003b_inout_excel_blank_when_price_off_and_exact_when_price_on[/report/inout/export]',
+    'tests/test_report_audit_batch1_20261209.py::test_b1_rbac_enforcement_across_sales_subcontract_and_after_sale_export',
+    'tests/test_report_audit_batch1_20261209.py::test_b1_custom_template_price_off_no_500_and_no_leak',
+    'tests/test_report_audit_batch1_20261209.py::test_b1_check_status_chinese_and_inout_print_excludes_non_requisition',
+    'tests/test_mobile_scan_draft_flow.py::TestScanDraftConfirm::test_confirm_in_moves_stock_and_prints',
+    'tests/test_mobile_scan_draft_flow.py::TestScanDraftConfirm::test_confirm_out_deducts_stock',
 )
 _RELEASE_EVIDENCE_KEYS = {}
 for _node_id in _RELEASE_EVIDENCE_NODE_IDS:
-    _path, _, _name = _node_id.partition('::')
-    _RELEASE_EVIDENCE_KEYS[(_path.removesuffix('.py').replace('/', '.'), _name)] = _node_id
+    _path, *_classes, _name = _node_id.split('::')
+    _classname = '.'.join([_path.removesuffix('.py').replace('/', '.'), *_classes])
+    _RELEASE_EVIDENCE_KEYS[(_classname, _name)] = _node_id
 
 
 def _print_release_evidence(cases) -> None:

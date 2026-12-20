@@ -43,6 +43,8 @@ def main():
     Path('/work/test-complete').write_text(json.dumps({'exit_code': returncode}))
     deadline = time.monotonic() + 60
     while not (PROOF.parent / 'reports-exported').exists():
+        if (PROOF.parent / 'reports-export-failed').exists():
+            return returncode
         if time.monotonic() >= deadline:
             print('::error::Controller did not export the test reports', flush=True)
             return 125

@@ -163,7 +163,8 @@ def test_failed_assertions_are_preserved_in_the_exported_report(tmp_path, monkey
 
 
 @pytest.mark.parametrize('exit_code', [0, 7, 124])
-def test_container_parent_exports_reports_before_preserving_exit_code(tmp_path, monkeypatch, exit_code):
+@pytest.mark.parametrize('marker', ['reports-exported', 'reports-export-failed'])
+def test_container_parent_exports_reports_before_preserving_exit_code(tmp_path, monkeypatch, exit_code, marker):
     import json
     entry = runpy.run_path(str(ROOT / 'scripts/ci_test_entry.py'))
     scope = entry['main'].__globals__
@@ -188,11 +189,11 @@ def test_container_parent_exports_reports_before_preserving_exit_code(tmp_path, 
         return subprocess.CompletedProcess(command, exit_code)
     def exported(_delay):
         assert json.loads(complete.read_text()) == {'exit_code': exit_code}
-        (proof.parent / 'reports-exported').write_text('synthetic-export-complete')
+        (proof.parent / marker).write_text('synthetic-export-complete')
     monkeypatch.setattr(subprocess, 'run', execute)
     monkeypatch.setattr(scope['time'], 'sleep', exported)
     assert entry['main']() == exit_code
-    assert len(calls) == 2 and (proof.parent / 'reports-exported').exists()
+    assert len(calls) == 2 and (proof.parent / marker).exists()
 
 
 def test_build_image_command_optional_gha_cache_and_validation(tmp_path):
@@ -291,3 +292,145 @@ def test_smoke_copies_image_cache_but_excludes_private_state():
     assert excluded('.', private | {'app.py', '__pycache__'}) == private
     assert not runner['source_member']('app/__pycache__/fake.cpython-311.pyc')
     assert runner['source_member']('app/models/core.py')
+
+
+@pytest.mark.parametrize('exit_code', [0, 7])
+def test_controller_exports_live_tmpfs_before_ack(tmp_path, monkeypatch, exit_code):
+    """docker cp can see an empty underlying directory even when the job wrote XML."""
+    import io
+    import json
+    import tarfile
+
+    scope = runner['main'].__globals__
+    container, image, sha = 'a' * 64, 'sha256:' + 'b' * 64, 'd' * 40
+    report = tmp_path / 'output/unit-shard-3.xml'
+    xml = b'<testsuites><testsuite><testcase name="sample"/></testsuite></testsuites>'
+    state = record()
+    state['State'] = {'Running': True, 'ExitCode': exit_code}
+    original = os.readlink
+
+    def readlink(path, **kw):
+        return 'namespace' if str(path).startswith('/proc/self/ns/') else original(path, **kw)
+
+    def export(_root, revision, dest):
+        assert revision == sha
+        (dest / 'scripts').mkdir()
+        (dest / 'scripts/ci-test.Dockerfile').write_text('FROM scratch')
+        (dest / 'app').mkdir()
+        (dest / 'app/app.py').write_bytes(b'')
+        return 2, ['scripts/ci-test.Dockerfile', 'app/app.py']
+
+    def execute(cmd, **kwargs):
+        result = ''
+        if cmd[0] == 'git':
+            result = sha if 'rev-parse' in cmd else ''
+        elif cmd[1] == 'build':
+            Path(cmd[cmd.index('--iidfile') + 1]).write_text(image)
+        elif cmd[1] == 'create':
+            result = container
+            state['Config']['Labels']['wms.synthetic.run'] = cmd[cmd.index('--label') + 1].split('=')[1]
+            binding = cmd[cmd.index('--mount') + 1].split('src=')[1].split(',dst=')[0]
+            state['Mounts'][0]['Source'] = binding
+        elif cmd[1] == 'inspect':
+            result = json.dumps([state])
+        elif cmd[1] == 'exec' and '--identity' in cmd:
+            result = '{}'
+        elif cmd[1] == 'exec' and cmd[3] == 'tar':
+            assert cmd[2] == container and '/opt/wms/output' in cmd
+            with tarfile.open(fileobj=kwargs['stdout'], mode='w') as tar:
+                entry = tarfile.TarInfo('./' + report.name)
+                entry.size = len(xml)
+                tar.addfile(entry, io.BytesIO(xml))
+        else:
+            assert cmd[1] in ('start', 'cp', 'rm')
+        return subprocess.CompletedProcess(cmd, 0, result)
+
+    def finish(timeout):
+        proof = Path(state['Mounts'][0]['Source'])
+        assert (proof / 'reports-exported').exists()
+        assert report.is_file(), 'acknowledged an empty tmpfs export'
+        assert report.read_bytes() == xml
+        state['State']['Running'] = False
+        return 0
+
+    logs = mock.Mock(returncode=0)
+    logs.wait.side_effect = finish
+    monkeypatch.setenv('VERIFY_TEST_SHARD', '3')
+    monkeypatch.setitem(scope, 'ROOT', tmp_path)
+    monkeypatch.setitem(scope, 'docker_environment', lambda: None)
+    monkeypatch.setitem(scope, 'export_source', export)
+    monkeypatch.setitem(scope, 'run', execute)
+    monkeypatch.setattr(subprocess, 'Popen', mock.Mock(return_value=logs))
+    monkeypatch.setattr(subprocess, 'run', mock.Mock(return_value=subprocess.CompletedProcess([], 0)))
+    monkeypatch.setattr(os, 'readlink', readlink)
+    assert runner['main'](['python', 'scripts/run_tests_sharded.py']) == exit_code
+
+
+@pytest.mark.parametrize('defect', ['none', 'missing', 'truncated', 'wrong_sha', 'link', 'no_cases'])
+def test_export_reports_checks_browser_proof_and_junit(tmp_path, monkeypatch, defect):
+    import base64
+    import io
+    import json
+    import tarfile
+
+    sha = 'c' * 40
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+    files = {'browser-material/' + name: png for name in (
+        'material-current.png', 'h5-home-320.png', 'h5-home-375.png', 'h5-home-414.png')}
+    files['browser-material/proof.json'] = json.dumps({'sha': '0' * 40 if defect == 'wrong_sha' else sha}).encode()
+    files['../unexpected'] = b'ignore'
+    files['changed-tests.xml'] = b'<testsuite><testcase name="a"/></testsuite>'
+    if defect == 'missing':
+        del files['browser-material/h5-home-414.png']
+    if defect == 'truncated':
+        files['browser-material/material-current.png'] = png[:-2]
+    if defect == 'no_cases':
+        files['changed-tests.xml'] = b'<testsuite/>'
+
+    def execute(cmd, **kwargs):
+        assert cmd[:4] == ['docker', 'exec', 'container', 'tar']
+        with tarfile.open(fileobj=kwargs['stdout'], mode='w') as tar:
+            for name, data in files.items():
+                entry = tarfile.TarInfo(name)
+                if defect == 'link' and name.endswith('320.png'):
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = 'material-current.png'
+                    tar.addfile(entry)
+                else:
+                    entry.size = len(data)
+                    tar.addfile(entry, io.BytesIO(data))
+
+    export = runner['export_reports']
+    monkeypatch.setitem(export.__globals__, 'run', execute)
+    output = tmp_path / 'output'
+    command = ['node', 'tests/material_browser_check.cjs']
+    if defect == 'none':
+        export('container', output, command, sha)
+        assert not (tmp_path / 'unexpected').exists()
+        for name, data in files.items():
+            if not name.startswith('..'):
+                assert (output / name).read_bytes() == data
+    else:
+        with pytest.raises(ValueError):
+            export('container', output, command, sha)
+
+
+def test_report_failures_records_real_outcome_for_report_and_scan_class(tmp_path, capsys):
+    sharded = runpy.run_path(str(ROOT / 'scripts/run_tests_sharded.py'))
+    xml = tmp_path / 'unit-shard-0.xml'
+    xml.write_text(
+        '<testsuite>'
+        '<testcase classname="tests.test_mobile_scan_draft_flow.TestScanDraftConfirm" '
+        'name="test_confirm_in_moves_stock_and_prints"/>'
+        '<testcase classname="tests.test_mobile_scan_draft_flow.TestScanDraftConfirm" '
+        'name="test_confirm_out_deducts_stock"><skipped/></testcase>'
+        '<testcase classname="tests.test_report_audit_batch1_20261209" '
+        'name="test_b1_custom_template_price_off_no_500_and_no_leak"><failure/></testcase>'
+        '</testsuite>', encoding='utf-8')
+    assert not sharded['report_failures'](xml)
+    lines = capsys.readouterr().out.splitlines()
+    scan = 'tests/test_mobile_scan_draft_flow.py::TestScanDraftConfirm::'
+    assert '[wms-linux-evidence] PASS ' + scan + 'test_confirm_in_moves_stock_and_prints' in lines
+    assert '[wms-linux-evidence] SKIP ' + scan + 'test_confirm_out_deducts_stock' in lines
+    assert ('[wms-linux-evidence] FAIL tests/test_report_audit_batch1_20261209.py::'
+            'test_b1_custom_template_price_off_no_500_and_no_leak') in lines

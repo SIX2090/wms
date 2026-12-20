@@ -14,9 +14,11 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = 'wms.synthetic.run'
@@ -126,6 +128,55 @@ def validate_inspect(record, *, container, image, nonce, proof_dir):
         raise ValueError('container does not match the required isolation boundary')
 
 
+def export_reports(container, output, command, sha):
+    """Read live tmpfs, accepting only the files advertised by the CI jobs."""
+    required = set()
+    if command[1] == 'scripts/run_tests_sharded.py':
+        required.add(f"unit-shard-{int(os.environ.get('VERIFY_TEST_SHARD') or 0)}.xml")
+    elif command[1] == 'scripts/run_changed_tests.py' and os.environ.get('WMS_CHANGED_TEST_FILES'):
+        required.add('changed-tests.xml')
+    elif command == ['node', 'tests/material_browser_check.cjs']:
+        required.update('browser-material/' + name for name in (
+            'proof.json', 'material-current.png', 'h5-home-320.png', 'h5-home-375.png', 'h5-home-414.png'))
+
+    # docker cp does not reliably see tmpfs. Read it in the live mount namespace
+    # before PID 1 exits. Never extract arbitrary archive paths or links on the host.
+    received = set()
+    with tempfile.TemporaryFile() as stream:
+        run(['docker', 'exec', container, 'tar', '-C', '/opt/wms/output', '-cf', '-', '.'],
+            stdout=stream, timeout=30)
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode='r:') as archive:
+            for member in archive:
+                name = member.name.removeprefix('./')
+                if not re.fullmatch(
+                        r'(?:unit-shard-[0-9]+|changed-tests)\.(?:xml|md)|verify_failures_summary\.md|'
+                        r'perf_current\.json|browser-material/(?:proof\.json|(?:material-current|'
+                        r'h5-home-[0-9]+|failure-page)\.png|server-(?:baseline|current)-data\.log)', name):
+                    continue
+                if not member.isfile() or name in received or member.size > 64 * 1024 * 1024:
+                    raise ValueError('invalid report member: ' + name)
+                data = archive.extractfile(member).read()
+                if name.endswith('.xml') and ET.fromstring(data).find('.//testcase') is None:
+                    raise ValueError('empty JUnit report: ' + name)
+                if name.endswith('.png') and not (data.startswith(b'\x89PNG\r\n\x1a\n')
+                                                  and data.endswith(b'IEND\xae\x42\x60\x82')):
+                    raise ValueError('incomplete screenshot: ' + name)
+                if name == 'browser-material/proof.json' and json.loads(data)['sha'] != sha:
+                    raise ValueError('browser proof SHA mismatch')
+                dest = output / name
+                if output.is_symlink() or dest.parent.is_symlink() or dest.is_symlink():
+                    raise ValueError('linked report destination')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as pending:
+                    pending.write(data)
+                Path(pending.name).replace(dest)
+                received.add(name)
+    if required - received:
+        raise ValueError('missing CI reports: ' + ', '.join(sorted(required - received)))
+    print('[isolation] exported reports: ' + ', '.join(sorted(received)), flush=True)
+
+
 def docker_environment():
     # A remote engine could mount a different path; it is not a supported target.
     if os.name != 'posix' or not sys.platform.startswith('linux'):
@@ -221,9 +272,17 @@ def main(argv=None):
                 completed = subprocess.run(['docker', 'exec', container, 'test', '-f', '/work/test-complete'],
                                            capture_output=True, timeout=10)
                 if completed.returncode == 0:
-                    output = ROOT / 'output'; output.mkdir(exist_ok=True)
-                    run(['docker', 'cp', container + ':/opt/wms/output/.', str(output)])
-                    (proof_dir / 'reports-exported').write_text(nonce)
+                    try:
+                        export_reports(container, ROOT / 'output', command, sha)
+                    except (OSError, subprocess.SubprocessError, tarfile.TarError, ET.ParseError,
+                            ValueError, TypeError, KeyError) as exc:
+                        # Keep test and artifact results independent, including failed tests.
+                        detail = str(exc).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                        print(f'::warning::CI report export incomplete: {type(exc).__name__}: {detail[:240]}',
+                              flush=True)
+                        (proof_dir / 'reports-export-failed').write_text(nonce)
+                    else:
+                        (proof_dir / 'reports-exported').write_text(nonce)
                     break
                 if time.monotonic() >= deadline:
                     raise TimeoutError('isolated job did not finish within its deadline')
