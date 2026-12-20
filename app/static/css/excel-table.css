@@ -314,8 +314,11 @@
 }
 
 /* 序号列样式 */
-.order-table .row-num {
+.order-table span.row-num {
     display: inline-block;
+}
+
+.order-table .row-num {
     min-width: 24px;
     text-align: center;
     color: #6b7280;

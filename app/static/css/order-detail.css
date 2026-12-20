@@ -211,8 +211,11 @@
     border-bottom: 1px solid #E8E8E8;
 }
 
-.order-table .row-num {
+.order-table span.row-num {
     display: inline-block;
+}
+
+.order-table .row-num {
     text-align: center;
     min-width: 20px;
     color: #999;
