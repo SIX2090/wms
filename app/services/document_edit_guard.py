@@ -19,6 +19,7 @@ from db import db
 _PRICE_MODE_EDITORS = {
     'bom': 'save_bom_table',
     'transfer': 'save_transfer_table',
+    'purchase_request': 'add_purchase_request',
     'purchase_order': 'save_purchase_order',
     'sales': 'sales_order_edit',
     'after_sale_out': 'add_after_sale_out_order',
