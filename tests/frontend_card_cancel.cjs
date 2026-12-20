@@ -6,6 +6,7 @@ class Ev {constructor(type,options={}){this.type=type;this.bubbles=!!options.bub
 class E {
  constructor(tag){this.tagName=tag.toUpperCase();this.nodeType=1;this.children=[];this.attrs={};this.dataset={};this.events={};this.text='';this.checked=false;this.disabled=false;this.value='';}
  get childNodes(){return this.children;}
+ get cells(){return this.tagName==='TR'?this.children.filter(child=>child.tagName==='TH'||child.tagName==='TD'):undefined;}
  get className(){return this.attrs.class||'';}set className(v){this.attrs.class=v;}
  get classList(){return {contains:x=>this.className.split(' ').includes(x),add:x=>{if(!this.className.split(' ').includes(x))this.className+=' '+x;}};}
  get textContent(){return this.text+this.children.map(x=>x.textContent).join('');}set textContent(v){this.text=String(v);this.children=[];}

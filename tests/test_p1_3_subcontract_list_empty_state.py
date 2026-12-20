@@ -90,20 +90,20 @@ def test_t1_has_empty_state_branch(name, var, text):
 
 
 @pytest.mark.parametrize("name,var,text", CASES)
-def test_t2_colspan_matches_thead(name, var, text):
+@pytest.mark.parametrize("prices", [True, False])
+def test_t2_colspan_matches_thead(env, name, var, text, prices):
     """空态单元格 colspan 必须等于表头列数（防表格错位）。"""
     src = (TPL_DIR / name).read_text(encoding="utf-8")
-    m = re.search(r"<tbody([^>]*)>", src)
-    tbody_m = None
-    for m in re.finditer(r"<tbody([^>]*)>(.*?)</tbody>", src, re.S):
-        if "itemTableBody" in m.group(1):
-            continue
-        if "{% for" in m.group(2):
-            tbody_m = m
-            break
-    assert tbody_m is not None
-    cols = _thead_col_count(src, tbody_m.start())
-    blk = tbody_m.group(2)
+    listing = re.search(r'<table\b[^>]*\bid="dataTable"[^>]*>.*?</table>', src, re.S)
+    assert listing, f"{name} 未找到委外主列表"
+    rendered = env.from_string(listing[0]).render(price_dimension_enabled=prices, **{var: []})
+    tbody_m = re.search(r"<tbody[^>]*>(.*?)</tbody>", rendered, re.S)
+    assert tbody_m and text in tbody_m[1], f"{name} 缺少主列表空态"
+    cols = _thead_col_count(rendered, tbody_m.start())
+    blk = tbody_m[1]
+    assert len(re.findall(r"<td\b", blk)) == 1, f"{name} 空态应只有一个单元格"
+    if name == "subcontract.html":
+        assert ('data-column-key="amount"' in rendered) == prices
     cs = re.search(r'colspan="(\d+)"', blk)
     assert cs, f"{name} 空态未设置 colspan"
     assert int(cs.group(1)) == cols, (

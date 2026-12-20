@@ -62,13 +62,19 @@ def _node(script, payload):
 @pytest.mark.parametrize("marker", ["data-column-key", "column.defaultLabel", "cb-doc-nav-icon", "cb-actionbar-label"])
 @pytest.mark.parametrize("value", ['<img src=x onerror="alert(1)">', '\" autofocus onfocus=\"alert(1)', "A&B <零件> '单引号'", "正常中文"])
 def test_configured_labels_stay_text(marker, value):
-    source = (ROOT / "app/static/js/app.js").read_text(encoding="utf-8")
+    fields = marker == "column.defaultLabel"
+    source = (ROOT / "app/static/js" / ("field-settings.js" if fields else "app.js")).read_text(encoding="utf-8")
+    helper = _function(source, "settingsEscapeHtml" if fields else "escapeHtml")
     line = next(line.strip() for line in source.splitlines() if ".innerHTML =" in line and marker in line)
+    if fields:
+        start = source.index("var reason = column.locked", source.index("function renderRows("))
+        line = source[start:source.index(line, start)] + line
     script = r'''
 const vm=require('node:vm');const p=JSON.parse(process.argv[1]);const ctx={column:{key:p.value,label:p.value,defaultLabel:p.value,locked:false},item:{icon:p.value,label:p.value},actionLabel:p.value,index:0,option:{},row:{},btn:{}};
+ctx.tbody={children:[]};ctx.controller={};
 vm.createContext(ctx);vm.runInContext(p.helper,ctx);vm.runInContext(p.line,ctx);process.stdout.write(JSON.stringify({html:ctx.option.innerHTML||ctx.row.innerHTML||ctx.btn.innerHTML}));
 '''
-    result = _node(script, {"helper": _function(source, "escapeHtml"), "line": line, "value": value})
+    result = _node(script, {"helper": helper, "line": line, "value": value})
     parsed = Markup(result["html"])
     assert not set(parsed.tags) & {"img", "svg", "script", "iframe"}
     assert not any(key.startswith("on") or key == "autofocus" for key, _ in parsed.attrs)

@@ -81,7 +81,9 @@ class OpeningContracts(unittest.TestCase):
             visible = self.ops['price_dimension_enabled']()
             self.assertIs(visible, enabled)
             html = render(doc=dict(doc_no='OPEN1'), lines=[line], price_dimension_enabled=visible)
-            self.assertIn('<td>10</td>', html)
+            self.assertIn('<td data-column-key="quantity">10</td>', html)
+            for key in ('price', 'amount'):
+                self.assertEqual(f'<td data-column-key="{key}">' in html, enabled)
             for token in ('金额', '单价', '12.34', '123.4'):
                 self.assertEqual(token in html, enabled)
         self.assertEqual(line['amount'], 123.40)

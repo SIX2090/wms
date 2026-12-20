@@ -419,12 +419,15 @@ def test_t7_amount_sort_differs_from_order_no_sort(client):
     )
 
 
-def test_t5o_out_order_amount_sort(client_out):
+def test_t5o_out_order_amount_sort(client_out, wms_env):
     """A-2（R6 同根因）：出库明细表金额排序同样必须按明细行金额生效。
 
     出库表 17 列、入库表 20 列，「金额」列下标不同；此处通过表头
     data-column-key 定位，确保取到的是真列而不是静默空样本。
     """
+    # 关闭价格维度时不渲染价格列；核验排序必须先开价。
+    wms_env.set_system_setting('price_dimension_enabled', '1')
+    wms_env.db.session.commit()
     html_asc = client_out.get("/out_order?business_type=领料单&per_page=200"
                               "&sort=total_amount&order=asc").get_data(as_text=True)
     html_desc = client_out.get("/out_order?business_type=领料单&per_page=200"

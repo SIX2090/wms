@@ -1,5 +1,6 @@
 """统一 Excel 级单据表格编辑与双向复制粘贴引擎（批一 + 批二 + 批三）契约与运行时测试。"""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -182,6 +183,15 @@ def test_wps_context_menu_and_redundant_action_column_removed():
         'app/templates/subcontract_receive.html',
     ):
         src = (ROOT / rel).read_text(encoding='utf-8')
+        if rel in ('app/templates/subcontract_issue.html', 'app/templates/subcontract_receive.html'):
+            # 发料、收货的主列表与可编辑明细共用模板。仅主列表允许保留操作列。
+            listing = re.search(r'<table\b[^>]*\bid="dataTable"[^>]*>.*?</table>', src, re.S)
+            assert listing and 'data-wms-column-context="list"' in listing[0], rel
+            assert '<th data-column-key="actions">操作</th>' in listing[0], rel
+            assert '<td data-column-key="actions">' in listing[0], rel
+            src = src[:listing.start()] + src[listing.end():]
+            assert 'id="itemTable" data-sheet-lines' in src and 'id="itemTableBody"' in src, rel
+            assert 'data-column-key="action"' not in src, rel
         assert 'data-column-key="actions"' not in src, f'{rel} 仍残留明细表操作列 data-column-key="actions"'
 
     # 3 类草稿可编辑详情页已移除冗余操作列并接入 insertAbove/insertBelow/saveInline

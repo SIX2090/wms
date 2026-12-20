@@ -27,6 +27,7 @@ import ast
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -142,7 +143,19 @@ def test_p1_3_out_order_list_template_and_js_runtime():
     """P1-3: out_order.html balanced grid/clear/role-checkbox/party/type; out-order-list.js drag-drop & warning->force VM."""
     html = OUT_LIST_HTML.read_text(encoding="utf-8")
     assert "{% set can_batch_out = current_user.role in ['admin', 'warehouse'] %}" in html
-    assert 'colspan="{{ 18 if can_batch_out else 17 }}"' in html
+    # 用模板真实的角色和计价开关渲染列表，核对空态跨列及只读、隐藏价格时的表头。
+    start = html.index("{% set can_batch_out =")
+    listing = jinja2.Template(html[start:html.index("</table>", start) + len("</table>")])
+    for role, can_batch in (("admin", True), ("warehouse", True), ("production", False)):
+        for prices in (True, False):
+            rendered = listing.render(current_user={"role": role}, filters={}, items=[],
+                                      price_dimension_enabled=prices, business_label="领料单")
+            keys = re.findall(r'<th\b[^>]*data-column-key="([^"]+)"', rendered)
+            assert ("chk" in keys) == can_batch
+            assert ("price" in keys) == prices and ("amount" in keys) == prices
+            assert len(keys) == len(set(keys)) == len(re.findall(r"<th\b", rendered))
+            assert len(keys) == (18 if can_batch else 17) - (0 if prices else 2)
+            assert re.findall(r'<td\b[^>]*colspan="(\d+)"[^>]*>暂无领料单明细</td>', rendered) == [str(len(keys))]
     assert "{{ list_base_path }}" in html
     assert "('warehouse_id', filters.warehouse_id)" in html
     assert 'width="150" class="text-nowrap"' in html
@@ -196,8 +209,12 @@ const table = {
   querySelectorAll(s) { return s === 'tbody tr' ? [bodyRow] : []; },
 };
 let domReady = null;
-const posts = [], confirms = [], toasts = [], timers = [];
+const posts = [], confirms = [], toasts = [], timers = [], savedOrders = [];
 const ctx = {
+  WmsFieldSettings: {saveListOrder(target) {
+    assert.equal(target, table);
+    savedOrders.push(theadRow.children.map(cell => cell.tag));
+  }},
   document: {
     addEventListener(n, fn) { if (n === 'DOMContentLoaded') domReady = fn; },
     getElementById(id) { return id === 'outOrderTable' ? table : null; },
@@ -233,6 +250,7 @@ theadRow.listeners.drop[0]({ target: thB, clientX: 180, preventDefault() {} });
 theadRow.listeners.dragend[0]({ target: thA });
 assert.deepEqual(theadRow.children.map(x => x.tag), ['B', 'A', 'C']);
 assert.deepEqual(bodyRow.children.map(x => x.tag), ['b1', 'a1', 'c1']);
+assert.deepEqual(savedOrders, [['B', 'A', 'C']]);
 assert.equal(thA.dataset.dragMoved, '1');
 timers.filter(t => t.ms === 0).forEach(t => t.fn());
 assert.equal(thA.dataset.dragMoved, '');

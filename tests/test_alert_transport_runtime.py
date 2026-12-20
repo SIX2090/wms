@@ -17,8 +17,7 @@ PAGE = ROOT / 'app/templates/alert.html'
 @pytest.mark.parametrize('role', ['admin', 'warehouse', 'purchase', 'sales', 'production', 'finance', 'viewer', 'user'])
 def test_alert_write_buttons_follow_backend_roles(role):
     env = Environment(loader=ChoiceLoader([
-        DictLoader({'base.html': '{% block content %}{% endblock %}',
-                    '_list_macros.html': '{% macro sort_th(a,b,c,d) %}<th>{{ a }}</th>{% endmacro %}'}),
+        DictLoader({'base.html': '{% block content %}{% endblock %}'}),
         FileSystemLoader(str(ROOT / 'app/templates')),
     ]))
     env.filters['quantity'] = format_quantity
@@ -32,6 +31,7 @@ def test_alert_write_buttons_follow_backend_roles(role):
         assert (f'id="{button}"' in html) == (role in ('admin', 'warehouse'))
     assert 'id="clearAlertSelectionBtn"' in html
     assert 'id="alertTable"' in html
+    assert 'data-field-settings-table="alertTable"' in html
 
 
 @pytest.mark.parametrize('action', ['set', 'disable'])

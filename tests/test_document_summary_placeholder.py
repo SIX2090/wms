@@ -36,7 +36,12 @@ if (scenario === 'settings') {
     const host = eval('(' + code.trim() + ')')();
     assert.ok(host.innerHTML.includes('data-fs-tab="detail"'));
     assert.ok(host.innerHTML.includes('data-fs-body'));
-    assert.ok(!host.innerHTML.includes('data-fs-tab="summary"'));
+    // The shared dialog also serves document pages. A plain list must never
+    // expose an unused summary tab or a separate placeholder panel.
+    const tabs = host.innerHTML.match(/<button[^>]*data-fs-tab="summary"[^>]*>/g);
+    assert.equal(tabs.length, 1);
+    assert.match(tabs[0], /\shidden\b/);
+    assert.ok(source.includes('summaryTab.hidden = !activeController.regions'));
     assert.ok(!host.innerHTML.includes('data-fs-panel="summary"'));
 } else {
     const code = extract('    function ensureTabs(wrapper) {', '\n    function markToolbar(');
@@ -51,6 +56,7 @@ if (scenario === 'settings') {
     }
 }
 '''
-    result = subprocess.run([node, '-e', script, str(ROOT / 'app/static/js/app.js'), scenario],
+    asset = 'field-settings.js' if scenario == 'settings' else 'app.js'
+    result = subprocess.run([node, '-e', script, str(ROOT / 'app/static/js' / asset), scenario],
         capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

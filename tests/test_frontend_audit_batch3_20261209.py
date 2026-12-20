@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from types import SimpleNamespace
+
+from bs4 import BeautifulSoup
+from jinja2 import Template
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
@@ -58,7 +62,14 @@ def test_tables_responsive_and_mobile_cards_fixed():
     assert '暂无委外加工进度记录' in _read('templates/subcontract_progress.html')
 
     so = _read('templates/sales_order.html')
-    assert 'colspan="18"' in so
+    start = so.rindex('<table ', 0, so.index('id="salesOrderTable"'))
+    table = Template(so[start:so.index('</table>', start) + len('</table>')])
+    for enabled, expected in ((True, 18), (False, 13)):
+        html = table.render(price_dimension_enabled=enabled, pagination=SimpleNamespace(items=[]))
+        grid = BeautifulSoup(html, 'html.parser')
+        headers = grid.select('#salesOrderTable thead th')
+        assert len(headers) == expected
+        assert int(grid.select_one('#salesOrderTable tbody td[colspan]')['colspan']) == len(headers)
     assert 'name="search"' in so
     assert 'customer_id={{ filters.customer_id or' in so
 

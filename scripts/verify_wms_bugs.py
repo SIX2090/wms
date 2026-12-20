@@ -203,8 +203,11 @@ def check_web_login_csrf() -> tuple[bool, str]:
 
 def check_field_settings_scroll() -> tuple[bool, str]:
     """BUG-2026-08-19-001: 字段设置弹窗字段多时必须出现滚动条，列表不能溢出弹窗。"""
-    css = read_text("app/static/css/custom.css")
-    app_js = read_text("app/static/js/app.js")
+    base = read_text("app/templates/base.html")
+    if "filename='css/field-settings.css'" not in base or "filename='js/field-settings.js'" not in base:
+        return False, "公共模板必须加载栏目设置样式和脚本"
+    css = read_text("app/static/css/field-settings.css")
+    app_js = read_text("app/static/js/field-settings.js")
 
     content = re.search(r"\.wms-field-settings__content\{([^}]*)\}", css)
     if not content or "grid-template-rows:minmax(0,1fr)" not in content.group(1):
@@ -212,7 +215,7 @@ def check_field_settings_scroll() -> tuple[bool, str]:
     wrap = re.search(r"\.wms-field-settings__table-wrap\{([^}]*)\}", css)
     if not wrap or "overflow:auto" not in wrap.group(1) or "min-height:0" not in wrap.group(1):
         return False, "字段设置表格容器必须 overflow:auto + min-height:0 才能出现滚动条"
-    if "display:contents" in app_js:
+    if "display:contents" in app_js or "display:contents" in css:
         return False, "明细面板不得再用 display:contents（会绕过行约束导致无滚动条）"
     return True, "字段设置弹窗字段多时出现滚动条（BUG-2026-08-19-001 回归）"
 
