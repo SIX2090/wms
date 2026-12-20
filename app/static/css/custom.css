@@ -1155,6 +1155,15 @@ select.form-select::picker-icon {
         z-index: 9;
     }
 
+    /* 末列可能是备注或来源数据，随表头横向滚动，保留独立操作列的固定位置。 */
+    .wms-mobile-table.wms-detail-column-table[data-sheet-lines]
+        tr > [data-column-key]:last-child:not([data-column-key="actions"], .action-col) {
+        position: relative;
+        right: auto;
+        z-index: auto;
+        box-shadow: none;
+    }
+
     .table .btn-sm {
         min-width: 34px;
         min-height: 34px;
