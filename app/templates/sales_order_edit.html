@@ -892,10 +892,15 @@
             renumberRows: renumber,
             recalcRow: recalcRow,
             recalcTotal: recalc,
-            captureRowMeta: row => ({id: row._salesSnapshot?.line_id || ''}),
+            captureRowMeta: row => !row.querySelector('.material-code').value.trim()
+                ? {emptyCode: true} : {id: row._salesSnapshot?.line_id || ''},
             restoreRowMeta: (row, meta) => {
                 row._salesSnapshot = draftLines.get(String(meta?.id || '')) || null;
                 row.dataset.salesLineId = String(row._salesSnapshot?.line_id || '');
+                if (meta?.emptyCode) {
+                    row.querySelector('.material-code').value = '';
+                    fillRow(row, null);
+                }
             },
             restoreMaterialCode: function(row, code) {
                 row.querySelector('.material-code').value = code || '';

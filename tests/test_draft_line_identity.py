@@ -10,6 +10,7 @@ ADAPTER = r"""
 const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
 const field = process.argv[2];
+const check = process.argv[3];
 const first = source.lastIndexOf('if (window.WMS && window.WMS.DocumentDraft)');
 const end = source.indexOf('\n    }', first);
 assert.ok(first >= 0 && end > first);
@@ -42,6 +43,16 @@ function row(original) {
     };
 }
 const hidden = bind(false), visible = bind(true);
+if (check === 'blank') {
+    const empty = row({});
+    empty.querySelector('.material-code').value = '';
+    const second = row(rows[1]);
+    const metadata = visible.captureRowMeta(empty);
+    visible.restoreRowMeta(second, metadata);
+    assert.equal(second.querySelector('.material-code').value, '', 'empty draft row cannot reuse old code');
+    assert.equal(second.dataset.salesLineId, '');
+    process.exit(0);
+}
 assert.notEqual(hidden.scope, visible.scope, 'price modes cannot share a draft');
 for (const config of [hidden, visible]) {
     const metadata = config.captureRowMeta(row(rows[1]));
@@ -70,5 +81,14 @@ def test_draft_restores_current_order_line_after_deletion(template, field):
     result = subprocess.run(
         ["node", "-e", ADAPTER, str(script), field], capture_output=True,
         encoding="utf-8", timeout=20,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_sales_draft_empty_row_cannot_restore_deleted_material():
+    script = ROOT / "app" / "templates" / "sales_order_edit.html"
+    result = subprocess.run(
+        ["node", "-e", ADAPTER, str(script), "_salesSnapshot", "blank"],
+        capture_output=True, encoding="utf-8", timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
