@@ -40,10 +40,10 @@ function material(actor, showPrice = true) {
     return f;
 }
 
-function bom(actor) {
+function bom(actor, clientWidth = 1200) {
     const f = fixture({store});
     const nodes = {
-        '#grid': {clientWidth: 1200, style: {setProperty() {}}},
+        '#grid': {clientWidth, style: {setProperty(key, value) { this[key] = value; }}},
         '#operator': {textContent: actor},
         '#number': {textContent: 'BOM-1'},
         '#sheetData': {textContent: '{"units":[],"materials":[],"versions":[],"draft":{"rows":[]}}'}
@@ -55,9 +55,10 @@ function bom(actor) {
     vm.runInContext(between(page, '(() => {', '  const latest =') +
         between(page, '  const labels =', '  const editables =') +
         between(page, '  function settings(', '  function action(') +
-        between(page, '  function paint(', '    const template =') +
-        'return header; }\nfunction render() { columns = mainKeys.filter(k => !hidden.has(k)); window.head = paint(); }\n' +
+        between(page, '  function paint(', '    const paintRow =') +
+        'window.table = template; return header; }\nfunction render() { columns = mainKeys.filter(k => !hidden.has(k)); window.head = paint(); }\n' +
         'window.settings = settings; render(); })();', f.ctx);
+    f.freeze = nodes['#grid'].style['--freeze'];
     f.open = () => f.ctx.settings(f.button);
     return f;
 }
@@ -165,6 +166,15 @@ if (process.argv[3] === 'material-mobile') {
     assert.equal(f.labels().price, '单价');
     assert.equal(store.get('material_col_visibility_v1'), '["brand"]');
 } else if (process.argv[3] === 'bom') {
+    const wide = bom('B');
+    assert.match(wide.ctx.table, /<table [^>]*data-disable-field-settings="true"/);
+    assert.match(wide.ctx.head, /class="stick /);
+    assert(parseFloat(wide.freeze) > 0);
+    const narrow = bom('B', 350);
+    assert.doesNotMatch(narrow.ctx.head, /class="stick /);
+    assert.equal(narrow.freeze, '0px');
+    assert.equal(narrow.writes.length, 0);
+    assert.equal(bom('B').freeze, wide.freeze);
     store.set('bom-layout-A', '{"widths":{"qty":142},"hidden":["pos"],"frozen":false}');
     let f = bom('A');
     f.open();

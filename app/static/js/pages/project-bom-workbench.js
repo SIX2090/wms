@@ -933,20 +933,18 @@
       total = widthsNow.reduce((a, b) => a + b, 0),
       extra = Math.max(0, grid.clientWidth - total);
     for (let k of ['name', 'spec']) widthsNow[columns.indexOf(k)] += extra * (k === 'name' ? 0.4 : 0.6);
+    // 冻结区后至少留得下一整列。窄屏只临时取消固定，保留个人偏好。
+    const freezeEnd = columns.indexOf('code') + 1;
+    const freezeWidth = widthsNow.slice(0, freezeEnd).reduce((a, b) => a + b, 0);
+    const pin = frozen && freezeWidth + Math.max(0, ...widthsNow.slice(freezeEnd)) <= grid.clientWidth;
     let offset = 0;
     const positions = columns.map((k, i) => {
-      let fix = frozen && i <= columns.indexOf('code');
+      let fix = pin && i < freezeEnd;
       let pos = fix ? 'left:' + offset + 'px' : '';
       offset += widthsNow[i];
       return { fix, pos };
     });
-    grid.style.setProperty(
-      '--freeze',
-      frozen
-        ? (parseFloat(positions[columns.indexOf('code') + 1]?.pos) ||
-            widthsNow.slice(0, columns.indexOf('code') + 1).reduce((a, b) => a + b, 0)) + 'px'
-        : '0px',
-    );
+    grid.style.setProperty('--freeze', (pin ? freezeWidth : 0) + 'px');
     const header = columns
       .map((k, i) => {
         let s = sorts.findIndex((x) => x.k === k);
@@ -983,8 +981,9 @@
         );
       })
       .join('');
+    // 本页通过 settings() 自行接入栏目设置，不让通用表格控制器再次接管。
     const template =
-      '<table id="data" style="width:' +
+      '<table id="data" data-disable-field-settings="true" style="width:' +
       Math.max(total, grid.clientWidth) +
       'px"><colgroup>' +
       widthsNow.map((w) => '<col style="width:' + w + 'px">').join('') +

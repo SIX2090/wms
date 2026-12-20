@@ -82,7 +82,7 @@ button.flat {
   outline-offset: -2px;
 }
 .flex,
-header {
+#app > header {
   display: flex;
   gap: 9px;
   align-items: center;
@@ -105,7 +105,7 @@ header {
 #app > *:not(#grid) {
   flex-shrink: 0;
 }
-header {
+#app > header {
   background: var(--navy);
   color: #deebff;
   height: 43px;
@@ -113,7 +113,7 @@ header {
   padding: 0 20px;
   font-size: 13px;
 }
-header b {
+#app > header b {
   font-size: 19px;
   display: flex;
   align-items: center;
@@ -124,7 +124,7 @@ header b {
   padding-right: 22px;
   margin-right: 7px;
 }
-header .badge {
+#app > header .badge {
   background: #ffffff14;
   border: 1px solid #ffffff33;
   border-radius: 4px;
@@ -132,7 +132,7 @@ header .badge {
   font-size: 12px;
   color: #ffdf9f;
 }
-header button {
+#app > header button {
   border: none;
   background: transparent;
 }
@@ -702,6 +702,22 @@ body [hidden]:not(#paper) {
     gap: 18px;
   }
 }
+@media screen and (max-width: 1099px) {
+  #app {
+    min-width: 0;
+  }
+  #app > header,
+  #info > .flex,
+  #app > .flex {
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  #app > header > *,
+  #info > .flex > *,
+  #app > .flex > * {
+    flex-shrink: 0;
+  }
+}
 @media print {
   body {
     background: white;
@@ -723,7 +739,7 @@ body [hidden]:not(#paper) {
   }
 }
 
-header a {
+#app > header a {
   color: white;
 }
 #sync {
