@@ -42,6 +42,7 @@ class BomHistoryContract(unittest.TestCase):
         nodes=extract('app/utils.py',('round_to_2_decimals','round_money_product'))
         nodes+=extract('app/services/bom_values.py',('calculate_bom_cost_value','_bom_recorded_values_known'))
         nodes+=extract('app/services/document_line_values.py',('_clean_int',))
+        nodes+=extract('app/core/settings.py',('price_dimension_enabled',))
         nodes+=extract('app/routes/bom.py',('BomSaveRequest','BomHeaderRequest','_bom_line_id',
             '_bom_lock_current','_bom_begin_batch_write','_parse_bom_scrap_rate','_check_bom_cycle_for_product','_prepare_bom_items','save_bom_table','update_bom','calculate_bom_cost'))
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),'<actual-bom-fake-ORM>','exec'),cls.env)
@@ -89,7 +90,8 @@ class BomHistoryContract(unittest.TestCase):
             self.trace.append('lock')
             if self.lock_quantity is not None:self.order.items[0].quantity=self.lock_quantity
             return (None,False) if self.lock_fail else(self.order,True)
-        self.env.update(BOM=Bom,BOMItem=Item,Unit=unit,_material_from_payload=material,require_stock_unit=stock_unit,
+        self.settings={'price_dimension_enabled':'1'}
+        self.env.update(get_system_setting=self.settings.get,BOM=Bom,BOMItem=Item,Unit=unit,_material_from_payload=material,require_stock_unit=stock_unit,
             _acquire_order_write_lock=lock,g=NS(document_edit_guard=True),
             request=NS(get_json=lambda **kwargs:self.payload,is_json=True),
             app=NS(logger=NS(error=deny)),db=NS(engine=NS(dialect=NS(name='sqlite')),
@@ -147,6 +149,31 @@ class BomHistoryContract(unittest.TestCase):
         self.case();self.materials[3].price=3.5;self.lock_quantity=2
         result=self.env['calculate_bom_cost'](1);self.assertEqual(result['status'],'success')
         self.assertIn('lock',self.trace);self.assertEqual((self.order.items[0].quantity,self.order.items[0].unit_cost,self.order.total_cost),(2,3.5,7))
+    def test_quantity_mode_keeps_costs_and_filters_recalculation(self):
+        self.case();self.settings['price_dimension_enabled']='0'
+        before=self.snapshot();self.payload['items'][0].pop('price',None)
+        self.assertEqual(self.post()[1],200);self.assertEqual(self.snapshot(),before)
+        result=self.env['calculate_bom_cost'](1)
+        self.assertEqual(result['status'],'success');self.assertNotIn('total_cost',result)
+        self.assertNotIn(f'{self.order.total_cost:.2f}',result['msg'])
+    def test_quantity_note_preserves_unknown_costs_and_legacy_row_identity(self):
+        for identified in (True, False):
+            self.case(unit_cost=None,cost=7.77,quantity=1.2345)
+            self.settings['price_dimension_enabled']='0'
+            before=self.snapshot();row=self.payload['items'][0];row.pop('price')
+            if not identified:row.pop('line_id')
+            self.assertEqual(self.post()[1],200);self.assertEqual(self.snapshot(),before)
+            self.assertEqual(self.order.items[0].remark,'line note')
+    def test_quantity_old_page_recognizes_only_unique_material_unit_and_quantity(self):
+        self.case();self.settings['price_dimension_enabled']='0'
+        before=self.snapshot();row=self.payload['items'][0];row.pop('line_id');row['price']=999
+        self.assertEqual(self.post()[1],200);self.assertEqual(self.snapshot(),before)
+    def test_quantity_material_changes_keep_existing_incomplete_amount_recalculation(self):
+        self.case(unit_cost=None,cost=None);self.settings['price_dimension_enabled']='0'
+        self.payload['items'].append(dict(line_id=None,material_id=4,code='NEW',quantity='2',unit_id=1))
+        self.assertEqual(self.post()[1],200)
+        row=self.order.items[0]
+        self.assertEqual((row.unit_cost,row.total_cost,self.order.total_cost),(1.23,4.10,14.10))
     def test_calculate_bom_cost_value(self):
         import inspect
         for recorded in (0,4.02,7.77):

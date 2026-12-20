@@ -108,10 +108,12 @@
                         <td class="value">{{ material.storage_location or '-' }}</td>
                     </tr>
                     <tr>
+                        {% if price_dimension_enabled %}
                         <th>参考单价</th>
                         <td class="value">{{ '%.2f'|format(material.price or 0) }}</td>
+                        {% endif %}
                         <th>用途说明</th>
-                        <td>{{ material.purpose or '-' }}</td>
+                        <td{% if not price_dimension_enabled %} colspan="3"{% endif %}>{{ material.purpose or '-' }}</td>
                     </tr>
                     {% if material.remark %}
                     <tr>

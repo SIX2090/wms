@@ -36,6 +36,18 @@ assert.equal(collectItems().items[0].price,0);
 fillMaterialFields(row,material);assert.equal(fields['.line-price'].value,'0');
 fields['.line-price'].value='';fillMaterialFields(row,material);
 assert.equal(collectItems().items[0].price,5);
+if (docType !== 'requisition') {
+    delete fields['.line-price'];
+    if (docType==='transfer') row.dataset.transferLineId='8';
+    const item=collectItems().items[0];
+    assert.equal(Object.hasOwn(item,'price'),false);
+    if (docType==='bom') assert.equal(item.line_id,null);
+    if (docType==='transfer') {
+        assert.equal(String(item.transfer_line_id),'8');
+        delete row.dataset.transferLineId;
+        assert.equal(collectItems().items[0].transfer_line_id,null);
+    }
+}
 fields['.line-qty'].value='Infinity';assert.equal(collectItems().items.length,0);
 '''
     result = subprocess.run([node, '-e', script,
@@ -56,9 +68,14 @@ let docType='bom',readonly=false;
 function unitOptions(){return '<option value="2">箱</option>';}
 eval(source.slice(start,end));
 assert.match(rowCells({unit_id:2}),/class="unit-id " /);
+assert.doesNotMatch(rowCells({unit_id:2},false),/line-price|line-amount/);
+assert.match(rowCells({unit_id:2},true),/line-price/);
 assert.match(rowCells({unit_id:2}),/material-unit" style="display:none;"/);
 readonly=true;assert.match(rowCells({unit_id:2}),/class="unit-id d-none" disabled/);
-readonly=false;docType='transfer';assert.match(rowCells({unit_id:2}),/class="unit-id d-none"/);
+readonly=false;docType='transfer';
+assert.doesNotMatch(rowCells({unit_id:2},false),/line-price|line-amount/);
+assert.match(rowCells({unit_id:2},true),/line-price/);
+assert.match(rowCells({unit_id:2}),/class="unit-id d-none"/);
 '''
     result = subprocess.run([node,'-e',script,json.dumps(str(ROOT/'app/templates/document_table_form.html'))],
                             capture_output=True,text=True,encoding='utf-8',timeout=20)

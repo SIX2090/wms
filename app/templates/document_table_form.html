@@ -391,13 +391,15 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             {% elif doc_type == 'bom' %}
                             <th style="width:100px;" data-column-key="usage">用量<span class="col-resize"></span></th>
                             <th style="width:90px;" data-column-key="scrap_rate" title="填小数（如 0.05）或百分数（如 5%）">损耗率<span class="col-resize"></span></th>
+                            {% if price_dimension_enabled %}
                             <th style="width:100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width:110px;" data-column-key="amount">成本<span class="col-resize"></span></th>
+                            {% endif %}
                             <th style="width:140px;" data-column-key="line_usage">用途<span class="col-resize"></span></th>
                             <th style="width:180px;" data-column-key="remark">备注<span class="col-resize"></span></th>
                             {% else %}
                             <th style="width:100px;" data-column-key="quantity">数量<span class="col-resize"></span></th>
-                            {% if doc_type == 'transfer' %}
+                            {% if doc_type == 'transfer' and price_dimension_enabled %}
                             <th style="width:100px;" data-column-key="price">单价<span class="col-resize"></span></th>
                             <th style="width:110px;" data-column-key="amount">金额<span class="col-resize"></span></th>
                             {% endif %}
@@ -416,13 +418,13 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
                             {% elif doc_type == 'transfer' %}
                             <td colspan="6" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
-                            <td colspan="3"></td>
+                            <td colspan="{{ 3 if price_dimension_enabled else 1 }}"></td>
                             {% elif doc_type == 'requisition' %}
                             <td colspan="7" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
                             <td colspan="1"></td>
                             {% elif doc_type == 'bom' %}
-                            <td colspan="11">子件行数 <span id="totalQty">0</span></td>
+                            <td colspan="{{ 11 if price_dimension_enabled else 9 }}">子件行数 <span id="totalQty">0</span></td>
                             {% else %}
                             <td colspan="5" class="text-end">合计：</td>
                             <td class="text-end" id="totalQty" data-column-key="quantity">0.00</td>
@@ -589,7 +591,7 @@ function clearMaterialFields(row) {
         calcRow(row);
     }
 }
-function rowCells(item) {
+function rowCells(item, showPrices = true) {
     const readonlyAttr = readonly ? 'readonly' : '';
     const disabledAttr = readonly ? 'disabled' : '';
     const unitId = item && item.unit_id ? item.unit_id : '';
@@ -624,13 +626,13 @@ function rowCells(item) {
         html += `
             <td class="num-col" data-column-key="usage"><input type="number" class="line-qty" min="0" step="0.01" ${readonlyAttr}></td>
             <td class="num-col" data-column-key="scrap_rate"><input type="text" class="line-scrap-rate" placeholder="0.05 或 5%" title="支持小数（如 0.05）或百分数（如 5%），不支持纯数字 5" ${readonlyAttr}></td>
-            <td class="num-col" data-column-key="price"><input type="number" class="line-price" min="0" step="0.01" ${readonlyAttr}></td>
-            <td class="num-col" data-column-key="amount"><input type="text" class="line-amount" readonly></td>
+            ${showPrices ? `<td class="num-col" data-column-key="price"><input type="number" class="line-price" min="0" step="0.01" ${readonlyAttr}></td>
+            <td class="num-col" data-column-key="amount"><input type="text" class="line-amount" readonly></td>` : ''}
             <td data-column-key="line_usage"><input type="text" class="line-usage" ${readonlyAttr}></td>
             <td data-column-key="remark"><input type="text" class="line-remark" ${readonlyAttr}></td>`;
     } else {
         html += '<td class="num-col" data-column-key="quantity"><input type="number" class="line-qty" min="0" step="0.01" ' + readonlyAttr + '></td>';
-        if (docType === 'transfer') {
+        if (docType === 'transfer' && showPrices) {
             html += '<td class="num-col" data-column-key="price"><input type="number" class="line-price" min="0" step="0.01" ' + readonlyAttr + '></td><td class="num-col" data-column-key="amount"><input type="text" class="line-amount" readonly></td>';
         }
         html += '<td data-column-key="remark"><input type="text" class="line-remark" ' + readonlyAttr + '></td>';
@@ -656,6 +658,8 @@ function createRow(item) {
     row.dataset.materialId = item && item.material_id ? item.material_id : '';
     row.dataset.systemStockFrozen = item && docType === 'check' ? 'true' : 'false';
     if (docType === 'check' && item && item.id) row.dataset.checkLineId = item.id;
+    const showPrices = document.getElementById('docTable')?.dataset?.showPrices !== '0';
+    if (docType === 'transfer' && item && item.id) row.dataset.transferLineId = item.id;
     if (docType === 'bom' && item && item.line_id) {
         const complete = [item.quantity, item.recorded_unit_cost, item.recorded_total_cost].every(
             value => value !== null && value !== undefined && Number.isFinite(Number(value)));
@@ -663,10 +667,11 @@ function createRow(item) {
             line_id: item.line_id, material_id: item.material_id, code: item.code,
             unit_id: item.unit_id, quantity: item.quantity,
             unit_cost: item.recorded_unit_cost, total_cost: item.recorded_total_cost,
-            known: complete && Number(item.quantity) > 0 && Number(item.recorded_unit_cost) >= 0 && Number(item.recorded_total_cost) >= 0
+            known: Number(item.quantity) > 0 && (!showPrices || (complete &&
+                Number(item.recorded_unit_cost) >= 0 && Number(item.recorded_total_cost) >= 0))
         };
     }
-    row.innerHTML = rowCells(item);
+    row.innerHTML = rowCells(item, showPrices);
     if (item) {
         row.querySelector('.material-code').value = item.code || '';
         const itemMaterial = findMaterialByCode(item.code);
@@ -1036,14 +1041,18 @@ function collectItems() {
             invalidRows.push('第 ' + (index + 1) + ' 行损耗率须大于等于 0 且小于 100%，例如 0.05 或 5%');
             return;
         }
+        const priceInput = row.querySelector('.line-price');
         items.push({
-            ...(docType === 'bom' && row._bomOriginal ? {line_id: row._bomOriginal.line_id} : {}),
+            ...(docType === 'bom' && (row._bomOriginal || !priceInput)
+                ? {line_id: row._bomOriginal?.line_id || null} : {}),
             ...(docType === 'bom' && scrapRaw !== '' ? {scrap_rate: scrapRaw} : (docType === 'bom' ? {scrap_rate: 0} : {})),
             material_id: material.id,
             code: material.code,
             unit_id: unitId,
             quantity: quantity,
-            price: row.querySelector('.line-price')?.value !== '' && Number.isFinite(Number(row.querySelector('.line-price')?.value)) ? Number(row.querySelector('.line-price').value) : (material.price || 0),
+            ...(docType === 'transfer' ? {transfer_line_id: row.dataset?.transferLineId || null} : {}),
+            ...(priceInput ? {price: priceInput.value !== '' && Number.isFinite(Number(priceInput.value))
+                ? Number(priceInput.value) : (material.price || 0)} : {}),
             usage: row.querySelector('.line-usage')?.value.trim() || '',
             remark: row.querySelector('.line-remark')?.value.trim() || ''
         });
@@ -1623,11 +1632,13 @@ function refreshWarehouses() {
             },
             captureRowMeta: (row) => ({
                 checkLineId: row.dataset ? (row.dataset.checkLineId || '') : '',
+                transferLineId: row.dataset?.transferLineId || '',
                 bomOriginal: row._bomOriginal ? Object.assign({}, row._bomOriginal) : null
             }),
             restoreRowMeta: (row, meta) => {
                 if (!meta) return;
                 if (row.dataset && meta.checkLineId !== undefined) row.dataset.checkLineId = meta.checkLineId || '';
+                if (row.dataset) row.dataset.transferLineId = meta.transferLineId || '';
                 row._bomOriginal = meta.bomOriginal ? Object.assign({}, meta.bomOriginal) : null;
             },
             recalcRow: (row) => calcRow(row),
@@ -1637,9 +1648,10 @@ function refreshWarehouses() {
     if (window.WMS && window.WMS.DocumentDraft) {
         const docId = (document.querySelector('#docForm [name="order_id"], #docForm [name="id"]')?.value || 'new');
         const originalRows = new Map(Array.from(document.getElementById('docTableBody').rows).map(row => {
-            const id = String(row.dataset.checkLineId || row._bomOriginal?.line_id || '');
+            const id = String(row.dataset.checkLineId || row.dataset.transferLineId || row._bomOriginal?.line_id || '');
             return [id, {
                 checkLineId: row.dataset.checkLineId,
+                transferLineId: row.dataset.transferLineId,
                 systemStockFrozen:row.dataset.systemStockFrozen,
                 systemStock:row.querySelector('.system-stock')?.value,
                 bomOriginal:row._bomOriginal ? {...row._bomOriginal} : null
@@ -1651,11 +1663,13 @@ function refreshWarehouses() {
             bodyId: 'docTableBody',
             readonly: !!(readonly || !documentRoleAllowed),
             createRow: () => createRow(null),
-            captureRowMeta:row => ({id:String(row.dataset.checkLineId || row._bomOriginal?.line_id || '')}),
+            captureRowMeta:row => ({id:String(row.dataset.checkLineId || row.dataset.transferLineId || row._bomOriginal?.line_id || '')}),
             restoreRowMeta:(row, meta) => {
                 const original = originalRows.get(String(meta?.id || ''));
                 if (original?.checkLineId) row.dataset.checkLineId = original.checkLineId;
                 else delete row.dataset.checkLineId;
+                if (original?.transferLineId) row.dataset.transferLineId = original.transferLineId;
+                else delete row.dataset.transferLineId;
                 row.dataset.systemStockFrozen = original?.systemStockFrozen || 'false';
                 if (original && row.querySelector('.system-stock')) {
                     row.querySelector('.system-stock').value = original.systemStock ?? '';

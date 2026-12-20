@@ -205,7 +205,7 @@ def _ordinary_kit(bom, warehouse, sets):
     return calculate_bom_kitting(bom, warehouse, sets, active_boms=active)
 
 
-def _prepare_bom_items(items, *, existing_items=None, product_code=None):
+def _prepare_bom_items(items, *, existing_items=None, product_code=None, quantity_only=False):
     norm_product = (product_code or '').strip().lower()
     prepared = []
     for index, raw in enumerate(items, 1):
@@ -249,6 +249,8 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
                 scrap_rate = round(scrap_num, 4)
         raw_qty = raw.get('quantity')
         cost_value = raw.get('price')
+        if quantity_only:
+            cost_value = original.unit_cost if original is not None else None
         if isinstance(raw_qty, bool) or isinstance(cost_value, bool):
             raise ValueError(f'第{index}行数量或单价不是有效数字')
         try:
@@ -268,11 +270,11 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
             raise ValueError(f'第{index}行单位不存在，请选择有效单位')
         from services.stock_unit_guard import require_stock_unit
         unit_id = require_stock_unit(material, unit_id)
-        # Unknown NULL/inconsistent legacy financial fields retain the previous
-        # calculation path; do not invent a unified historical default here.
-        known = (original is not None and _bom_recorded_values_known(original)
-                 and original.unit_id == unit_id)
-        quantity_unchanged = known and quantity == original.quantity
+        # 关价只改备注时原行会计字段并未提交，NULL 与零值均原样保留。
+        # 开价编辑及主动改变用量仍沿用原有的历史计价规则。
+        same_unit = original is not None and original.unit_id == unit_id
+        known = same_unit and _bom_recorded_values_known(original)
+        quantity_unchanged = same_unit and (known or quantity_only) and quantity == original.quantity
         cost_unchanged = known and cost == original.unit_cost
         if not quantity_unchanged and quantity != round_to_2_decimals(quantity):
             raise ValueError(f'第{index}行 BOM 用量最多两位小数，请核对原值 {raw_qty}')
@@ -291,6 +293,13 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None):
                              remark=str(raw.get('remark') or '').strip()))
     if not math.isfinite(sum(row['quantity'] * row['unit_cost'] for row in prepared)):
         raise ValueError('BOM成本计算超出允许范围，请检查数量和单价')
+    if quantity_only and existing_items and len(existing_items) == len(prepared) and all(
+            row['original'] is not None and row['unit_id'] == row['original'].unit_id
+            and row['quantity'] == row['original'].quantity for row in prepared):
+        # 整单用料原样保留时不补写历史未知值。有增删或改量时走原计价路径。
+        for row in prepared:
+            original = row['original']
+            row.update(unit_cost=original.unit_cost, total_cost=original.total_cost, financial_change=False)
     return prepared
 
 
@@ -473,7 +482,29 @@ def register_bom_routes(app):
                 if BOM.query.filter_by(product_code=product_code, version=version).first():
                     return api_error('该产品已有同版本 BOM，请修改版本或打开原表编辑')
             originals = {item.id: item for item in bom.items} if bom else {}
+            quantity_only = not price_dimension_enabled()
             identified = any('line_id' in row for row in items_data)
+            if quantity_only and originals and not identified:
+                # 旧页整单不带行号。仅按原物料、单位、精确用量唯一匹配，不能按顺序猜。
+                # 新页关价时新增行明确传 null，仍可整单替换。
+                legacy = {}
+                for old in originals.values():
+                    legacy.setdefault((old.material_id, old.unit_id, old.quantity), []).append(old.id)
+                for row in items_data:
+                    material = _material_from_payload(row)
+                    if material is None:
+                        continue
+                    try:
+                        qty = float(row.get('quantity'))
+                    except (TypeError, ValueError):
+                        continue  # 下方统一进行原有的逐行校验。
+                    unit_id = _clean_int(row.get('unit_id')) or material.unit_id
+                    matches = legacy.get((material.id, unit_id, qty), [])
+                    if len(matches) > 1:
+                        raise ValueError('原BOM有多条相同用料明细，请刷新后重试')
+                    if matches:
+                        row['line_id'] = matches[0]
+                        identified = True
             line_ids = [_bom_line_id(row.get('line_id')) for row in items_data]
             retained = [identity for identity in line_ids if identity is not None]
             if (len(retained) != len(set(retained)) or any(identity not in originals for identity in retained)
@@ -482,7 +513,8 @@ def register_bom_routes(app):
             if order_id and identified and not getattr(g, 'document_edit_guard', False):
                 db.session.rollback()
                 return api_error('编辑状态已失效，请重新打开BOM后重试', 409)
-            prepared = _prepare_bom_items(items_data, existing_items=originals if identified else None, product_code=product_code)
+            prepared = _prepare_bom_items(items_data, existing_items=originals if identified else None,
+                                          product_code=product_code, quantity_only=quantity_only)
             if status == 'active':
                 _check_bom_cycle_for_product(
                     product_code,
@@ -538,9 +570,9 @@ def register_bom_routes(app):
 
             db.session.flush()
             db.session.expire(bom, ['items'])
-            if financial_change or bom.total_cost is None:
+            if financial_change or (bom.total_cost is None and not quantity_only):
                 bom.total_cost = round_to_2_decimals(sum(item.total_cost for item in final_items))
-            if not math.isfinite(bom.total_cost):
+            if bom.total_cost is not None and not math.isfinite(bom.total_cost):
                 raise ValueError('BOM成本计算超出允许范围')
             stage_document_response({'status': 'success', 'msg': '保存成功', 'id': bom.id, 'order_no': bom.bom_no})
             db.session.commit()
@@ -807,8 +839,11 @@ def register_bom_routes(app):
         if bom is None:
             return api_error('BOM已变化或正在保存，请刷新后重试', 409)
         try:
+            show_price = price_dimension_enabled()
             total_cost = calculate_bom_cost_value(bom)
             db.session.commit()
+            if not show_price:
+                return jsonify({'status': 'success', 'msg': '成本已更新'})
             return jsonify({'status': 'success', 'msg': f'成本已更新，总成本：{total_cost:.2f}', 'total_cost': total_cost})
         except Exception as e:
             db.session.rollback()

@@ -37,6 +37,9 @@ def money_case(request):
     w.db.session.commit()
     w.set_system_setting('location_management_enabled', '0')
     w.set_system_setting('price_dimension_enabled', '1')
+    # 首次幂等写入要重新开启事务，先提交夹具的开关，避免读事务回滚后意外关价。
+    w.db.session.commit()
+    assert w.price_dimension_enabled()
     result = SimpleNamespace(w=w, client=client, ids=ids, wh1=wh1.id, wh2=wh2.id,
                              warehouse=wh1.name, customer=customer.id)
     yield result

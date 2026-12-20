@@ -38,6 +38,7 @@ from core.audit import log_operation
 from core.responses import api_error
 from core.settings import (
     allow_negative_location_stock, allow_negative_stock, location_management_enabled,
+    price_dimension_enabled,
 )
 from models import (
     AdjustmentOrder, AdjustmentOrderItem, InventoryCheck, InventoryCheckScan, LocationInventory,
@@ -216,7 +217,9 @@ def register_adjustment_routes(app):
         # BUG-2026-10-17-015-F07：编辑页按调整单仓库口径展示库存。
         adj_warehouse, _wh_err = validate_inventory_warehouse(adjustment.warehouse or '')
         adj_stock_map = get_warehouse_stock_quantities(adj_warehouse) if adj_warehouse else {}
-        materials_json = [serialize_material_with_stock(m, adj_warehouse, adj_stock_map) for m in materials]
+        quantity_only = not price_dimension_enabled()
+        materials_json = [serialize_material_with_stock(m, adj_warehouse, adj_stock_map,
+                                                        quantity_only=quantity_only) for m in materials]
         units = Unit.query.order_by(Unit.name.asc()).all()
         units_json = [{'id': u.id, 'name': u.name} for u in units]
         # BUG-2026-08-02-015：调整单仓库必填，仅列出启用仓库并预选默认仓库

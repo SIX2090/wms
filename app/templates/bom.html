@@ -59,7 +59,7 @@
   {{ sort_th('版本', 'version', sort_by, sort_order) }}
   {{ sort_th('层级', 'level', sort_by, sort_order) }}
   {{ sort_th('状态', 'status', sort_by, sort_order) }}
-  <th>子件数</th>{{ sort_th('总成本', 'total_cost', sort_by, sort_order) }}
+  <th>子件数</th>{% if price_dimension_enabled %}{{ sort_th('总成本', 'total_cost', sort_by, sort_order) }}{% endif %}
   {{ sort_th('创建时间', 'created_at', sort_by, sort_order) }}<th>操作</th>
 </tr></thead><tbody>
 {% for bom in boms %}
@@ -68,7 +68,7 @@
   <td><a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener">{{ bom.bom_no }}</a></td>
   <td>{{ bom.product_code }}</td><td>{{ bom.product_name }}</td><td>{{ bom.version }}</td><td>{{ bom.level }}</td>
   <td><span class="badge {{ 'bg-success' if bom.status == 'active' else 'bg-secondary' }}">{{ '启用' if bom.status == 'active' else '停用' }}</span></td>
-  <td>{{ bom.materials|length }}</td><td class="text-end">{{ '%.2f'|format(bom.total_cost or 0) }}</td><td>{{ bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at and bom.created_at.strftime is defined else ((bom.created_at|string)[:16] if bom.created_at else '-') }}</td>
+  <td>{{ bom.materials|length }}</td>{% if price_dimension_enabled %}<td class="text-end">{{ '%.2f'|format(bom.total_cost or 0) }}</td>{% endif %}<td>{{ bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at and bom.created_at.strftime is defined else ((bom.created_at|string)[:16] if bom.created_at else '-') }}</td>
   <td class="bom-actions"><div class="wms-row-actions">
     <a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">{{ '编辑' if can_edit else '查看' }}</a>
     {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-secondary bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
@@ -89,7 +89,7 @@
     {% endif %}
   </div></td>
 </tr>
-{% else %}<tr><td colspan="{{ 11 if can_edit else 10 }}" class="text-center text-muted py-4">当前条件下没有BOM{% if can_edit %}，点击“新增BOM”开始录入{% endif %}</td></tr>{% endfor %}
+{% else %}<tr><td colspan="{{ (11 if can_edit else 10) - (0 if price_dimension_enabled else 1) }}" class="text-center text-muted py-4">当前条件下没有BOM{% if can_edit %}，点击“新增BOM”开始录入{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
 
 <!-- BOM 齐套试算与按套数下推领料弹窗 -->

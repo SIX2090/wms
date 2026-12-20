@@ -21,7 +21,10 @@ def payload(ids, **changes):
 
 
 def test_bom_save_updates_existing_rows_and_preserves_zero_cost(bom_case):
+    from app import set_system_setting
     client, ids = bom_case
+    set_system_setting('price_dimension_enabled', '1')
+    db.session.commit()
     response = document_post(client, '/bom/save_table', json=payload(ids))
     assert response.status_code == 200
     db.session.remove()
@@ -32,6 +35,12 @@ def test_bom_save_updates_existing_rows_and_preserves_zero_cost(bom_case):
     html = client.get(f"/bom/{ids['bom']}").get_data(as_text=True)
     items = read_config(html, 'docFormConfigData')['existingItems']
     assert items[0]['price'] == 0
+    set_system_setting('price_dimension_enabled', '0')
+    db.session.commit()
+    hidden = client.get(f"/bom/{ids['bom']}").get_data(as_text=True)
+    row = read_config(hidden, 'docFormConfigData')['existingItems'][0]
+    assert 'price' not in row and 'recorded_unit_cost' not in row
+    assert db.session.get(BOM, ids['bom']).items[0].unit_cost == 0
 
 
 def test_bom_new_duplicate_number_does_not_overwrite_existing(bom_case):

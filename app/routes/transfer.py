@@ -220,7 +220,16 @@ def register_transfer_routes(app):
             if not transfer.operator_id:
                 transfer.operator_id = current_user.id
             db.session.flush()
-            TransferOrderItem.query.filter_by(transfer_order_id=transfer.id).delete()
+            quantity_only = not price_dimension_enabled()
+            lines = TransferOrderItem.query.filter_by(transfer_order_id=transfer.id)
+            # 仅数量模式下原行不再下发价格。按本单行 ID 取回，兼容同物料不同价及零价。
+            originals = {str(row.id): row for row in lines.all()} if order_id and quantity_only else {}
+            legacy_ids = {}
+            if originals and not any('transfer_line_id' in row for row in items_data):
+                # 旧页不带行 ID。只能认领唯一同物料原行，不按顺序猜测。
+                for key, original in originals.items():
+                    legacy_ids.setdefault(original.material_id, []).append(key)
+            lines.delete()
 
             stock_by_material = get_warehouse_stock_quantities(from_wh_obj)
             required_by_material = {}
@@ -244,14 +253,33 @@ def register_transfer_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
                 required_by_material[material.id] = required
-                price = round_to_2_decimals(parse_float_value(item_data.get('price'), material.price or 0))
+                original = None
+                line_id = item_data.get('transfer_line_id')
+                if material.id in legacy_ids:
+                    keys = legacy_ids[material.id]
+                    if len(keys) != 1:
+                        db.session.rollback()
+                        return api_error('同物料有多条调拨明细，请刷新后重试', 409)
+                    line_id = keys[0]
+                if quantity_only and line_id is not None:
+                    original = originals.pop(str(line_id), None)
+                    if original is None:
+                        db.session.rollback()
+                        return api_error('调拨明细已变化，请刷新后重试', 409)
+                    if original.material_id != material.id:
+                        original = None
+                entered = None if quantity_only else item_data.get('price')
+                price = (original.price if original is not None and original.price is not None
+                         else round_to_2_decimals(parse_float_value(entered, material.price or 0)))
                 db.session.add(TransferOrderItem(
                     transfer_order_id=transfer.id,
                     material_id=material.id,
                     quantity=quantity,
                     unit_id=_clean_int(item_data.get('unit_id')) or material.unit_id,
                     price=price,
-                    amount=round_money_product(quantity, price),
+                    amount=(original.amount if original is not None and original.quantity == quantity
+                            and original.price == price and original.amount is not None
+                            else round_money_product(quantity, price)),
                     remark=(item_data.get('remark') or '').strip() or None
                 ))
 

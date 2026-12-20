@@ -302,6 +302,7 @@ def test_bom_two_decimal_requisition_preserves_recorded_cost(money_case):
 
 def test_bom_new_form_keeps_first_save_number_and_same_request_replay(money_case):
     c = money_case
+    assert c.w.price_dimension_enabled()
     payload = {'order_no': 'STALE-PREVIEW',
                'header': {'product_code': 'NEW', 'product_name': '合成新BOM', 'version': 'V1', 'status': 'active'},
                'items': [{'code': 'B-M', 'material_id': c.ids['material'], 'unit_id': c.ids['unit'], 'quantity': 1.15, 'price': 3.5}]}
@@ -313,6 +314,7 @@ def test_bom_new_form_keeps_first_save_number_and_same_request_replay(money_case
     c.w.db.session.remove()
     created = c.w.db.session.get(c.w.BOM, first.json['id'])
     assert c.w.BOM.query.count() == 2 and created.bom_no != 'STALE-PREVIEW'
+    assert c.w.price_dimension_enabled()
     assert created.total_cost == 4.03 and len(created.items) == 1
     unchanged_inventory(c)
 

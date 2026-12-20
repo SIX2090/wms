@@ -21089,6 +21089,19 @@ def _share_pdf_paragraph(value, style):
 
     return Paragraph(escape(_share_pdf_text(value)), style)
 
+def _share_quantity_summary(items):
+    from services.report_quantity_units import format_quantities
+
+    quantities = {}
+    for item in items:
+        unit = item.material.unit if item.material else None
+        name = (unit.name if unit else None) or '未设单位'
+        quantities[name] = quantities.get(name, 0) + (item.quantity or 0)
+    if len(quantities) > 1:
+        return format_quantities(quantities)
+    return _share_pdf_qty(next(iter(quantities.values()), 0))
+
+
 def _build_order_share_pdf(order, module_key):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_RIGHT
@@ -21142,8 +21155,8 @@ def _build_order_share_pdf(order, module_key):
     business_label = '用途' if is_in_order else '业务类型'
     business_value = order.purpose if is_in_order else (order.business_type or order.purpose)
     date_label = '入库日期' if is_in_order else '领料日期'
-    total_amount = sum((item.amount or 0) for item in order.items)
-    total_qty = sum((item.quantity or 0) for item in order.items)
+    show_price = price_dimension_enabled()
+    total_amount = sum((item.amount or 0) for item in order.items) if show_price else None
 
     story = [
         _share_pdf_paragraph(order_title, title_style),
@@ -21151,10 +21164,11 @@ def _build_order_share_pdf(order, module_key):
         Spacer(1, 4)
     ]
 
+    summary = ('总金额', _share_pdf_money(total_amount)) if show_price else ('明细行数', str(len(order.items)))
     info_rows = [
         ('单据编号', order.order_no, date_label, order.date, party_label, party_value),
         (business_label, business_value, '仓库', order.warehouse, '操作人', order.operator.username if order.operator else '-'),
-        ('总金额', _share_pdf_money(total_amount), '备注', order.remark, '创建时间', order.created_at),
+        (*summary, '备注', order.remark, '创建时间', order.created_at),
     ]
     info_data = []
     for row in info_rows:
@@ -21189,7 +21203,9 @@ def _build_order_share_pdf(order, module_key):
         _share_pdf_paragraph(detail_title, section_style),
     ])
 
-    headers = ['序', '物料编码', '物料名称', '规格', '单位', '当前库存', '数量', '单价', '金额']
+    headers = ['序', '物料编码', '物料名称', '规格', '单位', '当前库存', '数量']
+    if show_price:
+        headers.extend(['单价', '金额'])
     detail_data = [[_share_pdf_paragraph(label, base) for label in headers]]
     for index, item in enumerate(order.items, 1):
         material = item.material
@@ -21202,22 +21218,22 @@ def _build_order_share_pdf(order, module_key):
             _share_pdf_paragraph(unit_name, base),
             _share_pdf_paragraph(_share_pdf_qty(material.stock if material else 0), base),
             _share_pdf_paragraph(_share_pdf_qty(item.quantity), base),
-            _share_pdf_paragraph(_share_pdf_money(item.price), base),
-            _share_pdf_paragraph(_share_pdf_money(item.amount), base),
         ])
+        if show_price:
+            detail_data[-1].extend([
+                _share_pdf_paragraph(_share_pdf_money(item.price), base),
+                _share_pdf_paragraph(_share_pdf_money(item.amount), base),
+            ])
     if not order.items:
         detail_data.append([_share_pdf_paragraph('暂无明细', base)] + [''] * (len(headers) - 1))
-    detail_data.append([
-        '', '', '', '', '',
-        _share_pdf_paragraph('合计', base),
-        _share_pdf_paragraph(_share_pdf_qty(total_qty), base),
-        '',
-        _share_pdf_paragraph(_share_pdf_money(total_amount), base),
-    ])
+    summary_text = '合计  ' + _share_quantity_summary(order.items)
+    detail_data.append([_share_pdf_paragraph(summary_text, base)] + [''] * 6)
+    if show_price:
+        detail_data[-1].extend(['', _share_pdf_paragraph(_share_pdf_money(total_amount), base)])
 
     detail_table = Table(
         detail_data,
-        colWidths=[10 * mm, 26 * mm, 48 * mm, 42 * mm, 16 * mm, 25 * mm, 22 * mm, 24 * mm, 26 * mm],
+        colWidths=[10 * mm, 26 * mm, 48 * mm, 42 * mm, 16 * mm, 25 * mm, 22 * mm, 24 * mm, 26 * mm][:len(headers)],
         repeatRows=1
     )
     last_row = len(detail_data) - 1
@@ -21227,6 +21243,7 @@ def _build_order_share_pdf(order, module_key):
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#eef2ff')),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#111827')),
         ('BACKGROUND', (0, last_row), (-1, last_row), colors.HexColor('#fff7ed')),
+        ('SPAN', (0, last_row), (6, last_row)),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('ALIGN', (0, 0), (0, -1), 'CENTER'),
         ('ALIGN', (5, 1), (-1, -1), 'RIGHT'),
@@ -21333,11 +21350,14 @@ def _build_order_share_image(order, module_key):
     business_label = '用途' if is_in_order else '业务类型'
     business_value = order.purpose if is_in_order else (order.business_type or order.purpose)
     date_label = '入库日期' if is_in_order else '领料日期'
-    total_amount = sum((item.amount or 0) for item in order.items)
-    total_qty = sum((item.quantity or 0) for item in order.items)
+    show_price = price_dimension_enabled()
+    total_amount = sum((item.amount or 0) for item in order.items) if show_price else None
 
-    col_widths = [48, 118, 210, 214, 66, 110, 92, 110, 120]
-    headers = ['序', '物料编码', '物料名称', '规格', '单位', '当前库存', '数量', '单价', '金额']
+    col_widths = ([48, 118, 210, 214, 66, 110, 92, 110, 120] if show_price
+                  else [48, 168, 300, 304, 66, 110, 92])
+    headers = ['序', '物料编码', '物料名称', '规格', '单位', '当前库存', '数量']
+    if show_price:
+        headers.extend(['单价', '金额'])
     line_height = 24
     rows = []
     for index, item in enumerate(order.items, 1):
@@ -21351,22 +21371,28 @@ def _build_order_share_image(order, module_key):
             unit_name,
             _share_pdf_qty(material.stock if material else 0),
             _share_pdf_qty(item.quantity),
-            _share_pdf_money(item.price),
-            _share_pdf_money(item.amount),
         ]
+        if show_price:
+            raw_values.extend([_share_pdf_money(item.price), _share_pdf_money(item.amount)])
         wrapped = []
         for col_index, value in enumerate(raw_values):
             available = col_widths[col_index] - 16
             max_lines = 2 if col_index in (2, 3) else 1
+            if col_index == 4:
+                max_lines = max(1, len(str(value)))
             wrapped.append(_wrap_image_text(draw, value, table_font, available, max_lines=max_lines))
         row_height = max(54, 18 + max(len(lines) for lines in wrapped) * line_height)
         rows.append((wrapped, row_height))
     if not rows:
-        rows.append(([['暂无明细']] + [['']] * 8, 58))
+        rows.append(([['暂无明细']] + [['']] * (len(headers) - 1), 58))
 
     header_height = 118
     info_height = 210
-    table_height = 52 + sum(row[1] for row in rows) + 58
+    summary_text = '合计  ' + _share_quantity_summary(order.items)
+    summary_lines = _wrap_image_text(draw, summary_text, table_bold, sum(col_widths[:7]) - 32,
+                                     max_lines=len(summary_text))
+    summary_height = max(58, 30 + len(summary_lines) * line_height)
+    table_height = 58 + 52 + sum(row[1] for row in rows) + summary_height
     footer_height = 54
     height = margin + header_height + 28 + info_height + 28 + table_height + footer_height
 
@@ -21396,7 +21422,7 @@ def _build_order_share_image(order, module_key):
         (business_label, business_value),
         ('仓库', order.warehouse),
         ('操作人', order.operator.username if order.operator else '-'),
-        ('总金额', _share_pdf_money(total_amount)),
+        ('总金额', _share_pdf_money(total_amount)) if show_price else ('明细行数', str(len(order.items))),
         ('备注', order.remark),
         ('创建时间', order.created_at),
     ]
@@ -21414,7 +21440,7 @@ def _build_order_share_image(order, module_key):
 
     rounded_box(margin, y, width - margin, y + table_height, 'white', '#dbe3ef', radius=18)
     draw.text((margin + 28, y + 18), f'{detail_title}  共 {len(order.items)} 项', font=section_font, fill='#111827')
-    table_x = margin + 20
+    table_x = margin
     table_y = y + 58
     table_w = sum(col_widths)
     draw.rectangle((table_x, table_y, table_x + table_w, table_y + 52), fill='#eef2ff', outline='#c7d2fe')
@@ -21441,15 +21467,14 @@ def _build_order_share_image(order, module_key):
             x += col_widths[col_index]
         row_y += row_height
 
-    draw.rectangle((table_x, row_y, table_x + table_w, row_y + 58), fill='#fff7ed', outline='#fdba74')
-    total_label = '合计'
-    draw.text((table_x + sum(col_widths[:5]) + 20, row_y + 18), total_label, font=table_bold, fill='#111827')
-    qty_text = _share_pdf_qty(total_qty)
-    amount_text = _share_pdf_money(total_amount)
-    qty_x = table_x + sum(col_widths[:7]) - 8 - _image_text_width(draw, qty_text, table_bold)
-    amount_x = table_x + table_w - 8 - _image_text_width(draw, amount_text, amount_font)
-    draw.text((qty_x, row_y + 18), qty_text, font=table_bold, fill='#111827')
-    draw.text((amount_x, row_y + 18), amount_text, font=amount_font, fill='#dc2626')
+    draw.rectangle((table_x, row_y, table_x + table_w, row_y + summary_height), fill='#fff7ed', outline='#fdba74')
+    for i, text in enumerate(summary_lines):
+        qty_x = table_x + sum(col_widths[:7]) - 8 - _image_text_width(draw, text, table_bold)
+        draw.text((qty_x, row_y + 18 + i * line_height), text, font=table_bold, fill='#111827')
+    if show_price:
+        amount_text = _share_pdf_money(total_amount)
+        amount_x = table_x + table_w - 8 - _image_text_width(draw, amount_text, amount_font)
+        draw.text((amount_x, row_y + 18), amount_text, font=amount_font, fill='#dc2626')
     y += table_height + 18
 
     footer = f'生成时间：{datetime.now().strftime("%Y-%m-%d %H:%M")}    仓库管理系统'

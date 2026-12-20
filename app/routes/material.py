@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from flask import current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 from sqlalchemy.orm import joinedload
 
 from db import db
@@ -665,7 +665,8 @@ def register_material_routes(
                 'reorder_point': material.reorder_point or 0,
                 'expiry_date': material.expiry_date.strftime('%Y-%m-%d') if material.expiry_date else '',
                 'alert_days': material.alert_days or 30,
-                'price': material.price or 0,
+                **({'price': material.price or 0}
+                   if current_user.role in ('admin', 'warehouse') or price_dimension_enabled() else {}),
                 'remark': material.remark or '',
                 'image': material.image or ''
             }

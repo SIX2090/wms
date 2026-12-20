@@ -6,7 +6,7 @@ from flask import render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.orm import joinedload
 
-from core.settings import location_management_enabled
+from core.settings import location_management_enabled, price_dimension_enabled
 from db import db
 from models import AdjustmentOrder, BOM, InventoryCheckScan, InventoryCheckScanItem, Material, Unit
 from services.document_contracts import document_terms
@@ -14,6 +14,7 @@ from services.document_line_values import _clean_int
 from services.material_lookup import material_selectable_filter
 from services.material_payloads import serialize_material_with_stock
 from services.order_numbering import generate_order_no
+from services.price_visibility import filter_price_keys
 from services.stock_primitives import (
     get_active_warehouses, get_default_warehouse, get_warehouse_stock_quantities,
     resolve_inventory_warehouse_id,
@@ -25,6 +26,9 @@ from utils import serialize_material, STOCK_COMPARE_EPSILON
 def _material_line_data(item, quantity=None, extra=None):
     material = item.material
     unit = getattr(item, 'unit', None) or (material.unit if material and material.unit else None)
+    price = getattr(item, 'price', None)
+    if price is None and material:
+        price = material.price
     data = {
         'id': item.id,
         'material_id': item.material_id,
@@ -35,13 +39,15 @@ def _material_line_data(item, quantity=None, extra=None):
         'unit': unit.name if unit else '',
         'stock': float(material.stock or 0) if material else 0,
         'quantity': float(quantity if quantity is not None else (getattr(item, 'quantity', 0) or 0)),
-        'price': float(getattr(item, 'price', 0) or (material.price if material else 0) or 0),
+        'price': float(price or 0),
         'amount': float(getattr(item, 'amount', 0) or 0),
         'remark': getattr(item, 'remark', '') or '',
     }
     if extra:
         data.update(extra)
-    return data
+    return filter_price_keys(data, expose=price_dimension_enabled(), keys=(
+        'price', 'amount', 'unit_cost', 'total_cost', 'recorded_unit_cost', 'recorded_total_cost',
+    ))
 
 
 def _document_materials_json(warehouse=None, scoped=False, include_inactive=True, include_ids=None, limit=500):
@@ -57,8 +63,10 @@ def _document_materials_json(warehouse=None, scoped=False, include_inactive=True
             extra = Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(missing_ids)).all()
             materials = sorted(materials + extra, key=lambda m: (m.code or ''))
     stock_map = get_warehouse_stock_quantities(warehouse) if warehouse else None
-    rows = [serialize_material_with_stock(material, warehouse, stock_map) if warehouse
-            else serialize_material(material) for material in materials]
+    quantity_only = not price_dimension_enabled()
+    rows = [serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
+            if warehouse else serialize_material(material, quantity_only=quantity_only)
+            for material in materials]
     if scoped and warehouse is None:
         for row in rows:
             row['stock'] = 0
