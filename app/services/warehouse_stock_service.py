@@ -440,7 +440,13 @@ def _reverse_recorded_order_stock(order):
             if any(location.location != legacy_position for location,_current,_delta in location_changes):
                 # 仓编码/改名时旧入口的默认位可能与原流水保存的占位键不同。
                 use_original_path = False
-        plans.append((material,before,delta,warehouse,location_changes))
+        # 原量反提只沿用已核实且与全部原流水一致的单一库位。历史仓名占位仍走原口径。
+        movement_location = warehouse.name
+        if len(location_changes) == 1:
+            position = location_changes[0][0].location
+            if all((row.location or '').strip() == position for row in source):
+                movement_location = position
+        plans.append((material,before,delta,warehouse,location_changes,movement_location))
     if location_on and any(value != 0 for values in closed.values() for value in values):
         # 普通入/出库流水的location保存仓名，不是带语义标记的原bin。
         # 闭合记录净零、当前单头或当前库位唯一都不证明旧的逐位净零。
@@ -451,7 +457,7 @@ def _reverse_recorded_order_stock(order):
         # 落账且原仓/库位/数量均匹配，才交还既有逐行规范回退语义。
         return None
     # 全单先完成来源、位置和数量核验，任何拒绝都不能留下半张单的增量。
-    for material,before,delta,warehouse,location_changes in plans:
+    for material,before,delta,warehouse,location_changes,movement_location in plans:
         result=db.session.execute(update(Material).where(Material.id==material.id,
             Material.stock==before).values(stock=Material.stock+delta))
         if result.rowcount!=1:
@@ -463,7 +469,7 @@ def _reverse_recorded_order_stock(order):
                 return False, '库位库存已变化，请回滚并刷新后重试'
             db.session.expire(location,['quantity'])
         add_stock_transaction(material,delta,transaction_type,reference_type=source_type,
-            reference_id=order.id,warehouse=warehouse,location=warehouse.name,remark='历史原数量反提交')
+            reference_id=order.id,warehouse=warehouse,location=movement_location,remark='历史原数量反提交')
         db.session.expire(material,['stock'])
     db.session.flush()
     return True, ''
