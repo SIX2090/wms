@@ -226,13 +226,15 @@ def register_transfer_routes(app):
             originals = {str(row.id): row for row in lines.all()} if order_id and quantity_only else {}
             legacy_ids = {}
             if originals and not any('transfer_line_id' in row for row in items_data):
-                # 旧页不带行 ID。只能认领唯一同物料原行，不按顺序猜测。
+                # 旧页整单都不带行 ID。按物料收集本单旧行，不能按提交顺序猜测。
                 for key, original in originals.items():
                     legacy_ids.setdefault(original.material_id, []).append(key)
             lines.delete()
 
             stock_by_material = get_warehouse_stock_quantities(from_wh_obj)
             required_by_material = {}
+            prepared = []
+            legacy_rows = {}
             for item_data in items_data:
                 material = _material_from_payload(item_data)
                 if not material:
@@ -253,14 +255,25 @@ def register_transfer_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
                 required_by_material[material.id] = required
-                original = None
-                line_id = item_data.get('transfer_line_id')
                 if material.id in legacy_ids:
-                    keys = legacy_ids[material.id]
-                    if len(keys) != 1:
-                        db.session.rollback()
-                        return api_error('同物料有多条调拨明细，请刷新后重试', 409)
-                    line_id = keys[0]
+                    legacy_rows.setdefault(material.id, []).append((len(prepared), quantity))
+                prepared.append((item_data, material, quantity))
+
+            legacy_matches = {}
+            for material_id, candidates in legacy_rows.items():
+                keys = legacy_ids[material_id]
+                # 一对一允许修改数量。追加同物料时，仅唯一同量行继承旧价。
+                if len(keys) == 1 and len(candidates) > 1:
+                    old_quantity = originals[keys[0]].quantity
+                    candidates = [row for row in candidates if row[1] == old_quantity]
+                if len(keys) != 1 or len(candidates) != 1:
+                    db.session.rollback()
+                    return api_error('同物料有多条调拨明细，请刷新后重试', 409)
+                legacy_matches[candidates[0][0]] = keys[0]
+
+            for index, (item_data, material, quantity) in enumerate(prepared):
+                original = None
+                line_id = item_data.get('transfer_line_id', legacy_matches.get(index))
                 if quantity_only and line_id is not None:
                     original = originals.pop(str(line_id), None)
                     if original is None:

@@ -252,3 +252,40 @@ def test_quantity_transfer_legacy_unique_match_and_material_change(price_docs):
     row = w.TransferOrderItem.query.one()
     assert (row.material.code, row.price, row.amount) == ('B-NEW', 8.12, 8.12)
     unchanged_inventory(c)
+
+
+@pytest.mark.parametrize('original_price,quantities,error', [
+    (29.42, [1, 4], None),
+    (0, [4, 1], None),
+    (29.42, [2, 1, 2], None),
+    (29.42, [5, 1], '库存不足'),
+    (0, [1, 5], '库存不足'),
+    (29.42, [1, 1], '刷新'),
+    (29.42, [0.3, 0.7], '刷新'),
+])
+def test_quantity_transfer_legacy_append_same_material(price_docs, original_price, quantities, error):
+    c = price_docs
+    w.set_system_setting('allow_negative_stock', '0')
+    _set_prices(False)
+    initial = w.db.session.get(w.TransferOrder, c.ids['transfer'])
+    w.db.session.delete(next(row for row in initial.items if row.price != original_price))
+    w.db.session.commit()
+    payload = dict(order_id=initial.id, header=dict(from_warehouse=initial.from_warehouse,
+                                                   to_warehouse=initial.to_warehouse, remark='旧页追加'),
+                   items=[dict(code='B-M', quantity=qty, price=123.45) for qty in quantities])
+    response = document_post(c.client, '/transfer/save_table', json=payload)
+    w.db.session.remove()
+    saved = w.db.session.get(w.TransferOrder, c.ids['transfer'])
+    values = [(row.quantity, row.price, row.amount) for row in sorted(saved.items, key=lambda row: row.id)]
+    if error:
+        assert response.json['status'] == 'error' and error in response.json['msg'], response.json
+        if error == '刷新':
+            assert response.status_code == 409
+        assert not saved.remark and values == [(1, original_price, original_price)]
+    else:
+        assert response.status_code == 200 and response.json['status'] == 'success', response.json
+        assert saved.remark == '旧页追加'
+        assert values == [(1, original_price, original_price) if qty == 1
+                          else (qty, 77.77, round(qty * 77.77, 2)) for qty in quantities]
+    assert saved.status == 'pending'
+    unchanged_inventory(c)
