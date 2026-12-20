@@ -31,6 +31,16 @@ for layout in ("plain", "report", "dynamic"):
         ["node", str(ROOT / "tests/frontend_field_settings_runtime.cjs"), str(ROOT), f"business-columns-{layout}"],
         check=True, timeout=25,
     )
+for scenario in ("document-head-picking", "document-head-purchase", "document-head-purchase-checked", "document-summary-footer"):
+    subprocess.run(
+        ["node", str(ROOT / "tests/frontend_field_settings_runtime.cjs"), str(ROOT), scenario],
+        check=True, timeout=25,
+    )
+for scenario in ("material", "material-mobile", "bom"):
+    subprocess.run(
+        ["node", str(ROOT / "tests/frontend_adapter_labels_runtime.cjs"), str(ROOT), scenario],
+        check=True, timeout=25,
+    )
 require("MutationObserver" in JS, "动态新增明细行自动应用设置")
 require("prepareTable" in JS and "column_" in JS, "未标注列键的旧单据自动兼容")
 require("[hidden]{display:none!important}" in CSS, "弹窗关闭状态可靠")

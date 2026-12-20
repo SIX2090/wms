@@ -51,7 +51,7 @@
   </div>
   <div class="table-responsive"><table data-wms-doc-primary-grid class="table"><thead><tr><th>物料编码</th><th>名称</th><th>数量</th>{% if show_price %}<th>含税单价</th><th>税率</th><th>含税金额</th>{% endif %}</tr></thead>
     <tbody>{% for row in quote.items %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.quantity|quantity }}</td>{% if show_price %}<td>{{ row.price }}</td><td>{{ (row.tax_rate * 100)|round(2) }}%</td><td>{{ '%.2f'|format(row.amount) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
-  {% if quote.notes %}<p>条款备注 {{ quote.notes }}</p>{% endif %}
+  {% if quote.notes %}<p><span data-wms-note-label>条款备注</span> {{ quote.notes }}</p>{% endif %}
   </form>
   {% else %}<p>启用价格显示后可填写报价。</p>{% endif %}
   <div role="status" class="text-danger mt-2" data-quote-error></div>

@@ -28,7 +28,9 @@
 .wms-field-settings__btn{height:32px;min-width:76px;border:1px solid #9da9b6;background:#fff;padding:0 14px}
 .wms-field-settings__btn.primary{background:#1769aa;border-color:#1769aa;color:#fff}
 .wms-field-settings-backdrop[hidden],.wms-field-settings__move[hidden],.wms-field-settings__options[hidden],
-.wms-field-column-hidden,.wms-field-region-hidden,.wms-field-settings__tab[hidden]{display:none!important}
+/* 草稿可在栏目初始化后恢复勾选；不得把已启用的联动出库或已停用的部门藏起来。 */
+.wms-field-column-hidden,.wms-field-region-hidden:not(:is(:has(#autoPushRequisition:checked),:has(select[name=department_id] option:checked[disabled]:not([value=""])))),.wms-field-settings__tab[hidden]{display:none!important}
+.quantity-summary:has(> [data-wms-field-summary]):not(:has(> :not(.wms-field-region-hidden))){display:none}
 @media(max-width:640px){
     .wms-field-settings-backdrop{padding:8px}
     .wms-field-settings{width:100%;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);height:92vh}

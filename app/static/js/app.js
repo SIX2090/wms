@@ -1026,7 +1026,9 @@ function setupDynamicDetailColumnControls(config) {
 
     const syncFooterLabel = function() {
         const footerRow = table.querySelector('tfoot tr[data-total-row="true"]');
-        if (!footerRow) return;
+        if (!footerRow || !Array.from(footerRow.children).some(cell => cell.dataset.columnKey === 'amount')) return;
+        // 保留栏目设置已绑定的标题节点。不可把用户输入的别名作为 HTML 解析。
+        const savedCaption = footerRow.querySelector?.('[data-total-label-cell] strong[data-wms-caption-text]');
         const labelHtml = footerRow.dataset.totalLabel || '<strong>合计：</strong>';
         Array.from(footerRow.children).forEach(function(cell) {
             if (cell.dataset.totalLabelCell === 'true') {
@@ -1041,7 +1043,8 @@ function setupDynamicDetailColumnControls(config) {
         });
         const labelCell = cells[amountIndex > 0 ? amountIndex - 1 : 0];
         if (labelCell && labelCell.dataset.columnKey !== 'amount') {
-            labelCell.innerHTML = labelHtml;
+            if (savedCaption) labelCell.replaceChildren(savedCaption);
+            else labelCell.innerHTML = labelHtml;
             labelCell.classList.add('text-end');
             labelCell.dataset.totalLabelCell = 'true';
         }

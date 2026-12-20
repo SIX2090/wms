@@ -387,7 +387,7 @@
             {% block return_actions %}{% endblock %}
             {% elif not reading %}
             <div class="quantity-summary wms-sticky-summary border-top px-3 py-2 bg-warning-subtle text-end" style="position:sticky;bottom:0;z-index:2;" data-quantity-summary="materialTable" data-quantity-selector=".material-qty" data-material-selector="{{ '.material-name' if is_product_in else '.material-code' }}">
-                <span class="me-3 text-muted">有效行数：<strong id="stickyLineCount" class="text-dark">0</strong> 行</span>
+                <span class="me-3 text-muted" data-wms-field-summary="lines">有效行数：<strong id="stickyLineCount" class="text-dark">0</strong><span> 行</span></span>
                 <span data-wms-field-summary="quantity">数量合计：<strong data-quantity-value aria-live="polite">0.00</strong></span>
                 {% if price_dimension_enabled %}<span data-wms-field-summary="amount" class="ms-3 wms-price-col">金额合计：<strong id="stickyTotalAmount" class="text-danger">¥0.00</strong></span>{% endif %}
             </div>

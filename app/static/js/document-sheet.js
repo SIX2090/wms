@@ -186,7 +186,7 @@
         subcontract_receive:'收货单号 收货日期 委外加工单 仓库 加工厂商 库位 备注'
     };
     function fieldKey(label) {
-        const text = label.textContent.replace(/[：:*\s]/g,'').replace('（可选）','');
+        const text = (label.dataset.wmsFieldOriginalLabel || label.textContent).replace(/[：:*\s]/g,'').replace('（可选）','');
         return ({采购单号:'单据编号',订单编号:'单据编号',出库日期:'日期',入库日期:'日期',
             期望到货日期:'期望到货',原销售出库单:'原销售出库'})[text] || text;
     }

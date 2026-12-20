@@ -80,12 +80,75 @@ function fixture(options = {}) {
     Object.defineProperty(table, 'rows', {get: () => [header, ...body.children]});
     table.querySelector = selector => selector === 'thead tr' ? header : selector === 'tbody' ? body : selector.startsWith('thead th[') ? header.children.find(item => item.dataset.columnKey === selector.match(/="([^"]+)"/)[1]) : null;
     table.querySelectorAll = selector => selector === 'thead th[data-column-key]' ? header.children : selector === 'tbody tr, tfoot tr' ? body.children : selector.startsWith('[data-column-key=') ? table.rows.flatMap(row => row.children).filter(item => item.dataset.columnKey === selector.match(/="([^"]+)"/)[1]) : [];
+    // Mirror the [data-sheet-fields] groups in in_order_add.html and out_order_add.html.
+    // Use the real extraColumns, dialog handlers and persistence through table.closest().
+    const fields = {}, totals = {};
+    if (options.sheet) {
+        const form = new Element('form'), group = new Element('div');
+        table.closest = selector => selector.includes('form[data-sheet-form]') ? form : null;
+        table.dataset.sheetColumns = options.sheet;
+        form.querySelectorAll = selector => selector.includes('[data-sheet-fields]') ? Object.values(fields).map(field => field.label) : [];
+        function field(name, title, attrs = {}) {
+            const node = group.appendChild(new Element('div'));
+            const label = node.appendChild(new Element('label'));
+            const control = node.appendChild(new Element(attrs.tag || 'input'));
+            Object.assign(control, {name, type: 'text', required: false}, attrs);
+            if (control.id) label.setAttribute('for', control.id);
+            label.classList.add(control.type === 'checkbox' ? 'form-check-label' : 'form-label');
+            const text = {nodeType: 3, textContent: title, get nodeValue() { return this.textContent; }, set nodeValue(v) { this.textContent = v; }};
+            label.childNodes = [text];
+            if (control.required) {
+                const star = label.appendChild(new Element('span'));
+                star.textContent = '*';
+                label.childNodes.push(star);
+            }
+            Object.defineProperty(label, 'textContent', {get: () => label.childNodes.map(n => n.textContent).join('')});
+            label.closest = selector => selector === '[data-sheet-fields] > *' ? node : null;
+            label.querySelector = selector => selector === 'span' ? label.children[0] : null;
+            node.querySelectorAll = selector => selector.includes('label') ? [label] : selector.includes('input') ? [control] : [];
+            node.querySelector = selector => node.querySelectorAll(selector)[0] || null;
+            fields[name || title] = {node, label, control, title};
+        }
+        if (options.totals) {
+            field('remark', '备注', {tag:'textarea', value:'原始内容'});
+            const marker = new Element('span'), strong = marker.appendChild(new Element('strong'));
+            marker.childNodes = [{nodeType:3, textContent:'数量合计：'}, strong];
+            marker.dataset.wmsFieldSummary = 'quantity';
+            strong.textContent = '5.25';
+            strong.setAttribute('aria-live', 'polite');
+            totals.marker = marker;
+            const initial = form.querySelectorAll;
+            form.querySelectorAll = selector => selector === '[data-wms-field-summary]' ? [marker] : initial(selector);
+            const section = table.tFoot = new Element('tfoot');
+            const title = section.appendChild(new Element('td'));
+            const qty = section.appendChild(new Element('td'));
+            qty.textContent = '5.25'; qty.id = 'totalQty';
+            title.childNodes = [{nodeType:3, textContent:'合计：'}];
+            Object.defineProperty(title,'textContent',{get:()=>title.childNodes[0].textContent});
+            title.querySelector = qty.querySelector = () => null;
+            section.querySelectorAll = selector => selector === 'td,th' ? [title, qty] : [];
+            section.querySelector = selector => selector === '#totalQty' ? qty : null;
+            Object.assign(totals, {title, qty, section});
+        }
+        field('', '单据编号', {readOnly: true, value: 'DOC001'});
+        field('date', '日期', {type: 'date'});
+        field('warehouse_id', '仓库 ', {tag: 'select', required: true});
+        field('location', '库位 ', {required: true});
+        if (options.sheet === 'picking') {
+            field('department_id', '领料部门', {tag: 'select'});
+            field('picker', '领料人', {id: 'pickerInput', value: '示例员工'});
+            field('contract_no', '合同编号', {id: 'headerContractNo'});
+            field('project_name', '工程名称', {id: 'headerProjectName'});
+        } else {
+            field('auto_push_requisition', '入库时同时完成领料出库', {type: 'checkbox', id: 'autoPushRequisition', checked: !!options.checked, value: '1'});
+        }
+    }
     const controls = {}, closeButtons = [new Element('button'), new Element('button')];
     for (const key of ['search', 'ok', 'reset', 'locate']) controls[key] = new Element(key === 'search' ? 'input' : 'button');
     controls.moveBox = new Element('div');
     const moves = ['top', 'up', 'down', 'bottom'].map(direction => { const button = new Element('button'); button.dataset.fsMove = direction; return button; });
-    const tabs = ['header', 'detail', 'footer'].map(name => { const tab = new Element('button'); tab.dataset.fsTab = name; return tab; });
-    const panels = ['header', 'detail', 'footer'].map(name => { const panel = new Element('div'); panel.dataset.fsPanel = name; return panel; });
+    const tabs = ['head', 'detail', 'summary', 'foot'].map(name => { const tab = new Element('button'); tab.dataset.fsTab = name; return tab; });
+    const panels = ['detail'].map(name => { const panel = new Element('div'); panel.dataset.fsPanel = name; return panel; });
     const settingsBody = new Element('tbody'); settingsBody.querySelectorAll = () => settingsBody.children;
     function settingsRow() {
         const row = new Element('tr'), text = new Element('input'), checkbox = new Element('input');
@@ -95,7 +158,7 @@ function fixture(options = {}) {
     }
     function makeHost() {
         const result = new Element('div');
-        result.querySelector = selector => selector === '[data-fs-body]' ? settingsBody : selector === '[data-fs-tab="detail"]' ? tabs[1] : selector === '.wms-field-settings__move' ? controls.moveBox : selector.startsWith('[data-fs-body] tr[data-key=') ? settingsBody.children.find(row => row.dataset.key === selector.match(/="([^"]+)"/)[1]) : selector.includes('tr.selected') ? settingsBody.children.find(row => row.classes.has('selected')) : controls[(selector.match(/^\[data-fs-(.+)\]$/) || [])[1]];
+        result.querySelector = selector => selector === '[data-fs-body]' ? settingsBody : selector.startsWith('[data-fs-tab=') ? tabs.find(tab => selector.includes(tab.dataset.fsTab)) : selector === '.wms-field-settings__move' ? controls.moveBox : selector.startsWith('[data-fs-body] tr[data-key=') ? settingsBody.children.find(row => row.dataset.key === selector.match(/="([^"]+)"/)[1]) : selector.includes('tr.selected') ? settingsBody.children.find(row => row.classes.has('selected')) : controls[(selector.match(/^\[data-fs-(.+)\]$/) || [])[1]];
         result.querySelectorAll = selector => selector === '[data-fs-close]' ? closeButtons : selector === '[data-fs-tab]' ? tabs : selector === '[data-fs-panel]' ? panels : selector === '[data-fs-move]' ? moves : [];
         return result;
     }
@@ -112,7 +175,7 @@ function fixture(options = {}) {
         addEventListener: (type, handler) => (listeners[type] ||= []).push(handler)
     };
     const ctx = {
-        document, location: {pathname: '/isolated'}, CSS: {escape: value => value}, Node: {ELEMENT_NODE: 1}, console,
+        document, location: {pathname: '/isolated'}, CSS: {escape: value => value}, Node: {ELEMENT_NODE: 1, TEXT_NODE: 3}, console,
         localStorage: {
             getItem: key => store.has(key) ? store.get(key) : null,
             setItem(key, value) { writes.push({op: 'set', key, value}); store.set(key, value); },
@@ -144,10 +207,156 @@ function fixture(options = {}) {
     const dynamic = () => ctx.setupDynamicDetailColumnControls({tableSelector: table, orderKey: 'own-order', widthKey: 'own-width', lockedColumns: options.locked || []});
     function flush(added = []) { for (const observer of observers) observer.handler([{type: 'childList', addedNodes: added}]); }
     const clickToolbar = () => (listeners.click || []).forEach(handler => handler({target: button, preventDefault() {}, stopImmediatePropagation() {}}));
-    return {ctx, store, writes, table, header, body, controls, fieldKey, initialize, order, bodyOrder, labels, open, reset, ok, cancel, rename, move, dynamic, flush, addRow, cell, rowOf, clickToolbar, button};
+    return {fields, totals, tabs, openHead: () => { assert.equal(tabs[0].hidden, false); tabs[0].click(); }, ctx, store, writes, table, header, body, controls, fieldKey, initialize, order, bodyOrder, labels, open, reset, ok, cancel, rename, move, dynamic, flush, addRow, cell, rowOf, clickToolbar, button};
+}
+
+function documentHead(sheet, checked) {
+    const store = new Map();
+    const optional = sheet === 'picking' ? ['department_id', 'picker', 'contract_no', 'project_name'] : ['auto_push_requisition'];
+    const name = sheet === 'picking' ? 'picker' : 'auto_push_requisition';
+    const key = 'head:' + name;
+    const alias = sheet === 'picking' ? '领用人' : '同步领料';
+    function load(checked = false) {
+        const f = fixture({sheet, store, checked});
+        f.initialize();
+        return f;
+    }
+    let f = load();
+    const field = () => f.fields[name];
+    const hidden = () => field().node.classList.contains('wms-field-region-hidden');
+    const input = (name, type) => {
+        const row = f.rowOf('head:' + name);
+        assert.ok(row, 'missing document header: ' + name);
+        return row.querySelector('input[type=' + type + ']');
+    };
+    function open() {
+        f.open();
+        f.openHead();
+        for (const locked of ['单据编号', 'date', 'warehouse_id', 'location']) {
+            const box = input(locked, 'checkbox');
+            assert.equal(box.disabled, true, locked + ' must stay visible');
+            assert.equal(box.checked, true);
+        }
+    }
+    function hide() {
+        const box = input(name, 'checkbox');
+        assert.equal(box.disabled, false, name + ' must allow hiding');
+        box.checked = false;
+        box.handlers.change.forEach(handler => handler.call(box));
+    }
+    open();
+    for (const k of optional) {
+        assert.equal(input(k, 'checkbox').disabled, false, k + ' must allow hiding');
+        assert.equal(input(k, 'text').disabled, false, k + ' must allow renaming');
+    }
+    const original = field().title;
+    const target = field().control;
+    f.rename(key, alias); hide(); f.cancel('button');
+    assert.equal(f.writes.length, 0);
+    assert.equal(hidden(), false);
+    assert.equal(field().label.textContent, original);
+
+    // A rename alone must mark the header dirty without a detail edit or checkbox change.
+    open();
+    assert.equal(input(name, 'text').value, original);
+    assert.equal(input(name, 'checkbox').checked, true);
+    f.rename(key, alias); f.ok();
+    assert.equal(field().label.textContent, alias);
+    assert.equal(field().label.getAttribute('for'), target.id);
+    assert.equal(f.fields.warehouse_id.label.textContent, '仓库 *');
+    assert.equal(field().control, target);
+    assert.equal(target.value, sheet === 'picking' ? '示例员工' : '1');
+    open();
+    assert.equal(input(name, 'text').value, alias);
+    hide(); f.ok();
+    assert.equal(hidden(), true);
+    if (checked) {
+        // A saved preference must not conceal a business action already enabled by the form.
+        f = load(true);
+        assert.equal(hidden(), false);
+        open();
+        assert.equal(input(name, 'checkbox').disabled, true);
+        assert.equal(input(name, 'checkbox').checked, true);
+        assert.equal(field().control.checked, true);
+        return;
+    }
+    f = load();
+    assert.equal(hidden(), true);
+    assert.equal(field().label.textContent, alias);
+    open();
+    assert.equal(input(name, 'checkbox').checked, false);
+    assert.equal(input(name, 'text').value, alias);
+    f.reset(); f.cancel('escape');
+    assert.equal(hidden(), true);
+    assert.equal(field().label.textContent, alias);
+    open(); f.reset(); f.ok();
+    assert.equal(hidden(), false);
+    assert.equal(field().label.textContent, original);
+    f = load();
+    open();
+    assert.equal(input(name, 'checkbox').checked, true);
+    assert.equal(input(name, 'text').value, original);
+    assert.equal(field().label.textContent, original);
 }
 
 function run() {
+    if (scenario === 'document-summary-footer') {
+        const store = new Map();
+        function load() {
+            const f = fixture({sheet:'picking', totals:true, store});
+            f.initialize();
+            return f;
+        }
+        let f = load();
+        function open(tab) {
+            f.open(); f.tabs[tab].click();
+        }
+        function hide(key) {
+            const box = f.rowOf(key).querySelector('input[type=checkbox]');
+            assert.equal(box.disabled, false);
+            assert.equal(box.checked, true);
+            box.checked = false;
+            box.handlers.change.forEach(fn => fn.call(box));
+        }
+        function edit(key, alias) {
+            assert.equal(f.rowOf(key).querySelector('input[type=text]').disabled, false);
+            f.rename(key, alias);
+        }
+        const hidden = node => node.classList.contains('wms-field-region-hidden');
+        const summary = 'summary:quantity', total = 'summary:totals', note = 'foot:remark';
+        const strong = f.totals.marker.children[0];
+        open(2); edit(summary, '小计'); hide(total); f.cancel('button');
+        assert.equal(f.writes.length, 0);
+        assert.equal(f.totals.marker.childNodes[0].textContent,'数量合计：');
+        open(2); edit(summary, '申请数'); edit(total, '核对数'); hide(summary); hide(total);
+        f.tabs[3].click(); edit(note, '经办说明'); hide(note); f.ok();
+        assert.equal(f.totals.marker.children[0], strong);
+        assert.equal(strong.getAttribute('aria-live'),'polite');
+        assert.equal(strong.textContent,'5.25');
+        for (let i=0; i<2; i++) {
+            if (i) f=load();
+            assert.equal(f.totals.marker.childNodes[0].textContent,'申请数：');
+            assert.equal(f.totals.title.textContent,'核对数：');
+            assert.equal(f.totals.qty.textContent,'5.25');
+            assert.equal(f.fields.remark.label.textContent,'经办说明');
+            assert.equal(f.fields.remark.control.value,'原始内容');
+            for (const node of [f.totals.marker, f.totals.section, f.fields.remark.node]) assert(hidden(node));
+        }
+        open(2); assert.equal(f.rowOf(total).querySelector('input[type=text]').value,'核对数');
+        f.reset(); f.ok(); f=load();
+        assert(!hidden(f.totals.marker)); assert(!hidden(f.totals.section));
+        assert.equal(f.totals.title.textContent,'合计：');
+        assert.equal(f.totals.marker.childNodes[0].textContent,'数量合计：');
+        assert(hidden(f.fields.remark.node)); // 恢复汇总不应改表尾
+        open(3); f.reset(); f.ok(); f=load();
+        assert(!hidden(f.fields.remark.node)); assert.equal(f.fields.remark.label.textContent,'备注');
+        assert.equal(f.fields.remark.control.value,'原始内容');
+        return;
+    }
+    if (scenario.startsWith('document-head-')) {
+        documentHead(scenario === 'document-head-picking' ? 'picking' : 'purchase', scenario.endsWith('-checked'));
+        return;
+    }
     if (scenario === 'external-layout-adapter-transaction') {
         const f=fixture();
         const state={writes:[], options:{frozen:true}};

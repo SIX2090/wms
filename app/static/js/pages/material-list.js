@@ -555,6 +555,7 @@ function submitBatchEdit() {
 
 // ==================== 列设置（显示/隐藏字段） ====================
 var MATERIAL_COL_STORAGE_KEY = 'material_col_visibility_v1';
+var MATERIAL_COL_LABELS_KEY = 'material_col_labels_v1';
 var MATERIAL_COL_ORDER_KEY = 'material_col_order_v1';
 var MATERIAL_COL_WIDTHS_KEY = 'material_col_widths_v1';
 var MATERIAL_LEGACY_FIELD_SETTINGS_KEY = 'wms:field-settings:v3:/material:materialTable';
@@ -596,9 +597,19 @@ function clearMaterialSelection() {
     updateToolbarButtons();
 }
 
-function materialColumnPreferenceKey() {
+function materialColumnPreferenceKey(key) {
+    key = key || MATERIAL_COL_STORAGE_KEY;
     var table = document.getElementById('materialTable');
-    return window.wmsPreferenceStorageKey?.(MATERIAL_COL_STORAGE_KEY, table) || MATERIAL_COL_STORAGE_KEY;
+    return window.wmsPreferenceStorageKey?.(key, table) || key;
+}
+
+function loadMaterialColLabels() {
+    try {
+        var labels = JSON.parse(localStorage.getItem(materialColumnPreferenceKey(MATERIAL_COL_LABELS_KEY)) || '{}');
+        return Object.fromEntries(MATERIAL_COL_DEFAULTS
+            .filter(function(col) { return typeof labels?.[col.key] === 'string' && labels[col.key].trim(); })
+            .map(function(col) { return [col.key, labels[col.key].trim().slice(0, 30)]; }));
+    } catch(e) { return {}; }
 }
 
 function loadMaterialColVisibility() {
@@ -651,11 +662,17 @@ function applyMaterialColVisibility(hiddenSet) {
     table.querySelectorAll('.wms-field-column-hidden').forEach(function(cell) {
         cell.classList.remove('wms-field-column-hidden');
     });
-    // 表头
+    // 仅修改标题文本，保留原有排序和列宽控件。
+    var labels = loadMaterialColLabels();
     table.querySelectorAll('thead th[data-column-key]').forEach(function(th) {
         var key = th.dataset.columnKey;
         if (MATERIAL_LOCKED_COLUMNS.indexOf(key) !== -1) return;
         th.classList.toggle('cb-detail-hidden', hiddenSet.has(key));
+        var title = Array.from(th.childNodes || []).find(function(n) { return n.nodeType === 3 && n.textContent.trim(); });
+        if (!title) return;
+        if (th.dataset.defaultLabel === undefined) th.dataset.defaultLabel = title.textContent.trim();
+        var text = labels[key] || th.dataset.defaultLabel;
+        if (title.textContent.trim() !== text) title.textContent = text;
     });
     // 表体
     table.querySelectorAll('tbody tr').forEach(function(tr) {
@@ -665,6 +682,8 @@ function applyMaterialColVisibility(hiddenSet) {
             td.classList.toggle('cb-detail-hidden', hiddenSet.has(key));
         });
     });
+    // 首次载入时手机卡片可能已生成。只重建本表，并让公共入口清理旧卡片与勾选监听。
+    if (table.dataset.mobileCardsReady === 'true' && typeof initMobileListCards === 'function') initMobileListCards(table);
 }
 
 function toggleMaterialColumnSettings(button) {
@@ -677,18 +696,22 @@ function toggleMaterialColumnSettings(button) {
         var columns = Array.from(definitions).filter(function(entry) { return known.has(entry[0]); })
             .map(function(entry) { return {key:entry[0], defaultLabel:entry[1]}; });
         var hidden = loadMaterialColVisibility() || new Set();
+        var labels = loadMaterialColLabels();
         if (window.WmsFieldSettings.openAdapter(button, {
+            labels:Object.fromEntries(Object.entries(labels).filter(function(entry) { return known.has(entry[0]); })),
             columns:columns, allowOrder:!!window.materialColumnController,
             current:{order:activeKeys, hidden:Array.from(hidden)},
             defaults:{hidden:[]},
             apply:function(state, intent) {
                 var next = new Set(Array.from(hidden).filter(function(key) { return !known.has(key); }).concat(state.hidden));
                 saveMaterialColVisibility(next);
+                // 关价或关闭预警时未展示的列沿用原设置。
+                known.forEach(function(key) { delete labels[key]; });
+                localStorage.setItem(materialColumnPreferenceKey(MATERIAL_COL_LABELS_KEY), JSON.stringify(Object.assign(labels, state.labels)));
                 if (intent.reset) window.materialColumnController?.reset();
                 // A user can reset widths and then still move columns before confirming.
                 if (intent.sorted) window.materialColumnController?.setOrder(state.order);
                 applyMaterialColVisibility(next);
-                if (table.dataset.mobileCardsReady === 'true' && typeof initMobileListCards === 'function') initMobileListCards(table);
             }
         })) return;
     }
@@ -702,6 +725,7 @@ function toggleMaterialColumnSettings(button) {
 }
 
 function resetMaterialColumns() {
+    localStorage.removeItem(materialColumnPreferenceKey(MATERIAL_COL_LABELS_KEY));
     if (materialColumnPreferenceKey() === MATERIAL_COL_STORAGE_KEY) {
         localStorage.removeItem(MATERIAL_COL_STORAGE_KEY);
         localStorage.removeItem(MATERIAL_COL_ORDER_KEY);
@@ -728,7 +752,6 @@ document.addEventListener('click', function(e) {
 document.addEventListener('DOMContentLoaded', function() {
     initCheckAll('materialTable');
     initToolbarActions();
-    applyMaterialColVisibility();
     if (typeof setupDynamicDetailColumnControls === 'function') {
         window.materialColumnController = setupDynamicDetailColumnControls({
             tableSelector: '#materialTable',
@@ -758,6 +781,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
     }
+    applyMaterialColVisibility();
     var materialTable = document.getElementById('materialTable');
     if (materialTable) {
         // 双击物料数据行快捷打开编辑弹窗（避开复选框、按钮、链接、图片与下拉菜单）

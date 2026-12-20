@@ -256,8 +256,26 @@
     }
 
 
-    var summaryLabels = { quantity: '数量合计', amount: '金额合计' };
-    var optionalFields = { remark:'备注', purpose:'用途', contract_no:'合同编号', project_name:'工程名称', location:'库位' };
+    var summaryLabels = { lines:'有效行数', quantity: '数量合计', amount: '金额合计' };
+    // 有些必填项由业务校验决定（如供应商、日期），不能只看 HTML required。
+    var optionalFields = {
+        remark:'备注', purpose:'用途', contract_no:'合同编号', project_name:'工程名称', location:'库位',
+        department_id:'领料部门', picker:'领料人', auto_push_requisition:'入库时同时完成领料出库',
+        project_no:'项目号', expected_date:'预计到货', department:'申请部门', delivery_date:'交货日期',
+        contact:'联系人', phone:'联系电话', responsibility:'责任归属', salesperson_id:'业务员',
+        settlement_method:'结算方式', deadline:'交货期限', planned_start_date:'计划开始日期',
+        planned_end_date:'计划结束日期', applicant:'申请人', urgency:'紧急程度',
+        production_order:'工单', notes:'条款备注', waybill:'物流单号', payment:'付款方式'
+    };
+
+    function regionCaption(label) {
+        if (!label) return null;
+        // 只改标题的文本节点，保留必填标记、提示、链接、嵌套控件和 for 关联。
+        var texts = Array.from(label.childNodes).filter(function(n) { return n.nodeType === 3 && n.textContent.trim(); });
+        if (texts.length !== 1) return null;
+        if (label.dataset.wmsCaptionText === undefined) label.dataset.wmsCaptionText = texts[0].textContent;
+        return {text:texts[0], original:label.dataset.wmsCaptionText};
+    }
 
     function extraColumns(table) {
         // Explicit non-document grids stay single-tab even inside a sheet form.
@@ -267,22 +285,26 @@
         if (!form && table.matches?.('table[data-sheet-lines],table[data-wms-doc-primary-grid]')) form = body;
         if (!form) return null;
         var head = [], summary = [], foot = [], keys = new Map();
-        function add(list, node, labelNode, key, label, locked) {
+        function add(list, node, labelNode, key, label, locked, reason) {
             if (!key || !label) return;
+            var caption = regionCaption(labelNode);
             var existing = keys.get(key);
             if (existing) {
                 if (!existing.nodes.includes(node)) existing.nodes.push(node);
+                if (caption) existing.captions.push(caption);
                 existing.locked = existing.locked || locked;
+                if (reason) existing.lockReason = reason;
                 return;
             }
             if (!node.dataset.wmsRegionDefaultOrder) node.dataset.wmsRegionDefaultOrder = String(list.length + 1);
-            var field = {key:key, defaultLabel:label, nodes:[node], locked:locked, defaultIndex:Number(node.dataset.wmsRegionDefaultOrder)};
+            var field = {key:key, defaultLabel:label, nodes:[node], locked:locked, lockReason:reason,
+                captions:caption ? [caption] : [], defaultIndex:Number(node.dataset.wmsRegionDefaultOrder)};
             list.push(field);
             keys.set(key,field);
         }
         var selector = form.matches('#sales-quote-form,#shipmentForm')
-            ? 'label' : '[data-sheet-fields] label,[data-sheet-fields] .info-label';
-        form.querySelectorAll(selector).forEach(function(label) {
+            ? 'label' : '[data-sheet-fields] label,[data-sheet-fields] .info-label,[data-sheet-fields] span.form-label';
+        form.querySelectorAll(selector + ',[data-wms-note-label]').forEach(function(label) {
             var node = label.closest('[data-sheet-fields] > *') || label.parentElement;
             if (node.querySelectorAll('label,.info-label').length > 1) node = label.parentElement;
             if (label.querySelector('input,textarea,select')) node = label;
@@ -291,24 +313,63 @@
             var original = label.dataset.wmsFieldOriginalLabel || (node===label ? direct || label.querySelector('span')?.textContent.trim() : label.textContent.trim());
             label.dataset.wmsFieldOriginalLabel = original;
             var controls = Array.from(node.querySelectorAll('input:not([type=hidden]),textarea,select'));
+            // 日期控件将真实表单值藏在 Flatpickr 的代理输入框后面。
+            var dateInput = Array.from(node.querySelectorAll('input[type=hidden]')).find(function(c) { return c._flatpickr && optionalFields[c.name]; });
+            if (dateInput) controls = controls.map(function(c) {
+                return c === dateInput._flatpickr.altInput || c === dateInput._flatpickr.mobileInput ? dateInput : c;
+            }).filter(function(c,i,list) { return list.indexOf(c) === i; });
             var named = controls.find(function(c) { return c.name && optionalFields[c.name]; });
             var known = Object.keys(optionalFields).find(function(k) { return optionalFields[k] === original.replace(/[：:]$/, ''); });
             var name = (named && named.name) || (controls.some(function(c){return c.id === 'headerRemark';}) ? 'remark' : known);
             var editable = controls.length > 0;
-            var safe = name && (!editable || (controls.length === 1 && (named || controls[0].id === 'headerRemark') && (name === 'remark' || name === 'purpose')));
-            var locked = !safe || controls.some(function(c) { return c.required || c.getAttribute('aria-required') === 'true'; });
-            var isFooter = name === 'remark' || /^(制单人|操作人|审核人|审核时间|创建人|创建时间|修改人|修改时间)[：:]?$/.test(original);
+            var optionalReason = original === '申请原因' && controls[0]?.name === 'reason';
+            var optionalSource = ['source_sales_order_id_label','source_out_order_id_label'].includes(controls[0]?.id);
+            var optionalParty = controls[0]?.id === 'productCustomer' ||
+                (controls[0]?.name === 'customer' && original === '客户/领用单位') ||
+                (controls[0]?.id === 'supplier_id' && original === '加工厂商' && body?.dataset.sheet === 'subcontract');
+            var safe = optionalSource || optionalReason || optionalParty || name && (!editable || (controls.length === 1 && name !== 'location' && (named || controls[0].id === 'headerRemark')));
+            var required = original.includes('*') || controls.some(function(c) { return c.required || c.getAttribute('aria-required') === 'true'; });
+            var linked = name === 'auto_push_requisition' && named?.checked;
+            var inactive = name === 'department_id' && named?.selectedOptions?.[0]?.disabled && named.value;
+            var reason = linked ? '已勾选联动出库，必须显示' : inactive ? '已选部门停用，请重新选择' : required ? '必填信息，必须显示' : '';
+            var locked = !safe || !!reason;
+            var isFooter = name === 'remark' || name === 'notes' || /^(制单人|操作人|审核人|审核时间|创建人|创建时间|修改人|修改时间)[：:]?$/.test(original);
             add(isFooter ? foot : head, node, label, (isFooter ? 'foot:' : 'head:') +
-                (name || (controls[0] && controls[0].name) || original), original, locked && !isFooter || locked && editable);
+                (name || (controls[0] && controls[0].name) || original), original, locked && (!isFooter || editable), reason);
         });
         form.querySelectorAll('[data-wms-field-summary]').forEach(function(node) {
             var key = node.dataset.wmsFieldSummary;
-            add(summary, node, null, 'summary:' + key, summaryLabels[key], false);
+            var bar = node.closest?.('[data-quantity-summary]');
+            if (bar && bar.dataset.quantitySummary !== table.id) return;
+            if (node.hidden || (key === 'amount' && table.dataset.quantityOnly === '1')) return;
+            add(summary, node, node, 'summary:' + key, summaryLabels[key], false);
         });
-        if (!summary.length && table.tFoot &&
-            Array.from(table.tFoot.querySelectorAll('tr')).some(function(row) { return /合计|总计/.test(row.textContent); }) &&
-            !table.tFoot.querySelector('input,textarea,select,button,a')) {
-            add(summary,table.tFoot,null,'summary:totals','明细合计',false);
+        // 表格合计和吸底汇总是两个显示位置。整行显隐，只改固定标题，不改数值单元格。
+        var totals = table.tFoot;
+        if (totals && !totals.querySelector('input,textarea,select,button,a')) {
+            var cells = Array.from(totals.querySelectorAll('td,th')).filter(function(cell) {
+                return !cell.closest('[hidden],.d-none') && cell.textContent.trim();
+            });
+            var title = cells.map(function(cell) { return cell.querySelector('strong') || cell; }).find(function(label) {
+                var text = label.dataset.wmsCaptionText || Array.from(label.childNodes)
+                    .filter(function(n) { return n.nodeType === 3; }).map(function(n) { return n.textContent; }).join('');
+                return /^(合计|总计|子件行数)[：:]?$/.test(text.trim());
+            });
+            var count = totals.querySelector('#totalQty');
+            var hasQty = count || totals.querySelector('[data-quantity-value]');
+            var hasValue = hasQty || (cells.length > 1 && table.dataset.quantityOnly !== '1' &&
+                !body?.querySelector?.('.footer-bar [hidden] #footerTotal'));
+            if (title && hasValue) {
+                add(summary, totals, title, 'summary:totals', count && title.contains(count) ? '子件行数' : '明细合计', false);
+            }
+        }
+        if (table.id === 'openingGrid') {
+            var gridTotal = form.querySelector?.('.grid-footer #totalAmount')?.parentElement;
+            if (gridTotal && !gridTotal.hidden) add(summary, gridTotal, gridTotal.querySelector('.label'), 'summary:amount', '金额合计', false);
+        }
+        if (table.id === 'materialTable') {
+            var salesTotal = body?.querySelector?.('.footer-bar #footerTotal')?.parentElement;
+            if (salesTotal && !salesTotal.hidden) add(summary, salesTotal, salesTotal, 'summary:taxed', '含税金额合计', false);
         }
         function defaultOrder(a,b) { return a.defaultIndex - b.defaultIndex; }
         return {head:head.sort(defaultOrder), summary:summary.sort(defaultOrder), foot:foot.sort(defaultOrder)};
@@ -334,7 +395,10 @@
                 order:order.filter(function(k,i) { return available.includes(k) && order.indexOf(k) === i; }),
                 hidden:(Array.isArray(previous.hidden) ? previous.hidden : []).filter(function(k) {
                     return cols.some(function(c) { return c.key === k && !c.locked; });
-                }), labels:{}
+                }),
+                labels:Object.fromEntries(available.filter(function(k) {
+                    return typeof previous.labels?.[k] === 'string' && previous.labels[k].trim();
+                }).map(function(k) { return [k, previous.labels[k].trim().slice(0,30)]; }))
             };
         });
         return result;
@@ -345,6 +409,14 @@
             var cols = regions[part], state = states[part];
             cols.forEach(function(c) {
                 c.nodes.forEach(function(node){node.classList.toggle('wms-field-region-hidden', !c.locked && state.hidden.includes(c.key));});
+                c.captions.forEach(function(caption) {
+                    var alias = state.labels[c.key];
+                    var value = caption.original;
+                    if (alias && alias !== c.defaultLabel) {
+                        value = value.replace(/^(\s*).*?([：:*\s]*)$/s, function(_, start, end) { return start + alias + end; });
+                    }
+                    if (caption.text.textContent !== value) caption.text.textContent = value;
+                });
             });
             // Reorder only marked sibling fields, without moving controls across layout groups.
             var items = cols.flatMap(function(c){return c.nodes.map(function(node){return {key:c.key,node:node};});});
@@ -377,7 +449,10 @@
             var state = controller.regionDraft[part], old = saved[part] || {};
             var keys = controller.regions[part].map(function(c) { return c.key; });
             var unknown = function(list) { return Array.isArray(list) ? list.filter(function(k){return typeof k === 'string' && !keys.includes(k);}) : []; };
-            saved[part] = {order:state.order.concat(unknown(old.order)), hidden:state.hidden.concat(unknown(old.hidden))};
+            var labels = Object.assign({}, old.labels);
+            keys.forEach(function(k) { delete labels[k]; });
+            saved[part] = {order:state.order.concat(unknown(old.order)), hidden:state.hidden.concat(unknown(old.hidden)),
+                labels:Object.assign(labels, state.labels)};
         });
         try { localStorage.setItem(extraKey(table),JSON.stringify(saved)); } catch (e) { return; }
         applyRegions(controller.regions,controller.regionDraft);
@@ -506,8 +581,13 @@
             Array.from(row.cells).forEach(function(cell, cellIndex) { cell.dataset.fsLabel = ['序号', '字段名称', '显示名称', '显示'][cellIndex]; });
             row.querySelector('input[type=text]').setAttribute('aria-label', (column.defaultLabel || '选择列') + '显示名称');
             row.querySelector('input[type=text]').value = column.selection ? '选择列' : label;
-            row.querySelector('input[type=text]').disabled = !!column.selection || !!controller.region || !!controller.adapter;
-            row.querySelector('input[type=text]').addEventListener('input', function() { controller.state.labels[key] = this.value.trim() || column.defaultLabel; if (controller.regionDirty) controller.regionDirty.detail = true; });
+            row.querySelector('input[type=text]').disabled = !!column.selection || (!!controller.adapter && !controller.adapter.labels) ||
+                (!!controller.region && !column.captions.length);
+            row.querySelector('input[type=text]').addEventListener('input', function() {
+                controller.state.labels[key] = this.value.trim() || column.defaultLabel;
+                if (controller.region) controller.owner.regionDirty[controller.part] = true;
+                else if (controller.regionDirty) controller.regionDirty.detail = true;
+            });
             var checkbox = row.querySelector('input[type=checkbox]');
             checkbox.setAttribute('aria-label', '显示' + (column.defaultLabel || '选择列'));
             checkbox.checked = controller.state.hidden.indexOf(key) === -1;
@@ -565,7 +645,7 @@
             adapterOptions: {...config.current.options},
             state: {order: order, hidden: (config.current.hidden || []).filter(function(key) {
                 return config.columns.some(function(c) { return c.key === key && !c.locked; });
-            }), labels: {}}
+            }), labels: {...config.labels}}
         };
         showController(button);
         return true;

@@ -104,6 +104,7 @@
     detailData = [],
     activeCol = '',
     colWidths = {},
+    columnLabels = {},
     hidden = new Set(['pos', 'cat']),
     frozen = true,
     ready = false;
@@ -116,12 +117,13 @@
   try {
     ui = JSON.parse(localStorage.getItem(key)) || {};
     colWidths = ui.widths || {};
+    columnLabels = ui.labels || {};
     hidden = new Set(ui.hidden || ['pos', 'cat']);
     frozen = ui.frozen !== false;
   } catch {}
   function layout() {
     try {
-      localStorage.setItem(key, JSON.stringify({ widths: colWidths, hidden: [...hidden], frozen }));
+      localStorage.setItem(key, JSON.stringify({ widths: colWidths, hidden: [...hidden], frozen, labels: columnLabels }));
     } catch {}
   }
   const latest = () => state.versions.at(-1) || { rows: [], scope: '' },
@@ -627,6 +629,12 @@
       ' ',
     );
   const mainKeys = 'check no cab code name spec unit qty mode arg add plan note pos cat'.split(' ');
+  // 个人别名仅作用于主表界面，不改动导出、打印和业务校验使用的标准名称。
+  columnLabels = Object.fromEntries(
+    mainKeys.filter((k) => !['check', 'no'].includes(k) && typeof columnLabels[k] === 'string' && columnLabels[k].trim())
+      .map((k) => [k, columnLabels[k].trim().slice(0, 30)]),
+  );
+  const columnLabel = (k) => (!tab && columnLabels[k]) || labels[k];
   const editables = 'code qty cab pos mode arg note'.split(' ');
   const keys = [
     mainKeys,
@@ -869,13 +877,13 @@
         .map(([k, f]) =>
           btn(
             'cancelFilter:' + k,
-            labels[k] + ' ' + opText[f.op] + ' ' + f.text + (f.end ? '~' + f.end : '') + ' ×',
+            columnLabel(k) + ' ' + opText[f.op] + ' ' + f.text + (f.end ? '~' + f.end : '') + ' ×',
             '',
             'active',
           ),
         )
         .join('') +
-      sorts.map((x) => btn('unsort:' + x.k, labels[x.k] + (x.dir > 0 ? ' ↑' : ' ↓') + ' ×')).join('') +
+      sorts.map((x) => btn('unsort:' + x.k, columnLabel(x.k) + (x.dir > 0 ? ' ↑' : ' ↓') + ' ×')).join('') +
       (searchAll && hit >= 0 ? tag('全单查找 · 可能临时显示隐藏行', 'gold') : '') +
       ((tab === 0 && quick === 'short') || (tab === 0 && quick === 'remaining')
         ? tag('按生效 V' + state.versions.length + ' 物料汇总匹配 · ' + (measured || '请先在缺料分析核算'))
@@ -956,7 +964,7 @@
             : '<div class="flex">' +
               btn(
                 'sortKey:' + k,
-                labels[k] + (s >= 0 ? (sorts[s].dir === 1 ? '↑' : '↓') + (sorts.length > 1 ? s + 1 : '') : ''),
+                columnLabel(k) + (s >= 0 ? (sorts[s].dir === 1 ? '↑' : '↓') + (sorts.length > 1 ? s + 1 : '') : ''),
                 '',
                 'sorter',
                 '单击排序 · Shift 多列 · Ctrl 选列',
@@ -968,7 +976,7 @@
                     '',
                     colFilters[k] ? 'funnel-fill' : 'chevron-down',
                     'flat',
-                    '筛选' + labels[k],
+                    '筛选' + columnLabel(k),
                   )) +
               '</div><span class="sizer"></span>') +
           '</th>'
@@ -1149,7 +1157,7 @@
         ? '原序 ' +
           (calc.details.get(cur.id)?.no || '—') +
           ' · ' +
-          (calc.details.get(cur.id)?.error || labels[cur.k])
+          (calc.details.get(cur.id)?.error || columnLabel(cur.k))
         : '';
   }
   function selectRows(ids) {
@@ -1524,11 +1532,11 @@
     edit = { td, id, k, old: td.innerHTML };
     td.innerHTML =
       k === 'mode'
-        ? '<select aria-label="损耗方式" class="editor">' +
+        ? '<select aria-label="' + esc(columnLabel(k)) + '" class="editor">' +
           options(r.mode === '历史汇总' ? ['历史汇总', ...modes] : modes, r.mode) +
           '</select>'
         : '<input autocomplete="off" class="editor" aria-label="' +
-          labels[k] +
+          esc(columnLabel(k)) +
           '" value="' +
           esc(initial ?? r[k]) +
           '" ' +
@@ -2506,7 +2514,7 @@
     showPop(
       '<div class="block"><b>按列筛选</b><select id="fk">' +
         options(
-          (tab ? columns : mainKeys).filter((x) => !['no', 'check'].includes(x)).map((c) => [c, labels[c]]),
+          (tab ? columns : mainKeys).filter((x) => !['no', 'check'].includes(x)).map((c) => [c, columnLabel(c)]),
           k,
         ) +
         '</select><select id="fo">' +
@@ -2580,13 +2588,14 @@
     const columns = mainKeys.filter((k) => !['check', 'no'].includes(k))
       .map((k) => ({key:k, defaultLabel:labels[k], locked:locks.has(k)}));
     if (window.WmsFieldSettings?.openAdapter(opener, {
-      columns, allowOrder:false,
+      columns, allowOrder:false, labels:columnLabels,
       current:{order:columns.map((c) => c.key), hidden:[...hidden], options:{frozen, resetWidths:false}},
       defaults:{hidden:['pos','cat'], options:{frozen:true, resetWidths:true}},
       toggles:[{key:'frozen',label:'冻结到物料编码列'},{key:'resetWidths',label:'恢复默认列宽'}],
       returnFocus:() => document.querySelector('[data-a=settings]'),
       apply(next, intent) {
         hidden = new Set(next.hidden);
+        columnLabels = next.labels;
         frozen = intent.options.frozen;
         if (intent.options.resetWidths) colWidths = {};
         render();
@@ -2606,7 +2615,7 @@
               (hidden.has(k) ? '' : 'checked ') +
               (['code', 'name', 'spec', 'unit', 'qty', 'plan'].includes(k) ? 'disabled' : '') +
               '>' +
-              labels[k] +
+              esc(columnLabel(k)) +
               '</label>',
           )
           .join('') +
@@ -2830,7 +2839,7 @@
       case 'sort':
         return showPop(
           '<div class="block"><b>依次添加排序条件</b><select id="sk">' +
-            options(columns.slice(1).map((x) => [x, labels[x]])) +
+            options(columns.slice(1).map((x) => [x, columnLabel(x)])) +
             '</select><select id="sd">' +
             options([
               [1, '升序'],
@@ -2985,7 +2994,7 @@
       let k = e.target.parentNode.dataset.k;
       colWidths[k] = Math.min(
         450,
-        Math.max(75, ...rowsVisible.map((d) => String(d[k] ?? '').length * 13 + 25), labels[k].length * 15 + 32),
+        Math.max(75, ...rowsVisible.map((d) => String(d[k] ?? '').length * 13 + 25), columnLabel(k).length * 15 + 32),
       );
       paint();
       layout();
