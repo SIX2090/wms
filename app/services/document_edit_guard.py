@@ -16,6 +16,15 @@ from db import db
 
 
 # family: (header model, child relationship, inline child model, parent key)
+# Endpoints which reconstruct an existing document from an editor with optional price inputs.
+_PRICE_MODE_EDITORS = {
+    'bom': 'save_bom_table',
+    'transfer': 'save_transfer_table',
+    'purchase_order': 'save_purchase_order',
+    'sales': 'sales_order_edit',
+    'after_sale_out': 'add_after_sale_out_order',
+}
+
 DOCUMENTS = {
     'work_order': ('WorkOrder', 'materials', None, None),
     'in_order': ('InOrder', 'items', 'InOrderItem', 'in_order_id'),
@@ -201,7 +210,7 @@ def _sign(family, order, user_id=None):
         'family': family, 'id': order.id, 'user': actor_id,
         'fingerprint': _fingerprint(order, DOCUMENTS[family][1], family),
     }
-    if family in ('bom', 'transfer'):
+    if family in _PRICE_MODE_EDITORS:
         from core.settings import price_dimension_enabled
         payload['prices_visible'] = price_dimension_enabled()
     return URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').dumps(payload)
@@ -340,7 +349,7 @@ def guarded_document_write(view, *args, **kwargs):
         else:
             order = model.query.filter_by(id=identity).with_for_update().first()
         # The same line can omit its price or carry an explicit zero depending on the rendered page.
-        if request.endpoint in ('save_transfer_table', 'save_bom_table'):
+        if request.endpoint and request.endpoint == _PRICE_MODE_EDITORS.get(family):
             from core.settings import price_dimension_enabled
             if expected.get('prices_visible') is not price_dimension_enabled():
                 db.session.rollback()
