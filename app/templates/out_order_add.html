@@ -658,7 +658,11 @@ function _initOutOrderRow(row, rowIndex) {
     const showPrice = typeof priceDimensionEnabled === 'undefined' ? true : !!priceDimensionEnabled;
     const priceCellClass = showPrice ? '' : ' class="d-none"';
     const amountCellClass = showPrice ? 'amount-col' : 'amount-col d-none';
-    row.innerHTML = `
+    if (row.firstElementChild) {
+        // 同一批次的空行副本已有单元格，只改行号，事件仍在下方逐行绑定。
+        row.querySelector('.row-num').textContent = rowIndex;
+    } else {
+        row.innerHTML = `
         <td data-column-key="row_no" class="row-num">${rowIndex}</td>
         <td data-column-key="material_code">
             <div class="material-input">
@@ -677,15 +681,16 @@ function _initOutOrderRow(row, rowIndex) {
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50"></td>
         <td data-column-key="project_name"><input type="text" class="form-control line-project-name" maxlength="200"></td>
         <td data-column-key="remark"><input type="text" class="form-control material-remark" maxlength="500"></td>
-    `;
-    // P1-7：行级来源采购入库明细（隐藏字段），供保存时回传与编辑草稿时回填。
-    if (isPurchaseReturn) {
-        const sourceCell = row.querySelector('[data-column-key="remark"]');
-        const sourceInput = document.createElement('input');
-        sourceInput.type = 'hidden';
-        sourceInput.className = 'line-source-in-item-id';
-        sourceInput.value = '';
-        if (sourceCell) sourceCell.appendChild(sourceInput);
+        `;
+        // P1-7：行级来源采购入库明细（隐藏字段），供保存时回传与编辑草稿时回填。
+        if (isPurchaseReturn) {
+            const sourceCell = row.querySelector('[data-column-key="remark"]');
+            const sourceInput = document.createElement('input');
+            sourceInput.type = 'hidden';
+            sourceInput.className = 'line-source-in-item-id';
+            sourceInput.value = '';
+            if (sourceCell) sourceCell.appendChild(sourceInput);
+        }
     }
 
     row.querySelector('.material-code').addEventListener('input', function() {
@@ -755,11 +760,13 @@ function _initOutOrderRow(row, rowIndex) {
     });
 }
 
-function addNewRow(deferOrder = false) {
+function addNewRow(deferOrder = false, batch = null) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return;
-    const row = tbody.insertRow();
+    const row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
     _initOutOrderRow(row, tbody.rows.length);
+    // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
+    if (batch && !batch.blank) batch.blank = row.cloneNode(true);
 
     if (!deferOrder && window.outOrderColumnController) {
         window.outOrderColumnController.applyOrder();
@@ -2186,6 +2193,7 @@ async function parsePastedData() {
         const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !outboundRowHasDetails(row));
         const table = document.getElementById('materialTable');
+        const batch = { blank: null };
         const previousSuspend = table?.dataset?.detailSortSuspend;
         if (table?.dataset) table.dataset.detailSortSuspend = '1';
         try {
@@ -2193,7 +2201,7 @@ async function parsePastedData() {
                 const material = byCode.get(entry.code);
                 if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
                 writingRows = true;
-                const row = emptyRows[successCount] || addNewRow(true);
+                const row = emptyRows[successCount] || addNewRow(true, batch);
                 fillMaterialFields(row, material, { forcePrice: true, deferEntryRow: true });
                 const sourceInput = row.querySelector('.line-source-in-item-id');
                 if (sourceInput) sourceInput.value = '';

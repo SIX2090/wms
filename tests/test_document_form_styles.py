@@ -34,7 +34,7 @@ def test_shared_css_preserves_pre_refactor_rules_exactly():
     # Snapshot of the original sales page's full CSS, excluding comments/spacing.
     # The original inbound page differs only in its retained quantity spinner override.
     css = (ROOT / 'app/static/css/document-form.css').read_text(encoding='utf-8')
-    # Keep the historical digest intact and verify the only appended rule exactly.
+    # Keep the historical digest intact and verify the appended rules exactly.
     price_rule = ','.join(
         f'#materialTable[data-prices="0"] [data-column-key="{key}"]'
         for key in ('price', 'tax_rate', 'untaxed', 'tax', 'included')
@@ -42,6 +42,16 @@ def test_shared_css_preserves_pre_refactor_rules_exactly():
     assert normalized(css).endswith(normalized(price_rule))
     assert 'spin-button' not in css
     css = normalized(css).removesuffix(normalized(price_rule))
+    # Verify the complete extra rule separately, then check every historical byte as before.
+    hover_rule = (
+        '#addForm:has(input[name="business_type"][value="采购入库"], input[name="business_type"][value="领料单"])'
+        ':has(#materialTableBody > tr:nth-child(100)) { --wms-row-hover-duration: 0s; }'
+    )
+    assert css.endswith(normalized(hover_rule))
+    css = css.removesuffix(normalized(hover_rule))
+    transition = normalized('transition: background-color var(--wms-row-hover-duration, 0.1s) !important;')
+    assert css.count(transition) == 1
+    css = css.replace(transition, normalized('transition: background-color 0.1s !important;'))
     assert hashlib.sha256(normalized(css).encode()).hexdigest() == 'd7b2b0d78d0be4d49fdb3cffbcfc2836c317314612eae6b251781feb96f160f2'
     assert 'spin-button' not in css
 

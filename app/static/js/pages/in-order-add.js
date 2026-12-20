@@ -144,7 +144,11 @@ function showReceiptSource(row, source) {
 }
 
 function populateMaterialRow(row, rowIndex) {
-    row.innerHTML = `
+    if (row.firstElementChild) {
+        // 同一批次的空行副本已有单元格，只改行号，事件仍在下方逐行绑定。
+        row.querySelector('.row-num').textContent = rowIndex;
+    } else {
+        row.innerHTML = `
         <td data-column-key="row_no" class="row-num">${rowIndex}</td>
         <td data-column-key="material_code">
             <div class="material-input">
@@ -171,7 +175,8 @@ function populateMaterialRow(row, rowIndex) {
             '<td data-column-key="colSourcePo">手工录入</td><td data-column-key="colSourceQty">-</td>' +
             '<td data-column-key="colSourcePushed">-</td><td data-column-key="colSourceCompleted">-</td>' +
             '<td data-column-key="colSourceStatus">-</td>' : ''}
-    `;
+        `;
+    }
 
     row.querySelector('.material-code').addEventListener('input', function() {
         handleMaterialCodeInput(row);
@@ -223,11 +228,13 @@ function populateMaterialRow(row, rowIndex) {
     return row;
 }
 
-function addNewRow(deferOrder = false) {
+function addNewRow(deferOrder = false, batch = null) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return null;
-    const row = tbody.insertRow();
+    const row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
     populateMaterialRow(row, tbody.rows.length);
+    // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
+    if (batch && !batch.blank) batch.blank = row.cloneNode(true);
     row.querySelector('.material-qty').addEventListener('blur', function() {
         WMS.normalizeDecimalInput(this);
         // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
@@ -1605,6 +1612,7 @@ async function parsePastedData() {
         const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !receiptRowHasDetails(row));
         const table = document.getElementById('materialTable');
+        const batch = { blank: null };
         const previousSuspend = table?.dataset?.detailSortSuspend;
         if (table?.dataset) table.dataset.detailSortSuspend = '1';
         try {
@@ -1612,7 +1620,7 @@ async function parsePastedData() {
                 const material = byCode.get(entry.code);
                 if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
                 writingRows = true;
-                const row = emptyRows[successCount] || addNewRow(true);
+                const row = emptyRows[successCount] || addNewRow(true, batch);
                 fillMaterialFields(row, material, { forcePrice: true });
                 row.dataset.sourcePurchaseOrderItemId = '';
                 row.dataset.sourcePurchaseOrderNo = '';

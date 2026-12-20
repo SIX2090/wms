@@ -153,7 +153,7 @@ textarea.form-control {
     border: 1px solid #E8E8E8 !important;
     height: 30px !important;
     color: #333 !important;
-    transition: background-color 0.1s !important;
+    transition: background-color var(--wms-row-hover-duration, 0.1s) !important;
 }
 /* 隔行变色 */
 #materialTable tbody tr:nth-child(even) td {
@@ -473,6 +473,11 @@ textarea.form-control {
     background: #fff7f7 !important;
 }
 
+
+/* 大单关闭粘贴框后鼠标会命中下方明细，高亮直接切换，避免反复重绘整表。 */
+#addForm:has(input[name="business_type"][value="采购入库"], input[name="business_type"][value="领料单"]):has(#materialTableBody > tr:nth-child(100)) {
+    --wms-row-hover-duration: 0s;
+}
 
 #materialTable[data-prices="0"] [data-column-key="price"],
 #materialTable[data-prices="0"] [data-column-key="tax_rate"],
