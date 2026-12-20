@@ -20,6 +20,7 @@ from datetime import date, datetime
 
 from flask import flash, jsonify, redirect, render_template, request, url_for, send_file
 from flask_login import login_required, current_user
+from sqlalchemy import null
 
 from db import db
 from services.transfer_completion import post_transfer_in_transaction
@@ -281,18 +282,22 @@ def register_transfer_routes(app):
                         return api_error('调拨明细已变化，请刷新后重试', 409)
                     if original.material_id != material.id:
                         original = None
-                entered = None if quantity_only else item_data.get('price')
-                price = (original.price if original is not None and original.price is not None
-                         else round_to_2_decimals(parse_float_value(entered, material.price or 0)))
+                if original is not None and original.quantity == quantity:
+                    # 明细整行替换时显式保留历史 NULL，避免列默认值把未知金额写成零。
+                    price = null() if original.price is None else original.price
+                    amount = null() if original.amount is None else original.amount
+                else:
+                    entered = None if quantity_only else item_data.get('price')
+                    price = (original.price if original is not None and original.price is not None
+                             else round_to_2_decimals(parse_float_value(entered, material.price or 0)))
+                    amount = round_money_product(quantity, price)
                 db.session.add(TransferOrderItem(
                     transfer_order_id=transfer.id,
                     material_id=material.id,
                     quantity=quantity,
                     unit_id=_clean_int(item_data.get('unit_id')) or material.unit_id,
                     price=price,
-                    amount=(original.amount if original is not None and original.quantity == quantity
-                            and original.price == price and original.amount is not None
-                            else round_money_product(quantity, price)),
+                    amount=amount,
                     remark=(item_data.get('remark') or '').strip() or None
                 ))
 
@@ -493,8 +498,7 @@ def register_transfer_routes(app):
             except ValueError as error:
                 return api_error(str(error))
             quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), item.quantity))
-            price = (round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
-                     if price_dimension_enabled() else item.price or 0)
+            show_price = price_dimension_enabled()
             if quantity <= 0:
                 return api_error('数量必须大于0')
             warehouse, warehouse_error = validate_inventory_warehouse(
@@ -508,9 +512,11 @@ def register_transfer_routes(app):
             if not allow_negative_stock() and not is_stock_sufficient(available, required):
                 return api_error(f'物料 {item.material.code} 在 {warehouse.name} 库存不足，当前库存：{available}，本单合计需求：{required}')
 
+            if show_price or item.quantity != quantity:
+                item.price = (round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
+                              if show_price else item.price or 0)
+                item.amount = round_money_product(quantity, item.price)
             item.quantity = quantity
-            item.price = price
-            item.amount = round_money_product(quantity, price)
             if 'remark' in request.form:
                 item.remark = (request.form.get('remark') or '').strip() or None
             db.session.commit()
