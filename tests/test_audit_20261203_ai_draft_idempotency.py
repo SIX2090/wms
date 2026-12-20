@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import os
+import json
 import re
 import sys
 from datetime import datetime, timedelta
@@ -20,12 +20,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.audit_memory import ISOLATED_MEMORY, audit_app_context
+
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
 APP_PY = APP_DIR / 'app.py'
 IDEMP_PY = APP_DIR / 'ai' / 'draft_idempotency.py'
 CONFIRM_TPL = APP_DIR / 'templates' / 'ai_document_confirm.html'
-_IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TEST_ISOLATED') == '1'
 
 
 def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
@@ -72,18 +73,9 @@ def _isolated_ctx():
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
     import app as w
-    from flask import g
     from werkzeug.security import generate_password_hash
 
-    w.app.config['TESTING'] = True
-    w.app.config['WTF_CSRF_ENABLED'] = False
-    if not getattr(w.app, '_aud006_clear_login_user', False):
-        @w.app.before_request
-        def _clear_login_user():
-            g.pop('_login_user', None)
-        w.app._aud006_clear_login_user = True
-
-    with w.app.app_context():
+    with audit_app_context(w):
         w.db.drop_all()
         w.db.create_all()
         wh = w.Warehouse(code='WH-AI', name='主仓', is_default=True, status='active')
@@ -102,28 +94,33 @@ def _isolated_ctx():
         )
         w.db.session.add(mat)
         w.set_system_setting('ai_feature_rollout_mode', 'all')
-        w._system_setting_cache.clear()
+        w.set_system_setting('ai_feature_global_enabled', '1')
+        w.set_system_setting('ai_feature_drafts_enabled', '1')
         w.db.session.commit()
 
-        try:
-            from ai import rate_guard
-            if hasattr(rate_guard, '_buckets'):
-                rate_guard._buckets.clear()
-        except Exception:
-            pass
+        from ai import rate_guard
+        from ai.history import _AI_CHAT_HISTORY, _CHANNEL_CONVERSATION
+        rate_guard.reset()
+        _AI_CHAT_HISTORY.clear()
+        _CHANNEL_CONVERSATION.clear()
 
         def _client():
             c = w.app.test_client()
             with c.session_transaction() as sess:
-                sess['_user_id'] = str(user.id)
+                sess['_user_id'] = user.get_id()
                 sess['_fresh'] = True
             return c
 
-        yield w, _client, {'wh_id': wh.id, 'mat_id': mat.id, 'user_id': user.id}
-        w.db.session.remove()
+        try:
+            yield w, _client, {'wh_id': wh.id, 'mat_id': mat.id, 'user_id': user.id}
+        finally:
+            rate_guard.reset()
+            _AI_CHAT_HISTORY.clear()
+            _CHANNEL_CONVERSATION.clear()
+            w.db.session.remove()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
 def test_aud006_cas_failed_retry_and_stale_lease_old_vs_new_request():
     """验证 failed 重试 CAS、租约超时接管后旧请求醒来提交被拦截且自动回滚多余草稿。"""
     from ai.draft_idempotency import DRAFT_STATUS_FAILED, DRAFT_STATUS_PROCESSING
@@ -209,10 +206,12 @@ def test_aud006_cas_failed_retry_and_stale_lease_old_vs_new_request():
         assert all_orders[0].order_no == 'PI-NEW-001'
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
-def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
+def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals(monkeypatch):
     """验证“同一通知隔天重试仍为 1 张”和“同日两次独立到货共 2 张”（核对真实 InOrder 表）。"""
     with _isolated_ctx() as (w, make_client, ids):
+        for name in ('_ai_call_llm_intent', '_ai_llm_parse_stock_intent', '_voice_llm_chat', '_ai_call_llm_chat'):
+            monkeypatch.setattr(w, name, lambda *args, **kwargs: None)
         text = '明天发鑫达 6204 轴承 100 套'
 
         def _extract_confirm_url(chat_json):
@@ -224,11 +223,10 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
 
         # === 场景 1：带稳定原消息 ID 的同一通知，首次建稿 + 隔天重试仍为 1 张 ===
         c1 = make_client()
-        r_chat1 = c1.post('/ai/chat', json={
+        r_chat1 = c1.post('/api/ai/warehouse_assistant', json={
             'message': text,
             'request_id': 'req-wx-1',
-            'context': {'external_message_id': 'wx-msg-1001'},
-        })
+        }, headers={'X-WMS-Message-Id': 'wx-msg-1001'})
         assert r_chat1.status_code == 200, r_chat1.get_json()
         confirm_url_1 = _extract_confirm_url(r_chat1.get_json())
         assert confirm_url_1, r_chat1.get_json()
@@ -238,7 +236,7 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
             'use_row_0': '1',
             'material_id_0': str(ids['mat_id']),
             'quantity_0': '100',
-            'inbound_business_type': 'purchase_in',
+            'inbound_business_type': 'purchase_in', 'header_supplier': '鑫达',
         })
         assert r_post1.status_code == 302
         first_location = r_post1.headers['Location']
@@ -248,7 +246,7 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
         r_double = c1.post(confirm_url_1, data={
             'row_count': '1', 'use_row_0': '1',
             'material_id_0': str(ids['mat_id']), 'quantity_0': '100',
-            'inbound_business_type': 'purchase_in',
+            'inbound_business_type': 'purchase_in', 'header_supplier': '鑫达',
         })
         assert r_double.status_code == 302
         assert r_double.headers['Location'] == first_location
@@ -256,6 +254,8 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
         w.db.session.expire_all()
         assert w.InOrder.query.count() == 1
         first_order_no = w.InOrder.query.first().order_no
+        identity = json.loads(w.AIDraftIdempotency.query.one().business_key)
+        assert identity['external_message_id'] == 'wx-msg-1001'
 
         # 将幂等记录与任务时间拨回昨天，模拟“隔天补传同一条微信通知（同一原消息 ID）”
         yesterday = datetime.now() - timedelta(days=1)
@@ -270,11 +270,10 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
         w.db.session.commit()
 
         c2 = make_client()
-        r_next_day = c2.post('/ai/chat', json={
+        r_next_day = c2.post('/api/ai/warehouse_assistant', json={
             'message': text,
             'request_id': 'req-wx-1-nextday',
-            'context': {'external_message_id': 'wx-msg-1001'},
-        })
+        }, headers={'X-WMS-Message-Id': 'wx-msg-1001'})
         assert r_next_day.status_code == 200
         body_next_day = r_next_day.get_json()
         assert first_order_no in (body_next_day.get('reply') or ''), body_next_day
@@ -284,7 +283,7 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
 
         # === 场景 2：同一天两次独立到货（无原消息 ID、纯粘贴完全相同文字）共 2 张 ===
         c3 = make_client()
-        r_paste = c3.post('/ai/chat', json={
+        r_paste = c3.post('/api/ai/warehouse_assistant', json={
             'message': text,
             'request_id': 'req-wx-2-independent',
         })
@@ -306,7 +305,7 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
         r_block2 = c3.post(confirm_url_2, data={
             'row_count': '1', 'use_row_0': '1',
             'material_id_0': str(ids['mat_id']), 'quantity_0': '100',
-            'inbound_business_type': 'purchase_in',
+            'inbound_business_type': 'purchase_in', 'header_supplier': '鑫达',
         })
         assert r_block2.status_code == 200
         assert '确认本次为新的独立到货' in r_block2.get_data(as_text=True)
@@ -317,7 +316,7 @@ def test_aud006_wechat_same_notice_next_day_retry_vs_two_independent_arrivals():
         r_ok2 = c3.post(confirm_url_2, data={
             'row_count': '1', 'use_row_0': '1',
             'material_id_0': str(ids['mat_id']), 'quantity_0': '100',
-            'inbound_business_type': 'purchase_in',
+            'inbound_business_type': 'purchase_in', 'header_supplier': '鑫达',
             'confirm_new_arrival': '1',
         })
         assert r_ok2.status_code == 302

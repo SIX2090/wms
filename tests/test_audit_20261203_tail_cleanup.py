@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import os
 import sys
 from datetime import date
 from pathlib import Path
 
 import pytest
+
+from tests.audit_memory import ISOLATED_MEMORY, audit_app_context
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
@@ -18,7 +19,6 @@ PO_PY = APP_DIR / 'routes' / 'purchase_order.py'
 APP_PY = APP_DIR / 'app.py'
 RUN_SERVER_PY = APP_DIR / 'run_server.py'
 ANDROID_DIR = APP_DIR / 'android-native-wms' / 'app' / 'src' / 'main' / 'java' / 'com' / 'factory' / 'wms'
-_IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TEST_ISOLATED') == '1'
 
 
 def test_aud_tail_six_items_static_contracts():
@@ -68,18 +68,9 @@ def _isolated_ctx():
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
     import app as w
-    from flask import g
     from werkzeug.security import generate_password_hash
 
-    w.app.config['TESTING'] = True
-    w.app.config['WTF_CSRF_ENABLED'] = False
-    if not getattr(w.app, '_aud_tail_clear_login_user', False):
-        @w.app.before_request
-        def _clear_login_user():
-            g.pop('_login_user', None)
-        w.app._aud_tail_clear_login_user = True
-
-    with w.app.app_context():
+    with audit_app_context(w):
         w.db.drop_all()
         w.db.create_all()
         wh_a = w.Warehouse(code='WH-TA', name='收尾甲仓', is_default=True, status='active')
@@ -113,7 +104,7 @@ def _isolated_ctx():
         w.db.session.remove()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
 def test_aud005b_005c_009b_copy_guards_and_selection_rollback():
     """集成验证：停用仓不可复制、采购复制加锁不超占、跨单选单失败回滚后下一次合法写入正常。"""
     with _isolated_ctx() as (w, c, ids):

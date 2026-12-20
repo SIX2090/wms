@@ -11,19 +11,19 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
+from tests.audit_memory import ISOLATED_MEMORY, audit_app_context
+
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
 APP_PY = APP_DIR / 'app.py'
 REPLENISH_TPL = APP_DIR / 'templates' / 'ai_replenishment.html'
 REPLENISH_SMART_TPL = APP_DIR / 'templates' / 'ai_replenishment_smart.html'
-_IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TEST_ISOLATED') == '1'
 
 
 def test_aud009a_purchase_pending_receipt_and_short_delivery_contracts_ast():
@@ -64,18 +64,9 @@ def _isolated_ctx():
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
     import app as w
-    from flask import g
     from werkzeug.security import generate_password_hash
 
-    w.app.config['TESTING'] = True
-    w.app.config['WTF_CSRF_ENABLED'] = False
-    if not getattr(w.app, '_aud009_clear_login_user', False):
-        @w.app.before_request
-        def _clear_login_user():
-            g.pop('_login_user', None)
-        w.app._aud009_clear_login_user = True
-
-    with w.app.app_context():
+    with audit_app_context(w):
         w.db.drop_all()
         w.db.create_all()
         wh = w.Warehouse(code='WH-PO', name='采购测试仓', is_default=True, status='active')
@@ -107,7 +98,7 @@ def _isolated_ctx():
         w.db.session.remove()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
 def test_aud009a_purchase_pending_receipt_lifecycle_and_short_delivery_basis():
     """完整跑通订单 10 → 建 6 和 4 两张草稿 → 完成第一张 → 反提交第一张，以及 AI 短交判定。"""
     with _isolated_ctx() as (w, c, ids):

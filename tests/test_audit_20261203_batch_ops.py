@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -14,12 +13,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.audit_memory import ISOLATED_MEMORY, audit_app_context
+
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / 'app'
 IN_ORDER_ROUTE = APP_DIR / 'routes' / 'in_order.py'
 IN_ORDER_JS = APP_DIR / 'static' / 'js' / 'pages' / 'in-order-list.js'
 OUT_ORDER_JS = APP_DIR / 'static' / 'js' / 'pages' / 'out-order-list.js'
-_IS_LINUX_ISOLATED = sys.platform.startswith('linux') and os.environ.get('WMS_TEST_ISOLATED') == '1'
 
 
 def test_aud008_batch_select_all_and_zero_effect_contracts_ast():
@@ -163,18 +163,9 @@ def _isolated_ctx():
     if str(APP_DIR) not in sys.path:
         sys.path.insert(0, str(APP_DIR))
     import app as w
-    from flask import g
     from werkzeug.security import generate_password_hash
 
-    w.app.config['TESTING'] = True
-    w.app.config['WTF_CSRF_ENABLED'] = False
-    if not getattr(w.app, '_aud008_clear_login_user', False):
-        @w.app.before_request
-        def _clear_login_user():
-            g.pop('_login_user', None)
-        w.app._aud008_clear_login_user = True
-
-    with w.app.app_context():
+    with audit_app_context(w):
         w.db.drop_all()
         w.db.create_all()
         wh_a = w.Warehouse(code='WH-A', name='甲仓', is_default=True, status='active')
@@ -209,7 +200,7 @@ def _isolated_ctx():
         w.db.session.remove()
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
 def test_aud008a_select_all_multi_warehouse_date_type_isolation():
     """甲、乙两仓 + 不同日期 + 不同类型下验证 select_all 批量完成与批量反提交不误伤乙仓。"""
     with _isolated_ctx() as (w, c, ids):
@@ -300,7 +291,7 @@ def test_aud008a_select_all_multi_warehouse_date_type_isolation():
         assert w.StockTransaction.query.filter_by(warehouse_id=ids['wh_b_id']).count() == b_txns_before
 
 
-@pytest.mark.skipif(not _IS_LINUX_ISOLATED, reason='Flask+SQLite 集成验证在隔离 Linux CI 运行')
+@pytest.mark.skipif(not ISOLATED_MEMORY, reason='Flask+SQLite 集成验证需要项目隔离内存库')
 def test_aud008b_batch_delete_and_revert_three_states():
     """验证批量删除与批量反提交的全部跳过(error)、部分成功(success+skipped)、全部成功三态。"""
     with _isolated_ctx() as (w, c, ids):
@@ -325,9 +316,11 @@ def test_aud008b_batch_delete_and_revert_three_states():
         o_free2, _ = _mk_pending('IN-DEL-OK2')
         # 为 o_blocked 制造有效下游下推占用，使其在 batch_delete 中被跳过
         w.db.session.add(w.DocumentPushLine(
-            source_type='purchase_in', source_id=o_blocked.id, source_item_id=item_blocked.id,
-            target_type='requisition', target_id=99991, target_item_id=99991,
-            quantity=2, status='active', request_id='req-aud008-blk', created_by=ids['user_id'],
+            source_document_type='purchase_in_order', source_document_id=o_blocked.id,
+            source_document_no=o_blocked.order_no, source_item_id=item_blocked.id,
+            target_document_type='requisition', target_document_id=99991,
+            target_document_no='REQ-DEL-BLK', target_item_id=99991,
+            pushed_quantity=2, status='active', request_id='req-aud008-blk', created_by=ids['user_id'],
         ))
         w.db.session.commit()
         blk_id, ok1_id, ok2_id = o_blocked.id, o_free1.id, o_free2.id
