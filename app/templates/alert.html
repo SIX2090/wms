@@ -212,7 +212,9 @@
                         data-unit="{{ material.unit_name if material.unit_name is defined else '' }}"
                         data-supplier-id="{{ material.supplier_id if material.supplier_id is defined and material.supplier_id else '' }}"
                         data-supplier="{{ material.supplier or '' }}"
+                        {% if price_dimension_enabled %}
                         data-price="{{ material.price if material.price is defined else 0 }}"
+                        {% endif %}
                         data-stock="{{ (material.stock)|quantity }}"
                         data-in-transit="{{ (material.in_transit_total if material.in_transit_total is defined else 0)|quantity }}"
                         data-suggested-qty="{{ (material.suggested_qty if material.suggested_qty is defined else 0)|quantity }}"
