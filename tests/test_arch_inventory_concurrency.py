@@ -172,3 +172,84 @@ def test_transfer_and_revert_preserve_stock(receipt_case, bins):
                         warehouse_id=whid, material_id=mid, location=loc).one().quantity == qty
             if bins:
                 assert find_location_ledger_mismatches() == []
+
+
+@pytest.mark.parametrize('bins', [False, True])
+def test_four_warehouse_transfer_race_and_recovery(pair, bins, monkeypatch):
+    """同一张调拨单在审计失败、两人并发和重试时，四仓同名库位仍独立。"""
+    from services import transfer_completion
+
+    users, _, _, mid, _ = pair
+    start = [10, 2, 31, 47]
+    moved = [6.75, 5.25, 31, 47]
+    slot = 'Rack-1' if bins else ''
+    with w.app.test_request_context():
+        login_user(w.db.session.get(w.User, users[0]))
+        w.set_system_setting('location_management_enabled', '1' if bins else '0')
+        for n in (3, 4):
+            w.db.session.add(w.Warehouse(code=f'STORE{n}', name=f'合成仓{n}', status='active'))
+        w.db.session.flush()
+        warehouses = w.Warehouse.query.order_by(w.Warehouse.id).all()
+        assert len(warehouses) == 4 and w.location_management_enabled() == bins
+        material = w.db.session.get(w.Material, mid)
+        for warehouse, qty in zip(warehouses, start):
+            ok, message = apply_stock_delta(material, qty, transaction_type='in',
+                reference_type='transfer-fixture', reference_id=warehouse.id,
+                warehouse=warehouse.name, location=slot or warehouse.name)
+            assert ok, message
+        transfer = w.TransferOrder(transfer_no='FOUR', operator_id=users[0], status='pending',
+            from_warehouse=warehouses[0].name, to_warehouse=warehouses[1].name,
+            from_location=slot, to_location=slot)
+        w.db.session.add(transfer)
+        w.db.session.flush()
+        w.db.session.add(w.TransferOrderItem(transfer_order_id=transfer.id, material_id=mid,
+                                             quantity=3.25, price=2, amount=6.5))
+        w.db.session.commit()
+        order_id = transfer.id
+        whids = [row.id for row in warehouses]
+
+    def check(expected, status, movement_count):
+        with w.app.app_context():
+            assert w.db.session.get(w.TransferOrder, order_id).status == status
+            assert w.db.session.get(w.Material, mid).stock == sum(expected)
+            movements = w.StockTransaction.query.filter_by(material_id=mid).all()
+            assert len(movements) == movement_count
+            assert sum(row.quantity for row in movements) == sum(expected)
+            for wid, qty in zip(whids, expected):
+                assert sum(row.quantity for row in movements if row.warehouse_id == wid) == qty
+                warehouse = w.db.session.get(w.Warehouse, wid)
+                assert w.get_warehouse_stock_quantities(warehouse)[mid] == qty
+                if bins:
+                    assert w.LocationInventory.query.filter_by(
+                        material_id=mid, warehouse_id=wid, location=slot).one().quantity == qty
+            if bins:
+                assert find_location_ledger_mismatches() == []
+            else:
+                assert w.LocationInventory.query.filter_by(material_id=mid).count() == 0
+
+    def send(index, action='complete'):
+        client = w.app.test_client()
+        with client.session_transaction() as session:
+            session.update(_user_id=str(users[index]), _fresh=True)
+        return client.post(f'/transfer/{order_id}/{action}')
+
+    staged = []
+
+    def fail_audit(*args, **kwargs):
+        staged.extend(row.quantity for row in w.StockTransaction.query.filter_by(
+            reference_type='transfer', reference_id=order_id))
+        raise RuntimeError('合成审计中断')
+
+    check(start, 'pending', 4)
+    with monkeypatch.context() as context:
+        context.setattr(transfer_completion, 'stage_stock_document_snapshot', fail_audit)
+        assert send(0).json['status'] == 'error'
+    assert sorted(staged) == [-3.25, 3.25]
+    check(start, 'pending', 4)
+    outcomes = _compete(send)
+    assert sorted(result['status'] for _, result in outcomes) == ['error', 'success'], outcomes
+    assert send(0).json['status'] == 'error'
+    check(moved, 'completed', 6)
+    assert send(1, 'revert').json['status'] == 'success'
+    assert send(0, 'revert').json['status'] == 'error'
+    check(start, 'pending', 8)
