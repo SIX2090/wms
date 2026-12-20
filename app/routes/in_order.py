@@ -1930,6 +1930,8 @@ def register_in_order_routes(
             existing_affected_purchase_order_ids = set()
             existing_material_counts = Counter(item.material_id for item in order.items) if order_id else Counter()
             prices_visible = price_dimension_enabled()
+            if 'prices_visible' in data and data['prices_visible'] is not prices_visible:
+                return fail('价格显示设置已变化，请重新打开入库单后重试', 409)
             previous_prices = {str(row.id): (row.material_id, row.price, row.source_purchase_order_item_id)
                                for row in order.items} if order_id and not prices_visible else {}
             original_batches = {str(row.id): (row.material_id, row.batch_no)

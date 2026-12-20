@@ -15,7 +15,6 @@ from sqlalchemy.exc import OperationalError
 from db import db
 
 
-# family: (header model, child relationship, inline child model, parent key)
 # Endpoints which reconstruct an existing document from an editor with optional price inputs.
 _PRICE_MODE_EDITORS = {
     'bom': 'save_bom_table',
@@ -23,8 +22,11 @@ _PRICE_MODE_EDITORS = {
     'purchase_order': 'save_purchase_order',
     'sales': 'sales_order_edit',
     'after_sale_out': 'add_after_sale_out_order',
+    'in_order': 'add_in_order',
+    'out_order': 'add_out_order',
 }
 
+# family: (header model, child relationship, inline child model, parent key)
 DOCUMENTS = {
     'work_order': ('WorkOrder', 'materials', None, None),
     'in_order': ('InOrder', 'items', 'InOrderItem', 'in_order_id'),

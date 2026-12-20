@@ -919,6 +919,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     const proceedSubmit = function() {
     const data = {
         order_id: document.querySelector('[name="order_id"]').value,
+        prices_visible: receiptPage.pricesVisible !== false,
         order_no: document.querySelector('[name="order_no"]').value,
         date: date,
         business_type: document.querySelector('[name="business_type"]').value,

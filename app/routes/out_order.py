@@ -1338,7 +1338,11 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': '出库单至少需要一条明细'}), 400
 
-            sales_quantity_only = not price_dimension_enabled()
+            prices_visible = price_dimension_enabled()
+            if 'prices_visible' in data and data['prices_visible'] is not prices_visible:
+                db.session.rollback()
+                return api_error('价格显示设置已变化，请重新打开出库单后重试', 409)
+            sales_quantity_only = not prices_visible
             original_rows = {row.id: row for row in order.items} if sales_quantity_only else {}
             if submitted_items:
                 # SALES-AUDIT-005：编辑重建明细前，按 material_id 保留
