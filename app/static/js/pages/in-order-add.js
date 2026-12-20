@@ -1961,6 +1961,10 @@ function loadPurchaseOrderSelectable() {
                 return;
             }
             if (!Array.isArray(data.items)) throw new Error('查询结果格式错误');
+            if (typeof data.prices_visible === 'boolean' &&
+                data.prices_visible !== (receiptPage.pricesVisible !== false)) {
+                throw new Error('价格设置已变化，请重新打开入库单后再选单');
+            }
             renderPurchaseOrderSelectableRows(data.items);
             if (hint && data.total_pages > 1) {
                 hint.textContent += ' · 共 ' + data.total + ' 张候选，仅显示前150张，请输入单号、供应商或物料缩小范围';

@@ -103,6 +103,7 @@ def register_purchase_order_lookup_routes(
 
         orders = []
         flat_items = []
+        show_prices = price_dimension_enabled()
         for order in pagination.items:
             order_items = []
             supplier_name = order.supplier.name if order.supplier else ''
@@ -146,8 +147,9 @@ def register_purchase_order_lookup_routes(
                     'quantity': round_to_2_decimals(item.quantity or 0),
                     'received_quantity': round_to_2_decimals(item.received_quantity or 0),
                     'remaining_quantity': remain_qty,
-                    'price': round_to_2_decimals(item.price or 0),
-                    'amount': round_money_product(remain_qty, item.price or 0),
+                    # Preserve the selector's numeric fields. Hidden-mode receipts use server-side source prices.
+                    'price': round_to_2_decimals(item.price or 0) if show_prices else 0,
+                    'amount': round_money_product(remain_qty, item.price or 0) if show_prices else 0,
                 }
                 order_items.append(row)
                 flat_items.append(row)
@@ -164,5 +166,6 @@ def register_purchase_order_lookup_routes(
                     'items': order_items,
                 })
         return jsonify({'status': 'success', 'orders': orders, 'items': flat_items,
+                        'prices_visible': show_prices,
                         'total': pagination.total, 'page': pagination.page,
                         'page_size': pagination.per_page, 'total_pages': pagination.pages})
