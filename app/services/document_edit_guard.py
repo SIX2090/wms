@@ -15,16 +15,16 @@ from sqlalchemy.exc import OperationalError
 from db import db
 
 
-# Endpoints which reconstruct an existing document from an editor with optional price inputs.
+# 原单与单行编辑共用签名，关价时单价可能被省略或由表格填入占位零。
 _PRICE_MODE_EDITORS = {
-    'bom': 'save_bom_table',
-    'transfer': 'save_transfer_table',
-    'purchase_request': 'add_purchase_request',
-    'purchase_order': 'save_purchase_order',
-    'sales': 'sales_order_edit',
-    'after_sale_out': 'add_after_sale_out_order',
-    'in_order': 'add_in_order',
-    'out_order': 'add_out_order',
+    'bom': ('save_bom_table',),
+    'transfer': ('save_transfer_table', 'update_transfer_item'),
+    'purchase_request': ('add_purchase_request',),
+    'purchase_order': ('save_purchase_order',),
+    'sales': ('sales_order_edit',),
+    'after_sale_out': ('add_after_sale_out_order',),
+    'in_order': ('add_in_order', 'update_in_order_item'),
+    'out_order': ('add_out_order', 'update_out_order_item'),
 }
 
 # family: (header model, child relationship, inline child model, parent key)
@@ -352,7 +352,7 @@ def guarded_document_write(view, *args, **kwargs):
         else:
             order = model.query.filter_by(id=identity).with_for_update().first()
         # The same line can omit its price or carry an explicit zero depending on the rendered page.
-        if request.endpoint and request.endpoint == _PRICE_MODE_EDITORS.get(family):
+        if request.endpoint in _PRICE_MODE_EDITORS.get(family, ()):
             from core.settings import price_dimension_enabled
             if expected.get('prices_visible') is not price_dimension_enabled():
                 db.session.rollback()
