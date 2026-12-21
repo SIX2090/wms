@@ -24,6 +24,8 @@ def _quota_exhausted(response):
 
 def _category(response):
     status = response.status_code
+    if status == 503 and 'no_available_accounts' in _hints(response):
+        return '模型代理暂无可用账号，请管理员检查账号状态和模型授权'
     if status != 429:
         return {400:'参数或模型格式不兼容',401:'认证失败，请管理员检查配置',
                 403:'服务权限不足',408:'服务超时，请稍后重试'}.get(
@@ -57,6 +59,8 @@ def post_text(post):
     if getattr(response, 'status_code', None) not in (429, 502, 503, 504):
         return response
     headers = getattr(response, 'headers', {}) or {}
+    if response.status_code == 503 and 'no_available_accounts' in _hints(response):
+        return response
     if response.status_code == 429:
         reason = _category(response)
         if '额度' in reason or '限流' not in reason:

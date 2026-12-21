@@ -1384,6 +1384,7 @@
 | BUG-2026-12-21-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-21-005 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-028 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-025 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-031 | bugs | entries-2026-12.md |
@@ -1396,7 +1397,7 @@
 | BUG-2026-12-20-033 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-034 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-035 | bugs | entries-2026-12.md |
-| BUG-2026-12-21-005 | bugs | entries-2026-12.md |
+| BUG-2026-12-21-011 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-006 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-009 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-010 | bugs | entries-2026-12.md |

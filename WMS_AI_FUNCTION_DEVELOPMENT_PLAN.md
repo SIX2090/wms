@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-INTENT -->
+2026-12-21 WMS-AI-THINK-001-FIX-INTENT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-21-005。精简意图提示，统一整仓查询语义，区分模型输出截断与代理无可用账号。继续使用选定模型、用户原话和已有权限检查。测试见 tests/test_ai_business_read_1221.py。目标 CI、生产参数与现场效果分别验收。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-REPORTS -->
 2026-12-21 WMS-AI-THINK-001-FIX-REPORTS，WMS-AI-THINK-001 只读查询及故障回退子修复，关联 BUG-2026-12-21-003。正式呆滞报表、到货与待收、物料规格、单品分仓合计、原话优先交给 API 与移除自动规则接管、分仓分析、催交、单据查询、工作台、知识库、附件与模型异常。沿用权限、人工确认及幂等边界。测试见 tests/test_ai_business_read_1221.py。目标 CI、生产、真实模型和真机分别验收，未记为完成。
 
