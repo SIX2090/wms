@@ -218,6 +218,7 @@
 | AI-R15-FIX-20261216-001 | ai | completions-2026-12.md |
 | AI-MOB-MEDIA-FIX-20261216-001 | ai | completions-2026-12.md |
 | AI-C01-FIX-PRICE-20261216-001 | ai | completions-2026-12.md |
+| WMS-AI-THINK-001-FIX-REPORTS | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
@@ -1381,6 +1382,7 @@
 | BUG-2026-12-20-023 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-001 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-002 | bugs | entries-2026-12.md |
+| BUG-2026-12-21-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-028 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-025 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-031 | bugs | entries-2026-12.md |

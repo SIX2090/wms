@@ -4800,10 +4800,18 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 'action': 'fallback_local',
                 'reason': 'permission_denied',
             }, '当前账号不能使用语音助手')
+        # AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS。沿用下方 Bearer 登录上下文与权限检查。
         from ai.read_queries import is_purchase_arrival_query
+        from ai.business_reads import _local_read
+        intent_payload = _ai_call_llm_intent(text)
+        problem = request.environ.get('wms.ai.intent_error')
+        if problem:
+            return api_json_success({'action': 'reply', 'speak': problem, 'cards': []}, '语音识别服务异常')
         arrival = is_purchase_arrival_query(text)
-        intent_payload = ({'intent': 'today_received_materials', 'params': {}} if arrival
-                          else _ai_call_llm_intent(text))
+        if arrival:
+            intent_payload = {'intent': 'today_received_materials', 'params': {}}
+        elif _local_read(text):
+            intent_payload = {'intent': 'local_business_read', 'params': {}}
         if not intent_payload:
             return api_json_success({
                 'action': 'fallback_local',
@@ -4884,9 +4892,12 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         try:
             g._login_user = user
             g._wms_bearer_user = user
-            resp = _ai_execute_intent(text, intent_payload, context={
-                'page_url': '/mobile/voice', 'page_title': '语音助手',
-            })
+            context = {'page_url': '/mobile/voice', 'page_title': '语音助手'}
+            if intent == 'local_business_read':
+                from ai.read_queries import read_query_response
+                resp = read_query_response(text, context, [])
+            else:
+                resp = _ai_execute_intent(text, intent_payload, context=context)
             reply = ''
             cards = []
             if resp is not None:
