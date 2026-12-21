@@ -103,8 +103,9 @@ android {
         // 3.10.10 (136): preserve the mixed-unit report fix and reconcile its CI contract tests.
         // 3.10.11 (137): the scan toolbar changed after the signed 136 build.
         // 3.10.12 (138)：查库存首次进入和清空输入时不再自动请求整仓。
-        versionCode = 138
-        versionName = "3.10.12"
+        // 3.10.13 (139)：版本检查和安装包下载优先使用 gd2026.top。
+        versionCode = 139
+        versionName = "3.10.13"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 
