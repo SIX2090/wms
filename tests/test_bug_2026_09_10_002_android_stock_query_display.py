@@ -37,6 +37,21 @@ def test_search_button_ime_and_typing_query_the_same_warehouse_list():
     assert "viewModel.searchMaterialByCode(code)" in block
 
 
+def test_stock_list_waits_for_intent_and_clearing_never_fetches_the_whole_warehouse():
+    page = screens_src.split("fun StockQueryScreen(", 1)[1].split("private fun StockListSection(", 1)[0]
+    effect = page.split("LaunchedEffect(showingDetail, warehouseCode, pendingListKeyword)", 1)[1].split("LaunchedEffect(", 1)[0]
+    assert "pendingListKeyword.isNullOrBlank()" in effect
+    assert effect.count("viewModel.loadStockList()") == 1
+    assert "pendingListKeyword = it.takeIf(String::isNotBlank)" in page
+    clear = page.split('"清空搜索") {', 1)[1].split("StockQuerySearchAction(", 1)[0]
+    assert 'viewModel.onStockListKeywordChange("")' in clear
+    change = vm_src.split("fun onStockListKeywordChange(", 1)[1].split("fun setStockListSort(", 1)[0]
+    assert "stockListKeyword == text && text.isNotBlank()" in change
+    assert "clearStockList()" in change
+    assert "loadStockList" not in clear
+    assert "viewModel.loadStockList()" in page.split("fun submitListSearch()", 1)[1].split("fun openMaterial(", 1)[0]
+
+
 def test_suggestion_list_shows_all_matches_scrollable():
     block = screens_src.split("private fun StockListSection(", 1)[1].split("private fun StockListSortFilterBar(", 1)[0]
     assert "items(uiState.stockListItems" in block

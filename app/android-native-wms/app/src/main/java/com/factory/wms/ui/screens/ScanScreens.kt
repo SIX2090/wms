@@ -1367,16 +1367,12 @@ fun StockQueryScreen(
     }
 
     LaunchedEffect(showingDetail, warehouseCode, pendingListKeyword) {
-        if (showingDetail || warehouseCode.isNullOrBlank() ||
+        // 首次选仓和清空输入不请求整仓，空关键词仅由主动查询或筛选触发。
+        if (showingDetail || warehouseCode.isNullOrBlank() || pendingListKeyword.isNullOrBlank() ||
             viewModel.uiState.value.selectedWarehouse?.code != warehouseCode) return@LaunchedEffect
-        if (pendingListKeyword != null) {
-            delay(500)
-            viewModel.loadStockList()
-            pendingListKeyword = null
-        } else {
-            val current = viewModel.uiState.value
-            if (!current.stockListLoaded && !current.stockListLoading) viewModel.loadStockList()
-        }
+        delay(500)
+        viewModel.loadStockList()
+        pendingListKeyword = null
     }
     LaunchedEffect(warehouseCode, uiState.stockListKeyword, uiState.stockListSort, uiState.stockListFilter) {
         listState.scrollToItem(0)
@@ -1457,7 +1453,7 @@ fun StockQueryScreen(
                 onValueChange = {
                     if (showingDetail) returnToList()
                     viewModel.onStockListKeywordChange(it)
-                    pendingListKeyword = it
+                    pendingListKeyword = it.takeIf(String::isNotBlank)
                 },
                 placeholder = { Text("名称 / 编码 / 规格", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
@@ -1471,9 +1467,8 @@ fun StockQueryScreen(
                         if (input.isNotEmpty()) {
                             StockQuerySearchAction(Icons.Outlined.Close, "清空搜索") {
                                 if (showingDetail) returnToList()
-                                viewModel.onStockListKeywordChange("")
                                 pendingListKeyword = null
-                                if (!warehouseCode.isNullOrBlank()) viewModel.loadStockList()
+                                viewModel.onStockListKeywordChange("")
                             }
                         }
                         StockQuerySearchAction(Icons.Outlined.Search, "查询") { submitListSearch() }
