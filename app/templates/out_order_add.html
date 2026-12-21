@@ -731,7 +731,7 @@ function _initOutOrderRow(row, rowIndex) {
             return;
         }
         if (WMS.recordedStockRow?.(row, 'quantity')) return;
-        WMS.normalizeDecimalInput(this);
+        if (WMS.normalizeDecimalInput(this) === false) return;
         if (this.value) {
             this.value = parseFloat(this.value).toFixed(2);
             calcAmount(row);
@@ -1182,7 +1182,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             largeQtyCount++;
         }
         
-        items.push({ code, quantity: qty,
+        items.push({ code, quantity: qty, ...WMS.originalQuantity?.(row.querySelector('.material-qty')),
             ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0, line_id: Number(row.dataset.outOrderItemId) || null}),
             ...(isSaleOrder && row.dataset.salesSourceId ? {source_sales_order_item_id: row.dataset.salesSourceId} : {}), contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim(), ...(isPurchaseReturn && row.querySelector('.line-source-in-item-id')?.value ? { source_in_order_item_id: row.querySelector('.line-source-in-item-id').value } : {}) });
     }
@@ -1350,7 +1350,10 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     editItems.forEach((item) => {
         const row = findEmptyRow() || addNewRow();
         row.dataset.salesSourceId = item.source_sales_order_item_id || '';
-        if (row.dataset.salesSourceId) row.querySelector('.material-qty').step = '0.0001';
+        if (row.dataset.salesSourceId && item.legacy_quantity) {
+            row.querySelector('.material-qty').step = '0.0001';
+            row.querySelector('.material-qty').setAttribute('data-legacy-quantity', '');
+        }
         row.dataset.outOrderItemId = item.out_order_item_id || item.line_id || '';
         row.querySelector('.material-code').value = item.material_code;
         const matchedMaterial = findMaterialByCode(item.material_code);

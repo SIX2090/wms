@@ -185,7 +185,7 @@ def check_purchase_over_receive_for_order(order):
         if not item.source_purchase_order_item_id or not item.source_purchase_order_item:
             continue
         sid = item.source_purchase_order_item_id
-        qty_by_source[sid] = round_to_2_decimals(qty_by_source.get(sid, 0) + (item.quantity or 0))
+        qty_by_source[sid] = round(qty_by_source.get(sid, 0) + (item.quantity or 0), 4)
         source_by_id[sid] = item.source_purchase_order_item
         code_by_source[sid] = item.material.code if item.material else str(item.material_id)
 
@@ -209,7 +209,7 @@ def check_purchase_over_receive_for_order(order):
             other_linked_qty - float(replacements.get(sid, 0)),
             max(0.0, float(source_item.received_quantity or 0) - this_order_qty),
         )
-        effective_remain = round_to_2_decimals((source_item.quantity or 0) - other_reserved)
+        effective_remain = round((source_item.quantity or 0) - other_reserved, 4)
         if (
             this_order_qty - effective_remain > STOCK_COMPARE_EPSILON
             or float(source_item.received_quantity or 0) - float(source_item.quantity or 0) > STOCK_COMPARE_EPSILON

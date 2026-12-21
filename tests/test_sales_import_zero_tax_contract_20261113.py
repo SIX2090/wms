@@ -76,8 +76,8 @@ class SalesImportZeroTaxContract(unittest.TestCase):
     def test_ordinary_positive_tax_keeps_existing_formula(self):
         for value in (.13, '0.13'):
             with self.subTest(value=value):
-                self.assertEqual(self.values(value), (.13, 4.03, 3.57, .46, 3.0973))
-        self.assertEqual(self.values(.06), (.06, 4.03, 3.8, .23, 3.3019))
+                self.assertEqual(self.values(value), (.13, 4.03, 3.57, .46, 3.10))
+        self.assertEqual(self.values(.06), (.06, 4.03, 3.8, .23, 3.30))
 
     def test_missing_column_cell_and_blank_keep_thirteen_percent_default(self):
         for value in (None, '', ' ', '\t'):
@@ -106,7 +106,7 @@ class SalesImportZeroTaxContract(unittest.TestCase):
     def test_zero_and_regular_price_and_quantity_keep_existing_money_policy(self):
         self.assertEqual(self.values(0, price=0), (0, 0, 0, 0, 0))
         self.assertEqual(self.values(0, quantity=2, price=3.5), (0, 7, 7, 0, 3.5))
-        self.assertEqual(self.values(.13, quantity=2, price=3.5), (.13, 7, 6.19, .81, 3.0973))
+        self.assertEqual(self.values(.13, quantity=2, price=3.5), (.13, 7, 6.19, .81, 3.10))
 
 
 if __name__ == '__main__':

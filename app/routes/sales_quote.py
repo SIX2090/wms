@@ -1,5 +1,4 @@
 """Quotations are commercial records; only a converted order can be shipped."""
-from services.sales_report_analytics import sales_quantity
 import hashlib
 import hmac
 import json
@@ -14,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from db import db
 from models import Contract, Customer, DocumentPushLine, Material, OperationLog, SalesOrder, SalesOrderItem, SalesQuotation
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
-from utils import require_role, round_money_product
+from utils import require_role, round_money_product, round_to_2_decimals
 
 from core.audit import get_request_ip
 from services.material_lookup import material_selectable_filter
@@ -141,14 +140,37 @@ def register_sales_quote_routes(app):
             quote.date, quote.valid_until = payload.date, payload.valid_until
             quote.currency, quote.notes = payload.currency, payload.notes.strip()
             from services.device_quantities import check_device_quantity
-            for line in payload.items:
-                if line.quantity != sales_quantity(line.quantity):
-                    raise ValueError('报价数量最多保留四位小数')
-                check_device_quantity(materials[line.code.strip()], line.quantity)
-            quote.items = [dict(material_id=materials[line.code.strip()].id, code=line.code.strip(),
-                                name=materials[line.code.strip()].name, quantity=line.quantity, price=line.price,
-                                tax_rate=line.tax_rate, amount=round_money_product(line.quantity, line.price))
-                           for line in payload.items]
+            # 先保留整行完全相同的记录。剩余行按物料和未改的字段唯一匹配，原行只能用一次。
+            from collections import defaultdict, deque
+            previous = defaultdict(deque)
+            available = {}
+            for index, row in enumerate(quote.items or []):
+                previous[(row['code'], row['quantity'], row['price'])].append(index)
+                available[index] = row
+            matched = {}
+            for index, line in enumerate(payload.items):
+                exact = previous.get((line.code.strip(), line.quantity, line.price))
+                if exact:
+                    matched[index] = available.pop(exact.popleft())
+            rows = []
+            for index, line in enumerate(payload.items):
+                code = line.code.strip()
+                check_device_quantity(materials[code], line.quantity)
+                old = matched.get(index, {})
+                if not old and available:
+                    candidates = [key for key, row in available.items() if row['code'] == code and
+                                  (row['quantity'] == line.quantity or row['price'] == line.price)]
+                    if len(candidates) == 1:
+                        old = available.pop(candidates[0])
+                qty = line.quantity if line.quantity == old.get('quantity') else round_to_2_decimals(line.quantity)
+                price = line.price if line.price == old.get('price') else round_to_2_decimals(line.price)
+                if qty <= 0:
+                    raise ValueError('报价数量四舍五入到两位后必须大于零')
+                same = qty == old.get('quantity') and price == old.get('price')
+                amount = old['amount'] if same and old.get('amount') is not None else round_money_product(qty, price)
+                rows.append(dict(material_id=materials[code].id, code=code, name=materials[code].name,
+                                 quantity=qty, price=price, tax_rate=line.tax_rate, amount=amount))
+            quote.items = rows
             db.session.add(quote)
             db.session.flush()
             return _commit_quote(quote, '保存销售报价')

@@ -39,7 +39,7 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
             generate_order_no=lambda *args:'PR-SYN-NEW',
             resolve_purchase_request_line_fields=lambda row:NS(contract_no=None,project_name=None,remark=row.get('remark','')),
             purchase_request_item_data_has_material=lambda row:isinstance(row,dict) and bool(row.get('material_id') or row.get('material_code') or row.get('material_name')))
-        nodes=extract('app/utils.py',('parse_float_value','parse_non_negative_price','parse_date_value','round_money_product'))
+        nodes=extract('app/utils.py',('parse_float_value','parse_non_negative_price','parse_date_value','round_to_2_decimals','round_money_product'))
         nodes+=extract('app/routes/purchase_request.py',('_request_edit_line_id','_request_edit_has_purchase','add_purchase_request'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.
         import runpy
@@ -147,7 +147,7 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
         self.case();self.linked=True;before=self.snapshot();self.assertEqual(self.post()[1],400);self.assertEqual(self.snapshot(),before)
     def test_legacy_payload_explicitly_replaces_without_guessing_identity(self):
         self.case();del self.payload['items'][0]['line_id'];self.assertEqual(self.post()[1],200)
-        self.assertNotEqual(self.order.items[0].id,10);self.assertEqual(self.order.items[0].estimated_amount,4.4)
+        self.assertNotEqual(self.order.items[0].id,10);self.assertEqual(self.order.items[0].estimated_amount,4.39)
     def test_omitted_row_removed_and_new_row_gets_new_identity(self):
         self.case();self.payload['items'][0]['line_id']=None;self.assertEqual(self.post()[1],200);self.assertNotEqual(self.order.items[0].id,10)
     def test_zero_quantity_and_unresolved_material_leave_state_unchanged(self):

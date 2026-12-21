@@ -121,3 +121,24 @@ def test_stock_edit_amounts():
     assert stock_edit_amounts(original, 3.125, 0, 0) == (0, 0, True)
     assert stock_edit_amounts(original, 3, None, 77.77) == (2, 6, True)
     assert stock_edit_amounts(None, 3, None, 77.77) == (77.77, 233.31, True)
+
+
+@pytest.mark.parametrize('direction', ['transfer', 'other_in', 'other_out'])
+def test_device_pre_rounding_input_cannot_bypass_whole_unit(price_docs, direction):
+    c = price_docs
+    w = c.w
+    mat = w.db.session.get(w.Material, c.ids['material'])
+    mat.unit.name = '台'
+    w.db.session.commit()
+    if direction == 'transfer':
+        order = w.db.session.get(w.TransferOrder, c.ids['transfer'])
+        path = '/transfer/save_table'
+        item = dict(material_id=mat.id, code=mat.code, unit_id=mat.unit_id)
+        data = dict(header=dict(from_warehouse=order.from_warehouse, to_warehouse=order.to_warehouse))
+    else:
+        path, _, data, item = _entry(c, direction)
+    data.update(items=[dict(item, quantity=1, original_quantity='1.004', price=2)])
+    before = w.StockTransaction.query.count()
+    response = document_post(c.client, path, json=data)
+    assert response.status_code == 400 and '整台' in response.json['msg'], response.json
+    assert w.StockTransaction.query.count() == before

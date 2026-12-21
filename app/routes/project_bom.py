@@ -157,6 +157,16 @@ def register_project_bom_routes(app):
             return _error(str(error))
         except (OSError, KeyError, TypeError, BadZipFile, InvalidFileException):
             return _error('无法读取工程 BOM 文件')
+        rounding = []
+        by_code = {row['code']: row for row in candidate.values()}
+        if payload.mode != 'restore':
+            for index, row in enumerate(payload.items, 1):
+                if row.remove:
+                    continue
+                new = by_code.get(row.code.strip())
+                if new and float(row.quantity) != new['quantity']:
+                    rounding.append(f"第 {row.excel_row or index} 行 {row.code} 数量 {row.quantity} → {new['quantity']:.2f}")
+                    row.quantity = new['quantity']
         changes = project_bom_difference(current, candidate)
         missing, unchanged = [], []
         if current and request.files.get('file'):
@@ -168,7 +178,7 @@ def register_project_bom_routes(app):
         return jsonify(
             status='success', revision_id=current.id if current else None,
             stale=payload.revision_id != (current.id if current else None),
-            changes=changes, missing=missing, unchanged=unchanged,
+            changes=changes, rounding=rounding, missing=missing, unchanged=unchanged,
             payload=payload.model_dump(mode='json'),
         )
 

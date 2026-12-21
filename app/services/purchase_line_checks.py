@@ -44,7 +44,7 @@ def validate_purchase_receive_quantity(source_item, receive_qty, material_code=N
         return False, f'物料 {material_code or source_item.material_id} 不存在或已停用，不能收货'
     if not source_item or not should_block_purchase_over_receive():
         return True, None
-    remain_qty = round_to_2_decimals((source_item.quantity or 0) - (source_item.received_quantity or 0))
+    remain_qty = round((source_item.quantity or 0) - (source_item.received_quantity or 0), 4)
     if receive_qty - remain_qty > STOCK_COMPARE_EPSILON:
         code = material_code or (source_item.material.code if source_item.material else source_item.material_id)
         return False, f'物料 {code} 入库数量不能大于采购单未入库数量'

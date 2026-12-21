@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,19 +105,15 @@ class CommandTransportVMTests(unittest.TestCase):
         cls.node = shutil.which('node')
         if not cls.node:
             raise AssertionError('Node is required; the explicit VM suite must not silently skip')
-        cls.temp = tempfile.TemporaryDirectory(prefix='wms-command-node-guard-')
-        cls.guard = Path(cls.temp.name) / 'guard.cjs'
-        cls.guard.write_text(NODE_GUARD, encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
+        # Preload the same transport guard before any VM code. An absolute --require
+        # path makes Node walk volume roots that are inaccessible in an AppContainer.
+        cls.program = '(() => {\n' + NODE_GUARD + '\n})();\n' + NODE_PROGRAM
 
     def run_scenario(self, scenario):
         env = {key: os.environ[key] for key in ('PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP')
                if key in os.environ}
         result = subprocess.run(
-            [self.node, '--require', str(self.guard), '-e', NODE_PROGRAM,
+            [self.node, '-e', self.program,
              str(ROOT / 'app/static/js/api.js'), json.dumps(scenario)],
             capture_output=True, text=True, encoding='utf-8', timeout=20, env=env,
         )

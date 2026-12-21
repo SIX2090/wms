@@ -222,3 +222,22 @@ def test_legacy_update_commit_failure_really_rolls_back_header_and_inventory(sce
         event.remove(w.db.engine, 'before_cursor_execute', observe_write)
     assert written and reached, 'must reach the real header write and its commit failure'
     assert snapshot(mid) == before_stock and document_state(rid) == before_doc
+
+
+@pytest.mark.parametrize('scene', [True], indirect=True)
+def test_legacy_requisition_quantity_uses_original_across_ledgers(scene):
+    client, a, b, mid, uid = scene
+    rid, _ = draft(scene)
+    w.db.session.add(w.ProductionRequisitionItem(requisition_id=rid, material_id=mid, unit_id=uid, quantity=1.2345))
+    w.db.session.commit()
+    before = snapshot(mid)
+    result = post(client, f'/requisition/{rid}/complete')
+    assert result.status_code == 200 and result.json['status'] == 'success', result.json
+    total, locations, tx = snapshot(mid)
+    assert total == pytest.approx(before[0] - 1.2345)
+    assert {(wid, loc): qty for wid, loc, qty in locations} == {
+        (a, 'Rack-1'): pytest.approx(38.7655), (a, 'Rack-2'): 30, (b, 'Rack-1'): 80}
+    assert tx[-1][1:] == (a, -1.2345, rid)
+    result = post(client, f'/requisition/{rid}/revert')
+    assert result.status_code == 200 and result.json['status'] == 'success', result.json
+    assert snapshot(mid)[:2] == before[:2]

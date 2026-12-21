@@ -238,7 +238,7 @@ function addNewRow(deferOrder = false, batch = null) {
     if (batch && !batch.blank) batch.blank = row.cloneNode(true);
     row.querySelector('.material-qty').addEventListener('blur', function() {
         if (WMS.recordedStockRow?.(row, 'quantity')) return;
-        WMS.normalizeDecimalInput(this);
+        if (WMS.normalizeDecimalInput(this) === false) return;
         // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
         if (this.value) {
             this.value = formatQtyTrim(this.value);
@@ -596,7 +596,7 @@ function insertRowBefore(btn) {
     populateMaterialRow(newRow, currentRow.rowIndex);
     newRow.querySelector('.material-qty').addEventListener('blur', function() {
         if (WMS.recordedStockRow?.(newRow, 'quantity')) return;
-        WMS.normalizeDecimalInput(this);
+        if (WMS.normalizeDecimalInput(this) === false) return;
         // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
         if (this.value) {
             this.value = formatQtyTrim(this.value);
@@ -887,7 +887,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         }
 
         const numberInput = row.querySelector('.line-contract-no');
-        const item = { code, box_no: (row.querySelector('.material-box-no')?.value || '').trim(), quantity: qty, price: Number.isFinite(price) ? price : 0, batch_no: batchNoVal, expiry_date: (row.querySelector('.material-expiry')?.value || '').trim(), is_customer_supplied: !!row.querySelector('.line-customer-supplied')?.checked, contract_no: (numberInput?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim() };
+        const item = { code, ...WMS.originalQuantity?.(row.querySelector('.material-qty')), box_no: (row.querySelector('.material-box-no')?.value || '').trim(), quantity: qty, price: Number.isFinite(price) ? price : 0, batch_no: batchNoVal, expiry_date: (row.querySelector('.material-expiry')?.value || '').trim(), is_customer_supplied: !!row.querySelector('.line-customer-supplied')?.checked, contract_no: (numberInput?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim() };
         if (businessType === '采购入库' && item.contract_no && numberInput.dataset?.archiveContractNo === item.contract_no) {
             const id = Number(numberInput.dataset.archiveContractId);
             if (Number.isSafeInteger(id) && id > 0) item.contract_id = id;

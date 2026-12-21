@@ -278,10 +278,21 @@ def _create_requisition_from_work_order_tx(wo_id: int, req_payload, *, actor, lo
     }
 
     if req_payload.items:
-        requested_items = [
-            {'material_id': it.material_id, 'quantity': round_to_2_decimals(it.quantity)}
-            for it in req_payload.items
-        ]
+        from services.device_quantities import check_device_quantity
+        requested_items = []
+        materials = {mat.id: mat for mat in Material.query.filter(
+            Material.id.in_([it.material_id for it in req_payload.items])).all()}
+        for it in req_payload.items:
+            try:
+                check_device_quantity(materials.get(it.material_id), it.quantity)
+            except ValueError as error:
+                db.session.rollback()
+                return False, {}, str(error), 400
+            qty = round_to_2_decimals(it.quantity)
+            if qty <= 0:
+                db.session.rollback()
+                return False, {}, '数量四舍五入后必须大于零', 400
+            requested_items.append({'material_id': it.material_id, 'quantity': qty})
     else:
         pushable = compute_work_order_pushable_issue_lines(
             list(material_map.values()),
@@ -788,6 +799,14 @@ def register_mobile_requisition_routes(app, *, _web_or_api_role_required, find_m
 
         actor = _current_actor()
         rev_token = c_req.revision if c_req.revision is not None else request.headers.get(DOC_REV_HEADER)
+        from services.device_quantities import check_device_quantity
+        originals = {it.id: it for it in req_doc.items}
+        for line in c_req.items or ():
+            if line.item_id in originals:
+                try:
+                    check_device_quantity(originals[line.item_id].material, line.quantity)
+                except ValueError as error:
+                    return jsonify(status='error', success=False, msg=str(error)), 400
         items_override_dicts = (
             [{'item_id': it.item_id, 'quantity': it.quantity} for it in c_req.items]
             if c_req.items is not None

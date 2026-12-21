@@ -1275,6 +1275,7 @@
         type === 'replace' ? [] : copy(type === 'append' ? state.rows.filter((x) => !unused(x)) : state.rows),
       errors = [],
       incoming = [],
+      rounding = [],
       seen = new Set(),
       dup = 0,
       changed = 0,
@@ -1302,8 +1303,10 @@
           changed++;
         } else added++;
         updateField(r, 'code', code);
+        const changes = [];
         for (let k of ['qty', 'mode', 'arg', 'cab', 'pos', 'note'])
-          if (o[k] != null && String(o[k]) !== '') updateField(r, k, o[k]);
+          if (o[k] != null && String(o[k]) !== '') updateField(r, k, o[k], changes);
+        for (const message of changes) rounding.push([i + start, code, message]);
         if (!r.qty) throw Error('原始用量为空');
         if (['固定量', '百分比'].includes(r.mode) && !r.arg) throw Error('损耗参数缺失');
         if (counts.has(code)) dup++;
@@ -1345,6 +1348,7 @@
         '　待核对 ' +
         preview.errors.length +
         '</div>' +
+        (rounding.length ? table(['文件行', '编码', '四舍五入到两位'], rounding) : '') +
         (errors.length
           ? table(['文件行', '编码', '异常原因'], errors)
           : '<p class="small">只改个人草稿，可撤销。新来源的重复编码与未明确的损耗须再次核对。</p>' +
@@ -1574,7 +1578,7 @@
         input.showPicker();
       } catch {}
   }
-  function updateField(r, k, val) {
+  function updateField(r, k, val, rounding) {
     const v = String(val ?? '').trim();
     if (k === 'code') {
       let candidates = allM.filter((m) => (m.name + ' ' + m.spec).toLowerCase().includes(v.toLowerCase()));
@@ -1604,7 +1608,16 @@
     if (k === 'qty' || k === 'arg') {
       let t = v.replace(/[%％]$/, '');
       if (v !== t && (k !== 'arg' || r.mode !== '百分比')) throw Error('仅百分比参数可以使用 %');
-      if (t && !valid(t)) throw Error('输入大于零、最多两位小数的数');
+      if (t && /^\d+\.\d{3,}$/.test(t) && +t <= 999999999) {
+        if ((k === 'qty' || r.mode === '固定量') && discrete.has(M.get(r.code)?.unit) && !Number.isInteger(+t))
+          throw Error('整件物料请输入整数');
+        const rounded = new Intl.NumberFormat('en-US', {useGrouping:false, minimumFractionDigits:2, maximumFractionDigits:2}).format(t);
+        const message = (k === 'qty' ? '数量 ' : '损耗参数 ') + t + ' → ' + rounded;
+        if (rounding) rounding.push(message);
+        else if (+t !== +rounded) window.showToast?.('按两位小数四舍五入：' + message, 'warning', 5500);
+        t = rounded;
+      }
+      if (t && !valid(t)) throw Error('四舍五入到两位后必须大于零');
       if (k === 'arg' && t && !['百分比', '固定量'].includes(r.mode)) throw Error('该行无需填写损耗参数');
       if (k === 'arg' && r.mode === '百分比') {
         if (+t >= 100) throw Error('百分比须小于100');

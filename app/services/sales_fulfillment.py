@@ -118,6 +118,12 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         line = lines[line_id]
         from services.device_quantities import check_device_quantity
         check_device_quantity(line.material, quantity)
+        if quantity != line.quantity:
+            quantity = round_to_2_decimals(quantity)
+            if quantity <= 0:
+                raise ValueError('变更数量四舍五入到两位后必须大于零')
+        if price is not None and price != line.price:
+            price = round_to_2_decimals(price)
         change_price = price is not None and price != float(line.price or 0)
         if change_price and not price_enabled:
             raise ValueError('当前未启用销售价格变更')
@@ -433,7 +439,7 @@ def recalculate_sales_order(order, *, recalculate_amounts=True):
                         else round_money_product(qty, price))
             untaxed = round_to_2_decimals(included / (1 + tax_rate)) if (1 + tax_rate) > 0 else included
             tax = round_to_2_decimals(included - untaxed)
-            untaxed_price = round(price / (1 + tax_rate), 4) if (1 + tax_rate) > 0 and qty > 0 else 0
+            untaxed_price = round_to_2_decimals(price / (1 + tax_rate)) if (1 + tax_rate) > 0 and qty > 0 else 0
             if recalculate_amounts or item.untaxed_price is None:
                 item.untaxed_price = untaxed_price
             if recalculate_amounts or item.untaxed_amount is None:
@@ -487,4 +493,4 @@ def _sales_edit_financial_values(quantity, price, tax_rate, *, included_amount=N
     untaxed = round_to_2_decimals(included / (1 + rate))
     return {'amount': included, 'tax_included_amount': included, 'untaxed_amount': untaxed,
             'tax_amount': round_to_2_decimals(included - untaxed),
-            'untaxed_price': round((price or 0) / (1 + rate), 4) if quantity > 0 else 0}
+            'untaxed_price': round_to_2_decimals((price or 0) / (1 + rate)) if quantity > 0 else 0}

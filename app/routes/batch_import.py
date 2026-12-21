@@ -224,6 +224,14 @@ def register_batch_import_routes(app):
             type_conflict = _import_type_conflict(ws, col_map, business_type)
             if type_conflict:
                 return api_error(type_conflict)
+            from services.device_import_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '导入')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             count = 0
             skip = 0
             skip_details = []
@@ -418,8 +426,11 @@ def register_batch_import_routes(app):
                         warnings.append(f'自动创建单位：{unit_name}')
                     if material and unit and not material.unit_id:
                         material.unit_id = unit.id
+                    # 空白或原填零沿用回算。明确的正金额舍入到零时仍为零。
+                    raw_amount = get_val('amount')
                     if amt == 0:
-                        amt = round_money_product(qty, prc)
+                        if not raw_amount or float(raw_amount) == 0:
+                            amt = round_money_product(qty, prc)
                     _c_id, _c_no, _p_name = resolve_item_contract(
                         current_order,
                         user_contract_no=get_val('contract_no'),
@@ -592,6 +603,14 @@ def register_batch_import_routes(app):
             type_conflict = _import_type_conflict(ws, col_map, expected_type)
             if type_conflict:
                 return api_error(type_conflict)
+            from services.device_import_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '导入')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             from services.import_material_guard import (
                 build_unknown_materials_confirm_response,
                 inspect_import_unknown_materials,
@@ -897,8 +916,11 @@ def register_batch_import_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：数量必须大于 0')
                         continue
+                    # 空白或原填零沿用回算。明确的正金额舍入到零时仍为零。
+                    raw_amount = get_val('amount')
                     if amt == 0:
-                        amt = round_money_product(qty, prc)
+                        if not raw_amount or float(raw_amount) == 0:
+                            amt = round_money_product(qty, prc)
                     # 逐行保留合同。另一合同未填工程时不能继承首行工程。
                     line_contract = get_val('contract_no')
                     _c_id, _c_no, _p_name = resolve_item_contract(
@@ -1096,6 +1118,14 @@ def register_batch_import_routes(app):
             if 'material_code' not in col_map or 'quantity' not in col_map:
                 return api_error(f'Excel 表头缺少"物料编码"或"数量"列。检测到的表头：{", ".join(header_row)}')
 
+            from services.device_import_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '导入')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             def _v(row, key, default=''):
                 i = col_map.get(key)
                 if i is None or i >= len(row):

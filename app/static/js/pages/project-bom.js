@@ -239,6 +239,12 @@
             save.textContent = result.revision_id ? '确认保存新版' : '确认建立首版';
             requestKey = crypto.randomUUID();
             byId('bomChanges').replaceChildren();
+            for (const detail of result.rounding || []) {
+                const cell = byId('bomChanges').insertRow().insertCell();
+                cell.colSpan = 7;
+                cell.className = 'table-warning';
+                cell.textContent = '按两位小数四舍五入：' + detail;
+            }
             for (const line of result.changes) {
                 const row = byId('bomChanges').insertRow();
                 const action = !line.before ? '新增' : !line.after ? '移除' : '修改';

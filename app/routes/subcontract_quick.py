@@ -13,6 +13,7 @@ from models import (
     Material, SubcontractIssue, SubcontractIssueItem, SubcontractOrder, SubcontractReceive,
     SubcontractReceiveItem,
 )
+from services.device_quantities import check_device_quantity
 from services.stock_primitives import (
     _acquire_order_write_lock, _material_stock_unattributed, assert_warehouse_active,
     get_warehouse_stock_quantities,
@@ -100,7 +101,15 @@ def register_subcontract_quick_routes(app, *,
                 db.session.rollback()
                 return jsonify({'status': 'error', 'msg': f'物料 ID {material_id} 不存在，请刷新后重试'}), 404
 
+            try:
+                check_device_quantity(material, quantity)
+            except ValueError as exc:
+                db.session.rollback()
+                return api_error(str(exc), 400)
             quantity = normalize_stock_quantity(quantity)
+            if quantity <= 0:
+                db.session.rollback()
+                return api_error('发料数量四舍五入到两位后必须大于 0', 400)
             required_by_mat[material.id] = normalize_stock_quantity(required_by_mat.get(material.id, 0) + quantity)
             current_stock = normalize_stock_quantity(warehouse_stock.get(material.id, 0))
             if not is_stock_sufficient(current_stock, required_by_mat[material.id]) and _material_stock_unattributed(material.id):
@@ -264,6 +273,12 @@ def register_subcontract_quick_routes(app, *,
         if not material or material.status == 'inactive':
             db.session.rollback()
             return api_error(f'物料 {material.code} 已停用，不能收货' if material else '成品物料不存在，请刷新后重试')
+        try:
+            check_device_quantity(material, raw_qty)
+            check_device_quantity(material, raw_scrap)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 400)
         from services.subcontract_receipts import unlisted_receipt_error
         plan_error = unlisted_receipt_error(order, [material.id])
         if plan_error:

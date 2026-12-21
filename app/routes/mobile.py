@@ -1120,6 +1120,10 @@ def register_mobile_routes(
                 return jsonify({'status': 'error', 'success': False, 'msg': f'第 {idx} 行物料不存在：{code}'}), 404
             if req.mode in ('in', 'out') and material.status == 'inactive':
                 return jsonify({'status': 'error', 'success': False, 'msg': f'第 {idx} 行物料 {code} 已停用'}), 400
+            from services.device_quantities import device_line_error
+            error = device_line_error(material, line.quantity, idx, code=code, name=material.name)
+            if error or round_to_2_decimals(line.quantity) <= 0:
+                return jsonify(status='error', success=False, msg=error or f'第 {idx} 行数量四舍五入后必须大于零'), 400
             resolved.append((material, line))
 
         actor = current_user if current_user.is_authenticated else get_bearer_user()

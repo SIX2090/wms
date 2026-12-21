@@ -1001,7 +1001,7 @@ POST_SPLIT_BUGS['BUG-2026-12-20-005'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-20-006'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-20-007'] = 'fixed'
 POST_SPLIT_BUGS.update({f'BUG-2026-12-20-{number:03}': 'fixed' for number in range(8, 16)})
-POST_SPLIT_BUGS['BUG-2026-12-20-016'] = 'deferred'  # 手工销售订单数量精度待业务决定。
+POST_SPLIT_BUGS['BUG-2026-12-20-016'] = 'fixed'  # 2026-12-21 新单两位，保留历史来源。
 POST_SPLIT_BUGS.update({f'BUG-2026-12-20-{number:03}': 'fixed' for number in range(17, 23)})
 POST_SPLIT_BUGS['BUG-2026-12-20-024'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-20-023'] = 'fixed'
@@ -1021,5 +1021,7 @@ POST_SPLIT_BUGS['BUG-2026-12-20-034'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-20-035'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-21-005'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-21-006'] = 'fixed'
-POST_SPLIT_BUGS['BUG-2026-12-21-003'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-21-009'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-21-004'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-21-007'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-21-008'] = 'fixed'

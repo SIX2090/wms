@@ -25,8 +25,8 @@ from services.warehouse_validation import validate_sales_warehouse
 
 class AmendmentLine(BaseModel):
     id: int = Field(gt=0, lt=2**63)
-    quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=4, allow_inf_nan=False)
-    price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2, allow_inf_nan=False)
+    quantity: Decimal = Field(gt=0, lt=10**14, allow_inf_nan=False)
+    price: Decimal | None = Field(default=None, ge=0, lt=10**14, allow_inf_nan=False)
 
 
 class AmendmentRequest(BaseModel):

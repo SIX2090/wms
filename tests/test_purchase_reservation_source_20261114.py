@@ -35,7 +35,7 @@ for name in ('is_purchase_in_order','validate_purchase_receive_quantity'):
     extract('app/services/purchase_line_checks.py',name)
 for name in ('resolve_active_inventory_warehouse','validate_inventory_warehouse'):
     extract('app/services/warehouse_validation.py',name)
-for name in ('is_future_date','_clean_int'):
+for name in ('is_future_date','_clean_int','stock_edit_quantity','stock_edit_amounts'):
     extract('app/services/document_line_values.py',name)
 extract('app/services/purchase_receipt_draft.py','_create_in_order_from_purchase_order_core')
 extract('app/utils.py','parse_float_value')

@@ -460,7 +460,7 @@ function bindRowEvents(row) {
         calcTotal();
     });
     row.querySelector('.adjust-qty').addEventListener('blur', function() {
-        WMS.normalizeDecimalInput(this);
+        if (WMS.normalizeDecimalInput(this) === false) return;
         if (this.value) this.value = formatQty(this.value);
         calcTotal();
     });

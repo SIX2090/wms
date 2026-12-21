@@ -244,6 +244,8 @@ def register_transfer_routes(app):
                 from services.device_quantities import check_device_quantity
                 try:
                     check_device_quantity(material, item_data.get('quantity'))
+                    if 'original_quantity' in item_data:
+                        check_device_quantity(material, item_data['original_quantity'])
                 except ValueError as error:
                     db.session.rollback()
                     return api_error(f'{material.code}：{error}')
@@ -421,6 +423,9 @@ def register_transfer_routes(app):
             except ValueError as error:
                 return api_error(str(error))
 
+            quantity = round_to_2_decimals(quantity)
+            if quantity <= 0:
+                return api_error('调拨数量四舍五入到两位后必须大于零')
             # 检查库存是否充足
             warehouse, warehouse_error = validate_inventory_warehouse(
                 transfer.from_warehouse or transfer.from_location)
@@ -705,6 +710,10 @@ def register_transfer_routes(app):
         _, target_error = validate_inventory_warehouse(transfer.to_warehouse)
         if source_error or target_error:
             return api_error(source_error or target_error, 400)
+        from services.entry_precision import review_copy_decimals
+        review = review_copy_decimals(transfer.items, priced=price_dimension_enabled())
+        if review is not None:
+            return review
         try:
             transfer_no = generate_order_no('TF')
             # F2.11（审计 §8.2）：复制必须带上 from_warehouse/to_warehouse。
@@ -726,10 +735,10 @@ def register_transfer_routes(app):
                 new_item = TransferOrderItem(
                     transfer_order_id=new_transfer.id,
                     material_id=item.material_id,
-                    quantity=item.quantity,
+                    quantity=round_to_2_decimals(item.quantity),
                     unit_id=item.unit_id,
-                    price=item.price or 0,
-                    amount=item.amount or 0,
+                    price=round_to_2_decimals(item.price or 0),
+                    amount=round_money_product(round_to_2_decimals(item.quantity), round_to_2_decimals(item.price or 0)),
                     remark=item.remark
                 )
                 db.session.add(new_item)
@@ -974,6 +983,10 @@ def register_transfer_routes(app):
             problem = import_quantity_error(ws, col_map, '调拨单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map, material_price=True)
+            if review is not None:
+                return review
             # Legacy "调出库/调入库" aliases must not capture reordered location columns.
             for key in ('from_warehouse', 'to_warehouse'):
                 col_map.pop(key, None)
@@ -1071,7 +1084,7 @@ def register_transfer_routes(app):
                     _get_excel_cell(row, col_map, 'unit'),
                     warnings=warnings,
                 )
-                price = _get_excel_number(row, col_map, 'price', material.price or 0)
+                price = _get_excel_number(row, col_map, 'price', round_to_2_decimals(material.price or 0))
                 db.session.add(TransferOrderItem(
                     transfer_order_id=order.id,
                     material_id=material.id,
@@ -1120,6 +1133,11 @@ def register_transfer_routes(app):
             for existing in transfer.items:
                 required_by_material[existing.material_id] = (
                     required_by_material.get(existing.material_id, 0) + (existing.quantity or 0))
+            from services.entry_precision import review_paste_decimals
+            review = review_paste_decimals(content)
+            if review is not None:
+                db.session.rollback()
+                return review
             for line_no, raw_line in enumerate(content.splitlines(), start=1):
                 line = raw_line.strip()
                 if not line:
@@ -1142,6 +1160,11 @@ def register_transfer_routes(app):
                 except ValueError as error:
                     errors.append(f'第 {line_no} 行 {material_code} {material.name} 数量 {parts[1]}：{error}')
                     continue
+                quantity = round_to_2_decimals(quantity)
+                price = round_to_2_decimals(price)
+                if quantity <= 0:
+                    errors.append(f'第 {line_no} 行数量四舍五入到两位后必须大于零')
+                    continue
                 required = required_by_material.get(material.id, 0) + quantity
                 if not allow_negative_stock() and not is_stock_sufficient(stock_by_material.get(material.id, 0), required):
                     errors.append(f'第 {line_no} 行库存不足：{material_code}')
@@ -1153,7 +1176,7 @@ def register_transfer_routes(app):
                     material_id=material.id,
                     quantity=quantity,
                     unit_id=material.unit_id,
-                    price=round_to_2_decimals(price),
+                    price=price,
                     amount=round_money_product(quantity, price)
                 )
                 db.session.add(item)

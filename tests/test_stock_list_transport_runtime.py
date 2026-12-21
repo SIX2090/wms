@@ -45,7 +45,7 @@ def run_action(page, action, scenario):
     app_script = (ROOT / 'app/static/js/app.js').read_text(encoding='utf-8')
     delete_action = app_script[app_script.index('function runWmsDeleteAction('):app_script.index('function batchDelete(')]
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 let requests=[],messages=[],timers=[],reloads=0,hidden=0,scenario=p.scenario,handlers={};
 const form={id:'test-form',action:'/'+p.page+'/import',fields:{remark:'备注 & 中文',from_warehouse:'A',to_warehouse:'B',from_location:'A01',to_location:'B01'}};
 const file={files:scenario==='empty'?[]:[{name:'stock.xlsx'}],value:'stock.xlsx'};
@@ -121,5 +121,5 @@ async function invoke(){
     node = shutil.which('node')
     assert node, 'Node is required to exercise real frontend bindings'
     env = dict(os.environ, NODE_OPTIONS='--max-old-space-size=64')
-    result = subprocess.run([node, '-e', program, json.dumps(dict(page=page, action=action, scenario=scenario, script=scripts, deleteAction=delete_action, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8')))], capture_output=True, encoding='utf-8', timeout=15, env=env)
+    result = subprocess.run([node, '-e', program], input=json.dumps(dict(page=page, action=action, scenario=scenario, script=scripts, deleteAction=delete_action, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))), capture_output=True, encoding='utf-8', timeout=15, env=env)
     assert result.returncode == 0, result.stdout + result.stderr

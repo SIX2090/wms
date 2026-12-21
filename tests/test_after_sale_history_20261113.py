@@ -50,7 +50,7 @@ def test_note_only_save_preserves_history_amount_components_contract_and_identit
 
 
 @pytest.mark.parametrize('field,value,quantity,price,amount',[
-    ('quantity','1.23',1.23,3.56789,4.39),('quantity','2.12345',2.12345,3.56789,7.58),
+    ('quantity','1.23',1.23,3.56789,4.39),('quantity','2.12345',2.12,3.56789,7.56),
     ('price','0',1.2345,0,0)])
 def test_explicit_financial_change_keeps_other_precision_contract_and_row_id(money_case,field,value,quantity,price,amount):
     c=money_case;oid,iid,cid,payload=history(c,7.77,1.2345,3.56789)

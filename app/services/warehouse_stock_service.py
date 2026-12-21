@@ -777,7 +777,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
     if not material:
         return False, '物料不存在'
     delta = delta or 0
-    # 只有已按来源校验过的销售出库、销售退货行可以按原数过账。
+    # 仅核对过的原单行可按历史量过账。沿用底层精确增量选项，不开放请求开关。
     # 不接受请求传递精度开关。历史冲回仍按已落流水净额处理。
     quantity_options = {}
     if reference_id and (transaction_type, reference_type) in (('out', 'out_order'), ('in', 'in_order')):
@@ -788,6 +788,17 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
             from services.sales_report_analytics import sales_quantity
             outbound = reference_type == 'out_order'
             order = db.session.get(OutOrder if outbound else InOrder, reference_id)
+            if order and not outbound and order.business_type == '采购入库' and delta > 0:
+                matches = [row for row in order.items if row.material_id == material.id and row.quantity == delta]
+                if matches and any(row.source_purchase_order_item_id for row in matches):
+                    for row in matches:
+                        source = row.source_purchase_order_item
+                        if (not source or source.material_id != material.id or source.quantity != source.received_quantity
+                                or sales_quantity(delta) != delta or delta > source.quantity
+                                or source.quantity == normalize_stock_quantity(source.quantity)
+                                or round(source.quantity - delta, 4) != normalize_stock_quantity(source.quantity - delta)):
+                            return False, '采购历史余量与来源不符，请先核对原单'
+                    quantity_options['_sales_source'] = True
             if order and order.business_type == ('销售出库' if outbound else '销售退货入库'):
                 matches = [row for row in order.items if row.material_id == material.id and row.quantity == abs(delta)]
                 if outbound:
@@ -802,6 +813,16 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
                     if sales_quantity(delta) != delta or (delta < 0) != outbound:
                         return False, '销售来源数量方向错误或超过四位小数'
                     quantity_options['_sales_source'] = True
+    if reference_id and transaction_type == reference_type == 'requisition' and delta < 0:
+        from utils import normalize_stock_quantity
+        if abs(delta) != normalize_stock_quantity(abs(delta)):
+            from db import db
+            from models import ProductionRequisition
+            original = db.session.get(ProductionRequisition, reference_id)
+            if (not original or delta != round(delta, 4) or not any(
+                    row.material_id == material.id and row.quantity == -delta for row in original.items)):
+                return False, '领料数量与原单不符，请重新核对'
+            quantity_options['_sales_source'] = True
     movement_options = {'operator_id': operator_id} if operator_id is not None else {}
     movement_options.update(quantity_options)
     locations_enabled = location_management_enabled()

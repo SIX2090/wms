@@ -53,7 +53,7 @@ from services.stock_primitives import (
 )
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import (
-    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
+    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_money_product, round_to_2_decimals,
     validate_excel_extension, validate_excel_size,
 )
 
@@ -280,6 +280,8 @@ def register_requisition_routes(app):
                     existing_material_counts[material.id] -= 1
                 from services.device_quantities import device_line_error
                 error = device_line_error(material, item_data.get('quantity'), index, document='工单领料单')
+                if not error and 'original_quantity' in item_data:
+                    error = device_line_error(material, item_data['original_quantity'], index, document='工单领料单')
                 if error:
                     db.session.rollback()
                     return api_error(error)
@@ -673,6 +675,11 @@ def register_requisition_routes(app):
             for existing in requisition.items:
                 required_by_material[existing.material_id] = (
                     required_by_material.get(existing.material_id, 0) + (existing.quantity or 0))
+            from services.entry_precision import review_paste_decimals
+            review = review_paste_decimals(content, priced=False)
+            if review is not None:
+                db.session.rollback()
+                return review
             for line_no, raw_line in enumerate(content.splitlines(), start=1):
                 line = raw_line.strip()
                 if not line:
@@ -1038,6 +1045,10 @@ def register_requisition_routes(app):
             problem = import_quantity_error(ws, col_map, '工单领料单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             # 「仓库ID」不能被通用「仓库」子串匹配误当成名称列。
             warehouse_columns = [idx for idx, label in enumerate(header_row)
                                  if '仓库' in str(label) and 'id' not in str(label).lower()]
@@ -1307,7 +1318,7 @@ def register_requisition_routes(app):
             for mid, qty in draft_lines:
                 mat = mat_obj_map.get(mid) or db.session.get(Material, mid)
                 price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
-                amount = round_to_2_decimals(qty * price)
+                amount = round_money_product(qty, price)
                 total_amount = round_to_2_decimals(total_amount + amount)
                 db.session.add(InOrderItem(
                     in_order_id=in_order.id,

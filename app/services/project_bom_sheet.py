@@ -50,10 +50,12 @@ class SheetInput(BaseModel):
 
 
 def _amount(text, whole, idx):
-    if re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', text):
+    if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', text):
         value = Decimal(text)
         if 0 < value <= 999999999 and (not whole or value == int(value)):
-            return value
+            value = value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            if value > 0:
+                return value
     raise ValueError(f'第 {idx} 行请核对数量和单位，整件用整数，其他最多两位小数')
 
 

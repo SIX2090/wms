@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
 
@@ -463,13 +464,21 @@ def validate_mrp_push_items(
 
     for idx, row in enumerate(requested_rows, start=1):
         item_id = row.get('item_id')
-        qty = _round(_num(row.get('quantity')), 4)
+        raw_qty = _num(row.get('quantity'))
         if not item_id or item_id not in (mrp_items_by_id or {}):
             return False, [], f'第 {idx} 行 MRP 明细不存在或不属于当前算料批次'
+        item = mrp_items_by_id[item_id]
+        if not 0 < raw_qty <= 10**12:
+            return False, [], f'第 {idx} 行下推数量必须大于 0 且在有效范围内'
+        if item.get('whole_unit') and not raw_qty.is_integer():
+            return False, [], f'第 {idx} 行设备数量必须整台'
+        qty = float(Decimal(str(raw_qty)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+        remaining = _round(_num(item.get('suggested_qty')) - _num(item.get('pushed_qty')), 4)
+        if raw_qty == remaining:
+            qty = remaining  # 仅原建议的精确未推余量可以一次结清。
         if qty <= _QTY_EPS:
             return False, [], f'第 {idx} 行下推数量必须大于 0'
 
-        item = mrp_items_by_id[item_id]
         mat_code = item.get('material_code') or str(item.get('material_id') or item_id)
         if (item.get('material_status') or 'active') != 'active':
             return False, [], f'物料 {mat_code} 已停用，禁止下推生成单据'

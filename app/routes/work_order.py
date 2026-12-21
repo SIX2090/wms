@@ -49,6 +49,7 @@ from services.order_numbering import generate_order_no
 from services.stock_primitives import (
     _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
 )
+from services.sales_report_analytics import sales_entry_quantity
 from utils import round_money_product, round_to_2_decimals
 
 
@@ -502,13 +503,17 @@ def register_work_order_routes(app):
             except ValueError as error:
                 db.session.rollback()
                 return api_error(str(error), 400)
+            planned = round_to_2_decimals(req.planned_quantity)
+            if planned <= 0:
+                db.session.rollback()
+                return api_error('计划数量四舍五入到两位后必须大于零', 400)
             wo = WorkOrder(
                 work_order_no=wo_no,
                 source_type='parent_wo' if parent_wo else 'manual',
                 parent_work_order_id=parent_wo.id if parent_wo else None,
                 material_id=material.id,
                 bom_id=bom.id if bom else None,
-                planned_quantity=round(float(req.planned_quantity), 4),
+                planned_quantity=planned,
                 issue_warehouse_id=issue_wh.id,
                 receipt_warehouse_id=receipt_wh.id,
                 department_id=req.department_id,
@@ -942,7 +947,17 @@ def register_work_order_routes(app):
                 if row.material_id not in cand_map:
                     db.session.rollback()
                     return api_error('所选物料不属于当前母工单半成品候选列表', 400)
-                merged[row.material_id] = round(merged.get(row.material_id, 0.0) + float(row.quantity), 4)
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(db.session.get(Material, row.material_id), row.quantity)
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(str(error), 400)
+                qty = round_to_2_decimals(row.quantity)
+                if qty <= 0:
+                    db.session.rollback()
+                    return api_error('子工单数量四舍五入到两位后必须大于零', 400)
+                merged[row.material_id] = round_to_2_decimals(merged.get(row.material_id, 0.0) + qty)
                 if row.bom_id is not None:
                     bom_override[row.material_id] = row.bom_id
             for mid, qty in merged.items():
@@ -1074,9 +1089,11 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(str(exc), 400)
 
+        planned = (wo.planned_quantity if float(req.planned_quantity) == wo.planned_quantity
+                   else round_to_2_decimals(req.planned_quantity))
         ok, msg = validate_work_order_draft_input(
             wo.material.status if wo.material else 'inactive',
-            req.planned_quantity,
+            planned,
             bool(issue_wh and issue_wh.status == 'active'),
             bool(receipt_wh and receipt_wh.status == 'active'),
             planned_start_date=start_d,
@@ -1114,7 +1131,7 @@ def register_work_order_routes(app):
                     for w in other_wos
                 )
                 max_pushable = round(max(0.0, unshipped - other_used), 4)
-                if float(req.planned_quantity) > max_pushable + 1e-6:
+                if planned > max_pushable + 1e-6:
                     db.session.rollback()
                     return api_error(
                         f'计划数量({req.planned_quantity})超过来源销售订单行剩余可下推量({max_pushable})',
@@ -1134,7 +1151,7 @@ def register_work_order_routes(app):
         except ValueError as error:
             db.session.rollback()
             return api_error(str(error), 400)
-        wo.planned_quantity = round(float(req.planned_quantity), 4)
+        wo.planned_quantity = planned
         wo.issue_warehouse_id = issue_wh.id
         wo.receipt_warehouse_id = receipt_wh.id
         wo.department_id = req.department_id
@@ -1531,13 +1548,21 @@ def register_work_order_routes(app):
                 info = pushable_map.get(req_it.sales_order_item_id)
                 if not info:
                     return api_error('指定的销售订单明细行不存在', 400)
-                if req_it.quantity > info['pushable_quantity'] + 1e-6:
+                source = so_item_map[req_it.sales_order_item_id]
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(source.material, req_it.quantity)
+                    planned = sales_entry_quantity(float(req_it.quantity), source.quantity, info['pushable_quantity'])
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(str(error), 400)
+                if planned > info['pushable_quantity'] + 1e-6:
                     return api_error(
                         f"物料 {info['material_code']} 下推数量({req_it.quantity})超过剩余可下推量({info['pushable_quantity']})",
                         400,
                     )
                 bom_id = req_it.bom_id if req_it.bom_id is not None else info['default_bom_id']
-                to_create.append((so_item_map[req_it.sales_order_item_id], req_it.quantity, bom_id))
+                to_create.append((source, planned, bom_id))
         else:
             for info in pushable_rows:
                 if info['pushable_quantity'] > 1e-6:
@@ -1928,7 +1953,7 @@ def register_work_order_routes(app):
                     db.session.rollback()
                     return api_error(f'物料 {mid} 不存在', 400)
                 price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
-                amount = round_to_2_decimals(qty * price)
+                amount = round_money_product(qty, price)
                 total_amount = round_to_2_decimals(total_amount + amount)
                 db.session.add(InOrderItem(
                     in_order_id=in_order.id,
@@ -2033,7 +2058,7 @@ def register_work_order_routes(app):
         try:
             amount = round_money_product(qty, price)
         except ValueError:
-            amount = round_to_2_decimals(qty * price)
+            amount = round_money_product(qty, price)
 
         sales_line = wo.source_sales_order_item
         sales_order = sales_line.sales_order if sales_line else None

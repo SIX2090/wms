@@ -1,0 +1,128 @@
+"""Preview only submitted business numbers. The caller validates devices and owns the transaction."""
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+
+from flask import jsonify, request
+
+from utils import round_to_2_decimals
+
+
+_FIELDS = {
+    'quantity': '数量', 'actual_stock': '实盘数量', 'scrap_quantity': '报废数量',
+    'price': '单价', 'estimated_price': '预估单价', 'amount': '金额', 'unit_cost': '单位成本',
+    'safety_stock': '安全库存', 'min_stock': '最低库存', 'max_stock': '最高库存', 'stock': '期初数量',
+}
+
+
+def review_import_decimals(sheet, columns, *, material_price=False):
+    """Use the actual worksheet and column mapping. Do not change raw equipment inputs."""
+    if 'code' in columns and 'quantity' in columns:
+        from services.device_import_quantities import import_quantity_error
+        error = import_quantity_error(sheet, dict(columns, material_code=columns['code']), sheet.title)
+        if error:
+            return jsonify(status='error', msg=error), 400
+    rows = sheet.iter_rows(min_row=2, values_only=True)
+    if material_price:
+        from core.settings import price_dimension_enabled
+        if price_dimension_enabled() and 'material_code' in columns:
+            from models import Material
+            code_idx = columns['material_code']
+            rows = [list(row) for row in rows]
+            price_idx = columns.get('price')
+            if price_idx is None:
+                price_idx = sheet.max_column
+                columns = dict(columns, price=price_idx)
+            missing = [row for row in rows if code_idx < len(row) and row[code_idx] is not None and
+                       (price_idx >= len(row) or row[price_idx] in (None, ''))]
+            codes = sorted({str(row[code_idx]).strip() for row in missing})
+            prices = {}
+            for i in range(0, len(codes), 500):
+                prices.update(dict(Material.query.with_entities(Material.code, Material.price)
+                                   .filter(Material.code.in_(codes[i:i + 500])).all()))
+            for row in missing:
+                row.extend([None] * (price_idx + 1 - len(row)))
+                row[price_idx] = prices.get(str(row[code_idx]).strip())
+    return _review(sheet.title, rows, 2, columns)
+
+
+def review_copy_decimals(items, *, priced):
+    from services.device_quantities import check_device_quantity
+    columns = {'quantity': 1}
+    if priced:
+        columns['price'] = 2
+    rows = []
+    for item in items:
+        try:
+            check_device_quantity(item.material, item.quantity, serialized=bool(getattr(item, 'box_no', None)))
+        except ValueError as error:
+            return jsonify(status='error', msg=str(error)), 400
+        if round_to_2_decimals(item.quantity or 0) <= 0:
+            return jsonify(status='error', msg='复制数量按两位小数计算后必须大于零'), 400
+        rows.append((item.material_id, item.quantity, item.price if priced else None))
+    return _review('复制新单', rows, 1, columns, action='复制')
+
+
+def review_paste_decimals(content, *, priced=True):
+    """Match the existing code,quantity[,price] text append endpoints."""
+    columns = {'quantity': 1}
+    if priced:
+        columns['price'] = 2
+    from models import Material
+    from sqlalchemy.orm import joinedload
+    from services.device_quantities import device_line_error
+    rows = [line.replace('\t', ',').split(',') for line in content.splitlines()]
+    codes = sorted({row[0].strip() for row in rows if len(row) > 1})
+    lookup = {}
+    for index in range(0, len(codes), 500):
+        query = Material.query.options(joinedload(Material.unit), joinedload(Material.category))
+        lookup.update((m.code, m) for m in query.filter(Material.code.in_(codes[index:index + 500])))
+    for number, row in enumerate(rows, 1):
+        if len(row) > 1 and row[0].strip() in lookup:
+            material = lookup[row[0].strip()]
+            error = device_line_error(material, row[1].strip(), number, code=material.code, name=material.name,
+                                      serialized=len(row) > 6 and bool(row[6].strip()))
+            if error:
+                return jsonify(status='error', msg=error), 400
+    return _review('粘贴明细', rows, 1, columns)
+
+
+def _review(label, rows, start, columns, *, action='导入'):
+    fields = [(columns[key], title) for key, title in _FIELDS.items() if columns.get(key) is not None]
+    if not fields:
+        return None
+    changes = []
+    identity = sha256(json.dumps([request.path, label, fields], ensure_ascii=False).encode())
+    for number, row in enumerate(rows, start):
+        identity.update(json.dumps(row, default=str, ensure_ascii=False).encode())
+        for index, title in fields:
+            if index >= len(row) or row[index] is None:
+                continue
+            value = str(row[index]).strip()
+            try:
+                original = Decimal(value)
+            except InvalidOperation:
+                continue  # Invalid cells still go through the importer's field validation.
+            if not original.is_finite() or original.adjusted() > 18:
+                continue
+            rounded = round_to_2_decimals(value)
+            if title == '安全库存' and columns.get('min_stock') is not None:
+                index_min = columns['min_stock']
+                if index_min < len(row) and row[index_min] is not None:
+                    rounded = max(rounded, round_to_2_decimals(row[index_min]))
+            if original == Decimal(str(rounded)):
+                continue
+            if original > 0 and not rounded and title in ('数量', '期初数量'):
+                return jsonify(status='error', msg=f'第 {number} 行{title} {value} 四舍五入到两位为 0.00，请核对后再{action}'), 400
+            changes.append(f'第 {number} 行{title} {value} → {rounded:.2f}')
+    if not changes:
+        return None
+    fingerprint = identity.hexdigest()
+    if (request.headers.get('X-WMS-Decimal-Confirmation') or request.form.get('decimal_confirmation')) == fingerprint:
+        return None
+    rule = '按两位小数和最低库存调整' if 'safety_stock' in columns else '四舍五入到两位'
+    msg = f'「{label}」有 {len(changes)} 处将{rule}，确认后才{action}。'
+    response = jsonify(status='error', code='DECIMAL_REVIEW', confirmation=fingerprint, action=action,
+                       msg=msg + '\n' + '\n'.join(changes))
+    response.headers['X-WMS-Decimal-Review'] = '1'
+    return response, 409

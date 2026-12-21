@@ -173,6 +173,9 @@ def _build_col_map(header_row, aliases):
         for key, patterns in aliases.items():
             if key in col_map:
                 continue
+            if key == 'quantity' and 'scrap_quantity' in aliases and any(
+                    str(pattern).lower() in label for pattern in aliases['scrap_quantity']):
+                continue
             if any(str(pattern).lower() in label for pattern in patterns):
                 col_map[key] = idx
     return col_map

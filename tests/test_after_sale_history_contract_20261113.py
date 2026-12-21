@@ -137,7 +137,7 @@ class AfterSaleHistoryContract(unittest.TestCase):
         self.case();self.payload['items'].append(dict(line_id=None,code='NEW',quantity='1.2345',price='0',remark='new'))
         self.assertEqual(self.post()[1],200);old,new=self.order.items
         self.assertEqual((old.id,old.amount,old.contract_no),(10,4.02,'SYN-C'))
-        self.assertEqual((new.quantity,new.price,new.amount,new.contract_no),(1.2345,0,0,None));self.assertEqual(self.order.total_amount,4.02)
+        self.assertEqual((new.quantity,new.price,new.amount,new.contract_no),(1.23,0,0,None));self.assertEqual(self.order.total_amount,4.02)
     def test_omitted_line_is_removed_without_touching_other_history(self):
         self.case();other=self.item_model(id=11,material_id=4,quantity=2,price=3,amount=6)
         self.order.items.append(other);self.assertEqual(self.post()[1],200);self.assertEqual(len(self.order.items),1);self.assertEqual(self.order.items[0].id,10);self.assertEqual(self.order.total_amount,4.02)

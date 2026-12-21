@@ -152,4 +152,4 @@ assert.equal(formatStock(2), '2.00');
 """], check=True)
     assert 'wh_stock|quantity(2)' in source('templates/stock_query.html')
     for suffix in ('add', 'edit'):
-        assert 'class="form-control qty" type="number" min="0.0001" step="0.0001"' in source('templates/sales_order_' + suffix + '.html')
+        assert 'class="form-control qty" type="number" min="0.01" step="0.01"' in source('templates/sales_order_' + suffix + '.html')

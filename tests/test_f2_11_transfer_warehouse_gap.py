@@ -114,3 +114,17 @@ def test_copy_transfer_carries_warehouses_and_can_complete(scene):
     assert txns, "调拨应写出双向流水"
     for t in txns:
         assert t.warehouse_id is not None, f"调拨流水缺仓库归属: {t.id}"
+
+
+def test_review_copy_decimals(scene):
+    client, source, other, material = scene
+    order_id = _pending_transfer(material, source.name, other.name, quantity=3.125)
+    url = f"/transfer/{order_id}/copy"
+    review = client.post(url)
+    assert review.status_code == 409 and '3.125 → 3.13' in review.json['msg'], review.json
+    assert wms.TransferOrder.query.count() == 1
+    done = client.post(url, headers={'X-WMS-Decimal-Confirmation': review.json['confirmation']})
+    assert done.status_code == 200, done.json
+    original, new = wms.TransferOrder.query.order_by(wms.TransferOrder.id).all()
+    assert original.items[0].quantity == 3.125
+    assert (new.items[0].quantity, float(new.items[0].amount)) == (3.13, 3.13)

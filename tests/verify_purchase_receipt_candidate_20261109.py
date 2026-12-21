@@ -211,7 +211,12 @@ db.session.flush()
     exec(compile(ast.Module(body=[find(app_tree, 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
     duplicate = runpy.run_path(str(root / 'app/services/document_duplicate.py'))
     env.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
+    stock_amounts = find(line_helpers, 'stock_edit_amounts')
+    # The same namespace below loads the actual money helper from utils.py.
+    stock_amounts.body = [node for node in stock_amounts.body
+                          if not (isinstance(node, ast.ImportFrom) and node.module == 'utils')]
     code = ast.fix_missing_locations(ast.Module(body=[find(line_helpers, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
+                                find(line_helpers, 'stock_edit_quantity'), stock_amounts,
                                 RemoveImports().visit(find(route_tree, 'resolve_purchase_receipt_contract')),
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
                                 find(utils_tree, 'round_money_product'), find(service_tree, '_document_idempotent'),

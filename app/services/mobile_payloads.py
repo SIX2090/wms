@@ -153,6 +153,9 @@ def parse_api_lines(payload):
             check_device_quantity(material, line.get('quantity'))
         except ValueError as error:
             return None, f"第 {index} 行 {code} {material.name} 数量 {line.get('quantity')}：{error}"
+        quantity = round_to_2_decimals(quantity)
+        if quantity <= 0:
+            return None, f'第 {index} 行数量四舍五入到两位后必须大于零'
         parsed.append((material, quantity, line))
     return parsed, None
 

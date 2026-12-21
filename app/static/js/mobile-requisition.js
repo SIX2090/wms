@@ -445,8 +445,8 @@
             lbl.textContent = '实发：';
             var qtyInput = document.createElement('input');
             qtyInput.type = 'number';
-            qtyInput.step = '0.01';
-            qtyInput.min = '0.01';
+            qtyInput.step = 'any';
+            qtyInput.min = '0';
             qtyInput.className = 'form-control form-control-sm mreq-qty-input';
             qtyInput.value = String(target);
             qtyInput.disabled = isCompleted;
@@ -589,7 +589,7 @@
 
             var qtyInput = document.createElement('input');
             qtyInput.type = 'number';
-            qtyInput.step = '0.01';
+            qtyInput.step = 'any';
             qtyInput.min = '0';
             qtyInput.className = 'form-control form-control-sm mreq-qty-input';
             qtyInput.value = fmtQty(ln.push_qty);

@@ -843,7 +843,10 @@ function updateRowAmount(row) {
     const original = row._requestOriginal;
     amountInput.value = requestFinancialUnchanged(row) && original.estimated_amount !== null
         && original.estimated_amount !== undefined ? Number(original.estimated_amount).toFixed(2)
-        : quantity || price ? (window.WMSMoney.product(quantity, price)).toFixed(2) : '';
+        : quantity || price ? window.WMSMoney.product(
+            original && quantity === original.quantity ? quantity : window.WMSMoney.round(quantity),
+            original && price === original.estimated_price ? price : window.WMSMoney.round(price)
+        ).toFixed(2) : '';
     updateTotals();
 }
 

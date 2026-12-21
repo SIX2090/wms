@@ -479,3 +479,23 @@ class TestMobileInboundBusinessType:
         with app_module.app.app_context():
             order = InOrder.query.get(order_id)
             assert order.business_type == "采购入库"
+
+
+@pytest.mark.parametrize("mode,model", [("in", "InOrder"), ("out", "OutOrder")])
+@pytest.mark.parametrize("raw,unit,expected", [(1.005,"个",1.01), (.004,"个",None), (1.004,"台",None)])
+def test_scan_draft_two_places_after_equipment_check(client, mode, model, raw, unit, expected):
+    with app_module.app.app_context():
+        m = _seed_material("ROUND", "合成扫码")
+        m.unit.name = unit
+        db.session.commit()
+    result = client.post("/mobile/api/scan_batch_draft", json={"mode":mode, "warehouse":"默认仓",
+        "lines":[{"material_code":"ROUND","quantity":raw,"price":1.005}]})
+    with app_module.app.app_context():
+        rows = getattr(app_module, model).query.all()
+        if expected is None:
+            assert result.status_code == 400 and not rows, result.json
+        else:
+            assert result.status_code == 200 and len(rows) == 1, result.json
+            item, = rows[0].items
+            assert (item.quantity, item.price, float(item.amount)) == (expected, 1.01, 1.02)
+            assert rows[0].status == "pending"

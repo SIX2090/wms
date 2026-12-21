@@ -172,6 +172,25 @@
             fetchOpts.cache = options.cache;
         }
         var requestPromise = fetch(url, fetchOpts);
+        // 只对后端明确标记的、尚未写入的预览请求确认。沿用原文件和幂等键。
+        if (method === 'POST') {
+            requestPromise = requestPromise.then(async function(response) {
+                if (response.status !== 409 || response.headers?.get?.('X-WMS-Decimal-Review') !== '1') return response;
+                const preview = await response.clone().json();
+                if (preview.code !== 'DECIMAL_REVIEW' || !preview.confirmation) return response;
+                if (!global.WMS?.confirmDecimalReview) return response;
+                const agreed = await global.WMS.confirmDecimalReview(preview.msg, preview.action);
+                if (!agreed) throw {status: 409, code: 'IMPORT_CANCELLED', message: '已取消' + (preview.action || '导入') + '，未保存任何数据'};
+                if (!isFormData) {
+                    return fetch(url, {...fetchOpts,
+                        headers: {...headers, 'X-WMS-Decimal-Confirmation': preview.confirmation}});
+                }
+                const confirmed = new FormData();
+                data.forEach((value, key) => confirmed.append(key, value));
+                confirmed.set('decimal_confirmation', preview.confirmation);
+                return fetch(url, {...fetchOpts, body: confirmed});
+            });
+        }
         var finishWrite = method !== 'GET' && window.WmsSheet?.beginWrite?.();
         var result = requestPromise
         .then(function(response) {

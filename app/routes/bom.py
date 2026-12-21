@@ -943,6 +943,14 @@ def register_bom_routes(app):
                 return api_error(msg)
 
             # no-test:reason=BOM 导入的内部取数辅助函数，由 import_bom 路由测试覆盖
+            from services.device_import_quantities import import_quantity_error
+            problem = import_quantity_error(ws, col_map, '导入')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             def get_val(row, key):
                 if key not in col_map:
                     return ''
@@ -988,10 +996,8 @@ def register_bom_routes(app):
                     skip_details.append(f'第{row_idx}行：物料编码为空')
                     continue
                 quantity = get_num(row, 'quantity', 1)
-                if material_code and math.isfinite(quantity) and quantity != round_to_2_decimals(quantity):
-                    skip += 1
-                    skip_details.append(f'第{row_idx}行：BOM 用量最多两位小数，请核对')
-                    continue
+                if math.isfinite(quantity):
+                    quantity = round_to_2_decimals(quantity)
                 material = None
                 unit_name = get_val(row, 'unit')
                 row_scrap_rate = 0.0

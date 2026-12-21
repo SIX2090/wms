@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, ROUND_HALF_UP
 import re
 
 _QTY_EPS = 1e-6
@@ -196,11 +197,16 @@ def validate_mobile_requisition_overrides(
         if not math.isfinite(parsed_qty) or parsed_qty <= _QTY_EPS:
             return False, {}, f'明细行 #{item_id} 实发数量必须大于 0'
 
-        rounded_qty = round(parsed_qty, 2)
+        if parsed_qty > 10**12:
+            return False, {}, f'明细行 #{item_id} 实发数量过大'
+        orig_qty = float(item_map[item_id].get('quantity') or 0)
+        if parsed_qty == orig_qty:
+            updates[item_id] = orig_qty
+            continue
+        rounded_qty = float(Decimal(str(parsed_qty)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
         if rounded_qty <= 0:
             return False, {}, f'明细行 #{item_id} 实发数量保留两位小数后必须大于 0'
 
-        orig_qty = round(float(item_map[item_id].get('quantity') or 0), 2)
         updates[item_id] = rounded_qty
         if abs(rounded_qty - orig_qty) > _QTY_EPS:
             changed = True

@@ -34,14 +34,36 @@
         return item;
     };
 
+    // 展示值舍入后，后端仍需按物料分类核查设备是否整台。
+    const unrounded = new WeakMap();
+    WMS.originalQuantity = function(input) {
+        const saved = unrounded.get(input);
+        return saved && Number(input.value) === saved.rounded ? {original_quantity: saved.raw} : {};
+    };
+    WMS.rememberQuantity = function(input, raw, rounded) {
+        if (!unrounded.has(input)) {
+            input.addEventListener?.('input', () => unrounded.delete(input), {once:true});
+        }
+        unrounded.set(input, {raw:String(raw), rounded:Number(rounded)});
+    };
     WMS.normalizeDecimalInput = function(input, label) {
         if (!input || input.readOnly || input.disabled) return;
         var original = String(input.value).trim();
         if (!original) return;
         var value = Number(original);
         if (!Number.isFinite(value)) return;
+        if (!label || label === '数量') {
+            var row = input.closest?.('tr');
+            var unit = row?.querySelector('.material-unit')?.value?.trim();
+            var box = row?.querySelector('.material-box-no')?.value?.trim();
+            if ((unit === '台' || box) && (!Number.isInteger(value) || (box && value !== 1))) {
+                global.showToast?.('设备必须整台，每个箱号只能有一台。请核对数量。', 'warning');
+                return false; // Keep the exact input for the server-side equipment check.
+            }
+        }
         var rounded = formatter.format(value);
         if (Number(rounded) !== value) {
+            if (!label || label === '数量') WMS.rememberQuantity(input, original, rounded);
             input.value = rounded;
             if (typeof global.showToast === 'function') {
                 global.showToast((label || '数量') + '已按两位小数四舍五入：' +

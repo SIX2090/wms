@@ -81,8 +81,8 @@ _PURCHASE_ORDER_STATUS_FILTERS = ('pending', 'partial', 'completed', 'closed', '
 class PurchaseLineChange(BaseModel):
     action: Literal['save', 'terminate'] = 'save'
     revision: int = Field(ge=0)
-    quantity: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    confirmed_quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    quantity: Decimal | None = Field(default=None, ge=0, lt=10**10, allow_inf_nan=False)
+    confirmed_quantity: Decimal | None = Field(default=None, gt=0, lt=10**10, allow_inf_nan=False)
     warehouse_id: int | None = Field(default=None, gt=0)
     receipt_date: date | None = None
     reason: str = Field(min_length=1, max_length=200)
@@ -115,7 +115,7 @@ def _device_push_error(rows, items, keys):
     return None
 
 
-def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_non_positive=False):
+def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_non_positive=False, *, keep_single=False):
     """把「明细行列表」聚合为 {采购明细id: 累计数量}（同一 id 出现多次则累加）。
 
     BUG-2026-09-22-011（R6 同模式收口）：采购单下推入库有两条入口——
@@ -147,10 +147,15 @@ def _aggregate_submitted_qty_by_item_id(rows, id_keys=('item_id', 'id'), skip_no
             row_id = int(raw_id)
         except (TypeError, ValueError):
             continue
-        quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+        raw = parse_float_value(row.get('quantity'), 0)
+        quantity = round_to_2_decimals(raw)
+        if keep_single and row_id not in result and raw > 0:
+            # 单行先保留原始值，待锁定采购来源后判断能否结清尾量。
+            result[row_id] = raw
+            continue
         if skip_non_positive and quantity <= 0:
             continue
-        result[row_id] = round_to_2_decimals(result.get(row_id, 0) + quantity)
+        result[row_id] = round_to_2_decimals(round_to_2_decimals(result.get(row_id, 0)) + quantity)
     return result
 
 
@@ -440,6 +445,10 @@ def register_purchase_order_routes(app):
             problem = import_quantity_error(ws, col_map, '采购订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -1137,7 +1146,7 @@ def register_purchase_order_routes(app):
         selected_qty_by_item_id = _aggregate_submitted_qty_by_item_id(
             selected_items,
             id_keys=('purchase_order_item_id', 'item_id', 'id'),
-            skip_non_positive=True,
+            skip_non_positive=True, keep_single=True,
         )
         if not selected_qty_by_item_id:
             return api_error('请选择大于 0 的转换数量')
@@ -1165,6 +1174,15 @@ def register_purchase_order_routes(app):
                 db.session.rollback()
                 return api_error('只能选择未入库或部分入库的采购单明细')
             receive_qty = selected_qty_by_item_id[item.id]
+            remaining = round((item.quantity or 0) - (item.received_quantity or 0), 4)
+            if receive_qty != remaining:
+                receive_qty = round_to_2_decimals(receive_qty)
+            if receive_qty <= 0:
+                db.session.rollback()
+                return api_error('数量四舍五入后必须大于 0')
+            if item.quantity != round_to_2_decimals(item.quantity) and receive_qty > remaining:
+                db.session.rollback()
+                return api_error('入库数量不能大于采购单未入库数量')
             material_code = item.material.code if item.material else item.material_id
             reservation_error = _purchase_reservation_error(item)
             if reservation_error:
@@ -1218,7 +1236,7 @@ def register_purchase_order_routes(app):
                     contract_no=item.contract_no,
                     project_name=item.project_name,
                 ))
-                item.received_quantity = round_to_2_decimals((item.received_quantity or 0) + receive_qty)
+                item.received_quantity = round((item.received_quantity or 0) + receive_qty, 4)
                 affected_orders.add(order)
 
             recalculate_order_total(in_order)
@@ -1347,7 +1365,7 @@ def register_purchase_order_routes(app):
                 if error:
                     db.session.rollback()
                     return api_error(error)
-                submitted_qty_by_id = _aggregate_submitted_qty_by_item_id(submitted_items)
+                submitted_qty_by_id = _aggregate_submitted_qty_by_item_id(submitted_items, keep_single=True)
                 if not submitted_qty_by_id:
                     return api_error('请选择要下推入库的采购明细')
             in_order, error = _create_in_order_from_purchase_order_core(
@@ -1405,6 +1423,20 @@ def register_purchase_order_routes(app):
         precision_error = _purchase_reservation_error(item)
         if precision_error:
             return reject(precision_error)
+        from services.device_quantities import check_device_quantity
+        for field in ('quantity', 'confirmed_quantity'):
+            raw = getattr(change, field)
+            if field == 'quantity' and raw is not None and float(raw) == item.quantity:
+                continue
+            if raw is not None:
+                try:
+                    check_device_quantity(item.material, raw)
+                except ValueError as error:
+                    return reject(str(error))
+                rounded = round_to_2_decimals(raw)
+                if (raw > 0 and rounded <= 0) or rounded >= 10**10:
+                    return reject('数量四舍五入后超出有效范围')
+                setattr(change, field, Decimal(str(rounded)))
 
         execution = build_purchase_order_execution(order)[item.id]
         fulfilled = execution['fulfilled_quantity']

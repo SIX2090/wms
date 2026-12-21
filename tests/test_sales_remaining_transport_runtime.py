@@ -32,7 +32,7 @@ const marker='服务器拒绝 <fixture> & 原因';
 const file={name:'orders.xlsx'},input={files:p.outcome==='no-file'?[]:[file],disabled:false,value:'fixture.xlsx'};
 const importButton={disabled:false},createButton={disabled:false};
 const fields={importFile:input,importForm:{fixture:true},salesImportButton:importButton,createSelectedOutboundBtn:createButton,entryStatus:{textContent:''}};
-const qty={value:p.quantity===undefined?'2':p.quantity,max:'20',focus(){this.focused=true;}};
+const qty={value:p.quantity===undefined?'2':p.quantity,max:'20',hasAttribute(name){return name==='data-legacy-quantity' && p.legacy===true;},focus(){this.focused=true;}};
 const rows=p.outcome==='no-selection'?[]:[{dataset:{id:'19'}}];
 class FormData {constructor(form){assert.equal(form,fields.importForm);assert.equal(input.disabled,false,'file must be captured before disabling');this.file=input.files[0];this.csrf='form-token';}}
 function response(kind){

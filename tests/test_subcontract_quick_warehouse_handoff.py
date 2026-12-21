@@ -68,3 +68,26 @@ def test_quick_actions_use_current_parent_warehouse(file_accounts, monkeypatch, 
         assert w.db.session.get(w.Material, mid).stock == 30 + delta
         for wid, expected in [(ids['a'], 20), (ids['b'], 10 + delta)]:
             assert w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, wid))[mid] == expected
+
+
+@pytest.mark.parametrize('direction', ['issue', 'receive'])
+def test_subcontract_quick_rejects_fractional_device_before_rounding(file_accounts, direction):
+    client, _, ids = file_accounts
+    mid = ids['mats'][0]
+    with w.app.app_context():
+        material = w.db.session.get(w.Material, mid)
+        material.unit = w.Unit.query.filter_by(name='台').first() or w.Unit(code='DVC', name='台')
+        parent = w.SubcontractOrder(order_no='TEST-QUICK', status='pending',
+                                    warehouse=ids['names'][0], operator_id=ids['user'])
+        w.db.session.add(parent)
+        w.db.session.flush()
+        oid = parent.id
+        w.db.session.add(w.SubcontractItem(subcontract_order_id=oid, material_id=mid, quantity=2))
+        w.db.session.commit()
+        count = w.StockTransaction.query.count()
+    item = dict(material_id=mid, quantity=1.004)
+    body = dict(order_id=oid, items=[item]) if direction == 'issue' else dict(order_id=oid, **item)
+    response = client.post('/api/subcontract/quick_' + direction, json=body)
+    assert response.status_code == 400 and '整台' in response.json['msg'], response.json
+    with w.app.app_context():
+        assert w.StockTransaction.query.count() == count

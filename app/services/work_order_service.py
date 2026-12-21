@@ -611,7 +611,8 @@ def collect_child_work_order_candidates(
 
     results = []
     for mid, entry in grouped.items():
-        req_qty = _round(entry['required_qty'], 4)
+        from decimal import Decimal, ROUND_HALF_UP
+        req_qty = float(Decimal(str(_round(entry['required_qty'], 8))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
         already = _round(max(0.0, _num(existing_map.get(mid))), 4)
         pushable = _round(max(0.0, req_qty - already), 4)
         results.append({

@@ -1,5 +1,5 @@
 """Project material totals and immutable version snapshots."""
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from sqlalchemy.orm import joinedload
 
@@ -80,8 +80,10 @@ def project_sales_quantities(contract_id, work_order_id=None):
 def _quantity(value):
     try:
         quantity = Decimal(str(value))
-        if quantity.is_finite() and 0 < quantity <= 999999999 and quantity == quantity.quantize(Decimal('0.01')):
-            return float(quantity)
+        if quantity.is_finite() and 0 < quantity <= 999999999:
+            quantity = quantity.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            if quantity > 0:
+                return float(quantity)
     except (InvalidOperation, ValueError):
         pass
     raise ValueError('用量须为大于零且最多两位小数的有效数量')
@@ -136,6 +138,8 @@ def prepare_project_bom_rows(revision, submitted, *, replace):
             after.pop(mid, None)
             continue
         try:
+            from services.device_quantities import check_device_quantity
+            check_device_quantity(material, row.quantity)
             quantity = _quantity(row.quantity)
         except ValueError as error:
             raise ValueError(f'{label} {error}') from error

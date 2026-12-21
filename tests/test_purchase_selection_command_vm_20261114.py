@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,17 +83,13 @@ class PurchaseSelectionCommandVMTests(unittest.TestCase):
         tree = ast.parse((ROOT/'tests/test_document_command_transport_vm_20261114.py').read_text(encoding='utf-8'))
         guard = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign)
                      and any(isinstance(t,ast.Name) and t.id=='NODE_GUARD' for t in n.targets))
-        cls.temp = tempfile.TemporaryDirectory(prefix='wms-selection-node-guard-')
-        cls.guard = Path(cls.temp.name)/'guard.cjs'
-        cls.guard.write_text(guard,encoding='utf-8')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
+        # Preload the same transport guard before any VM code. An absolute --require
+        # path makes Node walk volume roots that are inaccessible in an AppContainer.
+        cls.program = '(() => {\n' + guard + '\n})();\n' + PROGRAM
 
     def scenario(self, specification):
         env = {key:os.environ[key] for key in ('PATH','SYSTEMROOT','WINDIR','TEMP','TMP') if key in os.environ}
-        result = subprocess.run([self.node,'--require',str(self.guard),'-e',PROGRAM,
+        result = subprocess.run([self.node,'-e', self.program,
             str(ROOT/'app/static/js/api.js'),str(ROOT/'app/static/js/pages/in-order-add.js'),json.dumps(specification)],
             capture_output=True,text=True,encoding='utf-8',timeout=20,env=env)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

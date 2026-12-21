@@ -555,12 +555,12 @@ def register_material_routes(
             purpose=purpose or None,
             supply_type=supply_type_val,
             lead_time_days=lead_time_val,
-            min_stock=min_stock_val,
-            max_stock=parse_float_value(request.form.get('max_stock'), 0),
-            reorder_point=reorder_point_val,
+            min_stock=round_to_2_decimals(min_stock_val),
+            max_stock=round_to_2_decimals(parse_float_value(request.form.get('max_stock'), 0)),
+            reorder_point=round_to_2_decimals(reorder_point_val),
             expiry_date=expiry_date_parsed,
             alert_days=parse_int_value(request.form.get('alert_days'), 30, minimum=1, maximum=3650),
-            price=initial_price,
+            price=round_to_2_decimals(initial_price),
             remark=remark or None,
             image=image_path
         )
@@ -975,13 +975,14 @@ def register_material_routes(
         max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
         if max_stock_val is None:
             return _reject(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
-        material.max_stock = max_stock_val
+        material.max_stock = round_to_2_decimals(max_stock_val)
         if alert_enabled:
-            material.min_stock = min_stock_val
-            material.reorder_point = reorder_point_val
+            material.min_stock = round_to_2_decimals(min_stock_val)
+            material.reorder_point = round_to_2_decimals(reorder_point_val)
             material.alert_days = parse_int_value(request.form.get('alert_days'), 30, minimum=1, maximum=3650)
         material.expiry_date = parse_date_value(expiry_date)
-        material.price = parsed_price
+        if parsed_price != material.price:
+            material.price = round_to_2_decimals(parsed_price)
         material.remark = new_remark or None
 
         # 级联更新所有关联单据
@@ -1842,6 +1843,12 @@ def register_material_routes(
             skip = 0
             skip_details = []
             similar_notes = []
+            from services.entry_precision import review_import_decimals
+            columns = col_map if inventory_alert_enabled() else {
+                k: v for k, v in col_map.items() if k not in ('min_stock', 'safety_stock')}
+            review = review_import_decimals(ws, columns)
+            if review is not None:
+                return review
             warnings = []
             for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
                 # BUG-2026-08-04-008: 导入物料走 sanitize_text_input + 长度/价格校验，
@@ -1897,7 +1904,7 @@ def register_material_routes(
                     skip += 1
                     skip_details.append(f'第{row_idx}行：参考价格必须是 0 至 {MAX_REASONABLE_PRICE:,.2f} 的有限数字')
                     continue
-                price_val = _price_check
+                price_val = round_to_2_decimals(_price_check)
                 raw_supply_type = row[col_map['supply_type']] if 'supply_type' in col_map and len(row) > col_map['supply_type'] else None
                 supply_type_val, supply_type_err = _normalize_supply_type(raw_supply_type)
                 if supply_type_err:
@@ -1942,7 +1949,7 @@ def register_material_routes(
                             skip += 1
                             skip_details.append(f'第{row_idx}行：最低库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
                             continue
-                        min_stock_val = _min_check
+                        min_stock_val = round_to_2_decimals(_min_check)
                     raw_safety = row[col_map['safety_stock']] if 'safety_stock' in col_map and len(row) > col_map['safety_stock'] else None
                     if raw_safety is not None and str(raw_safety).strip() != '':
                         try:
@@ -1953,7 +1960,7 @@ def register_material_routes(
                             skip += 1
                             skip_details.append(f'第{row_idx}行：安全库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
                             continue
-                        safety_stock_val = _safety_check
+                        safety_stock_val = round_to_2_decimals(_safety_check)
                     else:
                         safety_stock_val = min_stock_val
                     if safety_stock_val < min_stock_val:

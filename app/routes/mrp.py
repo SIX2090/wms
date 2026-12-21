@@ -220,6 +220,8 @@ def _mrp_item_to_dict(item):
         'material_id': item.material_id,
         'material_code': mat.code if mat else '',
         'material_status': (mat.status or 'active') if mat else 'inactive',
+        'whole_unit': bool(mat and ((mat.unit and mat.unit.name == '台') or
+                                    (mat.category and mat.category.name in ('配电柜', '配电箱')))),
         'supply_type': item.supply_type,
         'suggested_qty': float(item.suggested_qty or 0),
         'pushed_qty': float(item.pushed_qty or 0),
@@ -588,12 +590,17 @@ def register_mrp_routes(app):
                 if not mat or mat.status != 'active':
                     return api_error(f'第 {idx} 行物料不存在或已停用', 400)
                 try:
+                    from services.device_quantities import check_device_quantity
+                    check_device_quantity(mat, m_item.quantity)
+                    manual_quantity = round_to_2_decimals(m_item.quantity)
+                    if not 0 < manual_quantity <= 10**12:
+                        return api_error(f'第 {idx} 行手工数量四舍五入后须大于零且在有效范围内', 400)
                     req_d = _parse_optional_date(m_item.required_date, f'第 {idx} 行需求日期')
                 except ValueError as exc:
                     return api_error(str(exc), 400)
                 demands.append({
                     'material_id': mat.id,
-                    'quantity': round(float(m_item.quantity), 4),
+                    'quantity': manual_quantity,
                     'required_date': req_d,
                     'source_type': 'manual',
                     'source_id': None,
@@ -602,7 +609,7 @@ def register_mrp_routes(app):
                 })
                 serialized_manual.append({
                     'material_id': mat.id,
-                    'quantity': round(float(m_item.quantity), 4),
+                    'quantity': manual_quantity,
                     'required_date': req_d.isoformat() if req_d else None,
                 })
             source_meta['manual_items'] = serialized_manual
@@ -978,13 +985,10 @@ def register_mrp_routes(app):
             for row in normalized:
                 mrp_it = items_map[row['item_id']]
                 mat = mrp_it.material
-                # validate_mrp_push_items 已按四位校验、合并，申请数量应与下推历史一致。
+                # validate_mrp_push_items 已按两位校验、合并，申请数量应与下推历史一致。
                 qty = row['quantity']
                 est_price = round_to_2_decimals(max(0.0, float(getattr(mat, 'price', 0) or 0)))
-                try:
-                    est_amount = round_money_product(qty, est_price)
-                except ValueError:
-                    est_amount = round_to_2_decimals(qty * est_price)
+                est_amount = round_money_product(qty, est_price)
                 total_amount = round_to_2_decimals(total_amount + est_amount)
                 sup = mat.supplier if mat else None
                 sources = json.loads(mrp_it.source_breakdown_json or '[]')

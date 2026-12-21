@@ -45,8 +45,8 @@ def test_notes_preserve_history_precision_and_identity(money_case,amount,quantit
 
 
 @pytest.mark.parametrize('field,value,quantity,price,amount',[
-    ('quantity','1.23',1.23,3.56789,4.39),('quantity','2.12345',2.12345,3.56789,7.58),
-    ('estimated_price','0',1.2345,0,0),('estimated_price','3.12345',1.2345,3.12345,3.86)])
+    ('quantity','1.23',1.23,3.56789,4.39),('quantity','2.12345',2.12,3.56789,7.56),
+    ('estimated_price','0',1.2345,0,0),('estimated_price','3.12345',1.2345,3.12,3.85)])
 def test_explicit_changes_keep_other_precision_and_existing_line(money_case,field,value,quantity,price,amount):
     c=money_case;oid,iid,payload=history(c);payload['items'][0][field]=value
     response=document_post(c.client,'/purchase_request/add',json=payload)
@@ -118,7 +118,7 @@ def test_legacy_without_ids_replaces_and_new_null_id_is_new_row(money_case):
     del payload['items'][0]['line_id']
     response=document_post(c.client,'/purchase_request/add',json=payload)
     assert response.status_code==200,response.json
-    result=snapshot(c,oid);assert result[1][0][4]==4.4
+    result=snapshot(c,oid);assert result[1][0][2:]==(1.23,3.57,4.39)
     new_id=result[1][0][0];new_line=w.db.session.get(w.PurchaseRequestItem,new_id)
     assert new_line is not old_line  # SQLite may reuse the deleted integer primary key.
     payload['items'][0]['line_id']=None

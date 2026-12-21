@@ -268,6 +268,14 @@ def register_subcontract_routes(app):
                 'material_code': ['产品编码', '物料编码'],
                 'quantity': ['数量', '委外数量'], 'unit': ['单位'],
             })
+            from services.device_import_quantities import import_quantity_error
+            problem = import_quantity_error(sheet, columns, '导入')
+            if problem:
+                return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(sheet, columns)
+            if review is not None:
+                return review
             if not {'material_code', 'quantity'}.issubset(columns):
                 return api_error('Excel表头缺少必要列：产品编码、数量')
             prepared = []
@@ -283,7 +291,7 @@ def register_subcontract_routes(app):
                 except ValidationError:
                     return api_error(f'第{row_number}行产品编码或数量无效，数量须为大于0的有限数字')
                 quantity = round_to_2_decimals(values.quantity)
-                if quantity <= 0 or abs(quantity - values.quantity) > 1e-8:
+                if quantity <= 0:
                     return api_error(f'第{row_number}行数量须大于0且最多两位小数')
                 material = Material.query.filter_by(code=values.material_code, status='active').first()
                 if material is None:
@@ -560,7 +568,7 @@ def register_subcontract_routes(app):
             for mid, qty in draft_lines:
                 mat = db.session.get(Material, mid)
                 price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
-                amount = round_to_2_decimals(qty * price)
+                amount = round_money_product(qty, price)
                 total_amount = round_to_2_decimals(total_amount + amount)
                 db.session.add(InOrderItem(
                     in_order_id=in_order.id,
@@ -921,7 +929,7 @@ def register_subcontract_routes(app):
             return api_error('只有草稿状态的委外单可以添加明细')
         try:
             material_code = (request.form.get('material_code') or '').strip()
-            quantity = parse_float_value(request.form.get('quantity'), 0)
+            quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
             unit_id = request.form.get('unit_id')
 
             material = Material.query.filter_by(code=material_code).first()
@@ -1149,6 +1157,12 @@ def register_subcontract_routes(app):
                 db.session.rollback()
                 return api_error(f'物料 {material_code} 已停用，不能收货' if material else '产品编码不存在')
             from services.subcontract_receipts import unlisted_receipt_error
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(material, raw_qty_in)
+            except ValueError as error:
+                db.session.rollback()
+                return api_error(str(error))
             plan_error = unlisted_receipt_error(order, [material.id])
             if plan_error:
                 db.session.rollback()
@@ -1692,6 +1706,10 @@ def register_subcontract_routes(app):
             problem = import_quantity_error(ws, col_map, '委外订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'supplier', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（加工厂商、物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -2016,6 +2034,12 @@ def register_subcontract_routes(app):
                 if error:
                     db.session.rollback()
                     return api_error(error)
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, quantities[idx])
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(str(error))
                 db.session.add(SubcontractIssueItem(
                     issue_id=issue.id,
                     material_id=material.id,
@@ -2140,7 +2164,7 @@ def register_subcontract_routes(app):
         
         try:
             material_code = (request.form.get('material_code') or '').strip()
-            quantity = parse_float_value(request.form.get('quantity'), 0)
+            quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
 
             if not material_code:
                 return api_error('请选择物料')
@@ -2155,6 +2179,11 @@ def register_subcontract_routes(app):
             if error:
                 db.session.rollback()
                 return api_error(error)
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(material, request.form.get('quantity'))
+            except ValueError as error:
+                return api_error(str(error))
             # 检查库存是否充足
             warehouse_obj, warehouse_err = validate_inventory_warehouse(issue.warehouse)
             if warehouse_err:
@@ -2510,6 +2539,10 @@ def register_subcontract_routes(app):
             problem = import_quantity_error(ws, col_map, '委外发料单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -2777,6 +2810,13 @@ def register_subcontract_routes(app):
                 if error:
                     db.session.rollback()
                     return api_error(error)
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, raw_qty_in)
+                    check_device_quantity(material, raw_scrap)
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_error(str(error))
                 db.session.add(SubcontractReceiveItem(
                     receive_id=receive.id,
                     material_id=material.id,
@@ -2965,6 +3005,13 @@ def register_subcontract_routes(app):
                 return api_error(f'物料 {material_code} 已停用，不能收货' if material else f'物料 {material_code} 不存在')
 
             from services.subcontract_receipts import unlisted_receipt_error
+            from services.device_quantities import check_device_quantity
+            try:
+                check_device_quantity(material, raw_qty_in)
+                check_device_quantity(material, raw_scrap)
+            except ValueError as error:
+                db.session.rollback()
+                return api_error(str(error))
             plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [material.id])
             if plan_error:
                 db.session.rollback()
@@ -3325,6 +3372,10 @@ def register_subcontract_routes(app):
             problem = import_quantity_error(ws, col_map, '委外收货单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、收货数量）。检测到的表头：{", ".join(header_row)}')

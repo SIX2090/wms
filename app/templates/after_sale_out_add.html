@@ -522,7 +522,10 @@ function calcAmount(row) {
         && qty === original.quantity && price === original.price;
     row.querySelector('.material-amount').value = unchanged && original.amount !== null
         && original.amount !== undefined ? Number(original.amount).toFixed(2)
-        : qty || price ? (window.WMSMoney.product(qty, price)).toFixed(2) : '';
+        : qty || price ? window.WMSMoney.product(
+            original && qty === original.quantity ? qty : window.WMSMoney.round(qty),
+            original && price === original.price ? price : window.WMSMoney.round(price)
+        ).toFixed(2) : '';
     calcTotal();
 }
 

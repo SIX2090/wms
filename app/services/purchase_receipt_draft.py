@@ -42,13 +42,16 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
     submitted_qty_by_id = submitted_qty_by_id if isinstance(submitted_qty_by_id, dict) else {}
     receivable_items = []
     for item in source_items:
-        remain_qty = round_to_2_decimals((item.quantity or 0) - (item.received_quantity or 0))
+        remain_qty = round((item.quantity or 0) - (item.received_quantity or 0), 4)
         if remain_qty <= 0:
             continue
         if submitted_qty_by_id:
             if item.id not in submitted_qty_by_id:
                 continue
-            receive_qty = round_to_2_decimals(submitted_qty_by_id.get(item.id) or 0)
+            requested = submitted_qty_by_id.get(item.id) or 0
+            receive_qty = remain_qty if requested == remain_qty else round_to_2_decimals(requested)
+            if item.quantity != round_to_2_decimals(item.quantity) and receive_qty > remain_qty:
+                return None, '入库数量不能大于采购单未入库数量'
             if receive_qty <= 0:
                 continue
         else:
@@ -105,7 +108,7 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
             contract_no=item_contract_no,
             project_name=item_project_name,
         ))
-        item.received_quantity = round_to_2_decimals((item.received_quantity or 0) + receive_qty)
+        item.received_quantity = round((item.received_quantity or 0) + receive_qty, 4)
 
     recalculate_order_total(in_order)
     update_purchase_order_status(order)

@@ -52,7 +52,7 @@ def execute(page, scenario, value, url='/opening_stock/7?q=A%26B'):
     if page == 'contract':
         helper += '\n' + function_at(source, source.index('function notifyMasterDataChanged('))
     program = r'''
-const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(process.argv[1]);let calls=0,timers=[],notifications=[];
+const assert=require('node:assert/strict'),vm=require('node:vm');const p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));let calls=0,timers=[],notifications=[];
 const result={innerHTML:'',style:{}},btn={disabled:false,innerHTML:'Import',textContent:'Import'};
 const form={id:'materialImportForm',action:'/fixture/import',dataset:{url:'/fixture/import'},querySelector:()=>btn,parentElement:{querySelector:()=>result}};
 const response={status:['business','http'].includes(p.scenario)?'error':'success',msg:p.value,warnings:p.value,errors:[p.value],doc_no:p.value,detail_url:p.url};
@@ -67,7 +67,7 @@ const ctx={document,form,fetch,csrfFetch:fetch,FormData:class{},BroadcastChannel
 (async()=>{CALL;await new Promise(r=>setImmediate(r));assert.equal(calls,1);if(['batch_import','material'].includes(p.page))assert.equal(btn.disabled,false);process.stdout.write(JSON.stringify({html:result.innerHTML,timers:timers.length,notifications}));})().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''.replace('CALL', call)
     payload = dict(page=page, scenario=scenario, value=value, url=url, helper=helper, handler=handler, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
-    result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True, text=True, encoding='utf-8', timeout=20)
+    result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
     return json.loads(result.stdout)
 

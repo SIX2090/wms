@@ -117,17 +117,22 @@ vm.runInContext(p.helper+'\n'+p.collect,ctx);
 if(p.kind==='bom'){
  const quantity=fields['.line-qty'];
  quantity.classList={contains:n=>n==='line-qty'};
- const rejected=JSON.parse(JSON.stringify(ctx.collectItems()));
- assert.deepEqual(rejected.items,[]);
- assert.equal(rejected.invalidRows.length,1);
- assert.match(rejected.invalidRows[0],/第 1 行 BOM 用量最多两位小数/);
- assert.equal(quantity.value,p.original,'save must not rewrite a rejected BOM quantity');
- assert.equal(messages.length,0,'a rejected value is not silently rounded');
- const blur=vm.runInContext('('+p.blur+')',ctx);
- blur.call(quantity);
- assert.equal(quantity.value,p.original,'blur must also preserve an invalid quantity');
- assert.equal(messages.length,1);assert.match(messages[0][0],/BOM 用量最多两位小数/);
- quantity.value=p.expected; // The operator explicitly corrects the input before retrying.
+ const rounded=JSON.parse(JSON.stringify(ctx.collectItems()));
+assert.deepEqual(rounded.invalidRows,[]);
+assert.equal(rounded.items.length,1);
+assert.equal(rounded.items[0].quantity,Number(p.expected));
+assert.equal(quantity.value,p.expected);
+assert.equal(messages.length,1);
+assert.ok(messages[0][0].includes(p.original+' → '+p.expected));
+quantity.value=p.original;
+messages.length=0;
+ctx.formatQty=n=>n;
+ctx.calcRow=()=>{};
+const blur=vm.runInContext('('+p.blur+')',ctx);
+blur.call(quantity);
+assert.equal(quantity.value,p.expected);
+assert.equal(messages.length,1);
+assert.ok(messages[0][0].includes(p.original+' → '+p.expected));
 }
 const result=JSON.parse(JSON.stringify(ctx.collectItems()));
 assert.deepEqual(result.invalidRows,[]);assert.equal(result.items.length,1);
@@ -140,3 +145,21 @@ assert.equal(messages.length,1,'unblurred changed quantity must also warn on sav
         blur=listeners(page, 'blur', 'quantity')[0] if kind == 'bom' else None,
         collect=(callback(page, 'function bomRecordedFieldUnchanged(')+'\n' if page=='document_table_form' else '')+callback(page, 'function collectItems()')))], text=True, capture_output=True, encoding='utf-8')
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_device_quantity_rounding_retains_raw_value_for_server():
+    node = shutil.which('node')
+    assert node
+    program = r'''
+const assert=require('node:assert/strict');
+global.window=global;
+require('node:vm').runInThisContext(require('node:fs').readFileSync(process.argv[1], 'utf8'));
+let onEdit;
+const input = {value:'1.004',addEventListener:(name, f)=>{if(name==='input')onEdit=f;}};
+WMS.normalizeDecimalInput(input);
+assert.equal(input.value,'1.00');
+assert.equal(WMS.originalQuantity(input).original_quantity,'1.004');
+onEdit();
+assert.deepEqual(WMS.originalQuantity(input),{});
+'''
+    subprocess.run([node,'-e',program,str(ROOT/'app/static/js/decimal-input.js')],check=True,timeout=20)

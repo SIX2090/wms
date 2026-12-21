@@ -39,7 +39,7 @@
         </div>
         <div class="col-md-2">
           <label class="form-label">计划生产数量 <span class="text-danger">*</span></label>
-          <input id="woPlannedQty" value="{{ order.planned_quantity if existing else '' }}" name="planned_quantity" type="number" min="0.0001" step="any" class="form-control" required placeholder="例如 100">
+          <input id="woPlannedQty" value="{{ order.planned_quantity if existing else '' }}" name="planned_quantity" type="number" min="0.01" step="any" class="form-control" required placeholder="例如 100">
         </div>
 
         <div class="col-12" id="woBomPreview" hidden>

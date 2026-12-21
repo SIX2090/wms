@@ -71,6 +71,19 @@ def _write_sheet(contract_id, sheet, publish):
     draft = db.session.get(ProjectBOMSheet, _draft_key(contract_id, wid))
     if sheet.revision_id != (current.id if current else None) or sheet.token != (draft.token if draft else ''):
         return _reject('版本或个人草稿已更新，请先导出本页再刷新核对', 409)
+    # Drafts can be incomplete. Keep blanks and reject fractional pieces before rounding.
+    from services.project_bom_sheet import _amount
+    for idx, row in enumerate(sheet.rows, 1):
+        for field in ('qty', 'arg'):
+            raw = getattr(row, field)
+            if not raw or '.' not in raw or len(raw.rsplit('.', 1)[-1]) <= 2:
+                continue
+            whole = row.unit in PIECE_UNITS and (field == 'qty' or row.mode == '固定量')
+            try:
+                value = _amount(raw, whole, idx)
+            except ValueError as error:
+                return _reject(str(error))
+            setattr(row, field, str(value))
     content = sheet.model_dump(include={'rows', 'scope'})
     if not publish:
         content['cursor'] = sheet.cursor.model_dump() if sheet.cursor else None

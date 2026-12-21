@@ -172,7 +172,15 @@ def test_sales_quantity_quotation_and_print(sales_guard_case):
              "currency": "CNY", "items": [{"code": "SG-M1", "quantity": 1.235, "price": 12, "tax_rate": .13}]}
     saved = client.post("/sales/quotes/save", json=quote, headers={"X-Idempotency-Key": "precision-quote"})
     assert saved.status_code == 200, saved.json
+    with w.app.app_context():
+        from models import SalesQuotation
+        assert SalesQuotation.query.one().items[0]["quantity"] == 1.24
     quote["items"][0]["quantity"] = 1.23456
+    rounded = client.post("/sales/quotes/save", json=quote, headers={"X-Idempotency-Key": "rounded-quote"})
+    assert rounded.status_code == 200
+    with w.app.app_context():
+        assert sorted(q.items[0]["quantity"] for q in SalesQuotation.query.all()) == [1.23, 1.24]
+    quote["items"][0]["quantity"] = .0001
     assert client.post("/sales/quotes/save", json=quote, headers={"X-Idempotency-Key": "invalid-quote"}).status_code == 400
     oid = _push(client, ids, 1.235).json["id"]
     for price in (True, False):
@@ -339,11 +347,23 @@ def test_sales_excel_source_quantity_and_balance(sales_guard_case, quantity, sen
         w.db.session.commit()
     row = ["SO-XLS", "测试客户甲", "销售甲仓", "SG-M1", quantity, 2, "CNY",
            date.today().isoformat(), "SO-HT", "合成项目"]
+    reviewed = _post_excel(SimpleNamespace(client=client), [row])
+    assert reviewed.status_code == (400 if float(quantity) < .005 else 409)
+    with w.app.app_context():
+        assert w.SalesOrder.query.filter_by(order_no="SO-XLS").count() == 0
+    # New imports may no longer create such records. Reconstruct the pre-upgrade order
+    # after exercising the ordinary two-place importer. Keep the full old closeout path.
+    row[4] = 1.15
     imported = _post_excel(SimpleNamespace(client=client), [row])
     assert imported.status_code == 200 and imported.json["item_count"] == 1, imported.json
     with w.app.app_context():
         order = w.SalesOrder.query.filter_by(order_no="SO-XLS").one()
         line, = order.items
+        assert line.quantity == 1.15 and line.amount == order.total_amount == Decimal("2.30")
+        line.quantity = float(quantity)
+        line.amount = order.total_amount = (Decimal(str(quantity))*Decimal(2)).quantize(Decimal("0.01"))
+        w.db.session.commit()
+        w.db.session.expire_all()
         assert line.quantity == float(quantity)
         assert line.amount == order.total_amount == Decimal(amount)
         assert order.status == "draft" and line.shipped_quantity == 0
@@ -377,11 +397,34 @@ def test_sales_excel_excess_precision_does_not_create_order(sales_guard_case):
     rows = [[number, "测试客户甲", "销售甲仓", "SG-M1", qty, 2]
             for number, qty in (("SO-BAD1", 3.12501), ("SO-BAD2", "1.23456"), ("SO-GOOD", 2))]
     result = _post_excel(SimpleNamespace(client=client), rows)
-    assert result.status_code == 200, result.json
-    assert result.json["count"] == result.json["item_count"] == 1
-    assert result.json["warnings"].count("销售订单数量最多保留四位小数") == 2
+    assert result.status_code == 409 and result.json["code"] == "DECIMAL_REVIEW"
+    assert "3.12501 → 3.13" in result.json["msg"] and "1.23456 → 1.23" in result.json["msg"]
     with w.app.app_context():
         assert w.SalesOrder.query.filter(w.SalesOrder.order_no.in_(["SO-BAD1", "SO-BAD2"])).count() == 0
+        assert w.SalesOrder.query.filter_by(order_no="SO-GOOD").count() == 0
+    accepted = _post_excel(SimpleNamespace(client=client), rows, decimal_confirmation=result.json["confirmation"])
+    assert accepted.status_code == 200 and accepted.json["count"] == accepted.json["item_count"] == 3
+    with w.app.app_context():
+        for number, qty, total in [("SO-BAD1", 3.13, 6.26), ("SO-BAD2", 1.23, 2.46)]:
+            doc = w.SalesOrder.query.filter_by(order_no=number).one()
+            assert doc.items[0].quantity == qty and float(doc.total_amount) == total
         order = w.SalesOrder.query.filter_by(order_no="SO-GOOD").one()
         assert len(order.items) == 1 and order.items[0].quantity == 2
+    _check_stock(ids, 60, 40, 0)
+
+
+@pytest.mark.parametrize("qty,expected", [(1.23456, 1.23), (1.235, 1.24), (0.005, 0.01)])
+def test_new_sales_dispatch_rounds_before_reservation(sales_guard_case, qty, expected):
+    client, ids = sales_guard_case
+    _seed(ids, 2)
+    pushed = _push(client, ids, qty)
+    assert pushed.status_code == 200, pushed.json
+    with w.app.app_context():
+        draft = w.db.session.get(w.OutOrder, pushed.json["id"])
+        assert draft.items[0].quantity == expected
+    _check_stock(ids, 60, 40, 0)
+    route = f"/out_order/{pushed.json['id']}"
+    assert document_post(client, route + "/complete?force=true", json={}).status_code == 200
+    _check_stock(ids, 60 - expected, 40, expected)
+    assert document_post(client, route + "/revert", json={}).status_code == 200
     _check_stock(ids, 60, 40, 0)

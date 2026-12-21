@@ -104,6 +104,7 @@
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ config['STATIC_VERSION'] }}"></script>
 <script type="application/json" id="sales-order-edit-config">{{ {
+    "actor": current_user.id if current_user is defined and current_user.is_authenticated else "",
     "materials": material_list,
     "defaultTaxRate": default_tax_rate|default(0.13),
     "existingItems": existing_items,
@@ -331,7 +332,7 @@
             '<td data-column-key="material_name"><input class="form-control name" readonly></td>' +
             '<td data-column-key="spec"><input class="form-control spec" readonly></td>' +
             '<td data-column-key="unit"><input class="form-control unit" readonly></td>' +
-            '<td data-column-key="quantity" class="num-col"><input class="form-control qty" type="number" min="0.0001" step="0.0001" value="' + (existing.quantity || 1) + '"></td>' +
+            '<td data-column-key="quantity" class="num-col"><input class="form-control qty" type="number" min="0.01" step="0.01" value="' + (existing.quantity || 1) + '"></td>' +
             '<td data-column-key="price" class="num-col"><input class="form-control price" type="number" min="0" step="0.01" value="' + (existing.price != null ? existing.price : '') + '"></td>' +
             '<td data-column-key="tax_rate" class="num-col"><input class="form-control tax-rate" type="number" min="0" max="1" step="0.01" value="' + (existing.tax_rate !== undefined && existing.tax_rate !== null ? existing.tax_rate : defaultTaxRate) + '"></td>' +
             '<td data-column-key="untaxed" class="amount-col untaxed">0.00</td>' +
@@ -525,7 +526,8 @@
     });
 
     var SALES_RECENT_KEY = 'wms_sales_recent_materials';
-    var SALES_TEMPLATE_KEY = 'wms_sales_order_templates';
+    var SALES_TEMPLATE_KEY = 'wms_sales_order_templates:v2:' + _salesEditCfg.actor +
+        (_salesEditCfg.priceDimensionEnabled ? ':priced' : ':quantity');
     var SALES_COLUMN_KEY = 'wms_sales_order_columns';
 
     function showValidation(messages) {

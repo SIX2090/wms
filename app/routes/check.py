@@ -1503,6 +1503,10 @@ def register_check_routes(app):
             problem = import_quantity_error(ws, col_map, '盘点单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'material_code', 'actual_stock'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、实际库存）。检测到的表头：{", ".join(header_row)}')

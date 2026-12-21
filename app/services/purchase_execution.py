@@ -227,10 +227,10 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
     ).subquery()
     query = select(
         receipts.c.item_id,
-        func.round(func.sum(receipts.c.received_quantity), 2).label('received_quantity'),
-        func.round(func.sum(receipts.c.returned_quantity), 2).label('returned_quantity'),
-        func.round(func.sum(receipts.c.terminated_quantity), 2).label('terminated_quantity'),
-        func.round(func.sum(receipts.c.replacement_quantity), 2).label('replacement_quantity'),
+        func.round(func.sum(receipts.c.received_quantity), 4).label('received_quantity'),
+        func.round(func.sum(receipts.c.returned_quantity), 4).label('returned_quantity'),
+        func.round(func.sum(receipts.c.terminated_quantity), 4).label('terminated_quantity'),
+        func.round(func.sum(receipts.c.replacement_quantity), 4).label('replacement_quantity'),
     )
     if filters is not None and not filters.get('all_warehouses') and filters.get('purchase_scope') not in ('expected', 'unknown'):
         query = query.where(_document_warehouse_scope(receipts.c, filters))

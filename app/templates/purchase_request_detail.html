@@ -388,7 +388,7 @@ function createPurchaseOrder(id, selectedOnly) {
                             <td class="text-end" data-remaining-to-order="{{ (remaining_to_order)|quantity(2) }}">{{ (remaining_to_order)|quantity(2) }}</td>
                             {% if (current_user.role in ['admin', 'purchase'] and order.status == 'approved') %}
                             <td>
-                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remaining_to_order)|quantity(2) }}" step="0.0001" value="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
+                                <input type="number" data-export-value class="form-control form-control-sm text-end push-item-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order|round(2) != remaining_to_order %}data-legacy-quantity step="0.0001"{% else %}step="0.01"{% endif %} value="{{ (remaining_to_order)|quantity(2) }}" {% if remaining_to_order <= 0 %}readonly{% endif %} oninput="updatePushSelectionSummary()">
                             </td>
                             {% endif %}
                             <td data-execution-status="{{ exec.get('status', 'pending') }}">

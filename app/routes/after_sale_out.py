@@ -517,10 +517,11 @@ def register_after_sale_out_routes(app):
                 quantity_unchanged = old_item is not None and quantity == old_item.quantity
                 price_unchanged = old_item is not None and price == old_item.price
                 row_financial_change = not quantity_unchanged or not price_unchanged
-                if quantity_unchanged:
-                    quantity = old_item.quantity
-                if price_unchanged:
-                    price = old_item.price
+                quantity = old_item.quantity if quantity_unchanged else round_to_2_decimals(quantity)
+                if quantity <= 0:
+                    db.session.rollback()
+                    return api_error('售后出库数量四舍五入到两位后必须大于零')
+                price = old_item.price if price_unchanged else round_to_2_decimals(price)
                 amount = (old_item.amount
                     if old_item is not None and not row_financial_change and old_item.amount is not None
                     else round_money_product(quantity, price))
@@ -905,6 +906,10 @@ def register_after_sale_out_routes(app):
             problem = import_quantity_error(ws, col_map, '售后出库单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map, material_price=True)
+            if review is not None:
+                return review
             required = {'customer', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（客户、物料编码、数量）。检测到的表头：{", ".join(header_row)}')
@@ -1002,7 +1007,7 @@ def register_after_sale_out_routes(app):
                     _get_excel_cell(row, col_map, 'unit'),
                     warnings=warnings,
                 )
-                price = _get_excel_number(row, col_map, 'price', material.price or 0)
+                price = _get_excel_number(row, col_map, 'price', round_to_2_decimals(material.price or 0))
                 amount = round_money_product(quantity, price)
                 order.total_amount = (order.total_amount or 0) + amount
                 item_remark = (_get_excel_cell(row, col_map, 'remark') or '').strip() or None

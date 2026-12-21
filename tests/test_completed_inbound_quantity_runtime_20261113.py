@@ -378,3 +378,13 @@ def test_real_completed_header_only_changes_for_effective_finance(source_scene,l
         response=_post(client,order,{'items':[{'id':r.id,'quantity':r.quantity,'price':r.price,'remark':'two same SKU notes'} for r in rows]})
         assert response.status_code==200 and response.get_json()['status']=='success',response.get_json()
         assert order.total_amount==head and [r.amount for r in rows]==[7.77,2.02]
+
+
+@pytest.mark.parametrize('added', [True, False])
+def test_completed_receipt_new_and_edited_price_before_amount(source_scene, added):
+    client, order, material, a, b, row = _prepare(source_scene, False, quantity=2, recorded=2, empty=added)
+    data = {'is_new': True, 'code': material.code} if added else {'id': row.id}
+    response = _post(client, order, {'items': [dict(data, quantity=2, price=1.005)]})
+    assert response.status_code == 200 and response.json['status'] == 'success', response.json
+    stored = w.InOrderItem.query.filter_by(in_order_id=order.id).one()
+    assert (stored.quantity, stored.price, float(stored.amount)) == (2, 1.01, 2.02)

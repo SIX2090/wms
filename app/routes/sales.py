@@ -20,7 +20,7 @@
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明，会触发 lint 脚本
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
-from services.sales_report_analytics import sales_quantity
+from services.sales_report_analytics import sales_entry_quantity, sales_quantity
 from services.warehouse_identity import warehouse_id_or_legacy_text
 from services.reconciliation_reports import sales_statement_currency
 
@@ -328,6 +328,10 @@ def register_sales_routes(app):
             problem = import_quantity_error(ws, col_map, '销售订单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'customer', 'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return jsonify({'status': 'error', 'msg': f'Excel 缺少必填列：客户名称、物料编码、数量；当前表头：{", ".join(header_row)}'}), 400
@@ -345,8 +349,8 @@ def register_sales_routes(app):
                 order_no = _get_excel_cell(row, col_map, 'order_no')
                 customer_name = _get_excel_cell(row, col_map, 'customer')
                 material_code = _get_excel_cell(row, col_map, 'material_code')
-                # 销售来源数量按原值校验四位上限，不能先用通用数字读取器舍入到两位。
-                quantity = parse_float_value(_get_excel_cell(row, col_map, 'quantity'), 0)
+                # 设备先按原始单元格校验。新订单从源头按两位计量，历史履行仍按原单。
+                quantity = round_to_2_decimals(_get_excel_cell(row, col_map, 'quantity'))
                 warehouse_value = _get_excel_cell(row, col_map, 'warehouse')
                 if warehouse_value not in warehouse_cache:
                     warehouse_cache[warehouse_value] = validate_sales_warehouse(warehouse_value)
@@ -378,8 +382,6 @@ def register_sales_routes(app):
                 known_material = material_cache[material_code]
                 from services.device_quantities import check_device_quantity
                 try:
-                    if quantity != sales_quantity(quantity):
-                        raise ValueError('销售订单数量最多保留四位小数')
                     check_device_quantity(known_material, row[col_map['quantity']])
                 except ValueError as error:
                     skip += 1
@@ -478,7 +480,7 @@ def register_sales_routes(app):
                 included_amount = round_money_product(quantity, price)
                 untaxed_amount = round_to_2_decimals(included_amount / (1 + tax_rate)) if (1 + tax_rate) > 0 else included_amount
                 tax_amount = round_to_2_decimals(included_amount - untaxed_amount)
-                untaxed_price = round(price / (1 + tax_rate), 4) if quantity > 0 and (1 + tax_rate) > 0 else 0
+                untaxed_price = round_to_2_decimals(price / (1 + tax_rate)) if quantity > 0 and (1 + tax_rate) > 0 else 0
                 db.session.add(SalesOrderItem(
                     sales_order_id=order.id, material_id=material.id, quantity=quantity, price=price,
                     tax_rate=tax_rate, untaxed_price=untaxed_price, untaxed_amount=untaxed_amount,
@@ -693,12 +695,9 @@ def register_sales_routes(app):
             except (TypeError, ValueError):
                 continue
             quantity = parse_float_value(row.get('quantity'), 0)
-            if quantity != sales_quantity(quantity):
-                db.session.rollback()
-                return jsonify(status='error', msg='销售下推数量最多保留四位小数'), 400
             submitted_quantities.append((item_id, row.get('quantity')))
             if quantity > 0:
-                selected_qty_by_item_id[item_id] = sales_quantity(selected_qty_by_item_id.get(item_id, 0) + quantity)
+                selected_qty_by_item_id[item_id] = 0
         if not selected_qty_by_item_id:
             return jsonify({'status': 'error', 'msg': '请选择大于 0 的下推数量'}), 400
 
@@ -718,11 +717,16 @@ def register_sales_routes(app):
             return jsonify({'status': 'error', 'msg': '部分销售订单明细不存在，请刷新后重试'}), 400
 
         from services.device_quantities import check_device_quantity
-        materials = {item.id: item.material for item in source_items}
+        sources = {item.id: item for item in source_items}
         try:
             for item_id, raw_quantity in submitted_quantities:
-                if item_id in materials:
-                    check_device_quantity(materials[item_id], raw_quantity)
+                if item_id in sources:
+                    line = sources[item_id]
+                    check_device_quantity(line.material, raw_quantity)
+                    qty = parse_float_value(raw_quantity, 0)
+                    if qty > 0:
+                        qty = sales_entry_quantity(qty, line.quantity, line.shipped_quantity)
+                        selected_qty_by_item_id[item_id] = sales_quantity(selected_qty_by_item_id[item_id] + qty)
         except ValueError as error:
             db.session.rollback()
             return jsonify(status='error', msg=str(error)), 400
@@ -1523,10 +1527,13 @@ def register_sales_routes(app):
                         db.session.rollback()
                         return jsonify(status='error', msg=f'明细 {item_id}：{error}'), 400
                     quantity = parse_float_value(row.get('quantity'), 0)
-                    if quantity != sales_quantity(quantity):
-                        db.session.rollback()
-                        return jsonify(status='error', msg='销售下推数量最多保留四位小数'), 400
-                    if quantity > STOCK_COMPARE_EPSILON:
+                    if quantity > 0:
+                        line = source_lines[item_id]
+                        try:
+                            quantity = sales_entry_quantity(quantity, line.quantity, line.shipped_quantity)
+                        except ValueError as error:
+                            db.session.rollback()
+                            return jsonify(status='error', msg=str(error)), 400
                         selected_qty_by_item_id[item_id] = sales_quantity(selected_qty_by_item_id.get(item_id, 0) + quantity)
             # STOCK-TRUTH-P16：下推硬校验（作业指令必须拦）——可用量（排除本单
             # 自身占用）不足时 400，不让工人到库位才发现没货。
@@ -2270,6 +2277,10 @@ def register_sales_routes(app):
         for line in order.items:
             if not line.material or (line.material.status or 'active') != 'active':
                 return jsonify(status='error', msg='原销售订单含已停用或不存在的物料，不能复制'), 400
+        from services.entry_precision import review_copy_decimals
+        review = review_copy_decimals(order.items, priced=price_dimension_enabled())
+        if review is not None:
+            return review
         try:
             new_order = SalesOrder(
                 order_no=generate_sales_order_no(),
@@ -2304,8 +2315,8 @@ def register_sales_routes(app):
                     contract_id=contract[0], contract_no=contract[1], project_name=contract[2],
                     sales_order_id=new_order.id,
                     material_id=item.material_id,
-                    quantity=item.quantity,
-                    price=item.price,
+                    quantity=round_to_2_decimals(item.quantity),
+                    price=round_to_2_decimals(item.price or 0),
                     tax_rate=item.tax_rate,
                     batch_no=item.batch_no if get_system_setting_bool('batch_management_enabled') else None,
                     serial_no=item.serial_no,

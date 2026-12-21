@@ -786,13 +786,8 @@ function bindRowEvents(row) {
         });
         input.addEventListener('blur', function() {
             if (this.classList.contains('actual-stock') && (this.validity?.badInput || Number(this.value) < 0)) return;
-            if (docType === 'bom' && this.classList.contains('line-qty') && this.value &&
-                    !bomRecordedFieldUnchanged(row, this) && Number(this.value) !== Number(Number(this.value).toFixed(2))) {
-                showToast('BOM 用量最多两位小数，请核对原值', 'warning');
-                return;
-            }
             if (!bomRecordedFieldUnchanged(row, this)) {
-                WMS.normalizeDecimalInput(this, this.classList.contains('line-price') ? '单价' : '数量');
+                if (WMS.normalizeDecimalInput(this, this.classList.contains('line-price') ? '单价' : '数量') === false) return;
                 if (this.value) this.value = formatQty(this.value);
             }
             calcRow(row);
@@ -871,7 +866,7 @@ function calcRow(row) {
         const recorded = docType === 'bom' && row._bomOriginal && row._bomOriginal.known &&
             bomRecordedFieldUnchanged(row, row.querySelector('.line-qty')) &&
             bomRecordedFieldUnchanged(row, row.querySelector('.line-price'));
-        const saved = docType === 'transfer' && WMS.recordedStockRow?.(row);
+        const saved = docType === 'transfer' && window.WMS?.recordedStockRow?.(row);
         const amount = saved ? saved.amount : recorded ? row._bomOriginal.total_cost : window.WMSMoney.product(qty, price);
         const output = row.querySelector('.line-amount');
         if (output) output.value = amount == null ? '' : formatQty(amount);
@@ -1004,7 +999,7 @@ function collectItems() {
             return;
         }
         codeInput.style.borderColor = '';
-        if (docType !== 'bom' && !bomRecordedFieldUnchanged(row, row.querySelector('.line-qty'))) WMS.normalizeDecimalInput(row.querySelector('.line-qty'));
+        if (!bomRecordedFieldUnchanged(row, row.querySelector('.line-qty'))) WMS.normalizeDecimalInput(row.querySelector('.line-qty'));
         const actual = docType === 'check' ? row.querySelector('.actual-stock') : null;
         if (actual && (actual.validity?.badInput || !Number.isFinite(Number(actual.value)) || Number(actual.value) < 0)) {
             invalidRows.push('第 ' + (index + 1) + ' 行实盘数量须为非负数');
@@ -1060,6 +1055,7 @@ function collectItems() {
             code: material.code,
             unit_id: unitId,
             quantity: quantity,
+            ...WMS.originalQuantity?.(qtyInput),
             ...(docType === 'transfer' ? {transfer_line_id: row.dataset?.transferLineId || null} : {}),
             ...(priceInput ? {price: priceInput.value !== '' && Number.isFinite(Number(priceInput.value))
                 ? Number(priceInput.value) : (docType === 'transfer' && WMS.recordedStockRow?.(row, 'price')?.price === null
@@ -1403,9 +1399,9 @@ async function parsePastedData() {
             if (parts.length < 2 || !parts[0]) { reject(line, idx, '请填写物料编码和数量'); return; }
             const code = parts[0];
             const qty = Number(parts[1]);
-            const decimal = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/;
+            const decimal = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
             if (!decimal.test(parts[1]) || !Number.isFinite(qty) || (docType === 'check' ? qty < 0 : qty <= 0)) {
-                reject(line, idx, '数量格式不正确：盘点允许0，其他单据须大于0，最多两位小数'); return;
+                reject(line, idx, '数量格式不正确：盘点允许0，其他单据须大于0'); return;
             }
             parsed.push({line, idx, code, qty, parts});
         });
@@ -1434,14 +1430,28 @@ async function parsePastedData() {
         parsed.forEach(entry => {
             const material = byCode.get(entry.code);
             if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
+            if ((material.unit_name || material.unit) === '台' && !Number.isInteger(entry.qty)) {
+                reject(entry.line, entry.idx, '设备必须整台'); return;
+            }
+            const entered = entry.qty;
+            const rounded = Number(new Intl.NumberFormat('en-US', {useGrouping:false, maximumFractionDigits:2}).format(entry.qty));
+            if (entry.qty !== rounded) {
+                if (!rounded && docType !== 'check') {
+                    reject(entry.line, entry.idx, '数量四舍五入后必须大于 0'); return;
+                }
+                showToast('第 ' + (entry.idx + 1) + ' 行数量四舍五入：' + entry.qty + ' → ' + rounded.toFixed(2), 'warning');
+                entry.qty = rounded;
+            }
             const row = (emptyRows ? emptyRows[successCount] : findEmptyRow()) || createRow(null);
             fillMaterialFields(row, material, true);
             if (docType === 'check') {
                 row.querySelector('.actual-stock').value = formatQty(entry.qty);
                 row.dataset.counted = 'true';
                 row.querySelector('.line-reason').value = entry.parts[2] || '';
-                } else {
-                row.querySelector('.line-qty').value = formatQty(entry.qty);
+            } else {
+                const qtyInput = row.querySelector('.line-qty');
+                qtyInput.value = formatQty(entry.qty);
+                if (entered !== rounded) WMS.rememberQuantity?.(qtyInput, entered, rounded);
                 const remark = row.querySelector('.line-remark');
                 const usage = row.querySelector('.line-usage');
                 if (remark) remark.value = entry.parts[2] || '';

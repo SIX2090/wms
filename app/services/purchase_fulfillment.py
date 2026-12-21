@@ -137,7 +137,7 @@ def _locked_purchase_push_items(condition):
             .order_by(PurchaseOrderItem.id).populate_existing().with_for_update().all())
 
 
-def _purchase_reservation_error(source_item, saved_quantity=None):
+def _purchase_reservation_error(source_item, saved_quantity=None, *, releasing=False):
     """Validate a server-owned PO counter/old row before an actual reservation write."""
     from services.warehouse_stock_service import _recorded_quantity_matches
 
@@ -145,6 +145,15 @@ def _purchase_reservation_error(source_item, saved_quantity=None):
         return None
     try:
         reserved = float(source_item.received_quantity or 0)
+        # 仅原采购量本身带尾量、精确占满且关联明细合计相符时，允许删除该结清草稿。
+        if (releasing and saved_quantity is not None and reserved == source_item.quantity and
+                reserved == round(reserved, 4) and reserved != normalize_stock_quantity(reserved) and
+                _recorded_quantity_matches(reserved - saved_quantity, normalize_stock_quantity(reserved - saved_quantity))):
+            linked = db.session.query(func.sum(InOrderItem.quantity)).filter(
+                InOrderItem.source_purchase_order_item_id == source_item.id,
+                InOrderItem.material_id == source_item.material_id).scalar()
+            if linked is not None and _recorded_quantity_matches(linked, reserved):
+                return None
         if not _recorded_quantity_matches(reserved, normalize_stock_quantity(reserved)):
             return '历史采购预留数量超过两位精度，无法证明本次变动数量，请先核对原始单据'
         if saved_quantity is not None:
@@ -219,7 +228,7 @@ def update_purchase_order_status(order):
                 InOrder.status == 'completed',
             ).group_by(InOrderItem.source_purchase_order_item_id).all()
         completed_by_item = {
-            item_id: round_to_2_decimals(quantity or 0)
+            item_id: round(quantity or 0, 4)
             for item_id, quantity in completed_rows
         }
     for item in items:

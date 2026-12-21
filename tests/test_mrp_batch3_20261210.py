@@ -224,6 +224,15 @@ def test_validate_mrp_push_items():
     ok, rows, msg = validate_mrp_push_items(items, [{'item_id': 1, 'quantity': 2.5}, {'item_id': 1, 'quantity': 3.5}], 'purchase_request')
     assert ok is True and msg == '' and rows[0]['quantity'] == 6.0
 
+    ok, rows, msg = validate_mrp_push_items(items, [{'item_id': 1, 'quantity': 1.005}], 'purchase_request')
+    assert ok and rows[0]['quantity'] == 1.01
+    assert not validate_mrp_push_items(items, [{'item_id': 1, 'quantity': .004}], 'purchase_request')[0]
+    legacy = {1: dict(items[1], suggested_qty=1.235, pushed_qty=1.23)}
+    ok, rows, msg = validate_mrp_push_items(legacy, [{'item_id': 1, 'quantity': .005}], 'purchase_request')
+    assert ok and rows[0]['quantity'] == .005
+    assert not validate_mrp_push_items(legacy, [{'item_id': 1, 'quantity': .006}], 'purchase_request')[0]
+    device = {1: dict(items[1], whole_unit=True)}
+    assert not validate_mrp_push_items(device, [{'item_id': 1, 'quantity': 1.004}], 'purchase_request')[0]
     # 超推拦截
     ok2, _, msg2 = validate_mrp_push_items(items, [{'item_id': 1, 'quantity': 6.5}], 'purchase_request')
     assert ok2 is False and '超过剩余可下推数量' in msg2

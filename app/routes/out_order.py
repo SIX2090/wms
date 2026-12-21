@@ -14,7 +14,7 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
-from services.sales_report_analytics import sales_quantity
+from services.sales_report_analytics import sales_entry_quantity, sales_quantity
 import io
 import json
 import math
@@ -1071,6 +1071,10 @@ def register_out_order_routes(app):
                                  'source_in_order_item_id': item.source_in_order_item_id,
                                  'source_sales_order_item_id': item.source_sales_order_item_id,
                                  'quantity': item.quantity,
+                                 **({'legacy_quantity': True} if item.source_sales_order_item and any(
+                                     v is not None and v != round_to_2_decimals(v) for v in (
+                                         item.quantity, item.source_sales_order_item.quantity, item.source_sales_order_item.shipped_quantity)
+                                 ) else {}),
                                  **({'out_order_item_id': item.id} if sales_quantity_only else
                                     {'line_id': item.id, 'price': item.price, 'amount': item.amount}),
                                  'contract_no': item.contract_no or '',
@@ -1381,6 +1385,8 @@ def register_out_order_routes(app):
                 from services.device_quantities import check_device_quantity
                 try:
                     check_device_quantity(material, submitted_item.get('quantity'))
+                    if 'original_quantity' in submitted_item:
+                        check_device_quantity(material, submitted_item['original_quantity'])
                 except ValueError as error:
                     db.session.rollback()
                     return api_error(f'{material.code}：{error}')
@@ -1430,9 +1436,16 @@ def register_out_order_routes(app):
                     original = None
                 quantity = parse_float_value(submitted_item.get('quantity'), 0)
                 if preserved_source_id:
-                    if quantity != sales_quantity(quantity):
+                    source = db.session.get(SalesOrderItem, preserved_source_id)
+                    if not source:
                         db.session.rollback()
-                        return api_error('销售出库数量最多保留四位小数')
+                        return api_error('销售来源明细不存在')
+                    try:
+                        quantity = sales_entry_quantity(quantity, source.quantity, source.shipped_quantity,
+                                                        original.quantity if original else None)
+                    except ValueError as error:
+                        db.session.rollback()
+                        return api_error(str(error))
                 else:
                     quantity = stock_edit_quantity(original, quantity, round_to_2_decimals(quantity))
                 if quantity <= 0:
@@ -1860,12 +1873,16 @@ def register_out_order_routes(app):
                 return fail('数量必须是数字')
             if not math.isfinite(parsed_quantity) or parsed_quantity <= 0:
                 return fail('数量必须大于0')
-            if item.source_sales_order_item_id and parsed_quantity != sales_quantity(parsed_quantity):
-                return fail('销售出库数量最多保留四位小数')
             if not material_changed and _recorded_quantity_matches(parsed_quantity, item.quantity or 0):
                 quantity = item.quantity
             else:
-                quantity = parsed_quantity if item.source_sales_order_item_id else round_to_2_decimals(parsed_quantity)
+                source = item.source_sales_order_item
+                try:
+                    quantity = (sales_entry_quantity(parsed_quantity, source.quantity,
+                                                     source.shipped_quantity, item.quantity)
+                                if source else round_to_2_decimals(parsed_quantity))
+                except ValueError as error:
+                    return fail(str(error))
         if not math.isfinite(quantity) or quantity <= 0:
             return fail('数量必须大于0')
 
@@ -3023,6 +3040,10 @@ def register_out_order_routes(app):
                     'price': ['单价', '价格'],
                     'remark': ['备注'],
                 })
+                from services.entry_precision import review_import_decimals
+                review = review_import_decimals(sheet, columns)
+                if review is not None:
+                    return review
             except (zipfile.BadZipFile, InvalidFileException):
                 return jsonify({'status': 'error', 'msg': '文件格式无效或为旧版 .xls，请另存为标准 .xlsx 文件后重新导入'}), 400
             if not {'code', 'quantity'}.issubset(columns):
@@ -3085,6 +3106,11 @@ def register_out_order_routes(app):
                 raise ValueError('库位管理已启用，请先编辑单据选择库位')
 
             if not upload_file:
+                from services.entry_precision import review_paste_decimals
+                review = review_paste_decimals(payload.content)
+                if review is not None:
+                    db.session.rollback()
+                    return review
                 for line_no, line in enumerate(payload.content.splitlines(), 1):
                     if not line.strip():
                         continue

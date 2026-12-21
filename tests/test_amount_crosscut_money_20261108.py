@@ -94,8 +94,8 @@ class CrosscutMoneyRegression(unittest.TestCase):
     def expected_amount(self):
         return float((Decimal('1.15') * Decimal('3.50')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
-    def imported_amount(self, function_name, supplied):
-        self.scope.update(qty=1.15, prc=3.50, amt=supplied)
+    def imported_amount(self, function_name, supplied, raw=None):
+        self.scope.update(qty=1.15, prc=3.50, amt=supplied, raw_amount=raw if raw is not None else supplied)
         branch = ast.fix_missing_locations(ast.Module(body=[explicit_import_amount_branch(function_name)], type_ignores=[]))
         exec(compile(branch, '<synthetic-import-amount>', 'exec'), self.scope)
         return self.scope['amt']
@@ -138,9 +138,11 @@ class CrosscutMoneyRegression(unittest.TestCase):
 
     def test_inbound_import_computes_fallback_with_decimal_half_up(self):
         self.assertEqual(self.imported_amount('import_in_order', 0), self.expected_amount())
+        self.assertEqual(self.imported_amount('import_in_order', 0, '0.004'), 0)
 
     def test_outbound_import_computes_fallback_with_decimal_half_up(self):
         self.assertEqual(self.imported_amount('import_out_order', 0), self.expected_amount())
+        self.assertEqual(self.imported_amount('import_out_order', 0, '0.004'), 0)
 
     def test_non_tie_control(self):
         expr = assignment_expression('app/routes/in_order.py', 'add_in_order', 'amount')

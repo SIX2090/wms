@@ -1765,6 +1765,9 @@ def register_in_order_routes(
                 if not material and business_type != '产品入库':
                     return fail(f'第 {index} 行物料 {material_code} 不存在', 400)
                 try:
+                    if 'original_quantity' in item_data:
+                        check_device_quantity(material, item_data['original_quantity'], unit_hint=item_data.get('unit'),
+                                              serialized=business_type == '产品入库' and bool((item_data.get('box_no') or '').strip()))
                     check_device_quantity(materials_by_code.get(material_code), item_data.get('quantity', 0),
                                           unit_hint=item_data.get('unit'),
                                           serialized=business_type == '产品入库' and bool((item_data.get('box_no') or '').strip()))
@@ -2399,6 +2402,10 @@ def register_in_order_routes(
                         'price':['单价', '价格'], 'batch':['批次号', '批次'],
                         'expiry':['有效期', '到期日期'], 'remark':['备注'], 'box_no':['箱体编号'],
                     })
+                    from services.entry_precision import review_import_decimals
+                    review = review_import_decimals(sheet, columns)
+                    if review is not None:
+                        return review
                 except (zipfile.BadZipFile, InvalidFileException):
                     return api_error('文件格式无效或为旧版 .xls，请另存为标准 .xlsx 文件后重新导入')
                 if not {'code', 'quantity'}.issubset(columns):
@@ -2410,6 +2417,11 @@ def register_in_order_routes(
                     for row in sheet.iter_rows(min_row=2, values_only=True) if any(value is not None for value in row)
                 ]
             else:
+                from services.entry_precision import review_paste_decimals
+                review = review_paste_decimals(content)
+                if review is not None:
+                    db.session.rollback()
+                    return review
                 import_lines = [[part.strip() for part in line.replace('\t', ',').split(',')]
                                 for line in content.splitlines() if line.strip()]
             locked, ok = _acquire_order_write_lock(InOrder, id, 'pending')
@@ -2713,6 +2725,10 @@ def register_in_order_routes(
                     return api_error('客供料明细不能转为领料出库单，请按客供出库流程处理')
                 if getattr(item.material, 'status', None) == 'inactive':
                     return api_error(f'物料 {item.material.code} 已停用，不能转为领料出库单')
+            from services.entry_precision import review_copy_decimals
+            review = review_copy_decimals(in_order.items, priced=price_dimension_enabled())
+            if review is not None:
+                return review
             order_no = generate_order_no('OU')
             out_order = OutOrder(
                 order_no=order_no,
@@ -2732,9 +2748,9 @@ def register_in_order_routes(
                 out_item = OutOrderItem(
                     out_order_id=out_order.id,
                     material_id=item.material_id,
-                    quantity=item.quantity,
-                    price=item.price,
-                    amount=item.amount,
+                    quantity=round_to_2_decimals(item.quantity),
+                    price=round_to_2_decimals(item.price or 0),
+                    amount=round_money_product(round_to_2_decimals(item.quantity), round_to_2_decimals(item.price or 0)),
                     contract_id=item.contract_id,
                     contract_no=item.contract_no,
                     project_name=item.project_name,
@@ -3172,6 +3188,7 @@ def register_in_order_routes(
                             return fail(f'物料 {material_code} 的单价格式不正确')
                     if not math.isfinite(price) or price < 0:
                         return fail(f'物料 {material_code} 的单价不能小于0')
+                    price = round_to_2_decimals(price)
                     amount = round_money_product(quantity, price)
                     source_purchase_order_item_id = None
                     source_item_id = item_data.get('source_purchase_order_item_id')
@@ -3281,6 +3298,8 @@ def register_in_order_routes(
                                 return fail('单价格式不正确')
                         if not math.isfinite(new_price) or new_price < 0:
                             return fail('单价不能小于0')
+                        if new_price != old_price:
+                            new_price = round_to_2_decimals(new_price)
 
                         if equipment_pushes.get(item.id, 0):
                             if ('box_no' in item_data and (item_data.get('box_no') or '').strip() != (item.box_no or '').strip()):
@@ -3489,7 +3508,7 @@ def register_in_order_routes(
             for item in order.items:
                 if item.source_purchase_order_item:
                     source_item = item.source_purchase_order_item
-                    reservation_error = _purchase_reservation_error(source_item, item.quantity)
+                    reservation_error = _purchase_reservation_error(source_item, item.quantity, releasing=True)
                     if reservation_error:
                         db.session.rollback()
                         return api_error(reservation_error)
@@ -3884,7 +3903,7 @@ def register_in_order_routes(
                 # 先整单核对，缺证时不写任何来源；仍保持原来的逐单部分成功语义。
                 reservation_error = next((error for item in order.items
                     if item.source_purchase_order_item
-                    for error in [_purchase_reservation_error(item.source_purchase_order_item, item.quantity)]
+                    for error in [_purchase_reservation_error(item.source_purchase_order_item, item.quantity, releasing=True)]
                     if error), None)
                 if reservation_error:
                     db.session.rollback()

@@ -89,8 +89,8 @@ function renderRows() {
             <td data-column-key="material_name"><input value="${escapeHtml(row.material_name || '')}" readonly></td>
             <td data-column-key="spec"><input value="${escapeHtml(row.spec || '')}" readonly></td>
             <td data-column-key="unit"><input value="${escapeHtml(row.unit || '')}" readonly></td>
-            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
-            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.01" data-field="quantity" value="${escapeHtml(row.quantity ?? '')}" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.01" data-field="price" value="${escapeHtml(row.price ?? '')}" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(amountOf(row), false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="${escapeHtml(row.remark || '')}" oninput="updateField(${index}, 'remark', this.value);"></td>
         </tr>
@@ -945,7 +945,7 @@ function splitCsvLine(line) {
 }
 
 function parsePasteLines(text, defaultDate) {
-    const result = { items: [], errors: [] };
+    const result = { items: [], errors: [], rounding: [] };
     const rawLines = String(text || '').split(/\r?\n/).map(l => l.replace(/\r/g, '')).filter(l => l.trim() !== '');
     // 跳过表头行：首列（去引号后）为「仓库」或「仓库编码」即判定表头。
     let startIndex = 0;
@@ -1001,6 +1001,14 @@ function parsePasteLines(text, defaultDate) {
         if (isNaN(prc) || prc < 0) {
             result.errors.push(`第 ${lineNo} 行：单价 [${price ?? ''}] 无效`);
             return;
+        }
+        if (material.unit === '台' && !Number.isInteger(qty)) {
+            result.errors.push('第 ' + lineNo + ' 行：设备必须整台');
+            return;
+        }
+        for (const [name, raw] of [['数量', qty], ['单价', prc]]) {
+            const value = openingEntryValue(raw);
+            if (value !== Number(raw)) result.rounding.push('第 ' + lineNo + ' 行' + name + ' ' + raw + ' → ' + Number(value).toFixed(2));
         }
         // FIX-OS-DATE-001: 行内日期优先，缺省用默认日期；非法日期告警并回落默认
         let rowDate = (dateRaw || '').trim();
@@ -1133,6 +1141,11 @@ async function doPasteImport(text, feedback, isCurrent) {
     }
     // 仓库回填：缺省时用表头仓库；缺表头且明细含多仓库/无仓库则拒绝（对齐 saveDocument 规则）
     const headerWarehouseId = document.getElementById('headerWarehouse')?.value;
+    if (parsed.rounding?.length) {
+        const accepted = await window.showConfirm?.('按两位小数四舍五入：\n' + parsed.rounding.join('\n'),
+            {title:'核对期初数量和单价', okText:'确认结果'});
+        if (!accepted || (isCurrent && !isCurrent())) { feedback.textContent = '已取消，尚未保存。'; return; }
+    }
     const items = parsed.items.slice();
     items.forEach(item => { if (!item.warehouse_id) item.warehouse_id = headerWarehouseId || ''; });
     if (items.some(item => !item.warehouse_id)) {
@@ -1409,8 +1422,8 @@ function appendOpeningRowInPlace() {
             <td data-column-key="material_name"><input value="" readonly></td>
             <td data-column-key="spec"><input value="" readonly></td>
             <td data-column-key="unit"><input value="" readonly></td>
-            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.0001" data-field="quantity" value="" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
-            <td class="num" data-column-key="price"><input type="number" min="0" step="0.0001" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="quantity"><input type="number" min="0" step="0.01" data-field="quantity" value="" oninput="updateField(${index}, 'quantity', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
+            <td class="num" data-column-key="price"><input type="number" min="0" step="0.01" data-field="price" value="" oninput="updateField(${index}, 'price', this.value);" onchange="commitOpeningNumber(${index}, this);"></td>
             <td class="amount" data-column-key="amount"><input value="${formatMoney(0, false)}" readonly></td>
             <td data-column-key="remark"><input data-field="remark" value="" oninput="updateField(${index}, 'remark', this.value);"></td>
         </tr>`;

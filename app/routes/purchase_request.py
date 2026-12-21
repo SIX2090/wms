@@ -339,7 +339,11 @@ def register_purchase_request_routes(app):
                     except ValueError as error:
                         db.session.rollback()
                         return api_error(str(error))
-                    quantity = round(parse_float_value(selected.get('quantity'), remaining_qty), 4)
+                    quantity = parse_float_value(selected.get('quantity'), remaining_qty)
+                    if remaining_qty == round_to_2_decimals(remaining_qty) and req_item.quantity == round_to_2_decimals(req_item.quantity):
+                        quantity = round_to_2_decimals(quantity)
+                    else:
+                        quantity = round(quantity, 4)
                     if quantity <= 0:
                         db.session.rollback()
                         return api_error('本次下推数量必须大于 0')
@@ -799,10 +803,14 @@ def register_purchase_request_routes(app):
                         and row_financial_change and old_item.estimated_amount not in (None, 0)):
                     db.session.rollback()
                     return api_error('该历史明细缺少预估单价，修改数量前请明确填写预估单价（可填0）')
-                if quantity_unchanged:
-                    quantity = old_item.quantity
+                quantity = old_item.quantity if quantity_unchanged else round_to_2_decimals(quantity)
+                if quantity <= 0:
+                    db.session.rollback()
+                    return api_error('申请数量四舍五入到两位后必须大于零')
                 if price_unchanged:
                     estimated_price = old_item.estimated_price
+                elif estimated_price is not None:
+                    estimated_price = round_to_2_decimals(estimated_price)
                 estimated_amount = (old_item.estimated_amount
                     if old_item is not None and not row_financial_change and old_item.estimated_amount is not None
                     else round_money_product(quantity, estimated_price or 0))
@@ -1132,6 +1140,10 @@ def register_purchase_request_routes(app):
             problem = import_quantity_error(ws, col_map, '采购申请单')
             if problem:
                 return jsonify(status='error', msg=problem), 400
+            from services.entry_precision import review_import_decimals
+            review = review_import_decimals(ws, col_map)
+            if review is not None:
+                return review
             required = {'material_code', 'quantity'}
             if not required.issubset(col_map):
                 return api_error(f'Excel表头缺少必要列（物料编码、数量）。检测到的表头：{", ".join(header_row)}')

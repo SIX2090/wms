@@ -1,5 +1,5 @@
 """Warehouse entry point for returns against a completed sales shipment."""
-from services.sales_report_analytics import sales_quantity
+from services.sales_report_analytics import sales_entry_quantity, sales_quantity
 from datetime import date
 from uuid import uuid4
 
@@ -192,6 +192,7 @@ def register_sales_return_routes(app):
             order.location = payload.location.strip()
             order.remark = payload.remark.strip()
             source = {row.id: row for row in shipment.items}
+            returned = returned_by_shipment(shipment.id, exclude_return_id=order.id, reserve_pending=True)
             if len({item.source_id for item in payload.items}) != len(payload.items):
                 raise ValueError('同一原出库明细不能重复选择')
             if payload.order_id:
@@ -214,9 +215,7 @@ def register_sales_return_routes(app):
                 contracts.add((contract_id, contract_no, project))
                 check_device_quantity(row.material, item.quantity,
                                       serialized=bool(row.sales_equipment_id or row.box_no))
-                quantity = sales_quantity(item.quantity)
-                if quantity <= 0 or item.quantity != quantity:
-                    raise ValueError('退货数量必须大于零且最多保留四位小数')
+                quantity = sales_entry_quantity(item.quantity, row.quantity, returned.get(row.id))
                 detail = InOrderItem(in_order=order, material_id=row.material_id, quantity=quantity,
                                      price=price, amount=round_money_product(quantity, price), box_no=row.box_no,
                                      contract_id=contract_id, contract_no=contract_no, project_name=project,
