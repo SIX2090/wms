@@ -916,7 +916,10 @@ const elems = {
     },
     sourceInOrderMismatchText: { textContent: '' },
     sourceReturnSelectAll: { checked: false, onchange: null },
-    sourceReturnableBody: { innerHTML: '', querySelectorAll: () => [] },
+    sourceReturnableBody: {
+        innerHTML: '', querySelectorAll: () => [],
+        rows: [{ cells: Array.from({ length: 10 }, () => ({ dataset: {} })) }],
+    },
     materialTableBody: { innerHTML: '' },
 };
 const addedRows = [];
@@ -1002,6 +1005,9 @@ assert.equal(whChangeEvents, 1);
 assert.equal(elems.customerSearch.value, '供应商甲');
 assert.equal(elems.supplierId.value, '10');
 assert.equal(elems.sourceInOrderPanel.style.display, 'block');
+const sourceCells = elems.sourceReturnableBody.rows[0].cells;
+assert.equal((elems.sourceReturnableBody.innerHTML.match(/<td\b/g) || []).length, sourceCells.length);
+sourceCells.forEach((cell, index) => assert.equal(cell.dataset.columnKey, 'column_' + index));
 assert.equal(elems.sourceInOrderMetaSupplier.textContent, '供应商甲');
 assert.equal(elems.sourceInOrderMetaWarehouse.textContent, 'B仓');
 assert.equal(elems.sourceInOrderMismatchAlert.style.display, 'none');

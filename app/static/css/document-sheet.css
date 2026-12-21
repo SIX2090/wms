@@ -146,24 +146,24 @@
     :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn):not([hidden]) {
         display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
         min-height:34px; width:auto; white-space:nowrap; margin:0;
-        font-size:13px !important; line-height:20px !important; padding:6px 12px !important;
+        --doc-button-size:13px;
     }
     #wmsDocumentBody [data-doc-lines] .btn:not([hidden]) {
-        height:auto; min-height:32px; padding-block:5px !important;
-        color:#204274 !important; background:#fff !important; border-color:#c8d4e4 !important;
+        height:auto; min-height:32px; --doc-pad-y:5px;
+        --doc-button-text:#204274; --doc-button-bg:#fff; --doc-button-border:#c8d4e4;
     }
     #wmsDocumentPage .btn i, #wmsDocumentBody [data-doc-lines] .btn i {font-size:16px; line-height:1; margin:0;}
     #wmsDocumentActions > :is(.btn,.tool-btn):not([data-doc-primary]) {
-        color:#223b5c !important; background:#fff !important; border-color:#c8d4e4 !important;
+        --doc-button-text:#223b5c; --doc-button-bg:#fff; --doc-button-border:#c8d4e4;
     }
     #wmsDocumentActions [data-doc-primary] {
-        background:#1455cf !important; border-color:#1455cf !important; color:#fff !important;
+        --doc-button-bg:#1455cf; --doc-button-border:#1455cf; --doc-button-text:#fff;
     }
-    #wmsDocumentActions [data-doc-danger] {color:#bd4137 !important; border-top:1px solid #f2d4d1 !important;}
+    #wmsDocumentActions [data-doc-danger] {--doc-button-text:#bd4137; border-top:1px solid #f2d4d1 !important;}
     :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) .btn:not([data-doc-primary]):not(:disabled):hover {
-        background-color:#eef5ff !important;
+        --doc-button-bg:#eef5ff;
     }
-    #wmsDocumentActions [data-doc-primary]:hover {background:#0e46ae !important;}
+    #wmsDocumentActions [data-doc-primary]:hover {--doc-button-bg:#0e46ae;}
     :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) .btn:focus-visible {
         outline:3px solid #75a4fa; outline-offset:1px;
     }
@@ -195,14 +195,14 @@
     #wmsDocumentPage:not([hidden]) {padding:5px 4px; column-gap:4px;}
     #wmsDocumentPage .wms-turn-bar > #wmsTurnPosition {display:none;}
     #wmsDocumentPage :is(.wms-turn-bar,.wms-document-heading,#wmsDocumentActions), #wmsDocumentBody [data-doc-lines] {gap:4px;}
-    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn) {padding-inline:7px !important;}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn) {--doc-pad-x:7px;}
     #wmsDocumentPage :is(.wms-document-heading,#wmsDocumentActions) > .btn > i {display:none;}
     #wmsDocumentPage .wms-turn-bar {max-width:none;}
 }
 @media screen and (max-width:539px) {
     #wmsDocumentName {font-size:13px;}
     #wmsDocumentPage #wmsDocumentActions {flex-wrap:wrap;}
-    #wmsDocumentPage #wmsDocumentActions > .btn,#wmsDocumentPage summary.btn {padding-inline:5px !important;}
+    #wmsDocumentPage #wmsDocumentActions > .btn,#wmsDocumentPage summary.btn {--doc-pad-x:5px;}
 }
 @media screen and (pointer:coarse) {
     :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn):not([hidden]) {min-height:44px;min-width:44px;}

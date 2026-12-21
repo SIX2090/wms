@@ -1,4 +1,14 @@
 (function() {
+    const formatPanel = document.getElementById('fmtToolbar');
+    if (formatPanel && typeof window.matchMedia === 'function') {
+        const compactEditor = window.matchMedia('(max-width: 1440px), (max-height: 680px)');
+        function syncEditorTools() {
+            formatPanel.open = !compactEditor.matches;
+        }
+        compactEditor.addEventListener('change', syncEditorTools);
+        syncEditorTools();
+    }
+
     const PREFIX = window.__PRINT_EDITOR_CONFIG__.prefix;
     const TEMPLATE_ID = window.__PRINT_EDITOR_CONFIG__.templateId;
     const BASE_URL = '/' + PREFIX + '_print_template/' + TEMPLATE_ID + '/grid';

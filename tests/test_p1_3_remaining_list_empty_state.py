@@ -116,7 +116,7 @@ def test_t2_empty_text_present(name, collection, hint, _):
 
 # ---------- T3：colspan 实测等于 thead 的 <th> 数 ----------
 @pytest.mark.parametrize("name,collection,hint,_", TARGETS)
-def test_t3_colspan_matches_th_count(name, collection, hint, _):
+def test_t3_colspan_matches_th_count(name, collection, hint, _, env):
     src = _src(name)
     s, e = _for_block(src, collection)
     if name == "print_out_with_excel.html":
@@ -130,6 +130,15 @@ def test_t3_colspan_matches_th_count(name, collection, hint, _):
                 assert '工程名称' in header and '品牌' not in header
             assert len(re.findall(r'<th\b', header)) == expected
             assert re.search(rf'<td colspan="{expected}"[^>]*>无明细行</td>', rendered)
+        return
+    if name == "sales_report.html" and collection == "drill_items":
+        tpl = env.from_string(_table_fragment(src, s))
+        for show_price, expected in ((False, 6), (True, 11)):
+            rendered = tpl.render(show_price=show_price, drill_items=[])
+            header = re.search(r'<thead>([\s\S]*?)</thead>', rendered).group(1)
+            assert len(re.findall(r'<th\b', header)) == expected
+            assert ('含税单价' in header) == show_price
+            assert re.search(rf'<td colspan="{expected}"[^>]*>[^<]*{hint}</td>', rendered)
         return
     block = src[s:e]
     m = re.search(r'colspan="(\d+)"', block)

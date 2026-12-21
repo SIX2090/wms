@@ -470,8 +470,12 @@ def test_a4_out_order_list_picker_column_and_price_toggle():
         toolbar = soup.select_one(".page-header .wms-entry-toolbar")
         expected_actions = ["栏目设置", "导出"]
         if role == "admin":
-            expected_actions += ["下载模板", "导入", "完成已选", "删除已选", "新增领料单"]
-        assert [action.get_text(strip=True) for action in toolbar.select("button, a.btn")] == expected_actions
+            expected_actions += ["完成已选", "更多操作", "下载模板", "导入", "删除已选", "新增领料单"]
+            menu = toolbar.select_one("#outOrderListMore + .dropdown-menu")
+            assert [item.get_text(strip=True) for item in menu.select(".dropdown-item")] == [
+                "下载模板", "导入", "删除已选"
+            ]
+        assert [action.get_text(strip=True) for action in toolbar.select("button, a")] == expected_actions
 
         filter_form = soup.select_one('form[method="get"]')
         filter_actions = filter_form.select_one('button[type="submit"]').parent

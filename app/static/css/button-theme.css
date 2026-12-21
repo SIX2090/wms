@@ -29,15 +29,15 @@
     body .h5-link,
     body #printPreviewButton {
         min-height: 34px;
-        border: 1px solid var(--wms-button-border) !important;
+        border: 1px solid var(--doc-button-border, var(--wms-button-border)) !important;
         border-radius: var(--wms-button-radius) !important;
-        padding: 6px 12px !important;
-        font-size: 14px !important;
+        padding: var(--doc-pad-y, 6px) var(--doc-pad-x, 12px) !important;
+        font-size: var(--doc-button-size, 14px) !important;
         font-weight: 500 !important;
         line-height: 20px !important;
         gap: 6px !important;
-        color: var(--wms-button-text) !important;
-        background-color: #fff !important;
+        color: var(--doc-button-text, var(--wms-button-text)) !important;
+        background-color: var(--doc-button-bg, #fff) !important;
         background-image: none !important;
         box-shadow: none !important;
         text-shadow: none !important;
@@ -53,11 +53,9 @@
     body .btn:hover,
     body .btn-order:hover,
     body .tool-btn:hover {
-        color: #0f172a !important;
-        background-color: #f8fafc !important;
-        border-color: #94a3b8 !important;
-        box-shadow: none !important;
-        transform: none !important;
+        color: var(--doc-button-text, #0f172a) !important;
+        background-color: var(--doc-button-bg, #f8fafc) !important;
+        border-color: var(--doc-button-border, #94a3b8) !important;
     }
 
     body .btn.btn-primary,
@@ -69,9 +67,9 @@
     body .btn-login,
     body .h5-link,
     body #printPreviewButton {
-        color: #fff !important;
-        background-color: var(--wms-button-primary) !important;
-        border-color: var(--wms-button-primary) !important;
+        color: var(--doc-button-text, #fff) !important;
+        background-color: var(--doc-button-bg, var(--wms-button-primary)) !important;
+        border-color: var(--doc-button-border, var(--wms-button-primary)) !important;
     }
 
     body .btn.btn-primary:hover,
@@ -83,9 +81,9 @@
     body .btn-login:hover,
     body .h5-link:hover,
     body #printPreviewButton:hover {
-        color: #fff !important;
-        background-color: var(--wms-button-primary-hover) !important;
-        border-color: var(--wms-button-primary-hover) !important;
+        color: var(--doc-button-text, #fff) !important;
+        background-color: var(--doc-button-bg, var(--wms-button-primary-hover)) !important;
+        border-color: var(--doc-button-border, var(--wms-button-primary-hover)) !important;
     }
 
     /* A form's Save is primary; New remains available as a secondary action. */
@@ -175,7 +173,7 @@
     body .wms-entry-grid tbody .btn i {
         width: 14px;
         height: 14px;
-        font-size: 14px !important;
+        font-size: var(--doc-button-size, 14px) !important;
         line-height: 14px;
     }
 
@@ -287,8 +285,6 @@
         background-color: #f1f5f9 !important;
         border-color: #e2e8f0 !important;
         opacity: 1 !important;
-        box-shadow: none !important;
-        transform: none !important;
     }
 
     body .wms-responsive-actions > details:has(> .wms-action-panel) {
@@ -361,7 +357,7 @@
         body .mobile-scan-submit {
             min-height: 44px !important;
             height: auto !important;
-            font-size: 14px !important;
+            font-size: var(--doc-button-size, 14px) !important;
         }
 
         body .page-header .btn,
