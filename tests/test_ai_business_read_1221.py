@@ -454,3 +454,75 @@ def test_explicit_sop_cites_source_but_never_replaces_api_failure(query_case, mo
     intent.assert_called_once_with(text)
     assert '超时' in failed['reply'] and '知识库命中' not in str(failed)
     assert not failed['actions'] and not failed['cards']
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('case', ['length', 'empty', 'pool', 'ok'])
+def test_intent_budget_and_availability(query_case, monkeypatch, stream, case):
+    _, _, wh, *_ = query_case
+    wh.name = '铜排仓'
+    w.db.session.commit()
+    for name, value in [('configured', True), ('headers', {}), ('endpoint', 'https://wms.invalid/v1'),
+                        ('max_tokens', 4096), ('model', 'gemini-4-neon-high')]:
+        monkeypatch.setattr(w, '_ai_llm_' + name, MagicMock(return_value=value))
+    monkeypatch.setattr(w, '_ai_call_llm_intent', _real_intent)
+    post = MagicMock()
+    monkeypatch.setattr(w, 'safe_ai_post', post)
+    response = post.return_value
+    response.status_code = 503 if case == 'pool' else 200
+    response.headers = {}
+    content = '{"intent":"query_material","params":{"warehouse":"铜排仓库"}}'
+    response.json.return_value = (
+        {'error': {'code': 'no_available_accounts', 'message': 'PRIVATE'}} if case == 'pool' else
+        {'choices': [{'finish_reason': 'length' if case == 'length' else 'stop',
+                      'message': {'content': '' if case == 'empty' else content, 'reasoning_content': 'PRIVATE'}}],
+         'usage': {'completion_tokens': 4096 if case == 'empty' else 100}})
+    question = '仓库有铜排？' if case == 'pool' else '铜排仓库有多少库存，明出明细表'
+    result = ask(query_case, question, stream, [{'role':'user', 'content':'60*10 铜排有多少'}])
+    assert post.call_count == 1
+    assert 'PRIVATE' not in str(result)
+    if case == 'pool':
+        assert '503' in result['reply'] and '可用账号' in result['reply']
+    elif case != 'ok':
+        assert '输出上限' in result['reply'] and not result.get('cards')
+    else:
+        sent = post.call_args.kwargs['json']
+        assert sent['model'] == 'gemini-4-neon-high' and sent['max_tokens'] == 4096
+        assert sent['messages'][-1] == {'role':'user', 'content':question}
+        prompt = sent['messages'][0]['content']
+        assert '去掉「仓' not in prompt and '完整仓名' in prompt
+        assert all(intent in prompt for intent in w.AI_ASSISTANT_INTENTS)
+        assert w._ai_normalize_intent({'intent':'query_supplier_deliveries'})
+        assert '铜排仓' in result['reply'] and '11套' in result['reply'] and '100套' not in result['reply']
+
+
+def test_no_available_accounts_is_not_retried():
+    from ai.model_errors import post_text
+    response = MagicMock(status_code=503, headers={})
+    response.json.return_value = {'error': {'code':'no_available_accounts'}}
+    post = MagicMock(return_value=response)
+    assert post_text(post) is response
+    post.assert_called_once_with()
+
+
+def test_supplier_intent_checks_scope_and_params(query_case, monkeypatch):
+    payload = w._ai_normalize_intent({'intent': 'query_supplier_deliveries',
+                                     'params': {'supplier': '供方甲', 'days': 7}})
+    assert payload is not None
+    check = MagicMock(return_value=False)
+    monkeypatch.setattr(w, '_ai_capability_allowed', check)
+    rows = MagicMock(return_value=('合成查询', []))
+    monkeypatch.setattr(w, '_ai_supplier_deliveries', rows)
+    with w.app.test_request_context('/'):
+        login_user(query_case[1])
+        question = '供方甲最近7天送了什么货'
+        w._ai_execute_intent(question, payload)
+        check.assert_any_call('warehouse_insights')
+        check.return_value = True
+        w._ai_execute_intent('供方乙最近7天送了什么货', payload)
+        payload['params']['days'] = -1
+        w._ai_execute_intent(question, payload)
+        rows.assert_not_called()
+        payload['params']['days'] = 7
+        assert w._ai_execute_intent(question, payload).get_json()['reply'] == '合成查询'
+        rows.assert_called_once_with('供方甲', 7)
