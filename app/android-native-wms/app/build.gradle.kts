@@ -102,8 +102,9 @@ android {
         // 3.10.5(131)：130 已登记摘要，补齐台账回归后使用独立版本号。
         // 3.10.10 (136): preserve the mixed-unit report fix and reconcile its CI contract tests.
         // 3.10.11 (137): the scan toolbar changed after the signed 136 build.
-        versionCode = 137
-        versionName = "3.10.11"
+        // 3.10.12 (138)：查库存首次进入和清空输入时不再自动请求整仓。
+        versionCode = 138
+        versionName = "3.10.12"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

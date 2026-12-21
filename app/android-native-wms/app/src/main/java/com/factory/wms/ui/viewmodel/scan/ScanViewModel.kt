@@ -2113,7 +2113,8 @@ class ScanViewModel(
     /** 列表模式关键词变化（仅更新输入框值，由页面防抖后调用 loadStockList 触发查询）。 */
     fun onStockListKeywordChange(text: String) {
         val state = _uiState.value
-        if (state.stockListKeyword == text) return
+        // 从扫码详情清空时，底层列表的关键词可能本来就是空的。
+        if (state.stockListKeyword == text && text.isNotBlank()) return
         clearStockList()
         _uiState.value = _uiState.value.copy(stockListKeyword = text)
     }

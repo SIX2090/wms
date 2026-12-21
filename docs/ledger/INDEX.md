@@ -1383,6 +1383,7 @@
 | BUG-2026-12-21-001 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-003 | bugs | entries-2026-12.md |
+| BUG-2026-12-21-004 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-028 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-025 | bugs | entries-2026-12.md |
 | BUG-2026-12-20-031 | bugs | entries-2026-12.md |
@@ -1398,7 +1399,7 @@
 | BUG-2026-12-21-005 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-006 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-009 | bugs | entries-2026-12.md |
-| BUG-2026-12-21-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-21-010 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-007 | bugs | entries-2026-12.md |
 | BUG-2026-12-21-008 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |

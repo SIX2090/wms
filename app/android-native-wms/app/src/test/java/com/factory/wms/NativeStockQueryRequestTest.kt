@@ -101,8 +101,43 @@ class NativeStockQueryRequestTest {
         compose.waitForIdle()
     }
 
+    private fun assertIdleList() {
+        compose.mainClock.advanceTimeBy(750)
+        compose.waitForIdle()
+        val state = scan.uiState.value
+        Assert.assertFalse(state.stockListLoading)
+        Assert.assertFalse(state.stockListLoaded)
+        Assert.assertTrue(state.stockListItems.isEmpty())
+        compose.onNodeWithText("Synthetic").assertDoesNotExist()
+        compose.onNodeWithText("本仓暂无库存记录").assertDoesNotExist()
+    }
+
+    private fun requestList() {
+        compose.onNodeWithContentDescription("查询").performClick()
+        settleUntil { scan.uiState.value.stockListLoaded }
+    }
+
+    @Test fun clearingOrDeletingTextDoesNotLoadTheWholeWarehouse() {
+        render()
+        assertIdleList()
+        Assert.assertTrue(requestedListWarehouses.isEmpty())
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("TEST")
+        settleUntil { scan.uiState.value.stockListLoaded }
+        compose.onNodeWithText("Synthetic").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清空搜索").performClick()
+        assertIdleList()
+        field.performTextInput("TEST")
+        field.performTextClearance()
+        assertIdleList()
+        Assert.assertEquals(listOf("WH1"), requestedListWarehouses.toList())
+    }
+
     @Test fun homeWarehouseIsAppliedBeforeFirstListRequest() {
         render(homeWarehouseId = "2")
+        assertIdleList()
+        Assert.assertTrue(requestedListWarehouses.isEmpty())
+        requestList()
         settleUntil { scan.uiState.value.stockListItems.firstOrNull()?.stock == 13.0 }
         Assert.assertEquals(listOf("WH2"), requestedListWarehouses.toList())
         compose.onNodeWithText("二号仓 · 共 1 条").assertIsDisplayed()
@@ -110,6 +145,7 @@ class NativeStockQueryRequestTest {
 
     @Test fun switchingWarehouseInDetailRefreshesQuantityAndReturnsToTheSameWarehouseList() {
         render()
+        requestList()
         settleUntil { scan.uiState.value.stockListItems.firstOrNull()?.stock == 2.0 }
         compose.onNodeWithText("一号仓 · 共 1 条").assertIsDisplayed()
         compose.onNodeWithText("筛选排序 · 本仓全部").assertIsDisplayed()
@@ -131,6 +167,7 @@ class NativeStockQueryRequestTest {
 
     @Test fun failedWarehouseDetailDoesNotShowOldQuantityAndCanRetry() {
         render()
+        requestList()
         settleUntil { scan.uiState.value.stockListItems.firstOrNull()?.stock == 2.0 }
         compose.onNodeWithText("Synthetic").performClick()
         settleUntil { scan.uiState.value.scannedMaterial?.stock == 2.0 }
@@ -148,7 +185,7 @@ class NativeStockQueryRequestTest {
 
     @Test fun explicitZeroStockFilterRemainsVisibleWhenCollapsed() {
         render()
-        settleUntil { scan.uiState.value.stockListLoaded }
+        requestList()
         compose.onNodeWithText("筛选排序 · 本仓全部").performClick()
         compose.onNodeWithText("零库存").performScrollTo().performClick()
         settleUntil { scan.uiState.value.stockListFilter == "zero" && scan.uiState.value.stockListLoaded }
@@ -160,7 +197,7 @@ class NativeStockQueryRequestTest {
 
     @Test fun globalArchiveCandidateNeverAppearsAsAnItemOfTheSelectedWarehouse() {
         render()
-        settleUntil { scan.uiState.value.stockListLoaded }
+        requestList()
         compose.onNode(hasSetTextAction()).performTextInput("PROJECT-ONLY")
         compose.onNodeWithContentDescription("查询").performClick()
         settleUntil { scan.uiState.value.stockListLoaded && scan.uiState.value.stockListKeywordMaterialTotal == 1 &&
@@ -202,5 +239,6 @@ class NativeStockQueryRequestTest {
             Thread.sleep(15)
         }
         Assert.assertEquals(listOf("TEST"), requestCodes.toList())
+        Assert.assertTrue(requestedListWarehouses.isEmpty())
     }
 }
