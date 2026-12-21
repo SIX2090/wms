@@ -21,18 +21,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 DEDUPE_CONFLICT_SQL = '''
-SELECT lower(replace(replace(trim(coalesce(name,'')), ' ', ''), char(12288), '')) k_name,
-       lower(replace(replace(trim(coalesce(spec,'')), ' ', ''), char(12288), '')) k_spec,
-       lower(replace(replace(trim(coalesce(brand,'')), ' ', ''), char(12288), '')) k_brand,
+SELECT lower(replace(replace(replace(trim(coalesce(name,'')), ' ', ''), '\t', ''), '\u3000', '')) k_name,
+       lower(replace(replace(replace(trim(coalesce(spec,'')), ' ', ''), '\t', ''), '\u3000', '')) k_spec,
+       lower(replace(replace(replace(trim(coalesce(brand,'')), ' ', ''), '\t', ''), '\u3000', '')) k_brand,
        COUNT(*) cnt, GROUP_CONCAT(id) ids, GROUP_CONCAT(code) codes
 FROM material GROUP BY k_name, k_spec, k_brand HAVING cnt > 1
 '''
 
 INDEX_DDL = (
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_material_dedupe_key ON material ("
-    "lower(replace(replace(trim(coalesce(name,'')), ' ', ''), char(12288), '')), "
-    "lower(replace(replace(trim(coalesce(spec,'')), ' ', ''), char(12288), '')), "
-    "lower(replace(replace(trim(coalesce(brand,'')), ' ', ''), char(12288), '')))"
+    "lower(replace(replace(replace(trim(coalesce(name,'')), ' ', ''), '\t', ''), '\u3000', '')), "
+    "lower(replace(replace(replace(trim(coalesce(spec,'')), ' ', ''), '\t', ''), '\u3000', '')), "
+    "lower(replace(replace(replace(trim(coalesce(brand,'')), ' ', ''), '\t', ''), '\u3000', '')))"
 )
 
 

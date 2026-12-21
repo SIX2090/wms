@@ -135,7 +135,9 @@ def test_material_image_errors_are_visible_literal_text(scenario):
     source = material_page_source()
     start = source.index('window.loadEditMaterialImages = function(id)')
     callback = source[source.index('function(id)', start):source.index('\n    };', start) + 6]
-    context = take(source, 'window.getEditMaterialContext = function(id)') if 'window.getEditMaterialContext = function(id)' in source else ''
+    context = take(source, 'function escapeAttr(') + '\n'
+    if 'window.getEditMaterialContext = function(id)' in source:
+        context += take(source, 'window.getEditMaterialContext = function(id)')
     node_run(r'''
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);const grid={innerHTML:'',textContent:''},literal='<img src=x onerror=alert(1)> A&B';
 const modal={isConnected:true,_wmsMasterEditor:{version:1,pending:false,recordId:'7'}},input={isConnected:true,value:'7'};grid.isConnected=true;

@@ -119,6 +119,7 @@
                 <option value="low" {% if stock_filter == 'low' %}selected{% endif %}>库存预警</option>
                 {% endif %}
             </select>
+            <input type="hidden" name="search_scope" value="all">
             <input type="hidden" name="category_id" value="{{ category_id or '' }}" id="materialCategoryFilter">
             {# 2026-09-25：默认只看启用，停用物料需显式切到「停用/全部」才能看到，
                这样被停用的重复档案不会继续在日常列表里占位干扰。 #}
@@ -132,7 +133,7 @@
                 <option value="filled" {% if location_filter == 'filled' %}selected{% endif %}>已填库位</option>
                 <option value="empty" {% if location_filter == 'empty' %}selected{% endif %}>未填库位</option>
             </select>
-            <input type="text" name="search" class="form-control flex-grow-1 material-search-input" placeholder="搜索物料编码/名称/品牌/规格/库位..." value="{{ request.args.get('search', '') }}" data-ks="material" data-ks-include-inactive="{{ '1' if status_filter != 'active' else '0' }}" data-ks-put="code" data-ks-submit="1" aria-label="搜索关键词">
+            <input type="text" name="search" class="form-control flex-grow-1 material-search-input" placeholder="全部分类搜索：编码/名称/品牌/规格/库位..." value="{{ request.args.get('search', '') }}" data-ks="material" data-ks-include-inactive="{{ '1' if status_filter != 'active' else '0' }}" data-ks-put="code" data-ks-submit="1" aria-label="搜索关键词">
             <button type="submit" class="btn btn-primary flex-shrink-0"><i class="bi bi-search"></i> 搜索</button>
             {% if request.args.get('search') or stock_filter or location_filter or category_id or status_filter != 'active' %}
             <a href="/material{% if request.args.get('embedded') == '1' %}?embedded=1{% endif %}" class="btn btn-outline-secondary flex-shrink-0">清除</a>
@@ -143,7 +144,7 @@
 
 <div class="material-layout">
     <aside class="material-category-panel">
-        {# 切换分类即重新浏览分类明细，不沿用上一次搜索词；分类内搜索仍由上方表单处理。 #}
+        {# 切换分类即重新浏览分类明细，不沿用上一次搜索词；上方关键词搜索默认返回全部分类。 #}
         <div class="material-category-header">
             <span><i class="bi bi-diagram-3"></i> 分类树</span>
             <a href="{{ url_for('material_list', stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, per_page=per_page, sort=sort_by, order=sort_order, embedded=request.args.get('embedded')) }}" class="small">全部</a>
@@ -700,12 +701,14 @@
                                 <input type="text" class="form-control" name="purpose" id="add_purpose" maxlength="200">
                             </div>
                         </div>
+                        {% if price_dimension_enabled is not defined or price_dimension_enabled %}
                         <div class="col-md-4">
                             <div class="mb-3">
                                 <label class="form-label" for="add_price">单价</label>
                                 <input type="number" class="form-control" name="price" id="add_price" value="0" min="0" step="0.01">
                             </div>
                         </div>
+                        {% endif %}
                     </div>
                     <div class="row">
                         {% if inventory_alert_enabled %}
@@ -732,7 +735,7 @@
                         <div class="col-md-3">
                             <div class="mb-3">
                                 <label class="form-label" for="add_alert_days">预警天数</label>
-                                <input type="number" class="form-control" name="alert_days" id="add_alert_days" value="30" min="0">
+                                <input type="number" class="form-control" name="alert_days" id="add_alert_days" value="30" min="1" max="3650" step="1">
                             </div>
                         </div>
                         {% endif %}
@@ -873,12 +876,14 @@
                                 <input type="text" class="form-control" name="purpose" id="edit_purpose" maxlength="200">
                             </div>
                         </div>
+                        {% if price_dimension_enabled is not defined or price_dimension_enabled %}
                         <div class="col-md-4">
                             <div class="mb-3">
                                 <label class="form-label" for="edit_price">单价</label>
                                 <input type="number" class="form-control" name="price" id="edit_price" value="0" min="0" step="0.01">
                             </div>
                         </div>
+                        {% endif %}
                     </div>
                     <div class="row">
                         {% if inventory_alert_enabled %}
@@ -972,7 +977,7 @@
                 <div class="modal-body">
                     <div class="alert alert-info">
                         <i class="bi bi-info-circle"></i>
-                        请上传 Excel 文件（.xlsx），表头需包含：物料编码、物料名称，可选包含：品牌、规格、库位、单位、分类、供应商、单价。请先下载模板参考格式。导入时按表头名称自动匹配列，列顺序不限。
+                        请上传 Excel 文件（.xlsx），表头需包含：物料编码、物料名称，可选包含：品牌、规格、库位、单位、分类、供应商、单价、供应属性、提前期(天)、最低库存、安全库存。请先下载模板参考格式。导入时按表头名称自动匹配列，列顺序不限。
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="material-file-44">选择文件 *</label>

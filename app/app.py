@@ -1587,7 +1587,7 @@ def ensure_material_status_column(db_path: str | None = None):
 # 必须与 _material_dedupe_expr() 生成的 SQL 逐字一致 —— 否则应用层认为重复的
 # 两条在数据库层却不算重复，判据又分叉了（这个根因本期已修 5 处，别再造第 6 处）。
 MATERIAL_DEDUPE_KEY_SQL = (
-    "lower(replace(replace(trim(coalesce({col},'')), ' ', ''), '\u3000', ''))"
+    "lower(replace(replace(replace(trim(coalesce({col},'')), ' ', ''), '\t', ''), '\u3000', ''))"
 )
 
 MATERIAL_DEDUPE_UNIQUE_INDEX_DDL = (

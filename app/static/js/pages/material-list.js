@@ -16,6 +16,15 @@ const quickSelectApiByType = {
     supplier: '/api/suppliers'
 };
 
+function escapeAttr(val) {
+    return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/\x22/g, '&quot;')
+        .replace(/\x27/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
 function normalizeQuickText(value) {
     return String(value || '').trim().toLowerCase();
 }
@@ -63,7 +72,7 @@ function renderQuickSelectMenu(root, showAll) {
         menu.innerHTML = matches.map(function(item) {
             const active = String(item.id) === String(hidden.value) ? ' active' : '';
             const code = item.code ? '<span class="quick-code">' + escapeHtml(item.code) + '</span>' : '';
-            return '<div class="quick-select-item' + active + '" data-id="' + item.id + '">' + escapeHtml(item.name) + code + '</div>';
+            return '<div class="quick-select-item' + active + '" data-id="' + escapeAttr(item.id) + '">' + escapeHtml(item.name) + code + '</div>';
         }).join('');
     }
     closeQuickSelects(root);
@@ -937,7 +946,7 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('edit_brand').value = mat.brand || '';
             setInputValueIfExists('edit_storage_location', mat.storage_location || '');
             document.getElementById('edit_purpose').value = mat.purpose || '';
-            document.getElementById('edit_price').value = mat.price || 0;
+            setInputValueIfExists('edit_price', mat.price || 0);
             setInputValueIfExists('edit_min_stock', mat.min_stock || 0);
             setInputValueIfExists('edit_max_stock', mat.max_stock || 0);
             setInputValueIfExists('edit_reorder_point', mat.reorder_point || 0);
@@ -998,14 +1007,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (!images.length) {
                     grid.innerHTML = '<div class="text-muted small">暂无图片</div>';
                     return;
-                }
-                function escapeAttr(val) {
-                    return String(val == null ? '' : val)
-                        .replace(/&/g, '&amp;')
-                        .replace(/\x22/g, '&quot;')
-                        .replace(/\x27/g, '&#39;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;');
                 }
                 var html = '';
                 images.forEach(function(img) {
@@ -1081,36 +1082,38 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(function(res) {
                 var mat = res.material;
                 var modalEl = document.getElementById('addModal');
-                    var modal = bootstrap.Modal.getInstance(modalEl);
-                    if (!modal) {
-                        modal = new bootstrap.Modal(modalEl);
-                    }
+                var modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                function fillCopy() {
+                    addForm.reset();
+                    document.getElementById('addModalTitle').textContent = '复制物料（编辑状态）';
+                    document.getElementById('copyHint').classList.remove('d-none');
+                    document.getElementById('add_code').value = mat.suggested_code || '';
+                    document.getElementById('add_code').placeholder = '系统已自动生成编号';
+                    document.getElementById('add_name').value = mat.name || '';
+                    setQuickSelectValue('add_category_id', mat.category_id || '');
+                    setQuickSelectValue('add_unit_id', mat.unit_id || '');
+                    setQuickSelectValue('add_supplier_id', mat.supplier_id || '');
+                    document.getElementById('add_spec').value = mat.spec || '';
+                    document.getElementById('add_brand').value = mat.brand || '';
+                    setInputValueIfExists('add_storage_location', mat.storage_location || '');
+                    document.getElementById('add_purpose').value = mat.purpose || '';
+                    setInputValueIfExists('add_price', mat.price || 0);
+                    setInputValueIfExists('add_min_stock', mat.min_stock || 0);
+                    setInputValueIfExists('add_max_stock', mat.max_stock || 0);
+                    setInputValueIfExists('add_reorder_point', mat.reorder_point || 0);
+                    setInputValueIfExists('add_alert_days', mat.alert_days || 30);
+                    setWmsDateInputValue(document.getElementById('add_expiry_date'), mat.expiry_date || '');
+                    setInputValueIfExists('add_supply_type', mat.supply_type || '');
+                    setInputValueIfExists('add_lead_time_days', mat.lead_time_days || 0);
+                    setInputValueIfExists('add_remark', mat.remark || '');
+                    modal.show();
+                }
+                if (modalEl.getAttribute('aria-modal') === 'true') {
+                    modalEl.addEventListener('hidden.bs.modal', fillCopy, {once: true});
                     modal.hide();
-                    setTimeout(function() {
-                        addForm.reset();
-                        document.getElementById('addModalTitle').textContent = '复制物料（编辑状态）';
-                        document.getElementById('copyHint').classList.remove('d-none');
-                        document.getElementById('add_code').value = mat.suggested_code || '';
-                        document.getElementById('add_code').placeholder = '系统已自动生成编号';
-                        document.getElementById('add_name').value = mat.name || '';
-                        setQuickSelectValue('add_category_id', mat.category_id || '');
-                        setQuickSelectValue('add_unit_id', mat.unit_id || '');
-                        setQuickSelectValue('add_supplier_id', mat.supplier_id || '');
-                        document.getElementById('add_spec').value = mat.spec || '';
-                        document.getElementById('add_brand').value = mat.brand || '';
-                        setInputValueIfExists('add_storage_location', mat.storage_location || '');
-                        document.getElementById('add_purpose').value = mat.purpose || '';
-                        document.getElementById('add_price').value = mat.price || 0;
-                        setInputValueIfExists('add_min_stock', mat.min_stock || 0);
-                        setInputValueIfExists('add_max_stock', mat.max_stock || 0);
-                        setInputValueIfExists('add_reorder_point', mat.reorder_point || 0);
-                        setInputValueIfExists('add_alert_days', mat.alert_days || 30);
-                        setWmsDateInputValue(document.getElementById('add_expiry_date'), mat.expiry_date || '');
-                        setInputValueIfExists('add_supply_type', mat.supply_type || '');
-                        setInputValueIfExists('add_lead_time_days', mat.lead_time_days || 0);
-                        setInputValueIfExists('add_remark', mat.remark || '');
-                        modal.show();
-                    }, 150);
+                } else {
+                    fillCopy();
+                }
             })
             .catch(function(err){ showToast((err && (err.msg || err.message)) || '复制失败', 'danger', 3600); });
     };

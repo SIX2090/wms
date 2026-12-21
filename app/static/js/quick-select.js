@@ -134,12 +134,15 @@
         }
 
         // 首次加载：判断走本地池还是远程
+        var poolTicket = seq;
         ajax(API_BASE + encodeURIComponent(entity) + '?kw=&limit=' + FIRST_FETCH_LIMIT,
             function (d) {
                 var data = d.data || [];
                 if (d.status === 'error') { remoteResult(d); return; }
                 var remote = (d.total || 0) > data.length;
-                pools[entity] = { t: Date.now(), data: data, remote: remote };
+                if (poolTicket === seq) {
+                    pools[entity] = { t: Date.now(), data: data, remote: remote };
+                }
                 if (remote) {
                     remoteSearch();
                 } else {
@@ -447,7 +450,14 @@
             debounced();
         };
 
-        input.addEventListener('focus', function () { if (!menuVisibleFor(input)) doSearch(false); });
+        input.addEventListener('focus', function () {
+            if (menuVisibleFor(input)) return;
+            // 其他页面可能刚启停或修改物料。重新进入选料框时更新本地小表。
+            if (rawEntity === 'material' && pools[entity] && !pools[entity].remote) {
+                delete pools[entity];
+            }
+            doSearch(false);
+        });
         input.addEventListener('click', function () { if (!menuVisibleFor(input)) doSearch(false); });
         input.addEventListener('compositionstart', function () {
             composing = true;
