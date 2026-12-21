@@ -376,7 +376,6 @@ def v2_reset_circuit_breakers():
 def v2_feedback():
     """提交AI回复反馈。"""
     payload = request.get_json(silent=True) or {}
-    rating = _RATINGS[payload['rating']]
     from db import db
     from ai.models import AIFeedback
     from models.ai import AIRun
@@ -392,6 +391,10 @@ def v2_feedback():
     message_id = payload.get('ai_message_id')
     if message_id and not _validate_ai_message_owner(message_id, current_user.id):
         return jsonify(status='error', msg='消息不存在或无权引用'), 403
+    rating = _RATINGS.get(payload.get('rating'))
+    if not rating:
+        return jsonify(status='error', msg='反馈类型无效'), 400
+
     note_text = str(payload.get('note') or payload.get('reason') or '')[:500]
     error_type = str(payload.get('error_type') or '')[:50] or None
     feedback = AIFeedback(

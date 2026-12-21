@@ -129,6 +129,14 @@ def test_ai_conversation_and_catalog_access(query_case):
     db.session.add(other)
     db.session.commit()
     foreign = create_conversation(other.id)
+    from ai.models import AIMessage
+    message = AIMessage(conversation_id=foreign.id, role='assistant', content='private')
+    db.session.add(message)
+    db.session.commit()
+    for path in ('/api/ai/feedback', '/api/ai/v2/feedback'):
+        for rating in ('up', 'helpful'):
+            assert client.post(path, json={'rating': rating, 'ai_message_id': message.id}).status_code == 403
+        assert client.post(path, json={'rating': 'up'}).status_code == 400
     payload = {'message': '查询', 'request_id': 'other-user-test', 'conversation_id': foreign.id}
     assert client.post('/api/ai/warehouse_assistant', json=payload).status_code == 403
     assert client.get(f'/api/ai/conversations/{foreign.id}').status_code == 404

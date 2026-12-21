@@ -20,6 +20,27 @@ from ai.rate_guard import _rate_limited_response
 _CONFIGURED_SERVICE: AIIdempotencyService | None = None
 
 
+def _add_reply_metadata(response):
+    """封存幂等回执前附加本轮来源与任务信息，不读取流式正文。"""
+    if response.is_streamed or not response.is_json:
+        response.headers['X-AI-Source'] = getattr(g, 'ai_reply_source', 'system')
+        return
+    body = response.get_json(silent=True)
+    if response.status_code == 200 and isinstance(body, dict) and body.get('status') == 'success':
+        body['run_id'] = g.ai_run_id
+        body['conversation_id'] = getattr(g, 'ai_bound_conversation_id', None)
+        body['data_source'] = {'type': getattr(g, 'ai_reply_source', 'system')}
+        if getattr(g, 'ai_document_created', False):
+            from models.ai import AIDocumentJob
+            jobs = AIDocumentJob.query.filter_by(user_id=current_user.id, ai_run_id=g.ai_run_id).all()
+            body['document_tasks'] = [
+                dict(id=job.id, status=job.status, title='文档识别任务 #' + str(job.id),
+                     created_at=job.created_at.isoformat() if job.created_at else None)
+                for job in jobs
+            ]
+        response.set_data(current_app.json.dumps(body))
+
+
 def _response_failed(content_type, body):
     """只判定协议事件，不扫描回复、卡片或工具返回的正文。"""
     def failed(event):
@@ -208,6 +229,7 @@ class AIIdempotencyService:
             g.ai_run_id = run.id
             try:
                 response = current_app.make_response(view_function(*args, **kwargs))
+                _add_reply_metadata(response)
             except Exception as exc:
                 self.fail_request(record_id, type(exc).__name__)
                 raise
