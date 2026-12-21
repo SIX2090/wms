@@ -973,6 +973,13 @@ def _period_query(message, intent_payload=None):
 def read_query_response(message, context=None, history=None, intent_payload=None):
     """Shared JSON/SSE read path. None means preserve the existing handler chain."""
     w = _app()
+    # 明确索取操作规程时展示授权知识库原文及出处，不能用于回答实时数量。
+    # API 故障由入口直接返回，不能在此接管。
+    if (not intent_payload and re.search(r'SOP|知识库', message, re.I)
+            and not re.search(r'多少|余额|明细|结存|几种|几条|实际数量', message)):
+        source = w._ai_knowledge_response(message, context)
+        if source is not None:
+            return source
     if (intent_payload or {}).get('intent') == 'query_material' and '库存' in message:
         if not w._ai_capability_allowed('warehouse_insights'):
             return w._ai_permission_denied_response('warehouse_insights')
@@ -1123,4 +1130,8 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             return w._ai_permission_denied_response('knowledge_base')
         total = Decimal(per[1]) * Decimal(count[1]) * (1 + Decimal(loss[1])/100)
         return w._ai_json_response(f'共需 {_number(total)}米（每件{per[1]}米 × {count[1]}件，另加{loss[1]}%损耗）。这里只计算，不创建单据。')
-    return _stock_response(message, history)
+    stock = _stock_response(message, history)
+    if stock is None and not intent_payload:
+        # 离线报表查询保留原有权限、实时数据来源和统计范围。
+        return w._ai_stage4_deep_analysis_response(message, context)
+    return stock

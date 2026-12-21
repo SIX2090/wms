@@ -6950,7 +6950,7 @@ def _ai_stage4_days_of_supply_report(days=30, limit=12):
 def _ai_stage4_slow_moving_report(days=None, limit=12):
     from ai.business_reads import _idle_summary
     days = max(1, int(days or get_system_setting_int('stock_idle_days', 90)))
-    return _idle_summary(days, limit=limit)
+    return '**滞销/呆滞库存分析**\n' + _idle_summary(days, limit=limit)
 
 
 def _ai_stage4_shortage_report(limit=12):
@@ -7078,7 +7078,7 @@ def _ai_stage4_deep_analysis_response(message, context=None, force=False):
             source_scope.append('最近30天消耗和当前库存')
         if any(word in compact for word in ('滞销', '呆滞', '慢动销', '长期未出库', 'slow_moving')):
             reports.append(_ai_stage4_slow_moving_report())
-            source_scope.append('最近90天出库流水和当前库存')
+            source_scope.append('按系统呆滞天数核对最后出库和当前库存')
         if any(word in compact for word in ('缺料', '缺货', '短缺', '补货缺口', 'shortage')):
             reports.append(_ai_stage4_shortage_report())
             source_scope.append('当前低库存、在途采购和补货缺口')
@@ -22820,6 +22820,11 @@ def _sql_paged_inventory_analysis_report(filters, *, idle_only=False, idle_thres
 
     def _to_row(material):
         stock = stock_by_material[material.id]
+        value = value_by_material[material.id]
+        if idle_only and include_prices:
+            # AI 呆滞明细沿用逐行金额四舍五入，正式报表与 ABC 分级仍按原值计算。
+            qty, price = stock, _safe_float(material.price)
+            value = round_money_product(qty, price)
         min_stock = _safe_float(material.min_stock)
         max_stock = _safe_float(material.max_stock)
         last_out = last_out_map.get(material.id)
@@ -22838,7 +22843,7 @@ def _sql_paged_inventory_analysis_report(filters, *, idle_only=False, idle_thres
             'supplier': material.supplier.name if material.supplier else '',
             'stock': stock,
             'price': _safe_float(material.price),
-            'stock_value': value_by_material[material.id],
+            'stock_value': value,
             'min_stock': min_stock,
             'stock_status': _inventory_stock_status(stock, min_stock),
             'suggest_qty': _inventory_suggest_qty(stock, min_stock, max_stock),

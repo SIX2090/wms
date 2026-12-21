@@ -437,3 +437,20 @@ def test_chat_timeout_cannot_continue_to_local_answers(query_case, monkeypatch):
     local.assert_not_called()
     assert post.call_count == 1 and '超时' in result['reply']
     assert 'PRIVATE' not in str(result) and not result['cards'] and not result['actions']
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_explicit_sop_cites_source_but_never_replaces_api_failure(query_case, monkeypatch, stream):
+    text = '采购入库SOP怎么操作'
+    monkeypatch.setattr(w, '_ai_llm_configured', lambda: False)
+    body = ask(query_case, text, stream)
+    assert 'WMS知识库命中' in body['reply'] and '数据来源：AI知识库' in body['reply']
+    assert '查询范围：' in body['reply'] and '查询时间：' in body['reply']
+    assert any(a.get('url') for a in body['actions'])
+    monkeypatch.setattr(w, '_ai_llm_configured', lambda: True)
+    intent = MagicMock(side_effect=w.requests.Timeout('PRIVATE'))
+    monkeypatch.setattr(w, '_ai_call_llm_intent', intent)
+    failed = ask(query_case, text, stream)
+    intent.assert_called_once_with(text)
+    assert '超时' in failed['reply'] and '知识库命中' not in str(failed)
+    assert not failed['actions'] and not failed['cards']
