@@ -1432,7 +1432,7 @@ async function deleteItem(url, id) {
 
 const WMS_ACTION_MODULES = {
     in_order: {
-        match: /^\/in_order(\/?$|\/add|\/\d+)/,
+        match: /^\/in_order(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/in_order/{id}',
         addUrl: '/in_order/add',
@@ -1449,7 +1449,7 @@ const WMS_ACTION_MODULES = {
         printListUrl: '/report/inout/print'
     },
     out_order: {
-        match: /^\/out_order(\/?$|\/add|\/\d+)/,
+        match: /^\/out_order(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/out_order/{id}',
         addUrl: '/out_order/add',
@@ -1466,7 +1466,7 @@ const WMS_ACTION_MODULES = {
         printListUrl: '/report/inout/print'
     },
     after_sale_out: {
-        match: /^\/after_sale_out(\/?$|\/add|\/\d+)/,
+        match: /^\/after_sale_out(?:\/(?:add|\d+(?:\/edit)?))?\/?$/,
         navigator: true,
         detailUrl: '/after_sale_out/{id}',
         addUrl: '/after_sale_out/add',
@@ -1479,7 +1479,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/after_sale_out'
     },
     purchase_request: {
-        match: /^\/purchase_request(\/?$|\/add|\/\d+)/,
+        match: /^\/purchase_request(?:\/(?:add|\d+(?:\/edit)?))?\/?$/,
         navigator: true,
         detailUrl: '/purchase_request/{id}',
         addUrl: '/purchase_request/add',
@@ -1493,7 +1493,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/purchase_request'
     },
     purchase_order: {
-        match: /^\/purchase_order(\/?$|\/add|\/\d+|\/\d+\/edit)/,
+        match: /^\/purchase_order(?:\/(?:add|\d+(?:\/edit)?))?\/?$/,
         navigator: true,
         detailUrl: '/purchase_order/{id}',
         addUrl: '/purchase_order/add',
@@ -1508,7 +1508,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/purchase_order'
     },
     transfer: {
-        match: /^\/transfer(\/?$|\/add|\/\d+)/,
+        match: /^\/transfer(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/transfer/{id}',
         addUrl: '/transfer/add',
@@ -1523,7 +1523,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/transfer'
     },
     adjustment: {
-        match: /^\/adjustment(\/?$|\/add|\/\d+)/,
+        match: /^\/adjustment(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/adjustment/{id}',
         addUrl: '/adjustment/add',
@@ -1537,7 +1537,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/adjustment'
     },
     check: {
-        match: /^\/(?:check|inventory_check)(\/?$|\/add|\/\d+)/,
+        match: /^\/(?:check|inventory_check)(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/check/{id}',
         addUrl: '/check/add',
@@ -1553,7 +1553,7 @@ const WMS_ACTION_MODULES = {
         printListUrl: '/report/stock/print'
     },
     bom: {
-        match: /^\/bom(\/?$|\/add|\/\d+)/,
+        match: /^\/bom(?:\/(?:add|\d+))?\/?$/,
         shareEnabled: false,
         navigator: true,
         detailUrl: '/bom/{id}',
@@ -1567,7 +1567,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/bom'
     },
     requisition: {
-        match: /^\/(?:requisition|production_requisition)(\/?$|\/add|\/\d+)/,
+        match: /^\/(?:requisition|production_requisition)(?:\/(?:add|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/requisition/{id}',
         addUrl: '/requisition/add',
@@ -1584,7 +1584,7 @@ const WMS_ACTION_MODULES = {
     // ARCH-OS-DOC-01：期初库存多单据化后接入单据导航（用户要求"首 上下末功能要有"）。
     // 详情页 /opening_stock/<id> 是单据视图，/opening_stock/add 是新建单据。
     opening_stock: {
-        match: /^\/opening_stock(\/?$|\/add|\/line\/\d+|\/\d+)/,
+        match: /^\/opening_stock(?:\/(?:add|line\/\d+|\d+))?\/?$/,
         navigator: true,
         detailUrl: '/opening_stock/{id}',
         addUrl: '/opening_stock/add',
@@ -1595,7 +1595,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/opening_stock/import/template'
     },
     subcontract: {
-        match: /^\/subcontract(\/?$|\/\d+)/,
+        match: /^\/subcontract(?:\/\d+)?\/?$/,
         navigator: true,
         detailUrl: '/subcontract/{id}',
         addTarget: '#addModal',
@@ -1608,7 +1608,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/subcontract'
     },
     subcontract_issue: {
-        match: /^\/(?:subcontract_issue|subcontract\/issue)(\/?$|\/\d+)/,
+        match: /^\/(?:subcontract_issue|subcontract\/issue)(?:\/\d+)?\/?$/,
         navigator: true,
         detailUrl: '/subcontract_issue/{id}',
         addTarget: '#addModal',
@@ -1628,7 +1628,7 @@ const WMS_ACTION_MODULES = {
         templateUrl: '/export/template/subcontract_issue'
     },
     subcontract_receive: {
-        match: /^\/(?:subcontract_receive|subcontract\/receive)(\/?$|\/\d+)/,
+        match: /^\/(?:subcontract_receive|subcontract\/receive)(?:\/\d+)?\/?$/,
         navigator: true,
         detailUrl: '/subcontract_receive/{id}',
         addTarget: '#addModal',
@@ -1643,7 +1643,7 @@ const WMS_ACTION_MODULES = {
         importUrl: '/subcontract_receive/import',
         templateUrl: '/export/template/subcontract_receive'
     },
-    material: { match: /^\/material(\/?$|\/add)/, addTarget: '#addModal', listUrl: '/material', tableId: 'materialTable', deleteUrl: '/material/delete', exportUrl: '/material/export', importUrl: '/material/import', templateUrl: '/material/download_template' },
+    material: { match: /^\/material(?:\/add)?\/?$/, addTarget: '#addModal', listUrl: '/material', tableId: 'materialTable', deleteUrl: '/material/delete', exportUrl: '/material/export', importUrl: '/material/import', templateUrl: '/material/download_template' },
     category: { match: /^\/category\/?$/, addTarget: '#addModal', listUrl: '/category', tableId: 'categoryTable', deleteUrl: '/category/delete', exportUrl: '/category/export', importUrl: '/category/import', templateUrl: '/category/download_template' },
     unit: { match: /^\/unit\/?$/, addTarget: '#addModal', listUrl: '/unit', tableId: 'unitTable', deleteUrl: '/unit/delete', exportUrl: '/unit/export', importUrl: '/unit/import', templateUrl: '/unit/download_template' },
     supplier: { match: /^\/supplier\/?$/, addTarget: '#addModal', listUrl: '/supplier', tableId: 'supplierTable', deleteUrl: '/supplier/delete', exportUrl: '/supplier/export', importUrl: '/supplier/import', templateUrl: '/supplier/download_template' },
@@ -1658,7 +1658,7 @@ const WMS_ACTION_MODULES = {
         // 移除该分支后 /sales/outbound 不再匹配任何模块，getWmsActionModule() 返回 null，
         // 全局栏不注入，由 sales_outbound_list.html 自带工具栏负责（与 /other_in_order 一致）。
         // 注意：/sales/outbound_selection 是选单页，必须保留匹配。
-        match: /^\/sales(\/?$|\/add|\/\d+(?:\/edit)?|\/outbound_selection)/,
+        match: /^\/sales(?:\/(?:add|\d+(?:\/edit)?|outbound_selection))?\/?$/,
         navigator: true,
         detailUrl: '/sales/{id}',
         addUrl: '/sales/add',
@@ -2832,6 +2832,18 @@ function insertGlobalActionBar() {
             if (item.key === 'settings' && !module.printTemplateUrl && pageHasOwnListAction('settings', bar)) return false;
             return true;
         }));
+    }
+    // Sheet controls are moved, not proxied: the original button owns the
+    // business callback and its busy state, including locked adjustments.
+    if (document.getElementById('wmsDocumentPage')) {
+        var sheetBody = document.getElementById('wmsDocumentBody');
+        var ownSave = sheetBody && sheetBody.querySelector('button[data-wms-save-complete],button[data-wms-save],button[data-doc-submit],button[data-document-action="completeAdjustment"]');
+        buttons = buttons.filter(function(item) {
+            if (item.key === 'settings' && !module.printTemplateUrl) return false;
+            if (item.key === 'save' && ownSave) return false;
+            if (item.key === 'add' && sheetBody?.querySelector('[data-doc-native-create]')) return false;
+            return true;
+        });
     }
     buttons.forEach(function(item) {
         if (item.divider) {

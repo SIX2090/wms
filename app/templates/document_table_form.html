@@ -1081,7 +1081,11 @@ function collectHeader() {
 function beginDocumentAction() {
     if (submitForm.pending || submitForm.completed) return false;
     submitForm.pending = true;
-    beginDocumentAction.buttons = Array.from(document.querySelectorAll('.doc-header button, #forceCompleteBtn')).map(button => ({button, disabled: button.disabled}));
+    const buttons = [
+        ...document.querySelectorAll('.doc-header button, #forceCompleteBtn'),
+        ...document.querySelectorAll('#wmsDocumentActions button[onclick]'),
+    ];
+    beginDocumentAction.buttons = buttons.map(button => ({button, disabled: button.disabled}));
     beginDocumentAction.buttons.forEach(entry => { entry.button.disabled = true; });
     return true;
 }

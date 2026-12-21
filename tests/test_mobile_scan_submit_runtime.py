@@ -97,7 +97,7 @@ def test_scan_submit_runtime(mode, scenario):
     listener = source[source.index("    scanForm.addEventListener('submit'"):source.index("    var cameraBtn =")]
     script = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
-const p=JSON.parse(process.argv[1]);let handler,requests=[],messages=[],history=[],queueRenders=0,fail=p.scenario;
+const p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));let handler,requests=[],messages=[],history=[],queueRenders=0,fail=p.scenario;
 const query=p.mode==='query';
 const button={disabled:false};
 const fields={scanCode:{value:'AUD-M001'},submitBtn:button,
@@ -142,5 +142,9 @@ const flush=()=>new Promise(r=>setImmediate(r));
  if(['network','prepare','http','html','expired401','expired419','business'].includes(fail)){fail='success';handler({preventDefault:()=>{}});await flush();await flush();assert.equal(button.disabled,false);assert(messages.includes('ok'),'retry must work after failure');}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
-    result = subprocess.run([node, "-e", script, json.dumps(dict(mode=mode, scenario=scenario, bindings=bindings, lookup=lookup, listener=listener, api=(ROOT / "app/static/js/api.js").read_text(encoding="utf-8")))], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    # Large fixtures exceed CreateProcess's argument limit on Windows.
+    payload = dict(mode=mode, scenario=scenario, bindings=bindings, lookup=lookup,
+                   listener=listener, api=(ROOT / "app/static/js/api.js").read_text(encoding="utf-8"))
+    result = subprocess.run([node, "-e", script], input=json.dumps(payload), capture_output=True,
+                            text=True, encoding="utf-8", timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

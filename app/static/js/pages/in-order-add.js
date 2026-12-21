@@ -938,7 +938,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
 
     inOrderSubmitting = true;
-    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"]'));
+    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"], [data-wms-save-complete="other"], [data-wms-save-and-new="other"]'));
     const restoreButtons = documentButtonsBusy(submitButtons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;

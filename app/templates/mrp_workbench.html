@@ -8,6 +8,14 @@
 {% block extra_css %}
 {{ super() }}
 <style>
+.mrp-scope-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr));
+  gap: 6px;
+}
+.mrp-scope-options .btn { white-space: normal; }
+.mrp-candidates { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.mrp-candidates input { flex: 1 1 174px; min-width: 0; }
 #mrpHistory th, #mrpHistory td:first-child, #mrpHistory td:last-child { white-space: nowrap; }
 .btn-check[name="mrpScope"]:checked + .btn { background: var(--bs-primary); color: white; font-weight: 600; }
 </style>
@@ -48,7 +56,7 @@
           </label>
           {% endfor %}
           <label class="form-label small fw-bold">需求来源范围</label>
-          <div class="btn-group w-100" role="group">
+          <div class="mrp-scope-options" role="group" aria-label="需求来源范围">
             <input type="radio" class="btn-check" name="mrpScope" id="scopeSales" value="sales_order" checked onchange="toggleMrpScope()">
             <label class="btn btn-outline-primary btn-sm" for="scopeSales">按销售订单</label>
             <input type="radio" class="btn-check" name="mrpScope" id="scopeWork" value="work_order" onchange="toggleMrpScope()">
@@ -101,8 +109,8 @@
       <div id="panelSalesOrder" data-kind="sales_order" data-selector=".mrp-so-chk" data-page="1" class="mb-3">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
           <span class="small fw-bold">选择已确认待发货销售订单（<span data-total>{{ sales_page.total }}</span> 张可选）</span>
-          <div class="d-flex align-items-center gap-2">
-            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤销售单号/客户..." oninput="searchMrpCandidates('panelSalesOrder', this.value)">
+          <div class="mrp-candidates align-items-center">
+            <input type="text" class="form-control form-control-sm" placeholder="过滤销售单号/客户..." oninput="searchMrpCandidates('panelSalesOrder', this.value)">
             <div class="btn-group btn-group-sm">
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', true)">全选本页</button>
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-so-chk', false)">清空</button>
@@ -133,8 +141,8 @@
       <div id="panelWorkOrder" data-kind="work_order" data-selector=".mrp-wo-chk" data-page="1" class="mb-3 d-none">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
           <span class="small fw-bold">选择未结案生产工单（<span data-total>{{ work_page.total }}</span> 张可选）</span>
-          <div class="d-flex align-items-center gap-2">
-            <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="过滤工单号/物料..." oninput="searchMrpCandidates('panelWorkOrder', this.value)">
+          <div class="mrp-candidates align-items-center">
+            <input type="text" class="form-control form-control-sm" placeholder="过滤工单号/物料..." oninput="searchMrpCandidates('panelWorkOrder', this.value)">
             <div class="btn-group btn-group-sm">
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', true)">全选本页</button>
               <button type="button" class="btn btn-outline-secondary" onclick="selectAllBoxes('.mrp-wo-chk', false)">清空</button>

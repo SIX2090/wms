@@ -42,13 +42,13 @@
       </div>
       <div class="gap-2 flex-wrap wms-entry-toolbar wms-responsive-actions">
         <a data-wms-back href="{{ url_for('mrp_workbench') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> 返回工作台</a>
-        <a href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0', supply_type=supply_filter, search=search) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
+        <a data-doc-secondary href="{{ url_for('mrp_export', id=run.id, only_shortage='1' if only_shortage else '0', supply_type=supply_filter, search=search) }}" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a>
         {% if can_push_pr %}
-        <button type="button" class="btn btn-primary btn-sm" onclick="openMrpPushModal('purchase_request')"><i class="bi bi-cart-plus"></i> 下推采购申请</button>
+        <button type="button" class="btn btn-primary btn-sm" data-doc-secondary onclick="openMrpPushModal('purchase_request')"><i class="bi bi-cart-plus"></i> 下推采购申请</button>
         {% endif %}
         {% if can_push_wo %}
-        <button type="button" class="btn btn-info btn-sm text-white" onclick="openMrpPushModal('work_order')"><i class="bi bi-gear-wide-connected"></i> 下推生产工单</button>
-        <button type="button" class="btn btn-warning btn-sm" onclick="openMrpPushModal('subcontract_order')"><i class="bi bi-truck"></i> 下推委外订单</button>
+        <button type="button" class="btn btn-info btn-sm text-white" data-doc-secondary onclick="openMrpPushModal('work_order')"><i class="bi bi-gear-wide-connected"></i> 下推生产工单</button>
+        <button type="button" class="btn btn-warning btn-sm" data-doc-secondary onclick="openMrpPushModal('subcontract_order')"><i class="bi bi-truck"></i> 下推委外订单</button>
         {% endif %}
       </div>
     </div>

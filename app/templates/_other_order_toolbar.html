@@ -23,11 +23,11 @@
 <div class="other-order-doc">
     <div class="other-order-toolbar">
         <div class="toolbar-left">
-            <button type="button" class="tool-btn" data-wms-new data-action="new"><i class="bi bi-plus-lg"></i> 新增</button>
+            <button type="button" class="tool-btn" data-doc-native-create data-wms-new data-action="new"><i class="bi bi-plus-lg"></i> 新增</button>
             {% set action_name = '确认出库' if toolbar_mode == 'out' else '确认入库' %}
             <button type="button" class="tool-btn" data-wms-save-complete="other" data-wms-save-complete-label="{{ action_name }}" data-action="save"><i class="bi bi-check-circle"></i> {{ action_name }}</button>
             <span class="small text-muted">确认后{{ '扣减' if toolbar_mode == 'out' else '增加' }}所选仓库库存。</span>
-            <button type="button" class="tool-btn" data-action="save-and-new"><i class="bi bi-plus-square"></i> {{ action_name }}并新增</button>
+            <button type="button" class="tool-btn" data-wms-save-and-new="other" data-action="save-and-new"><i class="bi bi-plus-square"></i> {{ action_name }}并新增</button>
             <button type="button" class="tool-btn" data-action="delete"><i class="bi bi-trash"></i> 删除</button>
             <span class="tool-sep"></span>
             <button type="button" class="tool-btn" data-action="print"><i class="bi bi-printer"></i> 打印</button>

@@ -64,9 +64,10 @@ const row={dataset:{returnBox:'004-L'},querySelector:s=>s==='[data-source-id]'?f
 const filter={value:'',addEventListener(){}},summary={classList:{toggle(){}}};
 const controls={'[data-box-filter]':filter,'[data-return-summary]':summary,
     '[data-show-all-returns]':{addEventListener(){}},'[data-error]':{}};
-const button={disabled:false},form={dataset:{url:'/save',returnAdd:'/new'},
-    elements:{namedItem:()=>null},
-    querySelectorAll:s=>s.startsWith('button')?[button]:s==='[data-return-box]'?[row]:[field],
+const button={type:'submit',disabled:false},again={type:'submit',disabled:false};
+const form={dataset:{url:'/save',returnAdd:'/new'},
+    elements:Object.assign([button,again],{namedItem:()=>null}),
+    querySelectorAll:s=>s.startsWith('button')?[]:s==='[data-return-box]'?[row]:[field],
     querySelector:s=>controls[s]||null,
     addEventListener:(name,fn)=>{if(name==='submit')submit=fn;}};
 const document={querySelector:s=>s==='#addForm[data-return-add]'?form:null};
@@ -103,6 +104,7 @@ const WMS={api:{
     assert.equal(window.location.href,mode==='saved'?'/detail':mode==='new'?'/new':'original');
     assert.deepEqual(issues,['saved','new'].includes(mode)?[]:[mode==='missing'?'/in_order':'/in_order/8']);
     assert.equal(button.disabled,true);
+    assert.equal(again.disabled,true);
 })();
 """, scenario)
 

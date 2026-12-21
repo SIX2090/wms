@@ -36,7 +36,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入物料</button>
-                    <a href="/export/template/material" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/export/template/material" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载物料模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -58,7 +58,7 @@
                         <label class="form-check-label small" for="materialLocationAllowClear">允许空库位单元格清空原库位（默认留空跳过，不覆盖原库位）</label>
                     </div>
                     <button type="button" class="btn btn-outline-primary btn-sm" id="materialLocationPrecheckBtn" onclick="precheckMaterialLocation()">
-                        <i class="bi bi-clipboard-check"></i> 预检（不导入）
+                        <i class="bi bi-clipboard-check"></i> 物料库位预检（不导入）
                     </button>
                     <button type="submit" class="btn btn-primary btn-sm ms-1 d-none" id="materialLocationConfirmBtn">
                         <i class="bi bi-upload"></i> 确认导入
@@ -66,7 +66,7 @@
                     <button type="button" class="btn btn-outline-secondary btn-sm ms-1 d-none" id="materialLocationCancelBtn" onclick="cancelMaterialLocationPrecheck()">
                         取消
                     </button>
-                    <a href="/material/location_import/template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/material/location_import/template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载物料库位模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
                 <div id="materialLocationPreview" class="mt-2 d-none"></div>
@@ -93,7 +93,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入入库单</button>
-                    <a href="/export/template/in_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/export/template/in_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载入库模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -118,7 +118,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入领料单</button>
-                    <a href="/export/template/out_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/export/template/out_order" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载出库模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -138,7 +138,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入分类</button>
-                    <a href="/category/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/category/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载分类模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -159,7 +159,7 @@
                     </div>
                     <!-- P1-B 两段式：先预检（不落库），看清结果再确认导入 -->
                     <button type="button" class="btn btn-outline-primary btn-sm" id="openingStockPrecheckBtn" onclick="precheckOpeningStock()">
-                        <i class="bi bi-clipboard-check"></i> 预检（不导入）
+                        <i class="bi bi-clipboard-check"></i> 期初库存预检（不导入）
                     </button>
                     <button type="submit" class="btn btn-primary btn-sm ms-1 d-none" id="openingStockConfirmBtn">
                         <i class="bi bi-upload"></i> 确认导入
@@ -167,7 +167,7 @@
                     <button type="button" class="btn btn-outline-secondary btn-sm ms-1 d-none" id="openingStockCancelBtn" onclick="cancelOpeningStockPrecheck()">
                         取消
                     </button>
-                    <a href="/opening_stock/import/template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/opening_stock/import/template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载期初库存模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
                 <!-- 预检结果表（默认隐藏，预检通过后展开） -->
@@ -194,7 +194,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入单位</button>
-                    <a href="/unit/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/unit/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载单位模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -214,7 +214,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入供应商</button>
-                    <a href="/supplier/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/supplier/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载供应商模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -239,7 +239,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入员工</button>
-                    <a href="/employee/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/employee/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载员工模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -259,7 +259,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入BOM</button>
-                    <a href="/export/template/bom" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/export/template/bom" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载BOM模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -279,7 +279,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入仓库</button>
-                    <a href="/warehouse/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/warehouse/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载仓库模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -304,7 +304,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入部门</button>
-                    <a href="/department/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/department/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载部门模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -324,7 +324,7 @@
                         <input type="file" class="form-control" name="file" accept=".xlsx" required>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-upload"></i> 导入客户</button>
-                    <a href="/customer/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载模板</a>
+                    <a href="/customer/download_template" class="btn btn-sm btn-outline-secondary ms-2"><i class="bi bi-download"></i> 下载客户模板</a>
                 </form>
                 <div class="import-result mt-2"></div>
             </div>
@@ -496,7 +496,7 @@ function resetOpeningStockImport() {
     if (preBtn) {
         preBtn.classList.remove('d-none');
         preBtn.disabled = false;
-        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 期初库存预检（不导入）';
     }
 }
 
@@ -546,7 +546,7 @@ function precheckOpeningStock() {
     }).catch(function(err) {
         if (requestVersion !== openingStockPrecheckVersion || checkedFile !== openingStockFile()) return;
         preBtn.disabled = false;
-        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 期初库存预检（不导入）';
         resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1">'
             + escapeHtml((err && err.message) || '预检请求失败') + '</div>';
     });
@@ -731,7 +731,7 @@ function resetMaterialLocationImport() {
     if (preBtn) {
         preBtn.classList.remove('d-none');
         preBtn.disabled = false;
-        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 物料库位预检（不导入）';
     }
 }
 
@@ -787,7 +787,7 @@ function precheckMaterialLocation() {
             || checkedFile !== materialLocationFile()
             || allowClear !== materialLocationAllowClearChecked()) return;
         preBtn.disabled = false;
-        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 预检（不导入）';
+        preBtn.innerHTML = '<i class="bi bi-clipboard-check"></i> 物料库位预检（不导入）';
         resultDiv.innerHTML = '<div class="alert alert-danger py-1 mb-1">'
             + escapeHtml((err && err.message) || '预检请求失败') + '</div>';
     });

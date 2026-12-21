@@ -804,14 +804,7 @@
     $('#tools').innerHTML =
       (tab === 0
         ? btn('add', '新增行', 'plus-lg', 'primary') +
-          btn('insert', '插入', 'node-plus') +
-          btn('remove', '删除', 'trash') +
           btn('more', '编辑', 'chevron-down') +
-          btn('batch', '批量修改', 'pencil-square') +
-          sep +
-          btn('undo', '', 'arrow-counterclockwise', 'flat', '撤销 Ctrl+Z', !undo.length) +
-          btn('redo', '', 'arrow-clockwise', 'flat', '重做 Ctrl+Y', !redo.length) +
-          sep +
           btn('paste', '粘贴', 'clipboard') +
           btn('import', '导入', 'upload')
         : tab === 1
@@ -1068,8 +1061,7 @@
         : '') +
       space +
       (tab === 0
-        ? '<span>点格编辑 · 回车续录 · 右键操作 · Ctrl+F 查找</span>' +
-          btn('help', '', 'question-circle', 'flat', '操作说明')
+        ? '<span>点格编辑 · 回车续录 · 右键操作 · Ctrl+F 查找</span>'
         : tab === 1
           ? '待处理行未计入汇总 · 不跨单位相加'
           : '仅按生效版本核算 · 横线表示未核算');
@@ -2572,8 +2564,8 @@
         ['fillD', '向下填充　Ctrl+D', 'arrow-down-square'],
         ['fillR', '向右填充　Ctrl+R', 'arrow-right-square'],
         ['clearCells', '清空选区　Delete', 'eraser'],
-        ['undo', '撤销　Ctrl+Z', 'arrow-counterclockwise'],
-        ['redo', '重做　Ctrl+Y', 'arrow-clockwise'],
+        ['undo', '撤销　Ctrl+Z', 'arrow-counterclockwise', '', '', !undo.length],
+        ['redo', '重做　Ctrl+Y', 'arrow-clockwise', '', '', !redo.length],
       ]
         .map((v) => btn(...v))
         .join(''),

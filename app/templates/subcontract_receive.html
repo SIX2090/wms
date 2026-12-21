@@ -191,7 +191,7 @@
                     <div data-sheet-fields class="sheet-fields">
                         <div class="col-md-6">
                             <label class="form-label">收货单号</label>
-                            <input class="form-control" readonly value="{{ number if reading else '保存时生成' }}">
+                            <input class="form-control" readonly value="{{ number if reading else '收货时生成' }}">
                         </div>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="col-md-6">
@@ -292,8 +292,8 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <span class="small text-muted">保存即完成收货，增加本仓库存。</span>
-                <button type="button" class="btn btn-primary" id="submitAdd">保存</button>
+                <span class="small text-muted">完成收货后增加本仓库存。</span>
+                <button type="button" class="btn btn-primary" id="submitAdd">完成收货</button>
             </div>
         </div>
     </div>
@@ -338,7 +338,7 @@ function loadMaterials() {
     })
     .catch(function(error) { showToast('物料加载失败：' + error.message, 'danger'); });
 }
-loadMaterials();
+if (!_scReceiveReadonly) loadMaterials();
 
 // 添加明细行
 function addItemRow() {

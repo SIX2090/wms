@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 STATIC = Path(__file__).resolve().parents[1] / "app/static/js"
 
 
-def exercise(page):
+def exercise(page, *, continue_from_toolbar=False):
     page.set_content("""<form id="addForm" method="dialog" data-return-add="/sales/returns/new"
       data-url="/sales/returns/new">
       <input name="shipment_id" value="2"><input name="revision" value="revision-fixture">
@@ -27,6 +27,26 @@ def exercise(page):
     window.completeSavedStockDocument = async () => true;
     window.WmsDocumentBrowse = {saved: url => { window.savedUrl = url; }};
     """)
+    if continue_from_toolbar:
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.add_script_tag(path=STATIC / "document-toolbar.js")
+        page.evaluate("""() => {
+            const form = document.getElementById('addForm');
+            form.elements.order_id.value = '';
+            form.elements.revision.value = '';
+            form.querySelector('[type=submit]').dataset.docSubmit = '';
+            form.insertAdjacentHTML('beforeend',
+                '<button data-doc-continue type="submit" value="new">Continue</button>');
+            form.insertAdjacentHTML('beforebegin',
+                '<div id="wmsDocumentPage"><div class="wms-document-heading"><button data-doc-create hidden>New</button></div>' +
+                '<div class="wms-turn-bar"></div><button data-wms-sheet-field-settings>Columns</button></div>');
+            window.WmsSheet = {events: el=>el, signal:new AbortController().signal,
+                listen:(el,...args)=>el.addEventListener(...args)};
+            const mount = () => WmsDocumentToolbar.mount(
+                document.getElementById('wmsDocumentPage'),form,null,'in_order','/in_order');
+            mount();
+            mount();
+        }""")
     page.add_script_tag(path=STATIC / "pages/sales-return.js")
     page.locator('[name=warehouse_id]').select_option('2')
     page.locator('[name=warehouse_id]').select_option('3')
@@ -51,17 +71,24 @@ def exercise(page):
     page.locator('[name=warehouse_id]').select_option('3')
     page.evaluate('requests[3].resolve({stock:{7:31}})')
     page.locator('[data-source-id]').fill('2.5')
-    page.get_by_role('button', name='Save').click()
+    if continue_from_toolbar:
+        page.locator('#wmsDocumentActions [data-doc-more] summary').click()
+        page.get_by_role('button', name='Continue').click()
+        expect(page.locator('#wmsDocumentActions button[type=submit]:disabled')).to_have_count(2)
+    else:
+        page.get_by_role('button', name='Save').click()
     page.eval_on_selector('form', 'form => form.dispatchEvent(new SubmitEvent("submit", {cancelable:true}))')
     assert page.evaluate("saves.length") == 1
     assert page.evaluate("""saves[0].payload""") == {
-        'order_id': 9, 'shipment_id': 2, 'revision': 'revision-fixture',
+        'order_id': None if continue_from_toolbar else 9, 'shipment_id': 2,
+        'revision': '' if continue_from_toolbar else 'revision-fixture',
         'date': '2026-12-18', 'warehouse_id': 3, 'location': '', 'remark': '',
         'items': [{'source_id': 7, 'quantity': 2.5}], 'save_and_complete': True,
     }
     assert page.evaluate("!!saves[0].options.headers['X-Idempotency-Key']")
     page.evaluate("saves[0].resolve({redirect_url:'/in_order/9'})")
-    page.wait_for_function("window.savedUrl === '/in_order/9'")
+    page.wait_for_function("url => window.savedUrl === url",
+                           arg="/sales/returns/new" if continue_from_toolbar else "/in_order/9")
 
 
 if __name__ == "__main__":
@@ -69,5 +96,6 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(channel="chrome")
         with browser.new_context(offline=True, service_workers="block") as context:
             exercise(context.new_page())
+            exercise(context.new_page(), continue_from_toolbar=True)
         browser.close()
     print("Sales return stock order, totals, browser restoration and single save passed")

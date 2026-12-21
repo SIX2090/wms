@@ -1,8 +1,8 @@
 (function(root) {
     'use strict';
     // Save the filters already applied to an authorised list, not draft values.
-    const omitted = new Set(['page','embedded','csrf_token','token','password','next','mode','detail_id']);
-    const structural = ['type','scope','embedded'];
+    const omitted = new Set(['page','embedded','mobile','csrf_token','token','password','next','mode','detail_id']);
+    const structural = ['type','scope','embedded','mobile'];
     const keyPrefix = 'wms:document-query:v1:';
     function scopeKey(actor,role,path,params) {
         if (!actor || !role || !/^\/[a-z0-9_/-]+$/i.test(path)) return '';

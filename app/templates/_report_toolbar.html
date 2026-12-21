@@ -28,16 +28,9 @@
         </div>
     </details>
     {% if kind == 'summary' %}
-    <details id="columnSettingsBtn">
-        <summary class="btn btn-outline-secondary btn-sm"><i class="bi bi-list-columns"></i> 栏目设置</summary>
-        <div class="bg-white border rounded shadow p-2 mt-1 wms-action-panel" style="z-index:1040;min-width:150px;">
-            {% for table, label in [('salesReportCustomerTable','客户汇总栏目'),('salesReportMaterialTable','物料汇总栏目'),('salesReportSalespersonTable','业务员汇总栏目'),('salesReportDrillTable','钻取明细栏目')] %}
-            <button type="button" class="btn btn-sm btn-light d-block w-100 text-start" data-report-fields="{{ table }}">{{ label }}</button>
-            {% endfor %}
-        </div>
-    </details>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn" data-field-settings-group="sales-summary" data-field-settings-table="{{ fields_target }}" title="设置汇总及钻取栏目"><i class="bi bi-list-columns"></i> 栏目设置</button>
     {% else %}
-    <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn"{% if fields_target %} data-field-settings-table="{{ fields_target }}"{% elif kind in ('stock','trend','price_analysis') %} data-field-settings-selector="[data-report-primary-columns]"{% elif kind in ('outflow','reconciliation') %} data-field-settings-table="{{ 'outflowTable' if kind == 'outflow' else 'reconTable' }}"{% endif %} title="显示、隐藏及调整报表栏目"><i class="bi bi-list-columns"></i> 栏目设置</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="columnSettingsBtn"{% if kind == 'execution' %} data-field-settings-group="sales-execution"{% endif %}{% if fields_target %} data-field-settings-table="{{ fields_target }}"{% elif kind in ('stock','trend','price_analysis') %} data-field-settings-selector="[data-report-primary-columns]"{% elif kind in ('outflow','reconciliation') %} data-field-settings-table="{{ 'outflowTable' if kind == 'outflow' else 'reconTable' }}"{% endif %} title="显示、隐藏及调整报表栏目"><i class="bi bi-list-columns"></i> 栏目设置</button>
     {% endif %}
 </div>
 {% endmacro %}

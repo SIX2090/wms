@@ -7,10 +7,7 @@
   <h2>合同履约明细</h2>
   {% if not printing and filters.warehouse_id and not error %}
   <div class="contract-screen-only d-flex flex-wrap gap-2 mb-2" role="group" aria-label="履约报表栏目">
-    {% if summary %}
-    <button class="btn btn-sm btn-outline-secondary" type="button" data-field-settings-table="contractFulfillmentSummary" aria-label="合同汇总栏目设置">合同汇总栏目</button>
-    {% endif %}
-    <button class="btn btn-sm btn-outline-secondary" type="button" data-field-settings-table="contractFulfillmentLines" aria-label="订单行明细栏目设置">订单行明细栏目</button>
+    <button class="btn btn-sm btn-outline-secondary" type="button" data-field-settings-group="contract-fulfillment" data-field-settings-table="contractFulfillmentLines">栏目设置</button>
   </div>
   {% endif %}
   <p>日期和仓库按销售订单筛选。实发、实退和补发为关联单据截至当前的累计完成量，联查中列出实际发生仓。待发含草稿占用，普通退货不恢复待发量。关联有效订单量取已确认或已结案订单明细。</p>
@@ -47,7 +44,7 @@
   {% if summary %}
   <h3 class="h5 mt-3">合同汇总</h3>
   <div class="table-responsive">
-    <table{% if not printing %} id="contractFulfillmentSummary" data-field-settings-key="contract-fulfillment-summary" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm">
+    <table{% if not printing %} id="contractFulfillmentSummary" data-field-settings-group="contract-fulfillment" data-field-settings-caption="合同汇总" data-field-settings-key="contract-fulfillment-summary" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm">
       <thead><tr>{% for key, label in summary_columns %}<th{% if not printing %} data-column-key="{{ key }}"{% if key in ('contract','customer','unit','currency') %} data-field-settings-required="true"{% endif %}{% endif %}>{{ label }}</th>{% endfor %}</tr></thead>
       <tbody>
       {% for row in summary %}
@@ -59,7 +56,7 @@
   {% endif %}
   <h3 class="h5 mt-3">订单行明细</h3>
   <div class="table-responsive">
-    <table{% if not printing %} id="contractFulfillmentLines" data-field-settings-key="contract-fulfillment-lines" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm align-middle">
+    <table{% if not printing %} id="contractFulfillmentLines" data-field-settings-group="contract-fulfillment" data-field-settings-caption="订单行明细" data-field-settings-key="contract-fulfillment-lines" data-wms-column-context="report" data-wms-column-layout="grouped" data-mobile-live-table data-disable-auto-resize="true"{% endif %} class="table table-sm align-middle">
       <thead><tr>{% for key, label in columns %}<th{% if not printing %} data-column-key="{{ key }}"{% if key in ('contract','order_no','line_id','warehouse','material','unit','currency') %} data-field-settings-required="true"{% endif %}{% endif %}>{{ label }}</th>{% endfor %}<th{% if not printing %} data-column-key="references" data-field-settings-required="true"{% endif %}>关联单据 / 实际仓</th></tr></thead>
       <tbody>
       {% for row in rows %}

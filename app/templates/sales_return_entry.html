@@ -1,4 +1,8 @@
+{% if review is defined %}
+{% extends 'base.html' %}
+{% else %}
 {% extends 'in_order_add.html' %}
+{% endif %}
 {% set is_sales_return = true %}
 {% set return_entry = shipment is defined and shipment is not none %}
 {% set business_type = '销售退货入库' %}
@@ -15,13 +19,13 @@
 {% block body_class %}wms-no-global-actionbar{% endblock %}
 {% block extra_js %}{% endblock %}
 {% set uses_date_picker = true %}
-{% block title %}销售退货入库{% endblock %}
-{% set document_layout = 'form' %}
+{% block title %}{{ '待核对的历史退货' if review is defined else '销售退货入库' }}{% endblock %}
+{% if review is not defined %}{% set document_layout = 'form' %}{% endif %}
 {% block content %}
 <div class="container-fluid py-3">
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <h2>{{ '编辑' if order else '新增' }}销售退货入库</h2>
-    <div class="d-flex gap-2">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <h2>{{ '待核对的历史退货' if review is defined else ('编辑' if order else '新增') ~ '销售退货入库' }}</h2>
+    <div class="d-flex flex-wrap gap-2">
       {% if review is not defined %}<a class="btn btn-outline-secondary" data-wms-leave href="{{ url_for('sales_return_new', review=1) }}">待核对的历史退货</a>{% endif %}
       <a class="btn btn-outline-secondary" data-wms-back href="/in_order?type=sales_return">退货单列表</a>
     </div>
@@ -103,8 +107,8 @@
     </div>
     <div class="text-danger mb-2" role="status" data-error></div>
     <p class="small text-muted">确认后增加收货仓库存。</p>
-    <button type="submit" class="btn btn-primary">确认退货入库</button>
-    {% if not order %}<button type="submit" value="new" class="btn btn-outline-primary">确认入库并继续退货</button>{% endif %}
+    <button data-doc-submit type="submit" class="btn btn-primary">确认退货入库</button>
+    {% if not order %}<button data-doc-continue type="submit" value="new" class="btn btn-outline-primary">确认入库并继续退货</button>{% endif %}
     {% if source_locked %}
     <span class="text-muted">此退货草稿已关联原出库单，不能更换来源。</span>
     {% else %}

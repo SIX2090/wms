@@ -1010,6 +1010,18 @@ select.form-select::picker-icon {
         min-height: 38px;
     }
 
+    /* 列表操作在窄屏保持两列，避免通用 flex 工具栏逐个占行。 */
+    body .page-header .compact-list-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        gap: 8px;
+    }
+    body .page-header .compact-list-actions > .btn-group > .btn {
+        width: 100%;
+        white-space: normal;
+    }
+
     .page-header .d-flex.gap-2.flex-wrap,
     .page-header > .d-flex > .d-flex {
         width: 100%;
@@ -1213,17 +1225,21 @@ select.form-select::picker-icon {
         width: 100%;
     }
 
+    /* shell.css 负责水平居中。保留窄屏左右边距，不同时约束左右坐标。 */
     .cb-toast-stack {
-        top: 62px;
-        left: 10px;
-        right: 10px;
+        width: min(420px, calc(100% - 24px));
     }
 
-    .cb-toast {
+    .cb-toast-stack .cb-toast {
         min-width: 0;
-        max-width: none;
         width: 100%;
         border-radius: 10px;
+    }
+
+    .cb-toast-stack .cb-toast-close {
+        min-width: 44px;
+        min-height: 44px;
+        margin: -10px -10px -10px 0;
     }
 
     .summary-card,
@@ -1235,6 +1251,11 @@ select.form-select::picker-icon {
 }
 
 /* ==================== 打印优化 ==================== */
+.cb-toast-body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 @media print {
     .navbar, .sidebar, .btn, .no-print {
         display: none !important;
@@ -2047,6 +2068,26 @@ body.cb-form-actionbar .wms-entry-header.page-header {
     font-size: 0.72em;
     margin-left: 4px;
     opacity: 0.42;
+}
+
+/* 横屏触控设备也可能以内嵌页打开扫码，不能依赖 H5 底栏样式。 */
+@media (min-width: 769px) and (pointer: coarse) {
+    .mobile-scan-shell .mobile-scan-tabs,
+    .mobile-scan-shell .mobile-scan-input-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .mobile-scan-shell .mobile-scan-tab,
+    .mobile-scan-shell .mobile-scan-input-row .btn,
+    .mobile-scan-shell .mobile-scan-submit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 44px;
+        min-width: 44px;
+    }
 }
 
 @media (max-width: 768px) {

@@ -9,7 +9,10 @@
 
     async function save(url, data) {
         if (busy) return;
+        const submit = form && Array.from(form.elements).find(field => field.type === 'submit');
+        if (!data.action && (!submit || submit.disabled || submit.hidden)) return;
         busy = true;
+        if (submit) submit.disabled = true;
         status.textContent = '';
         const intent = url + JSON.stringify(data);
         if (intent !== prior) {
@@ -28,7 +31,7 @@
             }
         } catch (error) {
             status.textContent = error.message || '报价操作失败，请重试';
-        } finally {
+            if (submit) submit.disabled = false;
             busy = false;
         }
     }

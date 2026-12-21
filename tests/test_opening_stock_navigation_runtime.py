@@ -29,6 +29,9 @@ def test_navigation_uses_current_document(doc_id, target, expected_id, expected_
     match = re.search(r'^function navigateOpeningDoc\(target\) \{[\s\S]*?^}',
                       SOURCE.read_text(encoding='utf-8'), re.M)
     assert match
+    url_helper = re.search(r'^function openingStockUrl\(path\) \{[\s\S]*?^}',
+                           SOURCE.read_text(encoding='utf-8'), re.M)
+    assert url_helper
     state = json.dumps({'docId': doc_id, 'target': target})
     script = '''
 const state = STATE;
@@ -51,7 +54,7 @@ const WMS = window.WMS = {api: {get(url) {
 FUNCTION
 navigateOpeningDoc(state.target);
 setImmediate(() => process.stdout.write(JSON.stringify({calls, toasts, href: window.location.href})));
-'''.replace('STATE', state).replace('FUNCTION', match.group(0))
+'''.replace('STATE', state).replace('FUNCTION', url_helper.group(0) + '\n' + match.group(0))
     result = subprocess.run([node, '-e', script], capture_output=True, text=True,
                             encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr

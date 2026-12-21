@@ -30,9 +30,8 @@
   </form>
   <p>订单数 {{ total_orders }}{% if line_view %} · 订单行 {{ rows|length }}{% endif %}</p>
   {% if show_price and currency_totals %}
-  <button type="button" class="btn btn-outline-secondary btn-sm mb-2 no-print" data-field-settings-selector="[data-report-execution-summary]" aria-label="币别汇总栏目设置">汇总栏目设置</button>
   <div class="table-responsive mb-3">
-    <table class="table table-sm" data-report-execution-summary data-wms-column-context="report" data-wms-legacy-column-count="6">
+    <table class="table table-sm" data-report-execution-summary data-field-settings-group="sales-execution" data-field-settings-caption="币别汇总" data-wms-column-context="report" data-wms-legacy-column-count="6">
       <thead><tr><th>币别</th><th>订单金额</th><th>已发金额</th><th>待发金额</th><th>已退金额</th><th>净实发金额</th></tr></thead>
       <tbody>{% for total in currency_totals %}<tr>
         <td>{{ total.currency }}</td><td>{{ '%.2f'|format(total.amount) }}</td><td>{{ '%.2f'|format(total.shipped_amount) }}</td>
@@ -44,7 +43,7 @@
   <div class="card">
     <div class="card-header py-2"><span class="small text-muted">订单执行明细</span></div>
     <div class="table-responsive">
-      <table class="table table-hover table-sm align-middle" id="{{ execution_table }}" data-wms-column-context="report">
+      <table class="table table-hover table-sm align-middle" id="{{ execution_table }}" data-field-settings-group="sales-execution" data-field-settings-caption="订单执行明细" data-wms-column-context="report">
         <thead><tr>
           <th data-column-key="order_no">销售订单号</th><th data-column-key="date">日期</th><th data-column-key="customer">客户</th><th data-column-key="status">状态</th><th data-column-key="contract_no">合同编号</th>
           {% if line_view %}<th data-column-key="line_id">订单行</th><th data-column-key="material">物料</th><th data-column-key="unit">单位</th><th data-column-key="delivery_date">承诺交期</th><th data-column-key="held">草稿占用</th>{% endif %}

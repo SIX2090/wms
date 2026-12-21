@@ -300,6 +300,48 @@ function documentHead(sheet, checked) {
 }
 
 function run() {
+    if (scenario === 'grouped-target-transaction') {
+        const f = fixture({toolbar:true, columnContext:'report'});
+        const source = fixture({columnContext:'source', keys:['ref','qty','price']});
+        const other = fixture();
+        source.table.id='sourceTable';
+        source.header.cells[2].dataset.fieldSettingsExcluded = 'true';
+        source.header.cells[1].dataset.fieldSettingsRequired = 'true';
+        f.button.dataset.fieldSettingsGroup='sheet';
+        source.table.dataset.fieldSettingsGroup='sheet';
+        source.table.dataset.fieldSettingsCaption='退货来源';
+        f.table.dataset.fieldSettingsCaption='退货明细';
+        const doc=f.ctx.document, create=doc.createElement, query=doc.querySelectorAll;
+        doc.querySelectorAll=s => s==='table[data-field-settings-group]' ? [source.table, other.table] : query(s);
+        let picker;
+        f.controls.scope={appendChild(el){picker=el;},querySelector(){return picker;}};
+        f.ctx.Option=class {constructor(label,value,_,selected){Object.assign(this,{label,value,selected});}};
+        doc.createElement=tag=>tag!=='select'?create(tag):{
+            dataset:{}, options:[], setAttribute(){}, addEventListener(_,cb){this.change=cb;},
+            focus(){doc.activeElement=this;},add(option){this.options.push(option);}
+        };
+        function select(value) {picker.value=value;picker.change();assert.equal(doc.activeElement,picker);}
+        f.initialize(); f.open();
+        assert.deepEqual(picker.options.map(o=>o.label),['退货明细','退货来源']);
+        f.rename('quantity','明细数');select('1');
+        assert.equal(f.rowOf('quantity'),undefined);
+        assert.equal(f.rowOf('price'),undefined,'protected source price');
+        assert(f.rowOf('qty').querySelector('input[type=checkbox]').disabled);
+        f.rename('qty','来源数'); select('0');
+        assert.equal(f.rowOf('quantity').querySelector('input[type=text]').value,'明细数');
+        f.cancel('escape');
+        assert.equal(f.writes.length,0);
+        f.open(); f.rename('quantity','本次数'); select('1');
+        f.rename('qty','原单数'); f.move('qty','top'); select('0');
+        assert.equal(f.writes.length,0);
+        f.ok();
+        assert.equal(f.writes.length,2);
+        assert.equal(f.labels().quantity,'本次数');
+        assert.equal(source.labels().qty,'原单数');
+        assert.deepEqual(source.bodyOrder(),['qty','ref','price']);
+        assert.equal(other.labels().quantity,'quantity');
+        return;
+    }
     if (scenario === 'document-summary-footer') {
         const store = new Map();
         function load() {

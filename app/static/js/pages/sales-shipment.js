@@ -438,8 +438,8 @@
 
     form.onsubmit = async event => {
         event.preventDefault();
-        const save = form.querySelector('[type=submit]');
-        if (save.disabled) return;
+        const save = Array.from(form.elements).find(field => field.type === 'submit');
+        if (!save || save.disabled || save.hidden) return;
         const error = byId('shipmentError');
         if (sourceRestorePending) {
             error.textContent = '正在核对草稿中的来源单据，请稍候再保存。';

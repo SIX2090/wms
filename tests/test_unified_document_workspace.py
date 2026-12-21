@@ -287,3 +287,33 @@ def test_compatibility_views_render_the_same_business_form_block():
         assert any(isinstance(n.node, nodes.Getattr) and n.node.attr == form and
                    isinstance(n.node.node, nodes.Name) and n.node.node.name == 'self'
                    for n in content.find_all(nodes.Call)), wrapper
+
+
+def test_legacy_and_conditional_toolbar_ownership(query_case):
+    client = query_case[0]
+    for url in ['/inventory_check', '/inventory_check/add',
+                '/production_requisition', '/production_requisition/add']:
+        workspace(client, url + '?embedded=1', 'shared')
+    for url in ['/subcontract', '/subcontract_issue', '/subcontract/issue',
+                '/subcontract_receive', '/subcontract/receive']:
+        workspace(client, url + '?mode=new&embedded=1', 'subcontract-new')
+    workspace(client, '/sales/returns/new?embedded=1', 'form')
+    review = client.get('/sales/returns/new?review=1&embedded=1')
+    assert review.status_code == 200
+    doc = BeautifulSoup(review.data, 'html.parser')
+    assert '待核对的历史退货' in doc.h2.get_text()
+    assert not doc.select('#wmsDocumentPage, #wmsDocumentBody, [data-doc-submit]')
+
+    reader = w.User(username='toolbar_reader', role='finance', password_hash='unused', must_change_password=False)
+    w.db.session.add(reader)
+    w.db.session.flush()
+    finance = w.app.test_client()
+    with finance.session_transaction() as session:
+        session['_user_id'] = str(reader.id)
+        session['_fresh'] = True
+    for url in ['/opening_stock', '/opening_stock/list']:
+        response = finance.get(url + '?embedded=1')
+        assert response.status_code == 200
+        page = BeautifulSoup(response.data, 'html.parser')
+        assert page.select_one('form [name=warehouse_id]')
+        assert not page.select('#wmsDocumentPage, #wmsDocumentBody')

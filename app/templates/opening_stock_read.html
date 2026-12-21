@@ -1,4 +1,8 @@
+{% if doc %}
 {% extends "opening_stock.html" %}
+{% else %}
+{% extends "base.html" %}
+{% endif %}
 {% from '_document_print_menu.html' import document_print_menu %}
 {% from '_list_macros.html' import list_columns_toolbar %}
 {% block title %}期初库存明细{% endblock %}
@@ -6,7 +10,7 @@
 {% block extra_css %}{{ super() }}
 <link href="{{ url_for('static', filename='css/document-grid-clipboard.css') }}?v={{ static_asset_version('css/document-grid-clipboard.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" rel="stylesheet">
 {% endblock %}
-{% set document_layout = 'view' %}
+{% if doc %}{% set document_layout = 'view' %}{% endif %}
 {% block content %}
 <div class="container-fluid py-3">
     <h2>{{ '期初库存单' if doc else '期初库存明细' }}</h2>

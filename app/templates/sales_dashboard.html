@@ -5,7 +5,7 @@
 <div class="container-fluid py-3">
   <div class="page-header d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
     <h2 class="h4 mb-0">销售工作台</h2>
-    <div class="d-flex flex-wrap gap-2 wms-entry-toolbar wms-responsive-actions">
+    <div class="flex-wrap gap-2 wms-entry-toolbar wms-responsive-actions compact-list-actions">
       {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
       <a class="btn btn-primary btn-sm" href="{{ url_for('sales_outbound_selection_page') }}">销售单</a>
       <a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_order_add_page') }}">新建销售订单</a>

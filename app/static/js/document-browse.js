@@ -4,6 +4,8 @@
     window.WmsMountDocument = mountDocument;
     const path = location.pathname.replace(/\/$/, '');
     const params = new URLSearchParams(location.search);
+    // Historical sales-return review is a list on the same URL as the entry form.
+    if (path === '/sales/returns/new' && params.get('review') === '1') return;
     const routes = {
         other_in_order: 'in_order', other_out_order: 'out_order',
         inventory_check: 'check', production_requisition: 'requisition',
@@ -11,21 +13,26 @@
         'sales/returns': 'in_order', 'subcontract/issue': 'subcontract_issue',
         'subcontract/receive': 'subcontract_receive'
     };
-    const subcontractEntry = /^\/(subcontract(?:_(?:issue|receive))?)$/.exec(path);
-    const match = (subcontractEntry && params.get('mode') === 'new' ?
-        [path,subcontractEntry[1],'new'] : null) || path.match(/^\/(.+?)\/(add|new|\d+)(?:\/(?:edit|amend))?$/);
+    const subcontractEntry = /^\/(subcontract(?:[_/](?:issue|receive))?)$/.exec(path);
+    // These two base paths open forms. The canonical /check and /requisition paths are lists.
+    const legacyForm = /^\/(inventory_check|production_requisition)$/.exec(path);
+    const match = (legacyForm ? [path,legacyForm[1],'add'] : null) ||
+        (subcontractEntry && params.get('mode') === 'new' && document.querySelector('#wmsDocumentPage') ?
+        [path,subcontractEntry[1],'new'] : null) || path.match(/^\/(.+?)\/(add|new|\d+)(?:\/edit)?$/);
     if (!match) {
-        if (/^\/subcontract(?:[_/](?:issue|receive))?$/.test(path)) {
+        if (subcontractEntry) {
             const entry = document.querySelector('button[data-bs-target="#addModal"]');
             if (entry) {
                 const url = path.replace('/subcontract/', '/subcontract_') + '?mode=new';
                 entry.removeAttribute('data-bs-toggle');
                 entry.removeAttribute('data-bs-target');
-                entry.addEventListener('click', () => location.assign(preserveEmbeddedUrl(url)));
+                entry.addEventListener('click', () => location.assign(navigationUrl(url)));
             }
         }
         return;
     }
+    // A matching URL can instead serve a permission notice or a list.
+    if (!document.querySelector('#wmsDocumentPage')) return;
     const key = routes[match[1]] || match[1];
     const extra = {
         sales_quote: '/sales/quotes', sales_shipment: '/sales/shipments',
@@ -115,7 +122,7 @@
             field.closest('#wmsDocumentBody') &&
             document.getElementById('wmsDocumentPage')?.dataset.mode !== '查看' &&
             !field.closest('#cbDocumentSearchModal,.wms-turn-dialog,.cb-doc-nav,form[method=get],.wms-doc-draft-banner') &&
-            !field.matches('[type=hidden],[type=button],[type=submit],[type=reset],[readonly],[disabled]');
+            !field.matches('[type=hidden],[type=button],[type=submit],[type=reset],[readonly]:not([data-doc-source]),[disabled]');
     }
     function gridState() {
         if ((window.WMS?.activeDocumentDraft?.tracksRows) ||
@@ -141,7 +148,7 @@
     function changed(event) {
         const field = event.target;
         if (!editableField(field)) return;
-        if ((event.isTrusted || field._flatpickr) && (field.form ||
+        if ((event.isTrusted || field._flatpickr || field.hasAttribute?.('data-doc-source')) && (field.form ||
             !field.matches('[type=checkbox],[type=radio]'))) {
             if (!baseline.has(field)) baseline.set(field,
                 field.matches('[type=checkbox],[type=radio]') ? field.defaultChecked : field.defaultValue);
@@ -198,9 +205,13 @@
         document.body.appendChild(dialog);
         dialog.showModal();
     }
+    function navigationUrl(url) {
+        const target = preserveEmbeddedUrl(url);
+        return window.WmsMobileUrl?.(target) || target;
+    }
     async function switchSheet(url, abandon = false, savedRecord = false) {
         if (turning) return;
-        const target = preserveEmbeddedUrl(url);
+        const target = navigationUrl(url);
         const body = document.getElementById?.('wmsDocumentBody');
         if (!body || !window.WmsSheet) {
             if (abandon) discard();
@@ -238,6 +249,10 @@
         if (window.WmsSheet?.writing) return showToast('请等待当前操作完成','warning');
         if (!turning) confirmLeave(abandon => switchSheet(url,abandon));
     }
+    function creationPath() {
+        if (legacyForm || ['inventory_check','production_requisition'].includes(match[1])) return mod.addUrl;
+        return subcontractEntry ? root : path;
+    }
     function blankAddress() {
         const candidate = params.get('nav_new');
         if (!candidate) return '';
@@ -263,7 +278,7 @@
         if (source) target.searchParams.set('from_list',source.pathname + source.search);
         const wh = scopeWarehouse();
         if (wh) target.searchParams.set('nav_wh',wh);
-        const blank = !current && !source ? path : blankAddress().split('?')[0];
+        const blank = !current && !source ? creationPath() : blankAddress().split('?')[0];
         if (blank) {
             target.searchParams.set('nav_new',blank);
             const type = !current ? params.get('type') : params.get('nav_type');
@@ -279,7 +294,6 @@
         const id = data[which + '_id'];
         if (!current && which === 'prev') return data.last_id;
         if (!current && which === 'next') return null;
-        if (current && which === 'next' && !id && blankAddress()) return 'new';
         return id && String(id) !== current ? id : null;
     }
     async function refresh(which) {
@@ -297,68 +311,13 @@
             if (params.get('nav_q')) label.textContent += ' · ' + params.get('nav_q');
             if (!which) return;
             const id = destination(data, which);
-            if (id === 'new') move(blankAddress());
-            else if (id) open(id);
+            if (id) open(id);
             else showToast(label.textContent, 'info');
         } catch (error) {
             if (ticket !== generation) return;
             label.textContent = '翻单不可用';
             if (which) showToast(error.message || '查询失败', 'warning');
         }
-    }
-
-    function compactDocumentToolbar(page, body, bar, movementKind) {
-        const movementEditor = ['领料单','采购入库','其他入库','产品入库','销售退货入库',
-            '其他出库','销售出库','采购退货出库'].includes(movementKind);
-        page.dataset.compactToolbar = movementEditor ? 'movement' : 'workspace';
-        const duplicate = movementEditor && body.querySelector('.page-header > h2');
-        if (duplicate) duplicate.classList.add('wms-screen-duplicate-heading');
-        if (movementEditor && page.dataset.mode !== '查看' &&
-            body.querySelector('#materialTable input.material-code:not(:disabled):not([readonly])')) {
-            const jump = document.createElement('button');
-            jump.type = 'button';
-            jump.className = 'btn btn-sm btn-outline-primary wms-document-lines-jump';
-            jump.textContent = '录入明细';
-            jump.addEventListener('click', () => {
-                const code = Array.from(body.querySelectorAll('#materialTable input.material-code:not(:disabled):not([readonly])'))
-                    .find(input => input.getClientRects().length > 0);
-                const qty = code?.value.trim() ? code.closest('tr')?.querySelector('input.material-qty:not(:disabled):not([readonly])') : null;
-                const target = qty?.getClientRects().length ? qty : code;
-                if (!target) return;
-                target.style.scrollMarginTop = (page.offsetHeight + 12) + 'px';
-                target.scrollIntoView({block:'start',inline:'nearest'});
-                target.focus({preventScroll:true});
-            });
-            page.querySelector('.wms-document-heading').append(jump);
-        }
-        if (!bar) return;
-        const lowFrequency = new Set(['settings','import','export','template','share']);
-        const secondary = Array.from(bar.children).filter(btn =>
-            lowFrequency.has(btn.dataset.wmsAction) && !btn.hidden);
-        if (!secondary.length) return;
-        const more = document.createElement('details');
-        more.className = 'wms-document-more';
-        const trigger = document.createElement('summary');
-        trigger.className = 'btn btn-sm btn-outline-secondary';
-        trigger.textContent = '更多操作';
-        const menu = document.createElement('div');
-        menu.className = 'wms-document-more-items';
-        // Move the original nodes. Do not add actions or change permissions.
-        more.append(trigger,menu);
-        bar.insertBefore(more,secondary[0]);
-        secondary.forEach(item => menu.append(item));
-        bar.querySelectorAll(':scope > .cb-actionbar-divider').forEach(item => item.remove());
-        menu.addEventListener('click', event => {
-            if (event.target.closest('button')) more.open = false;
-        });
-        more.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && more.open) {
-                event.preventDefault();
-                event.stopPropagation();
-                more.open = false;
-                trigger.focus();
-            }
-        });
     }
 
     // The same workspace is mounted on old URLs and the canonical document URL.
@@ -420,19 +379,6 @@
             globalBar.querySelector('.cb-actionbar-spacer')?.remove();
             page.appendChild(globalBar);
             if (current) globalBar.querySelector('[data-wms-action="add"]')?.remove();
-            if (layout === 'form' && movement) {
-                const heading = body.querySelector('.page-header');
-                const back = heading?.querySelector('a[data-wms-back]');
-                if (back) {
-                    globalBar.appendChild(back);
-                    heading.querySelectorAll('[data-wms-save-and-new],button[onclick*="submitForm(true"]').forEach(button => {
-                        globalBar.appendChild(button);
-                    });
-                    if (!heading.querySelector('a,button:not([data-wms-save-complete]):not([data-wms-save])')) {
-                        heading.hidden = true;
-                    }
-                }
-            }
         }
         if (current && layout === 'view' && movement) {
             body.classList.add('wms-movement-read');
@@ -536,8 +482,7 @@
             create.onclick = () => move(url.pathname + url.search);
         }
         if (globalBar && current && !editing && localEdit) globalBar.hidden = true;
-        const movementKind = body.querySelector('[name=business_type]')?.value || kind;
-        compactDocumentToolbar(page,body,globalBar,movement ? movementKind : '');
+        page.querySelector('#wmsDocumentName').title = title;
         page.hidden = false;
     }
 
@@ -546,11 +491,11 @@
         if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey ||
             event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
         const target = event.target;
-        if (target?.closest?.('input,textarea,select,[contenteditable],td,[role=grid],.wms-document-more[open]') ||
-            document.querySelector('.modal.show, dialog[open], .dropdown-menu.show, .cb-column-panel.show, .wms-document-more[open]')) return;
+        if (target?.closest?.('input,textarea,select,[contenteditable],td,[role=grid],.wms-command-popup[open]') ||
+            document.querySelector('.modal.show, dialog[open], .dropdown-menu.show, .cb-column-panel.show, .wms-command-popup[open]')) return;
         const command = navigationKeys[event.code === 'KeyF' ? 'F' : event.key];
         const button = command && document.querySelector('#wmsDocumentPage [data-turn="' + command + '"]');
-        if (!button || button.disabled || !button.getClientRects().length) return;
+        if (!button || button.disabled || (!button.getClientRects().length && !button.closest('[data-doc-turns]'))) return;
         event.preventDefault();
         button.click();
     }
@@ -581,6 +526,10 @@
         label.id = 'wmsTurnPosition';
         label.setAttribute('aria-live','polite');
         label.className = 'small text-muted';
+        // Navigation is retained across in-place sheet turns. Unfold its original
+        // controls before installing handlers for the new record.
+        bar.querySelectorAll('[data-doc-turns] [data-turn]').forEach(button => bar.append(button));
+        bar.querySelector('[data-doc-turns]')?.remove();
         bar.querySelectorAll('button:not([data-turn])').forEach(button => button.remove());
         if (!bar.contains(label)) bar.replaceChildren(label);
         bar.setAttribute('aria-label','单据导航');
@@ -614,6 +563,11 @@
                 move(target.pathname + target.search);
             });
             bar.appendChild(reset);
+        }
+        if (page) {
+            const fallback = sourceList() || mod.listUrl;
+            WmsDocumentToolbar.mount(page,document.getElementById('wmsDocumentBody'),
+                document.getElementById('cbGlobalActionBar'),key,fallback);
         }
         const warehouse = whField();
         const preferred = params.get(whParam);
@@ -691,7 +645,7 @@
         if (target.pathname !== root && !target.pathname.startsWith(root + '/') &&
             !['/other_in_order/add','/other_out_order/add','/sales/returns/new'].includes(target.pathname)) {
             leaving = true;
-            location.assign(preserveEmbeddedUrl(target.pathname + target.search));
+            location.assign(navigationUrl(target.pathname + target.search));
             return;
         }
         const savedRecord = /^\d+$/.test(target.pathname.split('/').pop());
@@ -702,7 +656,7 @@
                 if (params.has(name)) target.searchParams.set(name,params.get(name));
             }
             if (!current && !source && !params.has('order_id')) {
-                target.searchParams.set('nav_new',path);
+                target.searchParams.set('nav_new',creationPath());
                 if (params.has('type')) target.searchParams.set('nav_type',params.get('type'));
                 if (scopeWarehouse()) target.searchParams.set('nav_wh',scopeWarehouse());
             }

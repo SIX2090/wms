@@ -2,18 +2,24 @@
 (function () {
     'use strict';
     if (!document.body.classList.contains('mobile-app-page')) return;
+    // Scripted document turns and ordinary links must keep the same H5 shell.
+    window.WmsMobileUrl = function (href) {
+        if (!href || href.charAt(0) === '#') return href;
+        var target;
+        try { target = new URL(href, window.location.href); } catch (error) { return href; }
+        if (target.origin !== window.location.origin || !/^https?:$/.test(target.protocol)) return href;
+        if (/^\/(?:api|static)(?:\/|$)/.test(target.pathname) || /\/(?:download|print|export)[^/]*(?:\/|$)/.test(target.pathname)) return href;
+        if (target.searchParams.get('embedded') === '1') return href;
+        if (['token', 'signature', 'sig'].some(function (key) { return target.searchParams.has(key); })) return href;
+        target.searchParams.set('mobile', '1');
+        return target.pathname + target.search + target.hash;
+    };
     document.addEventListener('click', function (event) {
         var link = event.target.closest && event.target.closest('a[href]');
         if (!link || link.hasAttribute('download') || link.hasAttribute('data-mobile-desktop') || link.target) return;
         var href = link.getAttribute('href');
-        if (!href || href.charAt(0) === '#') return;
-        var target;
-        try { target = new URL(href, window.location.href); } catch (error) { return; }
-        if (target.origin !== window.location.origin || !/^https?:$/.test(target.protocol)) return;
-        if (/^\/(?:api|static)(?:\/|$)/.test(target.pathname) || /\/(?:download|print|export)[^/]*(?:\/|$)/.test(target.pathname)) return;
-        if (['token', 'signature', 'sig'].some(function (key) { return target.searchParams.has(key); })) return;
-        target.searchParams.set('mobile', '1');
-        link.href = target.pathname + target.search + target.hash;
+        var target = window.WmsMobileUrl(href);
+        if (target !== href) link.href = target;
     });
     document.querySelectorAll('form').forEach(function (form) {
         if ((form.method || 'get').toLowerCase() !== 'get' || form.querySelector('[name="mobile"]')) return;

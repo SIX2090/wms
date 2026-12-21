@@ -677,7 +677,10 @@ const editForm = document.querySelector('#workOrderForm:not([data-locked])');
 if (editForm) {
   ;(globalThis.WmsSheet?.events(editForm) || editForm).addEventListener('submit', function(e) {
     e.preventDefault();
+    const save = Array.from(editForm.elements).find(field => field.type === 'submit');
+    if (!save || save.disabled || save.hidden) return;
     const fd = new FormData(editForm);
+    save.disabled = true;
     WMS.api.postRaw(WO_DETAIL_CONFIG.updateUrl, {
       planned_quantity: Number(fd.get('planned_quantity')),
       bom_id: fd.get('bom_id') ? Number(fd.get('bom_id')) : null,
@@ -693,9 +696,11 @@ if (editForm) {
         if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(location.pathname);
         location.reload();
       } else {
+        save.disabled = false;
         showToast((res && res.msg) || '保存失败', 'danger', 4000);
       }
     }).catch(function(err) {
+      save.disabled = false;
       showToast('保存失败：' + ((err && err.message) || '请检查输入后重试'), 'danger', 4000);
     });
   });

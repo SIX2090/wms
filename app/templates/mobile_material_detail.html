@@ -20,7 +20,7 @@
     <div class="mt-3">当前仓库库存 <strong class="fs-3">{{ stock|quantity if stock is not none else '请选择仓库' }}</strong> {{ material.unit.name if material.unit else '' }}</div>
   </div></section>
   <div class="d-flex gap-2 flex-wrap mb-3">
-    {% for mode, label in [('query','查库存'), ('in','扫码入库'), ('out','扫码出库'), ('check','扫码盘点')] %}
+    {% for mode, label in [('query','查本物料库存'), ('in','扫码入库'), ('out','扫码出库'), ('check','扫码盘点')] %}
     {% if mode == 'query' or current_user.role in ('admin','warehouse') %}
     <a class="btn {{ 'btn-primary' if mode == 'query' else 'btn-outline-primary' }}" href="{{ url_for('mobile_scan', mode=mode, code=material.code, warehouse=warehouse.code if warehouse else '') }}">{{ label }}</a>
     {% endif %}{% endfor %}

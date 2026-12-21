@@ -40,7 +40,7 @@
     <script type="application/json" id="saved-quote-lines">{{ (quote.items if quote else [])|tojson }}</script>
     <button type="button" class="btn btn-outline-primary btn-sm mb-3" data-add-line>添加物料</button>
     <label class="d-block mb-3">条款备注<textarea class="form-control" name="notes" maxlength="500">{{ quote.notes if quote else '' }}</textarea></label>
-    <button type="submit" class="btn btn-primary">保存报价草稿</button>
+    <button data-doc-submit type="submit" class="btn btn-primary">保存报价草稿</button>
   </form>
   {% elif quote %}
   <form data-sheet-form method="dialog">

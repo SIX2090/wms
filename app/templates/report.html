@@ -34,9 +34,9 @@
                 </div>
                 <h4 class="mt-3 mb-2">{{ card.title }}</h4>
                 <p class="text-muted flex-grow-1 mb-4">{{ card.description }}</p>
-                <div class="d-flex gap-2">
-                    <a href="{{ url_for('report_view', report_type=card.report_type) }}" class="btn btn-outline-primary flex-fill">
-                        <i class="bi bi-search"></i> 预览
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ url_for('report_view', report_type=card.report_type) }}" class="btn btn-outline-primary flex-fill" aria-label="预览{{ card.title }}">
+                        <i class="bi bi-search"></i> 预览{{ card.title }}
                     </a>
                     {# BUG-2026-09-07-009：导出显式带默认仓库（AGENTS.md 报表仓库必填）；
                        无默认仓库时禁用并提示——此前裸链接触发后端 400，浏览器下载 JSON 错误页。
@@ -45,20 +45,20 @@
                     {% set is_all_warehouse_card = is_purchase_card or card.report_type in ('customer_reconciliation', 'all_outbound_detail', 'subcontract_fee_reconciliation', 'requisition_variance', 'return_quality_analysis') %}
                     {% set is_purchase_order_card = card.report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary', 'purchase_price_analysis') %}
                     {% if card.report_type == 'ledger' %}
-                    <button type="button" class="btn btn-primary flex-fill" disabled
+                    <button type="button" class="btn btn-primary flex-fill" aria-label="导出{{ card.title }}" disabled
                             title="库存台账须先选择物料，请点预览进入查询页后导出">
-                        <i class="bi bi-download"></i> 导出
+                        <i class="bi bi-download"></i> 导出{{ card.title }}
                     </button>
                     {% elif default_warehouse %}
                     <a href="{{ url_for('report_api_query', report_type=card.report_type, export='excel', warehouse_id=(0 if is_all_warehouse_card else default_warehouse.id)) }}"
-                       class="btn btn-primary flex-fill"
+                       class="btn btn-primary flex-fill" aria-label="导出{{ card.title }}"
                        title="{{ '按全部仓库（公司口径，含未入库在途订单）全量导出；按单仓/日期等条件导出请先进预览页' if is_purchase_order_card else ('按全部仓库全量导出；按单仓/日期等条件导出请先进预览页' if is_all_warehouse_card else ('按默认仓库「' ~ default_warehouse.name ~ '」全量导出；按日期/物料等条件导出请先进预览页')) }}">
-                        <i class="bi bi-download"></i> 导出
+                        <i class="bi bi-download"></i> 导出{{ card.title }}
                     </a>
                     {% else %}
-                    <button type="button" class="btn btn-primary flex-fill" disabled
+                    <button type="button" class="btn btn-primary flex-fill" aria-label="导出{{ card.title }}" disabled
                             title="未配置默认仓库：请先进预览页选择仓库后导出">
-                        <i class="bi bi-download"></i> 导出
+                        <i class="bi bi-download"></i> 导出{{ card.title }}
                     </button>
                     {% endif %}
                 </div>

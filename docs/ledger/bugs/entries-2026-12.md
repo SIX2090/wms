@@ -2402,3 +2402,11 @@
 - **同类点已排查** 查 009、既有调拨累计扣减回归、整单保存及增行、批量、编辑、共享表单、BOM 旧页、H5、Android、AI、脚本和通用表单契约。旧页按物料重复认领原行的路径仅见调拨整单。BOM 已按物料、单位和精确用量识别。开关价、原行归属、越仓、库位、库存不足及提交失败回滚分别保留原断言。
 - **回归** Windows 隔离内存库复现 17-save。新增 `test_quantity_transfer_legacy_append_same_material` 的 7 个参数场景，覆盖追加、倒序、插行、零价、累计不足、重复和无法唯一对应。基线含新增回归共 4 失败、57 通过，修复 61 通过。仅撤销本次路由后原 4 项再次失败，恢复后含相邻 14 个模块 162 项通过。另 141 个纯前端请求契约在 LPAC 内受 Windows EPERM 限制，使用原脚本自带禁网 Node VM 独立复验 141 项通过。证据见 `roles/调拨追加R8对照.csv`。
 - **生效确认** 待确认。按纠正提交的正式 CI 及获授权后的上线核验分别记录。
+
+### BUG-2026-12-21-001: 单据工具栏重复、菜单裁剪及旧入口和子页动作归属错误
+
+- 复现与影响：2ca218a37 隔离样本共复现 70 组同名线索。采购入库、领料等单据在后台激活和展开菜单时发生重复，991 与 1561 像素菜单存在不可点项。盘点、工单领料和委外新增存在旧址漏挂，销售设备、订单变更或入库下推会误带整单操作，历史退货核对和只读期初查询误套表单。
+- 根因与修复：原页面和全局脚本各自生成按钮，隐藏页通过尺寸猜测入口是否存在。模块路径只匹配前缀，旧址及同址的权限分支未统一。单据壳挂载原生动作，按可用宽度折叠，统一栏目入口并保留目标表。严格匹配完整路由，分清整单、列表及子操作；保留库存调整来源锁、盘点草稿、显示权限和原回执。修正空状态重复新增、报表及卡片对象名称、模板与工作台布局、手机导航和扫码清单文案。
+- 同类点已排查：按实际路由表比对 GET 入口与模块、别名、权限和真实渲染的表单，含委外斜线地址、退货 review 与期初只读分支。采购账号拒绝录入时的 403 说明页停用整单操作，反向检查模板复用与路由登记。另查列表预设、手工新增、翻单、H5 跳转、扫描清单和多表栏目。未变更服务端业务规则、数据库结构及生产数据。
+- 回归入口：tests/test_document_toolbar_registry.py 联动 tests/document_toolbar_routes.cjs、tests/test_unified_document_workspace.py、tests/test_document_toolbar_targets.py、tests/test_field_settings_toolbar.py、tests/test_document_scope_20261218.py、tests/test_page_actions_20261220.py、tests/test_compact_list_actions_20261220.py、tests/test_mobile_toolbar_context.py。tests/material_browser_check.cjs 使用 tests/document_toolbar_check.cjs 检查宽度和点击命中，另有 tests/document_toolbar_lifecycle_browser.py。空结果用例改为严格要求唯一且目标正确的新增入口，以及无重复按钮的引导信息。
+- 生效确认：2026.12.397 本地候选已复查，合入 96e2ef5fe 后以 2026.12.399 送验。2026-12-20 的 008 条目归属恢复预检，工具栏使用本编号。手机和实物打印由用户确认通过。现场独立使用、全量业务验收及目标提交 CI 待核，未部署。

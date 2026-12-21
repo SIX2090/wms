@@ -377,7 +377,7 @@
                         <button type="button" class="btn btn-sm btn-outline-danger" id="alignSourceHeaderBtn" onclick="alignHeaderToSelectedSource()">恢复为原供应商与原仓</button>
                     </div>
                     <div class="table-responsive">
-                        <table class="table table-sm table-bordered align-middle mb-2" id="sourceReturnableTable">
+                        <table class="table table-sm table-bordered align-middle mb-2" id="sourceReturnableTable" data-wms-column-context="source" data-field-settings-group="sheet" data-field-settings-caption="退货来源">
                             <thead class="table-light">
                                 <tr>
                                     <th style="width:38px;" class="text-center"><input type="checkbox" id="sourceReturnSelectAll" checked></th>
@@ -388,8 +388,8 @@
                                     <th class="text-end">原入库量</th>
                                     <th class="text-end">已退量</th>
                                     <th class="text-end">剩余可退量</th>
-                                    <th class="text-end"{% if price_dimension_enabled is defined and not price_dimension_enabled %} style="display:none;"{% endif %}>原单价</th>
-                                    <th style="width:130px;">本次退货数量</th>
+                                    <th class="text-end"{% if price_dimension_enabled is defined and not price_dimension_enabled %} data-field-settings-excluded="true" style="display:none;"{% endif %}>原单价</th>
+                                    <th data-field-settings-required="true" style="width:130px;">本次退货数量</th>
                                 </tr>
                             </thead>
                             <tbody id="sourceReturnableBody"></tbody>
@@ -1249,7 +1249,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
     
     outOrderSubmitting = true;
-    const buttons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"]'));
+    const buttons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"], [data-wms-save-complete="other"], [data-wms-save-and-new="other"]'));
     const restoreButtons = documentButtonsBusy(buttons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
@@ -1854,6 +1854,10 @@ function renderSelectedSourceInOrderPanel(orderObj) {
             '</tr>';
     }).join('');
 
+    // A fresh response arrives in schema order even after the header was rearranged.
+    Array.from(body.rows).forEach(row => Array.from(row.cells).forEach((cell, index) => {
+        cell.dataset.columnKey = 'column_' + index;
+    }));
     const selectAll = document.getElementById('sourceReturnSelectAll');
     if (selectAll) {
         selectAll.checked = items.length > 0;

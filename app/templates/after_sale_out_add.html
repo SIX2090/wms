@@ -158,13 +158,15 @@
                     </div>
                 </div>
                 {% for kind, field, label, source in [('sales', 'source_sales_order_id', '原销售订单', source_sales_order|default(none)), ('out', 'source_out_order_id', '原销售出库单', source_out_order|default(none))] %}
-                <div class="col-md-4">
+                <div class="col-md-6 col-xxl-4">
                     <label class="form-label" for="{{ field }}_label">{{ label }}（可选）</label>
                     <input type="hidden" name="{{ field }}" value="{{ (order|attr(field)) or '' if order else '' }}">
                     <div class="input-group mb-2">
-                        <input class="form-control" id="{{ field }}_label" readonly value="{{ (source.order_no or '') if source else '' }}" placeholder="未选择">
-                        <button class="btn btn-outline-primary" type="button" onclick="openSourcePicker('{{ kind }}', '{{ field }}')">选单</button>
-                        <button class="btn btn-outline-secondary" type="button" onclick="clearSourcePicker('{{ field }}')">清除</button>
+                        <input class="form-control w-100" id="{{ field }}_label" data-doc-source readonly value="{{ (source.order_no or '') if source else '' }}" placeholder="未选择">
+                        {% if can_edit_after_sale_out and not reading %}
+                        <button class="btn btn-outline-primary" type="button" onclick="openSourcePicker('{{ kind }}', '{{ field }}')">选{{ label }}</button>
+                        <button class="btn btn-outline-secondary" type="button" onclick="clearSourcePicker('{{ field }}')">清除{{ label }}</button>
+                        {% endif %}
                     </div>
                 </div>
                 {% endfor %}
@@ -298,14 +300,21 @@ document.getElementById('sourcePickerSearch').addEventListener('keydown', functi
     event.stopPropagation();
     loadSourcePicker(1);
 });
+function setSourcePicker(field, id, number) {
+    document.querySelector('[name="' + field + '"]').value = id;
+    const label = document.getElementById(field + '_label');
+    label.value = number;
+    label.dispatchEvent(new Event('change', { bubbles: true }));
+}
 function clearSourcePicker(field) {
-    document.querySelector('[name="' + field + '"]').value = '';
-    document.getElementById(field + '_label').value = '';
+    setSourcePicker(field, '', '');
 }
 function openSourcePicker(kind, field) {
     sourcePickerKind = kind; sourcePickerField = field; sourcePickerPage = 1;
     document.getElementById('sourcePickerSearch').value = '';
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('afterSaleSourceModal')).show();
+    const modal = document.getElementById('afterSaleSourceModal');
+    modal.querySelector('.modal-title').textContent = kind === 'sales' ? '选择原销售订单' : '选择原销售出库单';
+    bootstrap.Modal.getOrCreateInstance(modal).show();
     loadSourcePicker(1);
 }
 async function loadSourcePicker(page) {
@@ -327,8 +336,8 @@ async function loadSourcePicker(page) {
             const cell = document.createElement('td'), button = document.createElement('button');
             button.type = 'button'; button.className = 'btn btn-sm btn-outline-primary'; button.textContent = '选择';
             button.addEventListener('click', () => {
-                document.querySelector('[name="' + sourcePickerField + '"]').value = item.id;
-                document.getElementById(sourcePickerField + '_label').value = item.order_no;
+                if (generation !== sourcePickerGeneration) return;
+                setSourcePicker(sourcePickerField, item.id, item.order_no);
                 bootstrap.Modal.getInstance(document.getElementById('afterSaleSourceModal')).hide();
             });
             cell.appendChild(button); row.appendChild(cell); body.appendChild(row);

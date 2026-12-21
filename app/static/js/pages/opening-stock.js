@@ -616,14 +616,21 @@ function copyPreviousRow() {
 }
 
 function resetDocument() {
-    // 新建：清空明细并回到"未取号"状态（保存时才生成单号）
-    rows = [];
-    selectedFlags = [];
-    renderRows();
-    // P1-D：点「新增」是明确的"这张单不要了"，草稿一并清掉
-    clearDraft();
-    hideDraftBanner();
-    if (typeof goToNewDoc === 'function') goToNewDoc();
+    const browse = window.WmsDocumentBrowse;
+    if (browse?.isBusy?.()) return showToast('请等待当前操作完成', 'warning');
+    const start = confirmed => {
+        if (!confirmed || browse?.isBusy?.() || browse !== window.WmsDocumentBrowse) return;
+        clearDraft();
+        hideDraftBanner();
+        browse?.discard?.();
+        goToNewDoc();
+    };
+    if (!draftChanged() && !readDraft() && !browse?.hasUnsavedChanges?.()) return start(true);
+    const message = '新增将放弃本单未保存的输入和本地草稿，已建账记录不受影响。确定继续吗？';
+    if (window.WMS?.confirm) {
+        return WMS.confirm(message, { title: '新增期初库存单', okText: '放弃并新增' }).then(start);
+    }
+    return start(confirm(message));
 }
 
 // ARCH-OS-DOC-01：首/上/下/末 真实导航。
@@ -658,7 +665,7 @@ function navigateOpeningDoc(target) {
                 return;
             }
             window.WmsDocumentReturn?.switching();
-            window.location.href = '/opening_stock/' + targetId;
+            window.location.href = openingStockUrl('/opening_stock/' + targetId);
         })
         .catch(function(error) {
             showToast('单据导航失败：' + (error && error.message ? error.message : '未知错误'), 'danger', 3600);
@@ -667,9 +674,13 @@ function navigateOpeningDoc(target) {
 
 // 跳转到新建页（清空当前编辑上下文）
 function goToNewDoc() {
-    if (window.location.pathname.replace(/\/+$/, '') !== '/opening_stock/add') {
-        window.location.href = '/opening_stock/add';
-    }
+    // 新增页再次新增也要重置表头和明细，不能只清空明细。
+    window.location.href = openingStockUrl('/opening_stock/add');
+}
+
+function openingStockUrl(path) {
+    const target = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(path) : path;
+    return window.WmsMobileUrl?.(target) || target;
 }
 
 // 删除当前单据（物理删除 + 库存回冲，后端负责）
@@ -685,7 +696,7 @@ function deleteCurrentDoc() {
             .then(function(data) {
                 if (data && data.status === 'success') {
                     showToast(data.msg || '单据已删除', 'success');
-                    setTimeout(function() { window.location.href = '/opening_stock'; }, 800);
+                    setTimeout(function() { window.location.href = openingStockUrl('/opening_stock'); }, 800);
                 } else {
                     showToast((data && data.msg) || '删除失败', 'danger', 4200);
                 }
@@ -876,7 +887,7 @@ function saveDocument() {
                 const newId = data.doc_id;
                 setTimeout(() => {
                     if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
-                    if (newId) window.location.href = '/opening_stock/' + newId;
+                    if (newId) window.location.href = openingStockUrl('/opening_stock/' + newId);
                     else window.location.reload();
                 }, 700);
             } else {
@@ -1171,7 +1182,7 @@ async function doPasteImport(text, feedback, isCurrent) {
                 const newId = data.doc_id;
                 setTimeout(() => {
                     if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
-                    if (newId) window.location.href = '/opening_stock/' + newId;
+                    if (newId) window.location.href = openingStockUrl('/opening_stock/' + newId);
                     else window.location.reload();
                 }, 700);
             } else {

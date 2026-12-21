@@ -90,7 +90,7 @@
       {% if not existing %}
       <a href="{{ url_for('work_order_list') }}" data-wms-leave class="btn btn-outline-secondary">取消</a>
       {% endif %}
-      <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> {{ '保存草稿修改' if existing else '保存草稿' }}</button>
+      <button data-doc-submit type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> {{ '保存草稿修改' if existing else '保存草稿' }}</button>
     </div>
     {% endif %}
   </form>
@@ -267,7 +267,8 @@
   if (form) {
     ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', function(e) {
       e.preventDefault();
-      if (form.dataset.saving === '1') return;
+      const save = Array.from(form.elements).find(field => field.type === 'submit');
+      if (!save || save.disabled || save.hidden || form.dataset.saving === '1') return;
       const fd = new FormData(form);
       const mid = Number(fd.get('material_id') || 0);
       if (!mid) {
@@ -286,6 +287,7 @@
         remark: fd.get('remark') || '',
       };
       form.dataset.saving = '1';
+      save.disabled = true;
       WMS.api.postRaw(pageCfg.addUrl || '/work_order/add', payload).then(function(res) {
         if (res && res.status === 'success') {
           showToast(res.msg || '创建成功', 'success');
@@ -293,10 +295,12 @@
           location.href = res.redirect_url || pageCfg.listUrl || '/work_order';
         } else {
           delete form.dataset.saving;
+          save.disabled = false;
           showToast((res && res.msg) || '保存失败', 'danger', 4000);
         }
       }).catch(function(err) {
         delete form.dataset.saving;
+        save.disabled = false;
         showToast('保存失败：' + (err.message || '请检查输入'), 'danger', 4000);
       });
     });

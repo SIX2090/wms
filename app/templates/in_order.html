@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_page_chrome.html' import wms_more_dropdown %}
 {% set uses_date_picker = true %}
 {% set uses_quick_select = true %}
 {% from '_document_print_menu.html' import document_print_menu %}
@@ -26,8 +27,8 @@
         </div>
     </div>
     {% if can_manage_in_orders %}
-    <!-- 工具栏（采购入库明细表）：独立一行、一排全铺开；配色统一为 主蓝 / 中性灰 / 危险红，尺寸统一 btn-sm -->
-    <div class="gap-2 flex-wrap align-items-center mt-2 wms-entry-toolbar wms-responsive-actions">
+    <!-- 整单新增和完成已选常驻，打印、导入导出和删除共用一个菜单 -->
+    <div class="gap-2 flex-wrap align-items-center mt-2 wms-entry-toolbar wms-responsive-actions compact-list-actions">
             <!-- 主操作（突出） -->
             {% if filters.business_type == '产品入库' %}
             <a href="/in_order/add?type=product" class="btn btn-primary btn-sm" title="新增产品入库单">
@@ -59,35 +60,34 @@
                 <i class="bi bi-check2-circle"></i> 完成已选
             </button>
 
-            <!-- 批量 / 导入导出：一排全铺开（用户偏好全摊开，不用下拉） -->
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-print" title="单张按模板打印；此入口多单合并打印暂未支持，请用旁边的跨页批打">
+            {% call wms_more_dropdown(label='打印与更多', menu_id='inOrderListMore') %}
+            <li><button type="button" class="dropdown-item" data-document-list-action="in-order-batch-print" title="单张按模板打印；此入口多单合并打印暂未支持，请用旁边的跨页批打">
                 打印已选（单张）
-            </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="receiptBatch" data-user="{{ current_user.id }}">跨页批打（0）</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="receiptClear">清空待打</button>
-            <button type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
+            </button></li>
+            <li><button type="button" class="dropdown-item" id="receiptBatch" data-user="{{ current_user.id }}">跨页批打（0）</button></li>
+            <li><button type="button" class="dropdown-item" id="receiptClear">清空待打</button></li>
+            <li><button type="button" class="dropdown-item" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
                 导出已选单据
-            </button>
+            </button></li>
             {% if filters.business_type != '销售退货入库' %}
             {% set import_query = ('?business_type=' ~ (filters.business_type|urlencode)) if filters.business_type else '' %}
-            <button id="inOrderImportFileButton" type="button" class="btn btn-outline-secondary btn-sm" data-document-list-action="in-order-choose-import" title="从Excel文件导入入库单">
+            <li><button id="inOrderImportFileButton" type="button" class="dropdown-item" data-document-list-action="in-order-choose-import" title="从Excel文件导入入库单">
                 导入
-            </button>
-            <a href="/export/template/in_order{{ import_query }}" class="btn btn-outline-secondary btn-sm" title="下载导入模板">
+            </button></li>
+            <li><a href="/export/template/in_order{{ import_query }}" class="dropdown-item" title="下载导入模板">
                 模板
-            </a>
-            <form id="inOrderImportForm" action="/import/in_order{{ import_query }}" method="post" enctype="multipart/form-data" class="d-none">
+            </a></li>
+            <li class="d-none"><form id="inOrderImportForm" action="/import/in_order{{ import_query }}" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="strict_unknown_material_check" value="1">
                 <input type="file" id="inOrderImportFile" aria-label="导入入库单Excel文件" name="file" accept=".xlsx" data-document-list-change="import">
-            </form>
+            </form></li>
             {% endif %}
-
-            <!-- 危险操作（右置：本工具栏位于页头最右，此按钮为组内最后） -->
-            <span class="vr mx-1"></span>
-            <button type="button" class="btn btn-outline-danger btn-sm" data-document-list-action="in-order-batch-delete" title="删除选中的入库单（仅草稿状态）">
+            <li><hr class="dropdown-divider"></li>
+            <li><button type="button" class="dropdown-item text-danger" data-document-list-action="in-order-batch-delete" title="删除选中的入库单（仅草稿状态）">
                 <i class="bi bi-trash"></i> 删除已选
-            </button>
+            </button></li>
+            {% endcall %}
 
     </div>
     {% endif %}
@@ -304,15 +304,7 @@
                         <i class="bi bi-inbox d-block mb-2" style="font-size:2rem;color:#adb5bd;"></i>
                         <div class="mb-3">暂无入库明细</div>
                         {% if can_manage_in_orders %}
-                        {% if filters.business_type == '销售退货入库' %}
-                            <a href="/in_order/add?type=sales_return" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增销售退货入库</a>
-                            {% elif filters.business_type == '产品入库' %}
-                        <a href="/in_order/add?type=product" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增产品入库</a>
-                        {% elif filters.business_type == '其他入库' %}
-                        <a href="/other_in_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增其他入库</a>
-                        {% else %}
-                        <a href="/in_order/add" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> 新增采购入库</a>
-                        {% endif %}
+                        <small>请调整筛选条件，或从上方工具栏新增入库单。</small>
                         {% endif %}
                     </td>
                 </tr>

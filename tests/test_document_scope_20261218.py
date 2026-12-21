@@ -38,7 +38,14 @@ def test_dedicated_pages(query_case):
         assert form.select_one('[name="business_type"][readonly]')['value'] == kind
     assert doc.select_one('a[href^="/out_order?type=purchase_return"]')
     empty = page(client, '/in_order?type=sales_return')
-    assert len(empty.select('a[href="/in_order/add?type=sales_return"]')) >= 2
+    # The empty state must guide users to the sole type-specific toolbar action.
+    create = empty.select('a[href="/in_order/add?type=sales_return"]')
+    assert len(create) == 1
+    assert create[0].find_parent(class_='compact-list-actions')
+    assert '销售退货' in create[0].get_text(strip=True)
+    message = empty.find(string='暂无入库明细').find_parent('td')
+    assert '上方工具栏' in message.get_text()
+    assert not message.select('a.btn, button')
     assert not any('新增采购入库' in a.text for a in empty.select('a'))
 
 

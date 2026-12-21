@@ -10,7 +10,8 @@
         minWidths: {row_no:50, box_no:160, material_code:100, brand:80,
             material_name:120, quantity:80, price:80, amount:90, remark:100},
     });
-    const buttons = [...form.querySelectorAll('button[type="submit"]')];
+    // The shared toolbar may already own the nodes when this deferred script loads.
+    const buttons = Array.from(form.elements).filter(field => field.type === 'submit');
     let saving = false;
     const status = form.querySelector('[data-error]');
     let prior = '';

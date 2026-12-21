@@ -335,12 +335,10 @@
             <p class="mt-3 mb-2">暂无物料数据</p>
             {% if request.args.get('search') %}
             <p class="small">搜索关键词：「{{ request.args.get('search') }}」；如果确认有该物料，请点上方「清除」后重试（全角/半角数字已自动兼容）。</p>
-            {% else %}
-            <p class="small">请先点击右上角「新增物料」，或通过「导入/导出 → 批量导入物料」添加物料</p>
             {% endif %}
-            <button type="button" class="btn btn-primary btn-sm mt-2" data-bs-toggle="modal" data-bs-target="#addModal"{% if not can_maintain %} hidden{% endif %}>
-                <i class="bi bi-plus-circle"></i> 新增物料
-            </button>
+            {% if can_maintain %}
+            <p class="small">请从上方工具栏新增物料，或在“导入/导出”中批量导入。</p>
+            {% endif %}
         </div>
         {% endif %}
         </div><!-- end table-responsive-wrapper -->

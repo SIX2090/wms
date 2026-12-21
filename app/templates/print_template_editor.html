@@ -18,10 +18,10 @@
             display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
             flex-shrink: 0; z-index: 10; overflow-x: auto; scrollbar-width: thin;
         }
-        .editor-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-shrink: 0; }
-        .editor-header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; }
-        .editor-header .title { font-size: 14px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-        .editor-header .muted { color: #64748b; font-size: 11px; white-space: nowrap; }
+        .editor-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+        .editor-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+        .editor-header .title { font-size: 14px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+        .editor-header .muted { color: #64748b; font-size: 11px; overflow-wrap: anywhere; }
 
         /* 保留同组控件，按可用宽度折行 */
         .fmt-toolbar {
@@ -200,6 +200,18 @@
         #previewContent .img-ph { display: inline-block; border: 1px dashed #94a3b8; color: #64748b; font-size: 11px; padding: 4px 10px; text-align: center; min-width: 80px; }
         #previewContent .ph-miss { color: #9ca3af; }
 
+        #fmtToolbar > summary { display: none; }
+        @media screen and (max-width: 1440px), screen and (max-height: 680px) {
+            html { overflow: auto; }
+            body { height: auto; min-height: 100%; overflow: visible; }
+            #editorArea { flex: 1 0 auto; overflow: visible; }
+            #fmtToolbar > summary {
+                display: list-item; cursor: pointer; min-height: 44px; line-height: 44px;
+                color: #164896; font-weight: 600; font-size: 14px;
+            }
+            .workspace-main { min-height: 360px; flex: 1 0 60vh; }
+            .field-sidebar { overflow: hidden; }
+        }
         @media (max-width: 600px) {
             .workspace-main { flex-direction: column; }
             .field-sidebar { width: 100%; max-height: 180px; border-right: none; border-bottom: 1px solid #e2e8f0; }
@@ -251,7 +263,8 @@
     <div class="toast-slot" id="toastSlot" role="status" aria-live="polite"></div>
 
     <div id="editorArea">
-        <div class="fmt-toolbar" id="fmtToolbar">
+        <details class="fmt-toolbar" id="fmtToolbar" open>
+            <summary>格式与页面工具</summary>
             <!-- 第一行：样式与格式 -->
             <div class="editor-tool-row" role="group" aria-label="样式编辑">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUndo" title="撤销上一步操作（Ctrl+Z）" aria-label="撤销"><i class="bi bi-arrow-counterclockwise"></i> 撤销</button>
@@ -323,12 +336,12 @@
                 <span class="tool-group">
                     <label for="tbColWidth" class="tb-label">列宽</label>
                     <input type="number" class="form-control form-control-sm dim-input" id="tbColWidth" min="1" max="200" step="0.5" placeholder="8.43" title="选中列的宽度（也可直接拖动列标右边界）">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW" aria-label="应用列宽">套用</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnColW" aria-label="应用列宽">应用列宽</button>
                 </span>
                 <span class="tool-group">
                     <label for="tbRowHeight" class="tb-label">行高</label>
                     <input type="number" class="form-control form-control-sm dim-input" id="tbRowHeight" min="1" max="500" step="1" placeholder="默认" title="选中行的行高（磅，也可拖动行号下边界）">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH" aria-label="应用行高">套用</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRowH" aria-label="应用行高">应用行高</button>
                 </span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnAutoFitAll" title="根据内容自动调整所有列宽，防止文字折行挤在一起"><i class="bi bi-arrows-expand"></i> 一键适配列宽</button>
                 <span class="editor-tool-sep"></span>
@@ -354,7 +367,7 @@
                 <span id="painterHintText">已开启复制样式（格式刷）：点击或拖选目标单元格即可把字体、字号、颜色、对齐和边框套用过去（文字内容不变）。</span>
                 <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btnStopPainter">退出复制样式</button>
             </div>
-        </div>
+        </details>
 
         <div class="workspace-main">
             <!-- 左侧：可搜索、可拖拽的字段面板 -->
@@ -538,6 +551,13 @@
     <script src="{{ url_for('static', filename='cdn/bootstrap-bundle-5.3.0.min.js') }}"></script>
     <script type="application/json" id="print-editor-config">{{ {"prefix": prefix, "templateId": template_id, "fields": field_catalog|default([])}|tojson }}</script>
     <script>
+        const formatPanel = document.getElementById('fmtToolbar');
+        const compactEditor = window.matchMedia('(max-width: 1440px), (max-height: 680px)');
+        function syncEditorTools() {
+            formatPanel.open = !compactEditor.matches;
+        }
+        compactEditor.addEventListener('change', syncEditorTools);
+        syncEditorTools();
         window.__PRINT_EDITOR_CONFIG__ = JSON.parse((document.getElementById('print-editor-config') || {}).textContent || '{}');
     </script>
     <script src="{{ url_for('static', filename='js/pages/print-template-editor.js') }}?v={{ static_asset_version('js/pages/print-template-editor.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>

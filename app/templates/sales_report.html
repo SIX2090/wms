@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set uses_date_picker = true %}
 {% from "_report_toolbar.html" import report_toolbar %}
+{% from "_page_chrome.html" import wms_more_dropdown %}
 {% block body_class %}{{ super() }} wms-no-global-actionbar{% endblock %}
 {% block title %}销售汇总表{% endblock %}
 {% block content %}
@@ -9,7 +10,7 @@
 {% endif %}
 
 <div class="container-fluid py-3">
-  <div class="d-flex justify-content-between align-items-center mb-3">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
     <div>
       <h4 class="mb-0">销售汇总表</h4>
       <div class="text-muted small">
@@ -20,21 +21,23 @@
         {% endif %}
       </div>
     </div>
-    <div class="gap-2 wms-responsive-actions">
+    <div class="gap-2 flex-wrap wms-responsive-actions">
       <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') != 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='order') }}">按订单接单</a>
       <a class="btn btn-sm {{ 'btn-primary' if basis|default('order') == 'shipment' else 'btn-outline-primary' }}" href="{{ url_for('sales_report', date_start=date_start, date_end=date_end, customer_id=drill_customer_id or '', material_code=drill_material_code, salesperson_id=salesperson_id or '', status=status, shipment_status=shipment_status, project_no=project_no, warehouse_id=warehouse_id or '', basis='shipment') }}">按实发净额</a>
-      <a class="btn btn-outline-secondary" href="{{ url_for('sales_dashboard') }}">销售工作台</a>
-      <a class="btn btn-outline-secondary" href="{{ url_for('sales_order_list') }}">销售订单</a>
-      <a class="btn btn-outline-info" href="{{ url_for('sales_outflow_report') }}">销售出库明细</a>
-      <a class="btn btn-outline-info" href="{{ url_for('sales_trend_report') }}">销售趋势分析</a>
-      <a class="btn btn-outline-info" href="{{ url_for('sales_execution_report') }}">订单执行</a>
+      {% call wms_more_dropdown(label='相关页面', menu_id='salesRelatedPages') %}
+        <li><a class="dropdown-item" href="{{ url_for('sales_dashboard') }}">销售工作台</a></li>
+        <li><a class="dropdown-item" href="{{ url_for('sales_order_list') }}">销售订单</a></li>
+        <li><a class="dropdown-item" href="{{ url_for('sales_outflow_report') }}">销售出库明细</a></li>
+        <li><a class="dropdown-item" href="{{ url_for('sales_trend_report') }}">销售趋势分析</a></li>
+        <li><a class="dropdown-item" href="{{ url_for('sales_execution_report') }}">订单执行</a></li>
       {% if price_dimension_enabled %}
-      <a class="btn btn-outline-info" href="{{ url_for('sales_price_analysis') }}">价格分析</a>
+        <li><a class="dropdown-item" href="{{ url_for('sales_price_analysis') }}">价格分析</a></li>
       {% endif %}
-      <a class="btn btn-outline-info" href="{{ url_for('sales_reconciliation_report') }}">销售对账</a>
+        <li><a class="dropdown-item" href="{{ url_for('sales_reconciliation_report') }}">销售对账</a></li>
+      {% endcall %}
     </div>
   </div>
-  {{ report_toolbar('summary', export_action='exportSalesReport', warehouse=warehouse_id, scope='detail' if drill_material_code else 'customer') }}
+  {{ report_toolbar('summary', fields_target='salesShipmentCustomerTable' if basis|default('order') == 'shipment' else 'salesReportCustomerTable', export_action='exportSalesReport', warehouse=warehouse_id, scope='detail' if drill_material_code else 'customer') }}
   <form class="card card-body mb-3" id="reportFilter" method="get">
 
     <div class="row g-2 align-items-end">
@@ -121,14 +124,11 @@
       <span>物料钻取明细：{{ drill_material_name }}（{{ drill_material_code }}）</span>
       <span class="d-flex align-items-center gap-2">
         <span class="text-muted small">共 {{ drill_pagination.total }} 条明细</span>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-field-settings-table="salesReportDrillTable" title="显示/隐藏及调整明细字段">
-          <i class="bi bi-list-columns"></i> 栏目设置
-        </button>
       </span>
     </div>
     <div class="table-responsive">
-      <table class="table table-sm table-hover mb-0" id="salesReportDrillTable" data-wms-column-context="report">
-        <thead><tr><th>订单号</th><th>日期</th><th>客户</th><th>业务员</th><th class="text-end">数量</th><th class="text-end">已发货</th><th class="text-end">含税单价</th><th class="text-end">税率</th><th class="text-end">未税金额</th><th class="text-end">税额</th><th class="text-end">含税金额</th></tr></thead>
+      <table class="table table-sm table-hover mb-0" id="salesReportDrillTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="钻取明细">
+        <thead><tr><th>订单号</th><th>日期</th><th>客户</th><th>业务员</th><th class="text-end">数量</th><th class="text-end">已发货</th>{% if show_price %}<th class="text-end">含税单价</th><th class="text-end">税率</th><th class="text-end">未税金额</th><th class="text-end">税额</th><th class="text-end">含税金额</th>{% endif %}</tr></thead>
         <tbody>
           {% for it in drill_items %}
           <tr>
@@ -138,15 +138,17 @@
             <td>{{ it.salesperson }}</td>
             <td class="text-end">{{ (it.quantity)|quantity }}</td>
             <td class="text-end">{{ (it.shipped_quantity)|quantity }}</td>
-            <td class="text-end">{{ '%.2f'|format(it.price) if show_price else '-' }}</td>
-            <td class="text-end">{{ ((it.tax_rate * 100)|round(0)) ~ '%' if show_price else '-' }}</td>
-            <td class="text-end">{{ '%.2f'|format(it.untaxed_amount) if show_price else '-' }}</td>
-            <td class="text-end">{{ '%.2f'|format(it.tax_amount) if show_price else '-' }}</td>
-            <td class="text-end">{{ '%.2f'|format(it.tax_included_amount) if show_price else '-' }}</td>
+            {% if show_price %}
+            <td class="text-end">{{ '%.2f'|format(it.price) }}</td>
+            <td class="text-end">{{ ((it.tax_rate * 100)|round(0)) ~ '%' }}</td>
+            <td class="text-end">{{ '%.2f'|format(it.untaxed_amount) }}</td>
+            <td class="text-end">{{ '%.2f'|format(it.tax_amount) }}</td>
+            <td class="text-end">{{ '%.2f'|format(it.tax_included_amount) }}</td>
+            {% endif %}
           </tr>
           {% else %}
           <tr>
-            <td colspan="11" class="text-center text-muted py-4">该筛选条件下没有此物料的销售明细</td>
+            <td colspan="{{ 11 if show_price else 6 }}" class="text-center text-muted py-4">该筛选条件下没有此物料的销售明细</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -193,7 +195,7 @@
       <div class="card">
         <div class="card-header">按客户实发净额汇总</div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesShipmentCustomerTable">
+          <table class="table table-sm mb-0" id="salesShipmentCustomerTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="客户实发汇总">
             <thead><tr><th>客户</th><th>净量</th>{% if show_price %}<th class="text-end">实发额</th><th class="text-end">退货</th><th class="text-end">实发净额</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in ship.get('by_customer', []) %}
@@ -218,7 +220,7 @@
       <div class="card">
         <div class="card-header">按物料实发净额汇总</div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesShipmentMaterialTable">
+          <table class="table table-sm mb-0" id="salesShipmentMaterialTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="物料实发汇总">
             <thead><tr><th>物料</th><th>净量</th>{% if show_price %}<th class="text-end">实发净额</th><th class="text-end">参考成本</th><th class="text-end">参考毛利</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in ship.get('by_material', []) %}
@@ -243,7 +245,7 @@
       <div class="card">
         <div class="card-header">按月份实发净额汇总</div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesShipmentMonthTable">
+          <table class="table table-sm mb-0" id="salesShipmentMonthTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="月份实发汇总">
             <thead><tr><th>月份</th><th>出库/退货单</th><th>净量</th>{% if show_price %}<th class="text-end">实发净额</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in ship.get('by_month', []) %}
@@ -282,10 +284,9 @@
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
           <span>客户销售汇总（点击钻取）</span>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-field-settings-table="salesReportCustomerTable" aria-label="客户汇总栏目设置" title="客户汇总栏目设置"><i class="bi bi-list-columns"></i> 栏目设置</button>
         </div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesReportCustomerTable" data-wms-column-context="report">
+          <table class="table table-sm mb-0" id="salesReportCustomerTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="客户汇总">
             <thead><tr><th>客户</th><th>订单数</th><th>数量</th>{% if show_price %}<th class="text-end">未税</th><th class="text-end">税额</th><th class="text-end">含税金额</th><th class="text-end">退货</th><th class="text-end">净额</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in by_customer %}
@@ -313,10 +314,9 @@
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
           <span>物料销售汇总（点击钻取）</span>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-field-settings-table="salesReportMaterialTable" aria-label="物料汇总栏目设置" title="物料汇总栏目设置"><i class="bi bi-list-columns"></i> 栏目设置</button>
         </div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesReportMaterialTable" data-wms-column-context="report">
+          <table class="table table-sm mb-0" id="salesReportMaterialTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="物料汇总">
             <thead><tr><th>编码</th><th>名称</th><th>数量</th>{% if show_price %}<th class="text-end">未税</th><th class="text-end">税额</th><th class="text-end">含税金额</th><th class="text-end">退货</th><th class="text-end">净额</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in by_material %}
@@ -344,10 +344,9 @@
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
           <span>业务员销售汇总</span>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-field-settings-table="salesReportSalespersonTable" aria-label="业务员汇总栏目设置" title="业务员汇总栏目设置"><i class="bi bi-list-columns"></i> 栏目设置</button>
         </div>
         <div class="table-responsive">
-          <table class="table table-sm mb-0" id="salesReportSalespersonTable" data-wms-column-context="report">
+          <table class="table table-sm mb-0" id="salesReportSalespersonTable" data-wms-column-context="report" data-field-settings-group="sales-summary" data-field-settings-caption="业务员汇总">
             <thead><tr><th>业务员</th><th>订单数</th>{% if show_price %}<th class="text-end">未税</th><th class="text-end">税额</th><th class="text-end">含税金额</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in by_salesperson %}

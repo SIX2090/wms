@@ -15,6 +15,7 @@ function load(address, referrer = '', scratch = {}) {
         document:{
             referrer,
             querySelector(selector) {
+                if (selector === '#wmsDocumentPage') return {};
                 return selector.startsWith('#pasteModal') ? (scratch.paste || null) : null;
             },
             querySelectorAll(selector) {
@@ -22,6 +23,9 @@ function load(address, referrer = '', scratch = {}) {
             }
         },
         WMS_ACTION_MODULES:{
+            check:{navigator:true, addUrl:'/check/add'},
+            sales:{navigator:true, addUrl:'/sales/add'},
+            requisition:{navigator:true, addUrl:'/requisition/add'},
             in_order:{navigator:true, addUrl:'/in_order/add'},
             out_order:{navigator:true, addUrl:'/out_order/add'}
         },
@@ -76,3 +80,20 @@ assert.equal(load('/out_order/add','',{paste:{value:'A001\t2',getClientRects:vis
 assert.equal(load('/out_order/add','',{paste:{value:'A001\t2',getClientRects:hidden}}).controller.hasUnsavedChanges(),false);
 assert.equal(load('/in_order/add','',{files:[{files:[{}],getClientRects:visible}]}).controller.hasUnsavedChanges(),true);
 assert.equal(load('/in_order/add','',{files:[{files:[],getClientRects:visible}]}).controller.hasUnsavedChanges(),false);
+
+// The original work order picking URL still renders a form, while /requisition is a list.
+for (const path of ['/production_requisition', '/production_requisition/add']) {
+    const old = load(path + '?warehouse_id=2&embedded=1');
+    assert.equal(old.controller?.key, 'requisition');
+    assert.equal(old.controller.query(), load('/requisition/add?warehouse_id=2').controller.query());
+}
+assert.equal(load('/requisition').controller, undefined);
+
+for (const path of ['/inventory_check', '/inventory_check/add']) {
+    const old = load(path + '?warehouse_id=2&embedded=1');
+    assert.equal(old.controller?.key, 'check');
+    assert.equal(old.controller.query(), load('/check/add?warehouse_id=2').controller.query());
+}
+assert.equal(load('/check').controller, undefined);
+assert.equal(load('/sales/1/amend').controller, undefined);
+assert.equal(load('/sales/1/edit').controller.key, 'sales');

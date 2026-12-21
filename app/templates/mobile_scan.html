@@ -17,7 +17,7 @@
             <span>出库</span>
         </a>
         {% endif %}
-        <a class="mobile-scan-tab {% if can_write %}mobile-scan-tab-nav-dup {% endif %}{% if mode == 'query' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='query') }}">
+        <a class="mobile-scan-tab mobile-scan-tab-nav-dup {% if mode == 'query' %}active{% endif %}" href="{{ url_for('mobile_scan', mode='query') }}">
             <i class="bi bi-search"></i>
             <span>查库存</span>
         </a>
@@ -800,6 +800,16 @@
 
     if (batchSubmitBtn) batchSubmitBtn.addEventListener('click', submitBatchQueue);
 
+    if (batchMode) {
+        var submitLabel = submitBtn.querySelector('span');
+        var singleLabel = submitLabel.textContent;
+        function updateScanAction() {
+            submitLabel.textContent = batchMode.checked ? '加入清单' : singleLabel;
+        }
+        batchMode.addEventListener('change', updateScanAction);
+        updateScanAction();
+    }
+
     function resetForNextScan(material) {
         if (mode === 'query') return;
         scanCode.value = '';
@@ -1557,6 +1567,8 @@
     color: #334155;
 }
 .btn-close-sm {
+    min-width: 44px;
+    min-height: 44px;
     background: rgba(148, 163, 184, 0.14);
     border: none;
     padding: 5px 9px;
@@ -1747,6 +1759,7 @@
     letter-spacing: 0.02em;
 }
 .mobile-batch-toggle {
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -1771,6 +1784,7 @@
 }
 .mobile-batch-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -1779,6 +1793,7 @@
 .mobile-batch-header strong { color: #0f172a; font-size: 15px; }
 .mobile-batch-header strong span { color: #2563eb; }
 .mobile-batch-header .btn {
+    min-height: 44px;
     border: none;
     border-radius: 12px;
     background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
@@ -1795,7 +1810,7 @@
 }
 .mobile-batch-row {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto 28px;
+    grid-template-columns: 28px minmax(0, 1fr) minmax(0, auto) 44px;
     align-items: center;
     gap: 8px;
     padding: 10px 10px;
@@ -1810,7 +1825,7 @@
     font-weight: 700;
 }
 .mobile-batch-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-batch-row > span:nth-of-type(2) { color: #64748b; white-space: nowrap; }
+.mobile-batch-row > span:nth-of-type(2) { color: #64748b; overflow-wrap: anywhere; }
 
 /* 待确认草稿面板 */
 .mobile-confirm-panel { padding: 4px 2px; }

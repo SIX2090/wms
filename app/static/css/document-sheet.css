@@ -94,47 +94,9 @@
 }
 @media print { .wms-turn-bar, .wms-turn-dialog { display: none; } }
 
-/* Single document heading on new, edit and read views. */
-#wmsDocumentPage:not([hidden]) {
-    position: sticky;
-    top: 0;
-    z-index: 101;
-    background: var(--bs-body-bg, #fff);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    padding: .35rem .75rem;
-    border-bottom: 1px solid var(--bs-border-color,#dde5ef);
-}
-#wmsDocumentPage [hidden], .wms-doc-preview button[hidden] { display:none; }
-.wms-document-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
-#wmsDocumentName { font-size: .95rem; }
-#wmsDocumentState { font-size: .8rem; color: var(--bs-secondary-color,#425169); }
-#wmsDocumentPage .wms-turn-bar { padding:.2rem 0; border:0; }
 .wms-doc-preview :is(input,textarea,select):disabled,
 .wms-doc-preview :is(input,textarea)[readonly] { opacity:1; background:transparent; color:inherit; }
-@media (max-width: 640px) {
-    #wmsDocumentPage:not([hidden]) { padding:.35rem; gap:.25rem; justify-content:center; }
-    #wmsDocumentPage .btn { font-size:.8rem; }
-}
-#wmsDocumentPage > #cbGlobalActionBar:not([hidden]) {
-    width: 100%;
-    position: static;
-    box-shadow: none;
-    border: 0;
-    border-top: 1px solid var(--bs-border-color, #e7ecf4);
-    margin: .3rem 0 0;
-    padding: .4rem 0 .1rem;
-}
-#wmsDocumentPage > #cbGlobalActionBar a[data-wms-back] { margin-left: auto; }
-#wmsDocumentBody .page-header[hidden],
-#wmsDocumentBody.wms-movement-read .order-title,
-#wmsDocumentBody.wms-movement-read button[hidden] { display:none; }
 .wms-movement-read .order-meta { margin-top:0; }
-@media (max-height: 540px) {
-    #wmsDocumentPage:not([hidden]) { position:static; }
-}
 #wmsDocumentBody[data-entry="subcontract"] > :not(#addModal):not(.modal) { display:none; }
 #wmsDocumentBody[data-entry="subcontract"] #addModal > .modal-dialog {
     margin:0;
@@ -144,31 +106,112 @@
 #wmsDocumentBody[data-entry="subcontract"] .modal-content { padding:1rem; }
 [data-hide-sales-brand] [data-column-key="brand"] { display: none !important; }
 
-/* The movement samples retain their original actions and printed heading. */
+/* Sheet navigation, commands and line tools share the same button metrics.
+   Never let a scroll container become the containing block of a popup. */
 @media screen {
-    #wmsDocumentBody .wms-screen-duplicate-heading { display: none; }
+    #wmsDocumentPage:not([hidden]) {
+        position:sticky; top:0; z-index:101;
+        display:grid; grid-template-columns:minmax(0,1fr) auto;
+        gap:6px 10px; align-items:center; padding:6px 10px;
+        background:var(--bs-body-bg,#fff); border-bottom:1px solid #dce3ed;
+    }
+    #wmsDocumentPage [hidden], .wms-doc-preview button[hidden],
+    #wmsDocumentBody .wms-screen-duplicate-heading,
+    #wmsDocumentBody.wms-movement-read .order-title,
+    #wmsDocumentBody.wms-movement-read button[hidden],
+    #wmsDocumentBody [data-doc-lines] [hidden] { display:none !important; }
+    .wms-document-heading, #wmsDocumentPage .wms-turn-bar, #wmsDocumentActions,
+    #wmsDocumentBody [data-doc-lines] {
+        display:flex; align-items:center; flex-wrap:nowrap; gap:8px;
+        min-width:0; margin:0; padding:0; border:0; overflow:visible;
+    }
+    #wmsDocumentName, #wmsDocumentState, #wmsTurnPosition {
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;
+    }
+    #wmsDocumentName {font-size:15px;}
+    #wmsDocumentState {color:#425169; font-size:13px;}
+    #wmsDocumentPage .wms-turn-bar {max-width:58vw;}
+    #wmsDocumentPage :is(.wms-document-heading,.wms-turn-bar) > :is(.btn,details,.badge) {flex-shrink:0;}
+    #wmsDocumentPage > #cbGlobalActionBar:not([hidden]), #wmsDocumentPage > #wmsDocumentActions {
+        grid-column:1/-1; display:block; position:static; margin:0; min-width:0;
+        padding:6px 0 0; border:0; border-radius:0; box-shadow:none;
+        border-top:1px solid #e0e7ef; overflow:visible; width:100%;
+    }
+    #wmsDocumentPage #wmsDocumentActions:not(:empty) {display:flex;}
+    #wmsDocumentPage #wmsDocumentActions:empty {display:none;}
+    #wmsDocumentActions > :is(.small,[data-wms-save-note]) {
+        overflow:hidden; text-overflow:ellipsis; color:#4d5f77; white-space:nowrap; margin-left:8px;
+    }
+    #wmsDocumentBody [data-doc-lines] {padding:4px 0; flex-direction:row;}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn):not([hidden]) {
+        display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
+        min-height:34px; width:auto; white-space:nowrap; margin:0;
+        font-size:13px !important; line-height:20px !important; padding:6px 12px !important;
+    }
+    #wmsDocumentBody [data-doc-lines] .btn:not([hidden]) {
+        height:auto; min-height:32px; padding-block:5px !important;
+        color:#204274 !important; background:#fff !important; border-color:#c8d4e4 !important;
+    }
+    #wmsDocumentPage .btn i, #wmsDocumentBody [data-doc-lines] .btn i {font-size:16px; line-height:1; margin:0;}
+    #wmsDocumentActions > :is(.btn,.tool-btn):not([data-doc-primary]) {
+        color:#223b5c !important; background:#fff !important; border-color:#c8d4e4 !important;
+    }
+    #wmsDocumentActions [data-doc-primary] {
+        background:#1455cf !important; border-color:#1455cf !important; color:#fff !important;
+    }
+    #wmsDocumentActions [data-doc-danger] {color:#bd4137 !important; border-top:1px solid #f2d4d1 !important;}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) .btn:not([data-doc-primary]):not(:disabled):hover {
+        background-color:#eef5ff !important;
+    }
+    #wmsDocumentActions [data-doc-primary]:hover {background:#0e46ae !important;}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) .btn:focus-visible {
+        outline:3px solid #75a4fa; outline-offset:1px;
+    }
+    #wmsDocumentPage .wms-document-lines-jump:not([hidden]) {display:none;}
+    @media (max-width:640px) { #wmsDocumentPage .wms-document-lines-jump:not([hidden]) {display:inline-flex;} }
+    .wms-command-popup {position:static; margin:0; flex:none;}
+    .wms-command-popup > summary {list-style:none; cursor:pointer;}
+    .wms-command-popup > summary::-webkit-details-marker {display:none;}
+    .wms-command-popup > summary::before {content:""; order:1; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg) translateY(-2px);}
+    .wms-document-more-items {
+        position:fixed; z-index:1040; display:grid; min-width:158px; max-width:calc(100vw - 12px);
+        overflow:auto; gap:3px; padding:5px; background:#fff; border:1px solid #c8d4e4;
+        border-radius:6px; box-shadow:0 5px 16px #203c632b;
+    }
+    .wms-command-popup:not([open]) > .wms-document-more-items {display:none;}
+    .wms-document-more-items #sales-quote-actions {
+        margin:0 !important; flex-direction:column; align-items:stretch; min-width:0;
+    }
+    .wms-document-more-items #sales-quote-actions label {white-space:nowrap;}
+    .wms-document-more-items select {min-width:0; max-width:min(220px,65vw);}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) .wms-document-more-items > .btn {
+        justify-content:flex-start; text-align:start; width:100%;
+    }
 }
-#wmsDocumentPage[data-compact-toolbar] .wms-document-more { position: relative; }
-#wmsDocumentPage[data-compact-toolbar] .wms-document-more-items {
-    position: absolute;
-    inset-block-start: calc(100% + .25rem);
-    inset-inline-end: 0;
-    z-index: 103;
-    display: grid;
-    min-width: 10rem;
-    padding: .3rem;
-    background: var(--bs-body-bg, #fff);
-    border: 1px solid var(--bs-border-color, #dde5ef);
-    border-radius: .35rem;
-    box-shadow: 0 .25rem .65rem rgba(12,24,48,.16);
+@media screen and (max-width:939px) {
+    #wmsDocumentPage .wms-turn-bar .bi, #wmsDocumentActions > :is(.small,[data-wms-save-note]) {display:none;}
 }
-#wmsDocumentPage[data-compact-toolbar] .wms-document-more:not([open]) > .wms-document-more-items { display: none; }
-#wmsDocumentPage[data-compact-toolbar] .wms-document-more-items > button { text-align: start; }
-@media (max-width: 640px) {
-    #wmsDocumentPage[data-compact-toolbar] .wms-document-more-items { inset-inline-end: auto; }
+@media screen and (max-width:759px) {
+    #wmsDocumentPage:not([hidden]) {padding:5px 4px; column-gap:4px;}
+    #wmsDocumentPage .wms-turn-bar > #wmsTurnPosition {display:none;}
+    #wmsDocumentPage :is(.wms-turn-bar,.wms-document-heading,#wmsDocumentActions), #wmsDocumentBody [data-doc-lines] {gap:4px;}
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn) {padding-inline:7px !important;}
+    #wmsDocumentPage :is(.wms-document-heading,#wmsDocumentActions) > .btn > i {display:none;}
+    #wmsDocumentPage .wms-turn-bar {max-width:none;}
+}
+@media screen and (max-width:539px) {
+    #wmsDocumentName {font-size:13px;}
+    #wmsDocumentPage #wmsDocumentActions {flex-wrap:wrap;}
+    #wmsDocumentPage #wmsDocumentActions > .btn,#wmsDocumentPage summary.btn {padding-inline:5px !important;}
+}
+@media screen and (pointer:coarse) {
+    :is(#wmsDocumentPage,#wmsDocumentBody [data-doc-lines]) :is(.btn,.tool-btn):not([hidden]) {min-height:44px;min-width:44px;}
+}
+@media screen and (max-height:540px) {
+    #wmsDocumentPage:not([hidden]) {position:static;}
 }
 
-#wmsDocumentPage .wms-document-lines-jump { display: none; }
-@media (max-width: 640px) {
-    #wmsDocumentPage .wms-document-lines-jump { display: inline-flex; }
-}
+.wms-command-list {list-style:none; margin:0; padding:0;}
+.wms-command-list .dropdown-item {padding:7px 10px; border-radius:4px; font-size:13px; white-space:normal;}
+.wms-command-list .dropdown-item:hover, .wms-command-list .dropdown-item:focus-visible {background:#eef5ff;}
+.wms-command-list .dropdown-item:disabled {color:#65758e;}

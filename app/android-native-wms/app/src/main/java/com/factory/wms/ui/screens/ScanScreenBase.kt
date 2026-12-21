@@ -626,6 +626,8 @@ fun ScanScreenBase(
                             style = MaterialTheme.typography.bodyMedium)
                     }
 
+                    val canAddLine = !isLoading && scanState.pendingSubmissionId == null &&
+                        quantityDrafts.isEmpty() && scanState.reviewProgress == null
                     if (materialSuggestionsLoading) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -643,6 +645,8 @@ fun ScanScreenBase(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                // 先为扫码、手输和提交保留高度，候选使用剩余空间。
+                                .weight(1f, fill = false)
                                 .heightIn(max = 200.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
@@ -652,6 +656,7 @@ fun ScanScreenBase(
                             materialSuggestions.take(5).forEach { material ->
                                 TextButton(
                                     onClick = { onMaterialSuggestionSelected(material) },
+                                    enabled = canAddLine,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -675,7 +680,7 @@ fun ScanScreenBase(
                             modifier = Modifier.fillMaxWidth(),
                             icon = Icons.Outlined.CameraAlt,
                             color = submitColor,
-                            enabled = quantityDrafts.isEmpty()
+                            enabled = canAddLine
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                     }
@@ -695,13 +700,13 @@ fun ScanScreenBase(
                             WmsPrimaryButton(
                                 text = "扫码添加", onClick = startScan,
                                 modifier = Modifier.weight(1f).fillMaxHeight(), icon = scanIcon,
-                                color = MaterialTheme.colorScheme.tertiary, enabled = quantityDrafts.isEmpty()
+                                color = MaterialTheme.colorScheme.tertiary, enabled = canAddLine
                             )
                         } else {
                             WmsOutlinedActionButton(
                                 text = "扫码添加", onClick = startScan,
                                 modifier = Modifier.weight(1f).fillMaxHeight(), icon = scanIcon,
-                                color = MaterialTheme.colorScheme.tertiary, enabled = quantityDrafts.isEmpty()
+                                color = MaterialTheme.colorScheme.tertiary, enabled = canAddLine
                             )
                         }
                         WmsOutlinedActionButton(
@@ -710,7 +715,7 @@ fun ScanScreenBase(
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             icon = Icons.Outlined.Edit,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            enabled = quantityDrafts.isEmpty()
+                            enabled = canAddLine
                         )
                     }
                 }

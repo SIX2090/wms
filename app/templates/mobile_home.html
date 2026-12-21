@@ -5,16 +5,26 @@
 {% macro card(title, description, icon, href, color, extra='') -%}
 <a class="h5-function-card {{ extra }}" href="{{ href }}"><span class="h5-card-icon {{ color }}"><i class="bi {{ icon }}" aria-hidden="true"></i></span><strong>{{ title }}</strong><small>{{ description }}</small></a>
 {%- endmacro %}
+{% macro quick_task(title, description, icon, mode, color) -%}
+  {% if h5_app %}
+  <div class="h5-function-card h5-task-note">
+    <span class="h5-card-icon {{ color }}"><i class="bi {{ icon }}" aria-hidden="true"></i></span>
+    <strong>{{ title }}</strong><small>{{ description }} · 从底栏进入</small>
+  </div>
+  {% else %}
+  {{ card(title, description, icon, url_for('mobile_scan', mode=mode), color) }}
+  {% endif %}
+{%- endmacro %}
 <main class="h5-home">
   <section class="h5-home-welcome"><div><h1>仓库工作台</h1><p>{{ current_user.username }}</p></div><a href="{{ url_for('mobile_scan', mode='confirm') }}" class="h5-pending-link"><i class="bi bi-inbox" aria-hidden="true"></i> 待确认</a></section>
   <h2 class="h5-section-title">开始作业</h2>
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid h5-primary-tasks">
-    {{ card('入库', '扫码或手工录入', 'bi-box-arrow-in-down', url_for('mobile_scan', mode='in'), 'blue') }}
-    {{ card('出库', '核对物料与数量', 'bi-box-arrow-up', url_for('mobile_scan', mode='out'), 'green') }}
+    {{ quick_task('入库', '扫码或手工录入', 'bi-box-arrow-in-down', 'in', 'blue') }}
+    {{ quick_task('出库', '核对物料与数量', 'bi-box-arrow-up', 'out', 'green') }}
   </div>
   {% endif %}
-  <div class="h5-stock-entry">{{ card('查库存', '扫码查询 · 实时库存', 'bi-search', url_for('mobile_scan', mode='query'), 'orange') }}</div>
+  <div class="h5-stock-entry">{{ quick_task('查库存', '扫码查询 · 实时库存', 'bi-search', 'query', 'orange') }}</div>
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid">
     {{ card('盘点', '扫码/识物 · 快速盘点', 'bi-clipboard-check', url_for('mobile_scan', mode='check'), 'purple') }}

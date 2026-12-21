@@ -152,6 +152,7 @@ async function exercise(browser,fixture,migrated){
   record.stage=family+'-timing-'+i;
   const id=i+1,detail='/'+family+'/'+id,action=detail+'/complete';
   await page.goto(fixture.origin+(family==='out_order'?'/other_out_order/add':'/in_order/add')+'?order_id='+id+'&embedded=1');
+  if(migrated && i===0) await require('./document_toolbar_check.cjs')(page);
   await page.locator('[name="remark"]').fill('同场景草稿-'+label+'-'+i);
   const control=migrated?page.locator('button[data-wms-save-complete]:visible, button[data-wms-save-complete-proxy]:visible'):await ordinarySaveControl(page);
   if(migrated){

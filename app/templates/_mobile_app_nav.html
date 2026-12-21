@@ -1,4 +1,4 @@
-{% set scan_mode = request.args.get('mode', 'query') if request.endpoint == 'mobile_scan' else '' %}
+{% set scan_mode = mode|default('query') if request.endpoint == 'mobile_scan' else '' %}
 {% set can_work = current_user.role in ('admin', 'warehouse') %}
 <nav class="h5-app-nav no-print{% if not can_work %} h5-app-nav-readonly{% endif %}" aria-label="手机端主导航">
 {% for key, label, icon, href, selected in [

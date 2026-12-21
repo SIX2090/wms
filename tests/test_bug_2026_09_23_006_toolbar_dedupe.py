@@ -428,9 +428,12 @@ def test_t5_sales_regex_excludes_outbound():
           detail:    re.test('/sales/12'),
           edit:      re.test('/sales/12/edit'),
           selection: re.test('/sales/outbound_selection'),
+          equipment: re.test('/sales/12/equipment'),
+          amendment: re.test('/sales/12/amend'),
           outbound:  re.test('/sales/outbound'),
         };
     """)
+    assert not out["equipment"] and not out["amendment"]
     assert out["outbound"] is False, \
         f"/sales/outbound 仍被 sales 正则匹配（正则={regex_literal}）——应移除 |\\/outbound 分支"
     assert out["list"] is True, "/sales 必须仍匹配"

@@ -36,6 +36,9 @@
             // 仅新键按已查询的业务和仓库区分。旧个人键仍作为首次读取的后备。
             return globalThis.wmsPreferenceStorageKey('wms:field-settings:v3:' + table.dataset.wmsLayoutScope, table);
         }
+        if (table.dataset?.wmsColumnContext === 'source' && table.id && globalThis.wmsPreferenceStorageKey) {
+            return globalThis.wmsPreferenceStorageKey('wms:field-settings:v3:source:' + table.id, table);
+        }
         const legacy = legacySettingsKey(table);
         if (!table.dataset?.wmsColumnContext) return legacy;
         const actor = document.querySelector('meta[name=wms-preference-actor]');
@@ -93,7 +96,8 @@
                 (table.dataset.wmsColumnContext === 'master' && ['id','code','name'].includes(key));
             var required = th.dataset.fieldSettingsRequired === 'true';
             return { key: key, label: label, defaultLabel: label, selection: hasOnlyCheckbox, defaultIndex: Number(th.dataset.wmsDefaultColumnIndex),
-                unavailable: (table.dataset.quantityOnly === '1' && (key === 'price' || key === 'amount')) ||
+                unavailable: th.dataset.fieldSettingsExcluded === 'true' ||
+                    (table.dataset.quantityOnly === '1' && (key === 'price' || key === 'amount')) ||
                     (table.dataset.hideSalesBrand !== undefined && key === 'brand'),
                 locked: structural || identity || required,
                 lockReason: structural ? '表格操作或定位所需' : identity ? '识别记录所需' : required ? '业务显示或操作所需' : '' };
@@ -243,7 +247,12 @@
         var tableId = button.getAttribute('data-field-settings-table');
         if (tableId) {
             var target = document.getElementById(tableId);
-            return prepareTable(target) ? target : null;
+            if (prepareTable(target)) return target;
+            // A conditional report may omit the default table while retaining its peers.
+            if (!button.dataset?.fieldSettingsGroup) return null;
+            return Array.from(document.querySelectorAll('table[data-field-settings-group]')).find(function(grid) {
+                return grid.dataset.fieldSettingsGroup === button.dataset.fieldSettingsGroup && prepareTable(grid);
+            }) || null;
         }
         var selector = button.getAttribute('data-field-settings-selector');
         if (selector === '[data-report-primary-columns]' || selector === '[data-report-execution-summary]') {
@@ -279,7 +288,7 @@
 
     function extraColumns(table) {
         // Explicit non-document grids stay single-tab even inside a sheet form.
-        if (['list', 'master', 'report'].includes(table.dataset?.wmsColumnContext)) return null;
+        if (['list', 'master', 'report', 'source'].includes(table.dataset?.wmsColumnContext)) return null;
         var body = table.closest?.('#wmsDocumentBody');
         var form = table.closest?.('form[data-sheet-form],form.doc-form,#sales-quote-form,#shipmentForm');
         if (!form && table.matches?.('table[data-sheet-lines],table[data-wms-doc-primary-grid]')) form = body;
@@ -332,6 +341,16 @@
             var linked = name === 'auto_push_requisition' && named?.checked;
             var inactive = name === 'department_id' && named?.selectedOptions?.[0]?.disabled && named.value;
             var reason = linked ? '已勾选联动出库，必须显示' : inactive ? '已选部门停用，请重新选择' : required ? '必填信息，必须显示' : '';
+            // Required business fields are not necessarily marked required in read mode.
+            if (!safe && !reason) {
+                if (/^(单据编号|单号|订单号|编号)/.test(original)) reason = '用于识别当前单据';
+                else if (/日期$/.test(original)) reason = '用于核对单据业务日期';
+                else if (original === '供应商' || original === '退货客户') reason = '办理时需核对往来单位';
+                else if (original.includes('有客供料时必填')) reason = '客供料须指定客户';
+                else if (/仓库|库位/.test(original)) reason = '用于核对库存归属';
+                else if (/来源|业务类型/.test(original)) reason = '决定单据办理方式和来源';
+                else reason = '单据识别或办理所需';
+            }
             var locked = !safe || !!reason;
             var isFooter = name === 'remark' || name === 'notes' || /^(制单人|操作人|审核人|审核时间|创建人|创建时间|修改人|修改时间)[：:]?$/.test(original);
             add(isFooter ? foot : head, node, label, (isFooter ? 'foot:' : 'head:') +
@@ -476,7 +495,7 @@
             '<div class="wms-field-settings__scope" data-fs-scope id="wmsFieldSettingsScope"></div>' +
             '<div class="wms-field-settings__tools"><input class="wms-field-settings__search" data-fs-search aria-label="搜索字段名称" placeholder="请输入字段名称"><button class="wms-field-settings__btn" type="button" data-fs-locate>定位</button></div>' +
             '<div class="wms-field-settings__content">' +
-            '<div class="wms-field-settings__panel" data-fs-panel="detail"><div class="wms-field-settings__table-wrap"><table class="wms-field-settings__table"><thead><tr><th style="width:52px">序号</th><th>字段名称</th><th>显示名称</th><th style="width:66px">显示</th></tr></thead><tbody data-fs-body></tbody></table><div class="wms-field-settings__empty" data-fs-empty hidden>当前区域暂无可设置字段</div></div>' +
+            '<div class="wms-field-settings__panel" data-fs-panel="detail"><div class="wms-field-settings__table-wrap"><table class="wms-field-settings__table" data-disable-field-settings="true"><thead><tr><th style="width:52px">序号</th><th>字段名称</th><th>显示名称</th><th style="width:66px">显示</th></tr></thead><tbody data-fs-body></tbody></table><div class="wms-field-settings__empty" data-fs-empty hidden>当前区域暂无可设置字段</div></div>' +
             '<div class="wms-field-settings__move"><button type="button" data-fs-move="top" title="置顶" aria-label="字段置顶">⇈</button><button type="button" data-fs-move="up" title="上移" aria-label="字段上移">↑</button><button type="button" data-fs-move="down" title="下移" aria-label="字段下移">↓</button><button type="button" data-fs-move="bottom" title="置底" aria-label="字段置底">⇊</button></div></div>' +
             '</div>' +
             '<div class="wms-field-settings__options" data-fs-options hidden></div>' +
@@ -493,8 +512,10 @@
                     options: {...activeController.adapterOptions}
                 });
             } else {
-                if (dirty.detail) save(activeController);
-                if (activeController.regions && Object.keys(dirty).some(function(part){return part !== 'detail';})) saveRegions(activeController);
+                (activeController.targets || [activeController]).forEach(function(draft) {
+                    if (draft.regionDirty.detail) save(draft);
+                    if (draft.regions && Object.keys(draft.regionDirty).some(function(part){return part !== 'detail';})) saveRegions(draft);
+                });
             }
         } closeFieldSettings(host); });
         document.addEventListener('keydown', function(event) {
@@ -628,11 +649,24 @@
     function open(button) {
         var table = findGrid(button);
         if (!table) { if (window.showToast) showToast('当前页面没有可设置的明细栏目', 'warning'); return; }
-        var columns = columnsOf(table);
-        activeController = { table: table, columns: columns, state: readState(table, columns), orderIntent: false };
-        if (table.dataset && table.dataset.dynamicDetailColumnsReady === 'true') {
-            activeController.state.order = Array.from(table.querySelectorAll('thead th[data-column-key]')).map(function(th) { return th.dataset.columnKey; });
+        // Each table edits its own working copy. Switching targets cannot save or reset a draft.
+        var tables = [table];
+        var group = button.dataset?.fieldSettingsGroup;
+        if (group) {
+            document.querySelectorAll('table[data-field-settings-group]').forEach(function(candidate) {
+                if (candidate !== table && candidate.dataset.fieldSettingsGroup === group && prepareTable(candidate)) tables.push(candidate);
+            });
         }
+        var targets = tables.map(function(grid) {
+            var columns = columnsOf(grid);
+            var draft = { table: grid, columns: columns, state: readState(grid, columns), orderIntent: false, regionDirty: {} };
+            if (grid.dataset?.dynamicDetailColumnsReady === 'true') {
+                draft.state.order = Array.from(grid.querySelectorAll('thead th[data-column-key]')).map(function(th) { return th.dataset.columnKey; });
+            }
+            return draft;
+        });
+        activeController = targets[0];
+        if (targets.length > 1) targets.forEach(function(draft) { draft.targets = targets; });
         showController(button);
     }
 
@@ -676,9 +710,9 @@
     function showController(button) {
         var modal = ensureModal();
         activeController.tab = 'detail';
-        activeController.regionDirty = {};
+        activeController.regionDirty ||= {};
         activeController.regions = activeController.adapter ? null : extraColumns(activeController.table);
-        if (activeController.regions) activeController.regionDraft = extraState(activeController.table, activeController.regions);
+        if (activeController.regions && !activeController.regionDraft) activeController.regionDraft = extraState(activeController.table, activeController.regions);
         var detailTab = modal.querySelector('[data-fs-tab=detail]');
         if (detailTab) detailTab.textContent = activeController.regions ? '明细' : '栏目';
         var hint = modal.querySelector('.wms-field-settings__hint');
@@ -702,11 +736,30 @@
                     (activeController.regions ? '当前单据' : '当前表格');
             }
             target.textContent = '当前设置：' + name;
+            var targets = activeController.targets;
+            if (targets) {
+                var picker = document.createElement('select');
+                picker.setAttribute('aria-label', '选择设置表格');
+                picker.dataset.fsTarget = '';
+                targets.forEach(function(draft, index) {
+                    var caption = draft.table.dataset.fieldSettingsCaption || (draft.regions ? '单据明细' : draft.table.id);
+                    picker.add(new Option(caption, String(index), false, draft === activeController));
+                });
+                picker.addEventListener('change', function() {
+                    activeController = targets[Number(picker.value)];
+                    showController(button);
+                    target.querySelector('[data-fs-target]').focus();
+                });
+                target.textContent = '当前设置：';
+                target.appendChild(picker);
+            }
         }
         var dialogParent = button.closest('.modal.show') || document.body;
         if (modal.parentElement !== dialogParent) dialogParent.appendChild(modal);
         modal.querySelector('[data-fs-search]').value = '';
-        modal.querySelector('[data-fs-tab="detail"]').click();
+        var fieldsOnly = activeController.regions && !activeController.columns?.length;
+        if (detailTab) detailTab.hidden = !!fieldsOnly;
+        modal.querySelector(fieldsOnly ? '[data-fs-tab="head"]' : '[data-fs-tab="detail"]').click();
         var move = modal.querySelector('.wms-field-settings__move');
         if (move) move.hidden = (!!activeController.adapter && !activeController.adapter.allowOrder) || activeController.table?.dataset?.wmsColumnLayout === 'grouped';
         renderAdapterOptions(modal);
@@ -725,23 +778,32 @@
         var grid = body.querySelector('table[data-sheet-lines],table[data-wms-doc-primary-grid]') || body.querySelector('table#materialTable,table#docTable,table#adjustmentTable,table#openingGrid,table#openingStockReadTable,table#mrpRequirements');
         grid ||= body.querySelector('form[data-sheet-form][data-wms-doc-fields-only]');
         if (!grid || grid.dataset.disableFieldSettings === 'true' || !prepareTable(grid)) return;
-        // Keep established entry points; add a shared entry when the read page or form has none.
-        var native = Array.from(body.querySelectorAll('button,a')).find(function(el) {
-            return el.getClientRects().length && (el.id === 'columnSettingsBtn'
-                || ['字段设置','栏目设置'].includes((el.textContent || '').replace(/\s+/g,'')))
-                && findGrid(el) === grid;
-        });
-        var button = heading.querySelector('[data-wms-sheet-field-settings]');
+        // Hidden iframes have no layout boxes. The stable grid and control IDs are the source of truth.
+        var button = document.querySelector('[data-wms-sheet-field-settings]') || document.getElementById('columnSettingsBtn');
+        if (!button && grid.id) {
+            button = Array.from(body.querySelectorAll('button[data-field-settings-table]')).find(function(el) {
+                return el.dataset.fieldSettingsTable === grid.id && !el.closest('.modal,dialog');
+            });
+        }
         if (!button) {
             button = document.createElement('button');
             button.type = 'button';
-            button.className = 'btn btn-sm btn-outline-secondary';
-            button.dataset.wmsSheetFieldSettings = '';
             button.textContent = '栏目设置';
-            heading.appendChild(button);
         }
-        button.hidden = !!native;
+        button.classList.remove('dropdown-item');
+        button.classList.add('btn', 'btn-sm', 'btn-outline-secondary');
+        button.dataset.wmsSheetFieldSettings = '';
+        button.dataset.fieldSettingsGroup = 'sheet';
         button._wmsFieldSettingsGrid = grid;
+        if (grid.id) button.dataset.fieldSettingsTable = grid.id;
+        var actions = document.getElementById('wmsDocumentActions');
+        var parent = actions || heading;
+        if (button.parentElement !== parent) {
+            var item = button.closest('li');
+            if (actions) actions.insertBefore(button, actions.querySelector(':scope > [data-doc-more]'));
+            else heading.appendChild(button);
+            if (item && !item.children.length) item.remove();
+        }
     }
 
     const configurableWorkbenchSections = new Map([
@@ -792,13 +854,16 @@
             table.dataset.mobileLiveTable = '';
             table.dataset.disableAutoResize = 'true';
             table.dataset.wmsWorkbenchReady = 'true';
+            table.dataset.fieldSettingsGroup = 'ai-workbench';
+            table.dataset.fieldSettingsCaption = labels[0];
+            if (document.querySelector('button[data-field-settings-group="ai-workbench"]')) return;
             const toolbar = document.createElement('div');
             toolbar.className = 'd-flex p-2 no-print';
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'btn btn-outline-secondary btn-sm';
             button.dataset.fieldSettingsTable = table.id;
-            button.setAttribute('aria-label', labels[0] + '栏目设置');
+            button.dataset.fieldSettingsGroup = 'ai-workbench';
             button.textContent = '栏目设置';
             toolbar.appendChild(button);
             const wrapper = table.closest('.table-responsive') || table;
@@ -808,6 +873,8 @@
 
     function initializeTables(scope) {
         scope = scope?.querySelectorAll ? scope : document;
+        // A standalone sheet (e.g. project BOM) owns its columns via openAdapter.
+        if (document.body?.dataset?.wmsFieldSettingsAdapterOnly !== undefined) return;
         mountWorkbenchTables(scope);
         scope.querySelectorAll('table').forEach(function(table) {
             if (table.dataset && table.dataset.disableFieldSettings === 'true') return;

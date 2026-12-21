@@ -124,14 +124,14 @@ async function loadWorkbench() {
             html += `
                 <div class="card mb-3" data-wms-ai-workbench-section="${escapeHtml(section.key)}">
                     <div class="card-header py-2">
-                        <div class="d-flex justify-content-between align-items-center">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                             <div>
                                 <i class="bi ${icon}"></i>
                                 <span class="fw-semibold ms-1">${escapeHtml(section.title)}</span>
                                 <span class="badge ${badgeClass} ms-2">${escapeHtml(section.count)}</span>
                             </div>
-                            <a class="btn btn-outline-secondary btn-sm" href="${safeJumpUrl(section.jump_url)}" target="_blank" rel="noopener">
-                                <i class="bi bi-arrow-up-right-square"></i> 查看全部
+                            <a class="btn btn-outline-secondary btn-sm" aria-label="查看全部${escapeHtml(section.title)}" href="${safeJumpUrl(section.jump_url)}" target="_blank" rel="noopener">
+                                <i class="bi bi-arrow-up-right-square"></i> 查看全部${escapeHtml(section.title)}
                             </a>
                         </div>
                         ${section.metric_scope ? '<div class="text-muted small mt-1"><i class="bi bi-info-circle"></i> 口径：' + escapeHtml(section.metric_scope) + ' | 范围：' + escapeHtml(section.time_range || '') + '</div>' : ''}
