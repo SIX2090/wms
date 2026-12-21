@@ -497,7 +497,10 @@ def register_transfer_routes(app):
                 check_device_quantity(item.material, request.form.get('quantity', item.quantity))
             except ValueError as error:
                 return api_error(str(error))
-            quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), item.quantity))
+            from services.warehouse_stock_service import _recorded_quantity_matches
+            requested = parse_float_value(request.form.get('quantity'), item.quantity)
+            quantity = (item.quantity if _recorded_quantity_matches(requested, item.quantity)
+                        else round_to_2_decimals(requested))
             show_price = price_dimension_enabled()
             if quantity <= 0:
                 return api_error('数量必须大于0')
@@ -512,9 +515,14 @@ def register_transfer_routes(app):
             if not allow_negative_stock() and not is_stock_sufficient(available, required):
                 return api_error(f'物料 {item.material.code} 在 {warehouse.name} 库存不足，当前库存：{available}，本单合计需求：{required}')
 
-            if show_price or item.quantity != quantity:
-                item.price = (round_to_2_decimals(parse_float_value(request.form.get('price'), item.price or 0))
-                              if show_price else item.price or 0)
+            # 同量同价只改备注时，保留未知值和原金额。显式零价与未提交价格分开。
+            price = item.price
+            if show_price and request.form.get('price') not in (None, ''):
+                entered = parse_float_value(request.form.get('price'), item.price)
+                if entered is not None and (price is None or not _recorded_quantity_matches(entered, price)):
+                    price = round_to_2_decimals(entered)
+            if item.quantity != quantity or price != item.price:
+                item.price = price or 0
                 item.amount = round_money_product(quantity, item.price)
             item.quantity = quantity
             if 'remark' in request.form:
