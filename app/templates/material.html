@@ -32,7 +32,7 @@
                         </a>
                     </li>
                     <li>
-                        <a class="dropdown-item" href="{{ url_for('export_material', search=request.args.get('search', ''), stock_filter=stock_filter, location_filter=location_filter or None, category_id=category_id or None, status=status_filter, sort=sort_by, order=sort_order, per_page=per_page) }}">
+                        <a class="dropdown-item" href="{{ url_for('export_material', search=request.args.get('search', ''), search_scope='all' if not category_id else None, stock_filter=stock_filter, location_filter=location_filter or None, category_id=category_id or None, status=status_filter, sort=sort_by, order=sort_order, per_page=per_page) }}">
                             <i class="bi bi-download me-2"></i>导出当前筛选
                         </a>
                     </li>
@@ -363,7 +363,7 @@
                 <ul class="pagination justify-content-center mb-0">
                     {% if pagination.has_prev %}
                     <li class="page-item">
-                        <a class="page-link" href="{{ url_for('material_list', page=pagination.prev_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), category_id=category_id, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">上一页</a>
+                        <a class="page-link" href="{{ url_for('material_list', page=pagination.prev_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), search_scope='all' if not category_id else None, category_id=category_id or None, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">上一页</a>
                     </li>
                     {% else %}
                     <li class="page-item disabled">
@@ -379,7 +379,7 @@
                             </li>
                             {% else %}
                             <li class="page-item">
-                                <a class="page-link" href="{{ url_for('material_list', page=page_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), category_id=category_id, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">{{ page_num }}</a>
+                                <a class="page-link" href="{{ url_for('material_list', page=page_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), search_scope='all' if not category_id else None, category_id=category_id or None, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">{{ page_num }}</a>
                             </li>
                             {% endif %}
                         {% else %}
@@ -391,7 +391,7 @@
 
                     {% if pagination.has_next %}
                     <li class="page-item">
-                        <a class="page-link" href="{{ url_for('material_list', page=pagination.next_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), category_id=category_id, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">下一页</a>
+                        <a class="page-link" href="{{ url_for('material_list', page=pagination.next_num, per_page=per_page, sort=sort_by, order=sort_order, search=request.args.get('search', ''), search_scope='all' if not category_id else None, category_id=category_id or None, stock_filter=stock_filter, location_filter=location_filter or None, status=status_filter, embedded=request.args.get('embedded')) }}">下一页</a>
                     </li>
                     {% else %}
                     <li class="page-item disabled">

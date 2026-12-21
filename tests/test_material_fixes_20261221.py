@@ -32,6 +32,24 @@ def test_catalog_global_keyword(category_case):
         assert 'name="embedded"' in res.text
 
 
+def test_global_keyword_page_and_export(category_case):
+    client, parent, child = category_case
+    w.db.session.add_all([w.Material(code=f'NAV-{i:02}', name=f'跨页{i}', category_id=child)
+                          for i in range(10)])
+    w.db.session.commit()
+    query = dict(category_id=child, search='NAV-', search_scope='all', per_page=10, sort='code', order='asc')
+    html = client.get('/material', query_string=query, follow_redirects=True).text
+    links = [a['href'] for t, a in Elements(html).tags if t == 'a' and 'href' in a]
+    page = next(url for url in links if 'page=2' in url and '/material?' in url)
+    export = next(url for url in links if '/material/export?' in url)
+    for url in (page, export):
+        assert 'search_scope=all' in url and 'category_id=' not in url
+    assert 'NAV-PARENT' in client.get(page).text.split('<tbody>')[1].split('</tbody>')[0]
+    for response in (client.get(export), client.get('/material/export', query_string=query)):
+        rows = list(load_workbook(BytesIO(response.data)).active.values)[1:]
+        assert len(rows) == 12 and 'NAV-PARENT' in {row[0] for row in rows}
+
+
 @pytest.mark.parametrize('word', ['%', '_'])
 def test_literal_search_export(word):
     client = _client()
