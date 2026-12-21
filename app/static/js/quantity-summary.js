@@ -19,7 +19,8 @@
                 var input = cell.querySelector ? cell.querySelector('input') : null;
                 var raw = input ? input.value : ('value' in cell ? cell.value :
                     (cell.dataset && cell.dataset.value !== undefined ? cell.dataset.value : cell.textContent));
-                var value = Number(String(raw).trim());
+                var preview = WMS.reviewedQuantity?.(input || cell);
+                var value = Number(String(preview ?? raw).trim());
                 if (Number.isFinite(value)) total += value;
             });
             var output = summary.querySelector('[data-quantity-value]');

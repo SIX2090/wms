@@ -67,3 +67,25 @@ assert.equal(output.textContent, '2.50', 'cancelled cell editor uses its restore
 rows = []; formEvents.reset();
 assert.equal(output.textContent, '0.00', 'reset/clear');
 console.log('before-save quantity lifecycle passed: ' + id);
+const handlers = {};
+document.addEventListener = function(name, callback) { handlers[name] = callback; };
+window.showToast = function(message) { assert.match(message, /3.125 → 3.13/); };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../app/static/js/entry-precision.js'), 'utf8'), context);
+rows = [row('A', '3.125'), row('B', '3.125')];
+for (const line of rows) {
+    const field = line.quantity;
+    field.name = 'quantity';
+    field.step = '0.01';
+    field.matches = selector => selector.includes('input[type="number"]');
+    field.closest = () => null;
+    field.hasAttribute = () => false;
+    handlers.change({target:field});
+}
+events.change();
+assert.equal(output.textContent, '6.26', 'sum the two independently reviewed quantities');
+rows[1].quantity.value = '1.2';
+events.input();
+assert.equal(output.textContent, '4.33', 'edited value invalidates an earlier preview');
+rows = [row('A', '3.125', true)];
+observer();
+assert.equal(output.textContent, '3.125', 'unaltered historical quantity stays exact');

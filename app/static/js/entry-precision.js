@@ -32,6 +32,13 @@
         });
     }
 
+    // 保留原输入供服务端判断整台和来源，合计使用逐行已提示的值。
+    const reviewed = new WeakMap();
+    global.WMS.reviewedQuantity = function(input) {
+        const last = reviewed.get(input);
+        return last && last.raw === input.value ? last.rounded : undefined;
+    };
+
     // 只在经办人改动数值时提示。原单回填、反提交、百分比和编码均不参与。
     function previewEntryDecimal(event) {
         const input = event.target;
@@ -70,6 +77,12 @@
         }
         input.title = message;
         // Preserve raw device inputs and negative values for the existing business checks.
+        if (quantity && Number(original) >= 0) {
+            if (!reviewed.has(input)) {
+                input.addEventListener?.('input', () => reviewed.delete(input), {once:true});
+            }
+            reviewed.set(input, {raw:original, rounded:formatted});
+        }
         if (quantity && input.step === '0.01') {
             // Let the server see the exact original before device and source checks.
             input.step = 'any';
