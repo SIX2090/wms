@@ -31,7 +31,7 @@ object CrashReporter {
     /** 待上报文件保留上限，超出删最旧，防反复崩溃 + 长期离线把文件越积越多。 */
     private const val MAX_PENDING_FILES = 20
 
-    private val gson = Gson()
+    private val gson = com.factory.wms.data.api.WmsGson.instance
 
     /**
      * 把一次崩溃另存为结构化 JSON 待上报文件（`crash/pending_<ts>.json`）。

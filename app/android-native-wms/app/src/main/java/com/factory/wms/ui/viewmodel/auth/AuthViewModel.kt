@@ -28,7 +28,17 @@ data class AuthUiState(
     val isRestoringSession: Boolean = false
 )
 
-class AuthViewModel(application: Application) : AndroidViewModel(application) {
+class AuthViewModel internal constructor(
+    application: Application,
+    private val performLogout: suspend (Long?) -> Boolean
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(application, WmsRepository(application))
+
+    private constructor(application: Application, repository: WmsRepository) : this(
+        application,
+        performLogout = { generation -> repository.logout(generation) }
+    )
 
     private val repository = WmsRepository(application)
 
@@ -101,13 +111,19 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Observe 401 unauthorized events from the token interceptor
         viewModelScope.launch {
-            // 登出清理同样兜底：清理失败不能杀进程（用户已处于下台状态）。
-            try {
-                AuthEventBus.unauthorizedEvents.collect { generation ->
-                    if (repository.logout(generation)) _uiState.value = AuthUiState()
+            // 登出清理兜底放在 collect 内部：单次异常不能永久终止后续 401 监听，CancellationException 透传。
+            AuthEventBus.unauthorizedEvents.collect { generation ->
+                try {
+                    if (performLogout(generation)) {
+                        refreshJob?.cancel()
+                        refreshJob = null
+                        _uiState.value = AuthUiState()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("AuthVM", "401 登出处理异常（已忽略，继续监听）: ${e.message}")
                 }
-            } catch (e: Exception) {
-                android.util.Log.w("AuthVM", "401 登出处理异常（已忽略）: ${e.message}")
             }
         }
     }
@@ -176,10 +192,20 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun logout() {
-        viewModelScope.launch {
-            repository.logout()
-            _uiState.value = AuthUiState()
+    private var logoutJob: kotlinx.coroutines.Job? = null
+
+    fun logout(onComplete: () -> Unit = {}) {
+        if (logoutJob?.isActive == true) return
+        refreshJob?.cancel()
+        refreshJob = null
+        logoutJob = viewModelScope.launch {
+            try {
+                performLogout(null)
+            } finally {
+                _uiState.value = AuthUiState()
+                logoutJob = null
+                onComplete()
+            }
         }
     }
 

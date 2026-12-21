@@ -216,7 +216,7 @@ fun ScanScreenBase(
     // AI-MOB-CONTINUOUS-SCAN-01：连续扫描的已扫条数与最近一次条码。
     // 计数在弹窗内不自行维护（弹窗只负责"扫到"），由本层持有 —— 这样
     // 顶部"已扫 N 件"的 N 与清单行数口径一致（清空清单时应一并复位）。
-    var continuousScanCount by remember { mutableStateOf(0) }
+    var continuousScanCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var lastScannedCode by remember { mutableStateOf<String?>(null) }
     // AI-MOB-SCAN-UX-01：扫码后的物料校验是挂起调用（要判成功/失败给不同反馈），
     // 用一个与组合生命周期绑定的 scope，弹窗关闭后自动取消，不会泄漏。
@@ -345,11 +345,12 @@ fun ScanScreenBase(
                     Text(message, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
-                if (scanState.undoLine != null && scanLines.isNotEmpty() && scanState.pendingSubmissionId == null &&
+                val undoLine = scanState.undoLine
+                if (undoLine != null && scanLines.isNotEmpty() && scanState.pendingSubmissionId == null &&
                     scanState.outboundQrSession == null && scanState.pendingQrRequestId == null) {
                     TextButton(onClick = viewModel::undoLastAddition,
                         enabled = !isLoading && quantityDrafts.isEmpty() && scanState.reviewProgress == null) {
-                        Text("撤销上次添加 · " + scanState.undoLine!!.material_code)
+                        Text("撤销上次添加 · ${undoLine.material_code}")
                     }
                 }
                 scanFeedback?.let { message ->
@@ -946,7 +947,7 @@ fun ScanScreenBase(
         // 同一镜头内按接收顺序查档。退出、遇到盘点重复或校验失败后，不能再自动追加排队的条码。
         val cameraScope = rememberCoroutineScope()
         val scanQueue = remember { Mutex() }
-        var pendingScans by remember { mutableStateOf(0) }
+        var pendingScans by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         ScannerDialog(
             onDismiss = { if (pendingScans == 0) showCameraScanner = false },
             onManualInput = { if (pendingScans == 0) { showCameraScanner = false; onShowScanner() } },

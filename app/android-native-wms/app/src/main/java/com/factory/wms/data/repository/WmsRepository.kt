@@ -307,7 +307,7 @@ class WmsRepository(
     internal fun stocktakeDraftKey(): String {
         val owner = RetrofitClient.sessionSnapshot()
         check(owner.ownerServer != null && owner.userId != null && !owner.token.isNullOrBlank()) { "请先使用原账号登录后恢复盘点" }
-        val scope = Gson().toJson(listOf(owner.ownerServer, owner.userId, "stocktake"))
+        val scope = com.factory.wms.data.api.WmsGson.instance.toJson(listOf(owner.ownerServer, owner.userId, "stocktake"))
         return "stocktake_edit_" + java.security.MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
@@ -316,7 +316,7 @@ class WmsRepository(
         requireDataStore {
             context.dataStore.edit {
                 if (draft.lines.isEmpty()) it.remove(stringPreferencesKey(key))
-                else it[stringPreferencesKey(key)] = Gson().toJson(draft)
+                else it[stringPreferencesKey(key)] = com.factory.wms.data.api.WmsGson.instance.toJson(draft)
             }
         }
     }
@@ -328,7 +328,7 @@ class WmsRepository(
 
     suspend fun loadStocktakeDraft(key: String = stocktakeDraftKey()): StocktakeDraft? {
         val json = requireDataStore { context.dataStore.data.first()[stringPreferencesKey(key)] } ?: return null
-        val draft = Gson().fromJson(json, StocktakeDraft::class.java)
+        val draft = com.factory.wms.data.api.WmsGson.instance.fromJson(json, StocktakeDraft::class.java)
         check(draft != null && quantityDraftsAreValid(draft.quantityDrafts)) { "盘点数量输入无法安全恢复，请保留原草稿核对" }
         return draft
     }
@@ -341,7 +341,7 @@ class WmsRepository(
         }.getOrDefault(false)
 
     private fun digestEditDraftScope(parts: List<String>): String {
-        val scope = Gson().toJson(parts)
+        val scope = com.factory.wms.data.api.WmsGson.instance.toJson(parts)
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -437,7 +437,7 @@ class WmsRepository(
                     if (it[draftKey] == null && session.generation == RetrofitClient.sessionSnapshot().generation) {
                         draftOwnerProof(session)?.let { owner -> it[ownerKey] = owner }
                     }
-                    it[draftKey] = Gson().toJson(draft)
+                    it[draftKey] = com.factory.wms.data.api.WmsGson.instance.toJson(draft)
                 }
             }
         }
@@ -464,7 +464,7 @@ class WmsRepository(
             context.dataStore.data.first()[stringPreferencesKey(key)]
         } ?: return null
         return try {
-            Gson().fromJson(json, ScanEditDraft::class.java)?.let { sanitizeEditDraft(it) }
+            com.factory.wms.data.api.WmsGson.instance.fromJson(json, ScanEditDraft::class.java)?.let { sanitizeEditDraft(it) }
         } catch (e: Exception) {
             android.util.Log.w("WmsRepo", "读取改单草稿失败，按无草稿处理: ${e.message}")
             null
@@ -557,7 +557,7 @@ class WmsRepository(
         return withDataStoreFallback("account-$instance") {
             context.dataStore.edit { prefs ->
                 if (prefs[key] == null) prefs[key] = currentScope?.takeIf { it == fallback } ?: "account-$instance"
-            }[key]!!
+            }[key] ?: fallback
         }
     }
 
@@ -588,7 +588,7 @@ class WmsRepository(
                     it[KEY_USERNAME] = username
                     it[KEY_ROLE] = role
                     if (capabilities != null) {
-                        it[KEY_CAPABILITIES] = Gson().toJson(capabilities)
+                        it[KEY_CAPABILITIES] = com.factory.wms.data.api.WmsGson.instance.toJson(capabilities)
                     } else {
                         it.remove(KEY_CAPABILITIES)
                     }
@@ -648,7 +648,7 @@ class WmsRepository(
         } ?: return null
         return runCatching {
             val type = object : com.google.gson.reflect.TypeToken<Map<String, Boolean>>() {}.type
-            Gson().fromJson<Map<String, Boolean>>(json, type)
+            com.factory.wms.data.api.WmsGson.instance.fromJson<Map<String, Boolean>>(json, type)
         }.getOrNull()
     }
 
@@ -662,7 +662,7 @@ class WmsRepository(
                     if (generation != RetrofitClient.sessionSnapshot().generation) return@edit
                     if (!profile.role.isNullOrBlank()) it[KEY_ROLE] = profile.role
                     if (profile.capabilities != null) {
-                        it[KEY_CAPABILITIES] = Gson().toJson(profile.capabilities)
+                        it[KEY_CAPABILITIES] = com.factory.wms.data.api.WmsGson.instance.toJson(profile.capabilities)
                     }
                 }
             }
@@ -706,7 +706,7 @@ class WmsRepository(
             } else {
                 val errorMsg = try {
                     val errorBody = response.errorBody()?.string()
-                    com.google.gson.Gson().fromJson(errorBody, ApiEnvelope::class.java)?.displayMessage()
+                    com.factory.wms.data.api.WmsGson.instance.fromJson(errorBody, ApiEnvelope::class.java)?.displayMessage()
                 } catch (_: Exception) { null }
                 Result.failure(Exception(errorMsg ?: "登录失败 (${response.code()})"))
             }
@@ -823,7 +823,7 @@ class WmsRepository(
         val session = RetrofitClient.sessionSnapshot()
         // Legacy cache rows have no ownership. Leave them untouched and never reuse them.
         val cacheKey = if (session.ownerServer != null && session.userId != null && !session.token.isNullOrBlank()) {
-            val identity = Gson().toJson(listOf(session.ownerServer, session.userId, warehouseCode?.trim(), code))
+            val identity = com.factory.wms.data.api.WmsGson.instance.toJson(listOf(session.ownerServer, session.userId, warehouseCode?.trim(), code))
             "scoped:" + java.security.MessageDigest.getInstance("SHA-256")
                 .digest(identity.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         } else null
@@ -902,7 +902,7 @@ class WmsRepository(
         check(session.ownerServer != null && session.userId != null && !session.token.isNullOrBlank()) {
             "无法核实原账号，请重新登录后重试；当前内容已保留"
         }
-        val owner = Gson().toJson(listOf(session.ownerServer, session.userId))
+        val owner = com.factory.wms.data.api.WmsGson.instance.toJson(listOf(session.ownerServer, session.userId))
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(owner.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         return "native_write_${digest}_"
@@ -916,7 +916,7 @@ class WmsRepository(
         val prefix = nativeWritePrefix(session)
         return requireDataStore { context.dataStore.data.first() }.asMap().filterKeys {
             it.name.startsWith(prefix)
-        }.values.map { Gson().fromJson(it as String, PendingNativeWrite::class.java) }
+        }.values.map { com.factory.wms.data.api.WmsGson.instance.fromJson(it as String, PendingNativeWrite::class.java) }
             .sortedBy { it.createdAt }
     }
 
@@ -927,7 +927,7 @@ class WmsRepository(
         requireDataStore {
             context.dataStore.edit { preferences ->
                 check(session.generation == RetrofitClient.sessionSnapshot().generation) { "账号已变化，请保留内容并重新进入本页" }
-                val existing = preferences[key]?.let { Gson().fromJson(it, PendingNativeWrite::class.java) }
+                val existing = preferences[key]?.let { com.factory.wms.data.api.WmsGson.instance.fromJson(it, PendingNativeWrite::class.java) }
                 if (existing != null) {
                     check(existing.operation == operation && existing.requestId.isNotBlank() && existing.payloadJson.isNotBlank()) {
                         "原提交记录不完整，请保留内容并联系维护人员核对"
@@ -939,7 +939,7 @@ class WmsRepository(
                 }
                 if (intent == null) {
                     intent = PendingNativeWrite(operation, preferredId ?: newRequestId(), payloadJson)
-                    preferences[key] = Gson().toJson(intent)
+                    preferences[key] = com.factory.wms.data.api.WmsGson.instance.toJson(intent)
                 }
             }
         }
@@ -952,10 +952,10 @@ class WmsRepository(
         val key = nativeWriteKey(session, intent.operation)
         requireDataStore {
             context.dataStore.edit { preferences ->
-                val current = preferences[key]?.let { Gson().fromJson(it, PendingNativeWrite::class.java) }
+                val current = preferences[key]?.let { com.factory.wms.data.api.WmsGson.instance.fromJson(it, PendingNativeWrite::class.java) }
                 if (current?.requestId == intent.requestId) {
                     if (responseJson == null) preferences.remove(key)
-                    else preferences[key] = Gson().toJson(intent.copy(responseJson = responseJson))
+                    else preferences[key] = com.factory.wms.data.api.WmsGson.instance.toJson(intent.copy(responseJson = responseJson))
                 }
             }
         }
@@ -971,12 +971,12 @@ class WmsRepository(
         try {
             ensureSession()
             val session = RetrofitClient.sessionSnapshot()
-            val intent = prepareNativeWrite(session, operation, Gson().toJson(payload), preferredId)
+            val intent = prepareNativeWrite(session, operation, com.factory.wms.data.api.WmsGson.instance.toJson(payload), preferredId)
             val result = call(session, intent.requestId, intent.payloadJson)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             check(session.generation == RetrofitClient.sessionSnapshot().generation) { "账号已变化，原请求已保留，请用原账号核实" }
             if (result.isSuccess) {
-                val receipt = if (keepSuccessReceipt) Gson().toJson(result.getOrThrow()) else null
+                val receipt = if (keepSuccessReceipt) com.factory.wms.data.api.WmsGson.instance.toJson(result.getOrThrow()) else null
                 finishNativeWrite(session, intent, receipt)
             } else if (result.exceptionOrNull() is OfflineQueuedException ||
                 (result.exceptionOrNull() as? BusinessException)?.safeToEdit == true) finishNativeWrite(session, intent)
@@ -1007,7 +1007,7 @@ class WmsRepository(
             val intent = pendingNativeWrites().singleOrNull { it.requestId == requestId }
                 ?: return@withContext Result.failure(BusinessException("原请求不属于当前账号，或已核实，请刷新"))
             val boundApi = RetrofitClient.apiServiceFor(session)
-            val gson = Gson()
+            val gson = com.factory.wms.data.api.WmsGson.instance
             val result: Result<Any> = when {
                 intent.operation == "stocktake" -> safeCall { boundApi.submitStocktake(intent.requestId, gson.fromJson(intent.payloadJson, StocktakeRequest::class.java)) }
                 intent.operation == "opening_stock" -> safeCall { boundApi.submitOpeningStock(intent.requestId, gson.fromJson(intent.payloadJson, OpeningStockRequest::class.java)) }
@@ -1114,7 +1114,7 @@ class WmsRepository(
 
     suspend fun submitStocktake(request: StocktakeRequest, requestId: String? = null): Result<SubmitResult> =
         nativeWrite("stocktake", request, requestId) { session, id, json ->
-            val frozen = Gson().fromJson(json, StocktakeRequest::class.java)
+            val frozen = com.factory.wms.data.api.WmsGson.instance.fromJson(json, StocktakeRequest::class.java)
             val delivery = SubmissionDelivery()
             submitWithOfflineFallback(PendingOperationEntity.TYPE_STOCKTAKE, frozen,
                 frozen.warehouseCode ?: frozen.warehouse, frozen.lines.size, "盘点", id, session, delivery) { api, key ->
@@ -1702,14 +1702,14 @@ class WmsRepository(
     ): Result<OpeningStockUpdateResult> {
         return nativeWrite("opening_stock_edit:$lineId", request) { session, id, json ->
             safeCall { RetrofitClient.apiServiceFor(session).updateOpeningStock(id, lineId,
-                Gson().fromJson(json, OpeningStockUpdateRequest::class.java)) }
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockUpdateRequest::class.java)) }
         }
     }
 
     suspend fun submitOpeningStock(request: OpeningStockRequest): Result<String> {
         return nativeWrite("opening_stock", request) { session, id, json ->
         try {
-            val response = RetrofitClient.apiServiceFor(session).submitOpeningStock(id, Gson().fromJson(json, OpeningStockRequest::class.java))
+            val response = RetrofitClient.apiServiceFor(session).submitOpeningStock(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockRequest::class.java))
             val result = handleResponse<SubmitResult>(response)
             result.fold(
                 onSuccess = {
@@ -1739,7 +1739,7 @@ class WmsRepository(
 
     suspend fun createInboundDraft(request: InboundDraftRequest): Result<InboundDraftResult> {
         return nativeWrite("inbound_draft", request) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).createInboundDraft(id, Gson().fromJson(json, InboundDraftRequest::class.java)) }
+            safeCall { RetrofitClient.apiServiceFor(session).createInboundDraft(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, InboundDraftRequest::class.java)) }
         }
     }
 
@@ -1751,7 +1751,7 @@ class WmsRepository(
      */
     suspend fun createVoiceOutDraft(request: VoiceOutDraftRequest): Result<VoiceOutDraftResult> {
         return nativeWrite("voice_out_draft:${request.dryRun}", request) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).voiceOutDraft(id, Gson().fromJson(json, VoiceOutDraftRequest::class.java)) }
+            safeCall { RetrofitClient.apiServiceFor(session).voiceOutDraft(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java)) }
         }
     }
 
@@ -1761,7 +1761,7 @@ class WmsRepository(
      */
     suspend fun understandVoiceIntent(text: String): Result<VoiceIntentResult> {
         return nativeWrite("voice_intent", VoiceIntentRequest(text)) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).voiceIntent(id, Gson().fromJson(json, VoiceIntentRequest::class.java)) }
+            safeCall { RetrofitClient.apiServiceFor(session).voiceIntent(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceIntentRequest::class.java)) }
         }
     }
 
@@ -1781,7 +1781,7 @@ class WmsRepository(
             fileName = file?.second, conversationId = conversationId)
         return nativeWrite("assistant_chat:$intentScope", payload) { session, id, json ->
             safeCall { RetrofitClient.apiServiceFor(session).assistantChat(id,
-                Gson().fromJson(json, AssistantChatRequest::class.java)) }
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, AssistantChatRequest::class.java)) }
         }
     }
 
@@ -1835,11 +1835,11 @@ class WmsRepository(
 
     /** 发送打印任务。结果未明时保留原请求，收到成功后允许另一次打印。 */
     suspend fun createPrintJob(request: PrintJobRequest): Result<Unit> {
-        val operation = "print:${Gson().toJson(request)}"
+        val operation = "print:${com.factory.wms.data.api.WmsGson.instance.toJson(request)}"
         return nativeWrite(operation, request, keepSuccessReceipt = false) { session, requestId, json ->
             safeCall {
                 RetrofitClient.apiServiceFor(session).createPrintJob(
-                    requestId, Gson().fromJson(json, PrintJobRequest::class.java)
+                    requestId, com.factory.wms.data.api.WmsGson.instance.fromJson(json, PrintJobRequest::class.java)
                 )
             }
         }
@@ -1897,7 +1897,7 @@ class WmsRepository(
         } else {
             val errorMsg = try {
                 val errorBody = response.errorBody()?.string()
-                Gson().fromJson(errorBody, ApiEnvelope::class.java)?.displayMessage()
+                com.factory.wms.data.api.WmsGson.instance.fromJson(errorBody, ApiEnvelope::class.java)?.displayMessage()
             } catch (_: Exception) { null }
             Result.failure(BusinessException(errorMsg ?: "请求失败 (${response.code()})",
                 safeToEdit = response.code() in listOf(400, 404, 422)))

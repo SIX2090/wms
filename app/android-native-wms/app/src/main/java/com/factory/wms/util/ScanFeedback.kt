@@ -158,12 +158,7 @@ object ScanFeedback {
         try {
             val vibrator = resolveVibrator(context) ?: return
             if (!vibrator.hasVibrator()) return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, repeat))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern, repeat)
-            }
+            vibrator.vibrate(VibrationEffect.createWaveform(pattern, repeat))
         } catch (e: Exception) {
             Log.w(TAG, "震动失败（可能未授予 VIBRATE 权限）", e)
         }

@@ -1665,9 +1665,10 @@ class ScanViewModel(
                 _uiState.value = state.copy(error = "请先扫描物料")
                 return@launch
             }
-            if (editDraftOperation != null) {
+            val draftOp = editDraftOperation
+            if (draftOp != null) {
                 val currentKey = try {
-                    repository.editDraftKey(editDraftOperation!!)
+                    repository.editDraftKey(draftOp)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

@@ -70,7 +70,7 @@ internal class AppUpdateManager(
     /** Called before queue warmup, so a surviving session cannot race replay. */
     fun recover() {
         File(directory, "update.apk.part").delete()
-        val parsedTarget = runCatching { UpdateRelease.parse(prefs.getString("target", "")!!) }.getOrNull()
+        val parsedTarget = runCatching { UpdateRelease.parse(prefs.getString("target", "").orEmpty()) }.getOrNull()
         if (parsedTarget != null && version >= parsedTarget.versionCode) {
             clearSession()
             apk.delete()

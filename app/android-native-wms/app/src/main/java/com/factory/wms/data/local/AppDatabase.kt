@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [MaterialEntity::class, OperationLogEntity::class, PendingOperationEntity::class],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -73,25 +73,33 @@ abstract class AppDatabase : RoomDatabase() {
                     return emptyList()
                 }
                 return db.rawQuery(
-                    "SELECT request_id, operation_type, payload_json, warehouse_code, " +
-                        "summary, status, attempt_count, last_error, created_at, updated_at " +
-                        ", * FROM pending_operations",
+                    "SELECT * FROM pending_operations",
                     null
                 ).use { c ->
                     val rows = mutableListOf<PendingOperationEntity>()
                     while (c.moveToNext()) {
+                        val reqIdx = c.getColumnIndexOrThrow("request_id")
+                        val typeIdx = c.getColumnIndexOrThrow("operation_type")
+                        val payloadIdx = c.getColumnIndexOrThrow("payload_json")
+                        val whIdx = c.getColumnIndexOrThrow("warehouse_code")
+                        val sumIdx = c.getColumnIndexOrThrow("summary")
+                        val statusIdx = c.getColumnIndexOrThrow("status")
+                        val attemptIdx = c.getColumnIndexOrThrow("attempt_count")
+                        val errIdx = c.getColumnIndexOrThrow("last_error")
+                        val createdIdx = c.getColumnIndexOrThrow("created_at")
+                        val updatedIdx = c.getColumnIndexOrThrow("updated_at")
                         rows.add(
                             PendingOperationEntity(
-                                requestId = c.getString(0),
-                                operationType = c.getString(1),
-                                payloadJson = c.getString(2),
-                                warehouseCode = if (c.isNull(3)) null else c.getString(3),
-                                summary = c.getString(4),
-                                status = c.getString(5),
-                                attemptCount = c.getInt(6),
-                                lastError = if (c.isNull(7)) null else c.getString(7),
-                                createdAt = c.getLong(8),
-                                updatedAt = c.getLong(9),
+                                requestId = c.getString(reqIdx),
+                                operationType = c.getString(typeIdx),
+                                payloadJson = c.getString(payloadIdx),
+                                warehouseCode = if (c.isNull(whIdx)) null else c.getString(whIdx),
+                                summary = c.getString(sumIdx),
+                                status = c.getString(statusIdx),
+                                attemptCount = c.getInt(attemptIdx),
+                                lastError = if (c.isNull(errIdx)) null else c.getString(errIdx),
+                                createdAt = c.getLong(createdIdx),
+                                updatedAt = c.getLong(updatedIdx),
                                 ownerServer = c.getColumnIndex("owner_server").takeIf { it >= 0 }?.let {
                                     if (c.isNull(it)) null else c.getString(it)
                                 },

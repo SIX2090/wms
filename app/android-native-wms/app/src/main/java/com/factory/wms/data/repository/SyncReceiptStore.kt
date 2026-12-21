@@ -10,7 +10,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 internal class SyncReceiptStore(private val context: Context) {
-    private val gson = Gson()
+    private val gson = com.factory.wms.data.api.WmsGson.instance
 
     private fun preferences(server: String, userId: Int): SharedPreferences {
         val owner = MessageDigest.getInstance("SHA-256").digest(server.toByteArray())

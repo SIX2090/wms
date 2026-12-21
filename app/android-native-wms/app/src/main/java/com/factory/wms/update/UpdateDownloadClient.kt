@@ -151,9 +151,14 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
                 } }
             }
             require(temporary.sha256() == release.sha256) { "更新包校验失败，请重新下载" }
-            java.nio.file.Files.move(temporary.toPath(), destination.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            try {
+                java.nio.file.Files.move(temporary.toPath(), destination.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(temporary.toPath(), destination.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
         } finally { temporary.delete() }
     }
 

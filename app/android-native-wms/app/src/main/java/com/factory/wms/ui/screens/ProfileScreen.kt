@@ -287,8 +287,9 @@ fun ProfileScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showLogoutDialog = false
-                    authViewModel.logout()
-                    onLogout()
+                    authViewModel.logout {
+                        onLogout()
+                    }
                 }) {
                     Text("确定退出", color = MaterialTheme.colorScheme.error)
                 }

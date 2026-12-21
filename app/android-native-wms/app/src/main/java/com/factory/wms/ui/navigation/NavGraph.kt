@@ -223,6 +223,34 @@ internal data class MobileCapabilities(
 }
 
 @Composable
+private fun PermissionDeniedPlaceholder(
+    title: String,
+    message: String,
+    onBack: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+            )
+            androidx.compose.material3.Button(onClick = onBack) {
+                Text("返回")
+            }
+        }
+    }
+}
+
+@Composable
 private fun UnavailableMobileRoute(message: String, navController: NavHostController, fallback: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(message, fallback) {
@@ -290,15 +318,13 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
     //   - 语音悬浮层、AI 双页面共用等跨路由共享场景，key 相同 → 实例相同，语义不变。
     val authViewModel: AuthViewModel = viewModel()
 
-    // AI-VOICE-OUT-F01：语音建单草稿预填出库页。
-    // 出库页消费后立即清空，避免重复累加。
-    var voicePrefillLines by remember { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
-    var voiceDraftOrderNo by remember { mutableStateOf<String?>(null) }
-    // AI-APP-FIX-507：识物结果"查该物料库存"CTA 预填查库存页
-    // （与 voicePrefillLines 同一套跨屏传值惯例，查库存页消费后即清空）
-    var stockQueryPrefillCode by remember { mutableStateOf<String?>(null) }
-
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val sessionKey = Triple(authState.isLoggedIn, authState.baseUrl, authState.username)
+    // AI-VOICE-OUT-F01：语音建单草稿预填出库页（绑定会话，切账号/登出自动清零）。
+    var voicePrefillLines by remember(sessionKey) { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
+    var voiceDraftOrderNo by remember(sessionKey) { mutableStateOf<String?>(null) }
+    // AI-APP-FIX-507：识物结果"查该物料库存"CTA 预填查库存页（绑定会话，切账号/登出自动清零）。
+    var stockQueryPrefillCode by remember(sessionKey) { mutableStateOf<String?>(null) }
     var homeWarehouseId by androidx.compose.runtime.saveable.rememberSaveable(
         authState.isLoggedIn, authState.baseUrl, authState.username
     ) { mutableStateOf<String?>(null) }
@@ -358,7 +384,7 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     if (showBottomBar) {
                         WmsBottomBar(
                             currentRoute = currentRoute,
-                            tabs = bottomTabsForRole(authState.role).filter { tab ->
+                            tabs = bottomTabs().filter { tab ->
                                 when (tab.screen) {
                                     Screen.Inbound -> caps.canDirectInbound
                                     Screen.Outbound -> caps.canDirectOutbound
@@ -456,27 +482,12 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Inbound.route) {
-                    if (!canDirectInboundForRole(authState.role) || !caps.canDirectInbound) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "当前账号无直接入库权限",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "仅管理员或仓管角色可在手机端直接入库过账。",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-                                )
-                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
-                                    Text("返回")
-                                }
-                            }
-                        }
+                    if (!caps.canDirectInbound) {
+                        PermissionDeniedPlaceholder(
+                            title = "当前账号无直接入库权限",
+                            message = "仅管理员或仓管角色可在手机端直接入库过账。",
+                            onBack = { navController.popBackStack() }
+                        )
                     } else {
                         // BUG-2026-10-04-001：ScanViewModel 为 (Application, Long) 两参构造，
                         // 无工厂 viewModel() 反射创建必然闪退，必须传 Factory（下同 3 处）
@@ -490,48 +501,17 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                 }
 
                 composable(Screen.Outbound.route) {
-                    if (!canDirectOutboundForRole(authState.role)) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "当前账号无直接出库权限",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "生产角色不能在手机端直接出库扣库存，请在电脑端提交领料草稿或按工单领料流程办理。",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-                                )
-                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
-                                    Text("返回")
-                                }
-                            }
+                    if (!caps.canDirectOutbound) {
+                        val deniedMessage = if (!canDirectOutboundForRole(authState.role)) {
+                            "生产角色不能在手机端直接出库扣库存，请在电脑端提交领料草稿或按工单领料流程办理。"
+                        } else {
+                            "服务端未对当前账号开放手机端直接出库权限。"
                         }
-                    } else if (!caps.canDirectOutbound) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "当前账号无直接出库权限",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "服务端未对当前账号开放手机端直接出库权限。",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-                                )
-                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
-                                    Text("返回")
-                                }
-                            }
-                        }
+                        PermissionDeniedPlaceholder(
+                            title = "当前账号无直接出库权限",
+                            message = deniedMessage,
+                            onBack = { navController.popBackStack() }
+                        )
                     } else {
                         val outboundScanViewModel: ScanViewModel = viewModel(key = "outbound_scan", factory = ScanViewModel.Factory)
                         // 2026-12-05：语音 UI 关闭（VOICE_UI_ENABLED=false，当前默认）时不再实例化
@@ -568,26 +548,11 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.Stocktake.route) {
                     if (!caps.canStocktake) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "当前账号无手机盘点权限",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "仅管理员或仓管角色可提交手机扫码盘点。",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-                                )
-                                androidx.compose.material3.Button(onClick = { navController.popBackStack() }) {
-                                    Text("返回")
-                                }
-                            }
-                        }
+                        PermissionDeniedPlaceholder(
+                            title = "当前账号无手机盘点权限",
+                            message = "仅管理员或仓管角色可提交手机扫码盘点。",
+                            onBack = { navController.popBackStack() }
+                        )
                     } else {
                         val stocktakeViewModel: ScanViewModel = viewModel(key = "stocktake", factory = ScanViewModel.Factory)
                         StocktakeScreen(
@@ -736,7 +701,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.DailyReport.route) {
                     val reportViewModel: ReportViewModel = viewModel()
-                    reportViewModel.initialWarehouseId = homeWarehouseId
+                    LaunchedEffect(homeWarehouseId) {
+                        reportViewModel.initialWarehouseId = homeWarehouseId
+                    }
                     DailyReportScreen(
                         viewModel = reportViewModel,
                         onBack = { navController.popBackStack() }
@@ -745,7 +712,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.StockDailyReport.route) {
                     val stockDailyReportViewModel: StockDailyReportViewModel = viewModel()
-                    stockDailyReportViewModel.initialWarehouseId = homeWarehouseId
+                    LaunchedEffect(homeWarehouseId) {
+                        stockDailyReportViewModel.initialWarehouseId = homeWarehouseId
+                    }
                     StockDailyReportScreen(
                         viewModel = stockDailyReportViewModel,
                         onBack = { navController.popBackStack() }
@@ -754,7 +723,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.InOutDetailReport.route) {
                     val inOutDetailReportViewModel: InOutDetailReportViewModel = viewModel()
-                    inOutDetailReportViewModel.initialWarehouseId = homeWarehouseId
+                    LaunchedEffect(homeWarehouseId) {
+                        inOutDetailReportViewModel.initialWarehouseId = homeWarehouseId
+                    }
                     InOutDetailReportScreen(
                         viewModel = inOutDetailReportViewModel,
                         onBack = { navController.popBackStack() }
@@ -763,7 +734,9 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
 
                 composable(Screen.StockLedgerReport.route) {
                     val stockLedgerReportViewModel: StockLedgerReportViewModel = viewModel()
-                    stockLedgerReportViewModel.initialWarehouseId = homeWarehouseId
+                    LaunchedEffect(homeWarehouseId) {
+                        stockLedgerReportViewModel.initialWarehouseId = homeWarehouseId
+                    }
                     StockLedgerReportScreen(
                         viewModel = stockLedgerReportViewModel,
                         onBack = { navController.popBackStack() }

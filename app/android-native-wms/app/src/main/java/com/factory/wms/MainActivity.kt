@@ -111,10 +111,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 读取上次崩溃写入的堆栈；不存在或读取失败返回 null（按无崩溃处理）。 */
+    /** 读取上次崩溃写入的堆栈；限制最大 64KB，避免超大文件卡顿或剪切板异常。 */
     private fun readPendingCrash(): String? = runCatching {
         val f = File(filesDir, "crash/last_crash.txt")
-        if (f.exists()) f.readText() else null
+        if (!f.exists()) return@runCatching null
+        val maxBytes = 64 * 1024
+        val text = f.inputStream().use { input ->
+            val buf = ByteArray(maxBytes)
+            val read = input.read(buf)
+            if (read <= 0) return@use ""
+            val content = String(buf, 0, read, Charsets.UTF_8)
+            if (input.read() != -1) "$content\n...（崩溃日志超过 64KB，已截断显示）" else content
+        }
+        text.ifBlank { null }
     }.getOrNull()
 
     /** 用户确认已记录后删除崩溃文件，下次正常进入主界面。 */

@@ -75,7 +75,7 @@ class OfflineQueueManager internal constructor(
     private val receiptStore: SyncReceiptStore? = null
 ) {
 
-    private val gson = Gson()
+    private val gson = com.factory.wms.data.api.WmsGson.instance
 
     // BUG-2026-09-14-029：构造期不得解析 API，未配置服务器时也可安全创建队列。
     // 每条补传按核验过的会话快照取得新客户端，禁止跨登录缓存首次取得的 API。
@@ -86,6 +86,7 @@ class OfflineQueueManager internal constructor(
     private val countMutex = Mutex()
     private var retryWakeup: Job? = null
     private var updateWakeup: Job? = null
+    private var updateGateWaitAttempts = 0
 
     private val _pendingCount = MutableStateFlow(0)
 
@@ -219,14 +220,23 @@ class OfflineQueueManager internal constructor(
         val updateGate = com.factory.wms.update.businessUpdateGate
         if (!updateGate.enterBusiness()) {
             synchronized(updateGate) {
-                if (updateWakeup?.isActive != true) updateWakeup = scope.launch {
-                    kotlinx.coroutines.delay(1000)
-                    synchronized(updateGate) { updateWakeup = null }
-                    syncPending()
+                if (updateWakeup?.isActive != true) {
+                    val attempts = updateGateWaitAttempts++
+                    if (attempts < MAX_UPDATE_GATE_WAKEUPS) {
+                        val backoffMs = (1000L shl attempts.coerceAtMost(4)).coerceAtMost(15_000L)
+                        updateWakeup = scope.launch {
+                            kotlinx.coroutines.delay(backoffMs)
+                            synchronized(updateGate) { updateWakeup = null }
+                            syncPending()
+                        }
+                    } else {
+                        _lastSyncMessage.value = "更新安装仍在进行，待同步记录已保留，稍后可手动重试"
+                    }
                 }
             }
             return
         }
+        synchronized(updateGate) { updateGateWaitAttempts = 0 }
         try {
         syncMutex.withLock {
             val pending = dao.listPending()
@@ -502,6 +512,7 @@ class OfflineQueueManager internal constructor(
 
     companion object {
         private const val TAG = "OfflineQueue"
+        private const val MAX_UPDATE_GATE_WAKEUPS = 6
 
         @Volatile
         private var instance: OfflineQueueManager? = null

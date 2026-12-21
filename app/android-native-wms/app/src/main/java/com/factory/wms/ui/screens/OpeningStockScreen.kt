@@ -81,7 +81,7 @@ fun OpeningStockScreen(
     var showManualDialog by remember { mutableStateOf(false) }
     var showCameraScanner by remember { mutableStateOf(false) }
     // AI-MOB-CONTINUOUS-SCAN-01：期初建账同样是"连续扫一批"的场景，启用连续扫描。
-    var continuousScanCount by remember { mutableStateOf(0) }
+    var continuousScanCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var lastScannedCode by remember { mutableStateOf<String?>(null) }
     // AI-MOB-SCAN-UX-01：扫码反馈需要的 context 与协程作用域
     val context = LocalContext.current

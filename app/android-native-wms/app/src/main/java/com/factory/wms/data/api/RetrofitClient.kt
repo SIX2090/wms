@@ -247,16 +247,27 @@ object RetrofitClient {
             }
         }
 
+    private var cachedApiKey: Triple<Long, String, String?>? = null
+    private var cachedApiService: WmsApiService? = null
+
     internal fun apiServiceFor(session: SessionSnapshot): WmsApiService = synchronized(lock) {
         check(generation == session.generation) { "登录状态已变化，请核对后重试" }
         check(baseUrl.isNotBlank()) { "服务器地址未配置，请先登录并填写服务器地址" }
+        val key = Triple(session.generation, session.server, session.token)
+        val existing = cachedApiService
+        if (cachedApiKey == key && existing != null) {
+            return@synchronized existing
+        }
         val boundClient = okHttpClient.newBuilder().apply {
             interceptors().add(0, Interceptor { chain ->
                 chain.proceed(chain.request().newBuilder()
                     .tag(SessionSnapshot::class.java, session).build())
             })
         }.build()
-        retrofit.newBuilder().client(boundClient).build().create(WmsApiService::class.java)
+        val service = retrofit.newBuilder().client(boundClient).build().create(WmsApiService::class.java)
+        cachedApiKey = key
+        cachedApiService = service
+        service
     }
 
     fun setBaseUrl(rawUrl: String) {
@@ -269,6 +280,8 @@ object RetrofitClient {
             if (baseUrl != url) accountScope = null
             baseUrl = url
             generation++
+            cachedApiKey = null
+            cachedApiService = null
         }
     }
 
@@ -278,6 +291,8 @@ object RetrofitClient {
             if (authToken != token || token == null) accountScope = null
             authToken = token
             generation++
+            cachedApiKey = null
+            cachedApiService = null
         }
     }
 
@@ -293,6 +308,8 @@ object RetrofitClient {
             userId = accountId?.takeIf { it > 0 && !token.isNullOrBlank() }
             accountScope = localScope?.takeIf { !token.isNullOrBlank() }
             generation++
+            cachedApiKey = null
+            cachedApiService = null
         }
     }
 

@@ -669,7 +669,7 @@ fun MaterialArchiveDetailScreen(
     // 点击图片全屏预览大图，支持双指缩放/拖动，点击任意处或返回键关闭
     previewImageUrl?.let { url ->
         Dialog(onDismissRequest = { previewImageUrl = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            var scale by remember { mutableStateOf(1f) }
+            var scale by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
             Box(
                 modifier = Modifier
