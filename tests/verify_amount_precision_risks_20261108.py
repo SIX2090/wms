@@ -55,13 +55,26 @@ def main():
     exec(compile(module, '<synthetic-round-source>', 'exec'), namespace)
     round_money = namespace['round_to_2_decimals']
 
+    service = find_function(source('app/services/document_line_values.py'), 'stock_edit_amounts')
+    # 在独立进程中使用真实的入库服务及舍入函数，不加载应用或连接数据库。
+    utils = types.ModuleType('utils')
+    utils.round_money_product = namespace['round_money_product']
+    sys.modules['utils'] = utils
+    exec(compile(ast.Module(body=[service], type_ignores=[]), '<stock-edit-source>', 'exec'), namespace)
+
     route = find_function(source('app/routes/in_order.py'), 'add_in_order')
-    amount_assignments = [node.value for node in ast.walk(route) if isinstance(node, ast.Assign)
-                          and any(isinstance(target, ast.Name) and target.id == 'amount' for target in node.targets)
-                          and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
-                          and node.value.func.id in ('round_to_2_decimals', 'round_money_product')]
+    amount_assignments = [node for node in ast.walk(route) if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == 'amount'
+                                  for lhs in node.targets for target in ast.walk(lhs))]
     if len(amount_assignments) != 1:
         raise AssertionError('入库金额表达式不唯一，须重新核查回归目标')
+    assignment = amount_assignments[0]
+    if (not isinstance(assignment.value, ast.Call)
+            or not isinstance(assignment.value.func, ast.Name)
+            or assignment.value.func.id != 'stock_edit_amounts'
+            or len(assignment.targets) != 1 or not isinstance(assignment.targets[0], ast.Tuple)
+            or [getattr(n, 'id', None) for n in assignment.targets[0].elts] != ['price', 'amount', 'changed']):
+        raise AssertionError('入库金额必须绑定实际保存的单价、金额与变更标志')
 
     push = find_function(source('app/routes/in_order.py'), 'create_in_order_push')
     target_totals = [node.value for node in ast.walk(push) if isinstance(node, ast.Assign)
@@ -86,11 +99,20 @@ def main():
             self.assertEqual(round_money(1.005), 1.01)
 
         def test_two_decimal_inputs_use_decimal_product_before_half_up(self):
-            values = {'quantity': 1.15, 'price': 3.50, 'round_to_2_decimals': round_money,
-                      'round_money_product': namespace['round_money_product']}
-            actual = evaluate(amount_assignments[0], values)
+            values = {'quantity': 1.15, 'price': 3.50, 'entered': 3.50, 'previous': None,
+                      'stock_edit_amounts': namespace['stock_edit_amounts']}
+            price, actual, changed = evaluate(assignment.value, values)
+            self.assertEqual((price, changed), (3.50, True))
             expected = float((Decimal('1.15') * Decimal('3.50')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
             self.assertEqual(actual, expected, '两位数量与两位单价相乘应按既有十进制半入舍至分')
+
+        def test_same_values_preserve_recorded_total(self):
+            previous = types.SimpleNamespace(quantity=1.15, price=2.0, amount=2.29)
+            values = {'quantity': 1.15, 'price': 2.0, 'entered': 2.0, 'previous': previous,
+                      'stock_edit_amounts': namespace['stock_edit_amounts']}
+            self.assertEqual(evaluate(assignment.value, values), (2.0, 2.29, False))
+            values['previous'] = None
+            self.assertEqual(evaluate(assignment.value, values), (2.0, 2.30, True))
 
         def check_push_total(self, target, total_expr):
             material = types.SimpleNamespace(price=0.50)
@@ -112,7 +134,7 @@ def main():
             self.check_push_total('AfterSaleOutOrderItem', target_totals[1])
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AmountPrecision)
-    if suite.countTestCases() != 4:
+    if suite.countTestCases() != 5:
         raise RuntimeError('测试清单不完整或为空')
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(0 if result.wasSuccessful() else 1)

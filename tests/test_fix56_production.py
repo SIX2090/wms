@@ -86,6 +86,11 @@ const WMS = {withActionLock:()=>calls++};
 function showToast(m){notice=m}
 createInOrder(7);assert.equal(calls,0);assert.match(notice,/两位/);
 input.value='1.23';createInOrder(7);assert.equal(calls,1);
+input.hasAttribute=k=>k==='data-legacy-quantity';
+input.value='1.235';createInOrder(7);assert.equal(calls,2);
+input.value='1.236';createInOrder(7);assert.equal(calls,2);assert.match(notice,/不能大于/);
+input.hasAttribute=()=>false;input.value='1.225';
+WMS.reviewedQuantity=()=> '1.23';createInOrder(7);assert.equal(calls,3);
 """)
 
     def test_subcontract_close_and_reopen_keep_detail(self):

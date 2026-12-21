@@ -88,14 +88,15 @@ def review_paste_decimals(content, *, priced=True):
 
 
 def _review(label, rows, start, columns, *, action='导入'):
-    fields = [(columns[key], title) for key, title in _FIELDS.items() if columns.get(key) is not None]
+    fields = [(columns[key], key) for key in _FIELDS if columns.get(key) is not None]
     if not fields:
         return None
     changes = []
     identity = sha256(json.dumps([request.path, label, fields], ensure_ascii=False).encode())
     for number, row in enumerate(rows, start):
         identity.update(json.dumps(row, default=str, ensure_ascii=False).encode())
-        for index, title in fields:
+        for index, key in fields:
+            title = _FIELDS[key]
             if index >= len(row) or row[index] is None:
                 continue
             value = str(row[index]).strip()
@@ -105,14 +106,16 @@ def _review(label, rows, start, columns, *, action='导入'):
                 continue  # Invalid cells still go through the importer's field validation.
             if not original.is_finite() or original.adjusted() > 18:
                 continue
+            if key == 'actual_stock' and original < 0:
+                continue  # 交由盘点导入按原值标记无效行，不能预览成有效的零库存。
             rounded = round_to_2_decimals(value)
-            if title == '安全库存' and columns.get('min_stock') is not None:
+            if key == 'safety_stock' and columns.get('min_stock') is not None:
                 index_min = columns['min_stock']
                 if index_min < len(row) and row[index_min] is not None:
                     rounded = max(rounded, round_to_2_decimals(row[index_min]))
             if original == Decimal(str(rounded)):
                 continue
-            if original > 0 and not rounded and title in ('数量', '期初数量'):
+            if original > 0 and not rounded and key in ('quantity', 'stock'):
                 return jsonify(status='error', msg=f'第 {number} 行{title} {value} 四舍五入到两位为 0.00，请核对后再{action}'), 400
             changes.append(f'第 {number} 行{title} {value} → {rounded:.2f}')
     if not changes:

@@ -300,6 +300,14 @@ function createInOrder(id) {
             if (input) input.focus();
             return;
         }
+        // 超精度只放行明确标记的历史来源，或本次输入已显示两位预览的数量。
+        const originalSource = input.hasAttribute?.('data-legacy-quantity') && Number.isFinite(maxQty);
+        if (quantity !== Number(quantity.toFixed(2)) && !originalSource &&
+            WMS.reviewedQuantity?.(input) === undefined) {
+            showToast('本次入库数量最多两位小数，请先核对舍入结果', 'warning');
+            input.focus();
+            return;
+        }
         items.push({ item_id: itemId, quantity: quantity });
     }
     if (!items.length) {

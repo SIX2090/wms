@@ -109,7 +109,7 @@ def register_subcontract_quick_routes(app, *,
             quantity = normalize_stock_quantity(quantity)
             if quantity <= 0:
                 db.session.rollback()
-                return api_error('发料数量四舍五入到两位后必须大于 0', 400)
+                return api_error('扣减数量必须大于 0', 400)
             required_by_mat[material.id] = normalize_stock_quantity(required_by_mat.get(material.id, 0) + quantity)
             current_stock = normalize_stock_quantity(warehouse_stock.get(material.id, 0))
             if not is_stock_sufficient(current_stock, required_by_mat[material.id]) and _material_stock_unattributed(material.id):

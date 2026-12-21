@@ -232,3 +232,14 @@ def test_purchase_source_receipt_settles_exactly(money_case, mode):
     assert counter() == 0
     assert w.db.session.get(w.PurchaseOrder, oid).status == 'pending'
     assert sum(t.quantity for t in w.StockTransaction.query.filter_by(warehouse_id=c.wh1)) == pytest.approx(5)
+
+
+def test_stock_review_follows_column_key_not_caption(money_case, monkeypatch):
+    from services import entry_precision
+    monkeypatch.setitem(entry_precision._FIELDS, 'safety_stock', '预警下限')
+    with money_case.w.app.test_request_context('/material/import', method='POST'):
+        result, status = entry_precision._review(
+            '物料', [[1.025, 2.055]], 2, {'safety_stock': 0, 'min_stock': 1})
+        assert status == 409
+        assert '预警下限 1.025 → 2.06' in result.json['msg']
+        assert '最低库存 2.055 → 2.06' in result.json['msg']
