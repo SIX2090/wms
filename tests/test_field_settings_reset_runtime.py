@@ -7,7 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
-    'grouped-target-transaction', 'document-summary-footer',
+    'grouped-target-transaction', 'report-shared-head', 'document-summary-footer',
     'document-head-picking', 'document-head-purchase', 'document-head-purchase-checked',
     'toolbar-column-settings', 'external-layout-adapter-transaction', 'explicit-report-actor-isolation', 'explicit-report-preserves-unavailable-columns',
     'column-order-keeps-active-input', 'quantity-only-dialog', 'warehouse-list-layout', 'sheet-absent-price',

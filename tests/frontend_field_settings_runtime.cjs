@@ -300,6 +300,40 @@ function documentHead(sheet, checked) {
 }
 
 function run() {
+    if (scenario === 'report-shared-head') {
+        const f = fixture({toolbar:true, columnContext:'report'});
+        const peer = fixture({columnContext:'report',keys:['qty','price']});
+        peer.table.id='otherReport';
+        f.button.dataset.fieldSettingsGroup=peer.table.dataset.fieldSettingsGroup='summary';
+        const doc=f.ctx.document, create=doc.createElement, query=doc.querySelectorAll;
+        doc.querySelectorAll=s => s==='table[data-field-settings-group]' ? [peer.table] : query(s);
+        const box={dataset:{},classList:{toggle(){}}};
+        const label={dataset:{},childNodes:[{nodeType:3,textContent:'客户'}],closest:()=>box,control:{name:'customer_id'}};
+        const form={querySelectorAll:()=>[label]};
+        f.table.ownerDocument=peer.table.ownerDocument={querySelector:()=>form};
+        let picker;
+        f.controls.scope={appendChild(el){picker=el;},querySelector(){return picker;}};
+        f.ctx.Option=class {constructor(label,value,_,selected){Object.assign(this,{label,value,selected});}};
+        doc.createElement=tag=>tag!=='select'?create(tag):{
+            dataset:{}, options:[], setAttribute(){}, addEventListener(_,cb){this.change=cb;},
+            focus(){doc.activeElement=this;},add(option){this.options.push(option);}
+        };
+        function select(value) {picker.value=value;picker.change();assert.equal(doc.activeElement,picker);}
+        f.initialize(); f.open(); f.openHead(); f.rename('customer_id','来往客户');
+        select('1'); f.openHead();
+        assert.equal(f.rowOf('customer_id').querySelector('input[type=text]').value,'来往客户');
+        f.rename('customer_id','购方');select('0');f.openHead();
+        assert.equal(f.rowOf('customer_id').querySelector('input[type=text]').value,'购方');
+        f.cancel('escape');assert.equal(f.writes.length,0);
+        f.open(); f.rename('quantity','本次数'); f.openHead(); f.rename('customer_id','购方');
+        select('1'); f.rename('qty','实发数'); f.openHead(); f.rename('customer_id','购货方');
+        f.ok();
+        assert.equal(f.writes.length,3);
+        assert.equal(f.labels().quantity,'本次数');
+        assert.equal(peer.labels().qty,'实发数');
+        assert.equal(label.childNodes[0].textContent,'购货方');
+        return;
+    }
     if (scenario === 'grouped-target-transaction') {
         const f = fixture({toolbar:true, columnContext:'report'});
         const source = fixture({columnContext:'source', keys:['ref','qty','price']});
@@ -709,7 +743,7 @@ function run() {
         return;
     }
     if (scenario.startsWith('report-')) {
-        const g = fixture({report: true, keys: []});
+        const g = fixture({report: true, columnContext: 'report', keys: []});
         Object.assign(g.ctx, {tableHeaderRow: g.header, tableBody: g.body, currentColumns: [], currentRows: [], currentSortField: '', currentSortOrder: 'asc', reportType: 'ledger', STATUS_LABELS: {}, STATUS_BADGES: {}, loadData() {}});
         const code = ['formatValue', 'renderTable', 'refreshReportMobileCards', 'applyReportFieldSettings', '_defaultLedgerColumns'].map(name => fn(report, name)).join('\n');
         vm.runInContext(code, g.ctx);
@@ -719,6 +753,9 @@ function run() {
         if (scenario.includes('-common-first-')) g.initialize();
         g.ctx.renderTable(columns, rows);
         if (!scenario.includes('-common-first-')) g.initialize();
+        g.flush();
+        assert.equal(g.labels().remark.trim(), 'custom-remark', 'restore saved label after async rendering');
+        assert.deepEqual(g.order(), [...originalOrder].reverse());
         if (scenario.includes('-new-column-')) { columns.push({field: 'new_column', title: 'new-column-label'}); g.ctx.renderTable(columns, rows); }
         g.open(); g.reset(); g.ok();
         assert.deepEqual(g.order(), columns.map(column => column.field));

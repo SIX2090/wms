@@ -287,12 +287,7 @@
     }
 
     function extraColumns(table) {
-        // Explicit non-document grids stay single-tab even inside a sheet form.
-        if (['list', 'master', 'report', 'source'].includes(table.dataset?.wmsColumnContext)) return null;
-        var body = table.closest?.('#wmsDocumentBody');
-        var form = table.closest?.('form[data-sheet-form],form.doc-form,#sales-quote-form,#shipmentForm');
-        if (!form && table.matches?.('table[data-sheet-lines],table[data-wms-doc-primary-grid]')) form = body;
-        if (!form) return null;
+        if (['list', 'master', 'source'].includes(table.dataset?.wmsColumnContext)) return null;
         var head = [], summary = [], foot = [], keys = new Map();
         function add(list, node, labelNode, key, label, locked, reason) {
             if (!key || !label) return;
@@ -311,6 +306,32 @@
             list.push(field);
             keys.set(key,field);
         }
+        if (table.dataset?.wmsColumnContext === 'report') {
+            // 报表中心、独立销售/库存报表和补货分析只读取查询区，排除打印、导航搜索和分页。
+            if (!table.ownerDocument) return null;
+            var filters = table.ownerDocument.querySelector(
+                'form#filterForm,form[method="get"]:has(select[name="warehouse_id"],select#daysInput)'
+            );
+            filters?.querySelectorAll('label').forEach(function(label) {
+                var node = label.closest('.row > [class*="col-"]');
+                // 日期选择器的可见输入框没有 name，原控件仍持有提交值。
+                var control = label.control?.name ? label.control : node?.querySelector(
+                    'select[name],input[name]:not([type="hidden"]),input.flatpickr-input[name]'
+                );
+                if (!node || !control?.name) return;
+                var caption = regionCaption(label);
+                if (!caption) return;
+                var locked = control.name === 'warehouse_id' || control.required || control.disabled ||
+                    (control.name === 'business_type' && control.readOnly) ||
+                    control.getAttribute?.('aria-required') === 'true';
+                add(head, node, label, control.name, caption.original.trim(), locked, '报表必选或固定条件');
+            });
+            return {report:true, head:head.sort(defaultOrder), summary:[], foot:[]};
+        }
+        var body = table.closest?.('#wmsDocumentBody');
+        var form = table.closest?.('form[data-sheet-form],form.doc-form,#sales-quote-form,#shipmentForm');
+        if (!form && table.matches?.('table[data-sheet-lines],table[data-wms-doc-primary-grid]')) form = body;
+        if (!form) return null;
         var selector = form.matches('#sales-quote-form,#shipmentForm')
             ? 'label' : '[data-sheet-fields] label,[data-sheet-fields] .info-label,[data-sheet-fields] span.form-label';
         form.querySelectorAll(selector + ',[data-wms-note-label]').forEach(function(label) {
@@ -395,6 +416,11 @@
     }
 
     function extraKey(table) {
+        // 同一报表的多张结果表共用筛选区，明细仍按各表独立保存。
+        if (table.dataset?.wmsColumnContext === 'report') {
+            var actor = document.querySelector('meta[name=wms-preference-actor]');
+            return 'wms:report-filters:v1:' + JSON.stringify([actor?.content, actor?.dataset.role, location.pathname]);
+        }
         var body = table.closest?.('[data-sheet]');
         var page = table.closest?.('#wmsDocumentPage');
         var family = table.dataset.sheetColumns || (body?.dataset.sheet && body.dataset.sheet + ':' + (page?.dataset.kind || ''));
@@ -479,7 +505,10 @@
 
     function currentRegion(controller) {
         if (controller.tab === 'detail' || !controller.regions) return controller;
-        return {columns:controller.regions[controller.tab], state:controller.regionDraft[controller.tab], region:true, part:controller.tab, owner:controller};
+        // 同一弹窗切换结果表时，表头共用第一张报表的草稿，确定时只保存一次。
+        var first = controller.targets?.[0];
+        var owner = controller.regions.report && first?.regions?.report ? first : controller;
+        return {columns:owner.regions[controller.tab], state:owner.regionDraft[controller.tab], region:true, part:controller.tab, owner:owner};
     }
 
     function ensureModal() {
@@ -547,7 +576,7 @@
             region.state.order = fixed.size ? region.state.order.map(k => fixed.has(k) ? k : defaults.shift()) : defaults;
             region.state.hidden = region.state.hidden.filter(k => fixed.has(k));
             region.state.labels = Object.fromEntries(Object.entries(region.state.labels).filter(([k]) => fixed.has(k)));
-            activeController.regionDirty[activeController.tab] = true;
+            (region.owner || activeController).regionDirty[activeController.tab] = true;
             if (!region.region) activeController.orderIntent = true;
             var hint = host.querySelector('[data-fs-hint]');
             if (hint) hint.textContent = '已将当前页签恢复为默认预览；确定后生效，取消则保留原设置。';
@@ -566,6 +595,9 @@
             var tabName = tab.dataset.fsTab;
             if (!activeController) return;
             activeController.tab = tabName;
+            if (activeController.table?.dataset?.wmsColumnLayout === 'grouped') {
+                host.querySelector('.wms-field-settings__move').hidden = tabName === 'detail';
+            }
             host.querySelector('[data-fs-search]').value = '';
             renderRows(host, activeController);
         }); });
@@ -588,7 +620,9 @@
         tbody.innerHTML = '';
         var empty = modal.querySelector('[data-fs-empty]'); if(empty) empty.hidden = true;
         controller.state.order.forEach(function(key, index) {
-            if ((key === 'batch_no' || key === 'colBatchNo') && document.documentElement?.dataset?.batchManagement === 'off') return;
+            // 历史批次查询条件由报表模板决定，批次开关仅限制结果列。
+            if (!controller.owner?.regions?.report && (key === 'batch_no' || key === 'colBatchNo') &&
+                document.documentElement?.dataset?.batchManagement === 'off') return;
             var column = controller.columns.find(function(c) { return c.key === key; });
             if (!column || column.unavailable) return;
             var label = controller.state.labels[key] || column.defaultLabel;
@@ -630,7 +664,7 @@
         var selected = modal.querySelector('[data-fs-body] tr.selected');
         if (!selected) return;
         var region = currentRegion(activeController);
-        if ((activeController.adapter && !activeController.adapter.allowOrder) || activeController.table?.dataset?.wmsColumnLayout === 'grouped') return;
+        if ((activeController.adapter && !activeController.adapter.allowOrder) || (!region.region && activeController.table?.dataset?.wmsColumnLayout === 'grouped')) return;
         const fixed = unavailableKeys(region);
         var order = region.state.order.filter(key => !fixed.has(key));
         var from = order.indexOf(selected.dataset.key);
@@ -639,7 +673,7 @@
         if (from === to) return;
         order.splice(to, 0, order.splice(from, 1)[0]);
         region.state.order = fixed.size ? region.state.order.map(k => fixed.has(k) ? k : order.shift()) : order;
-        activeController.regionDirty[activeController.tab] = true;
+        (region.owner || activeController).regionDirty[activeController.tab] = true;
         if (!region.region) activeController.orderIntent = true;
         renderRows(modal, activeController);
         var next = modal.querySelector('[data-fs-body] tr[data-key="' + CSS.escape(selected.dataset.key) + '"]');
@@ -716,12 +750,16 @@
         var detailTab = modal.querySelector('[data-fs-tab=detail]');
         if (detailTab) detailTab.textContent = activeController.regions ? '明细' : '栏目';
         var hint = modal.querySelector('.wms-field-settings__hint');
-        if (hint) hint.textContent = activeController.regions
-            ? '个人显示偏好保存在当前浏览器，不改变单据数据或权限。'
-            : '调整内容保存在当前浏览器，仅应用于当前表格。';
+        var report = activeController.regions?.report;
+        if (hint) {
+            if (report) hint.textContent = '表头设置适用于本报表，隐藏的条件仍参与查询。明细设置仅用于当前表格。';
+            else hint.textContent = activeController.regions
+                ? '个人显示偏好保存在当前浏览器，不改变单据数据或权限。'
+                : '调整内容保存在当前浏览器，仅应用于当前表格。';
+        }
         var headerTab = modal.querySelector('[data-fs-tab=head]'); if (headerTab) headerTab.hidden = !activeController.regions;
-        var summaryTab = modal.querySelector('[data-fs-tab=summary]'); if (summaryTab) summaryTab.hidden = !activeController.regions;
-        var footerTab = modal.querySelector('[data-fs-tab=foot]'); if (footerTab) footerTab.hidden = !activeController.regions;
+        var summaryTab = modal.querySelector('[data-fs-tab=summary]'); if (summaryTab) summaryTab.hidden = !activeController.regions || !!report;
+        var footerTab = modal.querySelector('[data-fs-tab=foot]'); if (footerTab) footerTab.hidden = !activeController.regions || !!report;
         // Keep focus inside an enclosing Bootstrap modal's own focus boundary.
         var target = modal.querySelector('[data-fs-scope]');
         if (target) {
@@ -732,8 +770,8 @@
                 var shell = document.getElementById?.('wmsDocumentPage');
                 var docName = shell?.dataset?.kind?.trim() || document.getElementById?.('wmsDocumentName')?.textContent?.trim();
                 var pageName = document.querySelector?.('#wmsDocumentBody .page-header h2,.main-content .page-header h2,main h2,main h3,main h4')?.textContent?.trim();
-                name = (activeController.regions ? docName : ownCaption) || pageName ||
-                    (activeController.regions ? '当前单据' : '当前表格');
+                name = (activeController.regions && !report ? docName : ownCaption) || pageName ||
+                    (report ? '当前报表' : activeController.regions ? '当前单据' : '当前表格');
             }
             target.textContent = '当前设置：' + name;
             var targets = activeController.targets;
@@ -878,7 +916,8 @@
         mountWorkbenchTables(scope);
         scope.querySelectorAll('table').forEach(function(table) {
             if (table.dataset && table.dataset.disableFieldSettings === 'true') return;
-            if (!prepareTable(table)) return;
+            // 异步报表首次加载尚无结果列，也要恢复表头并监听首批明细（包括空结果）。
+            if (!prepareTable(table) && !(table.dataset?.wmsColumnContext === 'report' && table.tHead && table.tBodies[0])) return;
             var regions = extraColumns(table);
             if (regions) applyRegions(regions, extraState(table,regions));
             if (table.dataset.fieldSettingsReady) return;

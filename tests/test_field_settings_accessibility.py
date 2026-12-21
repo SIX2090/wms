@@ -21,7 +21,7 @@ def _function(source, name):
     raise AssertionError(name)
 
 
-@pytest.mark.parametrize('case', ['close', 'removed', 'controls', 'forward', 'backward', 'outside', 'escape', 'nested', 'focus', 'row', 'parent'])
+@pytest.mark.parametrize('case', ['close', 'removed', 'controls', 'forward', 'backward', 'outside', 'escape', 'nested', 'focus', 'row', 'parent', 'report-batch'])
 def test_field_settings_keyboard_runtime(case):
     node = shutil.which('node')
     if not node:
@@ -50,6 +50,15 @@ if(p.case==='escape'){event.key='Escape';ctx.keyHandler(event);assert(host.hidde
 if(p.case==='nested'){ctx.activeConfirm={};event.key='Escape';ctx.keyHandler(event);ctx.focusHandler({target:{}});assert(!host.hidden);assert.equal(document.activeElement,null);assert.equal(prevented,0);}
 if(p.case==='focus'){ctx.focusHandler({target:{}});assert.equal(document.activeElement,first);document.activeElement=last;ctx.focusHandler({target:last});assert.equal(document.activeElement,last);}
 if(p.case==='parent'){const parent={appendChild(n){n.parentElement=this;}},body={};ctx.document.body=body;host.parentElement=body;ctx.findGrid=()=>({});ctx.columnsOf=()=>[];ctx.readState=()=>({});ctx.ensureModal=()=>host;ctx.renderRows=()=>{};first.click=()=>{};ctx.open({closest:()=>parent});assert.equal(host.parentElement,parent);assert.equal(document.activeElement,first);}
+if(p.case==='report-batch'){
+  document.documentElement={dataset:{batchManagement:'off'}};
+  const columns=[{key:'batch_no',defaultLabel:'批次号',captions:[{}]}];
+  const state={order:['batch_no'],labels:{},hidden:[]};
+  ctx.renderRows(host,{columns,state});
+  assert.equal(tbody.rows.length,0);
+  ctx.renderRows(host,{regions:{report:true,head:columns},regionDraft:{head:state},tab:'head'});
+  assert.equal(tbody.rows.length,1,'报表已有的批次查询条件可设置');
+}
 if(p.case==='row'){ctx.renderRows(host,{state:{order:['memo'],labels:{},hidden:[]},columns:[{key:'memo',defaultLabel:'备注'}]});const row=tbody.rows[0];assert.equal(row.querySelector('input[type=text]').attrs['aria-label'],'备注显示名称');assert.equal(row.querySelector('input[type=checkbox]').attrs['aria-label'],'显示备注');assert.equal(row.cells[2].dataset.fsLabel,'显示名称');row.handlers.focusin();assert(row.classList.selected);}
 '''
     result = subprocess.run([node, '--max-old-space-size=64', '-e', script, json.dumps(dict(case=case, functions=functions, key=key[1], focus=focus[1]))], capture_output=True, text=True, encoding='utf-8', timeout=20)
@@ -140,3 +149,62 @@ assert.equal(base.columns,fresh);
     result = subprocess.run([node, '--max-old-space-size=64', '-e', script, json.dumps(function)],
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_report_filter_regions():
+    """Report tables share one filter layout. Form and detail permissions stay independent."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required')
+    script = r"""
+const assert = require('node:assert/strict'), vm = require('node:vm'), fs = require('node:fs');
+const src = fs.readFileSync('app/static/js/field-settings.js','utf8');
+const actor = {content:'alice',dataset:{role:'warehouse'}};
+const store = new Map();
+const labels = [];
+function field(name, title, required=false) {
+  const input={name,required,type:'text',disabled:false,value:'keep'};
+  const box={dataset:{},querySelector:()=>input, classList:{toggle(cls,hidden){box.hidden=hidden;}}};
+  const label={dataset:{},childNodes:[{nodeType:3,textContent:title}],closest:()=>box,control:input};
+  labels.push(label);
+  return {input,label,box};
+}
+const warehouse=field('warehouse_id','仓库'), month=field('start_month','开始月份',true);
+const supplier=field('supplier','供应商');
+const date=field('start_date','开始日期');
+date.label.control={name:''};
+date.box.querySelector=selector=>selector.includes('flatpickr-input')?date.input:null;
+const form={querySelectorAll:()=>labels};
+const document={addEventListener(){},querySelector:s=>s.startsWith('meta')?actor:form};
+const ctx={document,window:{},location:{pathname:'/report/view/warehouse_monthly'},
+ localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}};
+vm.runInNewContext(src.replace('window.WmsFieldSettings =', 'window.api={extraColumns, extraState, saveRegions, extraKey, storageKey}; window.WmsFieldSettings ='),ctx);
+const api=ctx.window.api;
+const table={id:'one',dataset:{wmsColumnContext:'report'},ownerDocument:document};
+const second={...table,id:'two'};
+const regions=api.extraColumns(table);
+assert.ok(regions,'报表应有表头设置');
+assert.deepEqual(Array.from(regions.head,c=>c.key),['warehouse_id','start_month','supplier','start_date']);
+assert.deepEqual(Array.from(regions.head,c=>c.locked),[true,true,false,false]);
+assert.equal(api.extraKey(table),api.extraKey(second));
+assert.notEqual(api.storageKey(table),api.storageKey(second));
+const state=api.extraState(table,regions);
+state.head.hidden=['warehouse_id','start_month','supplier'];
+state.head.labels.supplier='供货单位';
+api.saveRegions({table,regions,regionDraft:state,regionDirty:{head:true}});
+assert.equal(warehouse.box.hidden,false);
+assert.equal(month.box.hidden,false);
+assert.equal(supplier.box.hidden,true);
+assert.equal(supplier.input.value,'keep');
+assert.equal(supplier.input.disabled,false);
+assert.equal(supplier.label.childNodes[0].textContent,'供货单位');
+assert.equal(api.extraColumns(second).head[2].defaultLabel,'供应商');
+assert.deepEqual(Array.from(api.extraState(second,regions).head.hidden),['supplier']);
+actor.content='bob';
+assert.equal(api.extraState(table,regions).head.hidden.length,0);
+actor.content='alice'; actor.dataset.role='finance';
+assert.equal(api.extraState(table,regions).head.hidden.length,0);
+actor.dataset.role='warehouse'; ctx.location.pathname='/report/view/in_detail';
+assert.equal(api.extraState(table,regions).head.hidden.length,0);
+"""
+    subprocess.run([node, '-e', script], cwd=ROOT, check=True)
