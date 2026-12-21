@@ -270,9 +270,16 @@ def call_llm(
             )
 
             if response.status_code == 429:
+                # AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
+                from ai.model_errors import public_failure
+                reason = public_failure(response)
+                delay = response.headers.get('Retry-After')
+                if ('模型额度不足' in reason or mode == 'vision' or
+                        (delay is not None and delay.strip() not in ('0','1','2','3','4'))):
+                    raise LLMCallError(reason, status_code=429, retryable=False)
                 # Rate limit - retry with backoff
                 if attempt < max_retries:
-                    wait = 2 ** (attempt + 1)
+                    wait = max(int(delay or 0), 2 ** (attempt + 1))
                     logger.info('LLM rate limited, retrying in %ds (attempt %d/%d)', wait, attempt + 1, max_retries)
                     time.sleep(wait)
                     continue
@@ -290,7 +297,7 @@ def call_llm(
                     )
                 else:
                     raise LLMCallError(
-                        f'Bad request: {response.text[:200]}',
+                        'HTTP 400 参数或模型格式不兼容',
                         status_code=400,
                         retryable=False,
                     )

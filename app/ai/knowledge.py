@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -20,7 +21,7 @@ AI_KNOWLEDGE_BASE: tuple[AIKnowledgeEntry, ...] = (
     AIKnowledgeEntry(
         key='purchase_receive_sop',
         title='采购到货入库 SOP',
-        summary='采购订单到货后，从采购订单下推采购入库草稿，核对仓库、物料和数量后再提交完成。',
+        summary='采购入库可以手工新增，也可以从采购订单下推草稿。经办人核对仓库、物料、来源和数量后，电脑端保存整单即办理入库。',
         rule='采购订单是采购入库的可选来源，采购入库允许手工新增、编辑、保存和完成；有关联采购订单时必须保留来源、数量与执行进度跟踪。送货单识别只能生成草稿或确认页，不能直接完成入库。',
         page_endpoint='purchase_order_list',
         page_label='采购订单',
@@ -29,7 +30,7 @@ AI_KNOWLEDGE_BASE: tuple[AIKnowledgeEntry, ...] = (
     AIKnowledgeEntry(
         key='warehouse_issue_sop',
         title='领料/出库 SOP',
-        summary='领料出库先创建出库草稿，核对物料、数量、用途和库存后提交，完成时才扣减库存。',
+        summary='电脑端领料核对物料、数量、用途和仓库后，有权限的经办人保存整单即办理出库。AI 生成草稿不扣库存。',
         rule='AI 可以生成领料草稿，但不得自动完成出库；库存不足时需要先处理负库存、调拨或采购补货。',
         page_endpoint='out_order_list',
         page_label='出库/领料单',
@@ -38,8 +39,8 @@ AI_KNOWLEDGE_BASE: tuple[AIKnowledgeEntry, ...] = (
     AIKnowledgeEntry(
         key='stocktake_sop',
         title='盘点差异 SOP',
-        summary='盘点先生成盘点单，录入实盘数后完成盘点；差异通过库存调整草稿闭环。',
-        rule='盘点完成不得直接静默改库存，必须保留盘点单、差异和调整草稿的审计链路。',
+        summary='盘点先生成盘点单，录入实盘数后完成盘点；电脑端完成盘点时关联调整自动过账。',
+        rule='未盘不能当作零。盘点可分次保存，完成时保留盘点单、差异和关联调整单的审计链路。',
         page_endpoint='check_list',
         page_label='盘点单',
         keywords=('盘点', '盘库', '盘点差异', '库存差异', '调整库存', '盘点SOP'),
@@ -110,7 +111,7 @@ AI_KNOWLEDGE_BASE: tuple[AIKnowledgeEntry, ...] = (
     AIKnowledgeEntry(
         key='document_lifecycle',
         title='单据生命周期',
-        summary='单据状态流转：草稿→已提交→已审核→已完成→已关闭/已作废。',
+        summary='不同单据流程不同。人工保存整张库存单直接办理，AI 和下推生成草稿，采购订单、工单按各自审批与下达流程执行。',
         rule='每个状态转换都有权限控制；AI只能查询状态和解释下一动作，不能直接改变状态。',
         page_endpoint='pending_documents',
         page_label='待处理中心',

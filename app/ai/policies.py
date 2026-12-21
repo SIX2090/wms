@@ -1,5 +1,6 @@
 """AI 能力权限与风险级别策略表。
 # AI_TASK: AI-R01
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 """
 from __future__ import annotations
 
@@ -195,8 +196,8 @@ def detect_ai_high_risk_operation(message: str) -> str | None:
     matched_operation = None
     for operation, keywords in AI_HIGH_RISK_OPERATION_KEYWORDS.items():
         patterns = {
-            'complete': r'完成.{0,12}(?:入库单|出库单|业务单据)',
-            'delete': r'删除.{0,12}(?:入库单|出库单|单据|草稿)',
+            'complete': r'完成.{0,12}(?:入库单|出库单|业务单据|领料单|盘点单|调拨单)',
+            'delete': r'删除.{0,12}(?:入库单|出库单|单据|草稿|领料单|盘点单|调拨单)',
             'stock_write': r'库存.{0,12}(?:改为|改成|设为|设置为)',
         }
         extra = re.search(patterns[operation], compact) if operation in patterns else None

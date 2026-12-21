@@ -8,6 +8,35 @@ from flask_login import current_user, login_required
 from utils import require_role, round_to_2_decimals
 
 
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
+def _checked_snapshot(builder, queries):
+    """Keep the offline builders' optional callback contract, never publish failed reads as zeros."""
+    failed = []
+
+    def checked(key, callback):
+        def load():
+            try:
+                result = callback()
+                if key.endswith('_followup_list'):
+                    valid = isinstance(result, list)
+                else:
+                    valid = (isinstance(result, tuple) and len(result) == 2 and
+                             isinstance(result[0], int) and result[0] >= 0 and isinstance(result[1], list))
+                if not valid:
+                    raise ValueError('工作台结果格式错误')
+                return result
+            except Exception:
+                failed.append(key)
+                raise
+        return load
+
+    wrapped = {key: checked(key, fn) for key, fn in queries.items()}
+    snapshot = builder(**wrapped, role=current_user.role, user_id=current_user.id)
+    if failed:
+        raise RuntimeError('工作台查询失败 ' + ', '.join(failed))
+    return snapshot
+
+
 def _section_page(builder, queries):
     """按当前工作台的白名单复用卡片查询，只加载指定队列。"""
     key = request.args.get('section', '')
@@ -27,7 +56,10 @@ def _section_page(builder, queries):
         load = partial(list, groups[offset:offset + size])
     else:
         load = partial(load, offset=offset, limit=size)
-    snapshot = builder(**{query_name: load}, role=current_user.role, user_id=current_user.id)
+    try:
+        snapshot = _checked_snapshot(builder, {query_name: load})
+    except RuntimeError:
+        abort(503, description='工作台查询失败，请稍后重试。')
     section = next(section for section in snapshot.sections if section.key == key)
     total = len(groups) if grouped else section.count
     return render_template('ai_workbench_section.html', section=section, total=total,
@@ -89,11 +121,7 @@ def register_ai_workbenches_routes(app, *,
                 build_warehouse_workbench as _ww_build,
                 validate_workbench_read_only as _ww_validate_ro,
             )
-            snapshot = _ww_build(
-                **warehouse_queries,
-                user_id=current_user.id if current_user.is_authenticated else 0,
-                role=current_user.role or 'warehouse',
-            )
+            snapshot = _checked_snapshot(_ww_build, warehouse_queries)
             is_valid, violations = _ww_validate_ro(snapshot)
             result = snapshot.to_dict()
             result['read_only_valid'] = is_valid
@@ -146,11 +174,7 @@ def register_ai_workbenches_routes(app, *,
                 validate_followup_read_only as _pf_validate_ro,
                 validate_metric_scope_clear as _pf_validate_scope,
             )
-            snapshot = _pf_build(
-                **purchase_queries,
-                user_id=current_user.id if current_user.is_authenticated else 0,
-                role=current_user.role or 'purchase',
-            )
+            snapshot = _checked_snapshot(_pf_build, purchase_queries)
             ro_valid, ro_violations = _pf_validate_ro(snapshot)
             scope_valid, scope_violations = _pf_validate_scope(snapshot)
             result = snapshot.to_dict()
@@ -211,11 +235,7 @@ def register_ai_workbenches_routes(app, *,
                 validate_followup_read_only as _sf_validate_ro,
                 validate_metric_scope_clear as _sf_validate_scope,
             )
-            snapshot = _sf_build(
-                **sales_queries,
-                user_id=current_user.id if current_user.is_authenticated else 0,
-                role=current_user.role or 'sales',
-            )
+            snapshot = _checked_snapshot(_sf_build, sales_queries)
             ro_valid, ro_violations = _sf_validate_ro(snapshot)
             scope_valid, scope_violations = _sf_validate_scope(snapshot)
             result = snapshot.to_dict()
