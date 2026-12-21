@@ -861,7 +861,7 @@ window.WmsTabs = (function() {
 // 下拉框刷新
 window.WmsRefreshDropdowns = function(selectors) {
     return Promise.all([
-        {url: '/api/categories', selector: 'select[name="category_id"]'},
+        {url: '/api/categories', selector: 'select[name="category_id"]:not([data-category-tree])'},
         {url: '/api/units', selector: 'select[name="unit_id"]'},
         {url: '/api/suppliers', selector: 'select[name="supplier_id"]'}
     ].map(function(group) {

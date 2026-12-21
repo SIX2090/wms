@@ -200,10 +200,10 @@
                 </select>
             </div>
 
-            {% if report_type in ('inventory', 'inventory_turnover', 'inventory_aging') %}
+            {% if category_rows is defined and category_rows is not none %}
             <div class="col-md-3">
                 <label for="category_id" class="form-label">物料分类（含下级）</label>
-                <select id="category_id" name="category_id" class="form-select">
+                <select id="category_id" name="category_id" class="form-select" data-category-tree>
                     <option value="">全部分类</option>
                     <option value="uncategorized">未分类</option>
                     {% for row in category_rows %}
@@ -1525,7 +1525,7 @@ document.querySelectorAll('[data-summary-view], [data-purchase-view]').forEach(l
         event.stopPropagation();
         const url = new URL(link.href, window.location.href);
         const current = buildParams();
-        const keys = ['warehouse_id', 'start_date', 'end_date', 'material_code', 'date_scope', 'hide_zero'];
+        const keys = ['warehouse_id', 'start_date', 'end_date', 'category_id', 'material_code', 'date_scope', 'hide_zero'];
         if (/\/report\/view\/(?:purchase_order_execution|(?:supplier|material)_purchase_summary|actual_purchase_in_by_(?:supplier|material))$/.test(url.pathname)) {
             keys.push('supplier', 'status', 'supplier_id', 'material_id', 'order_no', 'contract_no');
         }

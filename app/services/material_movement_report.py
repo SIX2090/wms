@@ -10,6 +10,7 @@ from db import db
 from models import Material, StockTransaction, Warehouse
 from services.ledger_references import _ledger_document_date_map
 from services.report_filters import _material_filter_clause, _sort_rows, _warehouse_scoped_txn_condition
+from services.report_material_category import report_category_clause
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 
@@ -113,7 +114,8 @@ def _sql_paged_material_movement_report(filters):
 
     columns = _columns()
     start, end = filters.get('start_date'), filters.get('end_date')
-    warehouse, materials, balances = warehouse_material_balances(filters, net_corrections=True)
+    warehouse, materials, balances = warehouse_material_balances(
+        filters, category_filter=report_category_clause(filters.get('category_id')), net_corrections=True)
     rows = []
     totals = defaultdict(lambda: {key: Decimal(0) for key in QUANTITY_FIELDS})
     for mid, (opening, incoming, outgoing) in balances.items():

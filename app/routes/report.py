@@ -39,6 +39,7 @@ from services.document_filters import (
 )
 from services.master_filters import build_category_tree_rows
 from services.report_catalog import _get_report_definition, REPORT_DEFINITIONS, REPORT_TYPE_ORDER
+from services.report_material_category import CATEGORY_FILTER_REPORTS
 from services.stock_primitives import (
     get_active_warehouses, get_default_warehouse, ReportFilterError, resolve_request_warehouse,
 )
@@ -384,8 +385,8 @@ def register_report_routes(
         departments = []
         if report_type in _OUT_DETAIL_REPORTS:
             departments = Department.query.order_by(Department.code, Department.id).all()
-        category_rows = []
-        if report_type in ('inventory', 'inventory_turnover', 'inventory_aging'):
+        category_rows = None
+        if report_type in CATEGORY_FILTER_REPORTS or report_type == 'inventory_turnover':
             category_rows = build_category_tree_rows(MaterialCategory.query.all())
         reconciliation = None
         if report_type == 'warehouse_monthly' and current_user.role in ('admin', 'warehouse'):

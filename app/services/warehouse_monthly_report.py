@@ -11,6 +11,7 @@ from db import db
 from models import AfterSaleOutOrderItem, InOrderItem, Material, OutOrderItem, StockTransaction, Warehouse
 from services.ledger_references import _ledger_document_date_map
 from services.report_filters import _material_filter_clause, _supplier_filter_clause, _safe_float, _warehouse_scoped_txn_condition
+from services.report_material_category import report_category_clause
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 FIELDS = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity')
@@ -48,6 +49,9 @@ def build_warehouse_monthly_report(filters):
                  warehouse_code=warehouse.code)
     names, condition, wid = _warehouse_scoped_txn_condition(scope)
     query = Material.query.options(joinedload(Material.unit))
+    category_clause = report_category_clause(filters.get('category_id'))
+    if category_clause is not None:
+        query = query.filter(category_clause)
     if filters.get('supplier_id'):
         query = query.filter(Material.supplier_id == filters['supplier_id'])
     supplier = _supplier_filter_clause(filters.get('supplier'))
@@ -62,6 +66,8 @@ def build_warehouse_monthly_report(filters):
     transactions = StockTransaction.query
     if condition is not None:
         transactions = transactions.filter(condition)
+    if category_clause is not None:
+        transactions = transactions.filter(StockTransaction.material_id.in_(query.with_entities(Material.id)))
     opening = defaultdict(Decimal)
     def _new_bucket():
         return dict(in_quantity=Decimal(0), out_quantity=Decimal(0), in_amount=Decimal(0),

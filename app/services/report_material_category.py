@@ -3,6 +3,11 @@ import re
 
 from sqlalchemy import select
 
+# 周转率报表通过 turnover_filters 单独解析分类和标准周转天数。
+CATEGORY_FILTER_REPORTS = frozenset({
+    'inventory', 'inventory_aging', 'warehouse_monthly', 'material_movement', 'summary',
+})
+
 
 def parse_report_category(args):
     from services.stock_primitives import ReportFilterError
