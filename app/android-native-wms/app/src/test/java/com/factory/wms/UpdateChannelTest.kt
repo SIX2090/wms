@@ -40,9 +40,39 @@ class UpdateChannelTest {
     private fun client(terminal: (okhttp3.Request) -> Response) = UpdateDownloadClient(
         UpdateDownloadClient.client().newBuilder().addInterceptor { terminal(it.request()) }.build())
 
+    private fun githubFallbackClient(terminal: (okhttp3.Request) -> Response) = client { req ->
+        if (req.url.host == "gd2026.top") reply(req, "", 503) else terminal(req)
+    }
+
+    @Test fun unavailableWarehouseUsesExactGithubRecordAndApk() {
+        val seen = mutableListOf<String>()
+        val base = "https://gd2026.top/mobile/updates/"
+        val record = "https://github.com/SIX2090/wms/releases/download/${release.tag}/update.json"
+        val c = client { req ->
+            seen += req.url.toString()
+            assertNull(req.header("Authorization")); assertNull(req.header("Cookie"))
+            when (req.url.toString()) {
+                base + "channel.json", base + release.sha256 + ".apk" -> reply(req, "", 503)
+                UPDATE_CHANNEL -> reply(req, Gson().toJson(mapOf("tag" to release.tag)))
+                record -> reply(req, release.toJson())
+                release.url -> reply(req, bytes.decodeToString())
+                else -> error("unexpected update URL")
+            }
+        }
+        val destination = File(context.cacheDir, "github-fallback.apk")
+        try {
+            val found = requireNotNull(c.latest())
+            assertEquals(release, found)
+            c.download(found, destination) {}
+            assertArrayEquals(bytes, destination.readBytes())
+            assertEquals(listOf(base + "channel.json", UPDATE_CHANNEL, record,
+                base + release.sha256 + ".apk", release.url), seen)
+        } finally { destination.delete() }
+    }
+
     @Test fun publicStaticChannelWorksWhenRestApiQuotaIsExhaustedWithoutCallingApi() {
         val requested = mutableListOf<String>()
-        val c = client { req ->
+        val c = githubFallbackClient { req ->
             requested += req.url.toString()
             assertNull(req.header("Authorization")); assertNull(req.header("Cookie"))
             assertNotEquals("api.github.com", req.url.host)
@@ -68,7 +98,7 @@ class UpdateChannelTest {
     @Test fun staticRecordTagVersionAndCommitMustMatchBeforeDownload() {
         for (bad in listOf(release.copy(versionCode = 52), release.copy(commitSha = "c".repeat(40)))) {
             var apiCalls = 0
-            val c = client { req ->
+            val c = githubFallbackClient { req ->
                 if (req.url.host == "api.github.com") apiCalls++
                 reply(req, if (req.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json")
                     Gson().toJson(mapOf("tag" to release.tag)) else bad.toJson())
@@ -80,7 +110,7 @@ class UpdateChannelTest {
 
     @Test fun missingPublicChannelRetainsOriginalImmutableApiProtocol() {
         var channelCalls = 0; var apiCalls = 0
-        val c = client { req ->
+        val c = githubFallbackClient { req ->
             if (req.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") { channelCalls++; reply(req, "", 404) }
             else { apiCalls++; reply(req, "[]") }
         }
@@ -90,7 +120,7 @@ class UpdateChannelTest {
 
     @Test fun metadataTimeoutRetriesOnceAndThenUsesStaticRecord() {
         var attempts = 0
-        val c = client { req ->
+        val c = githubFallbackClient { req ->
             if (req.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") {
                 attempts++
                 if (attempts == 1) throw SocketTimeoutException("Read timed out")
@@ -154,13 +184,13 @@ class UpdateChannelTest {
         try {
             assertThrows(SocketTimeoutException::class.java) { c.download(release, output) {} }
             val mirror = "https://gd2026.top/mobile/updates/${release.sha256}.apk"
-            assertEquals(listOf(release.url, release.url, mirror, mirror), attempts)
+            assertEquals(listOf(mirror, mirror, release.url, release.url), attempts)
             assertEquals("existing verified update", output.readText())
             assertFalse(File(output.parentFile, output.name + ".part").exists())
         } finally { output.delete() }
     }
 
-    @Test fun warehouseMirrorProvidesExactRecordAndContentAfterBothPublicationHostsDisconnect() {
+    @Test fun warehouseProvidesExactRecordAndContentWithoutContactingGithub() {
         val requests = mutableListOf<String>()
         val mirror = "https://gd2026.top/mobile/updates/"
         val c = client { req ->
@@ -180,9 +210,8 @@ class UpdateChannelTest {
             c.download(requireNotNull(discovered), destination) {}
             assertArrayEquals(bytes, destination.readBytes())
             assertEquals(listOf(
-                UPDATE_CHANNEL, "$UPDATE_API/git/matching-refs/tags/$STABLE_PREFIX",
                 mirror + "channel.json", mirror + release.tag + "/update.json",
-                release.url, mirror + release.sha256 + ".apk"
+                mirror + release.sha256 + ".apk"
             ), requests)
         } finally { destination.delete() }
     }
@@ -230,8 +259,8 @@ class UpdateChannelTest {
                 }
             }
             assertThrows(IllegalArgumentException::class.java) { c.latest() }
-            assertEquals(if (redirect) listOf("github.com", "api.github.com", "gd2026.top")
-                else listOf("github.com", "api.github.com", "gd2026.top", "gd2026.top"), seen)
+            assertEquals(if (redirect) listOf("gd2026.top")
+                else listOf("gd2026.top", "gd2026.top"), seen)
         }
     }
 

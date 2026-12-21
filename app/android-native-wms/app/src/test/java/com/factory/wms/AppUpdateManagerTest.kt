@@ -87,7 +87,8 @@ class AppUpdateManagerTest {
             val request = chain.request()
             if (closeConnections) throw java.io.IOException("connection closed")
             if (request.url.host == "gd2026.top" && timeoutChecks) throw SocketTimeoutException("Read timed out")
-            if (request.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") return@addInterceptor Response.Builder()
+            if (request.url.encodedPath == "/mobile/updates/channel.json" ||
+                request.url.toString() == "https://github.com/SIX2090/wms/releases/download/android-mobile-stable-channel/update.json") return@addInterceptor Response.Builder()
                 .request(request).protocol(Protocol.HTTP_1_1).code(404).message("synthetic missing channel")
                 .body(byteArrayOf().toResponseBody()).build()
             val content = when {

@@ -30,7 +30,7 @@ private inline fun <T> transfer(action: () -> T): T = try {
 internal class UpdateDownloadClient(private val calls: Call.Factory = client()) {
     private fun response(address: String, mirror: Boolean = false): Response {
         var url = if (mirror) {
-            require(address.startsWith(MIRROR) && mirrorPath.matches(address.removePrefix(MIRROR))) { "更新备用地址无效" }
+            require(address.startsWith(MIRROR) && mirrorPath.matches(address.removePrefix(MIRROR))) { "仓库更新地址无效" }
             address.toHttpUrl()
         } else checkedUpdateUrl(address)
         repeat(6) {
@@ -41,7 +41,7 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
             if (response.code in listOf(301, 302, 303, 307, 308)) {
                 val next = response.header("Location")
                 response.close()
-                require(!mirror) { "备用更新地址发生跳转，请联系管理员" }
+                require(!mirror) { "仓库更新地址发生跳转，请联系管理员" }
                 url = checkedUpdateUrl(requireNotNull(next?.let { url.resolve(it)?.toString() }) {
                     "更新下载跳转无效"
                 })
@@ -70,15 +70,14 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
 
     fun latest(): UpdateRelease? {
         try {
-            return retryConnection { staticRelease(mirror = false) }
+            return retryConnection { staticRelease(mirror = true) }
         } catch (_: IOException) {
-            // Older deployments may not have public files yet. Keep the original
-            // immutable-record query as a transport fallback, never a candidate/latest alias.
+            // Only transport failures permit fallback. Invalid release identity must stop the update.
         }
         return try {
-            retryConnection { latestFromApi() }
+            retryConnection { staticRelease(mirror = false) }
         } catch (_: IOException) {
-            retryConnection { staticRelease(mirror = true) }
+            retryConnection { latestFromApi() }
         }
     }
 
@@ -115,10 +114,10 @@ internal class UpdateDownloadClient(private val calls: Call.Factory = client()) 
 
     fun download(release: UpdateRelease, destination: File, progress: (Int) -> Unit) {
         try {
-            retryConnection { downloadOnce(release, destination, progress, mirror = false) }
+            retryConnection { downloadOnce(release, destination, progress, mirror = true) }
         } catch (_: TransferFailure) {
             try {
-                retryConnection { downloadOnce(release, destination, progress, mirror = true) }
+                retryConnection { downloadOnce(release, destination, progress, mirror = false) }
             } catch (error: TransferFailure) {
                 throw error.failure
             }

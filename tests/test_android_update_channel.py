@@ -18,6 +18,19 @@ with patch.object(sys, "path", [str(_ROOT / "scripts")] + sys.path):
     _SPEC.loader.exec_module(_MODULE)
 
 
+class TestAndroidUpdateSourceOrder(unittest.TestCase):
+    def test_warehouse_precedes_github_for_both_discovery_and_payload(self):
+        client = _ROOT / "app/android-native-wms/app/src/main/java/com/factory/wms/update/UpdateDownloadClient.kt"
+        source = client.read_text(encoding="utf-8")
+        self.assertIn('MIRROR = "https://gd2026.top/mobile/updates/"', source)
+        discovery = source.split("fun latest()", 1)[1].split("private fun staticRelease", 1)[0]
+        self.assertLess(discovery.index("staticRelease(mirror = true)"), discovery.index("staticRelease(mirror = false)"))
+        self.assertLess(discovery.index("staticRelease(mirror = false)"), discovery.index("latestFromApi()"))
+        download = source.split("fun download(", 1)[1].split("private fun downloadOnce", 1)[0]
+        self.assertLess(download.index("mirror = true"), download.index("mirror = false"))
+        self.assertIn("catch (_: TransferFailure)", download)
+
+
 class _ChannelApi:
     def __init__(self):
         self.sha = "a" * 40
