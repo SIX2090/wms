@@ -1776,6 +1776,7 @@ def register_out_order_routes(app):
     @require_role('warehouse')
     @login_required
     def update_out_order_item():
+        from services.warehouse_stock_service import _recorded_quantity_matches
         item_id = request.form.get('id', type=int)
         if not item_id:
             return api_error('缺少明细ID')
@@ -1802,6 +1803,7 @@ def register_out_order_routes(app):
         if _active_outbound_allocations(order).first():
             return fail(_PUSH_EDIT_MESSAGE, 409)
 
+        target_material_id = item.material_id
         material_code = (request.form.get('code') or '').strip()
         if material_code:
             material = Material.query.filter_by(code=material_code).first()
@@ -1811,11 +1813,15 @@ def register_out_order_routes(app):
                 return fail(f'物料 {material_code} 已停用，不能修改为停用物料')
             if (item.source_sales_order_item_id or item.source_in_order_item_id) and material.id != item.material_id:
                 return fail('已关联来源单据的明细不能更换物料，请使用整单编辑页维护')
-            item.material_id = material.id
+            target_material_id = material.id
 
+        material_changed = target_material_id != item.material_id
         raw_quantity = request.form.get('quantity')
+        if material_changed and raw_quantity in (None, ''):
+            # 换料后沿用的数量也须按新物料校验设备单位和录入精度。
+            raw_quantity = item.quantity
         if raw_quantity in (None, ''):
-            quantity = (sales_quantity if item.source_sales_order_item_id else round_to_2_decimals)(item.quantity or 0)
+            quantity = item.quantity or 0
         else:
             from services.device_quantities import check_device_quantity
             try:
@@ -1830,21 +1836,28 @@ def register_out_order_routes(app):
                 return fail('数量必须大于0')
             if item.source_sales_order_item_id and parsed_quantity != sales_quantity(parsed_quantity):
                 return fail('销售出库数量最多保留四位小数')
-            quantity = parsed_quantity if item.source_sales_order_item_id else round_to_2_decimals(parsed_quantity)
-        if quantity <= 0:
+            if not material_changed and _recorded_quantity_matches(parsed_quantity, item.quantity or 0):
+                quantity = item.quantity
+            else:
+                quantity = parsed_quantity if item.source_sales_order_item_id else round_to_2_decimals(parsed_quantity)
+        if not math.isfinite(quantity) or quantity <= 0:
             return fail('数量必须大于0')
 
         raw_price = request.form.get('price')
-        if raw_price in (None, ''):
-            price = round_to_2_decimals(max(0.0, float(item.price or 0)))
-        else:
+        # 关价详情页的隐藏单元格可能回传占位 0，不能据此将原单改为零价。
+        price = round_to_2_decimals(max(0.0, float(item.price or 0))) if material_changed else (item.price or 0)
+        if raw_price not in (None, ''):
             try:
                 parsed_price = float(raw_price)
             except (TypeError, ValueError):
                 return fail('单价必须是数字')
             if not math.isfinite(parsed_price) or parsed_price < 0:
                 return fail('单价不能小于0')
-            price = round_to_2_decimals(parsed_price)
+            if price_dimension_enabled() and not _recorded_quantity_matches(parsed_price, price):
+                price = round_to_2_decimals(parsed_price)
+        values_changed = (material_changed
+                          or not _recorded_quantity_matches(quantity, item.quantity or 0)
+                          or not _recorded_quantity_matches(price, item.price or 0))
 
         # BUG-2026-09-22-007：采购退货出库单有来源的明细改数量必须复校可退量。
         # 本接口是明细表内联改量（ExcelTable autoSave / 行内编辑），此前只校验
@@ -1871,9 +1884,12 @@ def register_out_order_routes(app):
                     return fail(qty_msg)
 
         try:
-            item.quantity = quantity
-            item.price = price
-            item.amount = round_money_product(quantity, price)
+            if values_changed:
+                # 物料与数量同时赋值，避免懒加载时用新物料校验尚未替换的旧数量。
+                item.material_id = target_material_id
+                item.quantity = quantity
+                item.price = price
+                item.amount = round_money_product(quantity, price)
             if 'remark' in request.form:
                 item.remark = (request.form.get('remark') or '').strip() or None
             if order.business_type == '销售出库':
@@ -1888,7 +1904,8 @@ def register_out_order_routes(app):
                 remaining_ok, remaining_msg = purchase_return_remaining_check(order, check_requires_order=True)
                 if not remaining_ok:
                     return fail(remaining_msg)
-            recalculate_order_total(order)
+            if values_changed:
+                recalculate_order_total(order)
             db.session.commit()
             log_operation('编辑出库明细', f'出库单 {order.order_no} 明细#{item_id} 数量={quantity}', 'out_order', order.id)
             return jsonify({'status': 'success', 'msg': '保存成功'})
