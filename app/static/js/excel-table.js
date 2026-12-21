@@ -127,7 +127,7 @@ class ExcelTable {
         const input = document.createElement('input');
         input.type = isTextField ? 'text' : 'number';
         if (field === 'box_no') input.maxLength = 100;
-        input.step = isTextField ? undefined : (cell.dataset.salesSource ? '0.0001' : '0.01');
+        input.step = isTextField ? undefined : (cell.hasAttribute?.('data-legacy-quantity') ? '0.0001' : '0.01');
         input.className = 'excel-edit-input';
         // 文本字段应使用原始文本内容，而非去除货币符号后的数值
         input.value = initialValue !== null ? initialValue : (isTextField ? cell.textContent.trim() : value);
@@ -244,6 +244,10 @@ class ExcelTable {
         const formData = new FormData();
         formData.append('id', itemId);
         formData.append('quantity', field === 'quantity' ? newValue : (quantityCell?.dataset.value || 0));
+        if (field === 'quantity' && cell.dataset.salesSource) {
+            const preview = window.WMS?.reviewedQuantity?.(cell.querySelector('input'));
+            if (preview !== undefined) formData.append('quantity_preview', preview);
+        }
         formData.append('price', field === 'price' ? newValue : (priceCell?.dataset.value || 0));
         // 后端通过 request.form.get('remark') 读取备注，必须显式 append，
         // 否则文本字段的编辑值不会发送到服务端，导致 remark 始终保存为旧值
@@ -270,6 +274,7 @@ class ExcelTable {
                 if (res.status === 'success') {
                     this.showSuccess('保存成功');
                     // 更新显示
+                    if (field === 'quantity' && Number.isFinite(res.quantity)) newValue = res.quantity;
                     cell.dataset.value = newValue;
                     // 文本字段直接显示原值，数字字段按货币/数值格式化
                     const displayValue = isTextField

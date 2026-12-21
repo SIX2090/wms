@@ -1594,7 +1594,10 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                         </td>
                         <td data-column-key="spec">{{ item.equipment_spec or item.material.spec or '-' }}</td>
                         <td data-column-key="unit" class="text-center">{{ item.material.unit.name if item.material.unit else '-' }}</td>
-                        <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity"{% if order.business_type == '销售出库' and (item.source_sales_order_item_id or order.source_sales_order_id) %} data-sales-source="1"{% endif %} data-value="{{ item.quantity }}">{{ item.quantity|quantity(2) }}</td>
+                        <td data-column-key="quantity" class="text-end fw-medium{% if editable_lines %} editable-cell{% endif %}" data-field="quantity"{% if order.business_type == '销售出库' and (item.source_sales_order_item_id or order.source_sales_order_id) %} data-sales-source="1"{% if item.source_sales_order_item and
+                            (item.quantity != item.quantity|round(2) or
+                             item.source_sales_order_item.quantity != item.source_sales_order_item.quantity|round(2) or
+                             (item.source_sales_order_item.shipped_quantity or 0) != (item.source_sales_order_item.shipped_quantity or 0)|round(2)) %} data-legacy-quantity{% endif %}{% endif %} data-value="{{ item.quantity }}">{{ item.quantity|quantity(2) }}</td>
                         <td data-column-key="price" class="text-end{% if editable_lines and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-field="price"{% if not hide_sale_detail_price %} data-value="{{ item.price }}"{% endif %}>{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.price) }}{% endif %}</td>
                         <td data-column-key="amount" class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}">{% if not hide_sale_detail_price %}¥{{ "%.2f"|format(item.amount) }}{% endif %}</td>
                         <td data-column-key="stock" class="text-end">{{ warehouse_stock.get(item.material_id, 0)|quantity(2) if warehouse_stock is not none else '-' }}</td>

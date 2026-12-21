@@ -1883,6 +1883,13 @@ def register_out_order_routes(app):
                                 if source else round_to_2_decimals(parsed_quantity))
                 except ValueError as error:
                     return fail(str(error))
+                if source and parsed_quantity != quantity:
+                    # 行内自动保存不得将超出原单的输入先舍入再放行。
+                    remaining = sales_quantity((source.quantity or 0) - (source.shipped_quantity or 0))
+                    if parsed_quantity > remaining:
+                        return fail('输入数量超过销售订单未发货数量，请核对后重试')
+                    if request.form.get('quantity_preview') != f'{quantity:.2f}':
+                        return fail(f'请核对两位小数结果 {parsed_quantity} → {quantity:.2f} 后再保存')
         if not math.isfinite(quantity) or quantity <= 0:
             return fail('数量必须大于0')
 
@@ -1951,7 +1958,7 @@ def register_out_order_routes(app):
                 recalculate_order_total(order)
             db.session.commit()
             log_operation('编辑出库明细', f'出库单 {order.order_no} 明细#{item_id} 数量={quantity}', 'out_order', order.id)
-            return jsonify({'status': 'success', 'msg': '保存成功'})
+            return jsonify({'status': 'success', 'msg': '保存成功', 'quantity': quantity})
         except Exception as e:
             db.session.rollback()
             return api_error('保存失败，请稍后重试')

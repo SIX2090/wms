@@ -177,3 +177,15 @@ def test_outbound_replacement_checks_new_material_quantity(money_case, device, e
         assert saved.status == 'pending' and row.material_id == target_id
         assert (row.quantity, row.price, row.amount, saved.total_amount) == (expected, 2, expected * 2, expected * 2)
         unchanged_inventory(c)
+
+
+def test_inline_sales_checks_reviewed_quantity_and_source(money_case):
+    read, post = _draft(money_case, 'sales', 1, 2, 1.99)
+    before = read()
+    for raw, shown in [('3.12501', '3.12'), ('4.0001', '4.00'), ('3.125', '')]:
+        reply = post({'quantity': raw, 'quantity_preview': shown, 'remark': '不得写入'})
+        assert reply.status_code == 400 and reply.json['status'] == 'error', reply.json
+        assert read() == before
+    result = post({'quantity': '3.12501', 'quantity_preview': '3.13', 'remark': '已预览'})
+    assert result.status_code == 200 and result.json['quantity'] == 3.13, result.json
+    assert read() == (3.13, 2, 6.26, 6.26, '已预览')

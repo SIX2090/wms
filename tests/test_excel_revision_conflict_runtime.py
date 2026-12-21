@@ -41,3 +41,44 @@ editor.startEdit(cell);if(p.field==='box_no'){assert.equal(child.type,'text');as
 '''
     result = subprocess.run(['node', '-e', program], input=json.dumps(data), capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_sales_editor_preview_and_saved_quantity():
+    assets = ROOT / 'app/static/js'
+    scripts = [(assets / name).read_text(encoding='utf-8') for name in ('entry-precision.js', 'excel-table.js')]
+    program = r"""
+const vm = require('node:vm'), assert = require('node:assert/strict');
+const js = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const events = {}, notices = [];
+const doc = {addEventListener(k, f) { events[k] = f; }};
+const ctx = {document:doc, WMS:{}, FormData, showToast:msg => notices.push(msg)};
+ctx.window = ctx;
+vm.createContext(ctx);
+js.forEach(s => vm.runInContext(s, ctx));
+const input = {name:'quantity', value:'3.12501', step:'0.01',
+    matches:s => s.includes('input[type="number"]'), closest:() => null, hasAttribute:() => false};
+const row = {querySelector:s => s.includes('quantity') ? cell : null};
+const cell = {dataset:{salesSource:'1',value:'1'}, closest:() => row, querySelector:() => input,
+    classList:{remove() {}}};
+const editor = Object.create(ctx.ExcelTable.prototype);
+let body;
+editor.options = {onSave(id, field, value, form) {
+    body = form;
+    return Promise.resolve({status:'success', quantity:3.13});
+}};
+editor.showSuccess = () => {};
+editor.showError = m => { throw Error(m); };
+editor.selectCell = () => {};
+editor.updateAmount = () => {};
+events.change({target:input});
+assert.match(notices[0], /3.12501 → 3.13/);
+editor.saveCell(cell, '1', 'quantity', 3.12501, '1.00', '1');
+assert.equal(body.get('quantity'), '3.12501');
+assert.equal(body.get('quantity_preview'), '3.13');
+setImmediate(() => {
+    assert.equal(Number(cell.dataset.value), 3.13);
+    assert.equal(cell.textContent, '3.13');
+});
+"""
+    result = subprocess.run(['node', '-e', program], input=json.dumps(scripts), capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
