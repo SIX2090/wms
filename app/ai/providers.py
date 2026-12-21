@@ -165,6 +165,7 @@ class OpenAICompatibleConfig:
 _THINKING_MODEL_MIN_TOKENS = 2048
 _THINKING_MODEL_KEYWORDS = (
     'deepseek-v4', 'deepseek_v4', 'glm-5', 'glm_5',
+    'deepseek-reasoner', 'deepseek-r1', 'thinking', 'gemini-4-',
 )
 
 
@@ -415,7 +416,8 @@ def call_llm_intent(
     content = call_llm(
         config, messages,
         temperature=0,
-        timeout_override=min(max(config.timeout_seconds, 2), 6),
+        timeout_override=max(2, min(config.timeout_seconds, 120)),
+        max_retries=0,
         mode='intent',
         response_format={'type': 'json_object'},
     )

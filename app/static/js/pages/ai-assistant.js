@@ -91,7 +91,22 @@
             return;
         }
 
+        let conversationId = null;
+        let controller = null;
+        const stop = document.createElement('button');
+        stop.type = 'button';
+        stop.className = 'btn btn-sm btn-outline-danger';
+        stop.textContent = '停止接收';
+        stop.hidden = true;
+        form.appendChild(stop);
+        stop.addEventListener('click', function() {
+            if (controller) controller.abort();
+        });
+
         function setBusy(busy) {
+            controller = busy && typeof AbortController !== 'undefined' ? new AbortController() : null;
+            stop.hidden = !controller;
+            if (clearButton) clearButton.disabled = !!busy;
             isSending = !!busy;
             panel.classList.toggle('is-busy', isSending);
             input.disabled = isSending;
@@ -102,7 +117,7 @@
         function renderMarkdown(text) {
             if (!text) return '';
             let src = escapeHtml(text);
-            // 浠ｇ爜鍧?```lang\ncode```
+            // 代码块```lang\ncode```
             const blocks = [];
             src = src.replace(/```(\w*)\n?([\s\S]*?)```/g, function(m, lang, code) {
                 const idx = blocks.length;
@@ -148,7 +163,7 @@
                 const line = lines[i];
                 if (line.indexOf('\u0000BLOCK') === 0) {
                     flushList(); flushTable();
-                    out.push(line.replace(/\u0000BLOCK(\d+)\u0000/, function(m, idx) { return blocks[parseInt(idx)]; }));
+                    out.push(line);
                     i++; continue;
                 }
                 if (/^\s*\|.+\|\s*$/.test(line)) {
@@ -198,9 +213,10 @@
             }
             flushList(); flushTable();
             let html = out.join('\n');
-            html = html.replace(/\u0000INLINE(\d+)\u0000/g, function(m, idx) { return inlines[parseInt(idx)]; });
             // 加粗 **text**
             html = html.replace(/\*\*([^\*\n]+)\*\*/g, '<strong>$1</strong>');
+            html = html.replace(/\u0000INLINE(\d+)\u0000/g, function(m, idx) { return inlines[parseInt(idx)]; });
+            html = html.replace(/\u0000BLOCK(\d+)\u0000/g, function(m, idx) { return blocks[Number(idx)] || ''; });
             return html;
         }
 
@@ -220,7 +236,7 @@
 
         function addMessage(text, type, attachments, useMarkdown, toolStatus, dataSource) {
             const node = document.createElement('div');
-            node.className = 'ai-message ' + (type || 'assistant');
+            node.className = 'ai-message ' + (type === 'user' ? 'user' : 'assistant');
 
             // 添加工具状态卡片
             if (toolStatus) {
@@ -261,6 +277,7 @@
                     const thumb = document.createElement('div');
                     thumb.className = 'ai-attachment-thumb';
                     const img = document.createElement('img');
+                    if (!item || !/^data:image\/(?:png|jpeg|webp);base64,/i.test(item.data_url || '')) return;
                     img.src = item.data_url;
                     img.alt = item.name || '图片';
                     thumb.appendChild(img);
@@ -276,7 +293,8 @@
         // 渲染工具执行状态卡片
         function renderToolStatus(status) {
             const card = document.createElement('div');
-            card.className = 'ai-tool-status ai-tool-status-' + (status.state || 'running');
+            const state = ['query', 'executing', 'confirm', 'failed'].includes(status.state) ? status.state : 'running';
+            card.className = 'ai-tool-status ai-tool-status-' + state;
 
             const icons = {
                 'query': '<i class="bi bi-search"></i>',
@@ -297,8 +315,8 @@
             const pct = Math.max(0, Math.min(100, Number(status.progress) || 0));
             card.innerHTML = `
                 <div class="ai-tool-status-header">
-                    ${icons[status.state] || icons['running']}
-                    <span class="ai-tool-status-label">${labels[status.state] || '处理中'}</span>
+                    ${icons[state] || icons['running']}
+                    <span class="ai-tool-status-label">${labels[state] || '处理中'}</span>
                     ${status.tool_name ? `<span class="ai-tool-name">${escapeHtml(status.tool_name)}</span>` : ''}
                 </div>
                 ${status.message ? `<div class="ai-tool-status-message">${escapeHtml(status.message)}</div>` : ''}
@@ -311,7 +329,8 @@
         // 渲染数据来源标签
         function renderDataSource(source) {
             const badge = document.createElement('span');
-            badge.className = 'ai-data-source ai-data-source-' + (source.type || 'rule');
+            const sourceType = ['realtime', 'llm', 'rule'].includes(source.type) ? source.type : 'system';
+            badge.className = 'ai-data-source ai-data-source-' + sourceType;
 
             const icons = {
                 'realtime': '<i class="bi bi-database"></i>',
@@ -325,7 +344,7 @@
                 'llm': 'AI解释'
             };
 
-            badge.innerHTML = `${icons[source.type] || icons['rule']} ${labels[source.type] || '系统规则'}`;
+            badge.innerHTML = `${icons[sourceType] || ''} ${labels[sourceType] || '制造业务系统'}`;
 
             if (source.timestamp) {
                 badge.title = '数据时间：' + new Date(source.timestamp).toLocaleString('zh-CN');
@@ -335,7 +354,7 @@
         }
 
         // 渲染反馈按钮
-        function renderFeedbackButtons(messageId) {
+        function renderFeedbackButtons(messageId, runId) {
             const safeMsgId = escapeHtml(messageId == null ? '' : String(messageId));
             const container = document.createElement('div');
             container.className = 'ai-feedback-buttons';
@@ -359,13 +378,12 @@
                 btn.addEventListener('click', function() {
                     const feedback = this.dataset.feedback;
                     const msgId = this.dataset.messageId;
-                    submitFeedback(msgId, feedback);
-
-                    // 标记已反馈
-                    container.querySelectorAll('.ai-feedback-btn').forEach(function(b) {
-                        b.disabled = true;
+                    const buttons = container.querySelectorAll('.ai-feedback-btn');
+                    buttons.forEach(b => { b.disabled = true; });
+                    submitFeedback(msgId, feedback, runId).then(ok => {
+                        if (ok) this.classList.add('active');
+                        else buttons.forEach(b => { b.disabled = false; });
                     });
-                    this.classList.add('active');
                 });
             });
 
@@ -377,20 +395,22 @@
         // rating（helpful/not_helpful）+ error_type + ai_message_id；此前的
         // message_id/feedback_type/timestamp 与端点完全错配，按钮 100% 返回 400，
         // 反馈从未入库。 helpful → 正面评价；其余按钮 → not_helpful + 对应 error_type。
-        function submitFeedback(messageId, feedbackType) {
-            WMS.api.postRaw('/api/ai/feedback', {
+        function submitFeedback(messageId, feedbackType, runId) {
+            return WMS.api.postRaw('/api/ai/feedback', {
                 rating: feedbackType === 'helpful' ? 'helpful' : 'not_helpful',
                 error_type: feedbackType === 'helpful' ? null : feedbackType,
-                ai_message_id: messageId
+                ai_message_id: messageId || undefined,
+                ai_run_id: runId || undefined
             }).then(function(data) {
                 if (data.status === 'success') {
                     showToast('感谢您的反馈', 'success');
+                    return true;
                 } else {
                     showToast(data.msg || '反馈提交失败', 'danger');
                 }
             }).catch(function(error) {
                 showToast(error.message || '反馈提交失败', 'danger');
-                console.error('反馈提交失败:', error);
+                return false;
             });
         }
 
@@ -417,6 +437,9 @@
                     'pending': '等待处理',
                     'processing': '识别中',
                     'completed': '已完成',
+                    'pending_confirmation': '待人工确认',
+                    'recognized': '已识别',
+                    'draft_created': '已生成草稿',
                     'failed': '识别失败'
                 };
 
@@ -433,10 +456,10 @@
                             <span class="ai-task-time">${escapeHtml(new Date(task.created_at).toLocaleString('zh-CN'))}</span>
                             ${task.file_name ? `<span class="ai-task-file">${escapeHtml(task.file_name)}</span>` : ''}
                         </div>
-                        ${safeStatus === 'completed' ? `
+                        ${safeStatus !== 'failed' ? `
                             <div class="ai-task-actions">
                                 <button type="button" class="btn btn-sm btn-outline-primary" data-task-id="${safeTaskId}" data-action="view">查看结果</button>
-                                <button type="button" class="btn btn-sm btn-primary" data-task-id="${safeTaskId}" data-action="create-draft">生成草稿</button>
+
                             </div>
                         ` : ''}
                         ${safeStatus === 'failed' ? `
@@ -472,6 +495,7 @@
         // POST /ai/document_jobs/<id>/retry（表单式，app.py:20593，返回 redirect+flash
         // 而非 JSON，因此必须用表单提交而非 fetch，否则拿不到结果也跳不过去）。
         function handleDocumentTaskAction(taskId, action) {
+            if (!/^[1-9]\d{0,17}$/.test(String(taskId))) return;
             if (action === 'view') {
                 window.open('/ai/document_jobs/' + taskId, '_blank');
             } else if (action === 'create-draft') {
@@ -503,8 +527,9 @@
                 const thumb = document.createElement('div');
                 thumb.className = 'ai-attachment-thumb';
                 const img = document.createElement('img');
+                if (!item || !/^data:image\/(?:png|jpeg|webp);base64,/i.test(item.data_url || '')) return;
                 img.src = item.data_url;
-                    img.alt = item.name || '图片';
+                img.alt = item.name || '图片';
                 const remove = document.createElement('button');
                 remove.type = 'button';
                 remove.className = 'ai-attachment-remove';
@@ -731,21 +756,41 @@
                 messages.scrollTop + top - 10);
         }
 
+        function showResultDetails(node, data) {
+            if (Number.isSafeInteger(data.run_id) && data.run_id > 0) {
+                node.appendChild(renderFeedbackButtons(null, data.run_id));
+            }
+            if (Array.isArray(data.document_tasks) && data.document_tasks.length) {
+                node.appendChild(renderDocumentTaskCenter(data.document_tasks));
+            }
+            if (Number.isSafeInteger(data.conversation_id) && data.conversation_id > 0) {
+                conversationId = data.conversation_id;
+            }
+        }
+
+        function showRequestError(error) {
+            const stopped = controller && controller.signal.aborted;
+            setBusy(false);
+            addMessage(stopped ? '已停止接收。服务器可能仍在处理，请先核对历史和草稿。'
+                : '处理失败：' + (error.message || '请稍后再试'), 'assistant', null, false);
+        }
+
         function sendNonStreaming(text, attachments, requestId) {
             historyLoaded = true;
             historyVersion += 1;
             requestId = requestId || createAIRequestId();
             setBusy(true);
-            const loading = addMessage('正在处理...', 'assistant', null, false);
+            const loading = addMessage('正在处理...', 'assistant', null, false, {state: 'running'});
             const activeContext = window.WmsTabs && window.WmsTabs.getActiveContext ? window.WmsTabs.getActiveContext() : null;
             WMS.api.postRaw('/api/ai/warehouse_assistant', {
                 request_id: requestId,
                 message: text,
                 attachments: attachments,
+                conversation_id: conversationId || undefined,
                 history: chatHistory,
                 page_url: activeContext ? activeContext.url : (window.location.pathname + window.location.search),
                 page_title: activeContext ? activeContext.title : document.title
-            })
+            }, {signal: controller ? controller.signal : undefined})
             .then(function(data) {
                 loading.remove();
                 setBusy(false);
@@ -756,15 +801,15 @@
                 chatHistory.push({role: 'user', content: text});
                 chatHistory.push({role: 'assistant', content: data.reply || '已处理'});
                 while (chatHistory.length > maxHistory) chatHistory.shift();
-                const replyNode = addMessage(data.reply || '已处理', 'assistant');
+                const replyNode = addMessage(data.reply || '已处理', 'assistant', null, true, data.tool_status, data.data_source);
+                showResultDetails(replyNode, data);
                 renderCards(data.cards);
                 renderActions(data.actions);
                 showReplyStart(replyNode);
             })
             .catch(function(error) {
                 loading.remove();
-                setBusy(false);
-                addMessage('处理失败：' + error.message, 'assistant');
+                showRequestError(error);
             });
         }
 
@@ -776,7 +821,7 @@
             historyVersion += 1;
             requestId = requestId || createAIRequestId();
             setBusy(true);
-            const loading = addMessage('正在处理...', 'assistant', null, false);
+            const loading = addMessage('正在处理...', 'assistant', null, false, {state: 'running'});
             const contentEl = loading.querySelector('.ai-message-content');
             const cursor = document.createElement('span');
             cursor.className = 'ai-streaming-cursor';
@@ -784,6 +829,7 @@
             const copyBtn = loading.querySelector('.ai-message-copy');
             let buffer = '';
             let finished = false;
+            let resultDetails = {};
             let pendingCards = null;
             let pendingActions = null;
 
@@ -798,6 +844,8 @@
                 const position = messages.scrollTop;
                 setBusy(false);
                 cursor.remove();
+                const statusCard = loading.querySelector('.ai-tool-status');
+                if (statusCard) statusCard.remove();
                 if (!buffer.trim()) {
                     loading.remove();
                     addMessage('没有收到回复，请稍后重试。', 'assistant');
@@ -809,6 +857,8 @@
                 chatHistory.push({role: 'assistant', content: buffer});
                 while (chatHistory.length > maxHistory) chatHistory.shift();
                 // 渲染业务卡片/动作（业务意图在流式通道内执行后追加的事件）
+                if (resultDetails.data_source) loading.appendChild(renderDataSource(resultDetails.data_source));
+                showResultDetails(loading, resultDetails);
                 if (pendingCards) renderCards(pendingCards);
                 if (pendingActions) renderActions(pendingActions);
                 if (follow) showReplyStart(loading);
@@ -819,16 +869,24 @@
             WMS.api.postResponse('/api/ai/chat/stream', {
                 request_id: requestId,
                 message: text,
+                conversation_id: conversationId || undefined,
                 history: chatHistory,
                 page_url: activeContext ? activeContext.url : (window.location.pathname + window.location.search),
                 page_title: activeContext ? activeContext.title : document.title
-            }).then(function(res) {
+            }, {signal: controller ? controller.signal : undefined}).then(function(res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status + '，请稍后再试');
                 const ct = res.headers.get('content-type') || '';
+                const source = res.headers.get('X-AI-Source');
+                resultDetails = {
+                    run_id: Number(res.headers.get('X-AI-Run-Id')),
+                    conversation_id: Number(res.headers.get('X-AI-Conversation-Id')),
+                    data_source: source && {type: source}
+                };
                 if (ct.includes('application/json')) {
                     return res.json().then(function(data) {
                         loading.remove();
                         setBusy(false);
-                    addMessage(data.msg || '处理失败', 'assistant');
+                        addMessage(data.msg || '处理失败', 'assistant', null, false);
                     });
                 }
                 if (!res.body || !res.body.getReader) {
@@ -861,6 +919,8 @@
                                     pendingCards = evt.content;
                                 } else if (evt.type === 'actions') {
                                     pendingActions = evt.content;
+                                } else if (evt.type === 'metadata') {
+                                    resultDetails = Object.assign(resultDetails, evt.content);
                                 } else if (evt.type === 'done') {
                                     buffer = evt.content || buffer;
                                     finalize();
@@ -871,7 +931,10 @@
                                     addMessage(evt.content || '处理失败', 'assistant');
                                     return;
                                 }
-                            } catch(e) {}
+                            } catch(e) {
+                                reader.cancel && reader.cancel().catch(function() {});
+                                throw new Error('回复格式错误，请先核对历史和待确认任务。');
+                            }
                         }
                         return read();
                     });
@@ -879,8 +942,7 @@
                 return read();
             }).catch(function(error) {
                 loading.remove();
-                setBusy(false);
-                addMessage('处理失败：' + error.message, 'assistant');
+                showRequestError(error);
             });
         }
 
@@ -889,7 +951,7 @@
         let historyVersion = 0;
         function restoreHistory() {
             // AI-ASSISTANT-HISTORY-001：面板首次打开时从 DB 恢复最近活跃会话，
-            // 刷新/重启后对话不再丢失。失败静默（老行为：空面板开新对话）。
+            // 刷新/重启后对话不再丢失。失败时允许下次重新加载。
             if (historyLoaded) return;
             historyLoaded = true;
             if (chatHistory.length || messages.querySelector('.ai-message')) return;
@@ -897,16 +959,21 @@
             WMS.api.getRaw('/api/ai/conversations?limit=1&entry=pc')
                 .then(function(data) {
                     if (version !== historyVersion) return;
-                    if (!data || data.status !== 'success' || !data.conversations || !data.conversations.length) return;
+                    if (!data || data.status !== 'success' || !Array.isArray(data.conversations)) throw new Error();
+                    if (!data.conversations.length) return;
                     var conv = data.conversations[0];
-                    if (conv.status !== 'active') return;
+                    if (conv.status !== 'active' || !Number.isSafeInteger(conv.id) || conv.id <= 0) return;
                     return WMS.api.getRaw('/api/ai/conversations/' + conv.id + '?limit=20')
                         .then(function(detail) {
                             if (version !== historyVersion || chatHistory.length || messages.querySelector('.ai-message')) return;
-                            if (!detail || detail.status !== 'success' || !detail.messages || !detail.messages.length) return;
+                            if (!detail || detail.status !== 'success' || !Array.isArray(detail.messages)) throw new Error();
+                            conversationId = conv.id;
                             detail.messages.forEach(function(m) {
                                 if (m.role !== 'user' && m.role !== 'assistant') return;
-                                addMessage(m.content, m.role, null, m.role === 'assistant');
+                                const node = addMessage(m.content, m.role, null, m.role === 'assistant');
+                                if (m.role === 'assistant' && Number.isSafeInteger(m.id) && m.id > 0) {
+                                    node.appendChild(renderFeedbackButtons(m.id));
+                                }
                             });
                             // 恢复的消息同步进内存 chatHistory，供多轮上下文拼接
                             detail.messages.forEach(function(m) {
@@ -917,7 +984,11 @@
                             messages.scrollTop = messages.scrollHeight;
                         });
                 })
-                .catch(function() {});
+                .catch(function() {
+                    if (version !== historyVersion) return;
+                    historyLoaded = false;
+                    showToast('对话历史未能加载，请重新打开助手重试', 'warning');
+                });
         }
         button.addEventListener('click', function() {
             panel.classList.toggle('open');
@@ -931,19 +1002,22 @@
         });
         if (clearButton) {
             clearButton.addEventListener('click', function() {
+                if (isSending || clearButton.disabled) return;
+                isSending = true;
+                clearButton.disabled = true;
+                input.disabled = true;
                 historyLoaded = true;
                 historyVersion += 1;
                 WMS.api.post('/api/ai/chat/clear', {})
                     .then(function() {
+                        conversationId = null;
                         chatHistory.length = 0;
                         messages.querySelectorAll('.ai-message, .ai-card, .ai-actions').forEach(function(node) { node.remove(); });
                         addMessage('已清空对话历史，可以开始新的对话。', 'assistant');
                     })
                     .catch(function(error) {
-                        chatHistory.length = 0;
-                        messages.querySelectorAll('.ai-message, .ai-card, .ai-actions').forEach(function(node) { node.remove(); });
-                        addMessage('服务器对话未清空，仅清空本地上下文：' + (error.message || '请求失败'), 'assistant');
-                    });
+                        addMessage('清空失败，已保留本地对话：' + (error.message || '请求失败'), 'assistant', null, false);
+                    }).finally(function() { setBusy(false); });
             });
         }
         if (uploadButton && imageInput) {

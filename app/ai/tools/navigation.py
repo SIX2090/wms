@@ -44,7 +44,10 @@ def system_api_catalog() -> list[dict[str, str]]:
         API路由列表，每项包含 method/rule/endpoint
     """
     from flask import current_app
+    from flask_login import current_user
 
+    if getattr(current_user, 'role', None) != 'admin':
+        return []
     routes = []
     try:
         for rule in current_app.url_map.iter_rules():

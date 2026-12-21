@@ -4,7 +4,7 @@ import re
 
 from flask import url_for
 
-from ai.read_queries import _app, _movement_materials, _number, _warehouse, is_purchase_arrival_query
+from ai.read_queries import _app, _mark_live_read, _movement_materials, _number, _warehouse, is_purchase_arrival_query
 from ai.legacy import report_prices_visible
 
 
@@ -97,6 +97,7 @@ def _idle_response(turns):
                 'url': '/report/view/inventory_analysis' + (f'?warehouse_id={warehouse.id}' if warehouse else '')}]
     if '导出' in turns[-1]:
         reply += '\n请在报表中核对仓库、物料和呆滞标记后导出。自定义天数不会自动带入。'
+    _mark_live_read()
     return w._ai_json_response(reply, actions=actions)
 
 
@@ -169,10 +170,13 @@ def _order_response(message):
         reply = f'{title} {no}，开单日期 {doc.date}，交期 {doc.delivery_date or "未填"}，状态 {doc.status}，共 {len(doc.items)} 行。'
         for line in doc.items[:20]:
             mat = line.material
+            from decimal import Decimal, ROUND_HALF_UP
             shipped = line.shipped_quantity or 0
+            due = max(Decimal(0), Decimal(str(line.quantity)) - Decimal(str(shipped)))
+            due = due.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
             unit = mat.unit.name if mat.unit else ''
             cards.append({'title':f'{mat.code} {mat.name} {mat.spec or ""}',
-                          'meta':f'合同 {line.contract_no or "未填"}，订购 {_number(line.quantity)}{unit}，已发 {_number(shipped)}{unit}，欠交 {_number(max(0,round(line.quantity-shipped,4)))}{unit}'})
+                          'meta':f'合同 {line.contract_no or "未填"}，订购 {_number(line.quantity)}{unit}，已发 {_number(shipped)}{unit}，欠交 {_number(due)}{unit}'})
         if re.search('退货|关联.*出库',message):
             reply += '当前只列订单记录，请在原单核对关联出库及退货。'
     else:
@@ -184,11 +188,13 @@ def _order_response(message):
                  f'已完工 {_number(done)}{unit}，计划与完工差额 {_number(doc.planned_quantity-done)}{unit}。')
         net = work_order_net_materials(doc.id)
         reply += f'净领料（已扣退料）共 {len(net)} 个编码。'
-        for item in w.Material.query.filter(w.Material.id.in_(net.keys())).order_by(w.Material.code).limit(20):
+        items = w.Material.query.filter(w.Material.id.in_(net.keys())).order_by(w.Material.code).limit(20) if net else ()
+        for item in items:
             cards.append({'title': f'{item.code} {item.name} {item.spec or ""}',
                           'meta':f'净领 {_number(net[item.id])}{item.unit.name if item.unit else ""}'})
         if re.search('齐套|缺料|委外|退料|缺口|待入库|合同|BOM',message,re.I):
             reply += '当前只核对工单和净领料，其他情况请在原单核对，不能据此判断齐套。'
+    _mark_live_read()
     if len(cards)==20:
         reply += '明细最多显示前20项。'
     return w._ai_json_response(reply, cards, [{'label':title,'url':url_for(endpoint,id=doc.id)}])

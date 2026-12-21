@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from flask_login import current_user, login_required
 
 from ai.legacy import report_prices_visible
@@ -8,7 +8,7 @@ from ai.handlers import handle_chat_stream, handle_draft_check, handle_warehouse
 from ai.history import clear_history, visible_ai_history_content
 from ai.idempotency import ai_idempotent_request
 from ai.policies import require_ai_role
-from ai.rate_guard import allow as rate_allow
+from ai.contracts import _RATINGS, validate_ai_payload
 from ai.tools.registry import list_ai_tools_for_role
 from ai.audit import (
     create_conversation,
@@ -29,6 +29,7 @@ from ai.audit import (
 
 
 ai_bp = Blueprint('ai', __name__, url_prefix='/api/ai')
+ai_bp.before_request(validate_ai_payload)
 
 
 def _validate_ai_run_owner(ai_run_id, user_id: int) -> bool:
@@ -47,7 +48,8 @@ def _validate_ai_run_owner(ai_run_id, user_id: int) -> bool:
         from models.ai import AIRun
     except ImportError:
         return False
-    run = AIRun.query.get(ai_run_id_int)
+    from db import db
+    run = db.session.get(AIRun, ai_run_id_int)
     return run is not None and run.user_id == user_id
 
 
@@ -74,22 +76,12 @@ def tools():
     })
 
 
-def _rate_limited_response(endpoint):
-    """AI 对话端点每分钟上限（审计 Q8）；超限返回 429，不消耗 LLM 配额。"""
-    ok, retry_after = rate_allow('%s:%s' % (endpoint, getattr(current_user, 'id', 'anon')))
-    if ok:
-        return None
-    return jsonify({'status': 'error',
-                    'msg': '请求过于频繁，请 %d 秒后重试' % retry_after,
-                    'retry_after': retry_after}), 429
-
-
 @ai_bp.post('/chat/clear')
 @login_required
 def chat_clear():
     """Clear the current user's AI chat history."""
     user_id = current_user.id if current_user.is_authenticated else 0
-    clear_history(user_id)
+    from db import db
     # AI-ASSISTANT-HISTORY-001：清空同时归档当前活跃 DB 会话，刷新/重启后
     # 前端不再恢复已清空的对话；历史会话仍可在对话管理页查看。
     try:
@@ -104,14 +96,14 @@ def chat_clear():
             )
             .all()
         )
-        archived = set()
         for conv in rows:
-            if conv.id in archived:
-                continue
-            archived.add(conv.id)
-            archive_conversation(conv.id, user_id=user_id)
-    except Exception:
-        current_app.logger.exception('AI-ASSISTANT-HISTORY-001 归档会话失败')
+            conv.status = 'archived'
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('AI 历史归档失败 %s', type(exc).__name__)
+        return jsonify(status='error', msg='清空失败，已保留历史，请稍后重试'), 503
+    clear_history(user_id)
     return jsonify({'status': 'success', 'msg': '已清空对话历史'})
 
 
@@ -130,11 +122,23 @@ def draft_check():
 @ai_idempotent_request
 def warehouse_assistant():
     """Handle the main AI assistant request."""
-    limited = _rate_limited_response('warehouse_assistant')
-    if limited is not None:
-        return limited
     payload = request.get_json(silent=True) or {}
-    return handle_warehouse_assistant(payload)
+    response = current_app.make_response(handle_warehouse_assistant(payload))
+    body = response.get_json(silent=True)
+    if response.status_code == 200 and isinstance(body, dict) and body.get('status') == 'success':
+        body['run_id'] = g.ai_run_id
+        body['conversation_id'] = getattr(g, 'ai_bound_conversation_id', None)
+        body['data_source'] = {'type': getattr(g, 'ai_reply_source', 'system')}
+        if getattr(g, 'ai_document_created', False):
+            from models.ai import AIDocumentJob
+            jobs = AIDocumentJob.query.filter_by(user_id=current_user.id, ai_run_id=g.ai_run_id).all()
+            body['document_tasks'] = [
+                dict(id=job.id, status=job.status, title='文档识别任务 #' + str(job.id),
+                     created_at=job.created_at.isoformat() if job.created_at else None)
+                for job in jobs
+            ]
+        response.set_data(current_app.json.dumps(body))
+    return response
 
 
 @ai_bp.post('/chat/stream')
@@ -143,11 +147,10 @@ def warehouse_assistant():
 @ai_idempotent_request
 def chat_stream():
     """Handle the SSE AI chat request."""
-    limited = _rate_limited_response('chat_stream')
-    if limited is not None:
-        return limited
     payload = request.get_json(silent=True) or {}
-    return handle_chat_stream(payload)
+    response = current_app.make_response(handle_chat_stream(payload))
+    response.headers['X-AI-Source'] = getattr(g, 'ai_reply_source', 'system')
+    return response
 
 
 # ──────────────────────────────────────────────
@@ -159,7 +162,7 @@ def chat_stream():
 def conversations_list():
     """列出当前用户的所有对话会话。"""
     user_id = current_user.id if current_user.is_authenticated else 0
-    limit = request.args.get('limit', 50, type=int)
+    limit = max(1, min(200, request.args.get('limit', 50, type=int)))
     if request.args.get('entry') == 'pc':
         from ai.history import find_entry_conversation
         active = find_entry_conversation(user_id, 'pc')
@@ -190,7 +193,7 @@ def conversation_detail(conversation_id):
     if not conv:
         return jsonify({'status': 'error', 'msg': '对话不存在'}), 404
 
-    limit = request.args.get('limit', 100, type=int)
+    limit = max(1, min(200, request.args.get('limit', 100, type=int)))
     prices = report_prices_visible()
     messages = list_messages(conversation_id, limit=limit, user_id=user_id)
 
@@ -279,10 +282,12 @@ def message_create(conversation_id):
         return jsonify({'status': 'error', 'msg': '对话不存在'}), 404
 
     payload = request.get_json(silent=True) or {}
+    if conv.status != 'active':
+        return jsonify(status='error', msg='会话已归档'), 409
     role = payload.get('role', '').strip()
     content = payload.get('content', '').strip()
 
-    if not role or not content:
+    if role not in ('user', 'assistant') or not content:
         return jsonify({'status': 'error', 'msg': '角色和内容不能为空'}), 400
 
     # 校验 ai_run_id 归属当前用户，防止越权引用他人运行记录
@@ -323,7 +328,7 @@ def feedback_create():
     user_id = current_user.id if current_user.is_authenticated else 0
     payload = request.get_json(silent=True) or {}
 
-    rating = payload.get('rating', '').strip()
+    rating = _RATINGS.get(payload.get('rating'))
     if not rating:
         return jsonify({'status': 'error', 'msg': '评价不能为空'}), 400
 
@@ -360,7 +365,7 @@ def feedback_create():
 def feedback_list():
     """列出当前用户的反馈记录。"""
     user_id = current_user.id if current_user.is_authenticated else 0
-    limit = request.args.get('limit', 50, type=int)
+    limit = max(1, min(200, request.args.get('limit', 50, type=int)))
     feedbacks = list_feedbacks(user_id=user_id, limit=limit)
 
     return jsonify({
@@ -401,6 +406,8 @@ def confirmation_create():
     if not isinstance(confirmation_payload, dict):
         return jsonify({'status': 'error', 'msg': 'payload 必须是对象'}), 400
 
+    if payload.get('ai_run_id') and not _validate_ai_run_owner(payload['ai_run_id'], user_id):
+        return jsonify(status='error', msg='AI 运行记录不存在或无权限引用'), 403
     conf = create_confirmation(
         user_id=user_id,
         confirmation_type=confirmation_type,

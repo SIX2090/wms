@@ -171,6 +171,10 @@ def register_system_settings_routes(app, *, actions: SystemSettingsActions):
     @login_required
     @require_role('admin')
     def test_ai_llm_settings():
+        from ai.rate_guard import _rate_limited_response
+        limited = _rate_limited_response()
+        if limited is not None:
+            return limited
         overrides = {
             'ai_llm_enabled': '1' if request.form.get('ai_llm_enabled') == '1' else '0',
             'ai_llm_base_url': (request.form.get('ai_llm_base_url') or '').strip(),
