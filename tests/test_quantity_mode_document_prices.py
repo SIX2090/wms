@@ -289,3 +289,36 @@ def test_quantity_transfer_legacy_append_same_material(price_docs, original_pric
                           else (qty, 77.77, round(qty * 77.77, 2)) for qty in quantities]
     assert saved.status == 'pending'
     unchanged_inventory(c)
+
+
+@pytest.mark.parametrize('price,amount', [(None, None), (None, 29.42), (29.42, None), (0, None), (None, 0), (29.42, 29.41)])
+@pytest.mark.parametrize('identified', [True, False, None])
+def test_quantity_transfer_note_only_keeps_unknown_values(price_docs, price, amount, identified):
+    c = price_docs
+    _set_prices(False)
+    order = w.db.session.get(w.TransferOrder, c.ids['transfer'])
+    row, extra = sorted(order.items, key=lambda item: item.id)
+    w.db.session.delete(extra)
+    row.price, row.amount = price, amount
+    w.db.session.commit()
+    w.db.session.remove()
+    row = w.TransferOrderItem.query.one()
+    assert (row.price, row.amount) == (price, amount)
+    item = dict(code='B-M', material_id=row.material_id, quantity=row.quantity,
+                unit_id=row.unit_id, remark='只改备注', price=123.45)
+    if identified:
+        item['transfer_line_id'] = str(row.id)
+    payload = dict(order_id=c.ids['transfer'], items=[item],
+                   header=dict(from_warehouse=c.warehouse, to_warehouse='合成金额乙仓'))
+    if identified is None:
+        url = f'/transfer/{row.transfer_order_id}/item/{row.id}/update'
+        response = document_post(c.client, url, data=dict(quantity=1, price=123.45, remark='只改备注'))
+    else:
+        response = document_post(c.client, '/transfer/save_table', json=payload)
+    assert response.status_code == 200 and response.json['status'] == 'success', response.json
+    w.db.session.remove()
+    saved = w.db.session.get(w.TransferOrder, c.ids['transfer'])
+    changed, = saved.items
+    assert (changed.price, changed.amount) == (price, amount)
+    assert saved.status == 'pending' and changed.remark == '只改备注' and changed.quantity == 1
+    unchanged_inventory(c)

@@ -437,7 +437,15 @@
     const _draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '采购入库').trim();
     const _draftOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim() || 'new';
     const workspaceDraft = !!document.getElementById('wmsDocumentPage');
-    const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId;
+    // The server omits the price header in quantity mode. A hidden-by-preference header still exists.
+    const draftLayout = document.querySelector('#materialTable thead th[data-column-key="price"]')
+        ? ':v2:priced' : ':v2:quantity';
+    const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId + draftLayout;
+    const draftLineIds = new Set();
+    function restoreDraftLineId(row, value) {
+        const id = String(value || '');
+        row.dataset.lineId = draftLineIds.has(id) ? id : '';
+    }
     const AUTO_SAVE_INTERVAL = 30000; // 30秒自动保存
     let autoSaveTimer = null;
     let isDirty = false;
@@ -474,6 +482,7 @@
         document.querySelectorAll('#materialTable tbody tr').forEach(function(row) {
             const numberInput = row.querySelector('.line-contract-no');
             const rowData = {
+                line_id: row.dataset.lineId || '',
                 material_code: row.querySelector('.material-code')?.value || '',
                 material_name: row.querySelector('.material-name')?.value || '',
                 spec: row.querySelector('.material-spec')?.value || '',
@@ -576,6 +585,7 @@
                     addNewRow();
                     const lastRow = document.querySelector('#materialTable tbody tr:last-child');
                     if (lastRow) {
+                        restoreDraftLineId(lastRow, rowData.line_id);
                         if (rowData.material_code) {
                             const codeInput = lastRow.querySelector('.material-code');
                             if (codeInput) codeInput.value = rowData.material_code;
@@ -709,19 +719,25 @@
             ;(globalThis.WmsSheet?.events(form) || form).addEventListener('submit', function(event) { event.preventDefault(); });
         }
 
+        document.querySelectorAll('#materialTableBody tr').forEach(row => {
+            if (row.dataset.lineId) draftLineIds.add(row.dataset.lineId);
+        });
         // 接入全站统一 DocumentDraft（顶部非侵入恢复横幅 + 与 DocumentGrid 右键删行/粘贴联动）
         if (window.WMS && window.WMS.DocumentDraft && form) {
             const draftBusinessType = (document.querySelector('[name="business_type"]')?.value || '').trim() || 'default';
             const editOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim();
             window.inOrderDraftGuard = window.WMS.DocumentDraft.attach({
-                scope: 'in_order:' + draftBusinessType + ':' + (editOrderId || 'new'),
+                scope: 'in_order:' + draftBusinessType + ':' + (editOrderId || 'new') + draftLayout,
                 form: 'addForm',
                 bodyId: 'materialTableBody',
                 readonly: !!document.querySelector('#addForm fieldset[disabled]'),
                 createRow: typeof addNewRow === 'function' ? addNewRow : undefined,
                 renumberRows: typeof renumberRows === 'function' ? renumberRows : undefined,
-                captureRowMeta: captureReceiptRowMeta,
-                restoreRowMeta: restoreReceiptRowMeta,
+                captureRowMeta: row => ({...captureReceiptRowMeta(row), lineId: row.dataset.lineId || ''}),
+                restoreRowMeta: (row, meta) => {
+                    restoreReceiptRowMeta(row, meta);
+                    restoreDraftLineId(row, meta?.lineId);
+                },
                 recalcRow: function(row) { if (typeof calcAmount === 'function') calcAmount(row); },
                 recalcTotal: function() { if (typeof calcTotal === 'function') calcTotal(); },
                 restoreMaterialCode: function(row, code) {

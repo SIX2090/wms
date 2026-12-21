@@ -134,3 +134,59 @@ def test_share_quantity_summary(price_env, monkeypatch, kind, enabled):
                 assert '总金额' in text
             else:
                 assert f'明细行数{len(entries)}' in text and '金额' not in text
+
+
+def _check_source_quantity_files(builder, module_key, kind, enabled, monkeypatch):
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+
+    def recording(draw, xy, text, *args, **kwargs):
+        drawn.append((str(text), draw.textbbox(xy, text, font=kwargs['font'])))
+        return original(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, 'text', recording)
+    for entries, expected in [
+        ([('套', 0.0001), ('箱', 1), ('套', 1.235)], '1.2351套/1箱'),
+        ([('套', 0.0001), ('套', 1.235)], '1.2351'),
+        ([('套', 123456.7891)], '123456.7891'),
+    ]:
+        order = _share_order(entries)
+        order.business_type = '销售出库' if module_key == 'out_order' else '销售退货入库'
+        order.items[0].material.stock = 12345.6789
+        if expected == '123456.7891':
+            order.items[0].price = 1234.56
+            order.items[0].amount = 152414813.55
+        drawn.clear()
+        output, _ = builder(order, module_key)
+        if kind == 'pdf':
+            text = ''.join(page.extract_text() for page in PdfReader(output).pages)
+        else:
+            with Image.open(output) as image:
+                assert image.format == 'PNG'
+                image.verify()
+            text = ''.join(t for t, _ in drawn)
+            footer_top = next(box[1] for t, box in drawn if t.startswith('生成时间'))
+            assert all(box[3] < footer_top for t, box in drawn if not t.startswith('生成时间'))
+        details, sep, total = ''.join(text.split()).partition('合计')
+        assert '12345.6789' in details
+        for _, quantity in entries:
+            assert ('1.00' if quantity == 1 else str(quantity)) in details
+        assert sep and total.startswith(expected)
+        if expected == '123456.7891':
+            assert ('¥152414813.55' in details) == enabled
+            assert ('¥1234.56' in details) == enabled
+        if enabled:
+            assert '总金额' in text
+        else:
+            assert '金额' not in text and '¥' not in text
+
+
+@pytest.mark.parametrize('module_key', ['in_order', 'out_order'])
+@pytest.mark.parametrize('kind', ['pdf', 'image'])
+@pytest.mark.parametrize('enabled', [False, True])
+def test_share_pdf_qty(price_env, monkeypatch, module_key, kind, enabled):
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1' if enabled else '0')
+        w.db.session.commit()
+        builder = getattr(w, '_build_order_share_' + kind)
+        _check_source_quantity_files(builder, module_key, kind, enabled, monkeypatch)

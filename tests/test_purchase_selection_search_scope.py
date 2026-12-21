@@ -129,3 +129,43 @@ selectAllRowsOfOrder(orderNo);assert.equal(boxes[0].checked,true);assert.equal(b
 selectAllRowsOfOrder(orderNo);assert.equal(boxes[0].checked,false);
 '''
     subprocess.run([node,'-e',script],capture_output=True,text=True,encoding='utf-8',check=True)
+
+
+def test_selector_rejects_a_new_price_mode_before_rendering_rows():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required')
+    source = (ROOT / 'app/static/js/pages/in-order-add.js').read_text(encoding='utf-8')
+    function = source[source.index('function loadPurchaseOrderSelectable()'):source.index('function renderPurchaseOrderSelectableRows(')]
+    script = r'''
+const assert = require('node:assert/strict');
+const body = {innerHTML:''};
+const document = {getElementById: id => id === 'purchaseOrderSelectBody' ? body : null};
+const receiptPage = {}, sourcePurchaseOrderId = '', purchaseOrderSelectableMap = new Map();
+let purchaseOrderSearchSeq = 0, serverMode, rendered = [];
+const WMS = {api:{getRaw: async () => ({status:'success', prices_visible:serverMode, items:[{price:serverMode ? 28 : 0}]})}};
+function getCurrentSupplierId() {return '';}
+function updatePurchaseOrderSelectionSummary() {}
+function escapeHtml(v) {return v;}
+function renderPurchaseOrderSelectableRows(items) {rendered = items;}
+''' + function + r'''
+(async () => {
+    for (const onPage of [false, true]) {
+        receiptPage.pricesVisible = onPage;
+        for (const onServer of [false, true]) {
+            serverMode = onServer;
+            rendered = [];
+            purchaseOrderSelectableMap.set('old', {price:26});
+            await loadPurchaseOrderSelectable();
+            assert.equal(purchaseOrderSelectableMap.size, 0);
+            if (onPage === onServer) {
+                assert.deepEqual(rendered, [{price:onServer ? 28 : 0}]);
+            } else {
+                assert.deepEqual(rendered, []);
+                assert.ok(body.innerHTML.includes('价格设置已变化'));
+            }
+        }
+    }
+})().catch(err => {console.error(err); process.exitCode=1;});
+'''
+    subprocess.run([node, '-e', script], capture_output=True, text=True, encoding='utf-8', check=True)

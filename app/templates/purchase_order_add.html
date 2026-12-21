@@ -1101,8 +1101,10 @@ function submitForm(saveAndNew) {
     }
     if (window.WMS && window.WMS.DocumentDraft) {
         const poId = (document.querySelector('#purchaseOrderForm [name="order_id"]')?.value || 'new');
+        const draftLines = new Map(initialItems.map(item => [String(item.line_id), item]));
         window.purchaseOrderDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'purchase_order:' + poId,
+            scope: 'purchase_order:' + poId +
+                (document.getElementById('materialTable')?.dataset?.quantityOnly !== '1' ? ':v2:priced' : ':v2:quantity'),
             form: 'purchaseOrderForm',
             bodyId: 'materialTableBody',
             readonly: !canEdit,
@@ -1110,6 +1112,10 @@ function submitForm(saveAndNew) {
             renumberRows: renumberRows,
             recalcRow: calcAmount,
             recalcTotal: calcTotal,
+            captureRowMeta: row => ({id: row._purchaseSnapshot?.line_id || ''}),
+            restoreRowMeta: (row, meta) => {
+                row._purchaseSnapshot = draftLines.get(String(meta?.id || '')) || null;
+            },
             restoreMaterialCode: function(row, code) {
                 row.querySelector('.material-code').value = code || '';
                 const hit = code ? findMaterial(code) : null;

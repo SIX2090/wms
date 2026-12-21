@@ -1661,8 +1661,12 @@ function refreshWarehouses() {
                 bomOriginal:row._bomOriginal ? {...row._bomOriginal} : null
             }];
         }).filter(([id]) => id));
+        // Older drafts can lack row IDs. Never mix priced and quantity-only row data.
         window.docTableDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'doc_table:' + docType + ':' + docId,
+            scope: 'doc_table:' + docType + ':' + docId +
+                (docType === 'transfer' || docType === 'bom'
+                    ? (document.getElementById('docTable')?.dataset?.showPrices !== '0' ? ':v2:priced' : ':v2:quantity')
+                    : ''),
             form: 'docForm',
             bodyId: 'docTableBody',
             readonly: !!(readonly || !documentRoleAllowed),

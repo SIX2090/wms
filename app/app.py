@@ -99,9 +99,9 @@ from routes.sales_return import register_sales_return_routes
 # 领料出库（requisition）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
 from routes.requisition import register_requisition_routes
 # 销售出库（out_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.out_order import register_out_order_routes
+from routes.out_order import _out_order_party_label, _out_order_title, register_out_order_routes
 # 采购入库（in_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.in_order import register_in_order_routes
+from routes.in_order import _in_order_print_title, register_in_order_routes
 # AI-WMS-FILTER-001: universal keyword-match option source for all filter inputs
 from routes.options_api import register_options_routes
 # 委外（subcontract）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -20508,10 +20508,7 @@ def _share_pdf_money(value):
         return '¥0.00'
 
 def _share_pdf_qty(value):
-    try:
-        return f'{float(value or 0):.2f}'
-    except (TypeError, ValueError):
-        return '0.00'
+    return format_quantity(value, min_decimals=2) or '0.00'
 
 
 from services.wechat_config import (
@@ -21089,6 +21086,26 @@ def _share_pdf_paragraph(value, style):
 
     return Paragraph(escape(_share_pdf_text(value)), style)
 
+def _share_order_labels(order, module_key):
+    '''Match the original document heading and party across PDF and image output.'''
+    business_type = getattr(order, 'business_type', None)
+    if module_key == 'in_order':
+        title = _in_order_print_title(order) if business_type else '入库单'
+        if business_type in ('产品入库', '销售退货入库', '其他入库'):
+            label = '退货客户' if business_type == '销售退货入库' else '客户'
+            customer = getattr(order, 'customer', None)
+            party = getattr(customer, 'name', customer)
+        else:
+            label = '供应商'
+            party = getattr(getattr(order, 'supplier', None), 'name', None)
+        return title, '入库明细', label, party or '-', '入库日期'
+
+    title = _out_order_title(business_type)
+    action = '领料' if title == '领料单' else '出库'
+    party = order.customer or getattr(getattr(order, 'department', None), 'name', None)
+    return title, action + '明细', _out_order_party_label(business_type), party or '-', action + '日期'
+
+
 def _share_quantity_summary(items):
     from services.report_quantity_units import format_quantities
 
@@ -21145,16 +21162,10 @@ def _build_order_share_pdf(order, module_key):
     right = ParagraphStyle('ShareRight', parent=base, alignment=TA_RIGHT)
 
     is_in_order = module_key == 'in_order'
-    order_title = ('入库单：' if is_in_order else '领料单：') + _share_pdf_text(order.order_no)
-    detail_title = '入库明细' if is_in_order else '领料明细'
-    party_label = '供应商' if is_in_order else '领料部门'
-    party_value = (
-        order.supplier.name if is_in_order and getattr(order, 'supplier', None)
-        else (order.customer or (order.department.name if getattr(order, 'department', None) else '-'))
-    )
+    document_name, detail_title, party_label, party_value, date_label = _share_order_labels(order, module_key)
+    order_title = document_name + '：' + _share_pdf_text(order.order_no)
     business_label = '用途' if is_in_order else '业务类型'
     business_value = order.purpose if is_in_order else (order.business_type or order.purpose)
-    date_label = '入库日期' if is_in_order else '领料日期'
     show_price = price_dimension_enabled()
     total_amount = sum((item.amount or 0) for item in order.items) if show_price else None
 
@@ -21340,16 +21351,10 @@ def _build_order_share_image(order, module_key):
     draw = ImageDraw.Draw(probe)
 
     is_in_order = module_key == 'in_order'
-    title = ('入库单：' if is_in_order else '领料单：') + _share_pdf_text(order.order_no)
-    detail_title = '入库明细' if is_in_order else '领料明细'
-    party_label = '供应商' if is_in_order else '领料部门'
-    party_value = (
-        order.supplier.name if is_in_order and getattr(order, 'supplier', None)
-        else (order.customer or (order.department.name if getattr(order, 'department', None) else '-'))
-    )
+    document_name, detail_title, party_label, party_value, date_label = _share_order_labels(order, module_key)
+    title = document_name + '：' + _share_pdf_text(order.order_no)
     business_label = '用途' if is_in_order else '业务类型'
     business_value = order.purpose if is_in_order else (order.business_type or order.purpose)
-    date_label = '入库日期' if is_in_order else '领料日期'
     show_price = price_dimension_enabled()
     total_amount = sum((item.amount or 0) for item in order.items) if show_price else None
 
@@ -21378,9 +21383,11 @@ def _build_order_share_image(order, module_key):
         for col_index, value in enumerate(raw_values):
             available = col_widths[col_index] - 16
             max_lines = 2 if col_index in (2, 3) else 1
-            if col_index == 4:
+            # 单位及数值列须保留完整文本，长数量或金额按实际绘制字体换行。
+            if col_index >= 4:
                 max_lines = max(1, len(str(value)))
-            wrapped.append(_wrap_image_text(draw, value, table_font, available, max_lines=max_lines))
+            font = amount_font if col_index == 8 else table_font
+            wrapped.append(_wrap_image_text(draw, value, font, available, max_lines=max_lines))
         row_height = max(54, 18 + max(len(lines) for lines in wrapped) * line_height)
         rows.append((wrapped, row_height))
     if not rows:
@@ -21461,8 +21468,8 @@ def _build_order_share_image(order, module_key):
             color = '#dc2626' if col_index == 8 else '#111827'
             text_x = x + 8
             if col_index in (0, 5, 6, 7, 8):
-                line = lines[0] if lines else ''
-                text_x = x + col_widths[col_index] - 8 - _image_text_width(draw, line, font)
+                widest = max((_image_text_width(draw, line, font) for line in lines), default=0)
+                text_x = x + col_widths[col_index] - 8 - widest
             _draw_wrapped_text(draw, (text_x, row_y + 13), lines, font, color, line_height)
             x += col_widths[col_index]
         row_y += row_height

@@ -15,6 +15,18 @@ from sqlalchemy.exc import OperationalError
 from db import db
 
 
+# 原单与单行编辑共用签名，关价时单价可能被省略或由表格填入占位零。
+_PRICE_MODE_EDITORS = {
+    'bom': ('save_bom_table',),
+    'transfer': ('save_transfer_table', 'update_transfer_item'),
+    'purchase_request': ('add_purchase_request',),
+    'purchase_order': ('save_purchase_order',),
+    'sales': ('sales_order_edit',),
+    'after_sale_out': ('add_after_sale_out_order',),
+    'in_order': ('add_in_order', 'update_in_order_item'),
+    'out_order': ('add_out_order', 'update_out_order_item'),
+}
+
 # family: (header model, child relationship, inline child model, parent key)
 DOCUMENTS = {
     'work_order': ('WorkOrder', 'materials', None, None),
@@ -197,10 +209,14 @@ def _fingerprint(order, relationship, family=None):
 
 def _sign(family, order, user_id=None):
     actor_id = current_user.id if user_id is None else int(user_id)
-    return URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').dumps({
+    payload = {
         'family': family, 'id': order.id, 'user': actor_id,
         'fingerprint': _fingerprint(order, DOCUMENTS[family][1], family),
-    })
+    }
+    if family in _PRICE_MODE_EDITORS:
+        from core.settings import price_dimension_enabled
+        payload['prices_visible'] = price_dimension_enabled()
+    return URLSafeSerializer(current_app.secret_key, salt='wms-document-edit').dumps(payload)
 
 
 def document_row_revision(family, order, user_id=None):
@@ -335,6 +351,13 @@ def guarded_document_write(view, *args, **kwargs):
             order = db.session.get(model, identity)
         else:
             order = model.query.filter_by(id=identity).with_for_update().first()
+        # The same line can omit its price or carry an explicit zero depending on the rendered page.
+        if request.endpoint in _PRICE_MODE_EDITORS.get(family, ()):
+            from core.settings import price_dimension_enabled
+            if expected.get('prices_visible') is not price_dimension_enabled():
+                db.session.rollback()
+                return jsonify(status='error', code='DOCUMENT_EDIT_CONFLICT',
+                               msg='价格设置已变化，请保留输入并重新打开单据核对后再保存'), 409
         if order is None or _fingerprint(order, relationship, family) != expected.get('fingerprint'):
             db.session.rollback()
             conflict_msg = (

@@ -1159,8 +1159,10 @@ function submitForm() {
     if (window.WMS && window.WMS.DocumentDraft) {
         const canEditRequestDraft = !document.getElementById('purchaseRequestFields')?.disabled;
         const reqId = (document.querySelector('[name="request_id"]')?.value || 'new');
+        const draftLines = new Map(initialItems.map(item => [String(item.line_id), item]));
         window.purchaseRequestDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'purchase_request:' + reqId,
+            scope: 'purchase_request:' + reqId +
+                (priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
             form: 'addForm',
             bodyId: 'materialTableBody',
             readonly: !canEditRequestDraft,
@@ -1168,6 +1170,17 @@ function submitForm() {
             renumberRows: renumberRows,
             recalcRow: updateRowAmount,
             recalcTotal: updateTotals,
+            captureRowMeta: row => ({id: row._requestOriginal?.line_id || ''}),
+            restoreRowMeta: (row, meta) => {
+                row._requestOriginal = draftLines.get(String(meta?.id || '')) || null;
+                const saved = row._requestOriginal;
+                if (saved && requestLineId(row) != null) {
+                    row.querySelector('.material-name').value = saved.material_name || '';
+                    row.querySelector('.spec').value = saved.spec || '';
+                    row.querySelector('.unit-name').value = saved.unit_name || '';
+                    row.querySelector('.unit-name').dataset.unitId = saved.unit_id || '';
+                }
+            },
             restoreMaterialCode: function(row, code) {
                 const hit = materials.find(m => String(m.code || '').toLowerCase() === String(code || '').trim().toLowerCase());
                 if (hit) selectMaterial(row, hit);

@@ -379,7 +379,7 @@ function buildTestPage() {
         disconnect() {}
     };
     const rowsStore = makeStorage();
-    const setupRows = () => {
+    const setupRows = (scope = 'rows:order', storage = rowsStore) => {
         const page = buildTestPage();
         page.createRow();
         page.tbody.rows.forEach((row,index) => {
@@ -388,7 +388,7 @@ function buildTestPage() {
             row.querySelector('.material-qty').value = String(index + 2);
         });
         const instance = draftMod.attach({
-            document:page.doc,form:page.form,bodyId:'testBody',scope:'rows:order',storage:rowsStore,
+            document:page.doc,form:page.form,bodyId:'testBody',scope,storage,
             createRow:page.createRow,
             captureRowMeta:row => ({id:row.dataset.originalLine}),
             restoreRowMeta:(row,meta) => { row.dataset.originalLine = meta.id; }
@@ -418,6 +418,52 @@ function buildTestPage() {
     assert.equal(rowsPage.tbody.rows[0].querySelector('.material-qty').value,'3');
     rowsDraft.clear();rowsDraft.destroy();
     delete global.MutationObserver;
+
+    // Existing revisions can survive a price switch. Read the actual table scope
+    // and exercise cross-layout and legacy recovery with the real storage adapter.
+    const table = require('node:fs').readFileSync(path.join(ROOT, 'app/templates/document_table_form.html'), 'utf8');
+    const scopeExpr = table.match(/window\.docTableDraftGuard\s*=\s*window\.WMS\.DocumentDraft\.attach\(\{\s*scope:\s*([\s\S]*?),\s*form:/);
+    assert.ok(scopeExpr, 'table draft binding');
+    const scopeFor = (docType, prices, docId) => require('node:vm').runInNewContext('(' + scopeExpr[1] + ')', {
+        docType, docId, document:{getElementById:id => id === 'docTable' ? {dataset:{showPrices:String(prices)}} : null}
+    });
+    for (const docType of ['transfer', 'bom']) {
+        for (const mode of [0, 1]) {
+            for (const docId of ['new', '7']) {
+                const storage = makeStorage();
+                const scope = scopeFor(docType, mode, docId);
+                const [legacy, old] = setupRows('doc_table:' + docType + ':' + docId, storage);
+                legacy.tbody.rows[0].remove();
+                if (docType === 'transfer') legacy.tbody.rows[0].dataset.originalLine = '';
+                assert.equal(old.saveNow(), true);
+                const prior = storage.getItem(old.storageKey);
+                old.destroy();
+                const [edited, draft] = setupRows(scope, storage);
+                assert.equal(draft.restore(), false, docType + ' must reject older drafts');
+                assert.equal(storage.getItem(old.storageKey), prior);
+                edited.tbody.rows[0].remove();
+                assert.equal(draft.saveNow(), true);
+                const key = draft.storageKey;
+                const saved = storage.getItem(key);
+                draft.destroy();
+                const [fresh, blocked] = setupRows(scopeFor(docType, 1 - mode, docId), storage);
+                assert.equal(blocked.restore(), false, docType + ' must isolate price layouts');
+                assert.equal(fresh.tbody.rows.length, 2);
+                assert.equal(storage.getItem(key), saved);
+                blocked.destroy();
+                const [same, allowed] = setupRows(scopeFor(docType, mode, docId), storage);
+                assert.equal(allowed.restore(), true);
+                assert.equal(same.tbody.rows.length, 1);
+                assert.equal(same.tbody.rows[0].dataset.originalLine, '81');
+                assert.equal(same.tbody.rows[0].querySelector('.material-qty').value, '3');
+                allowed.destroy();
+            }
+        }
+    }
+    for (const docType of ['check', 'requisition']) {
+        for (const mode of [0, 1]) assert.equal(scopeFor(docType, mode, '7'), 'doc_table:' + docType + ':7');
+    }
+
 
     console.log('ALL document-draft-autosave TESTS PASSED');
 })().catch(err => {

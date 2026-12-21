@@ -901,8 +901,10 @@ async function submitForm() {
     }
     if (window.WMS && window.WMS.DocumentDraft) {
         const asoId = (document.querySelector('#addForm [name="order_id"], #addForm [name="id"]')?.value || 'new');
+        const draftLines = new Map(initialItems.map(item => [String(item.line_id), item]));
         window.afterSaleOutDraftGuard = window.WMS.DocumentDraft.attach({
-            scope: 'after_sale_out:' + asoId,
+            scope: 'after_sale_out:' + asoId +
+                (priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
             form: 'addForm',
             bodyId: 'materialTableBody',
             readonly: !canEditAfterSaleOut,
@@ -910,6 +912,10 @@ async function submitForm() {
             renumberRows: renumberRows,
             recalcRow: calcAmount,
             recalcTotal: calcTotal,
+            captureRowMeta: row => ({id: row._afterSaleOriginal?.line_id || ''}),
+            restoreRowMeta: (row, meta) => {
+                row._afterSaleOriginal = draftLines.get(String(meta?.id || '')) || null;
+            },
             restoreMaterialCode: function(row, code) {
                 const hit = materials.find(m => String(m.code || '').toLowerCase() === String(code || '').trim().toLowerCase());
                 if (hit) fillAfterSaleMaterialForGrid(row, hit);
