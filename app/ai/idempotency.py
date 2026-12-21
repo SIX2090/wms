@@ -14,9 +14,36 @@ from sqlalchemy.exc import IntegrityError
 
 from ai.legacy import report_prices_visible
 from ai.prompts import CURRENT_PROMPT_VERSION
+from ai.rate_guard import _rate_limited_response
 
 
 _CONFIGURED_SERVICE: AIIdempotencyService | None = None
+
+
+def _response_failed(content_type, body):
+    """只判定协议事件，不扫描回复、卡片或工具返回的正文。"""
+    def failed(event):
+        return (not isinstance(event, dict) or event.get('type') == 'error'
+                or event.get('status') in ('error', 'failed') or event.get('success') is False)
+
+    try:
+        if not (content_type or '').startswith('text/event-stream'):
+            return failed(json.loads(body))
+        done = False
+        for frame in re.split(r'\r?\n\r?\n', body):
+            data = '\n'.join(line[5:].lstrip() for line in frame.splitlines() if line.startswith('data:'))
+            if not data:
+                continue
+            if data == '[DONE]':
+                done = True
+                continue
+            event = json.loads(data)
+            if failed(event):
+                return True
+            done = done or event.get('type') == 'done'
+        return not done
+    except (TypeError, ValueError):
+        return True
 
 
 @dataclass(frozen=True)
@@ -39,6 +66,8 @@ class AIIdempotencyService:
         # the saved response/run/audit records.
         if not self.global_enabled():
             return self.error('AI 功能已关闭，无法读取该历史结果', 403)
+        if record.response_status == 429:
+            return self.error('该旧请求已限流，请检查历史后使用新请求号重试', 409)
         if record.ai_run_id:
             calls = self.tool_call_model.query.filter_by(ai_run_id=record.ai_run_id, permission_allowed=True).all()
             if any(not self.capability_allowed(call.tool_name, audit=False) for call in calls):
@@ -47,6 +76,7 @@ class AIIdempotencyService:
             return self.error('价格显示已关闭，无法重放含价格的历史结果，请先核对原单', 403)
         return Response(
             record.response_body or '',
+            headers={'X-AI-Run-Id': str(record.ai_run_id or '')},
             status=record.response_status or 200,
             content_type=record.response_content_type or 'application/json; charset=utf-8',
         )
@@ -75,7 +105,9 @@ class AIIdempotencyService:
         record.response_body = response_body
         record.completed_at = datetime.now()
         record.updated_at = datetime.now()
-        run_failed = response_status >= 500 or bool(re.search(r'"type"\s*:\s*"error"', response_body or ''))
+        from flask import has_request_context
+        run_failed = (response_status >= 400 or _response_failed(content_type, response_body)
+                      or (has_request_context() and bool(request.environ.get('wms.ai.intent_error'))))
         if record.ai_run_id:
             self.finish_run(record.ai_run_id, 'failed' if run_failed else 'completed')
         self.db.session.commit()
@@ -105,7 +137,17 @@ class AIIdempotencyService:
                 or not isinstance(turn.get('content'), str) for turn in history
             )):
                 return self.error('history 必须是有效的对话列表', 400)
-            request_id = str(payload.get('request_id') or '').strip()
+            if history and (len(history) > 100 or any(len(turn['content']) > 32000 for turn in history)):
+                return self.error('对话上下文过长，请缩短后重试', 400)
+            if not isinstance(payload.get('request_id', ''), str):
+                return self.error('request_id 必须是文本', 400)
+            request_id = payload.get('request_id', '').strip()
+            if payload.get('conversation_id') is not None:
+                from ai.audit import get_conversation
+                conv = get_conversation(int(payload['conversation_id']), user_id=current_user.id)
+                if not conv or conv.status != 'active':
+                    return self.error('会话已归档或无权访问', 403)
+                g.ai_requested_conversation_id = conv.id
             if not request_id:
                 return self.error('缺少 request_id，无法安全处理 AI 请求', 400)
             if not re.fullmatch(r'[A-Za-z0-9._:-]{8,80}', request_id):
@@ -119,11 +161,15 @@ class AIIdempotencyService:
                 request_id=request_id,
             ).first()
             if record:
-                if record.request_hash != request_hash:
+                if record.request_hash != request_hash or record.endpoint != request.path:
                     return self.error('request_id 已用于不同请求')
                 if record.status == 'completed':
                     return self.replay(record)
                 return self.error('该 AI 请求正在处理或此前处理失败，请先检查是否已生成草稿')
+
+            limited = _rate_limited_response()
+            if limited is not None:
+                return limited
 
             run = self.run_model(
                 user_id=current_user.id,
@@ -153,7 +199,8 @@ class AIIdempotencyService:
                     user_id=current_user.id,
                     request_id=request_id,
                 ).first()
-                if existing and existing.request_hash == request_hash and existing.status == 'completed':
+                if (existing and existing.endpoint == request.path and existing.request_hash == request_hash
+                        and existing.status == 'completed'):
                     return self.replay(existing)
                 return self.error('该 AI 请求已被接收，请勿重复提交')
 
@@ -162,9 +209,12 @@ class AIIdempotencyService:
             try:
                 response = current_app.make_response(view_function(*args, **kwargs))
             except Exception as exc:
-                self.fail_request(record_id, str(exc))
+                self.fail_request(record_id, type(exc).__name__)
                 raise
 
+            response.headers['X-AI-Run-Id'] = str(g.ai_run_id)
+            if getattr(g, 'ai_bound_conversation_id', None):
+                response.headers['X-AI-Conversation-Id'] = str(g.ai_bound_conversation_id)
             if response.is_streamed:
                 original_iterator = response.response
                 response_status = response.status_code
@@ -186,7 +236,7 @@ class AIIdempotencyService:
                             ''.join(body_parts),
                         )
                     except BaseException as exc:
-                        self.fail_request(record_id, str(exc))
+                        self.fail_request(record_id, type(exc).__name__)
                         raise
 
                 response.response = stream_with_context(record_stream())

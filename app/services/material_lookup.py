@@ -24,6 +24,7 @@ def _material_dedupe_expr(column):
     """与 _material_dedupe_key 等价的 SQL 表达式（WHERE 侧比较存量行）。"""
     expr = func.trim(func.coalesce(column, ''))
     expr = func.replace(expr, ' ', '')
+    expr = func.replace(expr, '\t', '')
     expr = func.replace(expr, '\u3000', '')
     return func.lower(expr)
 

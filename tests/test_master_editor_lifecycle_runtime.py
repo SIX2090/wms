@@ -86,6 +86,7 @@ def sources(kind):
     if kind == 'material':
         material_draft = 'var materialEditBaseline = null; var editForm = document.getElementById("editForm");\n'
         material_draft += take(page, 'function materialEditValues(')
+        images = take(page, 'function escapeAttr(') + '\n'
         for name in ('getEditMaterialContext', 'loadEditMaterialImages', 'deleteEditMaterialImage', 'uploadEditMaterialImage'):
             token = 'window.' + name + ' = function('
             if token in page:

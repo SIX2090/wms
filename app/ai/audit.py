@@ -225,8 +225,13 @@ def confirm_token(token: str, user_id: int) -> tuple[bool, str]:
     if conf.is_expired:
         return False, '确认令牌已过期'
     
-    conf.status = 'confirmed'
-    conf.confirmed_at = datetime.now()
+    now = datetime.now()
+    changed = AIConfirmation.query.filter_by(id=conf.id, user_id=user_id, status='pending').filter(
+        AIConfirmation.expires_at > now
+    ).update({'status': 'confirmed', 'confirmed_at': now}, synchronize_session='fetch')
+    if changed != 1:
+        db.session.rollback()
+        return False, '确认令牌已过期或使用'
     db.session.commit()
     return True, ''
 
@@ -236,6 +241,11 @@ def revoke_confirmation(token: str, user_id: int) -> bool:
     conf = get_confirmation(token)
     if not conf or conf.user_id != user_id or conf.status != 'pending':
         return False
-    conf.status = 'revoked'
+    changed = AIConfirmation.query.filter_by(id=conf.id, user_id=user_id, status='pending').filter(
+        AIConfirmation.expires_at > datetime.now()
+    ).update({'status': 'revoked'}, synchronize_session='fetch')
+    if changed != 1:
+        db.session.rollback()
+        return False
     db.session.commit()
     return True

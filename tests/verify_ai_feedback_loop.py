@@ -184,11 +184,11 @@ def test_ai_feedback_review_page():
 def test_t5_frontend_payload_matches_endpoint():
     """T5: 前端 submitFeedback 字段与端点一致（防字段错配回归）。"""
     base = page_source(APP_DIR / "templates" / "base.html")
-    m = re.search(r"function submitFeedback\(messageId, feedbackType\) \{.*?\n        \}", base, re.S)
+    m = re.search(r"function submitFeedback\(messageId, feedbackType, runId\) \{.*?\n        \}", base, re.S)
     assert m, "submitFeedback 必须存在"
     body = m.group(0)
     # payload 键是未加引号的 JS 标识符（rating: / ai_message_id:）
-    assert "rating:" in body and "ai_message_id:" in body
+    assert "rating:" in body and "ai_message_id:" in body and "ai_run_id:" in body
     assert "feedback_type:" not in body, "旧错配字段不得残留"
     assert "message_id:" not in body.replace("ai_message_id", ""), "旧错配字段不得残留"
     assert "data.status === 'success'" in body, "响应判断必须用 status（原 data.success 恒 undefined）"

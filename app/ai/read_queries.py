@@ -278,6 +278,12 @@ def _query_turn(text, previous=None):
     return state
 
 
+def _mark_live_read():
+    from flask import g, has_request_context
+    if has_request_context():
+        g.ai_reply_source = 'realtime'
+
+
 def _stock_response(message, history):
     w = _app()
     state = None
@@ -306,6 +312,7 @@ def _stock_response(message, history):
         warehouses = state['comparison_warehouses'] if state.get('combine_two') else w.get_active_warehouses()
         if not warehouses:
             return w._ai_json_response(f'{_material_title(material)}：没有可查询的启用仓库，未取得库存数量，请核对仓库设置。')
+        _mark_live_read()
         rows = [(wh, Decimal(str(w.get_warehouse_stock_quantities(wh).get(material.id, 0) or 0)))
                 for wh in warehouses]
         total = sum(qty for _, qty in rows)
@@ -337,6 +344,7 @@ def _stock_response(message, history):
         return w._ai_json_response('请选择仓库；系统没有可用的默认仓库，尚未查询 ' + '、'.join(m.code for m in state['materials']) + ' 的库存。', cards)
     materials = state['materials']
     stock = w.get_warehouse_stock_quantities(warehouse)
+    _mark_live_read()
     cards = []
     for material in materials:
         card = w._ai_material_payload(material)
@@ -858,6 +866,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     q = item.query.join(order, link == order.id).join(w.Material, item.material_id == w.Material.id).filter(*filters)
     fn = w.db.func
     count, total = q.with_entities(fn.count(fn.distinct(order.id)), fn.count(item.id)).one()
+    _mark_live_read()
     reply = scope + ('，仅统计待完成单据。' if pending else '，仅统计已完成单据。')
     doc_label = label if label.endswith('单') else label + '单'
     unit = '条' if inbound else '行'

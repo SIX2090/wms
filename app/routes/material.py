@@ -17,7 +17,6 @@ import hashlib
 import io
 import json
 import math
-from datetime import datetime
 from pathlib import Path
 
 from flask import current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
@@ -39,7 +38,7 @@ from models import (
 )
 from services.master_filters import build_category_tree_rows
 from services.material_copy import (
-    find_similar_materials, generate_material_copy_code, generate_material_copy_name,
+    _material_similarity_key, generate_material_copy_code, generate_material_copy_name,
     material_name_spec_exists,
 )
 from services.material_lookup import (
@@ -57,7 +56,7 @@ from services.stock_primitives import (
 )
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import (
-    normalize_stock_quantity, parse_date_value, parse_float_value, parse_int_value,
+    normalize_stock_quantity, parse_date_value, parse_int_value,
     round_to_2_decimals, sanitize_text_input, save_upload_image, serialize_material,
     serialize_supplier, serialize_unit, validate_excel_extension, validate_excel_size,
 )
@@ -79,7 +78,7 @@ def _resolve_alert_thresholds(min_stock, reorder_point):
     return reorder_point, None
 
 
-def _parse_optional_fk(raw_val, label):
+def _parse_optional_fk(raw_val, label, model):
     """严格解析可选外键正整数 ID；非法文本或非正整数返回友好错误，不做 minimum 夹紧。"""
     raw_str = (raw_val or '').strip()
     if not raw_str:
@@ -90,6 +89,8 @@ def _parse_optional_fk(raw_val, label):
         return None, f'{label}参数格式无效'
     if parsed < 1 or parsed >= 2**63:
         return None, f'{label}参数格式无效'
+    if db.session.get(model, parsed) is None:
+        return None, f'所选{label}不存在，请刷新页面后重试'
     return parsed, None
 
 
@@ -220,6 +221,12 @@ def register_material_routes(
         import unicodedata
         search = unicodedata.normalize('NFKC', request.args.get('search', '') or '').strip()
         category_id = request.args.get('category_id', type=int) or 0
+        # 树节点只用于浏览。新搜索默认跨分类，旧链接仍支持显式分类查询。
+        if search and category_id and request.args.get('search_scope') == 'all':
+            filters = {key: request.args[key] for key in (
+                'search', 'status', 'stock_filter', 'location_filter', 'per_page',
+                'sort', 'order', 'embedded') if key in request.args}
+            return redirect(url_for('material_list', **filters))
         stock_filter = (request.args.get('stock_filter') or '').strip()
         if not inventory_alert_enabled() and stock_filter in {'low', 'normal'}:
             stock_filter = ''
@@ -254,11 +261,11 @@ def register_material_routes(
         if search:
             query = query.filter(
                 db.or_(
-                    Material.code.like(f'%{search}%'),
-                    Material.name.like(f'%{search}%'),
-                    Material.brand.like(f'%{search}%'),
-                    Material.spec.like(f'%{search}%'),
-                    Material.storage_location.like(f'%{search}%')
+                    Material.code.contains(search, autoescape=True),
+                    Material.name.contains(search, autoescape=True),
+                    Material.brand.contains(search, autoescape=True),
+                    Material.spec.contains(search, autoescape=True),
+                    Material.storage_location.contains(search, autoescape=True)
                 )
             )
         if category_id:
@@ -279,7 +286,9 @@ def register_material_routes(
                     db.func.trim(Material.storage_location) == '',
                 )
             )
-        if status_filter != 'all':
+        if status_filter == 'active':
+            query = query.filter(material_selectable_filter())
+        elif status_filter == 'inactive':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)
         if sort_order == 'asc':
@@ -484,11 +493,13 @@ def register_material_routes(
         if initial_price is None:
             return api_error(f'参考价格必须是 0 至 {MAX_REASONABLE_PRICE:,.2f} 的有限数字')
 
-        expiry_date = request.form.get('expiry_date')
-        try:
-            expiry_date_parsed = datetime.strptime(expiry_date, '%Y-%m-%d').date() if expiry_date else None
-        except ValueError:
-            expiry_date_parsed = None
+        expiry_date = (request.form.get('expiry_date') or '').strip()
+        expiry_date_parsed = parse_date_value(expiry_date)
+        if expiry_date and (not expiry_date_parsed or expiry_date_parsed.isoformat() != expiry_date):
+            return api_error('有效期必须是有效日期，格式为 YYYY-MM-DD')
+        max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
+        if max_stock_val is None:
+            return api_error(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
 
         # BUG-2026-09-18-002：安全库存不得小于最低库存（与批量设置/导入同口径），
         # 否则 safety_stock=max(reorder_point,min_stock) 会把用户填的安全库存静默吞掉。
@@ -505,13 +516,13 @@ def register_material_routes(
         if threshold_err:
             return api_error(threshold_err)
 
-        cat_id, cat_err = _parse_optional_fk(request.form.get('category_id'), '物料分类')
+        cat_id, cat_err = _parse_optional_fk(request.form.get('category_id'), '物料分类', MaterialCategory)
         if cat_err:
             return api_error(cat_err)
-        unit_id_val, unit_err = _parse_optional_fk(request.form.get('unit_id'), '计量单位')
+        unit_id_val, unit_err = _parse_optional_fk(request.form.get('unit_id'), '计量单位', Unit)
         if unit_err:
             return api_error(unit_err)
-        sup_id, sup_err = _parse_optional_fk(request.form.get('supplier_id'), '默认供应商')
+        sup_id, sup_err = _parse_optional_fk(request.form.get('supplier_id'), '默认供应商', Supplier)
         if sup_err:
             return api_error(sup_err)
         supply_type_val, supply_type_err = _normalize_supply_type(request.form.get('supply_type'))
@@ -556,7 +567,7 @@ def register_material_routes(
             supply_type=supply_type_val,
             lead_time_days=lead_time_val,
             min_stock=round_to_2_decimals(min_stock_val),
-            max_stock=round_to_2_decimals(parse_float_value(request.form.get('max_stock'), 0)),
+            max_stock=round_to_2_decimals(max_stock_val),
             reorder_point=round_to_2_decimals(reorder_point_val),
             expiry_date=expiry_date_parsed,
             alert_days=parse_int_value(request.form.get('alert_days'), 30, minimum=1, maximum=3650),
@@ -613,6 +624,8 @@ def register_material_routes(
             _cleanup_upload_file(image_path)
             current_app.logger.error(f'物料创建失败: {e}')
             return jsonify({'status': 'error', 'msg': '物料创建失败，编码可能已存在'}), 500
+        from services.options_cache import invalidate_options_pool
+        invalidate_options_pool('material')
         # BUG-2026-08-16-012：物料新增写结构化变更审计（new_data）
         log_audit(
             'add_material', 'material', material.id,
@@ -797,7 +810,7 @@ def register_material_routes(
                     'reorder_point': source.reorder_point or 0,
                     'expiry_date': source.expiry_date.strftime('%Y-%m-%d') if source.expiry_date else '',
                     'alert_days': source.alert_days or 30,
-                    'price': source.price or 0,
+                    **({'price': source.price or 0} if price_dimension_enabled() else {}),
                     'remark': source.remark or '',
                 }
             })
@@ -881,7 +894,13 @@ def register_material_routes(
         if new_status not in ('active', 'inactive'):
             return _reject('物料状态只能是启用或停用')
 
-        expiry_date = request.form.get('expiry_date')
+        expiry_date = (request.form.get('expiry_date') or '').strip()
+        expiry_date_parsed = parse_date_value(expiry_date)
+        if expiry_date and (not expiry_date_parsed or expiry_date_parsed.isoformat() != expiry_date):
+            return _reject('有效期必须是有效日期，格式为 YYYY-MM-DD')
+        max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
+        if max_stock_val is None:
+            return _reject(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
 
         old_code = material.code
         old_name = material.name
@@ -903,13 +922,13 @@ def register_material_routes(
         if code_changed and not material_code_editable():
             return _reject('系统参数已禁止修改物料编码')
 
-        cat_id, cat_err = _parse_optional_fk(request.form.get('category_id'), '物料分类')
+        cat_id, cat_err = _parse_optional_fk(request.form.get('category_id'), '物料分类', MaterialCategory)
         if cat_err:
             return _reject(cat_err)
-        unit_id_val, unit_err = _parse_optional_fk(request.form.get('unit_id'), '计量单位')
+        unit_id_val, unit_err = _parse_optional_fk(request.form.get('unit_id'), '计量单位', Unit)
         if unit_err:
             return _reject(unit_err)
-        sup_id, sup_err = _parse_optional_fk(request.form.get('supplier_id'), '默认供应商')
+        sup_id, sup_err = _parse_optional_fk(request.form.get('supplier_id'), '默认供应商', Supplier)
         if sup_err:
             return _reject(sup_err)
 
@@ -972,16 +991,13 @@ def register_material_routes(
         material.purpose = new_purpose or None
         material.supply_type = supply_type_val
         material.lead_time_days = lead_time_val
-        max_stock_val = parse_bounded_number(request.form.get('max_stock'), 0, maximum=MAX_REASONABLE_STOCK)
-        if max_stock_val is None:
-            return _reject(f'最高库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
         material.max_stock = round_to_2_decimals(max_stock_val)
         if alert_enabled:
             material.min_stock = round_to_2_decimals(min_stock_val)
             material.reorder_point = round_to_2_decimals(reorder_point_val)
             material.alert_days = parse_int_value(request.form.get('alert_days'), 30, minimum=1, maximum=3650)
-        material.expiry_date = parse_date_value(expiry_date)
-        if parsed_price != material.price:
+        material.expiry_date = expiry_date_parsed
+        if 'price' in request.form and parsed_price != material.price:
             material.price = round_to_2_decimals(parsed_price)
         material.remark = new_remark or None
 
@@ -1190,11 +1206,9 @@ def register_material_routes(
                     return api_error(f'所选{label}不存在，请刷新页面后重试')
                 resolved[fk_field] = raw_fk
             elif isinstance(raw_fk, str):
-                fk_id, fk_err = _parse_optional_fk(raw_fk, label)
+                fk_id, fk_err = _parse_optional_fk(raw_fk, label, model_cls)
                 if fk_err:
                     return api_error(fk_err)
-                if fk_id is not None and db.session.get(model_cls, fk_id) is None:
-                    return api_error(f'所选{label}不存在，请刷新页面后重试')
                 resolved[fk_field] = fk_id
             else:
                 return api_error(f'{label}参数格式无效')
@@ -1367,6 +1381,8 @@ def register_material_routes(
         except Exception as e:  # noqa: BLE001
             db.session.rollback()
             return jsonify({'status': 'error', 'msg': f'状态更新失败，请稍后重试或联系管理员'}), 500
+        from services.options_cache import invalidate_options_pool
+        invalidate_options_pool('material')
         log_audit('update', 'material', material.id,
                   f'物料状态：{old_status} → {new_status}',
                   old_data={'status': old_status}, new_data={'status': new_status})
@@ -1512,6 +1528,8 @@ def register_material_routes(
             db.session.rollback()
             app.logger.exception('合并物料失败')
             return jsonify({'status': 'error', 'msg': f'合并失败：{str(exc)}'}), 500
+        from services.options_cache import invalidate_options_pool
+        invalidate_options_pool('material')
         log_audit('merge', 'material', target.id,
                   f'合并物料：{stats.get("source_code")} → {target.code}',
                   old_data={'source_id': stats.get('source_id'),
@@ -1645,6 +1663,8 @@ def register_material_routes(
         message = f'物料清理完成，成功 {deleted} 条，保留 {skipped} 条，失败 {failed} 条'
         log_operation('删除物料', message, 'material')
         if snapshots:
+            from services.options_cache import invalidate_options_pool
+            invalidate_options_pool('material')
             log_audit('delete_material', 'material', snapshots[0]['id'],
                       target_name=f'删除物料 {deleted} 条', old_data=snapshots,
                       reason=f'成功 {deleted} 条，保留 {skipped} 条，失败 {failed} 条')
@@ -1703,11 +1723,11 @@ def register_material_routes(
         if search:
             query = query.filter(
                 db.or_(
-                    Material.code.like(f'%{search}%'),
-                    Material.name.like(f'%{search}%'),
-                    Material.brand.like(f'%{search}%'),
-                    Material.spec.like(f'%{search}%'),
-                    Material.storage_location.like(f'%{search}%')
+                    Material.code.contains(search, autoescape=True),
+                    Material.name.contains(search, autoescape=True),
+                    Material.brand.contains(search, autoescape=True),
+                    Material.spec.contains(search, autoescape=True),
+                    Material.storage_location.contains(search, autoescape=True)
                 )
             )
         if category_id:
@@ -1738,7 +1758,9 @@ def register_material_routes(
                     db.func.trim(Material.storage_location) == '',
                 )
             )
-        if status_filter != 'all':
+        if status_filter == 'active':
+            query = query.filter(material_selectable_filter())
+        elif status_filter == 'inactive':
             query = query.filter(Material.status == status_filter)
         sort_column = getattr(Material, sort_by, Material.created_at)
         query = query.order_by(sort_column.asc() if sort_order == 'asc' else sort_column.desc())
@@ -1842,6 +1864,20 @@ def register_material_routes(
             count = 0
             skip = 0
             skip_details = []
+            # 每批只取一次判重所需的列。新行通过全部校验后再进入批内索引。
+            codes, keys, similar = set(), set(), {}
+
+            def _remember(code, name, spec, brand):
+                codes.add(code)
+                keys.add(tuple(map(_material_dedupe_key, (name, spec, brand))))
+                bucket = similar.setdefault((_material_similarity_key(name), _material_similarity_key(spec)), [])
+                if len(bucket) < 3:
+                    bucket.append(f"{code}（{name} {spec or '（空规格）'}）")
+
+            for existing in Material.query.with_entities(
+                    Material.code, Material.name, Material.spec, Material.brand):
+                _remember(*existing)
+
             similar_notes = []
             from services.entry_precision import review_import_decimals
             columns = col_map if inventory_alert_enabled() else {
@@ -1854,8 +1890,10 @@ def register_material_routes(
                 # BUG-2026-08-04-008: 导入物料走 sanitize_text_input + 长度/价格校验，
                 # 与 add_material 保持一致，防止 XSS/NUL、DB 列宽溢出、天价物料进入系统。
                 # 长度校验在 sanitize_text_input 之前检查原始值，避免静默截断导致数据不符。
-                raw_code = str(row[col_map['code']]).strip() if len(row) > col_map['code'] and row[col_map['code']] else ''
-                raw_name = str(row[col_map['name']]).strip() if len(row) > col_map['name'] and row[col_map['name']] else ''
+                cells = {field: row[idx] for field, idx in col_map.items()
+                         if idx < len(row) and row[idx] is not None}
+                raw_code = str(cells.get('code', '')).strip()
+                raw_name = str(cells.get('name', '')).strip()
                 if not raw_code or not raw_name:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：编码或名称为空')
@@ -1870,13 +1908,13 @@ def register_material_routes(
                     continue
                 code = sanitize_text_input(raw_code, max_len=50)
                 name = sanitize_text_input(raw_name, max_len=100)
-                if Material.query.filter_by(code=code).first():
+                if code in codes:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：编码{code}已存在')
                     continue
-                raw_spec = str(row[col_map['spec']]).strip() if 'spec' in col_map and len(row) > col_map['spec'] and row[col_map['spec']] else ''
-                raw_brand = str(row[col_map['brand']]).strip() if 'brand' in col_map and len(row) > col_map['brand'] and row[col_map['brand']] else ''
-                raw_storage_location = str(row[col_map['storage_location']]).strip() if 'storage_location' in col_map and len(row) > col_map['storage_location'] and row[col_map['storage_location']] else ''
+                raw_spec = str(cells.get('spec', '')).strip()
+                raw_brand = str(cells.get('brand', '')).strip()
+                raw_storage_location = str(cells.get('storage_location', '')).strip()
                 if len(raw_spec) > 100:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：规格不能超过100个字符')
@@ -1895,7 +1933,7 @@ def register_material_routes(
                 # BUG-2026-08-04-008: 价格校验与 add_material 一致（0 至 MAX_REASONABLE_PRICE）。
                 # 注意 parse_bounded_number 内部 parse_float_value 会把负数静默转 0，
                 # 因此先显式检查原始值是否为负，负数行跳过并告知用户。
-                raw_price = row[col_map['price']] if 'price' in col_map and len(row) > col_map['price'] and row[col_map['price']] else 0
+                raw_price = cells.get('price', 0)
                 try:
                     _price_check = float(raw_price)
                 except (ValueError, TypeError):
@@ -1905,13 +1943,13 @@ def register_material_routes(
                     skip_details.append(f'第{row_idx}行：参考价格必须是 0 至 {MAX_REASONABLE_PRICE:,.2f} 的有限数字')
                     continue
                 price_val = round_to_2_decimals(_price_check)
-                raw_supply_type = row[col_map['supply_type']] if 'supply_type' in col_map and len(row) > col_map['supply_type'] else None
+                raw_supply_type = cells.get('supply_type')
                 supply_type_val, supply_type_err = _normalize_supply_type(raw_supply_type)
                 if supply_type_err:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：{supply_type_err}')
                     continue
-                raw_lead_time = row[col_map['lead_time_days']] if 'lead_time_days' in col_map and len(row) > col_map['lead_time_days'] else None
+                raw_lead_time = cells.get('lead_time_days')
                 lead_time_val, lead_time_err = _parse_lead_time_days(raw_lead_time)
                 if lead_time_err:
                     skip += 1
@@ -1921,25 +1959,17 @@ def register_material_routes(
                 # 「名称+规格+品牌」判重 —— 全库 8 个建物料入口里它是最常用的批量口子，
                 # 生产库 6 条疑似一物多码中 4 条由此进来（created_at 相差 0~3 毫秒）。
                 # 命中即跳过并告知行号，与既有 skip_details 机制一致（不中断整批导入）。
-                if material_name_spec_exists(name, spec, brand):
+                if tuple(map(_material_dedupe_key, (name, spec, brand))) in keys:
                     skip += 1
                     skip_details.append(
                         f'第{row_idx}行：名称「{name}」+规格「{spec or "（空）"}」'
                         f'+品牌「{brand or "（空）"}」与已存在物料重复'
                         f'（比较时忽略空格与大小写）')
                     continue
-                # 软提示：忽略大小写/空格/全角/品牌后撞车的存量物料，不阻断导入。
-                _similar = find_similar_materials(name, spec)
-                if _similar and len(similar_notes) < 5:
-                    similar_notes.append(
-                        f'第{row_idx}行疑似与 '
-                        + '、'.join(f"{s['code']}（{s['name']} {s['spec'] or '（空规格）'}）"
-                                   for s in _similar[:3])
-                        + ' 重复，已导入，请人工核对')
                 min_stock_val = 0
                 safety_stock_val = 0
                 if inventory_alert_enabled():
-                    raw_min = row[col_map['min_stock']] if 'min_stock' in col_map and len(row) > col_map['min_stock'] else None
+                    raw_min = cells.get('min_stock')
                     if raw_min is not None and str(raw_min).strip() != '':
                         try:
                             _min_check = float(raw_min)
@@ -1950,7 +1980,7 @@ def register_material_routes(
                             skip_details.append(f'第{row_idx}行：最低库存必须是 0 至 {MAX_REASONABLE_STOCK:,.2f} 的有限数字')
                             continue
                         min_stock_val = round_to_2_decimals(_min_check)
-                    raw_safety = row[col_map['safety_stock']] if 'safety_stock' in col_map and len(row) > col_map['safety_stock'] else None
+                    raw_safety = cells.get('safety_stock')
                     if raw_safety is not None and str(raw_safety).strip() != '':
                         try:
                             _safety_check = float(raw_safety)
@@ -1965,9 +1995,9 @@ def register_material_routes(
                         safety_stock_val = min_stock_val
                     if safety_stock_val < min_stock_val:
                         safety_stock_val = min_stock_val
-                raw_unit_name = str(row[col_map['unit']]).strip() if 'unit' in col_map and len(row) > col_map['unit'] and row[col_map['unit']] else ''
-                raw_cat_name = str(row[col_map['category']]).strip() if 'category' in col_map and len(row) > col_map['category'] and row[col_map['category']] else ''
-                raw_sup_name = str(row[col_map['supplier']]).strip() if 'supplier' in col_map and len(row) > col_map['supplier'] and row[col_map['supplier']] else ''
+                raw_unit_name = str(cells.get('unit', '')).strip()
+                raw_cat_name = str(cells.get('category', '')).strip()
+                raw_sup_name = str(cells.get('supplier', '')).strip()
 
                 unit_name = sanitize_text_input(raw_unit_name, max_len=50)
                 cat_name = sanitize_text_input(raw_cat_name, max_len=50)
@@ -2053,6 +2083,10 @@ def register_material_routes(
                     supplier_id=supplier.id if supplier else None
                 )
                 db.session.add(material)
+                matches = similar.get((_material_similarity_key(name), _material_similarity_key(spec)))
+                if matches and len(similar_notes) < 5:
+                    similar_notes.append(f"第{row_idx}行疑似与 {'、'.join(matches)} 重复，已导入，请人工核对")
+                _remember(code, name, spec, brand)
                 count += 1
             try:
                 db.session.commit()
@@ -2063,6 +2097,8 @@ def register_material_routes(
                 flash(f'导入失败，请稍后重试或联系管理员', 'danger')
                 return redirect(url_for('material_list'))
             if count > 0:
+                from services.options_cache import invalidate_options_pool
+                invalidate_options_pool('material')
                 log_audit(
                     'import_material', 'material', 0,
                     target_name=f'批量导入物料 {count} 条',
@@ -2240,4 +2276,8 @@ def register_material_routes(
     @app.route('/material/print_label')
     @login_required
     def material_print_label_not_implemented():
-        return api_error('物料标签打印功能未实现，请联系系统管理员', code=404)
+        code = (request.args.get('code') or '').strip()
+        if code:
+            material = Material.query.filter_by(code=code).first_or_404()
+            return redirect(url_for('print_batch_labels', ids=material.id))
+        return redirect(url_for('print_batch_labels'))

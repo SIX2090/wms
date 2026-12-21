@@ -22,6 +22,12 @@ def allow(key: str, limit: int = DEFAULT_LIMIT, window_seconds: int = DEFAULT_WI
     """返回 (是否放行, 建议重试秒数)。"""
     now = time.monotonic()
     with _LOCK:
+        if key not in _BUCKETS and len(_BUCKETS) >= 256:
+            for old, times in list(_BUCKETS.items()):
+                if not times or now - times[-1] >= DEFAULT_WINDOW_SECONDS:
+                    del _BUCKETS[old]
+            if len(_BUCKETS) >= 4096:
+                return False, DEFAULT_WINDOW_SECONDS
         bucket = _BUCKETS.setdefault(key, deque())
         while bucket and now - bucket[0] >= window_seconds:
             bucket.popleft()
@@ -35,3 +41,13 @@ def allow(key: str, limit: int = DEFAULT_LIMIT, window_seconds: int = DEFAULT_WI
 def reset() -> None:
     with _LOCK:
         _BUCKETS.clear()
+
+
+def _rate_limited_response():
+    from flask import jsonify
+    from flask_login import current_user
+
+    ok, wait = allow(f'ai:{current_user.id}')
+    if not ok:
+        return jsonify(status='error', msg=f'请求过于频繁，请 {wait} 秒后重试',
+                       retry_after=wait), 429, {'Retry-After': str(wait)}

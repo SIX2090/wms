@@ -1587,7 +1587,7 @@ def ensure_material_status_column(db_path: str | None = None):
 # 必须与 _material_dedupe_expr() 生成的 SQL 逐字一致 —— 否则应用层认为重复的
 # 两条在数据库层却不算重复，判据又分叉了（这个根因本期已修 5 处，别再造第 6 处）。
 MATERIAL_DEDUPE_KEY_SQL = (
-    "lower(replace(replace(trim(coalesce({col},'')), ' ', ''), '\u3000', ''))"
+    "lower(replace(replace(replace(trim(coalesce({col},'')), ' ', ''), '\t', ''), '\u3000', ''))"
 )
 
 MATERIAL_DEDUPE_UNIQUE_INDEX_DDL = (
@@ -8479,6 +8479,8 @@ def _ai_api_route_group(route):
     return '其他'
 
 def _ai_system_api_catalog():
+    if getattr(current_user, 'role', None) != 'admin':
+        return []
     routes = []
     for rule in app.url_map.iter_rules():
         if not _ai_is_api_route(rule):
@@ -8501,6 +8503,8 @@ def _ai_system_api_catalog_response(message):
     if not _ai_is_system_api_question(message):
         return None
 
+    if getattr(current_user, 'role', None) != 'admin':
+        return _ai_json_response('仅管理员可查看接口目录。')
     routes = _ai_system_api_catalog()
     group_counts = []
     for group in AI_SYSTEM_API_GROUP_ORDER:
@@ -10845,6 +10849,7 @@ def _ai_record_document_job(extracted, source, status, context=None, matched=Non
     )
     db.session.add(job)
     db.session.flush()
+    g.ai_document_created = True
     matched_count = len(matched or [])
     unmatched_count = len(unmatched or [])
     db.session.add(AIDocumentAttempt(
@@ -19857,7 +19862,7 @@ def _ai_handle_chat_stream_request(payload):
     from ai.read_queries import history_summary, read_query_response
     query_history = payload.get('history')
     if not isinstance(query_history, list):
-        query_history = _ai_get_history(user_id)
+        query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
     intent_payload, query_response = _ai_understand_question(message)
     if query_response is None:
         query_response = read_query_response(message, context, query_history, intent_payload)

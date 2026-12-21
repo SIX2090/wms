@@ -107,6 +107,8 @@ async function finish(){for(let i=0;i<14;i++)await flush();}
   assert.equal(api.chatHistory.length,2);assert(rendered().includes('历史问题'));assert(rendered().includes('历史回答'));
   ids.aiAssistantClose.handlers.click();ids.aiAssistantButton.handlers.click();assert.equal(requests.length,2);return;
  }
+ assert(api.renderMarkdown('\x60\x60\x60js\n**literal**\n\x60\x60\x60').includes('<code>**literal**</code>'));
+ assert(api.renderMarkdown('\x60**literal**\x60 **bold**').includes('<code>**literal**</code>'));
  api.chatHistory.push({role:'assistant',content:'old'});
  if(p.mode==='clear')ids.aiHistoryClear.handlers.click();
  else if(p.mode==='feedback')api.submitFeedback(7,'match_error');
@@ -127,7 +129,8 @@ async function finish(){for(let i=0;i<14;i++)await flush();}
  const success=['success','legacy'].includes(p.scenario);
  if(success&&p.mode==='attachment'){assert.equal(api.chatHistory.length,3);assert.equal(api.chatHistory[2].content,'安全回复');}
  if(p.mode==='clear'){
-  assert.equal(api.chatHistory.length,0,'keep the existing local-context fallback');
+  assert.equal(api.chatHistory.length,success?0:1,'only discard local context after a confirmed server clear');
+  if(!success)assert.deepEqual(JSON.parse(JSON.stringify(api.chatHistory)),[{role:'assistant',content:'old'}]);
   if(success)assert(rendered().includes('已清空对话历史'));
   else {assert(!rendered().includes('已清空对话历史，可以开始新的对话'),'must not claim server history was cleared');assert(rendered().includes('本地'));}
  }else if(p.mode==='feedback'){

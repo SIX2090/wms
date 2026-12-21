@@ -33,7 +33,8 @@ def test_assistant_asset_is_served_with_conditional_cache():
 
 
 @pytest.mark.parametrize('name,digest', [
-    ('renderMarkdown', 'f5c9631e39dce6987b7ae48b5e23a0a5017a770373c4a0b9ab3bcd89de3f569f'),
+    # BUG-2026-12-21-014 代码块在正文加粗后还原。运行时用例同时锁定星号原文。
+    ('renderMarkdown', 'eaf8b53b3ddf4f250517ceda55c78015938c138f662acf14c39633c804252c74'),
     ('renderCards', 'd74f4e34fcf48469efe83ef24fe2e9f7d1bf6c9a357124c1ec8380593d09a98c'),
     ('renderActions', '261ea210591c513f338317804d55388a584ee6060cabbd08945683cf617f21b9'),
     ('prepareImageAttachment', '760f6c885bfd2c0d62e98efc9874beb5d15fe83ce103a7c4a060dbff7cf5df4a'),

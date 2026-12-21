@@ -77,13 +77,14 @@ def material_query(keyword: str, limit: int = 8) -> list[dict[str, Any]]:
 
     results = []
     try:
-        # 按编码或名称模糊匹配
+        # 按编码、名称或规格模糊匹配
         # 关键字中的 %/_ 必须转义为字面量，避免被 SQL LIKE 当作通配符
         escaped = _escape_like_pattern(keyword)
         materials = Material.query.filter(
             db.or_(
                 Material.code.ilike(f'%{escaped}%', escape='\\'),
                 Material.name.ilike(f'%{escaped}%', escape='\\'),
+                Material.spec.ilike(f'%{escaped}%', escape='\\'),
             )
         ).limit(limit).all()
 
@@ -112,7 +113,9 @@ def material_query(keyword: str, limit: int = 8) -> list[dict[str, Any]]:
                 'alert_status': alert_status,
             })
     except Exception as exc:
-        logger.warning('material_query failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('material_query failed: %s', type(exc).__name__)
+        raise QueryUnavailable('material_query') from exc
 
     return results
 
@@ -151,7 +154,9 @@ def stock_transactions(material_id: int, limit: int = 8) -> list[dict[str, Any]]
                 'remark': t.remark or '',
             })
     except Exception as exc:
-        logger.warning('stock_transactions failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('stock_transactions failed: %s', type(exc).__name__)
+        raise QueryUnavailable('stock_transactions') from exc
 
     return results
 
@@ -250,7 +255,9 @@ def inventory_health(days: int = 30, limit: int = 200) -> dict[str, Any]:
             slow_count=result['slow_moving_count'],
         )
     except Exception as exc:
-        logger.warning('inventory_health failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('inventory_health failed: %s', type(exc).__name__)
+        raise QueryUnavailable('inventory_health') from exc
 
     return result
 
@@ -293,7 +300,9 @@ def low_stock_report() -> list[dict[str, Any]]:
                     ) - qty,
                 })
     except Exception as exc:
-        logger.warning('low_stock_report failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('low_stock_report failed: %s', type(exc).__name__)
+        raise QueryUnavailable('low_stock_report') from exc
 
     return results
 
@@ -339,6 +348,8 @@ def stock_value_analysis(category: Optional[str] = None) -> dict[str, Any]:
             result['by_category'][cat]['value'] += value
             result['by_category'][cat]['count'] += 1
     except Exception as exc:
-        logger.warning('stock_value_analysis failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('stock_value_analysis failed: %s', type(exc).__name__)
+        raise QueryUnavailable('stock_value_analysis') from exc
 
     return result

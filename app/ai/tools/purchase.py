@@ -56,7 +56,9 @@ def purchase_insights(days: int = 30) -> dict[str, Any]:
             result['suppliers'][supplier]['count'] += 1
             result['suppliers'][supplier]['amount'] += order.total_amount or 0
     except Exception as exc:
-        logger.warning('purchase_insights failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('purchase_insights failed: %s', type(exc).__name__)
+        raise QueryUnavailable('purchase_insights') from exc
 
     return result
 
@@ -116,7 +118,9 @@ def supplier_analysis(days: int = 90, limit: int = 12) -> list[dict[str, Any]]:
         results.sort(key=lambda x: x['order_count'], reverse=True)
         results = results[:limit]
     except Exception as exc:
-        logger.warning('supplier_analysis failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('supplier_analysis failed: %s', type(exc).__name__)
+        raise QueryUnavailable('supplier_analysis') from exc
 
     return results
 
@@ -152,6 +156,8 @@ def pending_purchase_orders(limit: int = 12) -> list[dict[str, Any]]:
                 'days_pending': (datetime.now() - order.created_at).days if order.created_at else 0,
             })
     except Exception as exc:
-        logger.warning('pending_purchase_orders failed: %s', exc)
+        from ai.tools import QueryUnavailable
+        logger.warning('pending_purchase_orders failed: %s', type(exc).__name__)
+        raise QueryUnavailable('pending_purchase_orders') from exc
 
     return results

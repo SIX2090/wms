@@ -20,6 +20,10 @@ def _origin(url):
     return (parsed.scheme, parsed.hostname.lower(), port or (443 if parsed.scheme == 'https' else 80))
 
 
+# 只有已验证要求使用 max_completion_tokens 的模型才转换参数。
+_COMPLETION_MODELS = frozenset({'gpt-6.3-astra'})
+
+
 def post(url, *, astra_effort='low', **kwargs):
     """Send using requests while rejecting cross-origin redirects before replay.
 
@@ -52,7 +56,7 @@ def post(url, *, astra_effort='low', **kwargs):
 
     # AI_FIX_TASK: WMS-AI-THINK-001-ASTRA。重试会复用原载荷，不能在原字典上修改。
     payload = kwargs.get('json')
-    if isinstance(payload, dict) and payload.get('model') == 'gpt-6.3-astra' and 'messages' in payload:
+    if isinstance(payload, dict) and payload.get('model') in _COMPLETION_MODELS and 'messages' in payload:
         body = dict(payload)
         body.pop('temperature', None)
         limit = body.pop('max_tokens', None)

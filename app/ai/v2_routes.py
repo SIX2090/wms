@@ -40,6 +40,10 @@ from ai.tools.navigation import (
     usage_help,
 )
 
+from ai.contracts import _RATINGS, validate_ai_payload
+from ai.rate_guard import _rate_limited_response
+from ai.tools import QueryUnavailable
+
 logger = logging.getLogger(__name__)
 
 v2_bp = Blueprint('ai_v2', __name__, url_prefix='/api/ai/v2')
@@ -56,6 +60,25 @@ def check_business_access():
         capability = 'purchase_insights' if '/tools/purchase/' in request.path else 'chat'
         if not business_access(capability):
             return jsonify({'status': 'error', 'msg': '此 AI 功能未开放或无权限'}), 403
+
+
+v2_bp.before_request(validate_ai_payload)
+
+
+@v2_bp.before_request
+def _limit_debug_calls():
+    if current_user.is_authenticated and request.endpoint in ('ai_v2.v2_llm_chat', 'ai_v2.v2_llm_intent'):
+        message = request.get_json().get('message', '')
+        if not message.strip():
+            return jsonify(status='error', msg='请输入问题'), 400
+        return _rate_limited_response()
+
+
+@v2_bp.errorhandler(QueryUnavailable)
+def _query_unavailable(exc):
+    from db import db
+    db.session.rollback()
+    return jsonify(status='error', msg='业务查询失败，暂时无法确认结果，请稍后重试'), 503
 
 
 def register_ai_v2_routes(app, *, decrypt_setting):
@@ -143,7 +166,7 @@ def _get_llm_config() -> OpenAICompatibleConfig:
 @require_ai_role
 def v2_material_query():
     """物料库存查询。"""
-    keyword = request.args.get('keyword', '')
+    keyword = request.args.get('keyword', '').strip()
     limit = _safe_int(request.args.get('limit', '8'), 8, minimum=1, maximum=50)
     if not keyword:
         return jsonify({'status': 'error', 'msg': 'keyword is required'}), 400
@@ -158,7 +181,7 @@ def v2_stock_transactions():
     """物料流水查询。"""
     material_id = request.args.get('material_id', type=int)
     limit = _safe_int(request.args.get('limit', '8'), 8, minimum=1, maximum=50)
-    if not material_id:
+    if not material_id or not 0 < material_id < 2**63:
         return jsonify({'status': 'error', 'msg': 'material_id is required'}), 400
     results = stock_transactions(material_id, limit)
     return jsonify({'status': 'success', 'data': results, 'count': len(results)})
@@ -255,6 +278,8 @@ def v2_skill_catalog():
 @require_ai_role
 def v2_system_api_catalog():
     """系统API清单。"""
+    if current_user.role != 'admin':
+        return jsonify(status='error', msg='仅管理员可查看接口目录'), 403
     results = system_api_catalog()
     return jsonify({'status': 'success', 'data': results, 'count': len(results)})
 
@@ -277,7 +302,7 @@ def v2_usage_help():
 def v2_llm_chat():
     """直接调用 LLM 对话（调试用）。"""
     payload = request.get_json(silent=True) or {}
-    message = payload.get('message', '')
+    message = payload.get('message', '').strip()
     if not message:
         return jsonify({'status': 'error', 'msg': 'message is required'}), 400
 
@@ -302,7 +327,7 @@ def v2_llm_chat():
 def v2_llm_intent():
     """直接调用 LLM 意图解析（调试用）。"""
     payload = request.get_json(silent=True) or {}
-    message = payload.get('message', '')
+    message = payload.get('message', '').strip()
     if not message:
         return jsonify({'status': 'error', 'msg': 'message is required'}), 400
 
@@ -338,6 +363,8 @@ def v2_reset_circuit_breakers():
     """重置熔断器（admin only）。"""
     if current_user.role != 'admin':
         return jsonify({'status': 'error', 'msg': 'admin only'}), 403
+    from core.audit import log_operation
+    log_operation('重置 AI 熔断器', '管理员请求重置 AI 模型熔断器')
     reset_breakers()
     return jsonify({'status': 'success', 'msg': 'Circuit breakers reset'})
 
@@ -349,10 +376,7 @@ def v2_reset_circuit_breakers():
 def v2_feedback():
     """提交AI回复反馈。"""
     payload = request.get_json(silent=True) or {}
-    rating = payload.get('rating', '')
-    if rating not in ('thumbs_up', 'thumbs_down'):
-        return jsonify({'status': 'error', 'msg': 'rating must be thumbs_up or thumbs_down'}), 400
-
+    rating = _RATINGS[payload['rating']]
     from db import db
     from ai.models import AIFeedback
     from models.ai import AIRun
@@ -362,11 +386,16 @@ def v2_feedback():
         run_obj = db.session.get(AIRun, ai_run_id)
         if not run_obj:
             return jsonify({'status': 'error', 'msg': '关联的 AI 执行记录不存在'}), 404
-        if getattr(current_user, 'role', None) != 'admin' and run_obj.user_id != current_user.id:
+        if run_obj.user_id != current_user.id:
             return jsonify({'status': 'error', 'msg': '无权对其他用户的 AI 记录提交反馈'}), 403
+    from ai.routes import _validate_ai_message_owner
+    message_id = payload.get('ai_message_id')
+    if message_id and not _validate_ai_message_owner(message_id, current_user.id):
+        return jsonify(status='error', msg='消息不存在或无权引用'), 403
     note_text = str(payload.get('note') or payload.get('reason') or '')[:500]
     error_type = str(payload.get('error_type') or '')[:50] or None
     feedback = AIFeedback(
+        ai_message_id=message_id,
         ai_run_id=ai_run_id,
         user_id=current_user.id,
         rating=rating,
@@ -434,12 +463,14 @@ def v2_save_conversation():
     # AUD-022：禁止前端写入 role='system' 防止系统提示词污染/注入
     if role not in ('user', 'assistant'):
         return jsonify({'status': 'error', 'msg': 'role must be user or assistant'}), 400
-    if not content:
+    if not content.strip():
         return jsonify({'status': 'error', 'msg': 'content is required'}), 400
 
     conv = AIConversation.query.filter_by(user_id=current_user.id, title=session_id).first()
-    if conv is None and session_id.isdigit():
+    if conv is None and session_id.isascii() and session_id.isdigit() and len(session_id) <= 18:
         conv = AIConversation.query.filter_by(user_id=current_user.id, id=int(session_id)).first()
+    if conv is not None and conv.status != 'active':
+        return jsonify(status='error', msg='会话已归档'), 409
     if conv is None:
         conv = AIConversation(user_id=current_user.id, title=session_id, status='active')
         db.session.add(conv)

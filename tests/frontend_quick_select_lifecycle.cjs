@@ -51,6 +51,29 @@ function setup(secondEntity = 'customer') {
   return {a,b,document,window,pending,focus,blur,change,tick,reply,hidden,get menu(){return menu;},get timerCount(){return timers.size;}};
 }
 function closed(s){assert.equal(s.menu.style.display,'none');assert.ok(s.menu._ksInput == null);}
+test('material refocus reloads a small pool after status changes elsewhere',()=>{
+  const s=setup('material');
+  s.focus(s.b);
+  s.reply(undefined,[{id:1,code:'B',name:'Before'}]);
+  assert.equal(s.menu._ksItems[0].id,1);
+  s.blur(s.b,s.a);
+  s.tick();
+  s.focus(s.b);
+  s.reply(undefined,[{id:2,code:'B',name:'Beta'}]);
+  assert.deepEqual(Array.from(s.menu._ksItems,x=>x.id),[2]);
+});
+test('late material load cannot poison the next keyword',()=>{
+  const s=setup('material');
+  s.focus(s.b);
+  const old=s.pending.shift();
+  s.change(s.b,'Beta');
+  s.tick();
+  s.reply(undefined,[{id:2,code:'B',name:'Beta'}]);
+  old.reply([{id:1,code:'B',name:'Beta obsolete'}]);
+  s.change(s.b,'Bet');
+  s.tick();
+  assert.equal(s.menu._ksItems[0].id,2);
+});
 test('escape rejects pending success',()=>{const s=setup();s.focus(s.a);s.a.dispatch('keydown',{key:'Escape'});s.reply();closed(s);});
 test('escape cancels input debounce',()=>{const s=setup();s.change(s.a,'new');s.a.dispatch('keydown',{key:'Escape'});s.tick();assert.equal(s.pending.length,0);closed(s);});
 test('keyword changes invalidate before debounce',()=>{const s=setup();s.focus(s.a);s.change(s.a,'B');s.reply();closed(s);s.tick();s.reply(undefined,[{id:2,name:'Beta',code:'B'}]);assert.equal(s.menu._ksInput,s.a);assert.equal(s.menu._ksItems[0].name,'Beta');});

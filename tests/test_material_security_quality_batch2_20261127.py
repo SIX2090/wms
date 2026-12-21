@@ -384,7 +384,7 @@ async function flush() { for (let i = 0; i < 20; i++) await Promise.resolve(); }
 """
     payload = {
         "toolbar": toolbar_slice,
-        "loadImg": load_img_fn,
+        "loadImg": take_fn(js_src, "function escapeAttr(") + "\n" + load_img_fn,
         "uploadImg": upload_img_fn,
         "findImg": find_img_slice,
         "editSubmit": edit_submit_fn,

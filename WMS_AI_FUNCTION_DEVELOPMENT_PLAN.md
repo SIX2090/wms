@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-CONTRACT -->
+2026-12-21 WMS-AI-THINK-001-FIX-CONTRACT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-21-014。统一 AI 请求契约与限流、收紧资源归属与接口目录、区分失败与空查询、修复助手反馈及清空操作。回归入口 tests/test_ai_contract_1221.py 和 tests/test_ai_shell_transport_runtime.py，验证边界见 docs/audit/2026-12-21-ai-contract.md。目标提交 CI、生产与真实模型分别验收，未记为完成。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-INTENT -->
 2026-12-21 WMS-AI-THINK-001-FIX-INTENT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-21-005。精简意图提示，统一整仓查询语义，区分模型输出截断与代理无可用账号。继续使用选定模型、用户原话和已有权限检查。测试见 tests/test_ai_business_read_1221.py。目标 CI、生产参数与现场效果分别验收。
 

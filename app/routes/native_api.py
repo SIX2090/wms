@@ -4966,7 +4966,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             image: str | None = Field(None, max_length=10_000_000)  # base64，可选
             file: str | None = Field(None, max_length=10_000_000)  # base64，可选
             file_name: str | None = Field(None, max_length=255)  # 文件名（解析用）
-            conversation_id: int | None = None
+            conversation_id: int | None = Field(None, gt=0, le=2**63 - 1)
 
         payload = request.get_json(silent=True) or {}
         try:
@@ -4997,6 +4997,11 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         g.ai_history_channel = 'mobile'
         g.ai_bound_conversation_id = None
         g.ai_requested_conversation_id = int(req.conversation_id) if req.conversation_id else None
+        # 移动幂等层已校验回放权限，非 2xx 会释放占位，不会持久化限流结果。
+        from ai.rate_guard import _rate_limited_response
+        limited = _rate_limited_response()
+        if limited is not None:
+            return limited
 
         # BUG-2026-10-07-009：App 支持上传图片/文件给 AI 识别
         # AUDIT-2026-10-07-009-P3：MIME 按图片二进制头嗅探（PNG/WEBP/GIF/BMP），
@@ -5007,7 +5012,10 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             # 图片大小预检：base64 超过 5MB（约 3.7MB 原图）拒绝，避免 vision 超时
             if len(req.image) > 5 * 1024 * 1024:
                 return api_json_error('图片太大（超过 5MB），请压缩后重试', 400)
-            img_bytes = base64.b64decode(req.image)
+            try:
+                img_bytes = base64.b64decode(req.image, validate=True)
+            except ValueError:
+                return api_json_error('图片编码无效，请重新选择图片', 400)
             if img_bytes.startswith(b'\x89PNG\r\n\x1a\n'):
                 mime = 'image/png'
             elif img_bytes[:4] == b'RIFF' and img_bytes[8:12] == b'WEBP':

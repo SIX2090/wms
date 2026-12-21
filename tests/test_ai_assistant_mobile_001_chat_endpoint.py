@@ -234,3 +234,19 @@ def test_v7_permission_denied_is_403(monkeypatch):
     r = client.post("/api/mobile/assistant_chat",
                     json={"text": "今天概况"}, headers=headers)
     assert r.status_code == 403, r.get_data(as_text=True)
+
+
+def test_assistant_chat_invalid_image_and_shared_limit(monkeypatch):
+    from ai import rate_guard
+    monkeypatch.setattr(rate_guard, '_BUCKETS', {})
+    client, headers = _client()
+    url = '/api/mobile/assistant_chat'
+    assert client.post(url, json={'image': '??'}, headers=headers).status_code == 400
+    assert client.post(url, json={'text': '查询', 'conversation_id': 2**64}, headers=headers).status_code == 400
+    assert len(rate_guard._BUCKETS) == 1
+    key = next(iter(rate_guard._BUCKETS))
+    assert key.startswith('ai:')
+    for _ in range(rate_guard.DEFAULT_LIMIT):
+        rate_guard.allow(key)
+    limited = client.post(url, json={'text': '查询'}, headers=headers)
+    assert limited.status_code == 429 and int(limited.headers['Retry-After']) > 0

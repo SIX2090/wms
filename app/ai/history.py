@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import time
+from functools import wraps
+from threading import RLock
 
 
 # AI_TASK: AI-C01
@@ -10,7 +13,7 @@ def visible_ai_history_content(role, content, *, prices):
         return content
     # 旧版 Markdown 的估值、采购金额列没有货币符号，标题与数值不在同一行。
     if re.search(
-        r'[¥￥]|\d\s*元(?!件|素)|采购价异常|'
+        r'(?i:成本|报价|含税|未税|RMB|USD)|[¥￥]|\d\s*元(?!件|素)|采购价异常|'
         r'\|[^|\r\n]{0,32}(?:金额|单价|估值|总价|加工费)\s*\||'
         r'(?:金额|单价|总价|价值|货值|加工费)\s*[:：约为]?\s*[-+]?\d',
         content,
@@ -27,10 +30,36 @@ _AI_CHAT_HISTORY: dict[tuple[int, int], list[dict[str, str]]] = {}
 _CHANNEL_CONVERSATION: dict[tuple[str, int], int] = {}
 
 
+_LAST_USED = {}
+_LOCK = RLock()
+
+
+def _bounded_cache(fn):
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        with _LOCK:
+            now = time.monotonic()
+            for cache in (_AI_CHAT_HISTORY, _CHANNEL_CONVERSATION):
+                for key in list(cache):
+                    if now - _LAST_USED.get(key, now) >= 3600:
+                        cache.pop(key, None)
+                        _LAST_USED.pop(key, None)
+            value = fn(*args, **kwargs)
+            for cache in (_AI_CHAT_HISTORY, _CHANNEL_CONVERSATION):
+                while len(cache) > 512:
+                    cache.pop(next(iter(cache)))
+            for key in list(_LAST_USED):
+                if key not in _AI_CHAT_HISTORY and key not in _CHANNEL_CONVERSATION:
+                    _LAST_USED.pop(key, None)
+            return value
+    return guarded
+
+
 def _storage_key(user_id: int, conversation_id: int | None) -> tuple[int, int]:
     return (int(user_id), int(conversation_id or 0))
 
 
+@_bounded_cache
 def get_history(user_id: int, conversation_id: int | None = None) -> list[dict[str, str]]:
     """返回指定会话的内存历史。未指定会话时只读默认桶，不混读真实会话。"""
     if not user_id:
@@ -38,6 +67,7 @@ def get_history(user_id: int, conversation_id: int | None = None) -> list[dict[s
     return list(_AI_CHAT_HISTORY.get(_storage_key(user_id, conversation_id), []))
 
 
+@_bounded_cache
 def append_history(
     user_id: int,
     role: str,
@@ -46,12 +76,14 @@ def append_history(
 ) -> None:
     if not user_id or not content:
         return
+    _LAST_USED[_storage_key(user_id, conversation_id)] = time.monotonic()
     history = _AI_CHAT_HISTORY.setdefault(_storage_key(user_id, conversation_id), [])
     history.append({'role': role, 'content': content})
     while len(history) > AI_CHAT_HISTORY_MAX_TURNS * 2:
         del history[:2]
 
 
+@_bounded_cache
 def replace_history(
     user_id: int,
     conversation_id: int | None,
@@ -59,11 +91,13 @@ def replace_history(
 ) -> None:
     if not user_id:
         return
+    _LAST_USED[_storage_key(user_id, conversation_id)] = time.monotonic()
     _AI_CHAT_HISTORY[_storage_key(user_id, conversation_id)] = list(
         messages[-AI_CHAT_HISTORY_MAX_TURNS * 2:]
     )
 
 
+@_bounded_cache
 def clear_history(user_id: int, conversation_id: int | None = None) -> None:
     """清空该用户的内存历史。指定会话时只清这一条。"""
     if not user_id:
@@ -79,17 +113,21 @@ def clear_history(user_id: int, conversation_id: int | None = None) -> None:
         _CHANNEL_CONVERSATION.pop(key, None)
 
 
+@_bounded_cache
 def remember_channel(channel: str, user_id: int, conversation_id: int) -> None:
     if channel and user_id and conversation_id:
+        _LAST_USED[(channel, int(user_id))] = time.monotonic()
         _CHANNEL_CONVERSATION[(channel, int(user_id))] = int(conversation_id)
 
 
+@_bounded_cache
 def channel_conversation(channel: str, user_id: int) -> int | None:
     if not channel or not user_id:
         return None
     return _CHANNEL_CONVERSATION.get((channel, int(user_id)))
 
 
+@_bounded_cache
 def forget_channel(channel: str, user_id: int) -> None:
     if channel and user_id:
         _CHANNEL_CONVERSATION.pop((channel, int(user_id)), None)
