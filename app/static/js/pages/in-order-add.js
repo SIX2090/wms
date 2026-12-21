@@ -218,6 +218,7 @@ function populateMaterialRow(row, rowIndex) {
         }
     });
     row.querySelector('.material-price').addEventListener('blur', function() {
+        if (WMS.recordedStockRow?.(row, 'price')) return;
         WMS.normalizeDecimalInput(this, '单价');
         // 失去焦点时格式化
         if (this.value) {
@@ -236,6 +237,7 @@ function addNewRow(deferOrder = false, batch = null) {
     // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
     if (batch && !batch.blank) batch.blank = row.cloneNode(true);
     row.querySelector('.material-qty').addEventListener('blur', function() {
+        if (WMS.recordedStockRow?.(row, 'quantity')) return;
         WMS.normalizeDecimalInput(this);
         // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
         if (this.value) {
@@ -479,7 +481,7 @@ function calcAmount(row) {
     if (typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
-    const amount = window.WMSMoney.product(qty, price);
+    const amount = window.WMS?.recordedStockRow?.(row)?.amount ?? window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
     if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
@@ -593,6 +595,7 @@ function insertRowBefore(btn) {
     const newRow = tbody.insertRow(currentRow.rowIndex - 1);
     populateMaterialRow(newRow, currentRow.rowIndex);
     newRow.querySelector('.material-qty').addEventListener('blur', function() {
+        if (WMS.recordedStockRow?.(newRow, 'quantity')) return;
         WMS.normalizeDecimalInput(this);
         // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
         if (this.value) {
@@ -836,8 +839,8 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                 markRowError(row, '.material-qty');
                 return;
             }
-            WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
-            WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
+            if (!WMS.recordedStockRow?.(row, 'quantity')) WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
+            if (!WMS.recordedStockRow?.(row, 'price')) WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
         }
         const qty = parseFloat(row.querySelector('.material-qty').value);
         const price = receiptPage.pricesVisible === false || isProductIn && !row.querySelector('.material-price').value ? 0 : parseFloat(row.querySelector('.material-price').value);
@@ -1074,6 +1077,7 @@ function restoreReceiptRowMeta(row, meta) {
         WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !inOrderSubmitting);
     }
     const editItems = receiptPage.editItems;
+    WMS.registerStockRows?.(document.getElementById('materialTable'), editItems);
     editItems.forEach((item) => {
         addNewRow();
         const row = document.querySelector('#materialTableBody tr:last-child');
@@ -1086,7 +1090,7 @@ function restoreReceiptRowMeta(row, meta) {
             if (typeof showReceiptSource === "function") showReceiptSource(row, item.receipt_source);
         }
         handleMaterialCodeInput(row);
-        row.querySelector('.material-qty').value = formatQtyTrim(item.quantity);
+        row.querySelector('.material-qty').value = item.quantity;
         row.querySelector('.material-price').value = item.price ?? '';
         // BUG-2026-09-21-003：编辑草稿必须回填批次号/有效期，否则再保存时静默清空
         if (row.querySelector('.material-box-no')) row.querySelector('.material-box-no').value = item.box_no || '';

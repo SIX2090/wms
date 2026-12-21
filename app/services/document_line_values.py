@@ -6,6 +6,25 @@ from db import db
 from models import Material
 
 
+def stock_edit_quantity(original, submitted, normalized):
+    """只沿用本单原行未修改的数量。新数量仍按各入口的精度规则处理。"""
+    if original is not None and submitted == original.quantity:
+        return original.quantity
+    return normalized
+
+
+def stock_edit_amounts(original, quantity, entered_price, normalized_price):
+    """来源匹配后才允许沿用原价和尾差。关价时调用方不传客户端报价。"""
+    from utils import round_money_product
+
+    if original is not None and (entered_price is None or entered_price == original.price):
+        if quantity == original.quantity:
+            return original.price, original.amount, False
+        if original.price is not None:
+            normalized_price = original.price
+    return normalized_price, round_money_product(quantity, normalized_price), True
+
+
 def resolve_item_contract(order, item_data=None, source_purchase_order_item=None,
                           user_contract_no=None, user_project_name=None,
                           user_contract_id=None):

@@ -117,7 +117,10 @@ def _render_transfer_form(transfer=None):
         warehouses=warehouses,
         default_warehouse=default_warehouse,
         boms=[],
-        existing_items=[_material_line_data(item, extra={'stock': float(warehouse_stock.get(item.material_id, 0))}) for item in (transfer.items if transfer else [])],
+        existing_items=[_material_line_data(item, extra={
+            'stock': float(warehouse_stock.get(item.material_id, 0)),
+            'price': item.price, 'amount': item.amount,
+        }) for item in (transfer.items if transfer else [])],
         can_complete=bool(transfer and transfer.status == 'pending'),
         can_revert=bool(transfer and transfer.status == 'completed'),
         can_save=can_edit,

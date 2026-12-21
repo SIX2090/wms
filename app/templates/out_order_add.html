@@ -730,6 +730,7 @@ function _initOutOrderRow(row, rowIndex) {
             calcAmount(row);
             return;
         }
+        if (WMS.recordedStockRow?.(row, 'quantity')) return;
         WMS.normalizeDecimalInput(this);
         if (this.value) {
             this.value = parseFloat(this.value).toFixed(2);
@@ -752,6 +753,7 @@ function _initOutOrderRow(row, rowIndex) {
         }
     });
     row.querySelector('.material-price').addEventListener('blur', function() {
+        if (WMS.recordedStockRow?.(row, 'price')) return;
         WMS.normalizeDecimalInput(this, '单价');
         if (this.value) {
             this.value = parseFloat(this.value).toFixed(2);
@@ -899,7 +901,7 @@ function focusNextEditable(current) {
 function calcAmount(row) {
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
-    const amount = window.WMSMoney.product(qty, price);
+    const amount = window.WMS?.recordedStockRow?.(row)?.amount ?? window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
     if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
@@ -1142,8 +1144,8 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     for (const [index, row] of rows.entries()) {
         const code = row.querySelector('.material-code').value.trim();
         if (code) {
-            if (!isSaleOrder || !row.dataset.salesSourceId) WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
-            if (!salesQuantityOnly) WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
+            if ((!isSaleOrder || !row.dataset.salesSourceId) && !WMS.recordedStockRow?.(row, 'quantity')) WMS.normalizeDecimalInput(row.querySelector('.material-qty'));
+            if (!salesQuantityOnly && !WMS.recordedStockRow?.(row, 'price')) WMS.normalizeDecimalInput(row.querySelector('.material-price'), '单价');
         }
         const qty = parseFloat(row.querySelector('.material-qty').value);
         const rawPriceStr = salesQuantityOnly ? '' : (row.querySelector('.material-price').value || '').trim();
@@ -1181,7 +1183,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         }
         
         items.push({ code, quantity: qty,
-            ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0}),
+            ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0, line_id: Number(row.dataset.outOrderItemId) || null}),
             ...(isSaleOrder && row.dataset.salesSourceId ? {source_sales_order_item_id: row.dataset.salesSourceId} : {}), contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim(), ...(isPurchaseReturn && row.querySelector('.line-source-in-item-id')?.value ? { source_in_order_item_id: row.querySelector('.line-source-in-item-id').value } : {}) });
     }
     
@@ -1344,11 +1346,12 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         fillRow: (row, material) => { fillMaterialFields(row, material, {forcePrice: true}); calcAmount(row); }
     });
     const editItems = outAddConfig.editItems;
+    WMS.registerStockRows?.(document.getElementById('materialTable'), editItems);
     editItems.forEach((item) => {
         const row = findEmptyRow() || addNewRow();
         row.dataset.salesSourceId = item.source_sales_order_item_id || '';
         if (row.dataset.salesSourceId) row.querySelector('.material-qty').step = '0.0001';
-        row.dataset.outOrderItemId = item.out_order_item_id || '';
+        row.dataset.outOrderItemId = item.out_order_item_id || item.line_id || '';
         row.querySelector('.material-code').value = item.material_code;
         const matchedMaterial = findMaterialByCode(item.material_code);
         if (matchedMaterial) {
@@ -1506,16 +1509,16 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             renumberRows: renumberRows,
             recalcRow: (row) => calcAmount(row),
             recalcTotal: () => { if (typeof calcTotal === 'function') calcTotal(); },
-            captureRowMeta: salesQuantityOnly ? row => ({
+            captureRowMeta: row => ({
                 outOrderItemId: row.dataset.outOrderItemId || '',
                 salesSourceId: row.dataset.salesSourceId || ''
-            }) : undefined,
-            restoreRowMeta: salesQuantityOnly ? (row, meta) => {
+            }),
+            restoreRowMeta: (row, meta) => {
                 if (meta) {
                     row.dataset.outOrderItemId = meta.outOrderItemId || '';
                     row.dataset.salesSourceId = meta.salesSourceId || '';
                 }
-            } : undefined,
+            },
             restoreMaterialCode: (row, code) => {
                 const input = row.querySelector('.material-code');
                 if (input) input.value = code || '';

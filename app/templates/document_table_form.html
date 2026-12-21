@@ -488,6 +488,7 @@ const checkLocationRequired = docFormConfig.checkLocationRequired;
 const materials = docFormConfig.materials;
 const units = docFormConfig.units;
 const existingItems = docFormConfig.existingItems;
+if (docType === 'transfer') WMS.registerStockRows?.(document.getElementById('docTable'), existingItems);
 const minRowCount = ['check', 'requisition'].includes(docType) ? 0 : (docType === 'bom' ? 1 : 30);
 function ensureIssueEntryRow() {
     if (docType !== 'requisition' || readonly) return;
@@ -642,6 +643,10 @@ function rowCells(item, showPrices = true) {
 // BOM edits retain complete recorded values until the user changes that field.
 // Other shared document forms and newly added/copied rows keep their existing rules.
 function bomRecordedFieldUnchanged(row, input) {
+    if (docType === 'transfer' && input && row.dataset?.transferLineId) {
+        const field = input === row.querySelector('.line-qty') ? 'quantity' : 'price';
+        return !!WMS.recordedStockRow?.(row, field);
+    }
     const original = row._bomOriginal;
     if (docType !== 'bom' || !original || !original.known || !input) return false;
     if (String(row.dataset.materialId) !== String(original.material_id) ||
@@ -697,13 +702,15 @@ function createRow(item) {
             }
         } else {
             const recorded = row._bomOriginal;
-            row.querySelector('.line-qty').value = recorded && recorded.known ? String(recorded.quantity) : (item.quantity ? formatQty(item.quantity) : '');
+            row.querySelector('.line-qty').value = docType === 'transfer' && item.id
+                ? String(item.quantity) : recorded && recorded.known ? String(recorded.quantity) : (item.quantity ? formatQty(item.quantity) : '');
             const scrapEl = row.querySelector('.line-scrap-rate');
             if (scrapEl) {
                 const scrapVal = Number(item.scrap_rate || 0);
                 scrapEl.value = scrapVal > 0 ? String(scrapVal) : '';
             }
-            row.querySelector('.line-price') && (row.querySelector('.line-price').value = recorded && recorded.known ? String(recorded.unit_cost) : formatQty(item.price));
+            row.querySelector('.line-price') && (row.querySelector('.line-price').value = docType === 'transfer' && item.id
+                ? (item.price ?? '') : recorded && recorded.known ? String(recorded.unit_cost) : formatQty(item.price));
             row.querySelector('.line-usage') && (row.querySelector('.line-usage').value = item.usage || '');
             row.querySelector('.line-remark') && (row.querySelector('.line-remark').value = item.remark || '');
             calcRow(row);
@@ -864,7 +871,10 @@ function calcRow(row) {
         const recorded = docType === 'bom' && row._bomOriginal && row._bomOriginal.known &&
             bomRecordedFieldUnchanged(row, row.querySelector('.line-qty')) &&
             bomRecordedFieldUnchanged(row, row.querySelector('.line-price'));
-        row.querySelector('.line-amount') && (row.querySelector('.line-amount').value = formatQty(recorded ? row._bomOriginal.total_cost : window.WMSMoney.product(qty, price)));
+        const saved = docType === 'transfer' && WMS.recordedStockRow?.(row);
+        const amount = saved ? saved.amount : recorded ? row._bomOriginal.total_cost : window.WMSMoney.product(qty, price);
+        const output = row.querySelector('.line-amount');
+        if (output) output.value = amount == null ? '' : formatQty(amount);
     }
     // 批量粘贴及撤销完成后由表格统一计算同物料实盘合计和净差异。
     if (docType !== 'check' || !row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
@@ -1052,7 +1062,8 @@ function collectItems() {
             quantity: quantity,
             ...(docType === 'transfer' ? {transfer_line_id: row.dataset?.transferLineId || null} : {}),
             ...(priceInput ? {price: priceInput.value !== '' && Number.isFinite(Number(priceInput.value))
-                ? Number(priceInput.value) : (material.price || 0)} : {}),
+                ? Number(priceInput.value) : (docType === 'transfer' && WMS.recordedStockRow?.(row, 'price')?.price === null
+                    ? null : (material.price || 0))} : {}),
             usage: row.querySelector('.line-usage')?.value.trim() || '',
             remark: row.querySelector('.line-remark')?.value.trim() || ''
         });

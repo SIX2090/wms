@@ -29,6 +29,7 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import require_role
 from utils import round_money_product
+from services.document_line_values import stock_edit_amounts, stock_edit_quantity
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -223,8 +224,8 @@ def register_transfer_routes(app):
             db.session.flush()
             quantity_only = not price_dimension_enabled()
             lines = TransferOrderItem.query.filter_by(transfer_order_id=transfer.id)
-            # 仅数量模式下原行不再下发价格。按本单行 ID 取回，兼容同物料不同价及零价。
-            originals = {str(row.id): row for row in lines.all()} if order_id and quantity_only else {}
+            # 按本单行 ID 区分同料不同价、零价、未知计价和历史尾差。
+            originals = {str(row.id): row for row in lines.all()} if order_id else {}
             legacy_ids = {}
             if originals and not any('transfer_line_id' in row for row in items_data):
                 # 旧页整单都不带行 ID。按物料收集本单旧行，不能按提交顺序猜测。
@@ -246,16 +247,7 @@ def register_transfer_routes(app):
                 except ValueError as error:
                     db.session.rollback()
                     return api_error(f'{material.code}：{error}')
-                quantity = round_to_2_decimals(parse_float_value(item_data.get('quantity'), 0))
-                if quantity <= 0:
-                    return api_error(f'物料 {material.code} 的数量必须大于0')
-                from_stock = stock_by_material.get(material.id, 0)
-                current_stock = normalize_stock_quantity(from_stock)
-                required = required_by_material.get(material.id, 0) + quantity
-                if not allow_negative_stock() and not is_stock_sufficient(current_stock, required):
-                    db.session.rollback()
-                    return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
-                required_by_material[material.id] = required
+                quantity = parse_float_value(item_data.get('quantity'), 0)
                 if material.id in legacy_ids:
                     legacy_rows.setdefault(material.id, []).append((len(prepared), quantity))
                 prepared.append((item_data, material, quantity))
@@ -275,22 +267,32 @@ def register_transfer_routes(app):
             for index, (item_data, material, quantity) in enumerate(prepared):
                 original = None
                 line_id = item_data.get('transfer_line_id', legacy_matches.get(index))
-                if quantity_only and line_id is not None:
+                if line_id is not None:
                     original = originals.pop(str(line_id), None)
                     if original is None:
                         db.session.rollback()
                         return api_error('调拨明细已变化，请刷新后重试', 409)
                     if original.material_id != material.id:
                         original = None
-                if original is not None and original.quantity == quantity:
-                    # 明细整行替换时显式保留历史 NULL，避免列默认值把未知金额写成零。
-                    price = null() if original.price is None else original.price
-                    amount = null() if original.amount is None else original.amount
-                else:
-                    entered = None if quantity_only else item_data.get('price')
-                    price = (original.price if original is not None and original.price is not None
-                             else round_to_2_decimals(parse_float_value(entered, material.price or 0)))
-                    amount = round_money_product(quantity, price)
+                quantity = stock_edit_quantity(original, quantity, round_to_2_decimals(quantity))
+                if quantity <= 0:
+                    db.session.rollback()
+                    return api_error(f'物料 {material.code} 的数量必须大于0')
+                current_stock = normalize_stock_quantity(stock_by_material.get(material.id, 0))
+                required = required_by_material.get(material.id, 0) + quantity
+                if not allow_negative_stock() and not is_stock_sufficient(current_stock, required):
+                    db.session.rollback()
+                    return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
+                required_by_material[material.id] = required
+                entered = None if quantity_only else parse_float_value(item_data.get('price'), None)
+                price, amount, _ = stock_edit_amounts(
+                    original, quantity, entered,
+                    round_to_2_decimals(entered if entered is not None else material.price or 0))
+                # 重建时显式保留历史 NULL，不能让列默认值把未知金额写成零。
+                if price is None:
+                    price = null()
+                if amount is None:
+                    amount = null()
                 db.session.add(TransferOrderItem(
                     transfer_order_id=transfer.id,
                     material_id=material.id,

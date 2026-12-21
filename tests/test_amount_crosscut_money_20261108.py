@@ -30,6 +30,14 @@ def assignment_expression(path, function_name, variable):
     target = function(path, function_name)
     values = [node.value for node in ast.walk(target) if isinstance(node, ast.Assign)
               and any(isinstance(item, ast.Name) and item.id == variable for item in node.targets)]
+    if function_name == 'add_in_order':
+        for node in ast.walk(target):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Tuple):
+                names = [item.id for item in node.targets[0].elts if isinstance(item, ast.Name)]
+                if variable in names:
+                    if names != ['price', 'amount', 'changed']:
+                        raise AssertionError('unexpected stock edit result')
+                    values.append(ast.Subscript(value=node.value, slice=ast.Constant(1), ctx=ast.Load()))
     if len(values) != 1:
         raise AssertionError('amount assignment is missing or ambiguous: ' + function_name)
     return values[0]
@@ -74,10 +82,14 @@ class CrosscutMoneyRegression(unittest.TestCase):
         self.scope = {'Decimal': Decimal, 'ROUND_HALF_UP': ROUND_HALF_UP, 'localcontext': localcontext, 'math': math,
                       'quantity': 1.15, 'price': 3.50}
         exec(compile(module, '<synthetic-rounding>', 'exec'), self.scope)
+        amounts = function('app/services/document_line_values.py', 'stock_edit_amounts')
+        exec(compile(ast.Module(body=[amounts], type_ignores=[]), '<stock-edit-amounts>', 'exec'), self.scope)
+        self.scope.update(previous=None, entered=None)
 
     def evaluate(self, expr):
-        return eval(compile(ast.fix_missing_locations(ast.Expression(body=expr)),
-                            '<synthetic-amount-expression>', 'eval'), self.scope)
+        with patch.dict('sys.modules', {'utils': SimpleNamespace(round_money_product=self.scope['round_money_product'])}):
+            return eval(compile(ast.fix_missing_locations(ast.Expression(body=expr)),
+                                '<synthetic-amount-expression>', 'eval'), self.scope)
 
     def expected_amount(self):
         return float((Decimal('1.15') * Decimal('3.50')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))

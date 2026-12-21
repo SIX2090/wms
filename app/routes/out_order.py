@@ -34,6 +34,7 @@ from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import get_default_print_template, print_token_or_login_required, require_role
 from utils import round_money_product
+from services.document_line_values import stock_edit_amounts, stock_edit_quantity
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -1070,7 +1071,8 @@ def register_out_order_routes(app):
                                  'source_in_order_item_id': item.source_in_order_item_id,
                                  'source_sales_order_item_id': item.source_sales_order_item_id,
                                  'quantity': item.quantity,
-                                 **({'out_order_item_id': item.id} if sales_quantity_only else {'price': item.price}),
+                                 **({'out_order_item_id': item.id} if sales_quantity_only else
+                                    {'line_id': item.id, 'price': item.price, 'amount': item.amount}),
                                  'contract_no': item.contract_no or '',
                                  'project_name': item.project_name or '',
                                  'remark': item.remark or '',
@@ -1343,7 +1345,9 @@ def register_out_order_routes(app):
                 db.session.rollback()
                 return api_error('价格显示设置已变化，请重新打开出库单后重试', 409)
             sales_quantity_only = not prices_visible
-            original_rows = {row.id: row for row in order.items} if sales_quantity_only else {}
+            original_rows = {row.id: row for row in order.items} if order_id else {}
+            financial_change = not original_rows or len(original_rows) != len(submitted_items or [])
+            used_lines = set()
             if submitted_items:
                 # SALES-AUDIT-005：编辑重建明细前，按 material_id 保留
                 # source_sales_order_item_id 映射，否则重建后丢失来源关联，
@@ -1405,13 +1409,32 @@ def register_out_order_routes(app):
                 if not preserved_source_id:
                     preserved_source_id = next(iter(candidates), None)
 
+                key = 'out_order_item_id' if sales_quantity_only else 'line_id'
+                line_id = submitted_item.get(key)
+                original = None
+                if line_id is not None:
+                    if type(line_id) is not int or line_id in used_lines or line_id not in original_rows:
+                        db.session.rollback()
+                        return api_error('出库明细已变化，请刷新后重试', 409)
+                    used_lines.add(line_id)
+                    original = original_rows[line_id]
+                elif key not in submitted_item and original_rows:
+                    # 旧页面无行号，只有唯一的同物料同销售来源原行才能继承历史值。
+                    matches = [row for row in original_rows.values() if row.material_id == material.id
+                               and row.source_sales_order_item_id == preserved_source_id]
+                    if len(matches) == 1 and matches[0].id not in used_lines:
+                        original = matches[0]
+                        used_lines.add(original.id)
+                if original is not None and (original.material_id != material.id
+                                             or original.source_sales_order_item_id != preserved_source_id):
+                    original = None
                 quantity = parse_float_value(submitted_item.get('quantity'), 0)
                 if preserved_source_id:
                     if quantity != sales_quantity(quantity):
                         db.session.rollback()
                         return api_error('销售出库数量最多保留四位小数')
                 else:
-                    quantity = round_to_2_decimals(quantity)
+                    quantity = stock_edit_quantity(original, quantity, round_to_2_decimals(quantity))
                 if quantity <= 0:
                     db.session.rollback()
                     return api_error(f'物料 {material_code} 的数量必须大于0')
@@ -1423,14 +1446,8 @@ def register_out_order_routes(app):
                 if sales_quantity_only:
                     # 数量模式只回传行标识，由服务端恢复本单原物料价格。
                     raw_price = None
-                    original_row_id = submitted_item.get('out_order_item_id')
-                    if original_row_id is not None:
-                        original_row = original_rows.get(original_row_id) if type(original_row_id) is int else None
-                        if original_row is None:
-                            db.session.rollback()
-                            return api_error('出库明细已变化，请刷新后重试', 409)
-                        if original_row.material_id == material.id:
-                            raw_price = original_row.price if original_row.price is not None else 0
+                    if original is not None:
+                        raw_price = original.price
                     elif 'out_order_item_id' not in submitted_item:
                         # 兼容尚未传行标识的旧客户端，同物料同来源出现多个价格时要求刷新。
                         prices = {row.price or 0 for row in original_rows.values()
@@ -1491,6 +1508,11 @@ def register_out_order_routes(app):
                         return api_error(ret_msg)
                     source_in_order_item_id = source_ii.id
                     source_in_order_ids.add(source_ii.in_order_id)
+                if original is not None and original.source_in_order_item_id != source_in_order_item_id:
+                    original = None
+                entered = parsed_price if prices_visible and raw_price not in (None, '') else None
+                price, amount, changed = stock_edit_amounts(original, quantity, entered, price)
+                financial_change = financial_change or changed
                 raw_line_cid = submitted_item.get('contract_id')
                 if raw_line_cid not in (None, '', 'None', 'null'):
                     try:
@@ -1528,7 +1550,7 @@ def register_out_order_routes(app):
                     material_id=material.id,
                     quantity=quantity,
                     price=price,
-                    amount=round_money_product(quantity, price),
+                    amount=amount,
                     remark=(submitted_item.get('remark') or '').strip() or None,
                     contract_id=item_cid,
                     contract_no=item_cno,
@@ -1537,7 +1559,11 @@ def register_out_order_routes(app):
                     source_in_order_item_id=source_in_order_item_id,
                 ))
 
-            recalculate_order_total(order)
+            if financial_change or order.total_amount is None:
+                recalculate_order_total(order)
+            else:
+                db.session.flush()
+                db.session.expire(order, ['items'])
             # P1-7 / D-01 / D-02 采购退货出库：先写入单头来源聚合，再执行统一整单全要素校验。
             if is_purchase_return:
                 if source_in_order_ids and len(source_in_order_ids) == 1:

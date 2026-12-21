@@ -32,6 +32,7 @@ from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, stage_saved_inbound_response
 from utils import format_quantity, print_token_or_login_required, require_role
 from utils import round_money_product
+from services.document_line_values import stock_edit_amounts, stock_edit_quantity
 
 from core.audit import get_request_ip, log_operation
 from core.responses import api_error
@@ -1636,7 +1637,7 @@ def register_in_order_routes(
                                  'source_purchase_order_item_id': item.source_purchase_order_item_id,
                                  'receipt_source': _receipt_source_fields(item, execution),
                                  'quantity': item.quantity,
-                                 **({'price': item.price} if prices_visible else {}),
+                                 **({'price': item.price, 'amount': item.amount} if prices_visible else {}),
                                  # BUG-2026-09-21-003：行级批次号/有效期必须随编辑回填，
                                  # 否则编辑保存时旧明细被整批删除重建，两字段被静默清空。
                                  'box_no': item.box_no or '',
@@ -1932,8 +1933,8 @@ def register_in_order_routes(
             prices_visible = price_dimension_enabled()
             if 'prices_visible' in data and data['prices_visible'] is not prices_visible:
                 return fail('价格显示设置已变化，请重新打开入库单后重试', 409)
-            previous_prices = {str(row.id): (row.material_id, row.price, row.source_purchase_order_item_id)
-                               for row in order.items} if order_id and not prices_visible else {}
+            originals = {str(row.id): row for row in order.items} if order_id else {}
+            financial_change = not originals or len(originals) != len(items_data or [])
             original_batches = {str(row.id): (row.material_id, row.batch_no)
                                 for row in order.items if row.batch_no} if order_id else {}
             original_contracts = {
@@ -1977,19 +1978,22 @@ def register_in_order_routes(
                         return fail(f'物料 {material_code} 已停用，不能新增明细', 400)
                     if material.status == 'inactive':
                         existing_material_counts[material.id] -= 1
+                    line_key = str(item_data.get('line_id') or '')
+                    previous = originals.pop(line_key, None)
+                    if line_key and previous is None:
+                        return fail(f'第 {index} 行已变化，请刷新原单后重试', 409)
+                    if previous is not None and previous.material_id != material.id:
+                        previous = None
                     try:
-                        quantity = round_to_2_decimals(item_data.get('quantity', 0))
+                        submitted_qty = float(item_data.get('quantity', 0))
+                        quantity = stock_edit_quantity(previous, submitted_qty, round_to_2_decimals(submitted_qty))
                     except (TypeError, ValueError):
                         return fail(f'物料 {material_code} 的数量格式不正确', 400)
                     if quantity <= 0:
                         return fail(f'物料 {material_code} 的数量必须大于0', 400)
                     raw_price = item_data.get('price', 0)
                     if not prices_visible:
-                        previous = previous_prices.pop(str(item_data.get('line_id') or ''), None)
-                        if item_data.get('line_id') and not previous:
-                            return fail(f'第 {index} 行已变化，请刷新原单后重试', 409)
-                        same_line = bool(previous and previous[0] == material.id)
-                        raw_price = previous[1] if same_line else material.price or 0
+                        raw_price = previous.price if previous is not None else material.price or 0
                     if raw_price in (None, ''):
                         parsed_price = 0.0
                     else:
@@ -2029,13 +2033,12 @@ def register_in_order_routes(
                         if not valid_qty:
                             return fail(qty_msg)
                         source_purchase_order_item_id = source_item.id
-                        if not prices_visible and (not same_line or previous[2] != source_item.id):
+                        if not prices_visible and (previous is None or previous.source_purchase_order_item_id != source_item.id):
                             price = source_item.price or 0
                         source_item_updates.append((source_item, quantity))
                         source_purchase_order_ids.add(source_order.id)
                     elif business_type == '采购入库' and purchase_in_order_requires_order():
                         return fail(f'采购入库物料 {material.code} 必须关联采购订单明细')
-                    amount = round_money_product(quantity, price)
                     # P1-5 销售退货入库：来源销售订单行（可选关联，有则防超退）
                     source_sales_order_item_id = None
                     sales_source_item_id = item_data.get('source_sales_order_item_id')
@@ -2057,6 +2060,13 @@ def register_in_order_routes(
                             return fail(ret_msg)
                         source_sales_order_item_id = source_si.id
                         source_sales_order_ids.add(source_si.sales_order_id)
+                    if previous is not None and (
+                            previous.source_purchase_order_item_id != source_purchase_order_item_id
+                            or previous.source_sales_order_item_id != source_sales_order_item_id):
+                        previous = None
+                    entered = parsed_price if prices_visible and item_data.get('price') not in (None, '') else None
+                    price, amount, changed = stock_edit_amounts(previous, quantity, entered, price)
+                    financial_change = financial_change or changed
                     # BUG-2026-09-18-013：不再按物料合并/去重，逐行无条件落库。
                     # 同一物料按不同合同编号分批入库是常见业务，按 (物料, 来源行)
                     # 判重会把「编号/名称/规格相同但合同号不同」的明细合并成一行，
@@ -2120,7 +2130,11 @@ def register_in_order_routes(
                     if source_purchase_order_item_id:
                         source_item.received_quantity = round_to_2_decimals((source_item.received_quantity or 0) + quantity)
 
-            recalculate_order_total(order)
+            if financial_change or order.total_amount is None:
+                recalculate_order_total(order)
+            else:
+                db.session.flush()
+                db.session.expire(order, ['items'])
             if (getattr(order, 'source_work_order_id', None)
                     or getattr(order, 'source_project_requisition_id', None)
                     or (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ')):
