@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 WORK_ORDER_STATUS_LABELS = {
     'draft': '草稿',
@@ -35,6 +36,10 @@ def _num(value, default=0.0):
 def _round(value, digits=4):
     val = round(float(value), digits)
     return 0.0 if abs(val) < 1e-9 else val
+
+
+def _plan_quantity(value):
+    return float(Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
 def work_order_status_label(status):
@@ -130,9 +135,9 @@ def can_transition_work_order(
     return False, status, f'不支持的工单操作: {action}'
 
 
-def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, max_depth=8):
+def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, max_depth=8, retain_factor=False):
     """按多级 BOM 展开并计算工单计划用料快照（支持损耗率、环路检测与最大深度拦截）。"""
-    plan_qty = _num(planned_quantity)
+    plan_qty = Decimal(str(_num(planned_quantity)))
     if plan_qty <= 0 or not bom_id or bom_id not in (bom_nodes or {}):
         return {
             'lines': [],
@@ -161,7 +166,7 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
             if qty <= 0:
                 continue
             scrap = max(0.0, _num(raw_item.get('scrap_rate')))
-            eff_per_parent = qty * (1.0 + scrap)
+            eff_per_parent = Decimal(str(qty)) * (1 + Decimal(str(scrap)))
             need_per_unit = eff_per_parent * per_set_multiplier
 
             child_id = raw_item.get('child_bom_id')
@@ -207,15 +212,16 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
                 if scrap > entry['scrap_rate']:
                     entry['scrap_rate'] = scrap
 
-    _walk(bom_id, 1.0, 1, {bom_id})
+    _walk(bom_id, Decimal(1), 1, {bom_id})
 
     lines = []
     for row in items.values():
         lines.append({
             **row,
-            'per_unit_qty': _round(row['per_unit_qty'], 6),
+            # 委外核销保留原换算系数。工单按物料汇总后分别舍入单套和计划用量。
+            'per_unit_qty': _round(row['per_unit_qty'], 6) if retain_factor else _plan_quantity(row['per_unit_qty']),
             'scrap_rate': _round(row['scrap_rate'], 4),
-            'planned_qty': _round(row['planned_qty'], 4),
+            'planned_qty': _plan_quantity(row['planned_qty']),
             'issued_qty': 0.0,
             'returned_qty': 0.0,
         })
@@ -500,7 +506,7 @@ def compute_subcontract_bom_issue_plan(
                 missing_bom_products.append(f'{pcode} {pname}'.strip())
             continue
 
-        snap = build_work_order_material_snapshot(bom_id, nodes, qty, max_depth=max_depth)
+        snap = build_work_order_material_snapshot(bom_id, nodes, qty, max_depth=max_depth, retain_factor=True)
         ambiguous_codes.update(snap.get('ambiguous_codes', ()))
         if snap['cycle_detected']:
             cycle_detected = True
@@ -515,6 +521,8 @@ def compute_subcontract_bom_issue_plan(
             mid = line.get('material_id')
             if mid is None:
                 continue
+            # 与委外首发冻结的单位系数一致，跨成品合并同料后才舍入。
+            need = Decimal(str(line['per_unit_qty'])) * Decimal(str(qty))
             entry = grouped.get(mid)
             if entry is None:
                 grouped[mid] = {
@@ -524,14 +532,14 @@ def compute_subcontract_bom_issue_plan(
                     'spec': line.get('spec') or '',
                     'unit_id': line.get('unit_id'),
                     'unit': line.get('unit') or '',
-                    'planned_qty': float(line.get('planned_qty') or 0),
+                    'planned_qty': need,
                 }
             else:
-                entry['planned_qty'] += float(line.get('planned_qty') or 0)
+                entry['planned_qty'] += need
 
     items = []
     for mid, entry in grouped.items():
-        planned = _round(entry['planned_qty'], 4)
+        planned = _plan_quantity(entry['planned_qty'])
         issued = _round(max(0.0, _num(issued_map.get(mid))), 4)
         pending = _round(max(0.0, _num(pending_map.get(mid))), 4)
         remaining = _round(max(0.0, planned - issued - pending), 4)
@@ -611,8 +619,7 @@ def collect_child_work_order_candidates(
 
     results = []
     for mid, entry in grouped.items():
-        from decimal import Decimal, ROUND_HALF_UP
-        req_qty = float(Decimal(str(_round(entry['required_qty'], 8))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+        req_qty = _plan_quantity(_round(entry['required_qty'], 8))
         already = _round(max(0.0, _num(existing_map.get(mid))), 4)
         pushable = _round(max(0.0, req_qty - already), 4)
         results.append({

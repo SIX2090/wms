@@ -191,6 +191,25 @@ def test_build_work_order_material_snapshot():
     assert cycle_snap['cycle_detected'] is True
 
 
+def test_work_order_material_plan_two_places():
+    from services.work_order_service import build_work_order_material_snapshot, compute_subcontract_bom_issue_plan
+
+    nodes = {1: {'product_code': 'A', 'items': [
+        {'material_id': 1, 'quantity': 1.15},
+        {'material_id': 2, 'quantity': 0.05},
+        {'material_id': 2, 'quantity': 0.05},
+        {'material_id': 3, 'quantity': 0.05, 'scrap_rate': 0.1},
+    ]}}
+    lines = build_work_order_material_snapshot(1, nodes, 1.10)['lines']
+    assert [r['planned_qty'] for r in lines] == [1.27, 0.11, 0.06]
+    by_ten = build_work_order_material_snapshot(1, nodes, 10)['lines']
+    assert by_ten[2]['per_unit_qty'] == 0.06
+    assert by_ten[2]['planned_qty'] == 0.55
+    products = [{'bom_id': 1, 'quantity': 1.1}, {'bom_id': 1, 'quantity': 1.1}]
+    plan = compute_subcontract_bom_issue_plan(products, nodes)
+    assert {line['material_id']: line['planned_qty'] for line in plan['items']} == {1: 2.53, 2: 0.22, 3: 0.12}
+
+
 def test_compute_work_order_progress():
     prog = compute_work_order_progress(
         10, 4,

@@ -231,7 +231,7 @@ def freeze_subcontract_bom(product_lines, bom_nodes, default_bom_by_code):
         bom_id = product.get('bom_id') or default_bom_by_code.get(product['material_code'])
         if not bom_id:
             continue
-        expanded = build_work_order_material_snapshot(bom_id, bom_nodes, 1)
+        expanded = build_work_order_material_snapshot(bom_id, bom_nodes, 1, retain_factor=True)
         if not expanded['lines'] or expanded['cycle_detected'] or expanded['max_depth_reached']:
             continue
         basis[str(product['material_id'])] = {
