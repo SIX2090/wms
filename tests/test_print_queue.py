@@ -477,8 +477,9 @@ def test_complete_job(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.post('/print_queue/next')  # 拉取并置 printing
-    resp = client.post(f'/print_queue/jobs/{r["job_id"]}/complete', json={},
+    claim = client.post('/print_queue/next').get_json()['job']  # 拉取并置 printing
+    resp = client.post(f'/print_queue/jobs/{r["job_id"]}/complete',
+                       json={'lease_token': claim['lease_token']},
                        headers={'X-CSRFToken': csrf})
     assert resp.status_code == 200
     with app_module.app.app_context():
@@ -492,9 +493,9 @@ def test_fail_job(client):
         csrf = sess.get('csrf_token', '')
     r = client.post('/print_queue/jobs', json={'job_type': 'out_order', 'target_id': 1},
                     headers={'X-CSRFToken': csrf}).get_json()
-    client.post('/print_queue/next')
+    claim = client.post('/print_queue/next').get_json()['job']
     resp = client.post(f'/print_queue/jobs/{r["job_id"]}/fail',
-                       json={'error_msg': '打印机离线'},
+                       json={'error_msg': '打印机离线', 'lease_token': claim['lease_token']},
                        headers={'X-CSRFToken': csrf})
     assert resp.status_code == 200
     with app_module.app.app_context():

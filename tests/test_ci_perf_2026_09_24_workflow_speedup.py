@@ -57,17 +57,20 @@ def _load(p: Path) -> dict:
 
 # ------------------------------------------------- T1 Android 拆三个 job
 def test_t1_android_has_three_parallel_jobs():
-    """Android 必须拆成 build / lint / unit-test 三个互不依赖的 job。"""
+    """build / lint / unit-test 三个检验 job 保持并行互不依赖；下游 publish 等待三者全绿。"""
     data = _load(ANDROID)
     jobs = data["jobs"]
-    assert "build" in jobs, "缺少 build job（出包 + 发布 Release 资产）"
+    assert "build" in jobs, "缺少 build job（出包 + 候选校验）"
     assert "lint" in jobs, "缺少独立的 lint job（未拆出则 lint 仍占关键路径）"
     assert "unit-test" in jobs, "缺少独立的 unit-test job"
-    for name, cfg in jobs.items():
-        assert "needs" not in cfg, (
-            f"{name} job 声明了 needs —— 拆并行就是为了互不依赖，"
-            "加了 needs 又变回串行"
+    assert "publish" in jobs, "缺少独立的 publish 下游发布 job"
+    for name in ("build", "lint", "unit-test"):
+        assert "needs" not in jobs[name], (
+            f"{name} job 声明了 needs —— 三个校验目标必须互不依赖并行跑"
         )
+    assert set(jobs["publish"].get("needs") or []) == {"build", "lint", "unit-test"}, (
+        "publish job 必须等待 build / lint / unit-test 全部完成"
+    )
 
 
 def test_t1b_android_build_job_name_preserved_for_keystore_regression():

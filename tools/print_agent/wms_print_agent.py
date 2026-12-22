@@ -579,7 +579,8 @@ def run_agent(cfg: dict, once: bool = False) -> None:
             else:
                 import webbrowser
                 webbrowser.open(_join_url(cfg["server_url"], job.get("print_url", "")))
-                report_result(cfg, job["id"], False, "未找到支持静默打印的浏览器内核")
+                report_result(cfg, job["id"], False, "未找到支持静默打印的浏览器内核",
+                              job.get("lease_token", ""))
             if once:
                 break
             continue  # 队列可能还有任务，立即再认领

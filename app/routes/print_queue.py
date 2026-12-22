@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from functools import wraps
+import logging
 import secrets
 
 from flask import g, jsonify, render_template, request
@@ -188,15 +189,16 @@ def _recover_zombie_printing_jobs(workstation_id=None):
 
 def _migration_error_response(e):
     """print_job 表缺 printing_started_at 列（服务端未重启迁移）时给 503 明确
-    提示，其余 DB 异常给 500，避免误导性的「服务器内部错误」。"""
+    提示，数据库锁给 503 中文重试提示，其余 DB/提交异常回滚后给纯中文 500 提示。"""
+    db.session.rollback()
     msg = str(e)
     if 'database is locked' in msg.lower() or 'database table is locked' in msg.lower():
-        db.session.rollback()
         return jsonify({'status': 'error', 'msg': '打印队列忙，结果尚未保存，请稍后重试'}), 503
     if 'printing_started_at' in msg or 'no such column' in msg:
         return jsonify({'status': 'error',
                         'msg': '打印队列表待迁移：请重启 WMS 服务（启动会自动补列）'}), 503
-    return jsonify({'status': 'error', 'msg': f'处理失败：{msg}'}), 500
+    logging.getLogger('wms.print_queue').exception('打印队列状态更新失败: %s', e)
+    return jsonify({'status': 'error', 'msg': '打印结果保存失败，请稍后重试'}), 500
 
 
 def _claim_result_matches(job, lease_token):
@@ -731,7 +733,7 @@ def register_print_queue_routes(app):
             return jsonify({'status': 'error', 'msg': '打印任务回报参数错误'}), 400
 
         job = PrintJob.query.get_or_404(job_id)
-        if job.status != 'printing' or (req.lease_token and not _claim_result_matches(job, req.lease_token)):
+        if not _claim_result_matches(job, req.lease_token):
             return jsonify({'status': 'error', 'msg': '任务已重新认领或租约失效'}), 409
         values = {'status': 'done', 'printed_at': datetime.now()}
         if req.error_msg:
@@ -762,7 +764,7 @@ def register_print_queue_routes(app):
             return jsonify({'status': 'error', 'msg': '打印任务回报参数错误'}), 400
 
         job = PrintJob.query.get_or_404(job_id)
-        if job.status != 'printing' or (req.lease_token and not _claim_result_matches(job, req.lease_token)):
+        if not _claim_result_matches(job, req.lease_token):
             return jsonify({'status': 'error', 'msg': '任务已重新认领或租约失效'}), 409
         try:
             updated = PrintJob.query.filter_by(

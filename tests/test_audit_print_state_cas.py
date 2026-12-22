@@ -294,7 +294,7 @@ def test_health_cancellation_rechecks_current_conditions(case, monkeypatch, chan
 
 
 @pytest.mark.parametrize('channel,send_lease,empty_old_lease', [
-    ('desktop', False, False), ('desktop', True, False),
+    ('desktop', False, True), ('desktop', True, False),
     ('v1', True, False), ('v1', False, True),
 ])
 @pytest.mark.parametrize('outcome', ['complete', 'fail'])
@@ -401,7 +401,11 @@ def test_builtin_agent_stays_serial_and_reports_result_conflict(case, monkeypatc
     assert case[3] == []
 
 
-@pytest.mark.parametrize('channel,lease', [('desktop', 'wrong-synthetic-lease'), ('v1', None)])
+@pytest.mark.parametrize('channel,lease', [
+    ('desktop', 'wrong-synthetic-lease'),
+    ('desktop', None),
+    ('v1', None),
+])
 @pytest.mark.parametrize('outcome', ['complete', 'fail'])
 def test_result_rejects_wrong_or_missing_required_lease(case, channel, lease, outcome):
     client, station_id, csrf, seen = case

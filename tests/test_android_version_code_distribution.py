@@ -234,15 +234,29 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
                 self.assertNotIn('PATCH', [method for _, method in calls])
 
     def test_every_apk_exit_in_workflow_is_guarded_after_signed_binary_check(self):
+        import yaml
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/android-build.yml').read_text('utf-8')
-        steps = re.findall(r'(?ms)^      - name: (.+?)(?=^      - |^  [\w-]+:|\Z)', workflow)
-        target_steps = [step for step in steps if 'name: app-release\n' in step or 'files: wms-mobile-scan.apk' in step]
-        self.assertEqual(2, len(target_steps))
-        for step in target_steps:
-            self.assertIn("if: steps.candidate.outputs.publish == 'true'", step)
-            self.assertLess(workflow.index('--github-output'), workflow.index(step))
+        data = yaml.safe_load(workflow)
+        build_job = data['jobs']['build']
+        pub_job = data['jobs']['publish']
+        # 1) build 内的产物上传必须在 signed candidate check 之后且受 publish=='true' 守卫
+        upload_steps = [s for s in build_job['steps'] if 'upload-artifact' in s.get('uses', '') and (s.get('with') or {}).get('name') == 'app-release']
+        self.assertEqual(1, len(upload_steps))
+        self.assertEqual("steps.candidate.outputs.publish == 'true'", upload_steps[0].get('if'))
+        self.assertFalse(any('action-gh-release' in s.get('uses', '') for s in build_job['steps']))
         self.assertLess(workflow.index('run: ./gradlew assembleRelease'), workflow.index('--github-output'))
+        self.assertLess(workflow.index('--github-output'), workflow.index('name: Upload APK'))
+        # 2) Release 发布在独立下游 publish job 中，必须等待 build/lint/unit-test 全绿且输出 publish=='true'
+        self.assertEqual({'build', 'lint', 'unit-test'}, set(pub_job.get('needs') or []))
+        pub_if = ' '.join((pub_job.get('if') or '').split())
+        for cond in ("needs.build.result == 'success'", "needs.lint.result == 'success'",
+                     "needs.unit-test.result == 'success'", "needs.build.outputs.publish == 'true'"):
+            self.assertIn(cond, pub_if)
+        release_steps = [s for s in pub_job['steps'] if 'action-gh-release' in s.get('uses', '')]
+        self.assertEqual(1, len(release_steps))
+        self.assertEqual('wms-mobile-scan.apk', (release_steps[0].get('with') or {}).get('files'))
+        self.assertLess(workflow.index('prepare-publish'), workflow.index('Publish APK to Release'))
 
     def test_manual_rebuild_cannot_replace_the_reserved_v128_apk(self):
         meta = dict(_ReleaseApi().meta, versionCode=128, versionName='3.10.2')

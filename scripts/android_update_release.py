@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode, unquote
@@ -316,6 +317,40 @@ def _promote(sha, api=_api, checkout_version_code=None):
     return "promoted"
 
 
+def _prepare_publish(apk, metadata_path, sha, run_number, attempt, output_apk, output_metadata):
+    """校验已构建原始 APK 与候选中介元数据并绑定当前发布轮次，严禁重新构建。"""
+    apk = Path(apk)
+    metadata_path = Path(metadata_path)
+    output_apk = Path(output_apk)
+    output_metadata = Path(output_metadata)
+    if not apk.is_file():
+        raise ValueError(f"candidate APK missing: {apk}")
+    meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if not isinstance(meta, dict):
+        raise ValueError("invalid candidate metadata")
+    if meta.get("commitSha") != sha:
+        raise ValueError("candidate SHA mismatch")
+    if meta.get("versionCode") in HELD_VERSION_CODES:
+        raise ValueError(f"Distribution held for versionCode {meta.get('versionCode')}")
+    url_pattern = rf"^https://github\.com/{re.escape(_REPO)}/releases/download/android-apk-{int(run_number)}-attempt-[1-9][0-9]*/wms-mobile-scan\.apk$"
+    if not re.fullmatch(url_pattern, str(meta.get("url") or "")):
+        raise ValueError("candidate URL does not belong to current workflow run")
+    actual_size = apk.stat().st_size
+    if actual_size != meta.get("size"):
+        raise ValueError("candidate APK size mismatch")
+    with apk.open("rb") as stream:
+        actual_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual_digest != meta.get("sha256"):
+        raise ValueError("candidate APK SHA-256 mismatch")
+    bound = dict(meta)
+    bound["url"] = f"https://github.com/{_REPO}/releases/download/{_candidate_tag(run_number, attempt)}/wms-mobile-scan.apk"
+    _validate_metadata(bound, sha, run_number, attempt)
+    if apk.resolve() != output_apk.resolve():
+        shutil.copyfile(apk, output_apk)
+    output_metadata.write_text(json.dumps(bound, ensure_ascii=False), encoding="utf-8")
+    return bound
+
+
 def _main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -325,6 +360,10 @@ def _main():
     candidate.add_argument("--run-attempt", type=int, default=1)
     candidate.add_argument("--event", default="")
     candidate.add_argument("--github-output", type=Path)
+    prep = sub.add_parser("prepare-publish")
+    for option in ("apk", "metadata", "sha", "run-number", "output-apk", "output-metadata"):
+        prep.add_argument("--" + option, required=True)
+    prep.add_argument("--run-attempt", type=int, default=1)
     promote = sub.add_parser("promote")
     promote.add_argument("--sha", required=True)
     args = parser.parse_args()
@@ -347,6 +386,11 @@ def _main():
                 raise ValueError(f"Distribution held for versionCode {meta['versionCode']}")
             _check_published_history(meta, _api)
         Path(args.output).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    elif args.command == "prepare-publish":
+        _prepare_publish(
+            args.apk, args.metadata, args.sha, int(args.run_number),
+            int(args.run_attempt), args.output_apk, args.output_metadata,
+        )
     else:
         # Held builds intentionally have no public candidate for _promote to retrieve.
         gradle = Path(__file__).resolve().parents[1] / 'app/android-native-wms/app/build.gradle.kts'
