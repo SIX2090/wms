@@ -2625,3 +2625,12 @@
 - 回归　见 tests/test_ai_contract_1221.py、tests/test_ai_shell_transport_runtime.py 和 docs/audit/2026-12-21-ai-contract.md。旧版清空失败时丢弃本地上下文的契约改为逐项检查原文保留。
 - 复验　目标提交 b2a3d629 的 CI 发现路由直接包装应答，反馈枚举也先于资源归属判定。恢复处理器委托，回执封存前写入来源及任务，按类型、资源归属、枚举顺序校验。补测两版跨用户反馈，同类点已排查。
 - 生效确认　待确认。生产需重启 WMS 服务生效，浏览器需加载对应静态版本，真实模型另验。
+
+### BUG-2026-12-22-001: Android 原生全面审计修复会话隔离、401 监听容错、登出竞态与工程加固
+
+- **根因与影响** 原生 `ReportViewModel` 缺少会话 `generation` 隔离且仓库列表仅加载一次；`AuthViewModel` 将 `try/catch` 置于 401 `collect` 外侧，单次异常会终止后续监听；`ProfileScreen` 异步登出后立即跳转存在重登竞态；`NavGraph` 预填状态未绑定登录会话且存在重复无权限占位与组合期副作用；主源码存在 4 处 `!!`、33 处散落 `Gson()`、`apiServiceFor` 每次重建包装实例、`OfflineQueueManager` 更新门闩 1s 无限轮询、`AppDatabase` 未导出 schema JSON、`UpdateDownloadClient` 缺 `ATOMIC_MOVE` 回退、`MainActivity` 崩溃日志读取未限长。
+- **修复** Android `3.10.14 (140)`（提交 `996f60e7d`）：① `ReportViewModel` 接入会话快照隔离与 `LocalDate`；② `AuthViewModel` 容错移入 `collect` 内部并支持 `logout(onComplete)`，`ProfileScreen` 等待登出完成再跳转；③ `NavGraph` 预填状态绑定会话、抽 `PermissionDeniedPlaceholder`、权限统一 `MobileCapabilities`、报表初始仓移入 `LaunchedEffect`；④ 清零全部 4 处 `!!` 与 33 处散落 `Gson()`（统一 `WmsGson`），`RetrofitClient.apiServiceFor` 按会话缓存；⑤ `OfflineQueueManager` 门闩指数退避并设上限 6 次；⑥ `AppDatabase` 开启 `exportSchema = true` 生成 v3 `3.json` 并清理冗余 SQL；⑦ `UpdateDownloadClient` 增加 `ATOMIC_MOVE` 回退、`MainActivity` 限制崩溃日志读取 64KB；⑧ 清理 `mutableIntStateOf`/`mutableFloatStateOf`、`ObsoleteSdkInt` 及 `ic_launcher.xml` 的 `monochrome`。
+- **同类点已排查** 复核全部 17 个 ViewModel 会话感知状态、全工程 `!!`（`0`）、散落 `Gson()`（`0`）与网络客户端（仅 `RetrofitClient`/`UpdateDownloadClient`，零 `HttpURLConnection`/`WebView`）。三大文件（`WmsRepository`/`ScanViewModel`/`ScanScreens`）因 53 处存量 Python 源码契约测试绑定，本轮不做物理拆分，留待独立专项迁移。
+- **回归** 新增 `AuditP0SessionIsolationTest`（`sdk = 31`）4/4 通过，联动 10 个核心回归单测类合计 102/102 通过；`:app:lintRelease` 0 errors / 3 warnings（较旧基线 20 warnings 大幅收敛）；`:app:compileReleaseKotlin` 通过；pre-commit 规则检查 0 违规。
+- **生效确认** 待确认。待推送到 `main` 后验收目标 SHA 的 `Android APK Build`、`WMS CI`、`WMS AI Verification`、`Windows Portable Release` 及真机安装复验。
+
