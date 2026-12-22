@@ -28,13 +28,20 @@ def _check_setting_registry():
     """Each example must leave both application registries intact."""
     groups = core_settings._SYSTEM_SETTING_GROUPS
     definitions = core_settings._SYSTEM_SETTING_DEFINITIONS
+    public_groups = core_settings.SYSTEM_SETTING_GROUPS
+    public_definitions = core_settings.SYSTEM_SETTING_DEFINITIONS
     before = deepcopy((groups, definitions))
     with pytest.MonkeyPatch.context() as isolated:
         isolated.setattr(core_settings, '_SYSTEM_SETTING_GROUPS', [])
         isolated.setattr(core_settings, '_SYSTEM_SETTING_DEFINITIONS', {})
+        # register_system_setting_groups 同时重绑公开别名，退出时四个引用均须恢复。
+        isolated.setattr(core_settings, 'SYSTEM_SETTING_GROUPS', core_settings._SYSTEM_SETTING_GROUPS)
+        isolated.setattr(core_settings, 'SYSTEM_SETTING_DEFINITIONS', core_settings._SYSTEM_SETTING_DEFINITIONS)
         yield
     assert core_settings._SYSTEM_SETTING_GROUPS is groups
     assert core_settings._SYSTEM_SETTING_DEFINITIONS is definitions
+    assert core_settings.SYSTEM_SETTING_GROUPS is public_groups
+    assert core_settings.SYSTEM_SETTING_DEFINITIONS is public_definitions
     assert (groups, definitions) == before
 
 

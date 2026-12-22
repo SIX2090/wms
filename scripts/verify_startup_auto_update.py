@@ -84,14 +84,20 @@ def test_setting_default_off_and_skip_env(failures: list[str]) -> None:
     """系统设置默认关闭 + WMS_SKIP_AUTO_UPDATE 可强制跳过"""
     print("\n[Test 2] github_auto_update_enabled 默认关闭 + WMS_SKIP_AUTO_UPDATE 跳过")
     app_text = _read(APP_PY_PATH)
+    catalog_text = _read(ROOT / "app" / "core" / "setting_catalog.py")
     text = _read(RUN_SERVER_PATH)
 
-    has_setting = "github_auto_update_enabled" in app_text and "运维更新" in app_text
-    check(has_setting, "app.py 系统设置含 github_auto_update_enabled（运维更新）", failures)
+    has_setting = (
+        "from core.setting_catalog import build_setting_groups" in app_text
+        and "SYSTEM_SETTING_GROUPS = build_setting_groups(" in app_text
+        and "github_auto_update_enabled" in catalog_text
+        and "运维更新" in catalog_text
+    )
+    check(has_setting, "app.py 加载的设置目录含 github_auto_update_enabled（运维更新）", failures)
 
     default_off = re.search(
         r"github_auto_update_enabled[\s\S]{0,200}?'default'\s*:\s*'0'",
-        app_text,
+        catalog_text,
     ) is not None
     check(default_off, "github_auto_update_enabled 默认值为 '0'（关闭）", failures)
 
