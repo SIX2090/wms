@@ -216,24 +216,35 @@ def _report_directory(message):
     roles = getattr(w.app.view_functions['report_view'], '_required_roles', ())
     if role != 'admin' and role not in roles:
         return w._ai_json_response('当前账号没有查看报表的权限。')
+    # AI_FIX_TASK: WMS-AI-THINK-001-FIX-CATALOG
+    # 先识别完整标题，再查权限，避免把无权访问的“采购入库明细表”改成“入库明细表”。
+    definitions = w.REPORT_DEFINITIONS
+    matches = {key: d['title'] for key, d in definitions.items() if d['title'] in message}
+    specific = [key for key, title in matches.items()
+                if not any(title != other and title in other for other in matches.values())]
+    if len(specific) > 1:
+        return w._ai_json_response('请指定一张要打开的报表。')
     actions = []
-    for key, definition in w.REPORT_DEFINITIONS.items():
+    # 子视图可按完整名称打开，目录只列正式报表中心的卡片。
+    for key in specific or w.REPORT_TYPE_ORDER:
         if key in _REPORT_CENTER_CONSOLIDATED_HIDDEN or not _can_view_report(key):
             continue
         if key == 'purchase_price_analysis' and not report_prices_visible():
             continue
-        title = definition['title']
-        if title in message:
-            return w._ai_json_response(f'请在《{title}》核对筛选条件后查询。',
-                                       actions=[dict(label=title, url=url_for('report_view', report_type=key))])
+        title = definitions[key]['title']
         actions.append(dict(label=title, url=url_for('report_view', report_type=key)))
-    if re.search('哪些报表|报表目录|所有报表|全部报表|报表有哪些',message):
+    if specific:
+        if not actions:
+            return w._ai_json_response('当前报表不在可见入口中，请核对报表中心和访问权限。')
+        return w._ai_json_response(f"请在《{actions[0]['label']}》核对筛选条件后查询。", actions=actions)
+    if re.search('哪些报表|报表目录|所有报表|全部报表|报表有哪些', message):
         return w._ai_json_response(f'当前角色可见的报表入口共 {len(actions)} 个。', actions=actions)
     return None
 
 
 def business_read_response(message, history):
-    if '报表' in message and re.search('打开|入口|在哪|哪些报表|报表目录|所有报表|全部报表|报表有哪些',message):
+    if (re.search('打开|入口|在哪|哪些报表|报表目录|所有报表|全部报表|报表有哪些', message)
+            and ('报表' in message or any(d['title'] in message for d in _app().REPORT_DEFINITIONS.values()))):
         directory = _report_directory(message)
         if directory is not None:
             return directory

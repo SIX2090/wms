@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-CATALOG -->
+2026-12-22 WMS-AI-THINK-001-FIX-CATALOG，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-008。报表入口按报表中心的卡片范围和顺序列示，按完整标题校验权限，保留物料收发存子视图。六角色对照入口 tests/test_ai_report_center_1222.py。工程验收以目标 CI 和月度完成记录为准。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-CONTEXT -->
 2026-12-22 WMS-AI-THINK-001-FIX-CONTEXT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-007。统一已绑定会话的追问原文、呆料筛选与模型失败状态，手机校验会话有效性，流式在结束前返回会话编号。入口 tests/test_ai_context_1222.py 和 tests/test_ai_assistant_mobile_001_chat_endpoint.py。代码验收以目标提交 CI 和月度完成记录为准。真实外部模型、生产生效和综合评分单独核对。
 
