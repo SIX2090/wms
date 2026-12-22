@@ -120,9 +120,8 @@ object RetrofitClient {
         if (apiRequest && (!trusted || !current)) {
             throw IOException("登录状态或服务器已变化，请保留原请求并重新核对")
         }
-        if (apiRequest) {
-            ensureAllowedTransport(request.url)
-        }
+        // Coil 共用客户端。图片首跳和重定向也必须遵守公网 HTTPS 限制。
+        ensureAllowedTransport(request.url)
         return request.newBuilder().removeHeader("Authorization").apply {
             if (trusted && current && !request.url.encodedPath.endsWith("/api/login")) {
                 session.token?.let { header("Authorization", "Bearer $it") }

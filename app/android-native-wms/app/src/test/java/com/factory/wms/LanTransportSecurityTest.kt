@@ -131,6 +131,16 @@ class LanTransportSecurityTest {
         assertTrue("连接失败提示应包含端口和防火墙指引，实际：$connMsg", connMsg.contains("8080/8081"))
     }
 
+    @Test fun adaptiveLauncherIsAvailableFromMinimumSdkWithoutVersionQualifier() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(R.mipmap.ic_launcher, app.applicationInfo.icon)
+        assertTrue(app.resources.getDrawable(R.mipmap.ic_launcher, app.theme) is android.graphics.drawable.AdaptiveIconDrawable)
+        val res = listOf("src/main/res", "app/src/main/res", "app/android-native-wms/app/src/main/res")
+            .map { File(it) }.first { it.isDirectory }
+        assertTrue(File(res, "mipmap-anydpi/ic_launcher.xml").isFile)
+        assertFalse(File(res, "mipmap-anydpi-v26/ic_launcher.xml").exists())
+    }
+
     @Test
     fun `network security config permits lan cleartext and trusts user ca`() {
         val candidates = listOf(

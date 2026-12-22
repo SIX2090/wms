@@ -43,6 +43,36 @@ class RetrofitCredentialScopeTest {
         return client.newCall(request(url)).execute()
     }
 
+    @Test fun imageRequestsRejectPublicHttpAndKeepSameServerLanAccess() {
+        assertThrows(IOException::class.java) {
+            execute("http://images.example.invalid/photo.jpg") { 200 }.close()
+        }
+        val local = "http://192.168.10.226:8080/"
+        RetrofitClient.setSession(local, "lan-token")
+        execute(local + "photo.jpg") {
+            assertEquals("Bearer lan-token", it.header("Authorization"))
+            200
+        }.close()
+    }
+
+    @Test fun imageRedirectIsCheckedBeforeNetworkWrite() {
+        val session = RetrofitClient.sessionSnapshot()
+        val redirect = request("http://images.example.invalid/photo.jpg")
+            .newBuilder().tag(RetrofitClient.SessionSnapshot::class.java, session).build()
+        val chain = java.lang.reflect.Proxy.newProxyInstance(
+            Interceptor.Chain::class.java.classLoader, arrayOf(Interceptor.Chain::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "request" -> redirect
+                "proceed" -> throw AssertionError("unexpected image transfer")
+                else -> error("unexpected call: ${method.name}")
+            }
+        } as Interceptor.Chain
+        assertThrows(IOException::class.java) {
+            RetrofitClient.sharedOkHttpClient().networkInterceptors.first().intercept(chain)
+        }
+    }
+
     @Test fun sameOriginHasExactlyOneCredential() {
         execute(server + "image.png") {
             assertEquals(listOf("Bearer synthetic-token-A"), it.headers.values("Authorization"))
@@ -64,9 +94,14 @@ class RetrofitCredentialScopeTest {
     @Test fun originIncludesSchemeAndPortAndRedirectHeadersAreStripped() {
         val snapshot = RetrofitClient.sessionSnapshot()
         for (url in listOf("http://warehouse.example.invalid/image.png",
-                "https://warehouse.example.invalid:444/image.png", "https://images.example.invalid/a")) {
+                "http://192.168.10.226:8080/photo.jpg", "https://warehouse.example.invalid:444/image.png",
+                "https://images.example.invalid/a")) {
             val redirected = request(url).newBuilder().header("Authorization", "inherited-secret").build()
-            assertNull(RetrofitClient.guardRequest(redirected, snapshot, false).header("Authorization"))
+            if (url == "http://warehouse.example.invalid/image.png") {
+                assertThrows(IOException::class.java) { RetrofitClient.guardRequest(redirected, snapshot, false) }
+            } else {
+                assertNull(RetrofitClient.guardRequest(redirected, snapshot, false).header("Authorization"))
+            }
             assertThrows(IOException::class.java) {
                 RetrofitClient.guardRequest(redirected, snapshot, true)
             }
