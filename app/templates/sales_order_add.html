@@ -842,7 +842,7 @@
     // ==================== 统一列宽列序、Excel 选区粘贴与草稿防丢（共用 sales-order-shared.js） ====================
     if (window.WmsSalesOrderShared) {
         window.WmsSalesOrderShared.attachColumnControls();
-        window.WmsSalesOrderShared.attachDocumentGrid({
+        var _sharedAddOpts = {
             body: body,
             materials: materials,
             addRow: addRow,
@@ -852,17 +852,17 @@
             fillRow: fillRow,
             findMaterial: findMaterial,
             rememberRecent: rememberRecent
-        });
-        window.WmsSalesOrderShared.attachDocumentDraft({
-            scope: 'sales_order:new:' + (_salesAddCfg.priceDimensionEnabled ? 'priced' : 'quantity'),
-            guardKey: 'salesOrderDraftGuard',
-            addRow: addRow,
-            renumber: renumber,
-            recalcRow: recalcRow,
-            recalc: recalc,
-            fillRow: fillRow,
-            findMaterial: findMaterial
-        });
+        };
+        if (window.WMS && window.WMS.DocumentGrid) {
+            window.salesOrderDocumentGrid = WMS.DocumentGrid.attach(window.WmsSalesOrderShared.buildGridOptions(Object.assign({}, _sharedAddOpts, {
+                rowActions: window.WmsSalesOrderShared.buildRowActions(_sharedAddOpts)
+            })));
+        }
+        if (window.WMS && window.WMS.DocumentDraft) {
+            window.salesOrderDraftGuard = WMS.DocumentDraft.attach(window.WmsSalesOrderShared.buildDraftOptions(Object.assign({}, _sharedAddOpts, {
+                scope: 'sales_order:new:' + (_salesAddCfg.priceDimensionEnabled ? 'priced' : 'quantity')
+            })));
+        }
     }
 })();
 </script>

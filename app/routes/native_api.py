@@ -332,7 +332,8 @@ def _ensure_login_schema():
     if no_touch:
         return False
     engine_key = id(_db.engine)
-    if engine_key in _LOGIN_SCHEMA_READY_ENGINES:
+    is_memory_db = ':memory:' in str(_db.engine.url)
+    if not is_memory_db and engine_key in _LOGIN_SCHEMA_READY_ENGINES:
         return True
     try:
         inspector = sa_inspect(_db.engine)

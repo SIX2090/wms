@@ -32,10 +32,10 @@ function ensureMaterialCodeIndex() {
 
 function formatStock(value) {
     const stock = parseFloat(value);
-    if (!Number.isFinite(stock)) return '0.00';
-    return stockNumberFormatter
-        ? stockNumberFormatter.format(stock)
-        : stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4});
+    const _fmt = (typeof stockNumberFormatter !== 'undefined' && stockNumberFormatter) ? stockNumberFormatter : null;
+    return Number.isFinite(stock)
+        ? (_fmt ? _fmt.format(stock) : stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}))
+        : '0.00';
 }
 
 // 数量显示/回填：整数不补小数位（1 显示 "1"，而非 "1.00"）；小数最多 2 位并去末尾 0
@@ -50,6 +50,11 @@ function formatQtyTrim(value) {
 function findMaterialByCode(code) {
     const normalized = String(code || '').trim().toLowerCase();
     if (!normalized) return null;
+    if (typeof ensureMaterialCodeIndex !== 'function') {
+        return (Array.isArray(materials) ? materials : []).find(
+            m => String(m && m.code || '').trim().toLowerCase() === normalized
+        ) || null;
+    }
     const map = ensureMaterialCodeIndex();
     const hit = map.get(normalized);
     if (hit && String(hit.code || '').trim().toLowerCase() === normalized) return hit;
@@ -1254,7 +1259,7 @@ function restoreReceiptRowMeta(row, meta) {
         calcTotal();
     }
     if (!editItems.length && !document.querySelector('#materialTableBody tr')) {
-        for (let i = 0; i < 6; i++) addNewRow(true);
+        for (let i = 0; i < 6; i++) addNewRow();
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
         window.WMS.ContractAutocomplete.bindAll();

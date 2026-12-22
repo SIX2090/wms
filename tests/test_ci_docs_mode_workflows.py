@@ -209,6 +209,22 @@ def test_original_full_validation_payloads_are_preserved(name):
                 'python -m pip install --upgrade pip-audit\n'
                 'pip-audit -r app/requirements.txt\n'
             )
+            # BUG-2026-12-22-023：新增长期维护架构门禁与规则加载预算门禁（阻塞门禁，无 continue-on-error）。
+            # 精确核验两条新增步骤内容与位置，再归一化保留原有全量快照哈希。
+            expected_added = [
+                {
+                    'name': 'Lint - 架构质量自动化门禁',
+                    'run': 'python3 scripts/lint_architecture.py --full-gate',
+                },
+                {
+                    'name': 'Lint - 规则与技能指引一致性检查',
+                    'run': 'python3 .agents/skills/wms-regression-test/scripts/check_guidance.py',
+                },
+            ]
+            for added_step in expected_added:
+                matched = [s for s in job['steps'] if s.get('name') == added_step['name']]
+                assert matched == [added_step], matched
+                job['steps'].remove(added_step)
         if name == 'ci' and key.startswith('unit-tests-shard-'):
             shard = key.rsplit('-', 1)[1]
             # The sole added step publishes diagnostics; compare it exactly,

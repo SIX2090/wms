@@ -182,32 +182,42 @@
             });
         }
         var hiddenSet = new Set(state.hidden || []);
+        var hasNativeRows = !!(table.rows && table.rows.length);
         var needToggleCells = hiddenSet.size > 0 || !!table.querySelector('.wms-field-column-hidden');
-        if (needToggleCells) {
-            var rows = table.rows;
-            for (var r = 0; r < rows.length; r++) {
-                var cells = rows[r].cells;
-                for (var c = 0; c < cells.length; c++) {
-                    var cell = cells[c];
-                    var key = cell.dataset && cell.dataset.columnKey;
-                    if (!key) continue;
-                    var shouldHide = hiddenSet.has(key);
-                    if (cell.classList.contains('wms-field-column-hidden') !== shouldHide) {
-                        cell.classList.toggle('wms-field-column-hidden', shouldHide);
+        if (hasNativeRows) {
+            if (needToggleCells) {
+                var rows = table.rows;
+                for (var r = 0; r < rows.length; r++) {
+                    var cells = rows[r].cells;
+                    if (!cells) continue;
+                    for (var c = 0; c < cells.length; c++) {
+                        var cell = cells[c];
+                        var key = cell.dataset && cell.dataset.columnKey;
+                        if (!key) continue;
+                        var shouldHide = hiddenSet.has(key);
+                        if (cell.classList.contains('wms-field-column-hidden') !== shouldHide) {
+                            cell.classList.toggle('wms-field-column-hidden', shouldHide);
+                        }
                     }
                 }
             }
         }
         var headerRow = table.tHead && table.tHead.rows && table.tHead.rows[0];
         var thByKey = new Map();
-        if (headerRow) {
+        if (headerRow && headerRow.cells && headerRow.cells.length) {
             for (var h = 0; h < headerRow.cells.length; h++) {
                 var thCell = headerRow.cells[h];
                 if (thCell.dataset && thCell.dataset.columnKey) thByKey.set(thCell.dataset.columnKey, thCell);
             }
         }
         controller.columns.forEach(function(column) {
-            var th = thByKey.get(column.key);
+            if (!hasNativeRows) {
+                var hidden = hiddenSet.has(column.key);
+                table.querySelectorAll('[data-column-key="' + CSS.escape(column.key) + '"]').forEach(function(cell) {
+                    cell.classList.toggle('wms-field-column-hidden', hidden);
+                });
+            }
+            var th = thByKey.size ? thByKey.get(column.key) : table.querySelector('thead th[data-column-key="' + CSS.escape(column.key) + '"]');
             if (th) setHeaderLabel(th, state.labels[column.key] || column.defaultLabel);
         });
         if (table.dataset.wmsColumnLayout === 'grouped') {
@@ -951,15 +961,9 @@
             if (table.dataset.mobileCardsReady === 'true' && typeof initMobileListCards === 'function') {
                 initMobileListCards(table);
             }
-            var fsQueued = false;
             var fsObserver = new MutationObserver(function() {
                 if (table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
-                if (fsQueued) return;
-                fsQueued = true;
-                Promise.resolve().then(function() {
-                    fsQueued = false;
-                    if (table.isConnected !== false) refreshSavedFieldSettings(controller);
-                });
+                if (table.isConnected !== false) refreshSavedFieldSettings(controller);
             });
             fsObserver.observe(table.tBodies[0] || table, { childList: true, subtree: false });
             if (window.WmsSheet && window.WmsSheet.signal) {

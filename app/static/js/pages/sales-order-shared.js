@@ -72,9 +72,45 @@
         return global.salesOrderColumnController;
     }
 
-    function attachDocumentGrid(opts) {
-        if (!global.WMS || !global.WMS.DocumentGrid) return null;
+    function buildRowActions(opts) {
         var body = opts.body;
+        return {
+            add: function() {
+                var newRow = opts.addRow();
+                var codeInput = newRow && newRow.querySelector('.material-code');
+                if (codeInput) codeInput.focus();
+            },
+            insert: function(row) {
+                var newRow = opts.addRow();
+                if (row && body.contains(row)) body.insertBefore(newRow, row);
+                opts.renumber();
+                opts.recalc();
+                var codeInput = newRow && newRow.querySelector('.material-code');
+                if (codeInput) codeInput.focus();
+            },
+            copy: opts.copyRow || function(row) {
+                var newRow = opts.addRow(row || null);
+                if (row && row.nextElementSibling && body.contains(row.nextElementSibling)) {
+                    body.insertBefore(newRow, row.nextElementSibling);
+                }
+                opts.renumber();
+                opts.recalc();
+                var qtyInput = newRow && newRow.querySelector('.qty');
+                if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
+            },
+            remove: function(row) {
+                if (body.querySelectorAll('tr').length <= 1) {
+                    if (typeof global.showToast === 'function') global.showToast('至少保留一行', 'warning');
+                    return;
+                }
+                if (row) row.remove();
+                opts.renumber();
+                opts.recalc();
+            }
+        };
+    }
+
+    function buildGridOptions(opts) {
         var lookup = global.WMS.DocumentGrid.createMaterialLookup({
             materials: opts.materials || [],
             requireWarehouse: false
@@ -104,49 +140,20 @@
                 row.querySelector('.material-code').value = code || '';
                 opts.fillRow(row, code ? opts.findMaterial(code) : null);
             },
-            rowActions: {
-                add: function() {
-                    var newRow = opts.addRow();
-                    var codeInput = newRow && newRow.querySelector('.material-code');
-                    if (codeInput) codeInput.focus();
-                },
-                insert: function(row) {
-                    var newRow = opts.addRow();
-                    if (row && body.contains(row)) body.insertBefore(newRow, row);
-                    opts.renumber();
-                    opts.recalc();
-                    var codeInput = newRow && newRow.querySelector('.material-code');
-                    if (codeInput) codeInput.focus();
-                },
-                copy: opts.copyRow || function(row) {
-                    var newRow = opts.addRow(row || null);
-                    if (row && row.nextElementSibling && body.contains(row.nextElementSibling)) {
-                        body.insertBefore(newRow, row.nextElementSibling);
-                    }
-                    opts.renumber();
-                    opts.recalc();
-                    var qtyInput = newRow && newRow.querySelector('.qty');
-                    if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
-                },
-                remove: function(row) {
-                    if (body.querySelectorAll('tr').length <= 1) {
-                        if (typeof global.showToast === 'function') global.showToast('至少保留一行', 'warning');
-                        return;
-                    }
-                    if (row) row.remove();
-                    opts.renumber();
-                    opts.recalc();
-                }
-            }
+            rowActions: opts.rowActions || buildRowActions(opts)
         };
         if (opts.captureRowMeta) gridOptions.captureRowMeta = opts.captureRowMeta;
         if (opts.restoreRowMeta) gridOptions.restoreRowMeta = opts.restoreRowMeta;
-        global.salesOrderDocumentGrid = global.WMS.DocumentGrid.attach(gridOptions);
+        return gridOptions;
+    }
+
+    function attachDocumentGrid(opts) {
+        if (!global.WMS || !global.WMS.DocumentGrid) return null;
+        global.salesOrderDocumentGrid = global.WMS.DocumentGrid.attach(buildGridOptions(opts));
         return global.salesOrderDocumentGrid;
     }
 
-    function attachDocumentDraft(opts) {
-        if (!global.WMS || !global.WMS.DocumentDraft) return null;
+    function buildDraftOptions(opts) {
         var draftOptions = {
             scope: opts.scope,
             form: 'addForm',
@@ -162,7 +169,12 @@
         };
         if (opts.captureRowMeta) draftOptions.captureRowMeta = opts.captureRowMeta;
         if (opts.restoreRowMeta) draftOptions.restoreRowMeta = opts.restoreRowMeta;
-        var guard = global.WMS.DocumentDraft.attach(draftOptions);
+        return draftOptions;
+    }
+
+    function attachDocumentDraft(opts) {
+        if (!global.WMS || !global.WMS.DocumentDraft) return null;
+        var guard = global.WMS.DocumentDraft.attach(buildDraftOptions(opts));
         if (opts.guardKey === 'salesOrderDraftGuard') global.salesOrderDraftGuard = guard;
         else if (opts.guardKey === 'salesOrderEditDraftGuard') global.salesOrderEditDraftGuard = guard;
         return guard;
@@ -172,6 +184,9 @@
         columns: SALES_GRID_COLUMNS,
         minWidths: SALES_COLUMN_MIN_WIDTHS,
         attachColumnControls: attachColumnControls,
+        buildRowActions: buildRowActions,
+        buildGridOptions: buildGridOptions,
+        buildDraftOptions: buildDraftOptions,
         attachDocumentGrid: attachDocumentGrid,
         attachDocumentDraft: attachDocumentDraft
     };

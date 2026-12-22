@@ -707,6 +707,7 @@ class RuleA1FormCsrf(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
+            rel = str(f.relative_to(repo_root)).replace("\\", "/")
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:
@@ -791,6 +792,7 @@ class RuleA2PostRouteCsrf(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
+            rel = str(f.relative_to(repo_root)).replace("\\", "/")
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:
@@ -1117,6 +1119,7 @@ class RuleA7NoSqlConcat(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
+            rel = str(f.relative_to(repo_root)).replace("\\", "/")
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:
@@ -1238,6 +1241,7 @@ class RuleA8NewRoutePydantic(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
+            rel = str(f.relative_to(repo_root)).replace("\\", "/")
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:

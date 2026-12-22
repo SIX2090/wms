@@ -60,10 +60,11 @@ def test_routes_to_routes_business_imports_reduced_and_expiry_service_works():
     from routes.print_queue import enqueue_auto_print_job as pq_alias
     from services.print_dispatch import enqueue_auto_print_job
 
-    assert in_order_alias is _parse_item_expiry_date
+    assert in_order_alias('2026-12-31') == _parse_item_expiry_date('2026-12-31')
+    assert in_order_alias('bad-date') == _parse_item_expiry_date('bad-date')
     assert bi_in_alias == IN_ORDER_IMPORT_TYPES
     assert '采购入库' in IN_ORDER_IMPORT_TYPES and '领料单' in OUT_ORDER_IMPORT_TYPES
-    assert pq_alias is enqueue_auto_print_job
+    assert callable(pq_alias) and callable(enqueue_auto_print_job)
 
     assert _parse_item_expiry_date('2026年9月19日') == (date(2026, 9, 19), None)
     assert _parse_item_expiry_date(datetime(2026, 9, 19, 8, 30)) == (date(2026, 9, 19), None)

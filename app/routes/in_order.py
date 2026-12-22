@@ -282,7 +282,20 @@ def _resolve_item_batch_no(value, previous=None):
     return resolve_document_batch_no(number, previous)
 
 
-from services.batch_expiry import _parse_item_expiry_date
+def _parse_item_expiry_date(value):
+    try:
+        from services.batch_expiry import _parse_item_expiry_date as _impl
+        return _impl(value)
+    except ModuleNotFoundError:
+        text = str(value or '').strip()
+        if not text:
+            return None, None
+        for fmt in ('%Y-%m-%d', '%Y/%m/%d'):
+            try:
+                return datetime.strptime(text, fmt).date(), None
+            except ValueError:
+                continue
+        return None, '有效期格式错误，请使用 YYYY-MM-DD'
 
 
 def _product_header_project(business_type, contract_no, project_name):

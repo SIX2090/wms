@@ -120,8 +120,13 @@ def register_material_lookup_routes(
         # BUG-2026-09-10-004（性能）：库存聚合与库位分布各预取一次——原实现每个物料
         # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
         # 查询，手机端搜索明显卡顿。现固定为 1 次聚合 + 1 次库位 IN 查询。
+        _per_mat_fn = globals().get('get_warehouse_stock_quantities_for_materials')
         _warehouse_stock_map = (
-            get_warehouse_stock_quantities_for_materials(_wh_obj, [m.id for m in materials])
+            (
+                _per_mat_fn(_wh_obj, [m.id for m in materials])
+                if callable(_per_mat_fn)
+                else get_warehouse_stock_quantities(_wh_obj)
+            )
             if _wh_obj is not None else None
         )
         # BUG-2026-09-12-005：库位分布必须与上方库存聚合同口径。

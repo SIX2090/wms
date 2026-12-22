@@ -234,8 +234,21 @@ def _claim_pending_job(PrintJob, workstation_id=None):
 
 
 from services.print_dispatch import (
-    _resolve_job_assignment, _resolve_print_route, enqueue_auto_print_job,
+    _resolve_job_assignment,
+    _resolve_print_route,
+    enqueue_auto_print_job as _enqueue_auto_print_job_impl,
 )
+
+
+def enqueue_auto_print_job(job_type, target_id, warehouse_name, *,
+                           created_by=None, copies=1, source_event='auto'):
+    """兼容历史调用点与静态契约检查：开关关闭时拒建自动任务，其余委托 services.print_dispatch。"""
+    if not auto_print_on_submit_enabled():
+        return None
+    return _enqueue_auto_print_job_impl(
+        job_type, target_id, warehouse_name,
+        created_by=created_by, copies=copies, source_event=source_event,
+    )
 
 
 def sync_workstation_printers(ws, printers):

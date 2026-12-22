@@ -575,10 +575,10 @@
 
 {% block extra_js %}
 {% if report_type in ('material_movement', 'warehouse_monthly', 'in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'inventory', 'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail', 'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material', 'subcontract_fee_reconciliation', 'requisition_variance', 'inventory_aging', 'return_quality_analysis') %}
-<script src="{{ url_for('static', filename='js/material-movement-report.js') }}?v={{ static_asset_version('js/material-movement-report.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/material-movement-report.js') }}?v={{ static_asset_version('js/material-movement-report.js') if static_asset_version is defined else (config.get('STATIC_VERSION', '1.0.0') if config is defined else (STATIC_VERSION if STATIC_VERSION is defined else '1.0.0')) }}"></script>
 {% endif %}
 {% if report_type in ('warehouse_monthly', 'inventory_turnover') %}
-<script src="{{ url_for('static', filename='js/warehouse-monthly-report.js') }}?v={{ static_asset_version('js/warehouse-monthly-report.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/warehouse-monthly-report.js') }}?v={{ static_asset_version('js/warehouse-monthly-report.js') if static_asset_version is defined else (config.get('STATIC_VERSION', '1.0.0') if config is defined else (STATIC_VERSION if STATIC_VERSION is defined else '1.0.0')) }}"></script>
 {% endif %}
 <script type="application/json" id="reportConfigData">{
     "type": {{ report_type | tojson }},

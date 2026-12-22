@@ -621,7 +621,12 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             sa_update(Material).where(Material.id == material_id).values(stock=Material.stock)
         )
         db.session.expire(mat, ['stock'])
-        available = get_warehouse_stock_quantities_for_materials(warehouse_obj, [material_id]).get(material_id, 0)
+        _per_mat_fn = globals().get('get_warehouse_stock_quantities_for_materials')
+        available = (
+            _per_mat_fn(warehouse_obj, [material_id])
+            if callable(_per_mat_fn)
+            else get_warehouse_stock_quantities(warehouse_obj)
+        ).get(material_id, 0)
         # BUG-2026-09-19-001（R6 同根因收口）：兜底判据与
         # complete_after_sale_out_order / 反提交链路对齐——只要该物料库存全部
         # 无法归属仓库（warehouse_id/location 全空的历史遗留流水），仓库级必然查

@@ -82,7 +82,7 @@
     }
     if (global.WmsSheet && typeof global.WmsSheet.listen === 'function') {
         global.WmsSheet.listen(document, 'DOMContentLoaded', initAll);
-    } else if (document.readyState === 'loading') {
+    } else if (!document.readyState || document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initAll);
     } else {
         initAll();

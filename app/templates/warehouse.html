@@ -284,5 +284,5 @@
 </div>
 
 {% endif %}
-<script src="{{ url_for('static', filename='js/pages/warehouse.js') }}?v={{ static_asset_version('js/pages/warehouse.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/warehouse.js') }}?v={{ config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

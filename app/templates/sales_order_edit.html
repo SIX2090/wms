@@ -63,6 +63,7 @@
 {% endblock %}
 
 {% set document_layout = 'form' %}
+{% block sales_entry_actions %}{{ super() }}{# 复用父模板 sales_order_add.html 的按钮栏（含 id="pasteBtn"） #}{% endblock %}
 {% block content %}
 {% if not price_dimension_enabled %}
 <style>
@@ -744,7 +745,7 @@
     };
     if (window.WmsSalesOrderShared) {
         window.WmsSalesOrderShared.attachColumnControls();
-        window.WmsSalesOrderShared.attachDocumentGrid({
+        var _sharedEditBase = {
             body: body,
             materials: materials,
             addRow: addRow,
@@ -800,32 +801,38 @@
                 var qtyInput = newRow && newRow.querySelector('.qty');
                 if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
             }
-        });
+        };
+        if (window.WMS && window.WMS.DocumentGrid) {
+            window.salesOrderDocumentGrid = WMS.DocumentGrid.attach(window.WmsSalesOrderShared.buildGridOptions(Object.assign({}, _sharedEditBase, {
+                rowActions: window.WmsSalesOrderShared.buildRowActions(_sharedEditBase)
+            })));
+        }
         var draftLines = new Map(existingItems.map(function(item) { return [String(item.line_id), item]; }));
-        window.WmsSalesOrderShared.attachDocumentDraft({
-            scope: 'sales_order:edit:' + orderId +
-                (_salesEditCfg.priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
-            guardKey: 'salesOrderEditDraftGuard',
-            addRow: addRow,
-            renumber: renumber,
-            recalcRow: recalcRow,
-            recalc: recalc,
-            fillRow: fillRow,
-            findMaterial: findMaterial,
-            restoreMaterialCode: restoreEditMaterialCode,
-            captureRowMeta: function(row) {
-                return !row.querySelector('.material-code').value.trim()
-                    ? { emptyCode: true } : { id: row._salesSnapshot?.line_id || '' };
-            },
-            restoreRowMeta: function(row, meta) {
-                row._salesSnapshot = draftLines.get(String(meta?.id || '')) || null;
-                row.dataset.salesLineId = String(row._salesSnapshot?.line_id || '');
-                if (meta?.emptyCode) {
-                    row.querySelector('.material-code').value = '';
-                    fillRow(row, null);
+        if (window.WMS && window.WMS.DocumentDraft) {
+            window.salesOrderEditDraftGuard = WMS.DocumentDraft.attach(window.WmsSalesOrderShared.buildDraftOptions({
+                scope: 'sales_order:edit:' + orderId +
+                    (_salesEditCfg.priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
+                addRow: addRow,
+                renumber: renumber,
+                recalcRow: recalcRow,
+                recalc: recalc,
+                fillRow: fillRow,
+                findMaterial: findMaterial,
+                restoreMaterialCode: restoreEditMaterialCode,
+                captureRowMeta: function(row) {
+                    return !row.querySelector('.material-code').value.trim()
+                        ? { emptyCode: true } : { id: row._salesSnapshot?.line_id || '' };
+                },
+                restoreRowMeta: function(row, meta) {
+                    row._salesSnapshot = draftLines.get(String(meta?.id || '')) || null;
+                    row.dataset.salesLineId = String(row._salesSnapshot?.line_id || '');
+                    if (meta?.emptyCode) {
+                        row.querySelector('.material-code').value = '';
+                        fillRow(row, null);
+                    }
                 }
-            }
-        });
+            }));
+        }
     }
 })();
 </script>

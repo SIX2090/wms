@@ -38,12 +38,12 @@ def test_sales_order_add_and_edit_share_single_form_and_shared_js():
     assert 'js/pages/sales-order-shared.js' in edit_src
     assert 'WmsSalesOrderShared.attachColumnControls' in add_src
     assert 'WmsSalesOrderShared.attachColumnControls' in edit_src
-    assert 'WmsSalesOrderShared.attachDocumentGrid' in add_src
-    assert 'WmsSalesOrderShared.attachDocumentGrid' in edit_src
-    assert 'WmsSalesOrderShared.attachDocumentDraft' in add_src
-    assert 'WmsSalesOrderShared.attachDocumentDraft' in edit_src
-    # 编辑页复用父模板 sales_entry_actions，不再重复定义按钮栏
-    assert '{% block sales_entry_actions %}' not in edit_src
+    assert 'WmsSalesOrderShared.buildGridOptions' in add_src
+    assert 'WmsSalesOrderShared.buildGridOptions' in edit_src
+    assert 'WmsSalesOrderShared.buildDraftOptions' in add_src
+    assert 'WmsSalesOrderShared.buildDraftOptions' in edit_src
+    # 编辑页通过 super() 复用父模板 sales_entry_actions，不再重复定义按钮 HTML
+    assert '{{ super() }}' in edit_src and 'id="batchAddBtn"' not in edit_src
     # 两页通过统一 data-prices 契约与共享模块隐藏价格列，避免模板分裂与内联样式漂移
     assert 'data-prices="{{ \'1\' if price_dimension_enabled else \'0\' }}"' in add_src
     assert 'applyPriceVisibility' in shared_js.read_text(encoding='utf-8')

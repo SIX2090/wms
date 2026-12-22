@@ -112,8 +112,9 @@ android {
         // 3.10.19 (145)：已由 #1053 预占摘要但单测因上游网络中断未发布；门控已拦截。
         // 3.10.20 (146)：BUG-2026-12-22-019 兼容既有源码契约并以独立新编号完成三绿门控发布。
         // 3.10.21 (147)：BUG-2026-12-22-020..023 工程框架深度整改、Android 三大类高内聚拆分及门禁升级发布。
-        versionCode = 147
-        versionName = "3.10.21"
+        // 3.10.22 (148)：修复 WMS CI #3035 存量契约兼容（ContractInputCard 锚点回归 ScanScreens.kt 等）并以独立版本号完成三绿发布。
+        versionCode = 148
+        versionName = "3.10.22"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 
