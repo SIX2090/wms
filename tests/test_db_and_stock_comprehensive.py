@@ -145,30 +145,55 @@ def test_offline_schema_upgrade_106_to_full_idempotent_conflict_rollback_and_rec
     conn = sqlite3.connect(str(db_path))
     for t in target_drop_tables:
         conn.execute(f'DROP TABLE IF EXISTS "{t}"')
+    # 同时构造真实缺列场景（重建 warehouse 表剔除 remark 列，保留主仓数据行）
+    conn.execute('PRAGMA foreign_keys=OFF')
+    conn.execute('''
+        CREATE TABLE warehouse_legacy (
+            id INTEGER PRIMARY KEY,
+            code VARCHAR(50) NOT NULL UNIQUE,
+            name VARCHAR(100) NOT NULL UNIQUE,
+            type VARCHAR(50),
+            location VARCHAR(200),
+            status VARCHAR(20),
+            created_at DATETIME,
+            is_default BOOLEAN NOT NULL
+        )
+    ''')
+    conn.execute('''
+        INSERT INTO warehouse_legacy (id, code, name, type, location, status, created_at, is_default)
+        SELECT id, code, name, type, location, status, created_at, is_default FROM warehouse
+    ''')
+    conn.execute('DROP TABLE warehouse')
+    conn.execute('ALTER TABLE warehouse_legacy RENAME TO warehouse')
     conn.commit()
     before_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    before_wh_cols = {r[1] for r in conn.execute("PRAGMA table_info('warehouse')").fetchall()}
     conn.close()
     assert not (before_tables & set(target_drop_tables))
+    assert 'remark' not in before_wh_cols
 
-    # 2. 离线升级预览 -> 执行升级（含先验备份）-> 连续 3 次幂等检查
+    # 2. 离线升级预览（含缺表 + 缺列 ALTER TABLE ADD COLUMN）-> 执行升级（含先验备份）-> 连续 3 次幂等检查
     backup_path = tmp_path / 'backups' / 'pre_upgrade.db'
     rc_preview = upg.main(['--db', str(db_path)])
     assert rc_preview == 0
     with sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True) as ro_src:
         plan1 = upg.plan_schema_upgrade(ro_src, upg.METADATA)
-    assert len(plan1['statements']) >= 5
+    assert len(plan1['statements']) >= 6
+    assert any('ALTER TABLE "warehouse" ADD COLUMN "remark"' in s for s in plan1['statements'])
     assert not plan1['blocked']
 
     rc_apply = upg.main(['--db', str(db_path), '--apply', '--backup', str(backup_path)])
     assert rc_apply == 0
     assert backup_path.is_file()
 
-    # 历史数据行 100% 零篡改 & 全模型表齐备
+    # 历史数据行 100% 零篡改 & 全模型表和缺失列齐备
     conn = sqlite3.connect(str(db_path))
     row = conn.execute("SELECT code, name, stock, price FROM material WHERE code='KEEP-001'").fetchone()
+    wh_row = conn.execute("SELECT code, name, remark FROM warehouse WHERE code='WH1'").fetchone()
     after_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     conn.close()
     assert row == ('KEEP-001', '历史留存料', 88.25, 12.34)
+    assert wh_row == ('WH1', '主仓', None)
     assert full_tables.issubset(after_tables)
 
     # 连续第 2、3 次预览均为空（幂等）
@@ -178,21 +203,28 @@ def test_offline_schema_upgrade_106_to_full_idempotent_conflict_rollback_and_rec
         assert plan_repeat['statements'] == []
         assert not plan_repeat['blocked']
 
-    # 3. 合成唯一约束冲突整事务回滚验证
+    # 3. 调用真实 schema_upgrade.apply_schema_upgrade 触发唯一约束冲突时的整事务原子回滚验证
+    from sqlalchemy import Column, Index, Integer, MetaData, String, Table
+    from schema_upgrade import apply_schema_upgrade
+
     conflict_db = tmp_path / 'conflict.db'
     shutil.copy2(db_path, conflict_db)
     c_conn = sqlite3.connect(str(conflict_db))
     c_conn.execute('CREATE TABLE dup_test (id INTEGER PRIMARY KEY, code TEXT)')
     c_conn.execute("INSERT INTO dup_test VALUES (1, 'DUP'), (2, 'DUP')")
     c_conn.commit()
-    try:
-        c_conn.execute('BEGIN IMMEDIATE')
-        c_conn.execute('CREATE TABLE should_rollback_tbl (id INTEGER PRIMARY KEY)')
-        c_conn.execute('CREATE UNIQUE INDEX uq_dup_code ON dup_test(code)')
-        c_conn.commit()
-        raise AssertionError('唯一冲突必须失败')
-    except sqlite3.IntegrityError:
-        c_conn.rollback()
+
+    conflict_meta = MetaData()
+    Table('should_rollback_tbl', conflict_meta, Column('id', Integer, primary_key=True))
+    Table(
+        'dup_test', conflict_meta,
+        Column('id', Integer, primary_key=True),
+        Column('code', String(50)),
+        Index('uq_dup_code', 'code', unique=True),
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        apply_schema_upgrade(c_conn, conflict_meta)
+
     tables_after_rb = {r[0] for r in c_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     rows_after_rb = c_conn.execute('SELECT id, code FROM dup_test ORDER BY id').fetchall()
     c_conn.close()

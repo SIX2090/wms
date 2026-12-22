@@ -17,6 +17,16 @@
       "hard_gate": false,
       "description": "非 register_* 跨路由业务导入边棘轮（已由 23 压降至 11，只减不增）"
     },
+    "arch_ai_to_routes": {
+      "max_allowed": 2,
+      "hard_gate": false,
+      "description": "app/ai/** 反向依赖 routes 棘轮（当前 2 条，只减不增）"
+    },
+    "arch_models_to_services": {
+      "max_allowed": 3,
+      "hard_gate": false,
+      "description": "app/models/** 反向依赖 services 棘轮（当前 3 条，只减不增）"
+    },
     "arch_template_static_version": {
       "max_allowed": 0,
       "hard_gate": true,
@@ -35,7 +45,7 @@
     "arch_schema_upgrade_models": {
       "max_allowed": 0,
       "hard_gate": true,
-      "description": "离线升级模型注册必须同时覆盖业务 models 与 ai.models"
+      "description": "离线升级 load_schema_models() 真实表集合必须完整覆盖核心业务表 + AI 4 表 + document_evidence 且不导入 app"
     }
   }
 }

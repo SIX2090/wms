@@ -1904,6 +1904,9 @@ async function parsePastedData() {
                     if (entry.expiry && fastIdx.expiry_date !== undefined) setInitVal(cells[fastIdx.expiry_date].firstElementChild, entry.expiry);
                     row.dataset.sourcePurchaseOrderItemId = '';
                     row.dataset.sourcePurchaseOrderNo = '';
+                    if (successCount === 0 && typeof fillPurposeFromMaterial === 'function') {
+                        fillPurposeFromMaterial(material);
+                    }
                 } else {
                     fillMaterialFields(row, material, { forcePrice: true, skipPurpose: successCount > 0 });
                     row.dataset.sourcePurchaseOrderItemId = '';
@@ -1926,9 +1929,11 @@ async function parsePastedData() {
                 }
                 if (table && preordered) {
                     table._wmsBulkMutating = true;
-                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
                 }
                 tbody.appendChild(batch.fragment);
+                if (table && preordered) {
+                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
+                }
             }
         } finally {
             if (table?.dataset) {

@@ -73,24 +73,103 @@ def test_wms_sheet_timeout_and_sales_shared_runtime_cleanup():
 const vm = require('vm'), assert = require('assert/strict');
 const fs = require('fs');
 const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
-let gridCalls = 0, draftCalls = 0, colCalls = 0;
+let gridCalls = 0, draftCalls = 0, colCalls = 0, gridDestroyed = 0, draftDestroyed = 0;
+
+function makeEl(id = '', dataset = {}) {
+    return {
+        id, tagName: 'DIV', dataset: { ...dataset }, attributes: [], childNodes: [],
+        nextElementSibling: null, className: '', inert: false, scrollTop: 0,
+        removeAttribute() {}, setAttribute() {}, remove() {}, before() {}, append() {},
+        replaceChildren() {}, replaceWith() {}, querySelector() { return null; },
+        querySelectorAll() { return []; }, hasAttribute() { return false; },
+        matches() { return false; }, contains() { return false; },
+    };
+}
+const pageEl = makeEl('wmsDocumentPage', { sheetOwner: 'u1', role: 'admin' });
+const bodyEl = makeEl('wmsDocumentBody', {});
+const revMeta = makeEl('rev');
+const modulesEnd = makeEl('sheetModulesEnd');
+const stylesEnd = makeEl('sheetStylesEnd');
+const byId = {
+    wmsDocumentPage: pageEl, wmsDocumentBody: bodyEl,
+    sheetModulesEnd: modulesEnd, sheetStylesEnd: stylesEnd,
+};
 const ctx = {
-    window: null,
+    window: null, globalThis: null, console, setTimeout, clearTimeout, setInterval, clearInterval,
+    AbortController, URL, Event: class Event { constructor(t) { this.type = t; } },
+    Node: { COMMENT_NODE: 8, TEXT_NODE: 3 },
+    Uint32Array,
+    crypto: { getRandomValues(arr) { arr.fill(0xabc); return arr; } },
+    location: { origin: 'http://wms.offline.local', href: 'http://wms.offline.local/sales/add' },
+    history: { state: {}, replaceState() {} },
+    scrollTo() {},
+    initDocumentEntryMode() {},
+    insertGlobalActionBar() {},
+    setupDetailRowSorting() {},
+    WmsMountDocument() {},
+    document: {
+        body: { className: '' },
+        documentElement: { dataset: {} },
+        head: { append() {} },
+        getElementById(id) { return byId[id] || null; },
+        querySelector(sel) {
+            if (sel.startsWith('#')) return byId[sel.slice(1)] || null;
+            if (sel === 'meta[name="document-revision"]') return revMeta;
+            return null;
+        },
+        querySelectorAll() { return []; },
+        createElement() { return makeEl(); },
+    },
+    DOMParser: class DOMParser {
+        parseFromString(html) {
+            const m = /data-sheet-token="([^"]+)"/.exec(html);
+            const tok = m ? m[1] : '';
+            const incPage = makeEl('wmsDocumentPage', { sheetToken: tok, sheetOwner: 'u1', role: 'admin' });
+            const incBody = makeEl('wmsDocumentBody', {});
+            const incEnd = makeEl('sheetModulesEnd');
+            const incRev = makeEl('rev2');
+            const map = { wmsDocumentPage: incPage, wmsDocumentBody: incBody, sheetModulesEnd: incEnd };
+            return {
+                scripts: [],
+                body: { className: 'sheet-next' },
+                documentElement: { dataset: {} },
+                querySelector(sel) {
+                    if (sel.startsWith('#')) return map[sel.slice(1)] || null;
+                    if (sel === 'meta[name="document-revision"]') return incRev;
+                    return null;
+                },
+            };
+        }
+    },
     setupDynamicDetailColumnControls(opts) { colCalls++; return { opts }; },
     WMS: {
+        api: {
+            async getResponse(_u, opts) {
+                const tok = opts.headers['X-WMS-Sheet'];
+                return {
+                    redirected: false,
+                    headers: { get(k) { return k.toLowerCase() === 'content-type' ? 'text/html' : null; } },
+                    async text() { return `<div id="wmsDocumentPage" data-sheet-token="${tok}"></div>`; },
+                };
+            },
+        },
         DocumentGrid: {
             createMaterialLookup: () => ({ beforeMaterialLookup(){}, captureContext(){}, contextUnchanged(){ return true; }, lookupMaterials(){ return []; } }),
-            attach(opts) { gridCalls++; assert.equal(opts.columns.length, 15); return { destroy(){} }; }
+            attach(opts) { gridCalls++; assert.equal(opts.columns.length, 15); return { destroy(){ gridDestroyed++; } }; }
         },
         DocumentDraft: {
-            attach(opts) { draftCalls++; return { opts, destroy(){} }; }
+            attach(opts) { draftCalls++; return { opts, destroy(){ draftDestroyed++; } }; }
         }
     }
 };
 ctx.window = ctx;
+ctx.globalThis = ctx;
 vm.createContext(ctx);
+vm.runInContext(payload.sheet, ctx);
 vm.runInContext(payload.shared, ctx);
+assert.ok(ctx.WmsSheet);
 assert.ok(ctx.WmsSalesOrderShared);
+
 ctx.WmsSalesOrderShared.attachColumnControls();
 ctx.WmsSalesOrderShared.attachDocumentGrid({
     body: { contains(){ return false; }, querySelectorAll(){ return []; } },
@@ -100,16 +179,48 @@ ctx.WmsSalesOrderShared.attachDocumentDraft({
     scope: 'sales_order:new:priced', guardKey: 'salesOrderDraftGuard',
     addRow(){}, renumber(){}, recalcRow(){}, recalc(){}, fillRow(){}, findMaterial(){}
 });
+ctx.WMS.activeDocumentDraft = ctx.salesOrderDraftGuard;
 assert.equal(colCalls, 1);
 assert.equal(gridCalls, 1);
 assert.equal(draftCalls, 1);
 assert.ok(ctx.salesOrderColumnController);
 assert.ok(ctx.salesOrderDocumentGrid);
 assert.ok(ctx.salesOrderDraftGuard);
+
+(async () => {
+    let leakedFired = 0;
+    ctx.WmsSheet.timeout(() => { leakedFired++; }, 25);
+    const turned = await ctx.WmsSheet.turn('/sales/edit/10', 'sales', () => {});
+    assert.equal(turned, true);
+    assert.equal(ctx.salesOrderColumnController, null);
+    assert.equal(ctx.salesOrderDocumentGrid, null);
+    assert.equal(ctx.salesOrderDraftGuard, null);
+    assert.equal(ctx.salesOrderEditDraftGuard, null);
+    assert.equal(gridDestroyed, 1);
+    assert.equal(draftDestroyed, 1);
+    await new Promise(r => setTimeout(r, 70));
+    assert.equal(leakedFired, 0, 'WmsSheet.turn 触发 unload 后挂起的托管定时器不得再执行');
+})().catch(err => { console.error(err); process.exit(1); });
 '''
     res = subprocess.run(
         [node, '-e', script],
-        input=json.dumps({'shared': shared_src}),
+        input=json.dumps({'shared': shared_src, 'sheet': sheet_src}),
         text=True, capture_output=True, timeout=15,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_bulk_mutating_microtask_order_and_first_row_purpose_preserved():
+    """验证批量粘贴微任务释放 _wmsBulkMutating 严格排在 appendChild 之后，且入库快速路径保留首行用途回填。"""
+    in_js = (JS_DIR / 'pages' / 'in-order-add.js').read_text(encoding='utf-8')
+    out_tpl = (TPL_DIR / 'out_order_add.html').read_text(encoding='utf-8')
+
+    for name, src in [('in-order-add.js', in_js), ('out_order_add.html', out_tpl)]:
+        pos_true = src.find('table._wmsBulkMutating = true;')
+        pos_append = src.find('tbody.appendChild(batch.fragment);', pos_true)
+        pos_false = src.find('table._wmsBulkMutating = false;', pos_true)
+        assert pos_true > 0 and pos_append > pos_true and pos_false > pos_append, (
+            f'{name}: _wmsBulkMutating 复位微任务必须排在 tbody.appendChild(batch.fragment) 之后'
+        )
+
+    assert 'if (successCount === 0 && typeof fillPurposeFromMaterial === \'function\')' in in_js

@@ -2489,9 +2489,11 @@ async function parsePastedData() {
                 }
                 if (table && preordered) {
                     table._wmsBulkMutating = true;
-                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
                 }
                 tbody.appendChild(batch.fragment);
+                if (table && preordered) {
+                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
+                }
             }
         } finally {
             if (table?.dataset) {

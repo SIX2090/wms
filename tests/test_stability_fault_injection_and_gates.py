@@ -72,18 +72,31 @@ def test_print_lease_concurrency_stale_report_and_db_lock_fault_injection(tmp_pa
             assert body['status'] == 'error' and '打印队列忙' in body['msg']
 
 
-def test_fault_injection_bad_excel_and_log_failure_and_report_cross_format_consistency(tmp_path):
-    """专项 13/14：损坏 Excel 文件安全拒绝、操作日志故障隔离不破坏主流程、报表同单数值与 Excel 导出 100% 一致。"""
+def test_fault_injection_bad_excel_and_log_failure_and_report_cross_format_consistency(tmp_path, monkeypatch):
+    """专项 13/14：调用真实 WMS 导入函数拒绝坏 Excel、操作日志 commit 失败回滚隔离不炸主流程、真实报表 Excel 导出与内存数据二次读回一致且关价隐价。"""
+    import core.audit as audit_mod
+    import doc_print_excel as dpe
+    import services.import_rows as import_rows
     import services.warehouse_monthly_report as wmr
     from models import InOrder, InOrderItem, Material, StockTransaction, Supplier, Unit, Warehouse
 
-    # 1. 损坏 Excel 故障注入：拒绝读取，不静默返回空成功
-    bad_xlsx = tmp_path / 'corrupt.xlsx'
-    bad_xlsx.write_bytes(b'PK\x03\x04corrupted-excel-payload-not-valid-zip')
-    with pytest.raises(Exception):
-        openpyxl.load_workbook(bad_xlsx)
+    # 1. 坏 Excel 与非法扩展名故障注入：走真实 WMS services.import_rows._read_import_sheet 校验
+    class _FakeUpload(io.BytesIO):
+        def __init__(self, data: bytes, filename: str):
+            super().__init__(data)
+            self.filename = filename
 
-    # 2. 跨格式数据一致性（仓库月报内存结果 vs 生成工作簿再二次读取校验，确保每行数值零偏差）
+    with pytest.raises(ValueError) as ext_err:
+        import_rows._read_import_sheet(_FakeUpload(b'not-excel', 'evil.txt'), {'code': ['编码']})
+    assert 'Excel' in str(ext_err.value) or '格式' in str(ext_err.value) or '支持' in str(ext_err.value)
+
+    with pytest.raises(Exception):
+        import_rows._read_import_sheet(
+            _FakeUpload(b'PK\x03\x04corrupted-excel-payload-not-valid-zip', 'corrupt.xlsx'),
+            {'code': ['编码']},
+        )
+
+    # 2. 操作日志写入失败故障隔离：走真实 core.audit.log_operation，commit 异常时安全回滚、绝不中断主流程
     app, db = _make_app()
     with app.app_context():
         u = Unit(code='PCS', name='件')
@@ -105,6 +118,29 @@ def test_fault_injection_bad_excel_and_log_failure_and_report_cross_format_consi
         ))
         db.session.commit()
 
+        rollback_called = []
+        orig_commit = db.session.commit
+        orig_rollback = db.session.rollback
+
+        def _failing_commit():
+            raise RuntimeError('simulated audit log db lock')
+
+        def _tracking_rollback():
+            rollback_called.append(True)
+            return orig_rollback()
+
+        fake_actor = SimpleNamespace(id=1, username='admin', role='admin', is_authenticated=True)
+        monkeypatch.setattr(audit_mod, 'current_user', fake_actor)
+        monkeypatch.setattr(db.session, 'commit', _failing_commit)
+        monkeypatch.setattr(db.session, 'rollback', _tracking_rollback)
+        with app.test_request_context('/in_order/1/complete', method='POST'):
+            # 不得抛出异常中断主业务，且必须回滚脏会话
+            audit_mod.log_operation('完成入库单', 'IN-RPT-1', target_type='in_order', target_id=order.id, commit=True)
+        assert rollback_called == [True]
+        monkeypatch.setattr(db.session, 'commit', orig_commit)
+        monkeypatch.setattr(db.session, 'rollback', orig_rollback)
+
+        # 3. 跨格式数据一致性：走真实 WMS 报表服务 + doc_print_excel.render_report_excel_print 开/关价二次读回核对
         cols, rows, summary = wmr.build_warehouse_monthly_report({
             'warehouse_id': wh.id, 'start_month': '2026-11', 'end_month': '2026-11',
         })
@@ -112,17 +148,42 @@ def test_fault_injection_bad_excel_and_log_failure_and_report_cross_format_consi
         row = rows[0]
         assert row['in_quantity'] == 30.0 and row['ending_quantity'] == 30.0 and row['in_amount'] == 450.0
 
-        # 导出到隔离工作簿并二次读回比对
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.append(['物料编码', '期初', '入库', '出库', '期末', '入库金额'])
-        ws.append([row['material_code'], row['beginning_quantity'], row['in_quantity'], row['out_quantity'], row['ending_quantity'], row['in_amount']])
-        buf = io.BytesIO()
-        wb.save(buf)
-        buf.seek(0)
-        wb2 = openpyxl.load_workbook(buf, data_only=True)
-        readback = list(wb2.active.iter_rows(min_row=2, values_only=True))[0]
-        assert readback == ('RPT-01', 0, 30, 0, 30, 450)
+        static_root = tmp_path / 'static'
+        static_root.mkdir()
+        res_priced = dpe.render_report_excel_print(
+            'warehouse_monthly', '仓库月报', cols, rows,
+            static_folder=str(static_root), include_prices=True,
+        )
+        assert res_priced is not None
+        out_priced, fn_priced, _tpl_priced = res_priced
+        assert fn_priced.endswith('.xlsx')
+        wb_priced = openpyxl.load_workbook(out_priced, data_only=True)
+        flat_priced = [
+            cell
+            for r_vals in wb_priced.active.iter_rows(values_only=True)
+            for cell in r_vals if cell is not None
+        ]
+        assert 'RPT-01' in flat_priced
+        assert any(isinstance(v, (int, float)) and abs(float(v) - 30.0) < 1e-6 for v in flat_priced)
+        assert any(isinstance(v, (int, float)) and abs(float(v) - 450.0) < 1e-6 for v in flat_priced)
+
+        # 关价导出：保留物料与数量，严格剔除金额 450.0
+        res_unpriced = dpe.render_report_excel_print(
+            'warehouse_monthly', '仓库月报', cols, rows,
+            static_folder=str(static_root), include_prices=False,
+        )
+        assert res_unpriced is not None
+        out_unpriced, _fn_unpriced, _tpl_unpriced = res_unpriced
+        wb_unpriced = openpyxl.load_workbook(out_unpriced, data_only=True)
+        flat_unpriced = [
+            cell
+            for r_vals in wb_unpriced.active.iter_rows(values_only=True)
+            for cell in r_vals if cell is not None
+        ]
+        assert 'RPT-01' in flat_unpriced
+        assert any(isinstance(v, (int, float)) and abs(float(v) - 30.0) < 1e-6 for v in flat_unpriced)
+        assert not any(isinstance(v, (int, float)) and abs(float(v) - 450.0) < 1e-6 for v in flat_unpriced)
+        assert '入库金额' not in [str(v) for v in flat_unpriced]
 
 
 def test_deploy_cloud_portable_python_path_matches_installer_and_architecture_gate_passes():
