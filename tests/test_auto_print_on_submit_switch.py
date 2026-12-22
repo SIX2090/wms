@@ -158,7 +158,7 @@ def test_switch_on_health_check_does_not_cancel(ctx):
 def test_settings_registered_and_call_sites_covered_static():
     """静态接线：设置项注册、enqueue 设闸、巡检接入；来源事件常量覆盖
     全部自动调用点的 source_event 字面量（新增调用点事件漏登记即报红）。"""
-    app_src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    app_src = (APP_DIR / "core/setting_catalog.py").read_text(encoding="utf-8")
     assert "'key': 'auto_print_on_submit'" in app_src
     assert "提交后自动打印" in app_src
 

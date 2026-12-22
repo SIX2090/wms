@@ -64,6 +64,7 @@ def test_core_modules_and_web_idempotency_have_zero_app_or_routes_imports():
     for rel in (
         'app/core/__init__.py',
         'app/core/settings.py',
+        'app/core/setting_catalog.py',
         'app/core/auth.py',
         'app/services/web_document_idempotency.py',
     ):
@@ -72,6 +73,31 @@ def test_core_modules_and_web_idempotency_have_zero_app_or_routes_imports():
 
 
 # ==================== core.settings 覆盖 ====================
+
+def test_build_setting_groups():
+    from core.setting_catalog import build_setting_groups
+
+    def definitions(config):
+        groups = build_setting_groups(config, max_login_failures=8, account_lock_minutes=25)
+        assert [group['key'] for group in groups] == [
+            'master_data', 'inventory', 'purchase', 'barcode', 'document', 'import_export',
+            'print', 'ai_assistant', 'ai_rollout', 'security', 'deployment',
+        ]
+        return {item['key']: item for group in groups for item in group['settings']}
+
+    base = definitions({})
+    configured = definitions({'INVENTORY_ALERT_ENABLED': True, 'WMS_LLM_ENABLED': False,
+                              'WMS_LLM_TIMEOUT_SECONDS': '32.5', 'WMS_LLM_MAX_TOKENS': 720})
+    assert base['inventory_alert_enabled']['default'] == '0'
+    assert configured['inventory_alert_enabled']['default'] == '1'
+    assert configured['ai_llm_enabled']['default'] == '0'
+    assert configured['ai_llm_timeout_seconds']['default'] == '32'
+    assert configured['ai_llm_max_tokens']['default'] == '720'
+    assert configured['max_login_failures']['default'] == '8'
+    assert configured['account_lock_minutes']['default'] == '25'
+    configured['price_dimension_enabled']['default'] = '1'
+    assert base['price_dimension_enabled']['default'] == '0'
+
 
 def test_register_system_setting_groups():
     groups = [

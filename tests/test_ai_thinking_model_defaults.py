@@ -59,8 +59,9 @@ class TestThinkingModelDefaults:
 
     def test_t3_settings_page_defaults_synced(self):
         """T3：设置页默认显示与 remark 提示同步。"""
-        assert "WMS_LLM_MAX_TOKENS', 1500)" in SRC
-        assert "WMS_LLM_TIMEOUT_SECONDS', 20)" in SRC
-        m = re.search(r"思考型模型（带推理过程）会额外消耗 tokens", SRC)
+        catalog = (APP_DIR / "core/setting_catalog.py").read_text(encoding="utf-8")
+        assert "WMS_LLM_MAX_TOKENS', 1500)" in catalog
+        assert "WMS_LLM_TIMEOUT_SECONDS', 20)" in catalog
+        m = re.search(r"思考型模型（带推理过程）会额外消耗 tokens", catalog)
         assert m, "设置页 remark 缺少思考型模型提示"
-        assert "通常 300 足够" not in SRC, "旧 remark 残留"
+        assert "通常 300 足够" not in SRC + catalog, "旧 remark 残留"

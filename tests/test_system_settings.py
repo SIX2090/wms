@@ -94,6 +94,23 @@ def _seed_default_settings():
     ensure_default_system_settings()
 
 
+def test_registered_setting_catalog_identity():
+    from core import settings
+    from services.outbound_qr_confirm import OUTBOUND_QR_SETTING_GROUP_KEY
+
+    assert app_module.SYSTEM_SETTING_GROUPS is settings.SYSTEM_SETTING_GROUPS
+    assert app_module.SYSTEM_SETTING_DEFINITIONS is settings.SYSTEM_SETTING_DEFINITIONS
+    assert any(g['key'] == OUTBOUND_QR_SETTING_GROUP_KEY for g in settings.SYSTEM_SETTING_GROUPS)
+    for group in app_module.SYSTEM_SETTING_GROUPS:
+        for item in group['settings']:
+            registered = settings.SYSTEM_SETTING_DEFINITIONS[item['key']]
+            if group['key'] == OUTBOUND_QR_SETTING_GROUP_KEY:
+                # 扫码模块在基础注册后给两个容器各追加一份独立副本。
+                assert registered == item and registered is not item
+            else:
+                assert registered is item
+
+
 def test_module_register_callable():
     """新模块可导入且 register 辅助函数可调用。"""
     from routes.system_settings import register_system_settings_routes

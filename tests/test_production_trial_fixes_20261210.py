@@ -166,14 +166,13 @@ def test_part_a_system_settings_price_dimension_and_shell_tab_contract():
 
     # AST 核查 SYSTEM_SETTING_GROUPS 中含 price_dimension_enabled，默认 '0'
     tree = ast.parse(app_py)
-    groups_node = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for tgt in node.targets:
-                if isinstance(tgt, ast.Name) and tgt.id == 'SYSTEM_SETTING_GROUPS':
-                    groups_node = node.value
-                    break
-    assert groups_node is not None
+    builder = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                   and any(isinstance(t, ast.Name) and t.id == 'SYSTEM_SETTING_GROUPS' for t in n.targets))
+    assert isinstance(builder, ast.Call) and builder.func.id == 'build_setting_groups'
+    catalog = ast.parse((APP_DIR / 'core/setting_catalog.py').read_text(encoding='utf-8'))
+    factory = next(n for n in catalog.body if isinstance(n, ast.FunctionDef) and n.name == builder.func.id)
+    groups_node = next(n.value for n in factory.body if isinstance(n, ast.Return))
+    assert isinstance(groups_node, ast.List)
     pdef_node = None
     for n in ast.walk(groups_node):
         if isinstance(n, ast.Dict):
