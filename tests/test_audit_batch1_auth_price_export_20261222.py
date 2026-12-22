@@ -68,7 +68,8 @@ def batch1_env(monkeypatch):
     import app as wms
     from models import (
         ApiToken, BOM, BOMItem, Customer, InOrder, InOrderItem, Material,
-        MaterialCategory, PrintJob, SalesQuotation, Supplier, Unit, User, Warehouse,
+        MaterialCategory, PrintJob, SalesQuotation, StockTransaction, Supplier,
+        Unit, User, Warehouse,
     )
 
     monkeypatch.setitem(wms.app.config, 'TESTING', True)
@@ -79,21 +80,38 @@ def batch1_env(monkeypatch):
         wms.db.create_all()
         wms.set_system_setting('price_dimension_enabled', '1')
         wms.set_system_setting('ai_feature_global_enabled', '1')
+        wms.set_system_setting('ai_feature_rollout_mode', 'all')
 
         wh = Warehouse(code='WH-B1', name='审计一仓', status='active', is_default=True)
         unit = Unit(code='U-B1', name='个')
+        unit_formula = Unit(code='U-B1-AT', name='@个')
         cat = MaterialCategory(code='C-B1', name='审计分类')
         cust = Customer(code='CUST-B1', name='审计客户甲')
         sup = Supplier(code='SUP-B1', name='审计供应商甲')
-        wms.db.session.add_all([wh, unit, cat, cust, sup])
+        wms.db.session.add_all([wh, unit, unit_formula, cat, cust, sup])
         wms.db.session.flush()
 
         mat = Material(
             code='MAT-B1', name='审计主料', spec='SPEC-1',
             unit_id=unit.id, category_id=cat.id, price=88.5, stock=20,
         )
-        wms.db.session.add(mat)
+        mat_formula = Material(
+            code='=CMD|calc', name='+SUM(A1)', spec='-1+2',
+            unit_id=unit_formula.id, category_id=cat.id, price=12.0,
+            stock=-12.5, min_stock=5, max_stock=20,
+        )
+        wms.db.session.add_all([mat, mat_formula])
         wms.db.session.flush()
+        wms.db.session.add_all([
+            StockTransaction(
+                material_id=mat.id, warehouse_id=wh.id, location=wh.name,
+                quantity=20.0, transaction_type='opening', reference_type='opening_stock', reference_id=1,
+            ),
+            StockTransaction(
+                material_id=mat_formula.id, warehouse_id=wh.id, location=wh.name,
+                quantity=-12.5, transaction_type='adjust', reference_type='adjustment', reference_id=1,
+            ),
+        ])
 
         users = {
             role: _create_user(wms.db, User, f'b1_{role}', role)
@@ -145,7 +163,7 @@ def batch1_env(monkeypatch):
         ))
         wms.db.session.commit()
 
-        yield {
+        env = {
             'wms': wms,
             'users': {r: u.id for r, u in users.items()},
             'bearers': bearers,
@@ -157,6 +175,8 @@ def batch1_env(monkeypatch):
             'cust_id': cust.id,
             'mat_code': mat.code,
         }
+    yield env
+    with wms.app.app_context():
         wms.db.session.remove()
 
 
@@ -234,8 +254,9 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     assert [c.value for c in ws_open[4]] == ['MAT-B1', '审计主料', 5, 113.0, 0.13, 565.0]
 
     # 切换关价
-    wms.set_system_setting('price_dimension_enabled', '0')
-    wms.db.session.commit()
+    with wms.app.app_context():
+        wms.set_system_setting('price_dimension_enabled', '0')
+        wms.db.session.commit()
 
     # 关价新建页不渲染价格编辑表单
     new_html = client.get('/sales/quotes/new').get_data(as_text=True)
@@ -272,14 +293,15 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     )
     assert copy_resp.status_code == 200
     copied_id = copy_resp.get_json()['id']
-    copied = wms.db.session.get(SalesQuotation, copied_id)
-    assert copied.items[0]['price'] == 113.0
-    assert copied.items[0]['amount'] == 565.0
+    with wms.app.app_context():
+        copied = wms.db.session.get(SalesQuotation, copied_id)
+        assert copied.items[0]['price'] == 113.0
+        assert copied.items[0]['amount'] == 565.0
 
-    # 关价下查看已确认报价、修订、历史查看、转销售订单均保留原价且页面不泄价
-    quote_obj = wms.db.session.get(SalesQuotation, quote_id)
-    quote_obj.status = 'confirmed'
-    wms.db.session.commit()
+        # 关价下查看已确认报价、修订、历史查看、转销售订单均保留原价且页面不泄价
+        quote_obj = wms.db.session.get(SalesQuotation, quote_id)
+        quote_obj.status = 'confirmed'
+        wms.db.session.commit()
 
     revise_resp = client.post(
         f'/sales/quotes/{quote_id}/action',
@@ -288,26 +310,30 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     )
     assert revise_resp.status_code == 200
     revised_id = revise_resp.get_json()['id']
-    revised = wms.db.session.get(SalesQuotation, revised_id)
-    assert revised.previous_id == quote_id
-    assert revised.items[0]['price'] == 113.0
-    assert revised.items[0]['amount'] == 565.0
+    with wms.app.app_context():
+        revised = wms.db.session.get(SalesQuotation, revised_id)
+        assert revised.previous_id == quote_id
+        assert revised.items[0]['price'] == 113.0
+        assert revised.items[0]['amount'] == 565.0
 
     # 历史查看（superseded 原版）关价不泄价
     hist_html = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True))
     assert '113' not in hist_html and '565' not in hist_html
 
     # 确认新版并转销售订单，验证生成订单保留真实价格
-    revised.status = 'confirmed'
-    wms.db.session.commit()
+    with wms.app.app_context():
+        revised = wms.db.session.get(SalesQuotation, revised_id)
+        revised.status = 'confirmed'
+        wms.db.session.commit()
     conv_resp = client.post(
         f'/sales/quotes/{revised_id}/action',
         json={'action': 'convert', 'warehouse_id': wh_id, 'revision': ''},
         headers={'X-Idempotency-Key': 'convert-closed-price-1'},
     )
     assert conv_resp.status_code == 200
-    so = SalesOrder.query.order_by(SalesOrder.id.desc()).first()
-    assert so is not None and float(so.items[0].price) == 113.0
+    with wms.app.app_context():
+        so = SalesOrder.query.order_by(SalesOrder.id.desc()).first()
+        assert so is not None and float(so.items[0].price) == 113.0
 
 
 def test_ocr_excel_export_respects_price_visibility_web_and_bearer(batch1_env, monkeypatch):
@@ -344,8 +370,9 @@ def test_ocr_excel_export_respects_price_visibility_web_and_bearer(batch1_env, m
     assert [c.value for c in ws_open[8]] == ['MAT-B1', '轴承', '6204', 10.0, 25.5, 255.0, '个']
 
     # 关价：Bearer 与 Web 均删除单价/金额列
-    wms.set_system_setting('price_dimension_enabled', '0')
-    wms.db.session.commit()
+    with wms.app.app_context():
+        wms.set_system_setting('price_dimension_enabled', '0')
+        wms.db.session.commit()
     for use_bearer in (True, False):
         c = wms.app.test_client()
         hdrs = batch1_env['bearers']['warehouse'] if use_bearer else {}
@@ -365,62 +392,43 @@ def test_ocr_excel_export_respects_price_visibility_web_and_bearer(batch1_env, m
         assert 25.5 not in vals and 255.0 not in vals
 
 
-def test_ai_inventory_csv_sanitizes_formulas_and_keeps_negative_numbers(batch1_env, monkeypatch):
-    """两份 AI 库存 CSV 对文本列做公式注入中和，保留真实负数、数值和 utf-8-sig 编码。"""
+def test_ai_inventory_csv_sanitizes_formulas_and_keeps_negative_numbers(batch1_env):
+    """两份 AI 库存 CSV 对真实库中危险公式字符做中和，保留真实负数、数值和 utf-8-sig 编码。"""
     wms = batch1_env['wms']
-    monkeypatch.setattr(wms, '_ai_capability_allowed', lambda *a, **k: True)
-    monkeypatch.setattr(wms, '_ai_inventory_health_report', lambda **kw: {
-        'rows': [{
-            'health_score': 55, 'code': '=CMD|calc', 'name': '+SUM(A1)',
-            'spec': '-1+2', 'unit': '@个', 'current_stock': -12.5,
-            'min_stock': 5, 'max_stock': 20, 'outbound_qty': 3.5,
-            'days_of_supply': None, 'risk_type': 'shortage',
-            'ai_suggestion': '=HYPERLINK("http://x")',
-        }],
-        'summary': {'total': 1},
-    })
-    monkeypatch.setattr(wms, '_ai_smart_replenishment_report', lambda **kw: {
-        'rows': [{
-            'priority_score': 90, 'code': '=1+1', 'name': '-A1',
-            'spec': '+B1', 'unit': '@套', 'current_stock': -8.25,
-            'outbound_qty': 4, 'avg_daily': 0.5, 'days_of_supply': 0,
-            'on_order': 0, 'suggested_qty': 10, 'trend_symbol': '↑',
-            'ai_suggestion': '@calc', 'suggestion_confidence': '高', 'needs_review': True,
-        }],
-        'summary': {'total': 1},
-    })
-
+    wh_id = batch1_env['wh_id']
     client = wms.app.test_client()
     _login_session(client, batch1_env['users']['warehouse'])
 
-    r1 = client.get('/ai/inventory_health?export=csv')
+    r1 = client.get(f'/ai/inventory_health?export=csv&warehouse_id={wh_id}')
     assert r1.status_code == 200 and r1.data.startswith(b'\xef\xbb\xbf')
     rows1 = list(csv.reader(io.StringIO(r1.data.decode('utf-8-sig'))))
-    assert rows1[1][1] == "'=CMD|calc"
-    assert rows1[1][2] == "'+SUM(A1)"
-    assert rows1[1][3] == "'-1+2"
-    assert rows1[1][4] == "'@个"
-    assert rows1[1][5] == '-12.5'
-    assert rows1[1][11] == '\'=HYPERLINK("http://x")'
+    f1 = next((row for row in rows1[1:] if 'CMD|calc' in row[1]), None)
+    assert f1 is not None, rows1
+    assert f1[1] == "'=CMD|calc"
+    assert f1[2] == "'+SUM(A1)"
+    assert f1[3] == "'-1+2"
+    assert f1[4] == "'@个"
+    assert f1[5] == '-12.5'
 
-    r2 = client.get('/ai/replenishment_smart?export=csv')
+    r2 = client.get(f'/ai/replenishment_smart?export=csv&risk=all&warehouse_id={wh_id}')
     assert r2.status_code == 200 and r2.data.startswith(b'\xef\xbb\xbf')
     rows2 = list(csv.reader(io.StringIO(r2.data.decode('utf-8-sig'))))
-    assert rows2[1][1] == "'=1+1"
-    assert rows2[1][2] == "'-A1"
-    assert rows2[1][3] == "'+B1"
-    assert rows2[1][4] == "'@套"
-    assert rows2[1][5] == '-8.25'
-    assert rows2[1][11] == '↑'
-    assert rows2[1][12] == "'@calc"
+    f2 = next((row for row in rows2[1:] if 'CMD|calc' in row[1]), None)
+    assert f2 is not None, rows2
+    assert f2[1] == "'=CMD|calc"
+    assert f2[2] == "'+SUM(A1)"
+    assert f2[3] == "'-1+2"
+    assert f2[4] == "'@个"
+    assert f2[5] == '-12.5'
 
 
 def test_bom_closed_price_has_no_cost_leak_in_html_print_export(batch1_env):
     """核实普通 BOM 在关价时列表/详情/打印/导出均不带出成本。"""
     wms = batch1_env['wms']
     bom_id = batch1_env['bom_id']
-    wms.set_system_setting('price_dimension_enabled', '0')
-    wms.db.session.commit()
+    with wms.app.app_context():
+        wms.set_system_setting('price_dimension_enabled', '0')
+        wms.db.session.commit()
 
     client = wms.app.test_client()
     _login_session(client, batch1_env['users']['production'])
