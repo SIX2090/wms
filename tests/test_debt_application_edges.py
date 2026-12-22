@@ -72,7 +72,8 @@ def test_rounded_box():
 def stream(monkeypatch):
     from ai import read_queries
 
-    history = Mock()
+    # 未绑定会话时 record_turn 返回 None，无编号事件。成功绑定及重放另见 test_stream_turn。
+    history = Mock(return_value=None)
     monkeypatch.setattr(wms, '_ai_global_enabled', lambda: True)
     monkeypatch.setattr(wms, '_ai_append_history', history)
     monkeypatch.setattr(wms, 'current_user', SimpleNamespace(id=7, is_authenticated=True))
@@ -128,6 +129,9 @@ def test_business_generate(stream, monkeypatch):
 
 def test_generate(stream, monkeypatch):
     invoke, history = stream
+    # 本例验证意图成功后上游流的终止帧。空意图由 test_ai_context_1222 单独断言终止。
+    classify = Mock(return_value={'intent': 'general_chat', 'params': {}})
+    monkeypatch.setattr(wms, '_ai_call_llm_intent', classify)
     for name, result in {'_ai_should_try_general_chat': True, '_ai_llm_configured': True,
                          '_ai_llm_model': 'synthetic', '_ai_llm_headers': {},
                          '_ai_llm_endpoint': 'https://unit.invalid', '_ai_llm_max_tokens': 100,
@@ -141,6 +145,8 @@ def test_generate(stream, monkeypatch):
     post = Mock(return_value=nullcontext(upstream))
     monkeypatch.setattr(wms, 'safe_ai_post', post)
     assert invoke() == [{'type': 'token', 'content': '收到'}, {'type': 'done', 'content': '收到'}]
+    classify.assert_called_once_with('复核订单')
+    post.assert_called_once()
     assert history.call_args.args == (7, 'assistant', '收到')
     assert post.call_args.kwargs['stream'] and post.call_args.kwargs['timeout'] >= 10
 
