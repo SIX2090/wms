@@ -273,12 +273,9 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "func.min(sub.c.order_no)" not in price_sql_body
 
     # A9 anchor: directly exercise _apply_mixed_unit_summary
-    _, mixed_src = _get_func(APP_PY, "_apply_mixed_unit_summary")
     sys.path.insert(0, str(ROOT / "app"))
     try:
-        ns: dict = {}
-        exec(compile(mixed_src, str(APP_PY), "exec"), ns)
-        fn = ns["_apply_mixed_unit_summary"]
+        from services.report_quantity_units import _apply_mixed_unit_summary as fn
         s_single = fn({"count": 2, "quantity": 10.0, "amount": 100.0}, {"个": 10.0})
         assert s_single == {"count": 2, "quantity": 10.0, "amount": 100.0}
         s_mixed = fn({"count": 2, "quantity": 15.0, "amount": 100.0}, {"个": 10.0, "箱": 5.0})

@@ -10,6 +10,14 @@ def format_quantities(quantities):
     return ' / '.join(parts) or '0'
 
 
+def _apply_mixed_unit_summary(summary, unit_totals):
+    """跨单位时不把不同单位数量强行相加，改为分单位展示（单一单位保持原数字口径）。"""
+    if len(unit_totals) > 1:
+        summary['quantity'] = None
+        summary['quantity_text'] = format_quantities(unit_totals)
+    return summary
+
+
 def order_quantity_units(source, order_key, item, selected_ids, page_ids, columns, field, summary, metric):
     """Label a single-unit column or return unit-specific text for the visible orders."""
     from db import db

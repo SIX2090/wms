@@ -17759,6 +17759,7 @@ def build_report_dashboard_context(warehouse):
     return stats, chart_data
 
 from services.report_filters import _hide_report_prices, _parse_positive_int, _safe_float, _statement_scope_ready
+from services.report_quantity_units import _apply_mixed_unit_summary
 
 def _parse_date_arg(name):
     value = (request.args.get(name) or '').strip()
@@ -19549,14 +19550,6 @@ def _build_purchase_summary_row(bucket):
         'avg_price': None if mixed_units else (round_to_2_decimals(amount / quantity) if quantity else 0),
         'last_purchase_date': bucket['last_purchase_date'].isoformat() if bucket.get('last_purchase_date') else '',
     }
-
-def _apply_mixed_unit_summary(summary, unit_totals):
-    """跨单位时不把不同单位数量强行相加，改为分单位展示（单一单位保持原数字口径）。"""
-    if len(unit_totals) > 1:
-        from services.report_quantity_units import format_quantities
-        summary['quantity'] = None
-        summary['quantity_text'] = format_quantities(unit_totals)
-    return summary
 
 def _build_supplier_purchase_summary_report(filters, exec_rows=None):
     rows_by_supplier = {}
