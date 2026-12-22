@@ -567,7 +567,7 @@ def register_mobile_routes(
         from services.document_stock_audit import stage_stock_document_snapshot
         from services.warehouse_stock_service import apply_stock_delta
         from pydantic import BaseModel, Field, field_validator
-        from routes.print_queue import enqueue_auto_print_job
+        from services.print_dispatch import enqueue_auto_print_job
 
         # A8：提交参数用 pydantic 输入校验，避免数据类型 BUG / 字段漂移。
         # 仅校验核心必填字段（mode/code）；其余业务字段（quantity/target/
@@ -1249,7 +1249,7 @@ def register_mobile_routes(
         except Exception as exc:
             return jsonify({'status': 'error', 'success': False, 'msg': f'参数校验失败：{exc}'}), 400
 
-        from routes.print_queue import enqueue_auto_print_job
+        from services.print_dispatch import enqueue_auto_print_job
         from services.document_edit_guard import HEADER as DOC_REV_HEADER, verify_document_revision
         actor = current_user if current_user.is_authenticated else get_bearer_user()
         auto_requisition = None

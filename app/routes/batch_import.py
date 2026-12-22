@@ -50,8 +50,9 @@ from utils import (
 )
 
 
-IN_ORDER_IMPORT_TYPES = ('采购入库', '产品入库', '其他入库')
-OUT_ORDER_IMPORT_TYPES = ('领料单', '其他出库')
+from services.batch_expiry import (
+    IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES, _parse_item_expiry_date,
+)
 
 
 def _import_type_conflict(ws, col_map, expected):
@@ -701,7 +702,6 @@ def register_batch_import_routes(app):
                     skip += 1
                     skip_details.append(f'第{row_idx}行：单据编号为空')
                     continue
-                from routes.in_order import _parse_item_expiry_date
                 expiry_raw = row[col_map['expiry_date']] if 'expiry_date' in col_map and col_map['expiry_date'] < len(row) else None
                 _, expiry_error = _parse_item_expiry_date(expiry_raw)
                 normalized_batch_no, batch_error = resolve_document_batch_no(get_val('batch_no'))
@@ -930,8 +930,6 @@ def register_batch_import_routes(app):
                     )
                     # P0 批次/有效期捕获：与 Web 录入共用同一解析器，保证
                     # 「Excel 导入」与「页面粘贴」两种口径完全一致。
-                    # 延迟导入：routes.in_order 模块级只依赖 flask/db/utils，不触发循环导入。
-                    from routes.in_order import _parse_item_expiry_date
                     # P0 批次/有效期捕获：Excel 单元格取原始值（openpyxl 可能给
                     # datetime/date 对象），文本写法再走统一解析器。
                     batch_no = normalized_batch_no

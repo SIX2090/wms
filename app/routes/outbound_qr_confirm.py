@@ -515,7 +515,7 @@ def register_outbound_qr_confirm_routes(app, *, bindings: NativeApiBindings):
         from services.warehouse_validation import validate_inventory_warehouse
         from models.documents import OutboundConfirmToken
         from rate_limit import is_rate_limited, record_failure
-        from routes.print_queue import enqueue_auto_print_job
+        from services.print_dispatch import enqueue_auto_print_job
         from services.document_stock_audit import stage_stock_document_snapshot
         from services.web_document_idempotency import begin_native_document_write
         from services.outbound_qr_confirm import (

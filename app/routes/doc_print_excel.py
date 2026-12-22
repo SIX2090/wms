@@ -29,7 +29,7 @@ from doc_print_excel import (
     TABLE_EXCEL_PRINT_TYPES,
     render_doc_excel_print,
 )
-from routes.purchase_order import purchase_order_read_required
+from services.purchase_order_access import purchase_order_read_required
 from services.print_registry import DOC_PRINT_ROLE_MAP, DOC_ROUTE_MODELS as _DOC_ROUTE_MODELS, resolve_print_model
 from utils import require_role
 

@@ -1433,6 +1433,7 @@ def register_out_order_routes(app):
                                              or original.source_sales_order_item_id != preserved_source_id):
                     original = None
                 quantity = parse_float_value(submitted_item.get('quantity'), 0)
+                source = None
                 if preserved_source_id:
                     source = db.session.get(SalesOrderItem, preserved_source_id)
                     if not source:
@@ -1540,7 +1541,7 @@ def register_out_order_routes(app):
                     user_contract_id=line_cid,
                 )
                 if preserved_source_id:
-                    source_line = db.session.get(SalesOrderItem, preserved_source_id)
+                    source_line = source
                     if not source_line or source_line.material_id != material.id:
                         db.session.rollback()
                         return api_error('原销售订单明细与出库物料不一致，请刷新核对')

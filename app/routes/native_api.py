@@ -1097,7 +1097,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             normalize_mobile_inbound_business_type,
             resolve_mobile_inbound_purpose,
         )
-        from routes.print_queue import enqueue_auto_print_job
+        from services.print_dispatch import enqueue_auto_print_job
         payload = request.get_json(silent=True) or {}
         parsed, error = parse_api_lines(payload)
         if error:
@@ -1376,7 +1376,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             normalize_mobile_outbound_type,
             validate_direct_fallback_reason,
         )
-        from routes.print_queue import enqueue_auto_print_job
+        from services.print_dispatch import enqueue_auto_print_job
         from pydantic import ValidationError
         from request_input import json_object_body
         from services.route_inputs import MobileOutboundInput

@@ -660,7 +660,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             warehouse_id=warehouse_id,
             reference_type=reference_type or '',
             reference_id=reference_id or 0,
-            operator_id=operator_id if operator_id is not None else (current_user.id if current_user.is_authenticated else None),
+            operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
             remark=remark or ''
         ))
     return True, '', mat
@@ -700,7 +700,7 @@ def add_stock(material, quantity, transaction_type=None, reference_type=None, re
             warehouse_id=warehouse_id,
             reference_type=reference_type or '',
             reference_id=reference_id or 0,
-            operator_id=operator_id if operator_id is not None else (current_user.id if current_user.is_authenticated else None),
+            operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
             remark=remark or ''
         )
         db.session.add(transaction)
@@ -920,7 +920,7 @@ def add_stock_transaction(material, quantity, transaction_type, reference_type=N
         warehouse_id=resolve_inventory_warehouse_id(warehouse),
         reference_type=reference_type or '',
         reference_id=reference_id or 0,
-        operator_id=operator_id if operator_id is not None else (current_user.id if current_user.is_authenticated else None),
+        operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
         remark=remark or ''
     ))
 

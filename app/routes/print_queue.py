@@ -233,49 +233,9 @@ def _claim_pending_job(PrintJob, workstation_id=None):
     return db.session.get(PrintJob, candidate.id)
 
 
-def _resolve_print_route(job_type, warehouse_name, include_unavailable=False):
-    from services.warehouse_identity import resolve_warehouse_text
-    warehouse = None
-    if warehouse_name:
-        warehouse = resolve_warehouse_text(warehouse_name, strict=True)
-    rules = PrintRouteRule.query.filter_by(business_event=job_type, enabled=True).order_by(
-        PrintRouteRule.priority.asc(), PrintRouteRule.id.asc()).all()
-    matching_rules = [rule for rule in rules if (
-        rule.warehouse_id is None or (warehouse and rule.warehouse_id == warehouse.id))]
-    if include_unavailable:
-        return matching_rules[0] if matching_rules else None
-    for rule in matching_rules:
-        if (workstation_is_online(rule.workstation)
-                and rule.printer.enabled and rule.printer.status == 'online'):
-            return rule
-    return None
-
-
-def _resolve_job_assignment(job_type, warehouse_name):
-    """解析打印任务派发目标，返回 dict(workstation_id, printer_id, route_rule_id)。
-
-    优先级（SERVER-AUTOPRINT-01）：
-      1. 匹配且在线的路由规则 → 定向到规则指定工作站/打印机
-      2. 匹配但离线/不可用的路由规则 → 仍定向到该工作站（等其上线补打，
-         不降级到别处，保证专用打印机场景不串台）
-      3. 无任何规则 → 内置本机打印代理可用（在线 + 有可用打印机）时兜底到内置
-         工作站，实现「零配置开箱即自动打印」
-      4. 以上都不满足 → 非定向（workstation_id=None），由网页打印工作站认领
-    """
-    route = _resolve_print_route(job_type, warehouse_name)
-    if route:
-        return {'workstation_id': route.workstation_id,
-                'printer_id': route.printer_id, 'route_rule_id': route.id}
-    offline_route = _resolve_print_route(job_type, warehouse_name, include_unavailable=True)
-    if offline_route:
-        return {'workstation_id': offline_route.workstation_id,
-                'printer_id': offline_route.printer_id, 'route_rule_id': offline_route.id}
-    from services.print_workstation import builtin_local_assignment
-    builtin = builtin_local_assignment()
-    if builtin:
-        return {'workstation_id': builtin[0], 'printer_id': builtin[1],
-                'route_rule_id': None}
-    return {'workstation_id': None, 'printer_id': None, 'route_rule_id': None}
+from services.print_dispatch import (
+    _resolve_job_assignment, _resolve_print_route, enqueue_auto_print_job,
+)
 
 
 def sync_workstation_printers(ws, printers):
@@ -453,53 +413,7 @@ def _job_tspl_view(job):
     return {'print_method': 'html', 'payload': None}
 
 
-def enqueue_auto_print_job(job_type, target_id, warehouse_name, target_ids=None,
-                           copies=1, created_by=None, source_event='auto'):
-    """扫码/手工入库出库成功后自动创建打印任务，供桌面打印工作站或定向代理出纸。
-
-    - 有匹配路由规则且目标工作站/打印机在线时：创建「定向」任务（workstation_id /
-      printer_id / route_rule_id 指向指定工作站），由该工作站的打印代理或专属队列
-      （/print_queue/workstations/<id>/next）认领。
-    - 无匹配路由规则（未配置，或目标工作站/打印机不在线）时：回退创建「未定向」任务
-      （workstation_id=None），任意桌面打印工作站（/print_queue/next）即可认领并自动
-      出纸，满足「手机提交 → 本地电脑自动打印、仅需两端同时登录」的轻量场景。
-      SERVER-AUTOPRINT-01：无任何规则时若内置本机打印代理在线且有可用打印机，
-      优先兜底定向到内置代理（零配置自动打印），再退化为未定向任务。
-    - 任务始终创建，不阻塞业务操作；由调用方同一事务提交，保证单据与打印任务原子写入。
-    - BUG-2026-09-16-008：「提交后自动打印」总开关关闭时直接返回 None 不建
-      任务（全部调用点均不使用返回值，业务单据照常提交）；手动打印不受影响。
-    """
-    if not auto_print_on_submit_enabled():
-        return None
-    from datetime import datetime, timedelta
-    recent_cutoff = datetime.now() - timedelta(seconds=60)
-    existing_auto = PrintJob.query.filter(
-        PrintJob.job_type == job_type,
-        PrintJob.target_id == target_id,
-        PrintJob.target_ids == target_ids,
-        PrintJob.copies == copies,
-        PrintJob.status == 'pending',
-        PrintJob.source_event == source_event,
-        PrintJob.created_at >= recent_cutoff,
-    ).order_by(PrintJob.id.desc()).first()
-    if existing_auto is not None:
-        return existing_auto
-    assignment = _resolve_job_assignment(job_type, warehouse_name)
-    job = PrintJob(
-        job_type=job_type,
-        target_id=target_id,
-        target_ids=target_ids,
-        copies=copies,
-        status='pending',
-        created_by=created_by,
-        workstation_id=assignment['workstation_id'],
-        printer_id=assignment['printer_id'],
-        route_rule_id=assignment['route_rule_id'],
-        source_event=source_event,
-    )
-    db.session.add(job)
-    db.session.flush()
-    return job
+# enqueue_auto_print_job 已统一下沉至 services.print_dispatch，上方重导出保持历史兼容。
 
 
 def _workstation_from_token():

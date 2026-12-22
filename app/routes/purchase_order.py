@@ -73,7 +73,7 @@ from utils import (
 )
 
 
-purchase_order_read_required = require_role('warehouse', 'purchase')
+from services.purchase_order_access import can_read_purchase_order, purchase_order_read_required
 _PURCHASE_ORDER_SORT_FIELDS = {'order_no', 'date', 'expected_date', 'status', 'created_at', 'total_amount'}
 _PURCHASE_ORDER_STATUS_FILTERS = ('pending', 'partial', 'completed', 'closed', 'open', 'overdue')
 

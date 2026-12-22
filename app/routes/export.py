@@ -18,7 +18,7 @@ import io
 from flask import abort, request, send_file
 from flask_login import current_user, login_required
 
-from routes.batch_import import IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES
+from services.batch_expiry import IN_ORDER_IMPORT_TYPES, OUT_ORDER_IMPORT_TYPES
 from services.price_visibility import PricePurpose, can_expose_price
 from utils import require_role
 

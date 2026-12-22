@@ -9,7 +9,7 @@ from flask_login import current_user, login_required
 from werkzeug.exceptions import HTTPException
 
 from services.print_registry import DOC_PRINT_ROLE_MAP
-from routes.purchase_order import purchase_order_read_required
+from services.purchase_order_access import can_read_purchase_order, purchase_order_read_required
 from services.print_registry import PRINT_DOC_SPECS, doc_url_prefix, get_doc_number, print_doc_options_url, resolve_print_model
 from utils import require_role
 
@@ -75,7 +75,7 @@ def _print_context(code, oid):
     records = []
     if is_sales_out:
         try:
-            from routes.out_order import get_out_order_box_numbers
+            from services.document_detail import get_out_order_box_numbers
             result['has_box_numbers'] = bool(get_out_order_box_numbers(order))
         except Exception:
             result['has_box_numbers'] = False
@@ -280,7 +280,6 @@ def _check_generic_print_role(code):
     if role == 'admin':
         return
     if code == 'purchase_order':
-        from routes.purchase_order import can_read_purchase_order
         if not can_read_purchase_order(current_user):
             abort(403)
         return
