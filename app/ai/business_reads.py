@@ -4,12 +4,14 @@ import re
 
 from flask import url_for
 
-from ai.read_queries import _app, _mark_live_read, _movement_materials, _number, _warehouse, is_purchase_arrival_query
+from ai.read_queries import (_app, _attributes, _canonical_spec, _mark_live_read, _movement_materials,
+                             _named_materials, _number, _warehouse, is_purchase_arrival_query)
 from ai.legacy import report_prices_visible
 
 
 _IDLE = re.compile(r'呆料|呆滞|死库存|慢动销|滞销|库存积压|积压(?:库存|物料|材料)|长期未出库|(?:天|个月)(?:没(?:有)?|未|无)(?:发生)?出库')
-_FOLLOW = re.compile(r'^(?:只看|其中|那|换成|超过|改成|改为|按仓|分仓|导出|全仓|只查)')
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-FILTER
+_FOLLOW = re.compile(r'^(?:.{1,20}仓(?:库)?[A-Za-z0-9]*呢[？?。]?$|只看|其中|那|换成|超过|改成|改为|按仓|分仓|导出|全仓|只查)')
 _ACTION = re.compile(r'生成|开单(?!日期)|创建|登记|新增|制单|修改|通知|删除|下推|草稿|如何|怎么')
 _DAYS = re.compile(r'(超过|大于|至少|满)?\s*(\d+)\s*天')
 
@@ -79,17 +81,22 @@ def _idle_response(turns):
         if wh:
             warehouse = wh
         subset = _movement_materials(_DAYS.sub('', subject), wh)
-        if subset is None and not periods:
-            # 明确限定了品类时允许档案带品牌前缀。无匹配不能扩大为全仓所有品类。
-            short = subject
+        if subset is None and re.search('呆料|呆滞', subject):
+            # 去掉时间和提问措辞后，再按档案中的品类、颜色及规格筛选。
+            short = _DAYS.sub('', subject).replace('是不是', '')
             if wh:
                 short = short.replace(wh.name, '').replace(wh.code or '', '')
-            match = re.fullmatch(
-                r'(?:请问|查询|查一下|只看|其中)?(.+?)(?:有多少(?:种)?|有哪些|是不是|是否为|属于|的)'
-                r'(?:呆料|呆滞(?:物料|料|库存)?)[吗呢？?。]*', short)
-            if match and not re.fullmatch(r'(?:现在|目前|有多少|多少种|多少|有哪些|有什么|哪些|是|有|请问|查询|查一下|只看|其中|当前|仓库|全部|一共|总共|库存|物料|材料|库里|还|里|内|中|的)+', match[1]):
-                subset = w.Material.query.filter(
-                    w.Material.name.contains(match[1], autoescape=True)).order_by(w.Material.code).all()
+            short = re.sub(r'(?:没有|没|无|未)(?:发生)?出库|呆料|呆滞(?:物料|料|库存)?', '', short)
+            filler = (r'请问|查询|查一下|查看|只查|只看|其中|现在|目前|多少种?|几种|什么|哪些|'
+                      r'分析|统计|明细|清单|报表|汇总|列出|导出|总数|换成|改成|改为|'
+                      r'是否为|属于|当前|仓库|全部|一共|总共|库存|物料|材料|库里|[有的是还里内中吗呢？?。，,\s]')
+            short = re.sub(r'^(?:' + filler + r')+', '', short)
+            short = re.sub(r'(?:' + filler + r')+$', '', short)
+            if short:
+                attrs, name = _attributes(_canonical_spec(short))
+                term = name.strip(' 的')
+                if term or attrs:
+                    subset = _named_materials(short, category=term) if term else []
         if subset == []:
             return w._ai_json_response('未找到指定物料，请核对编码、名称和规格。')
         if subset:

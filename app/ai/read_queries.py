@@ -698,14 +698,14 @@ def _arrival_subject(text):
     return term
 
 
-def _named_materials(text):
+def _named_materials(text, *, category=''):
     w = _app()
     # 全称优先；只出现通用名称时同时检索带品牌前缀的物料。
     matches = [n for n, in w.db.session.query(w.Material.name).distinct()
                if n and len(n) > 1 and n in text]
     if not matches:
         # 仅从明确的问句中提取缺少独立档案的品类，不把普通对话当物料。
-        term = _arrival_subject(text)
+        term = category or _arrival_subject(text)
         if not term:
             return None
         matches = [term]
@@ -947,9 +947,10 @@ def _period_query(message, intent_payload=None):
     if re.search(r'流水|变动|生成|新增|创建|制作|如何|怎么|为什么|操作步骤|单号|PO\d', message, re.I):
         return None
     periods = set(_QUERY_PERIOD.findall(message))
-    if re.search('明天|明日', message) and re.search('采购单|采购订单', message):
-        periods.add('明天')
-    if len(periods) > 1 and (re.search('入库|出库|领料|采购单|采购订单', message) or is_purchase_arrival_query(message)):
+    # 预计交期也要检查多日期，不能只取命中的第一个日期。
+    tomorrow = bool(re.search('明天|明日', message))
+    if len(periods) + tomorrow > 1 and (re.search('入库|出库|领料|采购单|采购订单|到货|待收货', message)
+                                       or is_purchase_arrival_query(message)):
         return w._ai_json_response('检测到多个时间段，请按日期分别查询。')
     purchases = _pending_purchases(message)
     if purchases is not None:
@@ -1008,6 +1009,14 @@ def read_query_response(message, context=None, history=None, intent_payload=None
                         'intent': 'query_material', 'params': {'warehouse': wh.name, 'keyword': ''}}, context)
     # 模型选择咨询时不要抢答 SOP、菜单和默认报表。明确的库存事实仍须查账。
     if (intent_payload or {}).get('intent') == 'general_chat':
+        # 模型已返回分类。明确询问实时事实时必须查授权记录，不能用闲聊编数量。
+        from ai.business_reads import _idle_response, _idle_turns
+        if not re.search('怎么|如何|为什么|什么意思|是什么|定义|流程|步骤|建议|生成|通知|草稿', message):
+            if is_purchase_arrival_query(message):
+                return _period_query(message, intent_payload)
+            turns = _idle_turns(message, history)
+            if turns and (len(turns) > 1 or re.search('多少|哪些|几种|几条|明细|查询|统计', message)):
+                return _idle_response(turns)
         if re.search('库存|存量|还剩多少|有多少', message):
             return _stock_response(message, history)
         return None

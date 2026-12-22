@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-FILTER -->
+2026-12-22 WMS-AI-THINK-001-FIX-FILTER，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-009。呆滞料组合筛选和换仓追问，采购多日期提示及模型分类为闲聊时的事实核对。入口 tests/test_ai_filters_1222.py。目标 CI、生产和真实模型问答分别核实。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-CATALOG -->
 2026-12-22 WMS-AI-THINK-001-FIX-CATALOG，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-008。报表入口按报表中心的卡片范围和顺序列示，按完整标题校验权限，保留物料收发存子视图。六角色对照入口 tests/test_ai_report_center_1222.py。工程验收以目标 CI 和月度完成记录为准。
 
