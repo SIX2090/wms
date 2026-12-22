@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-SUPPLY -->
+2026-12-22 WMS-AI-THINK-001-FIX-SUPPLY，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-003。智能补货与库存预警核对同一仓库的确认待收和未下推请购量。保持全仓查询、价格权限、人工确认和草稿边界。回归入口 tests/test_replenishment_warehouse_1222.py。工程完成以月度完成记录及对应提交 CI 为准，生产与外部模型单独验收。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-CONTRACT -->
 2026-12-21 WMS-AI-THINK-001-FIX-CONTRACT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-21-014。统一 AI 请求契约与限流、收紧资源归属与接口目录、区分失败与空查询、修复助手反馈及清空操作。回归入口 tests/test_ai_contract_1221.py 和 tests/test_ai_shell_transport_runtime.py，验证边界见 docs/audit/2026-12-21-ai-contract.md。目标提交 CI、生产与真实模型分别验收，未记为完成。
 

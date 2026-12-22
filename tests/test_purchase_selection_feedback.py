@@ -40,7 +40,7 @@ def execute(action, scenario):
     payload = {'action': action, 'scenario': scenario, 'source': function(SOURCE.read_text(encoding='utf-8'), action),
                'api': (ROOT / 'app/static/js/api.js').read_text(encoding='utf-8')}
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);let messages=[],alerts=0,focused='',calls=[],removed=false,lines=[],header=null;
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));let messages=[],alerts=0,focused='',calls=[],removed=false,lines=[],header=null;
 function input(id,value){return {value,focus(){focused=id;},getAttribute:()=> '5'};}
 const qty=input('quantity',p.scenario==='zero'?'0':p.scenario==='nan'?'abc':p.scenario==='over'?'6':'2');
 const selected={dataset:{itemId:'11'},focus(){focused='selection';},closest:()=>({querySelector:()=>qty})};
@@ -62,7 +62,8 @@ else if(p.action==='applyPurchaseOrderSelectionToForm'){
  if(p.scenario==='valid')assert.equal(ctx.location.href,'/in_order/9');else {assert.equal(ctx.location.href,'original');assert.equal(messages.length,1);assert.equal(messages[0].t,'danger');assert(messages[0].m.includes(p.scenario==='network'?'offline':'fixture failure'));}}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
-    result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True, text=True, encoding='utf-8', timeout=20)
+    # Windows 的命令行长度有限，通过标准输入完整传送页面脚本。
+    result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

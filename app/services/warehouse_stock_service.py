@@ -1280,6 +1280,34 @@ def apply_opening_balance(material, quantity, *, warehouse=None, location=None,
     return True, ''
 
 
+def _transfer_ledger_differences(aliases):
+    """逐单、物料、仓库比较净调拨。反提交双方抵消，缺仓的旧单只标为待核。"""
+    from sqlalchemy import func, literal, select, union_all
+    from models.documents import TransferOrder, TransferOrderItem
+    from models.inventory import StockTransaction
+
+    # 用实际减应有。不能只检查已有流水，否则整对漏记也会通过。
+    legs = [select(StockTransaction.reference_id.label('doc'), StockTransaction.material_id.label('mid'),
+                   StockTransaction.warehouse_id.label('wid'), StockTransaction.quantity.label('delta'))
+            .where(StockTransaction.reference_type == 'transfer')]
+    for field, sign in ((TransferOrder.from_warehouse, 1), (TransferOrder.to_warehouse, -1)):
+        legs.append(select(TransferOrder.id, TransferOrderItem.material_id, aliases.c.warehouse_id,
+                           sign * TransferOrderItem.quantity)
+                    .select_from(TransferOrder)
+                    .join(TransferOrderItem, TransferOrderItem.transfer_order_id == TransferOrder.id)
+                    .outerjoin(aliases, aliases.c.alias == func.trim(field))
+                    .where(TransferOrder.status == 'completed'))
+    legs = union_all(*legs).cte()
+    by_warehouse = (select(legs.c.doc, legs.c.mid, legs.c.wid, func.sum(legs.c.delta).label('delta'),
+                           func.count(legs.c.wid).over(partition_by=(legs.c.doc, legs.c.mid)).label('assigned'),
+                           func.count().over(partition_by=(legs.c.doc, legs.c.mid)).label('total'))
+                    .group_by(legs.c.doc, legs.c.mid, legs.c.wid).cte())
+    d = by_warehouse.c
+    return (select(d.mid, literal('transfer'), d.wid, d.delta, d.doc, TransferOrder.transfer_no, literal(None))
+            .select_from(by_warehouse).outerjoin(TransferOrder, TransferOrder.id == d.doc)
+            .where(d.wid.is_(None) | ((d.assigned == d.total) & (func.abs(d.delta) > LEDGER_EPS))))
+
+
 def _warehouse_source_ledger_differences():
     """Locate warehouse differences and legacy attribution that needs review."""
     from sqlalchemy import String, case, cast, func, literal, or_, select, union_all
@@ -1317,7 +1345,7 @@ def _warehouse_source_ledger_differences():
                            StockTransaction.reference_id, StockTransaction.warehouse_id, legacy_location)
                  .having(func.abs(func.sum(StockTransaction.quantity)) > STOCK_COMPARE_EPSILON).cte())
     owners = legacy_warehouse_location_owners().cte()
-    checks = []
+    checks = [_transfer_ledger_differences(aliases)]
     for kind, (model, number) in sources.items():
         source = (movements.join(model, model.id == movements.c.reference_id)
                   .join(aliases, aliases.c.alias == func.trim(model.warehouse)))
@@ -1361,7 +1389,7 @@ def inventory_reconciliation_summary():
     data = union_all(*parts).subquery()
     rows = db.session.execute(select(data).order_by(data.c.id))
     global_diff = bin_diff = warehouse_diff = source_diff = unassigned = 0
-    legacy_unknown = legacy_conflicts = 0
+    legacy_unknown = legacy_conflicts = transfer_unknown = 0
     examples = []
     prec = LEDGER_QUANTITY_DECIMALS
     for mid, group in groupby(rows, key=itemgetter(0)):
@@ -1375,6 +1403,16 @@ def inventory_reconciliation_summary():
                     unassigned += count
             elif kind == 'bin':
                 bins[wid] = quantity or 0
+            elif kind == 'transfer':
+                label = material_code or f'ID {count}'
+                if wid is None:
+                    transfer_unknown += 1
+                    note = '调拨仓库归属待核'
+                else:
+                    source_diff += 1
+                    note = f'仓库ID {wid} 调拨流水与单据差额 {quantity:g}'
+                if len(examples) + len(source_examples) < 10:
+                    source_examples.append(f'调拨单 {label} {note}')
             elif old_location is not None:
                 if wid is None:
                     legacy_unknown += 1
@@ -1408,14 +1446,16 @@ def inventory_reconciliation_summary():
                     if len(examples) < 10:
                         examples.append(f'{code} 仓库ID {wid} 流水 {txn_qty:.{prec}f} / 库位 {bin_qty:.{prec}f}')
     if global_diff or bin_diff or warehouse_diff or source_diff:
-        status = '发现差异'
-    elif unassigned:
+        status = '发现差异，调拨仓库归属待核' if transfer_unknown else '发现差异'
+    elif unassigned or transfer_unknown:
         status = '数量相符，仓库归属待核'
     else:
         status = '数量相符'
     scope = f'总账与库位差异 {bin_diff}，仓库分布差异 {warehouse_diff}' if use_bins else '库位核对关闭'
     summary = (f'总账与流水差异 {global_diff}，{scope}。流水与来源单据仓库不一致 {source_diff} 组。'
                f'仓库外键为空的流水 {unassigned} 条。')
+    if transfer_unknown:
+        summary += f' 调拨仓库归属待核 {transfer_unknown} 组。'
     if legacy_unknown or legacy_conflicts:
         summary += (f' 旧位置无法唯一归仓 {legacy_unknown} 组，'
                     f'旧位置与来源单据仓库冲突 {legacy_conflicts} 组。')

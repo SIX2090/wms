@@ -35,7 +35,7 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
         cls.env=dict(Counter=Counter,date=date,datetime=datetime,Decimal=Decimal,InvalidOperation=InvalidOperation,
             ROUND_HALF_UP=ROUND_HALF_UP,localcontext=localcontext,json=json,math=math,
             api_error=lambda msg,status=400:({'status':'error','msg':msg},status),jsonify=lambda x:x,
-            ValidationError=type('ValidationError',(Exception,),{}),log_operation=lambda *args:None,
+            ValidationError=type('ValidationError',(Exception,),{}),
             generate_order_no=lambda *args:'PR-SYN-NEW',
             resolve_purchase_request_line_fields=lambda row:NS(contract_no=None,project_name=None,remark=row.get('remark','')),
             purchase_request_item_data_has_material=lambda row:isinstance(row,dict) and bool(row.get('material_id') or row.get('material_code') or row.get('material_name')))
@@ -95,11 +95,20 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
             if row is self.order:return
             if row.id is None:row.id=self.nextid;self.nextid+=1;self.order.items.append(row)
         def rollback():self.order.__dict__.clear();self.order.__dict__.update(deepcopy(self.before))
-        def commit():self.commits+=1
+        staged_logs = []
+
+        def log_operation(action, content, kind, ident, *, commit):
+            self.assertIs(commit, False)
+            staged_logs.append((action, kind, ident))
+
+        def commit():
+            self.assertEqual(staged_logs, [('保存采购申请单', 'purchase_request', self.order.id)])
+            staged_logs.clear()
+            self.commits += 1
         # SQL shape remains real; this explicitly fake field only emulates .in_.
         class Field:
             def in_(field,values):return tuple(values)
-        self.env.update(PurchaseRequest=Order,PurchaseRequestItem=Item,Material=material_model,Supplier=supplier_model,
+        self.env.update(log_operation=log_operation,PurchaseRequest=Order,PurchaseRequestItem=Item,Material=material_model,Supplier=supplier_model,
             PurchaseOrder=NS(query=Query()),PurchaseOrderItem=NS(query=Query(),purchase_request_item_id=Field()),
             request=NS(get_json=lambda **kw:self.payload,form={}),g=NS(document_edit_guard=True),
             stage_document_response=lambda x:None,app=NS(logger=NS(error=deny)),

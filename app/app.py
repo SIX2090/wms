@@ -15512,15 +15512,7 @@ def _ai_purchase_replenishment_candidates(limit=20):
     # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
     open_po_qty = get_purchase_in_transit_by_material(material_ids)
 
-    pending_request_ids = set()
-    request_rows = db.session.query(PurchaseRequestItem.material_id).join(
-        PurchaseRequest, PurchaseRequestItem.purchase_request_id == PurchaseRequest.id
-    ).filter(
-        PurchaseRequestItem.material_id.in_(material_ids),
-        PurchaseRequest.status.in_(('pending', 'approved')),
-    ).all()
-    for row in request_rows:
-        pending_request_ids.add(row[0])
+    pending_request_ids = set(_ai_pending_request_qty_by_material(material_ids))
 
     candidates = []
     skipped = []
@@ -15796,23 +15788,9 @@ def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
 
 
 def _ai_pending_request_qty_by_material(material_ids):
-    """返回 {material_id: 待审/已批采购申请数量}，消灭布尔掩码掩盖大缺口。"""
-    if not material_ids:
-        return {}
-    rows = db.session.query(
-        PurchaseRequestItem.material_id,
-        func.coalesce(func.sum(PurchaseRequestItem.quantity), 0),
-    ).join(
-        PurchaseRequest, PurchaseRequestItem.purchase_request_id == PurchaseRequest.id
-    ).filter(
-        PurchaseRequestItem.material_id.in_(list(material_ids)),
-        PurchaseRequest.status.in_(('pending', 'approved')),
-    ).group_by(PurchaseRequestItem.material_id).all()
-    return {
-        mid: round_to_2_decimals(float(qty or 0))
-        for mid, qty in rows
-        if float(qty or 0) > STOCK_COMPARE_EPSILON
-    }
+    """仅保留仍有未转单余额的申请，已下推部分由采购待收覆盖。"""
+    from services.inventory_replenishment import unplaced_request_quantities
+    return unplaced_request_quantities(set(material_ids), None) if material_ids else {}
 
 
 def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
@@ -15880,8 +15858,9 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
     trend_half = max(min(days // 2, 15), 3)
     recent_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=0, warehouse=warehouse)
     prior_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=trend_half, warehouse=warehouse)
-    on_order = get_purchase_in_transit_by_material(material_ids)
-    pending_request_qty_map = _ai_pending_request_qty_by_material(material_ids)
+    # WMS-AI-THINK-001-FIX-SUPPLY：与库存预警共用逐行未收、未转单余量及仓库归属。
+    from services.inventory_replenishment import get_material_in_transit_quantities
+    supply = get_material_in_transit_quantities(material_ids, warehouse=warehouse)
     sales_committed_map = _ai_sales_committed_qty_by_material(material_ids, warehouse=warehouse)
 
     rows = []
@@ -15895,8 +15874,9 @@ def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_ac
         min_stock = round_to_2_decimals(material.min_stock or 0)
         reorder_point = round_to_2_decimals(material.reorder_point or 0)
         max_stock = round_to_2_decimals(material.max_stock or 0)
-        on_order_qty = round_to_2_decimals(on_order.get(material.id, 0) or 0)
-        pending_req_qty = round_to_2_decimals(pending_request_qty_map.get(material.id, 0) or 0)
+        transit = supply.get(material.id, {})
+        on_order_qty = transit.get('po_qty', 0)
+        pending_req_qty = transit.get('pr_qty', 0)
         sales_committed_qty = round_to_2_decimals(sales_committed_map.get(material.id, 0) or 0)
         has_pending_request = pending_req_qty > STOCK_COMPARE_EPSILON
 

@@ -86,7 +86,7 @@ def purchase_followup_supply(material_ids, warehouse):
 def work_order_purchase_followup(warehouse):
     """Build live material commitments for open work orders issuing from this warehouse."""
     from sqlalchemy.orm import joinedload, selectinload
-    from services.inventory_replenishment import get_material_in_transit_quantities
+    from services.inventory_replenishment import unplaced_request_quantities
 
     orders = WorkOrder.query.options(
         selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),
@@ -104,7 +104,7 @@ def work_order_purchase_followup(warehouse):
         return []
     material_ids = {row['material_id'] for row in demands}
     commitments, unconfirmed = purchase_followup_supply(material_ids, warehouse)
-    applications = get_material_in_transit_quantities(material_ids)
+    applications = unplaced_request_quantities(material_ids, warehouse)
     today = date.today()
     rows = allocate_purchase_supply(demands, get_warehouse_stock_quantities(warehouse), commitments, today=today)
     for row in rows:
@@ -113,5 +113,5 @@ def work_order_purchase_followup(warehouse):
         row['off_schedule'] = [plan for plan in commitments if plan['material_id'] == mid and (
             row['required_date'] is None or plan['receipt_date'] < today or plan['receipt_date'] > row['required_date']
         )]
-        row['unplaced_quantity'] = applications.get(mid, {}).get('pr_qty', 0)
+        row['unplaced_quantity'] = applications.get(mid, 0)
     return rows

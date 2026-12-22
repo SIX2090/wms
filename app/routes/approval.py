@@ -93,8 +93,8 @@ def register_approval_routes(app):
                 return api_error('该采购申请单状态已变更，请刷新后重试', 409)
             request_order = locked
             request_order.status = 'approved'
+            log_operation('采购申请审批通过', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
             db.session.commit()
-            log_operation('采购申请审批通过', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '操作完成'})
         except Exception:
             db.session.rollback()
@@ -126,12 +126,12 @@ def register_approval_routes(app):
             request_order.status = 'rejected'
             request_order.remark = data.get('remark', request_order.remark)
             try:
+                log_operation('采购申请驳回', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
-            log_operation('采购申请驳回', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '操作完成'})
         except Exception:
             db.session.rollback()

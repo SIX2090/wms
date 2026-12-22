@@ -63,6 +63,44 @@ def review_copy_decimals(items, *, priced):
     return _review('复制新单', rows, 1, columns, action='复制')
 
 
+def review_alert_thresholds(materials, payload):
+    """Validate both original threshold fields for every selected material."""
+    from services.device_quantities import check_device_quantity
+    row = [[m.id for m in materials]]
+    for name in ('min_stock', 'safety_stock'):
+        value = payload.get(name)
+        if isinstance(value, list):
+            value = value[0] if value else None
+        if value is not None and str(value).strip():
+            for material in materials:
+                check_device_quantity(material, value)
+        row.append(value)
+    return _review('预警设置', [row], 1, {'min_stock': 1, 'safety_stock': 2}, action='保存')
+
+
+def review_alert_quantities(items):
+    """Resolve equipment from the catalog before previewing the original quantities."""
+    from models import Material
+    from services.device_quantities import check_device_quantity
+    from sqlalchemy.orm import joinedload
+
+    if not items or len(items) > 200:
+        return None  # 由原服务报告空单和行数限制。
+    try:
+        rows = [(int(row.get('material_id') or row.get('id') or 0), row.get('quantity')) for row in items]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError('物料标识无效，请重新选择') from exc
+    if any(mid <= 0 or mid > 2**63 - 1 for mid, _ in rows):
+        raise ValueError('物料标识无效，请重新选择')
+    materials = Material.query.options(joinedload(Material.unit), joinedload(Material.category)).filter(
+        Material.id.in_([mid for mid, _ in rows])).all()
+    lookup = {m.id: m for m in materials}
+    for mid, qty in rows:
+        if mid in lookup:
+            check_device_quantity(lookup[mid], qty)
+    return _review('预警补货', rows, 1, {'quantity': 1}, action='生成申请')
+
+
 def review_paste_decimals(content, *, priced=True):
     """Match the existing code,quantity[,price] text append endpoints."""
     columns = {'quantity': 1}

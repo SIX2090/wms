@@ -16,9 +16,13 @@ from core.settings import get_system_setting, inventory_alert_enabled, set_syste
 from core.wecom import _wechat_share_wecom_webhook, _wechat_share_wecom_webhook_allowed
 from models import (
     Material, Notification, PurchaseOrder, PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem,
-    Supplier,
+    Supplier, Warehouse,
 )
-from services.purchase_execution import _purchase_completed_receipts_subquery, build_purchase_request_execution
+from services.purchase_execution import (
+    _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
+    _purchase_pending_receipt_line_expr, build_purchase_request_execution,
+)
+from services.device_quantities import check_device_quantity
 from services.stock_primitives import _material_alert_status_values, get_warehouse_stock_quantities
 from utils import parse_date_value, parse_float_value
 from datetime import date, datetime
@@ -28,7 +32,7 @@ import re
 from urllib.parse import urlparse
 
 import requests
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from db import db
@@ -189,7 +193,40 @@ def _save_digest_status(status_payload):
     setting.remark = '最近一次每日缺货汇总提醒运行摘要'
 
 
-def get_material_in_transit_quantities(material_ids=None):
+def unplaced_request_quantities(id_filter, warehouse):
+    """未下推申请只统计本仓，未分仓行只参与全局汇总。"""
+    pr_by_mat = {}
+    pr_query = (
+        PurchaseRequest.query.options(joinedload(PurchaseRequest.items))
+        .filter(PurchaseRequest.status.in_(('pending', 'approved')))
+        .order_by(PurchaseRequest.id.asc())
+    )
+    if id_filter is not None:
+        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.material_id.in_(id_filter)))
+    if warehouse is not None:
+        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.project_warehouse_id == warehouse.id))
+    for req in pr_query.all():
+        valid_items = [
+            it for it in (req.items or [])
+            if it.material_id and (id_filter is None or int(it.material_id) in id_filter)
+        ]
+        if not valid_items:
+            continue
+        execution = build_purchase_request_execution(valid_items, req)
+        for it in valid_items:
+            # 先逐单分摊历史未标来源行的下推数量，再按仓筛选，避免同料多行重复抵扣。
+            if warehouse is not None and it.project_warehouse_id != warehouse.id:
+                continue
+            rem = round_to_2_decimals(
+                (execution.get(it.id) or {}).get('remaining_to_order', 0)
+            )
+            if rem > 0:
+                mid = int(it.material_id)
+                pr_by_mat[mid] = round_to_2_decimals(pr_by_mat.get(mid, 0) + rem)
+    return pr_by_mat
+
+
+def get_material_in_transit_quantities(material_ids=None, *, warehouse=None):
     """汇总物料的在途采购量（未完成收货 PO）与未转单请购量（待审/已审 PR）。
 
     返回 ``{material_id: {'po_qty': float, 'pr_qty': float, 'total': float}}``。
@@ -202,58 +239,34 @@ def get_material_in_transit_quantities(material_ids=None):
             return {}
 
     po_by_mat = {}
-    open_orders = select(PurchaseOrder.id).where(
-        PurchaseOrder.status.in_(('pending', 'partial'))
-    )
-    receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
-    remaining_expr = (
-        func.coalesce(PurchaseOrderItem.quantity, 0)
-        - func.coalesce(receipts.c.received_quantity, 0)
-        - func.coalesce(receipts.c.terminated_quantity, 0)
-    )
-    po_query = (
-        db.session.query(
-            PurchaseOrderItem.material_id,
-            func.coalesce(
-                func.sum(case((remaining_expr > 0, remaining_expr), else_=0)),
-                0,
-            ),
-        )
-        .outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id)
-        .filter(
-            PurchaseOrderItem.purchase_order_id.in_(open_orders),
-            PurchaseOrderItem.material_id.isnot(None),
-        )
-    )
-    if id_filter is not None:
-        po_query = po_query.filter(PurchaseOrderItem.material_id.in_(id_filter))
-    for mat_id, qty in po_query.group_by(PurchaseOrderItem.material_id).all():
-        val = round_to_2_decimals(qty or 0)
-        if val > 0:
-            po_by_mat[int(mat_id)] = val
+    if warehouse is not None:
+        # 单仓只认明确承诺到该仓的未收数量，未指定仓的供应不推定归属。
+        from services.purchase_followup import purchase_followup_supply
+        if id_filter is None:
+            id_filter = [mid for mid, in db.session.query(Material.id)]
+        confirmed, _ = purchase_followup_supply(id_filter, warehouse)
+        for plan in confirmed:
+            mid = plan['material_id']
+            po_by_mat[mid] = round_to_2_decimals(po_by_mat.get(mid, 0) + plan['quantity'])
+    else:
+        open_orders = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
+        receipts = _purchase_completed_receipts_subquery(order_ids=open_orders, deduct_returns=True)
+        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_orders)
+        remaining = _purchase_pending_receipt_line_expr(
+            receipts.c.received_quantity + receipts.c.terminated_quantity,
+            drafts.c.draft_quantity, receipts.c.returned_quantity)
+        po_query = (db.session.query(PurchaseOrderItem.material_id, func.sum(remaining))
+                    .outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id)
+                    .outerjoin(drafts, drafts.c.item_id == PurchaseOrderItem.id)
+                    .filter(PurchaseOrderItem.purchase_order_id.in_(open_orders),
+                            PurchaseOrderItem.material_id.isnot(None)))
+        if id_filter is not None:
+            po_query = po_query.filter(PurchaseOrderItem.material_id.in_(id_filter))
+        for mid, qty in po_query.group_by(PurchaseOrderItem.material_id).all():
+            if qty and qty > 0:
+                po_by_mat[mid] = round_to_2_decimals(qty)
 
-    pr_by_mat = {}
-    pr_query = (
-        PurchaseRequest.query.options(joinedload(PurchaseRequest.items))
-        .filter(PurchaseRequest.status.in_(('pending', 'approved')))
-        .order_by(PurchaseRequest.id.asc())
-    )
-    for req in pr_query.all():
-        valid_items = [
-            it for it in (req.items or [])
-            if it.material_id and (id_filter is None or int(it.material_id) in id_filter)
-        ]
-        if not valid_items:
-            continue
-        execution = build_purchase_request_execution(valid_items, req)
-        for it in valid_items:
-            rem = round_to_2_decimals(
-                (execution.get(it.id) or {}).get('remaining_to_order', 0)
-            )
-            if rem > 0:
-                mid = int(it.material_id)
-                pr_by_mat[mid] = round_to_2_decimals(pr_by_mat.get(mid, 0) + rem)
-
+    pr_by_mat = unplaced_request_quantities(id_filter, warehouse)
     all_ids = set(po_by_mat.keys()) | set(pr_by_mat.keys())
     result = {}
     for mid in all_ids:
@@ -297,7 +310,7 @@ def compute_replenishment_items(
         scoped_material_ids = get_warehouse_scoped_material_ids(warehouse, warehouse_quantities=warehouse_quantities)
 
     if in_transit_map is None:
-        in_transit_map = get_material_in_transit_quantities([m.id for m in materials])
+        in_transit_map = get_material_in_transit_quantities([m.id for m in materials], warehouse=warehouse)
 
     items = []
     for material in materials:
@@ -381,6 +394,7 @@ def create_purchase_request_from_alert(
     expected_date_raw='',
     reason='',
     warehouse_name='',
+    warehouse_id=None,
     commit=True,
     *, generate_order_no, log_operation,
 ):
@@ -400,6 +414,17 @@ def create_purchase_request_from_alert(
         expected_date = parse_date_value(str(expected_date_raw).strip())
         if not expected_date:
             raise ValueError('期望交期格式不正确，请重新选择日期')
+
+    if warehouse_id is None and warehouse_name:
+        # 旧页面只传仓名，只有唯一匹配的启用仓可以归仓。
+        matches = Warehouse.query.filter_by(name=warehouse_name, status='active').limit(2).all()
+        if len(matches) == 1:
+            warehouse_id = matches[0].id
+    if warehouse_id:
+        warehouse = db.session.get(Warehouse, warehouse_id)
+        if not warehouse or warehouse.status != 'active' or (warehouse_name and warehouse_name != warehouse.name):
+            raise ValueError('补货仓库已变化，请刷新后重试')
+        warehouse_name = warehouse.name
 
     normalized_rows = []
     seen_ids = set()
@@ -437,6 +462,7 @@ def create_purchase_request_from_alert(
         normalized_rows.append({
             'material_id': material_id,
             'quantity': qty,
+            'raw_quantity': row.get('quantity'),
             'supplier_id': supplier_id,
             'remark': row_remark,
         })
@@ -458,6 +484,9 @@ def create_purchase_request_from_alert(
         raise ValueError(
             f'包含已停用物料（{"、".join(inactive_codes[:5])}），不能发起采购申请'
         )
+
+    for row in normalized_rows:
+        check_device_quantity(material_map[row['material_id']], row['raw_quantity'])
 
     supplier_ids = {
         r['supplier_id'] for r in normalized_rows if r['supplier_id']
@@ -501,6 +530,7 @@ def create_purchase_request_from_alert(
         total_amount = round_to_2_decimals(total_amount + est_amount)
         item = PurchaseRequestItem(
             purchase_request_id=request_order.id,
+            project_warehouse_id=warehouse_id or None,
             material_id=material.id,
             material_code=material.code,
             material_name=material.name,
@@ -517,14 +547,13 @@ def create_purchase_request_from_alert(
 
     request_order.total_amount = total_amount
     db.session.flush()
+    log_operation(
+        '库存预警一键转采购申请',
+        f'生成待审采购申请单 {request_order.request_no}，共 {len(normalized_rows)} 项物料',
+        'purchase_request', request_order.id, commit=False,
+    )
     if commit:
         db.session.commit()
-        log_operation(
-            '库存预警一键转采购申请',
-            f'生成待审采购申请单 {request_order.request_no}，共 {len(normalized_rows)} 项物料',
-            'purchase_request',
-            request_order.id,
-        )
     return request_order
 
 

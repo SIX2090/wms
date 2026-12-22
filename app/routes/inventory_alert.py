@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 import time
 
 from flask import current_app, flash, json, jsonify, redirect, render_template, request, url_for
@@ -59,6 +60,7 @@ class _AlertCreatePurchaseRequestPayload(BaseModel):
     expected_date: str | None = ''
     reason: str | None = ''
     warehouse_name: str | None = ''
+    warehouse_id: int | None = Field(default=None, ge=0, le=2**63 - 1)
 
 
 class _AlertManualDigestPayload(BaseModel):
@@ -76,6 +78,8 @@ def _parse_alert_threshold_value(payload, key, label):
         parsed = float(str(value).strip())
     except (TypeError, ValueError):
         return False, None, f'{label}必须是数字'
+    if not math.isfinite(parsed):
+        return False, None, f'{label}必须是有限数字'
     if parsed < 0:
         return False, None, f'{label}不能小于 0'
     return True, round_to_2_decimals(parsed), None
@@ -147,7 +151,7 @@ def register_inventory_alert_routes(app):
         if supplier_id:
             material_query = material_query.filter(Material.supplier_id == supplier_id)
         materials = material_query.order_by(Material.code.asc(), Material.id.asc()).all()
-        in_transit_map = get_material_in_transit_quantities([m.id for m in materials])
+        in_transit_map = get_material_in_transit_quantities([m.id for m in materials], warehouse=warehouse)
 
         # BUG-2026-09-18-004：选定仓库时按该仓仓库级库存判定；无效仓库 id 回退全局。
         warehouse_quantities = get_warehouse_stock_quantities(warehouse) if warehouse else None
@@ -339,9 +343,19 @@ def register_inventory_alert_routes(app):
             if update_min and update_safety and safety_stock < min_stock:
                 return jsonify({'status': 'error', 'msg': '安全库存不能低于最低库存'}), 400
 
-        materials = Material.query.filter(Material.id.in_(ids)).order_by(Material.code.asc(), Material.id.asc()).all()
+        materials = (Material.query.options(joinedload(Material.unit), joinedload(Material.category))
+                     .filter(Material.id.in_(ids)).order_by(Material.code.asc(), Material.id.asc()).all())
         if not materials:
             return jsonify({'status': 'error', 'msg': '选择的物料不存在'}), 404
+
+        if not disable_alert:
+            from services.entry_precision import review_alert_thresholds
+            try:
+                review = review_alert_thresholds(materials, payload)
+            except ValueError as exc:
+                return jsonify({'status': 'error', 'msg': str(exc)}), 400
+            if review:
+                return review
 
         if update_safety and not update_min:
             max_min_stock = max((material.min_stock or 0) for material in materials)
@@ -361,13 +375,6 @@ def register_inventory_alert_routes(app):
                 material.reorder_point = safety_stock
             updated_codes.append(material.code)
 
-        try:
-            db.session.commit()
-        except Exception as e:
-            db.session.rollback()
-            current_app.logger.error(f'批量更新库存预警值失败: {e}')
-            return jsonify({'status': 'error', 'msg': '批量设置失败，请稍后重试'}), 500
-
         changes = []
         if disable_alert:
             changes.append('取消预警')
@@ -376,11 +383,18 @@ def register_inventory_alert_routes(app):
                 changes.append(f'最低库存={min_stock:g}')
             if update_safety:
                 changes.append(f'安全库存={safety_stock:g}')
-        log_operation(
-            '批量取消库存预警' if disable_alert else '批量设置库存预警值',
-            f'物料 {len(materials)} 个，{", ".join(changes)}',
-            'material'
-        )
+        try:
+            log_operation(
+                '批量取消库存预警' if disable_alert else '批量设置库存预警值',
+                f'物料 {len(materials)} 个，{", ".join(changes)}',
+                'material', commit=False
+            )
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            current_app.logger.error(f'批量更新库存预警值失败: {e}')
+            return jsonify({'status': 'error', 'msg': '批量设置失败，请稍后重试'}), 500
+
         return jsonify({
             'status': 'success',
             'msg': f'已取消 {len(materials)} 个物料的库存预警' if disable_alert else f'已更新 {len(materials)} 个物料的预警值',
@@ -412,6 +426,10 @@ def register_inventory_alert_routes(app):
         reason = (body.reason or '').strip()
         warehouse_name = (body.warehouse_name or '').strip()
         try:
+            from services.entry_precision import review_alert_quantities
+            review = review_alert_quantities(items)
+            if review:
+                return review
             order = create_purchase_request_from_alert(
                 generate_order_no=generate_order_no, log_operation=log_operation,
                 items_payload=items,
@@ -422,6 +440,7 @@ def register_inventory_alert_routes(app):
                 expected_date_raw=expected_date,
                 reason=reason,
                 warehouse_name=warehouse_name,
+                warehouse_id=body.warehouse_id,
                 commit=False,
             )
             response_payload = {
@@ -443,12 +462,6 @@ def register_inventory_alert_routes(app):
             current_app.logger.error(f'库存预警一键转采购申请失败: {exc}', exc_info=True)
             return jsonify({'status': 'error', 'msg': '生成采购申请单失败，请稍后重试'}), 500
 
-        log_operation(
-            '库存预警一键转采购申请',
-            f'生成待审采购申请单 {order.request_no}，共 {len(items)} 项物料',
-            'purchase_request',
-            order.id,
-        )
         return jsonify(response_payload)
 
     @app.route('/alert/send_low_stock_digest', methods=['POST'])

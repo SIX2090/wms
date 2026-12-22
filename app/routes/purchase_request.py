@@ -453,13 +453,12 @@ def register_purchase_request_routes(app):
                     'redirect_url': url_for('purchase_order_detail', id=created_orders[0].id)
                 }
                 stage_document_response(response_payload)
-                db.session.commit()
                 log_operation(
                     '采购申请下推采购单',
                     f'{request_order.request_no} -> {", ".join(order.order_no for order in created_orders)}',
-                    'purchase_order',
-                    created_orders[0].id
+                    'purchase_order', created_orders[0].id, commit=False,
                 )
+                db.session.commit()
                 return jsonify(response_payload)
 
             supplier_id = next(iter(grouped_items.keys()), 0) or None
@@ -505,8 +504,8 @@ def register_purchase_request_routes(app):
                 'redirect_url': url_for('purchase_order_detail', id=order.id)
             }
             stage_document_response(response_payload)
+            log_operation('采购申请下推采购单', f'{request_order.request_no} -> {order.order_no}', 'purchase_order', order.id, commit=False)
             db.session.commit()
-            log_operation('采购申请下推采购单', f'{request_order.request_no} -> {order.order_no}', 'purchase_order', order.id)
             return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
@@ -877,12 +876,12 @@ def register_purchase_request_routes(app):
             try:
                 db.session.flush()
                 stage_document_response({'status': 'success', 'msg': '保存成功', 'id': request_order.id, 'request_no': request_order.request_no})
+                log_operation('保存采购申请单', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '保存失败，请稍后重试'}), 500
-            log_operation('保存采购申请单', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '保存成功', 'id': request_order.id, 'request_no': request_order.request_no})
         except Exception as e:
             db.session.rollback()
@@ -907,8 +906,8 @@ def register_purchase_request_routes(app):
                 return api_error('该采购申请单状态已变更，请刷新后重试', 409)
             request_order = locked
             request_order.status = 'approved'
+            log_operation('采购申请审批通过', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
             db.session.commit()
-            log_operation('采购申请审批通过', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '操作完成'})
         except Exception as e:
             db.session.rollback()
@@ -936,12 +935,12 @@ def register_purchase_request_routes(app):
             request_order.status = 'rejected'
             request_order.remark = data.get('remark', request_order.remark)
             try:
+                log_operation('采购申请驳回', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 app.logger.error(f'数据库操作失败: {e}')
                 return jsonify({'status': 'error', 'msg': '操作失败，请稍后重试'}), 500
-            log_operation('采购申请驳回', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '操作完成'})
         except Exception as e:
             db.session.rollback()
@@ -973,8 +972,8 @@ def register_purchase_request_routes(app):
             from services.document_stock_audit import stage_order_audit
             stage_order_audit('revert_purchase_request', request_order, target_type='purchase_request',
                               target_name=request_order.request_no, reason='采购申请反审')
+            log_operation('采购申请反审', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
             db.session.commit()
-            log_operation('采购申请反审', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '反审成功，采购申请已退回待审批'})
         except Exception as e:
             db.session.rollback()
@@ -995,8 +994,8 @@ def register_purchase_request_routes(app):
                 return api_error('该采购申请单状态已变更，请刷新后重试', 409)
             request_order = locked
             request_order.status = 'completed'
+            log_operation('采购申请完成', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id, commit=False)
             db.session.commit()
-            log_operation('采购申请完成', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
             return jsonify({'status': 'success', 'msg': '操作完成'})
         except Exception as e:
             db.session.rollback()
@@ -1031,11 +1030,8 @@ def register_purchase_request_routes(app):
             # 删除主单
             db.session.delete(request_order)
 
-            # 提交事务
+            log_operation('删除采购申请单', f'采购申请单：{request_no}', 'purchase_request', id, commit=False)
             db.session.commit()
-
-            # 记录日志
-            log_operation('删除采购申请单', f'采购申请单：{request_no}', 'purchase_request', id)
 
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
@@ -1074,11 +1070,11 @@ def register_purchase_request_routes(app):
                 from services.mrp_reservations import _resize_push
                 _resize_push('purchase_request', locked.id, locked.request_no)
                 PurchaseRequestItem.query.filter_by(purchase_request_id=locked.id).delete(synchronize_session=False)
+                log_operation('批量删除采购申请单', f'采购申请单：{locked.request_no}',
+                              'purchase_request', locked.id, commit=False)
                 db.session.delete(locked)
                 db.session.commit()
                 deleted += 1
-            if deleted > 0:
-                log_operation('批量删除采购申请单', f'共删除 {deleted} 张采购申请单', 'purchase_request')
             msg = f'删除成功，共删除 {deleted} 张采购申请单'
             if skipped:
                 msg += f'，跳过状态已变更 {len(skipped)} 张'
@@ -1228,6 +1224,7 @@ def register_purchase_request_routes(app):
                     )
                     db.session.add(order)
                     db.session.flush()
+                    log_operation('导入采购申请单', f'采购申请单：{order.request_no}', 'purchase_request', order.id, commit=False)
                     orders_by_no[order_no] = order
                     order_count += 1
                 material = _find_or_create_material(

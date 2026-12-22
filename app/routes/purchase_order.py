@@ -528,6 +528,7 @@ def register_purchase_order_routes(app):
                     )
                     db.session.add(order)
                     db.session.flush()
+                    log_operation('导入采购单', f'采购单：{order.order_no}', 'purchase_order', order.id, commit=False)
                     orders_by_no[order_no] = order
                     order_count += 1
                 material = _find_or_create_material(
@@ -881,8 +882,8 @@ def register_purchase_order_routes(app):
             order.status = 'pending'
             db.session.flush()
             stage_document_response({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
+            log_operation('保存采购单', f'采购单：{order.order_no}', 'purchase_order', order.id, commit=False)
             db.session.commit()
-            log_operation('保存采购单', f'采购单：{order.order_no}', 'purchase_order', order.id)
             return jsonify({'status': 'success', 'msg': '保存成功', 'id': order.id, 'order_no': order.order_no})
         except Exception as e:
             db.session.rollback()
@@ -1250,8 +1251,8 @@ def register_purchase_order_routes(app):
                 'redirect_url': url_for('in_order_detail', id=in_order.id),
             }
             stage_document_response(response_payload)
+            log_operation('采购单选单生成采购入库单', f'{", ".join(purchase_order_nos)} -> {in_order.order_no}', 'in_order', in_order.id, commit=False)
             db.session.commit()
-            log_operation('采购单选单生成采购入库单', f'{", ".join(purchase_order_nos)} -> {in_order.order_no}', 'in_order', in_order.id)
             return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
@@ -1326,8 +1327,8 @@ def register_purchase_order_routes(app):
             new_order.total_amount = round_to_2_decimals(total_amount)
             response_payload = {'status': 'success', 'msg': '复制成功', 'id': new_order.id, 'order_no': new_order.order_no, 'redirect_url': url_for('purchase_order_edit_page', id=new_order.id)}
             stage_document_response(response_payload)
+            log_operation('复制采购单', f'{source.order_no} -> {new_order.order_no}', 'purchase_order', new_order.id, commit=False)
             db.session.commit()
-            log_operation('复制采购单', f'{source.order_no} -> {new_order.order_no}', 'purchase_order', new_order.id)
             return jsonify(response_payload)
         except Exception as e:
             db.session.rollback()
@@ -1549,8 +1550,8 @@ def register_purchase_order_routes(app):
             order.status = 'closed'
             if reason:
                 order.remark = ((order.remark or '') + f'\n关闭原因：{reason}').strip()
+            log_operation('关闭采购单', f'采购单：{order.order_no}', 'purchase_order', order.id, commit=False)
             db.session.commit()
-            log_operation('关闭采购单', f'采购单：{order.order_no}', 'purchase_order', order.id)
             return jsonify({'status': 'success', 'msg': '采购单已关闭'})
         except Exception as e:
             db.session.rollback()
@@ -1574,8 +1575,8 @@ def register_purchase_order_routes(app):
             update_purchase_order_status(order)
             from services.document_stock_audit import stage_order_audit
             stage_order_audit('reopen_purchase_order', order, reason='重开采购单')
+            log_operation('重新打开采购单', f'采购单：{order.order_no}', 'purchase_order', order.id, commit=False)
             db.session.commit()
-            log_operation('重新打开采购单', f'采购单：{order.order_no}', 'purchase_order', order.id)
             return jsonify({'status': 'success', 'msg': '采购单已重新打开', 'order_status': order.status})
         except Exception as e:
             db.session.rollback()
@@ -1608,8 +1609,8 @@ def register_purchase_order_routes(app):
                 db.session.delete(item)
             db.session.delete(order)
             deleted_at = datetime.now()
+            log_operation('删除采购单', f'采购单：{order_no}', 'purchase_order', id, occurred_at=deleted_at, commit=False)
             db.session.commit()
-            log_operation('删除采购单', f'采购单：{order_no}', 'purchase_order', id, occurred_at=deleted_at)
             return jsonify({'status': 'success', 'msg': '删除成功'})
         except Exception as e:
             db.session.rollback()
@@ -1659,10 +1660,10 @@ def register_purchase_order_routes(app):
                     return api_error(f'采购单 {order.order_no} 已有下游入库单，不能删除')
                 for item in list(order.items):
                     db.session.delete(item)
+                log_operation('批量删除采购单', f'采购单：{order.order_no}', 'purchase_order', order.id, commit=False)
                 db.session.delete(order)
                 db.session.commit()
                 deleted += 1
-            log_operation('批量删除采购单', f'共删除 {deleted} 张采购单', 'purchase_order')
             return jsonify({'status': 'success', 'msg': f'删除成功，共删除 {deleted} 张采购单'})
         except Exception as e:
             db.session.rollback()

@@ -119,6 +119,6 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
             'id': in_order.id, 'order_no': in_order.order_no,
             'redirect_url': url_for('in_order_detail', id=in_order.id),
         })
+    log_operation('采购单下推采购入库单', f'{order.order_no} -> {in_order.order_no}', 'in_order', in_order.id, commit=False)
     db.session.commit()
-    log_operation('采购单下推采购入库单', f'{order.order_no} -> {in_order.order_no}', 'in_order', in_order.id)
     return in_order, None

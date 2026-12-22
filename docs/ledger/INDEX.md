@@ -1410,6 +1410,10 @@
 | BUG-2026-12-21-014 | bugs | entries-2026-12.md |
 | BUG-2026-12-22-001 | bugs | entries-2026-12.md |
 | BUG-2026-12-22-002 | bugs | entries-2026-12.md |
+| BUG-2026-12-22-003 | bugs | entries-2026-12.md |
+| BUG-2026-12-22-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-22-005 | bugs | entries-2026-12.md |
+| BUG-2026-12-22-006 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

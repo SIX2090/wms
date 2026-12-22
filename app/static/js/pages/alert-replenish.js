@@ -89,10 +89,12 @@
         var expectedDateEl = document.getElementById('alertPrExpectedDate');
         var reasonEl = document.getElementById('alertPrReason');
         var prSubmitting = false;
+        var requestKey;
 
         if (openPrBtn && modalEl && modalBody && confirmPrBtn) {
             var bsModal = null;
             openPrBtn.addEventListener('click', function () {
+                if (prSubmitting) return;
                 var rows = getSelectedRows();
                 if (!rows.length) {
                     notify('请先勾选需要补货的物料，或点击“全选净缺口”', 'warning');
@@ -107,6 +109,7 @@
                     notify('已自动过滤 ' + (rows.length - activeRows.length) + ' 个已停用物料', 'info');
                 }
 
+                requestKey = createIdempotencyKey();
                 var hasLow = activeRows.some(function (r) { return r.status === 'low'; });
                 if (urgencyEl) urgencyEl.value = hasLow ? 'urgent' : 'normal';
                 if (expectedDateEl) expectedDateEl.value = '';
@@ -153,7 +156,7 @@
                     items.push({
                         material_id: Number(tr.dataset.materialId || 0),
                         supplier_id: tr.dataset.supplierId ? Number(tr.dataset.supplierId) : null,
-                        quantity: qty,
+                        quantity: qtyInput.value.trim(),
                         remark: remarkInput ? remarkInput.value.trim() : ''
                     });
                 });
@@ -177,9 +180,10 @@
                         urgency: urgencyEl ? urgencyEl.value : 'normal',
                         expected_date: expectedDateEl ? expectedDateEl.value : '',
                         reason: reasonEl ? reasonEl.value.trim() : '',
+                        warehouse_id: Number(modalEl.dataset.warehouseId || 0),
                         warehouse_name: (modalEl.dataset.warehouseName || '').trim()
                     }, {
-                        headers: { 'X-Idempotency-Key': createIdempotencyKey() }
+                        headers: { 'X-Idempotency-Key': requestKey }
                     });
                     if (res && res.status === 'success') {
                         navigated = true;

@@ -46,7 +46,7 @@ class PurchaseEditHistoryContract(unittest.TestCase):
                        localcontext=localcontext, math=math, json=json,
                        jsonify=lambda data: data, api_error=lambda message, status=400: (
                            {'status': 'error', 'msg': message}, status),
-                       log_operation=lambda *args: None, generate_order_no=lambda *args: 'PO-SYNTHETIC-NEW')
+                       generate_order_no=lambda *args: 'PO-SYNTHETIC-NEW')
         nodes = extract('app/utils.py', ('parse_float_value', 'parse_non_negative_price', 'round_to_2_decimals', 'round_money_product', 'parse_date_value'))
         nodes += extract('app/routes/purchase_order.py', ('_purchase_edit_line_id', 'save_purchase_order'))
         cls.env.update(date=date, datetime=datetime)
@@ -162,10 +162,20 @@ class PurchaseEditHistoryContract(unittest.TestCase):
                 self.order.items[0].received_quantity = .5
             return self.order, not self.lock_fail
 
-        self.env.update(Material=material_model, Supplier=supplier_model, PurchaseOrder=Order, PurchaseOrderItem=Item,
+        staged_logs = []
+
+        def log_operation(action, content, kind, ident, *, commit):
+            self.assertIs(commit, False)
+            staged_logs.append((action, kind, ident))
+
+        def commit_order():
+            self.assertEqual(staged_logs, [('保存采购单', 'purchase_order', self.order.id)])
+            staged_logs.clear()
+
+        self.env.update(log_operation=log_operation, Material=material_model, Supplier=supplier_model, PurchaseOrder=Order, PurchaseOrderItem=Item,
                         request=SimpleNamespace(get_json=lambda **kwargs: self.payload, form={}),
                         db=SimpleNamespace(session=SimpleNamespace(get=get, add=add, delete=lambda row: self.order.items.remove(row),
-                            flush=lambda: None, commit=lambda: None, rollback=rollback)),
+                            flush=lambda: None, commit=commit_order, rollback=rollback)),
                         _acquire_order_write_lock=lock, has_inbound_reference=referenced,
                         _find_or_create_supplier=lambda name: SimpleNamespace(id=5),
                         stage_document_response=self.staged.append, g=SimpleNamespace(document_edit_guard=True),

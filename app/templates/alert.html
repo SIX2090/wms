@@ -272,7 +272,7 @@
 </div>
 
 {% if current_user.role in ['admin', 'purchase'] %}
-<div class="modal fade" id="alertCreatePrModal" tabindex="-1" aria-hidden="true" data-warehouse-name="{{ current_warehouse.name if current_warehouse else '' }}">
+<div class="modal fade" id="alertCreatePrModal" tabindex="-1" aria-hidden="true" data-warehouse-id="{{ current_warehouse.id if current_warehouse else 0 }}" data-warehouse-name="{{ current_warehouse.name if current_warehouse else '' }}">
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header py-2">
