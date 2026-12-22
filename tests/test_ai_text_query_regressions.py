@@ -313,6 +313,29 @@ def test_original_manual_inbound_question_is_not_generic_help(query_case, stream
     assert '可选来源' in ask(query_case,'没有采购订单，能不能手工采购入库？',stream)['reply']
 
 
+def test_category_suggestions_reserve_codes_without_creating_materials(query_case):
+    with wms.app.test_request_context('/'):
+        category = wms.MaterialCategory(code='100', name='电线')
+        wms.db.session.add(category)
+        wms.db.session.flush()
+        before = wms.Material.query.count()
+        matched = {'material_id': query_case[4].id, 'name': '轴承'}
+        payload = {'rows': [
+            matched, {'name': '电线', 'spec': '2.5平方', 'unit': 'SET'},
+            {'name': '电线', 'spec': '4平方', 'unit': '套'},
+            {'name': '未指定分类的合成件', 'suggested_material_code': 'USER-CODE'},
+        ]}
+        units = wms._ai_prepare_new_material_suggestions(payload)
+        first, second, manual = payload['rows'][1:]
+        assert 'suggested_material_code' not in matched
+        assert first['suggested_category_id'] == second['suggested_category_id'] == category.id
+        assert [first['suggested_material_code'], second['suggested_material_code']] == ['100001', '100002']
+        assert first['suggested_unit_id'] == second['suggested_unit_id'] == next(
+            u.id for u in units if u.code == 'SET')
+        assert manual['suggested_material_code'] == 'USER-CODE'
+        assert wms.Material.query.count() == before and not wms.db.session.new
+
+
 def test_delivery_lookup_respects_supplier_and_open_source_line(query_case):
     with wms.app.test_request_context('/'):
         material = wms.Material.query.filter_by(code='A001').one()
