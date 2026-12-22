@@ -86,6 +86,7 @@ class MoneyConsumerTests(unittest.TestCase):
                         ('services/opening_lines.py', '_opening_stock_normalize_items', 1),
                         ('services/purchase_receipt_draft.py', '_create_in_order_from_purchase_order_core', 1),
                         ('services/bom_values.py', 'calculate_bom_cost_value', 1),
+                        ('services/inventory_analysis_report.py', '_inventory_analysis_page._to_row', 1),
                         ('services/sales_dispatch.py', 'build_sales_outbound_draft', 1),
                         ('routes/sales_order_lookup.py',
                          'register_sales_order_lookup_routes.api_sales_order_selectable', 1),
