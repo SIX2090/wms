@@ -740,7 +740,7 @@ async function submitForm() {
             if (!await completeSavedStockDocument('/after_sale_out', result)) return;
             showToast('售后出库已完成', 'success');
             if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/after_sale_out/' + result.id);
-            setTimeout(function() { window.location.href = `/after_sale_out/${result.id}`; }, 400);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = `/after_sale_out/${result.id}`; }, 400);
         } else {
             showToast('保存失败：' + ((result && result.msg) || '服务器响应无效，请重试'), 'danger');
         }

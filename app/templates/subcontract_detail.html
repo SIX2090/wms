@@ -960,7 +960,7 @@ function saveInlineProductRow(row) {
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '添加成功', 'success');
-            setTimeout(() => location.reload(), 500);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 500);
         } else {
             showToast(res.msg || '添加失败', 'danger');
         }
@@ -996,7 +996,7 @@ function deleteSubcontractProductById(itemId) {
         .then(res => {
             if (res.status === 'success') {
                 showToast('删除成功', 'success');
-                setTimeout(() => location.reload(), 600);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
             } else {
                 showToast(res.msg || '删除失败', 'danger');
             }
@@ -1068,7 +1068,7 @@ function addProductItem() {
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '添加成功', 'success');
-            setTimeout(() => location.reload(), 600);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
         } else {
             showToast(res.msg || '添加失败', 'danger');
         }
@@ -1132,7 +1132,7 @@ function confirmIssue(btn) {
         .then(res => {
             if (res.status === 'success') {
                 showToast('发料成功', 'success');
-                setTimeout(() => location.reload(), 600);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
             } else {
                 showToast(res.msg || '发料失败', 'danger');
             }
@@ -1194,7 +1194,7 @@ function confirmReceive(btn) {
         .then(res => {
             if (res.status === 'success') {
                 showToast('收货成功', 'success');
-                setTimeout(() => location.reload(), 600);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
             } else {
                 showToast(res.msg || '收货失败', 'danger');
             }
@@ -1211,7 +1211,7 @@ function deleteOrder(id, btn) {
             .then(res => {
                 if (res.status === 'success') {
                     showToast('删除成功', 'success');
-                    setTimeout(() => location.href = '/subcontract', 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => location.href = '/subcontract', 600);
                 } else {
                     showToast(res.msg || '删除失败', 'danger');
                 }
@@ -1230,9 +1230,9 @@ function copyOrder(id, btn) {
                 if (res.status === 'success') {
                     showToast(res.msg || '复制成功', 'success');
                     if (res.redirect_url) {
-                        setTimeout(function() { location.href = res.redirect_url; }, 600);
+                        (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.href = res.redirect_url; }, 600);
                     } else {
-                        setTimeout(function() { location.reload(); }, 600);
+                        (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 600);
                     }
                 } else {
                     showToast(res.msg || '复制失败', 'danger');
@@ -1251,7 +1251,7 @@ function submitOrder(id, btn) {
             .then(res => {
                 if (res.status === 'success') {
                     showToast(res.msg || '提交成功', 'success');
-                    setTimeout(function() { location.reload(); }, 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 600);
                 } else {
                     showToast(res.msg || '提交失败', 'danger');
                 }
@@ -1269,7 +1269,7 @@ function revertToPending(id, btn) {
             .then(res => {
                 if (res.status === 'success') {
                     showToast(res.msg || '反提交成功', 'success');
-                    setTimeout(function() { location.reload(); }, 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 600);
                 } else {
                     showToast(res.msg || '反提交失败', 'danger');
                 }
@@ -1299,7 +1299,7 @@ function createSubcontractReturnDraft(id) {
         .then(res => {
             if (res.status === 'success') {
                 showToast(res.msg || '已生成委外余料退回入库草稿', 'success');
-                setTimeout(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
             } else {
                 showToast(res.msg || '生成退回草稿失败', 'danger');
                 if (btn) btn.disabled = false;

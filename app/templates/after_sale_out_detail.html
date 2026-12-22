@@ -146,9 +146,9 @@ function copyOrder(id, btn) {
                 if (data.status === 'success') {
                     showToast(data.msg || '复制成功', 'success');
                     if (data.redirect_url) {
-                        setTimeout(function() { location.href = data.redirect_url; }, 600);
+                        (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.href = data.redirect_url; }, 600);
                     } else {
-                        setTimeout(function() { location.reload(); }, 600);
+                        (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 600);
                     }
                 } else {
                     showToast('复制失败：' + (data.msg || '未知错误'), 'danger');
@@ -172,7 +172,7 @@ function deleteOrder(id, btn) {
             .then(data => {
                 if (data.status === 'success') {
                     showToast(data.msg || '删除成功', 'success');
-                    setTimeout(function() { location.href = '/after_sale_out'; }, 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.href = '/after_sale_out'; }, 600);
                 } else {
                     showToast('删除失败：' + (data.msg || '未知错误'), 'danger');
                 }

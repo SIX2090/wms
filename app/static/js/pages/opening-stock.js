@@ -696,7 +696,7 @@ function deleteCurrentDoc() {
             .then(function(data) {
                 if (data && data.status === 'success') {
                     showToast(data.msg || '单据已删除', 'success');
-                    setTimeout(function() { window.location.href = openingStockUrl('/opening_stock'); }, 800);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = openingStockUrl('/opening_stock'); }, 800);
                 } else {
                     showToast((data && data.msg) || '删除失败', 'danger', 4200);
                 }

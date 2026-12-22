@@ -953,7 +953,7 @@ function submitForm(saveAndNew) {
                     window.location.href = url.toString();
                 }, 400);
             } else {
-                setTimeout(() => window.location.href = '/purchase_order/' + data.id, 500);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => window.location.href = '/purchase_order/' + data.id, 500);
             }
             navigating = true;
         })

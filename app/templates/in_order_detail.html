@@ -842,7 +842,7 @@ function deleteDetailMaterialRow(row) {
         .then(function(res) {
             if (res.status === 'success') {
                 showToast('删除成功', 'success');
-                setTimeout(function() { location.reload(); }, 500);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 500);
             } else {
                 showToast(res.msg || '删除失败', 'danger');
             }
@@ -885,7 +885,7 @@ function saveInlineMaterialRow(btn) {
     .then(res => {
         if (res.status === 'success') {
             showToast('添加成功', 'success');
-            setTimeout(() => location.reload(), 500);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 500);
         } else {
             delete row.dataset.saving;
             if (btn && btn.tagName === 'BUTTON') btn.disabled = false;
@@ -1069,7 +1069,7 @@ document.getElementById('batchDeleteBtn')?.addEventListener('click', function() 
             } else {
                 showToast('部分删除失败', 'warning');
             }
-            setTimeout(() => location.reload(), 600);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
         });
     });
 });
@@ -1092,7 +1092,7 @@ function saveHeader() {
     .then(res => {
         if (res.status === 'success') {
             showToast(res.msg || '保存成功', 'success');
-            setTimeout(() => location.reload(), 500);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 500);
         } else {
             saveHeader._busy = false;
             if (saveBtn) saveBtn.disabled = false;
@@ -1188,7 +1188,7 @@ function revertOrder(id, btn) {
             .then(res => {
                 if (res.status === 'success') {
                     showToast(res.msg || '反提交成功，单据已回到草稿，可继续编辑', 'success');
-                    setTimeout(() => location.reload(), 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
                 } else {
                     showToast(res.msg || '操作失败', 'danger');
                 }
@@ -1333,7 +1333,7 @@ function processBatchPaste() {
     .then(res => {
         if (res.status === 'success') {
             showToast('批量添加成功', 'success');
-            setTimeout(() => location.reload(), 600);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
         } else {
             showToast(res.msg || '添加失败', 'danger');
         }
@@ -1364,7 +1364,7 @@ function addItem() {
     .then(res => {
         if (res.status === 'success') {
             showToast('添加成功', 'success');
-            setTimeout(() => location.reload(), 600);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 600);
         } else {
             showToast(res.msg || '添加失败', 'danger');
         }
@@ -1382,7 +1382,7 @@ document.querySelectorAll('.toolbar-btn-danger[data-id]').forEach(btn => {
             .then(function(res) {
                 if (res.status === 'success') {
                     showToast('删除成功', 'success');
-                    setTimeout(function() { location.reload(); }, 600);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 600);
                 } else {
                     showToast(res.msg || '删除失败', 'danger');
                 }

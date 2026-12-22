@@ -753,7 +753,7 @@ function submitForm(completeAfterSave) {
                 showToast('保存成功', 'success');
                 if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(nextUrl);
                 return new Promise(function(resolve) {
-                    setTimeout(function() { window.location.href = nextUrl; resolve(); }, 500);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = nextUrl; resolve(); }, 500);
                 });
             }
             const options = res.revision ? { headers: { 'X-WMS-Document-Revision': res.revision } } : undefined;
@@ -763,7 +763,7 @@ function submitForm(completeAfterSave) {
                         showToast(completeRes.msg || '库存调整已完成', 'success');
                         if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(nextUrl);
                         return new Promise(function(resolve) {
-                            setTimeout(function() { window.location.href = nextUrl; resolve(); }, 600);
+                            (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = nextUrl; resolve(); }, 600);
                         });
                     } else {
                         showDocumentCompletionIssue(detailUrl, completeRes);

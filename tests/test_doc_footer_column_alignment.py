@@ -97,3 +97,51 @@ def test_T5_in_order_detail_empty_state_colspan_covers_conditional_columns() -> 
     assert "22" in line and "21" in line, (
         "空态 colspan 基准值应为 pending=22 / 非 pending=21（移除操作列后为 seq+chk+20 基列）"
     )
+
+
+def test_T6_sales_order_detail_tfoot_alignment_priced_and_unpriced() -> None:
+    """销售订单详情页开/关价、开/关批次、含/不含出库列八种组合下 tfoot 总列宽必须精确等于 thead 列数。"""
+    import jinja2
+    from types import SimpleNamespace
+
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TPL_DIR)))
+    env.filters['quantity'] = lambda v, *a, **kw: str(v)
+    env.globals['url_for'] = lambda endpoint, **kw: f'/{endpoint}'
+    env.globals['csrf_token'] = lambda: 'tok'
+    env.globals['static_asset_version'] = lambda name: 'v1'
+    env.globals['shipment_status_label'] = lambda s: s
+    env.globals['config'] = {'STATIC_VERSION': '1.0.0'}
+
+    add_src = _read('sales_order_add.html')
+    detail_src = _read('sales_order_detail.html')
+    # 只提取 thead 与 document_totals 块用真实 Jinja2 渲染八种组合
+    thead_tpl = re.search(r'<thead>.*?</thead>', add_src, re.S).group(0)
+    line_cols = re.search(r'\{% block line_columns %\}(.*?)\{% endblock %\}', detail_src, re.S).group(1)
+    thead_tpl = thead_tpl.replace('{% block line_columns %}{% endblock %}', line_cols)
+    tfoot_tpl = re.search(r'\{% block document_totals %\}(.*?)\{% endblock %\}', detail_src, re.S).group(1)
+
+    order = SimpleNamespace(
+        status='confirmed', shipment_status='pending',
+        untaxed_amount=100.0, tax_amount=13.0, total_amount=113.0,
+    )
+    for priced in (True, False):
+        for batch in (True, False):
+            for can_manage in (True, False):
+                ctx = {
+                    'reading': True,
+                    'price_dimension_enabled': priced,
+                    'batch_management_enabled': batch,
+                    'can_manage_sales': can_manage,
+                    'order': order,
+                }
+                rendered_head = env.from_string(thead_tpl).render(**ctx)
+                rendered_foot = env.from_string(tfoot_tpl).render(**ctx)
+                head_cols = len(re.findall(r'<th[\s>]', rendered_head))
+                foot_cols = sum(
+                    int(m.group(1)) if (m := re.search(r'colspan="(\d+)"', td)) else 1
+                    for td in re.findall(r'<td\b[^>]*>', rendered_foot)
+                )
+                assert foot_cols == head_cols, (
+                    f'priced={priced}, batch={batch}, can_manage={can_manage}: '
+                    f'tfoot({foot_cols}) != thead({head_cols})'
+                )

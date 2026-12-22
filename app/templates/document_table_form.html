@@ -1315,7 +1315,7 @@ function createRequisitionReturnDraft() {
             .then(function(res) {
                 if (res && res.status === 'success') {
                     showToast(res.msg || '已生成生产退料入库草稿', 'success');
-                    setTimeout(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = res.redirect_url || ('/in_order/' + res.id); }, 450);
                 } else {
                     showToast((res && res.msg) || '生成退料草稿失败', 'danger', 4200);
                     if (btn) btn.disabled = false;
@@ -1339,7 +1339,7 @@ function revertDocument() {
                 if (res && res.status === 'success') {
                     submitForm.completed = true;
                     showToast(res.msg || (summary ? '撤销领料成功' : '反提交成功'), 'success');
-                    setTimeout(function(){ location.reload(); }, 650);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 } else {
                     showToast((res && res.msg) || '反提交失败', 'danger', 4200);
                 }

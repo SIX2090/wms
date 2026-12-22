@@ -655,8 +655,10 @@ function showAiAnomalyAnalysis() {
             <td class="text-end"><strong>{{ '%.2f'|format(order.untaxed_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.tax_amount or 0) }}</strong></td>
             <td class="text-end"><strong>{{ '%.2f'|format(order.total_amount or 0) }}</strong></td>
-            {% endif %}
             <td colspan="{{ 6 + (1 if batch_management_enabled else 0) + (1 if can_manage_sales and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
+            {% else %}
+            <td colspan="{{ 12 + (1 if batch_management_enabled else 0) + (1 if can_manage_sales and order.status == 'confirmed' and order.shipment_status not in ['shipped', 'closed'] else 0) }}"></td>
+            {% endif %}
           </tr>
         </tfoot>
 {% endblock %}

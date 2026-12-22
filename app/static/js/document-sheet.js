@@ -6,7 +6,7 @@
     let life = new AbortController();
     let ready = null;
     const modules = new Set();
-    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
+    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
 
     function listen(target, name, handler, options) {
@@ -118,6 +118,7 @@
         window.wmsExcelImportExport = null;
         window.inOrderColumnController = null;
         window.outOrderColumnController = null;
+        window.salesOrderColumnController = null;
         window.inOrderGridClipboard?.destroy?.();
         window.inOrderGridClipboard = null;
         window.outOrderGridClipboard?.destroy?.();
@@ -125,6 +126,8 @@
         window.salesOrderDocumentGrid?.destroy?.();
         window.salesOrderDocumentGrid = null;
         window.inOrderDraftGuard = null;
+        window.salesOrderDraftGuard = null;
+        window.salesOrderEditDraftGuard = null;
         life = new AbortController();
         window.WMS.activeDocumentDraft?.destroy?.();
         delete window.WMS.activeDocumentDraft;

@@ -103,6 +103,7 @@
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-draft-autosave.js') }}?v={{ static_asset_version('js/document-draft-autosave.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-order-shared.js') }}?v={{ static_asset_version('js/pages/sales-order-shared.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
 <script type="application/json" id="sales-order-edit-config">{{ {
     "actor": current_user.id if current_user is defined and current_user.is_authenticated else "",
     "materials": material_list,
@@ -442,7 +443,7 @@
                     // STOCK-TRUTH-P16：库存缺口软警告（不阻断）——展示后延迟跳转
                     showToast(result.warnings[0], 'warning', 5000);
                     statusEl.textContent = '已保存，但存在库存缺口警告：' + result.warnings.join(' ');
-                    setTimeout(function() { window.location.href = '/sales/' + result.id; }, 3000);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = '/sales/' + result.id; }, 3000);
                 } else {
                     window.location.href = '/sales/' + result.id;
                 }
@@ -732,86 +733,28 @@
         window.WMS.ContractAutocomplete.bindAll();
     }
 
-    // ==================== 明细表字段位置和列宽 ====================
-    if (typeof setupDynamicDetailColumnControls === 'function') {
-        window.salesOrderColumnController = setupDynamicDetailColumnControls({
-            tableSelector: '#materialTable',
-            orderKey: 'sales_order_col_order_v1',
-            widthKey: 'sales_order_col_widths_v1',
-            lockedColumns: ['row_no', 'actions'],
-            minWidths: {
-                row_no: 42,
-                actions: 92,
-                material_code: 120,
-                material_name: 140,
-                spec: 80,
-                unit: 60,
-                quantity: 80,
-                price: 80,
-                tax_rate: 70,
-                untaxed: 90,
-                tax: 90,
-                included: 90,
-                batch_no: 100,
-                serial_no: 120,
-                contract_no: 120,
-                project_name: 140,
-                remark: 120
-            }
-        });
-    }
-
-    // ==================== 统一 Excel 级表格选区与双向复制粘贴 ====================
-    if (window.WMS && window.WMS.DocumentGrid) {
-        var salesEditLookup = window.WMS.DocumentGrid.createMaterialLookup({
+    // ==================== 统一列宽列序、Excel 选区粘贴与草稿防丢（共用 sales-order-shared.js） ====================
+    var restoreEditMaterialCode = function(row, code) {
+        row.querySelector('.material-code').value = code || '';
+        var mat = code ? findMaterial(code) : null;
+        if (!mat && row._salesSnapshot && code && code.trim() === String(row._salesSnapshot.code)) {
+            mat = row._salesSnapshot.material;
+        }
+        fillRow(row, mat);
+    };
+    if (window.WmsSalesOrderShared) {
+        window.WmsSalesOrderShared.attachColumnControls();
+        window.WmsSalesOrderShared.attachDocumentGrid({
+            body: body,
             materials: materials,
-            requireWarehouse: false
-        });
-        window.salesOrderDocumentGrid = window.WMS.DocumentGrid.attach({
-            table: 'materialTable',
-            bodyId: 'materialTableBody',
-            columns: [
-                { key: 'material_code', label: '物料编码', headerAliases: ['编码', '料号'] },
-                { key: 'material_name', label: '物料名称', readonly: true },
-                { key: 'spec', label: '规格', readonly: true },
-                { key: 'unit', label: '单位', readonly: true },
-                { key: 'quantity', label: '数量', type: 'number', numberRule: 'positive', allowFormula: true },
-                { key: 'price', label: '含税单价', type: 'number', numberRule: 'optional_nonnegative', allowFormula: true, headerAliases: ['单价'] },
-                { key: 'tax_rate', label: '税率', type: 'tax_rate' },
-                { key: 'untaxed', label: '未税金额', readonly: true },
-                { key: 'tax', label: '税额', readonly: true },
-                { key: 'included', label: '含税金额', readonly: true, headerAliases: ['金额'] },
-                { key: 'batch_no', label: '批次号', maxLength: 100, allowSeries: true },
-                { key: 'serial_no', label: '序列号', maxLength: 100, allowSeries: true },
-                { key: 'contract_no', label: '合同编号', maxLength: 50 },
-                { key: 'project_name', label: '工程名称', maxLength: 200 },
-                { key: 'remark', label: '备注', maxLength: 500 }
-            ],
-            createRow: function() { return addRow(); },
-            renumberRows: renumber,
+            addRow: addRow,
+            renumber: renumber,
             recalcRow: recalcRow,
-            recalcTotal: recalc,
-            beforeMaterialLookup: salesEditLookup.beforeMaterialLookup,
-            captureContext: salesEditLookup.captureContext,
-            contextUnchanged: salesEditLookup.contextUnchanged,
-            lookupMaterials: salesEditLookup.lookupMaterials,
-            fillMaterial: function(row, mat) {
-                row.querySelector('.material-code').value = mat.code || '';
-                fillRow(row, mat);
-                rememberRecent(mat.code);
-            },
-            clearMaterial: function(row) {
-                row.querySelector('.material-code').value = '';
-                fillRow(row, null);
-            },
-            restoreMaterialCode: function(row, code) {
-                row.querySelector('.material-code').value = code || '';
-                var mat = code ? findMaterial(code) : null;
-                if (!mat && row._salesSnapshot && code && code.trim() === String(row._salesSnapshot.code)) {
-                    mat = row._salesSnapshot.material;
-                }
-                fillRow(row, mat);
-            },
+            recalc: recalc,
+            fillRow: fillRow,
+            findMaterial: findMaterial,
+            rememberRecent: rememberRecent,
+            restoreMaterialCode: restoreEditMaterialCode,
             captureRowMeta: function(row) {
                 return {
                     salesLineId: row.dataset ? (row.dataset.salesLineId || '') : '',
@@ -823,139 +766,69 @@
                 if (row.dataset) row.dataset.salesLineId = meta.salesLineId || '';
                 row._salesSnapshot = meta.salesSnapshot ? Object.assign({}, meta.salesSnapshot) : null;
             },
-            rowActions: {
-                add: function() {
-                    var newRow = addRow();
-                    var codeInput = newRow && newRow.querySelector('.material-code');
-                    if (codeInput) codeInput.focus();
-                },
-                insert: function(row) {
-                    var newRow = addRow();
-                    if (row && body.contains(row)) body.insertBefore(newRow, row);
-                    renumber();
-                    recalc();
-                    var codeInput = newRow && newRow.querySelector('.material-code');
-                    if (codeInput) codeInput.focus();
-                },
-                copy: function(row) {
-                    if (!row || !row.querySelector('.material-code').value) {
-                        var blank = addRow();
-                        if (row && row.nextElementSibling && body.contains(row.nextElementSibling)) {
-                            body.insertBefore(blank, row.nextElementSibling);
-                        }
-                        renumber();
-                        recalc();
-                        return;
-                    }
-                    var priceVal = row.querySelector('.price').value;
-                    if (priceVal === '') {
-                        var m = findMaterial(row.querySelector('.material-code').value);
-                        if (m) priceVal = m.price == null ? 0 : m.price;
-                    }
-                    var newRow = addRow({
-                        code: row.querySelector('.material-code').value,
-                        quantity: row.querySelector('.qty').value,
-                        price: priceVal === '' ? '' : String(window.WMSMoney.round(priceVal)),
-                        tax_rate: row.querySelector('.tax-rate').value,
-                        batch_no: row.querySelector('.batch-no').value,
-                        serial_no: row.querySelector('.serial-no').value,
-                        contract_no: row.querySelector('.line-contract-no').value,
-                        project_name: row.querySelector('.line-project-name').value,
-                        remark: row.querySelector('.line-remark').value
-                    });
-                    if (row.nextElementSibling && body.contains(row.nextElementSibling)) {
-                        body.insertBefore(newRow, row.nextElementSibling);
+            copyRow: function(row) {
+                if (!row || !row.querySelector('.material-code').value) {
+                    var blank = addRow();
+                    if (row && row.nextElementSibling && body.contains(row.nextElementSibling)) {
+                        body.insertBefore(blank, row.nextElementSibling);
                     }
                     renumber();
                     recalc();
-                    var qtyInput = newRow && newRow.querySelector('.qty');
-                    if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
-                },
-                remove: function(row) {
-                    if (body.querySelectorAll('tr').length <= 1) {
-                        showToast('至少保留一行', 'warning');
-                        return;
-                    }
-                    if (row) row.remove();
-                    renumber();
-                    recalc();
+                    return;
                 }
+                var priceVal = row.querySelector('.price').value;
+                if (priceVal === '') {
+                    var m = findMaterial(row.querySelector('.material-code').value);
+                    if (m) priceVal = m.price == null ? 0 : m.price;
+                }
+                var newRow = addRow({
+                    code: row.querySelector('.material-code').value,
+                    quantity: row.querySelector('.qty').value,
+                    price: priceVal === '' ? '' : String(window.WMSMoney.round(priceVal)),
+                    tax_rate: row.querySelector('.tax-rate').value,
+                    batch_no: row.querySelector('.batch-no').value,
+                    serial_no: row.querySelector('.serial-no').value,
+                    contract_no: row.querySelector('.line-contract-no').value,
+                    project_name: row.querySelector('.line-project-name').value,
+                    remark: row.querySelector('.line-remark').value
+                });
+                if (row.nextElementSibling && body.contains(row.nextElementSibling)) {
+                    body.insertBefore(newRow, row.nextElementSibling);
+                }
+                renumber();
+                recalc();
+                var qtyInput = newRow && newRow.querySelector('.qty');
+                if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
             }
         });
-    }
-    if (window.WMS && window.WMS.DocumentDraft) {
-        const draftLines = new Map(existingItems.map(item => [String(item.line_id), item]));
-        window.salesOrderEditDraftGuard = window.WMS.DocumentDraft.attach({
+        var draftLines = new Map(existingItems.map(function(item) { return [String(item.line_id), item]; }));
+        window.WmsSalesOrderShared.attachDocumentDraft({
             scope: 'sales_order:edit:' + orderId +
                 (_salesEditCfg.priceDimensionEnabled ? ':v2:priced' : ':v2:quantity'),
-            form: 'addForm',
-            bodyId: 'materialTableBody',
-            createRow: function() { return addRow(); },
-            renumberRows: renumber,
+            guardKey: 'salesOrderEditDraftGuard',
+            addRow: addRow,
+            renumber: renumber,
             recalcRow: recalcRow,
-            recalcTotal: recalc,
-            captureRowMeta: row => !row.querySelector('.material-code').value.trim()
-                ? {emptyCode: true} : {id: row._salesSnapshot?.line_id || ''},
-            restoreRowMeta: (row, meta) => {
+            recalc: recalc,
+            fillRow: fillRow,
+            findMaterial: findMaterial,
+            restoreMaterialCode: restoreEditMaterialCode,
+            captureRowMeta: function(row) {
+                return !row.querySelector('.material-code').value.trim()
+                    ? { emptyCode: true } : { id: row._salesSnapshot?.line_id || '' };
+            },
+            restoreRowMeta: function(row, meta) {
                 row._salesSnapshot = draftLines.get(String(meta?.id || '')) || null;
                 row.dataset.salesLineId = String(row._salesSnapshot?.line_id || '');
                 if (meta?.emptyCode) {
                     row.querySelector('.material-code').value = '';
                     fillRow(row, null);
                 }
-            },
-            restoreMaterialCode: function(row, code) {
-                row.querySelector('.material-code').value = code || '';
-                var mat = code ? findMaterial(code) : null;
-                if (!mat && row._salesSnapshot && code && code.trim() === String(row._salesSnapshot.code)) {
-                    mat = row._salesSnapshot.material;
-                }
-                fillRow(row, mat);
             }
         });
     }
 })();
 </script>
 
-
-{% endblock %}
-
-{% block sales_entry_actions %}
-
-            <div id="salesOrderValidationPanel" class="wms-validation-panel" role="alert" aria-live="polite">
-                <div class="wms-validation-panel-title">请先处理以下问题</div>
-                <ol id="salesOrderValidationList" class="wms-validation-list"></ol>
-            </div>
-            <div id="entryStatus" style="font-size:12px;color:#b45309;min-height:18px;margin-bottom:8px;"></div>
-
-            <div class="tplus-toolbar mb-3">
-                <button type="button" class="btn btn-primary" id="addRowBtn">
-                    <i class="bi bi-plus"></i> 添加物料
-                </button>
-                <button type="button" class="btn btn-outline-primary" id="copyRowBtn">
-                    <i class="bi bi-files"></i> 复制上一行
-                </button>
-                <button type="button" class="btn btn-outline-success" id="pasteBtn">
-                    <i class="bi bi-clipboard"></i> 粘贴导入
-                </button>
-                <button type="button" class="btn btn-outline-info" id="recentBtn">
-                    <i class="bi bi-clock-history"></i> 最近使用
-                </button>
-                <button type="button" class="btn btn-outline-warning" id="saveTemplateBtn">
-                    <i class="bi bi-bookmark"></i> 存为模板
-                </button>
-                <select id="templateSelect" class="form-select" style="width:auto;min-width:140px;">
-                    <option value="">选择模板...</option>
-                </select>
-                <button type="button" class="btn btn-outline-secondary" id="refreshMaterialsBtn" title="刷新物料列表">
-                    <i class="bi bi-arrow-clockwise"></i> 刷新物料
-                </button>
-                <button type="button" class="btn btn-outline-dark" id="batchUpdateBtn">
-                    <i class="bi bi-pencil-square"></i> 批量修改
-                </button>
-                <button type="button" class="btn btn-outline-secondary" id="columnSettingsBtn">
-                    <i class="bi bi-layout-three-columns"></i> 栏目设置
-                </button>
-            </div>
 
 {% endblock %}
