@@ -62,7 +62,9 @@ def test_add_suggestion():
 
 def test_rounded_box():
     draw = Mock()
-    box = _capture_helper(wms._build_order_share_image, 'rounded_box', draw=draw)
+    from services.document_share_render import _render_order_image
+
+    box = _capture_helper(_render_order_image, 'rounded_box', draw=draw)
     box(1, 2, 3, 4, 'white', 'black', 6, 2)
     draw.rounded_rectangle.assert_called_once_with(
         (1, 2, 3, 4), radius=6, fill='white', outline='black', width=2)
