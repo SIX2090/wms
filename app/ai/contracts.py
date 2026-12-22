@@ -51,7 +51,5 @@ def validate_ai_payload():
         return jsonify(status='error', msg='payload 必须是对象'), 400
     if request.path.endswith(('/confirm', '/revoke')) and data:
         return jsonify(status='error', msg='确认和撤销不可更改原始参数'), 400
-    if request.path.endswith('/feedback') and data.get('rating') not in _RATINGS:
-        return jsonify(status='error', msg='反馈类型无效'), 400
     if request.path.endswith('/messages') and (data.get('prompt_version') or '').startswith('entry:'):
         return jsonify(status='error', msg='不可指定系统会话来源'), 400

@@ -32,6 +32,46 @@ def test_catalog_global_keyword(category_case):
         assert 'name="embedded"' in res.text
 
 
+def test_global_keyword_page_and_export(category_case):
+    client, parent, child = category_case
+    w.db.session.add_all([w.Material(code=f'NAV-{i:02}', name=f'跨页{i}', category_id=child)
+                          for i in range(10)])
+    w.db.session.commit()
+    query = dict(category_id=child, search='NAV-', search_scope='all', per_page=10, sort='code', order='asc')
+    html = client.get('/material', query_string=query, follow_redirects=True).text
+    links = [a['href'] for t, a in Elements(html).tags if t == 'a' and 'href' in a]
+    page = next(url for url in links if 'page=2' in url and '/material?' in url)
+    export = next(url for url in links if '/material/export?' in url)
+    for url in (page, export):
+        assert 'search_scope=all' in url and 'category_id=' not in url
+    assert 'NAV-PARENT' in client.get(page).text.split('<tbody>')[1].split('</tbody>')[0]
+    for response in (client.get(export), client.get('/material/export', query_string=query)):
+        rows = list(load_workbook(BytesIO(response.data)).active.values)[1:]
+        assert len(rows) == 12 and 'NAV-PARENT' in {row[0] for row in rows}
+
+
+def test_global_keyword_preserves_explicit_filters(category_case):
+    client, parent, child = category_case
+    for code, state, stock, location in (
+        ('KEEP-1', 'inactive', -1, 'A'), ('KEEP-2', 'active', -1, 'A'),
+        ('KEEP-3', 'inactive', 0, 'A'), ('KEEP-4', 'inactive', -1, ''),
+    ):
+        w.db.session.add(w.Material(code=code, name=code, category_id=parent,
+                                    status=state, stock=stock, storage_location=location))
+    w.db.session.commit()
+    filters = dict(search='KEEP-', status='inactive', stock_filter='negative',
+                   location_filter='filled', sort='name', order='desc', per_page='10')
+    result = client.get('/material', query_string=dict(filters, category_id=child, page=3,
+                                                       search_scope='all'), follow_redirects=True)
+    assert result.request.args.to_dict() == filters
+    body = result.text.split('<tbody>')[1].split('</tbody>')[0]
+    assert 'KEEP-1' in body and all(f'KEEP-{n}' not in body for n in (2, 3, 4))
+    link = next(a['href'] for t, a in Elements(result.text).tags
+                if t == 'a' and '/material/export?' in a.get('href', ''))
+    rows = list(load_workbook(BytesIO(client.get(link).data)).active.values)
+    assert [row[0] for row in rows[1:]] == ['KEEP-1']
+
+
 @pytest.mark.parametrize('word', ['%', '_'])
 def test_literal_search_export(word):
     client = _client()

@@ -1719,6 +1719,8 @@ def register_material_routes(
         # 「页面筛选条件未被导出接口接收」在物料域的消费点）。此处逐字镜像
         # material_list 的分类子树展开逻辑，保证页导一致。
         category_id = request.args.get('category_id', type=int) or 0
+        if search and request.args.get('search_scope') == 'all':
+            category_id = 0
         query = Material.query.options(joinedload(Material.category), joinedload(Material.unit), joinedload(Material.supplier))
         if search:
             query = query.filter(

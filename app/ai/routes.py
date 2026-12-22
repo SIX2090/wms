@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
 
 from ai.legacy import report_prices_visible
@@ -123,22 +123,7 @@ def draft_check():
 def warehouse_assistant():
     """Handle the main AI assistant request."""
     payload = request.get_json(silent=True) or {}
-    response = current_app.make_response(handle_warehouse_assistant(payload))
-    body = response.get_json(silent=True)
-    if response.status_code == 200 and isinstance(body, dict) and body.get('status') == 'success':
-        body['run_id'] = g.ai_run_id
-        body['conversation_id'] = getattr(g, 'ai_bound_conversation_id', None)
-        body['data_source'] = {'type': getattr(g, 'ai_reply_source', 'system')}
-        if getattr(g, 'ai_document_created', False):
-            from models.ai import AIDocumentJob
-            jobs = AIDocumentJob.query.filter_by(user_id=current_user.id, ai_run_id=g.ai_run_id).all()
-            body['document_tasks'] = [
-                dict(id=job.id, status=job.status, title='文档识别任务 #' + str(job.id),
-                     created_at=job.created_at.isoformat() if job.created_at else None)
-                for job in jobs
-            ]
-        response.set_data(current_app.json.dumps(body))
-    return response
+    return handle_warehouse_assistant(payload)
 
 
 @ai_bp.post('/chat/stream')
@@ -148,9 +133,7 @@ def warehouse_assistant():
 def chat_stream():
     """Handle the SSE AI chat request."""
     payload = request.get_json(silent=True) or {}
-    response = current_app.make_response(handle_chat_stream(payload))
-    response.headers['X-AI-Source'] = getattr(g, 'ai_reply_source', 'system')
-    return response
+    return handle_chat_stream(payload)
 
 
 # ──────────────────────────────────────────────
@@ -328,10 +311,6 @@ def feedback_create():
     user_id = current_user.id if current_user.is_authenticated else 0
     payload = request.get_json(silent=True) or {}
 
-    rating = _RATINGS.get(payload.get('rating'))
-    if not rating:
-        return jsonify({'status': 'error', 'msg': '评价不能为空'}), 400
-
     # 校验 ai_run_id / ai_message_id 归属当前用户，防止越权引用他人记录
     ai_run_id = payload.get('ai_run_id')
     if ai_run_id and not _validate_ai_run_owner(ai_run_id, user_id):
@@ -339,6 +318,10 @@ def feedback_create():
     ai_message_id = payload.get('ai_message_id')
     if ai_message_id and not _validate_ai_message_owner(ai_message_id, user_id):
         return jsonify({'status': 'error', 'msg': 'AI 消息不存在或无权限引用'}), 403
+
+    rating = _RATINGS.get(payload.get('rating'))
+    if not rating:
+        return jsonify(status='error', msg='反馈类型无效'), 400
 
     fb = create_feedback(
         user_id=user_id,
