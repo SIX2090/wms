@@ -66,7 +66,12 @@ def build_warehouse_monthly_report(filters):
     transactions = StockTransaction.query
     if condition is not None:
         transactions = transactions.filter(condition)
-    if category_clause is not None:
+    if (
+        category_clause is not None
+        or filters.get('supplier_id')
+        or supplier is not None
+        or clause is not None
+    ):
         transactions = transactions.filter(StockTransaction.material_id.in_(query.with_entities(Material.id)))
     opening = defaultdict(Decimal)
     def _new_bucket():
@@ -87,8 +92,10 @@ def build_warehouse_monthly_report(filters):
             verify_transfer_scope=set(names) | {warehouse.name, warehouse.code},
             end_date=cutoff,
         )
+        if not batch:
+            continue
         dates = _ledger_document_date_map(batch)
-        prices = _monthly_txn_price_map(batch)
+        period_batch = []
         for txn in batch:
             day = dates.get(txn.id) or (txn.created_at or datetime.min).date()
             if day > cutoff:
@@ -97,6 +104,11 @@ def build_warehouse_monthly_report(filters):
             if day < start or is_opening_transaction(txn):
                 opening[txn.material_id] += qty
                 continue
+            period_batch.append(txn)
+        if not period_batch:
+            continue
+        prices = _monthly_txn_price_map(period_batch)
+        for txn in period_batch:
             bucket = buckets[txn.material_id]
             incoming, outgoing = stock_report_flow(txn, original_document_known=txn.id in dates)
             bucket['in_quantity'] += incoming

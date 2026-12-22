@@ -5,6 +5,11 @@ from services.stock_primitives import assert_warehouse_active, get_default_wareh
 from utils import recalculate_order_total
 
 
+def _out_order_party_label(business_type):
+    return {'其他出库': '客户/领用单位', '采购退货出库': '供应商',
+            '销售出库': '客户'}.get(business_type, '领料部门')
+
+
 def post_out_order_in_transaction(
         order, *, force_submit, check_anomalies, validate_sales_outbound_warehouse,
         sales_outbound_remaining_check, purchase_return_remaining_check, stock_error_for,

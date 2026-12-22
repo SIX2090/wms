@@ -199,7 +199,7 @@ def _in_order_detail_payload(order):
 
 def _out_order_payload(order):
     """Build mobile-friendly outbound order payload."""
-    from routes.out_order import _out_order_party_label
+    from services.out_order_completion import _out_order_party_label
     label = _out_order_party_label(order.business_type)
     department = order.department.name if order.department else ''
     if label == '领料部门':

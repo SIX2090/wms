@@ -1213,7 +1213,7 @@ function setupDynamicDetailColumnControls(config) {
     if (tbody && typeof MutationObserver === 'function') {
         let _reordering = false;
         const observer = new MutationObserver(function(mutations) {
-            if (_reordering) return;
+            if (_reordering || table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
             _reordering = true;
             try {
                 const currentOrder = readOrder();
@@ -2531,6 +2531,7 @@ function setupWmsEntryCellHints(table) {
     refreshWmsEntryCellHints(table);
     if (typeof MutationObserver === 'function') {
         new MutationObserver(function(records) {
+            if (table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
             records.forEach(function(record) {
                 if (record.target.tagName === 'SELECT') refreshWmsEntryCellHints(record.target);
                 record.addedNodes.forEach(function(node) {
@@ -3165,10 +3166,14 @@ function initNavigationShortcuts() {
 
     function updateButtons(table) {
         if (!table.tHead) return;
+        var allRows = rowsOf(table);
+        var sampleRows = allRows.length <= 6
+            ? allRows
+            : [allRows[0], allRows[1], allRows[2], allRows[allRows.length - 2], allRows[allRows.length - 1]];
         Array.from(table.querySelectorAll('thead th[data-column-key]')).forEach(function(th) {
             var key = th.dataset.columnKey;
             var existing = th.querySelector('.wms-fill-down-btn');
-            var supports = !th.querySelector('input[type="checkbox"]') && !excludedKeys.has(key) && rowsOf(table).some(function(row) { return !!editableControl(cellFor(row, key)); });
+            var supports = !th.querySelector('input[type="checkbox"]') && !excludedKeys.has(key) && sampleRows.some(function(row) { return !!editableControl(cellFor(row, key)); });
             if (!supports) { if (existing) existing.remove(); return; }
             if (existing) return;
             var button = document.createElement('button');
@@ -3197,7 +3202,16 @@ function initNavigationShortcuts() {
             if (row && cell) table._wmsFillSource = { row: row, key: cell.dataset.columnKey };
         });
         updateButtons(table);
-        new MutationObserver(function() { updateButtons(table); }).observe(table.tBodies[0], { childList: true, subtree: true });
+        var fillQueued = false;
+        new MutationObserver(function() {
+            if (table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
+            if (fillQueued) return;
+            fillQueued = true;
+            Promise.resolve().then(function() {
+                fillQueued = false;
+                if (table.isConnected !== false) updateButtons(table);
+            });
+        }).observe(table.tBodies[0], { childList: true, subtree: false });
     }
 
     function initializeAll() {
@@ -3483,8 +3497,10 @@ function initNavigationShortcuts() {
         });
     }
 
-    function bindRow(row) {
+    function bindRow(row, options) {
         if (!row) return;
+        // 大批量粘贴场景下由全局 focusin 委托按需首次绑定，避免 500-1000 行创建数千闭包监听器
+        if (options && options.lazy) return;
         var contractInput = row.querySelector('.line-contract-no');
         var projectInput = row.querySelector('.line-project-name');
         if (contractInput) bind(contractInput);
@@ -3497,8 +3513,20 @@ function initNavigationShortcuts() {
             bindRow(container);
             return;
         }
-        container.querySelectorAll('tr').forEach(bindRow);
+        container.querySelectorAll('tr').forEach(function(r) { bindRow(r); });
     }
+
+    // 全局 focusin 委托：任何尚未预绑的合同/工程输入框首次聚焦时自动按需绑定并触发检索
+    document.addEventListener('focusin', function(event) {
+        var target = event.target;
+        if (!target || !target.matches || !target.matches('.line-contract-no, .line-project-name')) return;
+        if (target.dataset && target.dataset.contractAutocompleteBound !== '1') {
+            bind(target);
+            if (target.dataset.contractAutocompleteBound === '1') {
+                search(target, false);
+            }
+        }
+    });
 
     document.addEventListener('click', function(event) {
         if (!currentDropdown || !currentDropdown.contains(event.target)) {

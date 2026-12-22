@@ -74,5 +74,5 @@
   </details>
   {% else %}<p>{{ '当前条件下没有工程。' if warehouse else '请选择发料仓后查询。' }}</p>{% endfor %}
 </div>
-<script src="{{ url_for('static', filename='js/pages/project-progress.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/project-progress.js') }}?v={{ static_asset_version('js/pages/project-progress.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}" defer></script>
 {% endblock %}

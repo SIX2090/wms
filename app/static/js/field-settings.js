@@ -181,12 +181,33 @@
                 }
             });
         }
+        var hiddenSet = new Set(state.hidden || []);
+        var needToggleCells = hiddenSet.size > 0 || !!table.querySelector('.wms-field-column-hidden');
+        if (needToggleCells) {
+            var rows = table.rows;
+            for (var r = 0; r < rows.length; r++) {
+                var cells = rows[r].cells;
+                for (var c = 0; c < cells.length; c++) {
+                    var cell = cells[c];
+                    var key = cell.dataset && cell.dataset.columnKey;
+                    if (!key) continue;
+                    var shouldHide = hiddenSet.has(key);
+                    if (cell.classList.contains('wms-field-column-hidden') !== shouldHide) {
+                        cell.classList.toggle('wms-field-column-hidden', shouldHide);
+                    }
+                }
+            }
+        }
+        var headerRow = table.tHead && table.tHead.rows && table.tHead.rows[0];
+        var thByKey = new Map();
+        if (headerRow) {
+            for (var h = 0; h < headerRow.cells.length; h++) {
+                var thCell = headerRow.cells[h];
+                if (thCell.dataset && thCell.dataset.columnKey) thByKey.set(thCell.dataset.columnKey, thCell);
+            }
+        }
         controller.columns.forEach(function(column) {
-            var hidden = state.hidden.indexOf(column.key) !== -1;
-            table.querySelectorAll('[data-column-key="' + CSS.escape(column.key) + '"]').forEach(function(cell) {
-                cell.classList.toggle('wms-field-column-hidden', hidden);
-            });
-            var th = table.querySelector('thead th[data-column-key="' + CSS.escape(column.key) + '"]');
+            var th = thByKey.get(column.key);
             if (th) setHeaderLabel(th, state.labels[column.key] || column.defaultLabel);
         });
         if (table.dataset.wmsColumnLayout === 'grouped') {
@@ -930,7 +951,20 @@
             if (table.dataset.mobileCardsReady === 'true' && typeof initMobileListCards === 'function') {
                 initMobileListCards(table);
             }
-            new MutationObserver(function() { refreshSavedFieldSettings(controller); }).observe(table.tBodies[0] || table, { childList: true, subtree: true });
+            var fsQueued = false;
+            var fsObserver = new MutationObserver(function() {
+                if (table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
+                if (fsQueued) return;
+                fsQueued = true;
+                Promise.resolve().then(function() {
+                    fsQueued = false;
+                    if (table.isConnected !== false) refreshSavedFieldSettings(controller);
+                });
+            });
+            fsObserver.observe(table.tBodies[0] || table, { childList: true, subtree: false });
+            if (window.WmsSheet && window.WmsSheet.signal) {
+                window.WmsSheet.signal.addEventListener('abort', function() { fsObserver.disconnect(); }, { once: true });
+            }
         });
         scope.querySelectorAll('form[data-sheet-form][data-wms-doc-fields-only]').forEach(function(form) {
             if (form.closest('#wmsDocumentBody')?.querySelector('table[data-sheet-lines],table[data-wms-doc-primary-grid]')) return;

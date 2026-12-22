@@ -1,9 +1,14 @@
 // Finished-goods detail sorting moves complete rows; it never writes a document.
 (function() {
     'use strict';
-    document.addEventListener('DOMContentLoaded', function() {
+    const init = function() {
         const table = document.getElementById('materialTable');
-        if (!table || table.dataset.businessType !== '产品入库') return;
+        if (!table || table.dataset.businessType !== '产品入库' || table.dataset.productReceiptSortReady === '1') return;
+        table.dataset.productReceiptSortReady = '1';
+        const sheet = window.WmsSheet;
+        const on = (target, name, handler) => (sheet && typeof sheet.listen === 'function')
+            ? sheet.listen(target, name, handler)
+            : target.addEventListener(name, handler);
         const body = table.tBodies[0];
         const numeric = new Set(['stock', 'quantity', 'price', 'amount']);
         const excluded = new Set(['row_no', 'chk', 'label', 'action']);
@@ -58,10 +63,10 @@
             indicator.setAttribute('aria-hidden', 'true');
             indicator.textContent = ' ↕';
             header.appendChild(indicator);
-            header.addEventListener('click', function(event) {
+            on(header, 'click', function(event) {
                 if (!event.target.closest('button,input,.resize-handle,.cb-col-resizer')) sort(header);
             });
-            header.addEventListener('keydown', function(event) {
+            on(header, 'keydown', function(event) {
                 if (event.target !== header) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
@@ -69,5 +74,12 @@
                 }
             });
         });
-    });
+    };
+    if (window.WmsSheet && typeof window.WmsSheet.listen === 'function') {
+        window.WmsSheet.listen(document, 'DOMContentLoaded', init);
+    } else if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
 })();

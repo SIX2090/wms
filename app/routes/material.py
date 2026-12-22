@@ -53,6 +53,7 @@ from services.operation_history import log_audit
 from services.stock_predicates import _material_low_stock_filter
 from services.stock_primitives import (
     _acquire_order_write_lock, get_default_warehouse, get_warehouse_stock_quantities,
+    get_warehouse_stock_quantities_for_materials,
 )
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import (
@@ -359,7 +360,6 @@ def register_material_routes(
             warehouse, error = validate_inventory_warehouse(warehouse_name)
             if error:
                 return api_error(error)
-            stock_map = get_warehouse_stock_quantities(warehouse)
         codes = request.args.getlist('code')
         if not codes or len(codes) > 200 or any(not code.strip() or len(code) > 100 for code in codes):
             return jsonify(status='error', msg='请提供1至200个有效物料编码，每个不超过100字符'), 400
@@ -369,6 +369,8 @@ def register_material_routes(
         if selectable is not None:
             query = query.filter(selectable)
         rows = query.options(joinedload(Material.unit)).order_by(Material.code).all()
+        if warehouse is not None:
+            stock_map = get_warehouse_stock_quantities_for_materials(warehouse, [m.id for m in rows])
         quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify(status='success', data=[
                            serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
@@ -388,7 +390,6 @@ def register_material_routes(
             warehouse, error = validate_inventory_warehouse(warehouse_name)
             if error:
                 return api_error(error)
-            stock_map = get_warehouse_stock_quantities(warehouse)
         page = max(1, request.args.get('page', 1, type=int) or 1)
         per_page = request.args.get('per_page', 2000, type=int) or 2000
         per_page = min(max(1, per_page), 2000)
@@ -401,6 +402,10 @@ def register_material_routes(
         pagination = _q.options(joinedload(Material.unit)).order_by(
             Material.code.asc()
         ).paginate(page=page, per_page=per_page, error_out=False)
+        if warehouse is not None:
+            stock_map = get_warehouse_stock_quantities_for_materials(
+                warehouse, [m.id for m in pagination.items]
+            )
         quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
         return jsonify({
             'status': 'success',

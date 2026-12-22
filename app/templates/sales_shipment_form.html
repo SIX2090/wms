@@ -128,5 +128,5 @@
 </dialog>
 {% endblock %}
 {% block extra_js %}
-{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}?v={{ static_asset_version('js/pages/sales-shipment.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

@@ -232,6 +232,6 @@
 {% endif %}
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/pages/project-bom.js', v=config.STATIC_VERSION) }}" defer></script>
-<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js', v=config.STATIC_VERSION) }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/project-bom.js') }}?v={{ static_asset_version('js/pages/project-bom.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/project-bom-operations.js') }}?v={{ static_asset_version('js/pages/project-bom-operations.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}" defer></script>
 {% endblock %}

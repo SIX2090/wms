@@ -25,10 +25,17 @@
         var revision = 0;
         var pending = false;
         function changed() { revision++; }
-        form.addEventListener('input', changed);
-        form.addEventListener('change', changed);
-        modal.addEventListener('hide.bs.modal', changed);
-        modal.addEventListener('hidden.bs.modal', changed);
+        var bind = function(target, name, fn) {
+            if (global.WmsSheet && typeof global.WmsSheet.listen === 'function') {
+                global.WmsSheet.listen(target, name, fn);
+            } else {
+                target.addEventListener(name, fn);
+            }
+        };
+        bind(form, 'input', changed);
+        bind(form, 'change', changed);
+        bind(modal, 'hide.bs.modal', changed);
+        bind(modal, 'hidden.bs.modal', changed);
 
         return async function() {
             if (pending) return;

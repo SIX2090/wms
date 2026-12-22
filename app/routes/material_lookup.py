@@ -13,7 +13,10 @@ from db import db
 from models import InventoryCheck, InventoryCheckItem, Material
 from services.material_label import material_scan_code
 from services.material_lookup import material_selectable_filter
-from services.stock_primitives import get_warehouse_stock_quantities
+from services.stock_primitives import (
+    get_warehouse_stock_quantities,
+    get_warehouse_stock_quantities_for_materials,
+)
 from services.warehouse_scope import _warehouse_document_match_clause
 
 
@@ -118,7 +121,8 @@ def register_material_lookup_routes(
         # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
         # 查询，手机端搜索明显卡顿。现固定为 1 次聚合 + 1 次库位 IN 查询。
         _warehouse_stock_map = (
-            get_warehouse_stock_quantities(_wh_obj) if _wh_obj is not None else None
+            get_warehouse_stock_quantities_for_materials(_wh_obj, [m.id for m in materials])
+            if _wh_obj is not None else None
         )
         # BUG-2026-09-12-005：库位分布必须与上方库存聚合同口径。
         # get_warehouse_stock_quantities 会纳入 warehouse_id 为 NULL 但 location

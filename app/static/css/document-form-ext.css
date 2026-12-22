@@ -103,3 +103,12 @@
         width: 14px;
     }
 }
+
+/* 大批量明细表渲染隔离（零 !important，保持列宽与行高完全不变） */
+#materialTable tbody tr {
+    contain: layout style;
+}
+#materialTable tbody td input.form-control,
+#materialTable tbody td select.form-select {
+    contain: layout style paint;
+}

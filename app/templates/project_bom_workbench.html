@@ -2,7 +2,7 @@
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>工程 BOM 工作台 · {{ contract.contract_no }}</title>
 {% for asset in ['cdn/bootstrap-icons-1.10.0.css', 'css/project-bom-workbench.css', 'css/field-settings.css'] %}
-<link rel="stylesheet" href="{{ url_for('static', filename=asset, v=config.STATIC_VERSION) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename=asset) }}?v={{ static_asset_version(asset) if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}">
 {% endfor %}
 </head>
 <body data-wms-field-settings-adapter-only><div id="app">
@@ -20,6 +20,6 @@
 <dialog id="dlg"></dialog><div id="toast" role="status"></div><div id="paper"></div>
 <script type="application/json" id="sheetData">{{ data|tojson }}</script>
 {% for script in ['api.js', 'document-grid-clipboard.js', 'document-material-picker.js', 'xlsx.full.min.js', 'field-settings.js', 'pages/project-bom-workbench.js'] %}
-<script src="{{ url_for('static', filename='js/' ~ script, v=config.STATIC_VERSION) }}" defer></script>
+<script src="{{ url_for('static', filename='js/' ~ script) }}?v={{ static_asset_version('js/' ~ script) if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}" defer></script>
 {% endfor %}
 </body></html>

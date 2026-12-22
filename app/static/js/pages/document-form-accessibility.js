@@ -23,31 +23,74 @@
         if (!original) return;
         const control = original._flatpickr && original._flatpickr.altInput || original;
         if (control.type === 'hidden') return;
+        if (label.htmlFor && label.htmlFor === control.id) return;
         label.htmlFor = controlId(control);
     }
 
-    function nameRows(table) {
+    function cellControls(cell) {
+        const first = cell.firstElementChild;
+        if (first && !first.nextElementSibling) {
+            const tag = first.tagName;
+            if (tag === 'INPUT') {
+                return first.type === 'hidden' ? [] : [first];
+            }
+            if (tag === 'SELECT' || tag === 'TEXTAREA') {
+                return [first];
+            }
+            if (tag === 'DIV' && first.firstElementChild && !first.firstElementChild.nextElementSibling &&
+                first.firstElementChild.tagName === 'INPUT' && first.firstElementChild.type !== 'hidden') {
+                return [first.firstElementChild];
+            }
+        }
+        return cell.querySelectorAll(controls);
+    }
+
+    function buildHeaderTitles(table) {
         const headers = Array.from(table.querySelectorAll('thead th'));
-        table.querySelectorAll('tbody tr').forEach(function (row, index) {
-            Array.from(row.cells).forEach(function (cell) {
-                const header = headers.find(function (th) {
-                    return cell.dataset.columnKey && th.dataset.columnKey === cell.dataset.columnKey;
-                }) || headers[cell.cellIndex];
-                if (!header) return;
-                // Use today's displayed column name, including the saved field settings.
-                const title = Array.from(header.childNodes).filter(function (node) {
-                    return node.nodeType === 3;
-                }).map(function (node) { return node.textContent; }).join('').trim() || header.dataset.defaultLabel;
-                if (!title) return;
-                cell.querySelectorAll(controls).forEach(function (control) {
-                    if (control.hasAttribute('aria-labelledby') ||
-                        (control.hasAttribute('aria-label') && !control.dataset.wmsRowName)) return;
-                    const name = '第' + (index + 1) + '行 ' + title;
-                    if (control.getAttribute('aria-label') !== name) control.setAttribute('aria-label', name);
-                    control.dataset.wmsRowName = 'true';
-                });
-            });
+        const titleByKey = new Map();
+        const titleByIndex = headers.map(function (header) {
+            const title = Array.from(header.childNodes).filter(function (node) {
+                return node.nodeType === 3;
+            }).map(function (node) { return node.textContent; }).join('').trim() || header.dataset.defaultLabel || '';
+            if (header.dataset && header.dataset.columnKey && !titleByKey.has(header.dataset.columnKey)) {
+                titleByKey.set(header.dataset.columnKey, title);
+            }
+            return title;
         });
+        const sig = titleByIndex.join('\u0001');
+        return { titleByKey, titleByIndex, sig };
+    }
+
+    function nameRowList(rows, startIndex, titleByKey, titleByIndex, sig) {
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const rowSig = sig + '@' + (startIndex + i);
+            if (row._wmsNamedSig === rowSig) continue;
+            const prefix = '第' + (startIndex + i + 1) + '行 ';
+            const cells = row.cells;
+            for (let c = 0; c < cells.length; c++) {
+                const cell = cells[c];
+                const colKey = cell.dataset && cell.dataset.columnKey;
+                const title = (colKey && titleByKey.has(colKey)) ? titleByKey.get(colKey) : titleByIndex[cell.cellIndex ?? c];
+                if (!title) continue;
+                const list = cellControls(cell);
+                for (let j = 0; j < list.length; j++) {
+                    const control = list[j];
+                    if (control.hasAttribute('aria-labelledby') ||
+                        (control.hasAttribute('aria-label') && !control.dataset.wmsRowName)) continue;
+                    const name = prefix + title;
+                    if (control.getAttribute('aria-label') !== name) control.setAttribute('aria-label', name);
+                    if (control.dataset.wmsRowName !== 'true') control.dataset.wmsRowName = 'true';
+                }
+            }
+            row._wmsNamedSig = rowSig;
+        }
+    }
+
+    function nameRows(table) {
+        const { titleByKey, titleByIndex, sig } = buildHeaderTitles(table);
+        const rows = table.tBodies && table.tBodies[0] ? table.tBodies[0].rows : table.querySelectorAll('tbody tr');
+        nameRowList(rows, 0, titleByKey, titleByIndex, sig);
     }
 
     function dialogControls(dialog) {
@@ -80,9 +123,12 @@
 
     function refresh() {
         pending = false;
-        document.querySelectorAll('form label').forEach(labelControl);
-        document.querySelectorAll('table').forEach(nameRows);
         if (activeDialog && !activeDialog.isConnected) returnFocus(activeDialog);
+        document.querySelectorAll('form label').forEach(labelControl);
+        document.querySelectorAll('table').forEach(function (table) {
+            if (table.dataset && table.dataset.detailSortSuspend === '1') return;
+            nameRows(table);
+        });
         const confirmation = document.getElementById('completeConfirmModal');
         if (confirmation && activeDialog !== confirmation) openPasteDialog(confirmation);
     }

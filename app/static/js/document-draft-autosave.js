@@ -472,6 +472,8 @@
         if (body && typeof root.MutationObserver === 'function') {
             rowObserver = new root.MutationObserver(() => {
                 if (restoring || clearedAfterSubmit) return;
+                const ownerTable = body.closest?.('table');
+                if (ownerTable && (ownerTable._wmsBulkMutating || ownerTable.dataset?.detailSortSuspend === '1')) return;
                 // Reverting an already captured structural edit must cancel
                 // its stale recovery value, not look like a first neutral paint.
                 if (!userTouched && rowSignature(captureRows()) === initialRows) return;

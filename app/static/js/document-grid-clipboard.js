@@ -1003,8 +1003,10 @@
                 return config.captureSnapshot();
             }
             const rows = getRows();
+            // 同一表格所有行的可见列结构一致，提到循环外避免 N*M 次 getComputedStyle 强制同步重排
+            const sharedCols = rows.length ? getVisibleColumns(rows[0]) : [];
             return rows.map(row => {
-                const cols = getVisibleColumns(row);
+                const cols = sharedCols.length ? sharedCols : getVisibleColumns(row);
                 const values = {};
                 cols.forEach(col => {
                     if (col.readonly) return;
@@ -1046,10 +1048,11 @@
                 }
                 currentRows.slice(snapshot.length).forEach(row => row.remove());
                 const targetRows = getRows();
+                const sharedCols = targetRows.length ? getVisibleColumns(targetRows[0]) : [];
                 snapshot.forEach((snapRow, idx) => {
                     const row = targetRows[idx];
                     if (!row) return;
-                    const cols = getVisibleColumns(row);
+                    const cols = sharedCols.length ? sharedCols : getVisibleColumns(row);
                     if (row.dataset) {
                         row.dataset.materialId = snapRow.materialId || '';
                         if (snapRow.counted !== undefined) row.dataset.counted = snapRow.counted;

@@ -525,11 +525,15 @@ def get_warehouse_stock_quantities_for_materials(warehouse, material_ids=None):
     return _warehouse_ledger_quantities(warehouse, material_ids=scoped_ids)
 
 
-def get_all_warehouses_stock_quantities():
+def get_all_warehouses_stock_quantities(material_ids=None):
     """库存查询页「全部仓库」选项专用聚合函数（逐仓汇总，不回退全局 Material.stock）。"""
     result = {}
     for wh in get_active_warehouses():
-        for mid, qty in get_warehouse_stock_quantities(wh).items():
+        wh_map = (
+            get_warehouse_stock_quantities_for_materials(wh, material_ids)
+            if material_ids is not None else get_warehouse_stock_quantities(wh)
+        )
+        for mid, qty in wh_map.items():
             result[mid] = result.get(mid, 0.0) + qty
     return result
 
@@ -617,7 +621,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             sa_update(Material).where(Material.id == material_id).values(stock=Material.stock)
         )
         db.session.expire(mat, ['stock'])
-        available = get_warehouse_stock_quantities(warehouse_obj).get(material_id, 0)
+        available = get_warehouse_stock_quantities_for_materials(warehouse_obj, [material_id]).get(material_id, 0)
         # BUG-2026-09-19-001（R6 同根因收口）：兜底判据与
         # complete_after_sale_out_order / 反提交链路对齐——只要该物料库存全部
         # 无法归属仓库（warehouse_id/location 全空的历史遗留流水），仓库级必然查

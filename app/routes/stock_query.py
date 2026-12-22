@@ -23,7 +23,8 @@ from services import stock_query_filters
 from services.report_material_category import report_category_clause
 from services.stock_primitives import (
     _alert_status_for, get_active_warehouses, get_all_warehouses_stock_quantities,
-    get_default_warehouse, get_warehouse_stock_quantities, resolve_request_warehouse,
+    get_default_warehouse, get_warehouse_stock_quantities,
+    get_warehouse_stock_quantities_for_materials, resolve_request_warehouse,
 )
 from utils import normalize_stock_quantity
 
@@ -86,15 +87,23 @@ def register_stock_query_routes(app):
         # 回退为空库存表（页面全 0），看起来像"该仓没货"而不是"仓库无效"。
         if not all_warehouses_mode and warehouse_id and warehouse_id > 0 and warehouse is None:
             return api_error('仓库不存在或已删除，请重新选择仓库', 400)
-        if all_warehouses_mode:
-            warehouse_stock_map = get_all_warehouses_stock_quantities()
-        elif warehouse:
-            warehouse_stock_map = get_warehouse_stock_quantities(warehouse)
+        need_full_stock_map = bool(filters.get('stock_filter') or sort_by == 'stock')
+        if need_full_stock_map:
+            if all_warehouses_mode:
+                warehouse_stock_map = get_all_warehouses_stock_quantities()
+            elif warehouse:
+                warehouse_stock_map = get_warehouse_stock_quantities(warehouse)
         # AGENTS.md：不指定仓库时不得返回数据（全部仓库=显式指定，允许返回）
         if warehouse_id or all_warehouses_mode:
             query = build_stock_material_query(filters, warehouse_stock_map)
             pagination = db.paginate(query, page=page, per_page=per_page, error_out=False)
             materials = pagination.items
+            if not need_full_stock_map and materials:
+                page_mids = [material.id for material in materials]
+                if all_warehouses_mode:
+                    warehouse_stock_map = get_all_warehouses_stock_quantities(material_ids=page_mids)
+                elif warehouse:
+                    warehouse_stock_map = get_warehouse_stock_quantities_for_materials(warehouse, page_mids)
             # 开启库位管理时，库位行只取当前所选仓库的（BUG-2026-08-16-007），
             # 不再把全仓库库位混入展示；兼容历史 warehouse_id IS NULL 且
             # location == 仓库名的旧行。
@@ -176,8 +185,10 @@ def register_stock_query_routes(app):
         has_more = len(materials) > limit
         materials = materials[:limit]
 
-        # INV-AUDIT-004：库存按仓库级返回，不再回退全局 Material.stock
-        warehouse_stock_map = get_warehouse_stock_quantities(warehouse)
+        # INV-AUDIT-004：库存按仓库级返回，仅聚合当前命中物料集合避免全仓扫描
+        warehouse_stock_map = get_warehouse_stock_quantities_for_materials(
+            warehouse, [m.id for m in materials]
+        )
 
         data = []
         for m in materials:

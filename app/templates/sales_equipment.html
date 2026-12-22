@@ -60,5 +60,5 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/pages/sales-equipment.js', v=config.STATIC_VERSION) }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/sales-equipment.js') }}?v={{ static_asset_version('js/pages/sales-equipment.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}" defer></script>
 {% endblock %}

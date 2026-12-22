@@ -6,7 +6,7 @@
     let life = new AbortController();
     let ready = null;
     const modules = new Set();
-    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|quantity-summary)\.js$/;
+    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
 
     function listen(target, name, handler, options) {
@@ -21,10 +21,37 @@
     function events(target) {
         return {addEventListener: (...args) => listen(target, ...args)};
     }
+    const activeIntervals = new Set();
+    const activeTimeouts = new Set();
+    const activeChannels = new Set();
     function interval(fn, delay) {
-        const id = setInterval(fn,delay);
-        life.signal.addEventListener('abort', () => clearInterval(id), {once:true});
+        const id = setInterval(fn, delay);
+        activeIntervals.add(id);
         return id;
+    }
+    function clearManagedInterval(id) {
+        if (id == null) return;
+        clearInterval(id);
+        activeIntervals.delete(id);
+    }
+    function timeout(fn, delay) {
+        const id = setTimeout(() => {
+            activeTimeouts.delete(id);
+            fn();
+        }, delay);
+        activeTimeouts.add(id);
+        return id;
+    }
+    function clearManagedTimeout(id) {
+        if (id == null) return;
+        clearTimeout(id);
+        activeTimeouts.delete(id);
+    }
+    function channel(name) {
+        if (typeof BroadcastChannel === 'undefined') return null;
+        const bc = new BroadcastChannel(name);
+        activeChannels.add(bc);
+        return bc;
     }
     function attributes(old, fresh) {
         for (const attr of Array.from(old.attributes)) old.removeAttribute(attr.name);
@@ -79,8 +106,25 @@
     }
     function unload(body) {
         life.abort();
+        for (const id of activeIntervals) clearInterval(id);
+        activeIntervals.clear();
+        for (const id of activeTimeouts) clearTimeout(id);
+        activeTimeouts.clear();
+        for (const bc of activeChannels) {
+            try { bc.close(); } catch (_e) { /* 忽略已关闭广播通道 */ }
+        }
+        activeChannels.clear();
         document.getElementById('excelImportModal')?.remove();
         window.wmsExcelImportExport = null;
+        window.inOrderColumnController = null;
+        window.outOrderColumnController = null;
+        window.inOrderGridClipboard?.destroy?.();
+        window.inOrderGridClipboard = null;
+        window.outOrderGridClipboard?.destroy?.();
+        window.outOrderGridClipboard = null;
+        window.salesOrderDocumentGrid?.destroy?.();
+        window.salesOrderDocumentGrid = null;
+        window.inOrderDraftGuard = null;
         life = new AbortController();
         window.WMS.activeDocumentDraft?.destroy?.();
         delete window.WMS.activeDocumentDraft;
@@ -313,6 +357,7 @@
         writes++;
         return () => { writes--; };
     }
-    window.WmsSheet = {events,listen,interval,bind,turn,preferences,beginWrite,
+    window.WmsSheet = {events,listen,interval,clearInterval:clearManagedInterval,
+        timeout,clearTimeout:clearManagedTimeout,channel,bind,turn,preferences,beginWrite,
         get writing(){return writes > 0;},get signal(){return life.signal;}};
 })();

@@ -532,15 +532,41 @@ const salesQuantityOnly = !priceDimensionEnabled;
 let activeDropdown = null;
 let activeIndex = -1;
 
+const stockNumberFormatter = typeof Intl !== 'undefined' && Intl.NumberFormat
+    ? new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4 })
+    : null;
+let materialIndexLen = -1;
+let materialIndexMap = new Map();
+
+function ensureMaterialCodeIndex() {
+    if (materialIndexLen === materials.length) return materialIndexMap;
+    const map = new Map();
+    for (let i = 0; i < materials.length; i++) {
+        const m = materials[i];
+        const key = String(m && m.code || '').trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, m);
+    }
+    materialIndexMap = map;
+    materialIndexLen = materials.length;
+    return map;
+}
+
 function formatStock(value) {
     const stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
+    if (!Number.isFinite(stock)) return '0.00';
+    return stockNumberFormatter
+        ? stockNumberFormatter.format(stock)
+        : stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4});
 }
 
 function findMaterialByCode(code) {
     const normalized = String(code || '').trim().toLowerCase();
     if (!normalized) return null;
-    return materials.find(m => String(m.code || '').toLowerCase() === normalized) || null;
+    const map = ensureMaterialCodeIndex();
+    const hit = map.get(normalized);
+    if (hit && String(hit.code || '').trim().toLowerCase() === normalized) return hit;
+    materialIndexLen = -1;
+    return ensureMaterialCodeIndex().get(normalized) || null;
 }
 
 function getMaterialUnit(material) {
@@ -667,7 +693,6 @@ function _initOutOrderRow(row, rowIndex) {
         <td data-column-key="material_code">
             <div class="material-input">
                 <input type="text" class="form-control material-code" placeholder="">
-                <div class="material-dropdown" style="display:none;"></div>
             </div>
         </td>
         <td data-column-key="brand"><input type="text" class="form-control material-brand" readonly></td>
@@ -675,7 +700,7 @@ function _initOutOrderRow(row, rowIndex) {
         <td data-column-key="spec"><input type="text" class="form-control material-spec" readonly></td>
         <td data-column-key="unit"><input type="text" class="form-control material-unit" readonly></td>
         <td data-column-key="quantity"><input type="number" class="form-control material-qty" min="0" step="0.01"></td>
-        <td data-column-key="price"${priceCellClass}><input type="number" class="form-control material-price" min="0" step="0.01"${isSaleOrder && !showPrice ? ' readonly' : ''}></td>
+        <td data-column-key="price"${priceCellClass}><input type="text" inputmode="decimal" data-lazy-number="1" class="form-control material-price" min="0" step="0.01"${isSaleOrder && !showPrice ? ' readonly' : ''}></td>
         <td data-column-key="amount" class="${amountCellClass}"><input type="text" class="form-control material-amount" readonly></td>
         <td data-column-key="stock" class="num-col"><input type="text" class="form-control material-stock" readonly></td>
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50"></td>
@@ -692,6 +717,10 @@ function _initOutOrderRow(row, rowIndex) {
             if (sourceCell) sourceCell.appendChild(sourceInput);
         }
     }
+
+    const delegated = !!(typeof document !== 'undefined' &&
+        document.getElementById?.('materialTableBody')?.dataset?.rowEventsDelegated === '1');
+    if (delegated) return;
 
     row.querySelector('.material-code').addEventListener('input', function() {
         handleMaterialCodeInput(row);
@@ -765,23 +794,45 @@ function _initOutOrderRow(row, rowIndex) {
 function addNewRow(deferOrder = false, batch = null) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return;
-    const row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
-    _initOutOrderRow(row, tbody.rows.length);
-    // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
-    if (batch && !batch.blank) batch.blank = row.cloneNode(true);
+    let row;
+    if (batch && batch.fragment) {
+        row = batch.blank ? batch.blank.cloneNode(true) : document.createElement('tr');
+        batch.rowCount = (batch.rowCount ?? tbody.rows.length) + 1;
+        _initOutOrderRow(row, batch.rowCount);
+        if (!batch.blank) batch.blank = row.cloneNode(true);
+        batch.fragment.appendChild(row);
+    } else {
+        row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
+        _initOutOrderRow(row, tbody.rows.length);
+        // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
+        if (batch && !batch.blank) batch.blank = row.cloneNode(true);
+    }
 
     if (!deferOrder && window.outOrderColumnController) {
         window.outOrderColumnController.applyOrder();
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
-        window.WMS.ContractAutocomplete.bindRow(row);
+        window.WMS.ContractAutocomplete.bindRow(row, batch ? { lazy: true } : undefined);
     }
     return row;
 }
 
+function ensureMaterialDropdown(row) {
+    let dropdown = row.querySelector('.material-dropdown');
+    if (dropdown) return dropdown;
+    const host = row.querySelector('.material-input');
+    if (!host || typeof document.createElement !== 'function') return null;
+    dropdown = document.createElement('div');
+    dropdown.className = 'material-dropdown';
+    dropdown.style.display = 'none';
+    host.appendChild(dropdown);
+    return dropdown;
+}
+
 function showDropdown(row, showAll = false, candidates) {
     const input = row.querySelector('.material-code');
-    const dropdown = row.querySelector('.material-dropdown');
+    const dropdown = ensureMaterialDropdown(row);
+    if (!dropdown) return;
     const keyword = input.value.toLowerCase().trim();
 
     if (activeDropdown && activeDropdown !== dropdown) {
@@ -837,7 +888,8 @@ function selectMaterial(row, code) {
     
     fillMaterialFields(row, material);
     
-    row.querySelector('.material-dropdown').style.display = 'none';
+    const dd = row.querySelector('.material-dropdown');
+    if (dd) dd.style.display = 'none';
     activeDropdown = null;
     calcAmount(row);
     row.querySelector('.material-qty').focus();
@@ -878,7 +930,8 @@ function handleKeydown(event, row) {
     }
     if (event.key === 'Escape') {
         WMS.materialCache?.cancelSearch?.(materials);
-        row.querySelector('.material-dropdown').style.display = 'none';
+        const dd = row.querySelector('.material-dropdown');
+        if (dd) dd.style.display = 'none';
         activeDropdown = null;
     }
 }
@@ -899,11 +952,13 @@ function focusNextEditable(current) {
 }
 
 function calcAmount(row) {
+    const suspended = row.closest?.('table')?.dataset?.detailSortSuspend === '1' ||
+        (!row.isConnected && typeof document !== 'undefined' && document.getElementById?.('materialTable')?.dataset?.detailSortSuspend === '1');
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const amount = window.WMS?.recordedStockRow?.(row)?.amount ?? window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
-    if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
+    if (!suspended) calcTotal();
 }
 
 function calcTotal() {
@@ -1335,6 +1390,89 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
 });
 
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
+    const materialTbody = document.getElementById('materialTableBody');
+    if (materialTbody && materialTbody.dataset.rowEventsDelegated !== '1') {
+        materialTbody.dataset.rowEventsDelegated = '1';
+        const showPrice = typeof priceDimensionEnabled === 'undefined' ? true : !!priceDimensionEnabled;
+        const onTbody = globalThis.WmsSheet?.events(materialTbody) || materialTbody;
+        onTbody.addEventListener('input', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.classList.contains('material-code')) {
+                handleMaterialCodeInput(row);
+            } else if (target.classList.contains('line-contract-no') || target.classList.contains('line-project-name')) {
+                delete target.dataset.headerSynced;
+            } else if (target.classList.contains('material-qty') || target.classList.contains('material-price')) {
+                calcAmount(row);
+            }
+        });
+        onTbody.addEventListener('keydown', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.classList.contains('material-code')) {
+                handleKeydown(event, row);
+            } else if (target.classList.contains('material-qty')) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (showPrice) {
+                        row.querySelector('.material-price').focus();
+                        row.querySelector('.material-price').select();
+                    } else {
+                        let nextRow = row.nextElementSibling;
+                        if (!nextRow) {
+                            addNewRow();
+                            nextRow = document.querySelector('#materialTableBody tr:last-child');
+                        }
+                        nextRow.querySelector('.material-code').focus();
+                        nextRow.querySelector('.material-code').select();
+                    }
+                }
+            } else if (target.classList.contains('material-price')) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    let nextRow = row.nextElementSibling;
+                    if (!nextRow) {
+                        addNewRow();
+                        nextRow = document.querySelector('#materialTableBody tr:last-child');
+                    }
+                    nextRow.querySelector('.material-code').focus();
+                    nextRow.querySelector('.material-code').select();
+                }
+            }
+        });
+        onTbody.addEventListener('focusin', function(event) {
+            const target = event.target;
+            if (target && target.dataset && target.dataset.lazyNumber === '1' && target.type !== 'number') {
+                target.type = 'number';
+            }
+        });
+        onTbody.addEventListener('focusout', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.classList.contains('material-qty')) {
+                if (isSaleOrder && row.dataset.salesSourceId) {
+                    calcAmount(row);
+                    return;
+                }
+                if (WMS.recordedStockRow?.(row, 'quantity')) return;
+                if (WMS.normalizeDecimalInput(target) === false) return;
+                if (target.value) {
+                    target.value = parseFloat(target.value).toFixed(2);
+                    calcAmount(row);
+                }
+            } else if (target.classList.contains('material-price')) {
+                if (WMS.recordedStockRow?.(row, 'price')) return;
+                WMS.normalizeDecimalInput(target, '单价');
+                if (target.value) {
+                    target.value = parseFloat(target.value).toFixed(2);
+                    calcAmount(row);
+                }
+            }
+        });
+    }
     WMS.materialCache.bindWarehouse(materials, null, {quantityOnly: salesQuantityOnly});
     if (!isOtherOut && !isSaleOrder && !isPurchaseReturn) {
     WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !outOrderSubmitting);
@@ -1346,32 +1484,42 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         fillRow: (row, material) => { fillMaterialFields(row, material, {forcePrice: true}); calcAmount(row); }
     });
     const editItems = outAddConfig.editItems;
-    WMS.registerStockRows?.(document.getElementById('materialTable'), editItems);
-    editItems.forEach((item) => {
-        const row = findEmptyRow() || addNewRow();
-        row.dataset.salesSourceId = item.source_sales_order_item_id || '';
-        if (row.dataset.salesSourceId && item.legacy_quantity) {
-            row.querySelector('.material-qty').step = '0.0001';
-            row.querySelector('.material-qty').setAttribute('data-legacy-quantity', '');
+    const materialTableEl = document.getElementById('materialTable');
+    WMS.registerStockRows?.(materialTableEl, editItems);
+    if (editItems.length) {
+        if (materialTableEl?.dataset) materialTableEl.dataset.detailSortSuspend = '1';
+        const editBatch = { blank: null };
+        try {
+            editItems.forEach((item) => {
+                const row = addNewRow(true, editBatch);
+                row.dataset.salesSourceId = item.source_sales_order_item_id || '';
+                if (row.dataset.salesSourceId && item.legacy_quantity) {
+                    row.querySelector('.material-qty').step = '0.0001';
+                    row.querySelector('.material-qty').setAttribute('data-legacy-quantity', '');
+                }
+                row.dataset.outOrderItemId = item.out_order_item_id || item.line_id || '';
+                row.querySelector('.material-code').value = item.material_code;
+                const matchedMaterial = findMaterialByCode(item.material_code);
+                if (matchedMaterial) {
+                    fillMaterialFields(row, matchedMaterial, { deferEntryRow: true });
+                }
+                row.querySelector('.material-qty').value = item.quantity;
+                if (!salesQuantityOnly) row.querySelector('.material-price').value = item.price;
+                row.querySelector('.line-contract-no').value = item.contract_no;
+                row.querySelector('.line-project-name').value = item.project_name;
+                row.querySelector('.material-remark').value = item.remark;
+                // P1-7：回填行级来源采购入库明细，否则重建明细后丢失来源关联、防超退闸失效。
+                if (isPurchaseReturn && item.source_in_order_item_id) {
+                    const sourceInput = row.querySelector('.line-source-in-item-id');
+                    if (sourceInput) sourceInput.value = item.source_in_order_item_id;
+                }
+                calcAmount(row);
+            });
+        } finally {
+            if (materialTableEl?.dataset) delete materialTableEl.dataset.detailSortSuspend;
         }
-        row.dataset.outOrderItemId = item.out_order_item_id || item.line_id || '';
-        row.querySelector('.material-code').value = item.material_code;
-        const matchedMaterial = findMaterialByCode(item.material_code);
-        if (matchedMaterial) {
-            fillMaterialFields(row, matchedMaterial);
-        }
-        row.querySelector('.material-qty').value = item.quantity;
-        if (!salesQuantityOnly) row.querySelector('.material-price').value = item.price;
-        row.querySelector('.line-contract-no').value = item.contract_no;
-        row.querySelector('.line-project-name').value = item.project_name;
-        row.querySelector('.material-remark').value = item.remark;
-        // P1-7：回填行级来源采购入库明细，否则重建明细后丢失来源关联、防超退闸失效。
-        if (isPurchaseReturn && item.source_in_order_item_id) {
-            const sourceInput = row.querySelector('.line-source-in-item-id');
-            if (sourceInput) sourceInput.value = item.source_in_order_item_id;
-        }
-        calcAmount(row);
-    });
+        calcTotal();
+    }
     const currentOrderId = (document.querySelector('[name="order_id"]')?.value || '').trim();
     if (!isSaleOrder && !isOtherOut && !isPurchaseReturn) {
         ensureIssueEntryRow();
@@ -1420,6 +1568,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         window.outOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
+            batchInput: true,
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),
             enabled: () => !outOrderSubmitting,
             columns: [
@@ -2201,30 +2350,149 @@ async function parsePastedData() {
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
         const byCode = new Map(materials.map(material => [material.code, material]));
-        const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
+        const tbody = document.getElementById('materialTableBody');
+        const emptyRows = Array.from(tbody?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !outboundRowHasDetails(row));
         const table = document.getElementById('materialTable');
-        const batch = { blank: null };
+        const useFragment = typeof document.createDocumentFragment === 'function' && tbody && typeof tbody.appendChild === 'function';
+        const baseRowCount = tbody?.rows?.length || 0;
+        const batch = useFragment
+            ? { blank: null, fragment: document.createDocumentFragment(), rowCount: baseRowCount }
+            : { blank: null };
         const previousSuspend = table?.dataset?.detailSortSuspend;
         if (table?.dataset) table.dataset.detailSortSuspend = '1';
+        let createdInFragment = 0;
+        const createdRows = [];
+        let fastIdx = null;
+        let preordered = false;
+        const headerContractNo = (document.getElementById('headerContractNo')?.value || '').trim();
+        const headerProjectName = (document.getElementById('headerProjectName')?.value || '').trim();
+        const matCache = new Map();
+        const alignRowToHeader = (targetRow) => {
+            const headerRow = table?.tHead?.rows?.[0];
+            if (!headerRow?.cells?.length || !targetRow?.cells?.length) return false;
+            const headOrder = Array.from(headerRow.cells, th => th.dataset?.columnKey).filter(Boolean);
+            const currentKeys = Array.from(targetRow.cells, td => td.dataset?.columnKey);
+            const same = headOrder.length === currentKeys.length && headOrder.every((k, i) => k === currentKeys[i]);
+            if (!same) {
+                const cellByKey = new Map();
+                for (let i = 0; i < targetRow.cells.length; i++) {
+                    const td = targetRow.cells[i];
+                    if (td.dataset?.columnKey) cellByKey.set(td.dataset.columnKey, td);
+                }
+                const frag = document.createDocumentFragment();
+                for (const key of headOrder) {
+                    const td = cellByKey.get(key);
+                    if (td) { frag.appendChild(td); cellByKey.delete(key); }
+                }
+                for (const td of cellByKey.values()) frag.appendChild(td);
+                targetRow.appendChild(frag);
+            }
+            for (let i = 0; i < headerRow.cells.length; i++) {
+                const th = headerRow.cells[i];
+                const td = targetRow.cells[i];
+                if (th && td && th.classList.contains('wms-field-column-hidden')) {
+                    td.classList.add('wms-field-column-hidden');
+                }
+            }
+            return true;
+        };
+        const getMatSnap = (material) => {
+            let snap = matCache.get(material);
+            if (!snap) {
+                snap = {
+                    code: material.code,
+                    brand: material.brand || '',
+                    name: material.name || '',
+                    spec: material.spec || '',
+                    unitName: typeof getMaterialUnit === 'function' ? getMaterialUnit(material) : (material.unit?.name || material.unit || ''),
+                    stockStr: typeof formatStock === 'function' ? formatStock(material.stock) : String(material.stock ?? '0.00'),
+                    defaultPrice: Number(material.price) || 0,
+                };
+                matCache.set(material, snap);
+            }
+            return snap;
+        };
         try {
             parsed.forEach(entry => {
                 const material = byCode.get(entry.code);
                 if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
                 writingRows = true;
-                const row = emptyRows[successCount] || addNewRow(true, batch);
-                fillMaterialFields(row, material, { forcePrice: true, deferEntryRow: true });
-                const sourceInput = row.querySelector('.line-source-in-item-id');
-                if (sourceInput) sourceInput.value = '';
-                row.querySelector('.material-qty').value = String(Number(entry.qty.toFixed(2)));
-                if (!salesQuantityOnly) {
-                    const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
-                    row.querySelector('.material-price').value = price.toFixed(2);
+                const reused = emptyRows[successCount];
+                const isFirstNew = !reused && useFragment && !batch.blank;
+                const row = reused || addNewRow(true, batch);
+                if (isFirstNew && batch.blank) {
+                    preordered = alignRowToHeader(batch.blank);
+                    if (preordered) alignRowToHeader(row);
+                    fastIdx = {};
+                    for (let i = 0; i < batch.blank.cells.length; i++) {
+                        const k = batch.blank.cells[i].dataset?.columnKey;
+                        if (k) fastIdx[k] = i;
+                    }
                 }
-
-                calcAmount(row);
+                if (!reused && batch.fragment) {
+                    createdInFragment++;
+                    createdRows.push(row);
+                }
+                if (!reused && fastIdx && row.cells?.length) {
+                    const snap = getMatSnap(material);
+                    const cells = row.cells;
+                    const setInitVal = (el, val) => {
+                        if (el.setAttribute) el.setAttribute('value', val);
+                        else el.value = val;
+                    };
+                    setInitVal(cells[fastIdx.material_code].firstElementChild.firstElementChild, snap.code);
+                    setInitVal(cells[fastIdx.brand].firstElementChild, snap.brand);
+                    setInitVal(cells[fastIdx.material_name].firstElementChild, snap.name);
+                    setInitVal(cells[fastIdx.spec].firstElementChild, snap.spec);
+                    setInitVal(cells[fastIdx.unit].firstElementChild, snap.unitName);
+                    setInitVal(cells[fastIdx.stock].firstElementChild, snap.stockStr);
+                    const qtyVal = entry.qty;
+                    setInitVal(cells[fastIdx.quantity].firstElementChild, String(Number(qtyVal.toFixed(2))));
+                    let priceVal = 0;
+                    if (!salesQuantityOnly) {
+                        priceVal = entry.price === null ? snap.defaultPrice : entry.price;
+                        setInitVal(cells[fastIdx.price].firstElementChild, priceVal.toFixed(2));
+                    }
+                    const amt = window.WMSMoney ? window.WMSMoney.product(qtyVal, priceVal) : (qtyVal * priceVal);
+                    setInitVal(cells[fastIdx.amount].firstElementChild, amt.toFixed(2));
+                    if (headerContractNo && fastIdx.contract_no !== undefined) {
+                        const cIn = cells[fastIdx.contract_no].firstElementChild;
+                        setInitVal(cIn, headerContractNo);
+                        cIn.dataset.headerSynced = '1';
+                    }
+                    if (headerProjectName && fastIdx.project_name !== undefined) {
+                        const pIn = cells[fastIdx.project_name].firstElementChild;
+                        setInitVal(pIn, headerProjectName);
+                        pIn.dataset.headerSynced = '1';
+                    }
+                } else {
+                    fillMaterialFields(row, material, { forcePrice: true, deferEntryRow: true });
+                    const sourceInput = row.querySelector('.line-source-in-item-id');
+                    if (sourceInput) sourceInput.value = '';
+                    row.querySelector('.material-qty').value = String(Number(entry.qty.toFixed(2)));
+                    if (!salesQuantityOnly) {
+                        const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
+                        row.querySelector('.material-price').value = price.toFixed(2);
+                    }
+                    calcAmount(row);
+                }
                 successCount++;
             });
+            if (createdInFragment > 0) {
+                if (!isSaleOrder && !isOtherOut && !isPurchaseReturn) {
+                    const trailing = addNewRow(true, batch);
+                    if (trailing && preordered) alignRowToHeader(trailing);
+                }
+                if (!failList.length) {
+                    document.getElementById('pasteModal')?.remove();
+                }
+                if (table && preordered) {
+                    table._wmsBulkMutating = true;
+                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
+                }
+                tbody.appendChild(batch.fragment);
+            }
         } finally {
             if (table?.dataset) {
                 if (previousSuspend === undefined) delete table.dataset.detailSortSuspend;
@@ -2232,8 +2500,13 @@ async function parsePastedData() {
             }
         }
         if (successCount) {
-            if (typeof ensureIssueEntryRow === 'function') ensureIssueEntryRow(true);
-            window.outOrderColumnController?.applyOrder();
+            if (createdInFragment === 0 && typeof ensureIssueEntryRow === 'function') ensureIssueEntryRow(true);
+            if (!preordered) {
+                window.outOrderColumnController?.applyOrder();
+                if (createdInFragment > 0 && window.WmsFieldSettings?.reconcileTable) {
+                    window.WmsFieldSettings.reconcileTable(table);
+                }
+            }
         }
         calcTotal();
         if (failList.length) {
@@ -2248,7 +2521,7 @@ async function parsePastedData() {
             result.textContent = '已导入 ' + successCount + ' 行，以下 ' + failList.length + ' 行未导入，修正后可重试：\n' + failList.join('\n');
             showToast('已导入 ' + successCount + ' 行，' + failList.length + ' 行待修正', 'warning');
         } else {
-            document.getElementById('pasteModal').remove();
+            document.getElementById('pasteModal')?.remove();
             showToast('成功导入 ' + successCount + ' 条记录', 'success');
         }
     } catch (error) {

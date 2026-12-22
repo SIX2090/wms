@@ -11,9 +11,31 @@ const purchaseOrderSelectableMap = new Map();
 let purchaseOrderSearchSeq = 0;
 let inOrderSubmitting = false;
 
+const stockNumberFormatter = typeof Intl !== 'undefined' && Intl.NumberFormat
+    ? new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4 })
+    : null;
+let materialIndexLen = -1;
+let materialIndexMap = new Map();
+
+function ensureMaterialCodeIndex() {
+    if (materialIndexLen === materials.length) return materialIndexMap;
+    const map = new Map();
+    for (let i = 0; i < materials.length; i++) {
+        const m = materials[i];
+        const key = String(m && m.code || '').trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, m);
+    }
+    materialIndexMap = map;
+    materialIndexLen = materials.length;
+    return map;
+}
+
 function formatStock(value) {
     const stock = parseFloat(value);
-    return Number.isFinite(stock) ? stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}) : '0.00';
+    if (!Number.isFinite(stock)) return '0.00';
+    return stockNumberFormatter
+        ? stockNumberFormatter.format(stock)
+        : stock.toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4});
 }
 
 // 数量显示/回填：整数不补小数位（1 显示 "1"，而非 "1.00"）；小数最多 2 位并去末尾 0
@@ -28,7 +50,11 @@ function formatQtyTrim(value) {
 function findMaterialByCode(code) {
     const normalized = String(code || '').trim().toLowerCase();
     if (!normalized) return null;
-    return materials.find(m => String(m.code || '').toLowerCase() === normalized) || null;
+    const map = ensureMaterialCodeIndex();
+    const hit = map.get(normalized);
+    if (hit && String(hit.code || '').trim().toLowerCase() === normalized) return hit;
+    materialIndexLen = -1;
+    return ensureMaterialCodeIndex().get(normalized) || null;
 }
 
 function getMaterialUnit(material) {
@@ -86,7 +112,7 @@ function fillMaterialFields(row, material, options = {}) {
         const price = parseFloat(material.price);
         priceInput.value = Number.isFinite(price) ? price.toFixed(2) : '0.00';
     }
-    fillPurposeFromMaterial(material);
+    if (!options.skipPurpose) fillPurposeFromMaterial(material);
 }
 
 function fillPurposeFromMaterial(material) {
@@ -153,7 +179,6 @@ function populateMaterialRow(row, rowIndex) {
         <td data-column-key="material_code">
             <div class="material-input">
                 <input type="text" class="form-control material-code" placeholder="">
-                <div class="material-dropdown" style="display:none;"></div>
             </div>
         </td>
         ${receiptPage.isProductIn ? '<td data-column-key="box_no"><input type="text" class="form-control material-box-no" maxlength="100" autocomplete="off"></td>' : ''}
@@ -162,11 +187,11 @@ function populateMaterialRow(row, rowIndex) {
         <td data-column-key="spec"><input type="text" class="form-control material-spec" ${receiptPage.isProductIn ? '' : 'readonly'} maxlength="100"></td>
         <td data-column-key="unit"><input type="text" class="form-control material-unit" ${receiptPage.isProductIn ? '' : 'readonly'} maxlength="20"></td>
         <td data-column-key="quantity"><input type="number" class="form-control material-qty" min="0" step="0.01"></td>
-        <td data-column-key="price" ${receiptPage.pricesVisible === false ? 'hidden' : ''}><input type="number" class="form-control material-price" min="0" step="0.01"></td>
+        <td data-column-key="price" ${receiptPage.pricesVisible === false ? 'hidden' : ''}><input type="text" inputmode="decimal" data-lazy-number="1" class="form-control material-price" min="0" step="0.01"></td>
         <td data-column-key="amount" ${receiptPage.pricesVisible === false ? 'hidden' : ''} class="amount-col"><input type="text" class="form-control material-amount" readonly></td>
         <td data-column-key="stock" class="num-col"><input type="text" class="form-control material-stock" readonly></td>
         <td data-column-key="batch_no"><input type="text" class="form-control material-batch-no" maxlength="50" autocomplete="off" placeholder="批次"></td>
-        <td data-column-key="expiry_date"><input type="date" class="form-control material-expiry" title="有效期（到日）"></td>
+        <td data-column-key="expiry_date"><input type="text" class="form-control material-expiry" data-lazy-date="1" title="有效期（到日）"></td>
         ${isOtherIn ? '<td data-column-key="is_customer_supplied" class="text-center"><input type="checkbox" class="form-check-input line-customer-supplied" title="该行物料所有权属于客户"></td>' : ''}
         <td data-column-key="contract_no"><input type="text" class="form-control line-contract-no" maxlength="50" autocomplete="off" placeholder=""></td>
         <td data-column-key="project_name"><input type="text" class="form-control line-project-name" maxlength="200" autocomplete="off" placeholder=""></td>
@@ -177,6 +202,10 @@ function populateMaterialRow(row, rowIndex) {
             '<td data-column-key="colSourceStatus">-</td>' : ''}
         `;
     }
+
+    const delegated = !!(typeof document !== 'undefined' &&
+        document.getElementById?.('materialTableBody')?.dataset?.rowEventsDelegated === '1');
+    if (delegated) return row;
 
     row.querySelector('.material-code').addEventListener('input', function() {
         handleMaterialCodeInput(row);
@@ -232,25 +261,38 @@ function populateMaterialRow(row, rowIndex) {
 function addNewRow(deferOrder = false, batch = null) {
     const tbody = document.getElementById('materialTableBody');
     if (!tbody) return null;
-    const row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
-    populateMaterialRow(row, tbody.rows.length);
-    // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
-    if (batch && !batch.blank) batch.blank = row.cloneNode(true);
-    row.querySelector('.material-qty').addEventListener('blur', function() {
-        if (WMS.recordedStockRow?.(row, 'quantity')) return;
-        if (WMS.normalizeDecimalInput(this) === false) return;
-        // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
-        if (this.value) {
-            this.value = formatQtyTrim(this.value);
-            calcAmount(row);
-        }
-    });
-    // 批量插入由列设置的 MutationObserver 统一排列新增行。
+    let row;
+    let rowIndex;
+    if (batch && batch.fragment) {
+        row = batch.blank ? batch.blank.cloneNode(true) : document.createElement('tr');
+        batch.rowCount = (batch.rowCount ?? tbody.rows.length) + 1;
+        rowIndex = batch.rowCount;
+        populateMaterialRow(row, rowIndex);
+        if (!batch.blank) batch.blank = row.cloneNode(true);
+        batch.fragment.appendChild(row);
+    } else {
+        row = batch?.blank ? tbody.appendChild(batch.blank.cloneNode(true)) : tbody.insertRow();
+        populateMaterialRow(row, tbody.rows.length);
+        // 必须在绑定联想控件和填入物料前留存空行，不能带入来源、用户输入或绑定标记。
+        if (batch && !batch.blank) batch.blank = row.cloneNode(true);
+    }
+    if (tbody.dataset?.rowEventsDelegated !== '1') {
+        row.querySelector('.material-qty').addEventListener('blur', function() {
+            if (WMS.recordedStockRow?.(row, 'quantity')) return;
+            if (WMS.normalizeDecimalInput(this) === false) return;
+            // 失去焦点时格式化：整数不补小数位（1 → "1"），小数最多 2 位去尾零
+            if (this.value) {
+                this.value = formatQtyTrim(this.value);
+                calcAmount(row);
+            }
+        });
+    }
+    // 批量插入由列设置的 MutationObserver 或批末统一排列新增行。
     if (!deferOrder && window.inOrderColumnController) {
         window.inOrderColumnController.applyOrder();
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
-        window.WMS.ContractAutocomplete.bindRow(row);
+        window.WMS.ContractAutocomplete.bindRow(row, batch ? { lazy: true } : undefined);
     }
     return row;
 }
@@ -297,8 +339,21 @@ function filterLocalMaterials(keyword, showAll) {
     return groups.flat();
 }
 
+function ensureMaterialDropdown(row) {
+    let dropdown = row.querySelector('.material-dropdown');
+    if (dropdown) return dropdown;
+    const host = row.querySelector('.material-input');
+    if (!host || typeof document.createElement !== 'function') return null;
+    dropdown = document.createElement('div');
+    dropdown.className = 'material-dropdown';
+    dropdown.style.display = 'none';
+    host.appendChild(dropdown);
+    return dropdown;
+}
+
 function renderMaterialDropdown(row, filtered, notice) {
-    const dropdown = row.querySelector('.material-dropdown');
+    const dropdown = ensureMaterialDropdown(row);
+    if (!dropdown) return;
     if (!filtered.length) {
         dropdown.style.display = 'none';
         return;
@@ -332,7 +387,8 @@ function renderMaterialDropdown(row, filtered, notice) {
 
 function showDropdown(row, showAll = false) {
     const input = row.querySelector('.material-code');
-    const dropdown = row.querySelector('.material-dropdown');
+    const dropdown = ensureMaterialDropdown(row);
+    if (!dropdown) return;
     const keyword = input.value.trim();
     // Invalidate on input/row change, before the new debounce timer fires.
     cancelMaterialSearch();
@@ -397,7 +453,8 @@ function selectMaterial(row, code) {
     const current = () => warehouseContext === WMS.materialCache.warehouseFromForm() && seq === materialSearchState.seq && row.isConnected !== false && input.value === expected;
     const finish = function(material) {
         fillMaterialFields(row, material);
-        row.querySelector('.material-dropdown').style.display = 'none';
+        const dd = row.querySelector('.material-dropdown');
+        if (dd) dd.style.display = 'none';
         activeDropdown = null;
         calcAmount(row);
         row.querySelector('.material-qty').focus();
@@ -411,10 +468,11 @@ function selectMaterial(row, code) {
         if (!Array.isArray(list)) throw new Error('物料查询结果格式不正确');
         const hit = list.find(m => m && m.code === code && typeof m.name === 'string');
         if (hit) { materials.push(hit); finish(hit); }
-        else { row.querySelector('.material-dropdown').style.display = 'none'; activeDropdown = null; }
+        else { const dd = row.querySelector('.material-dropdown'); if (dd) dd.style.display = 'none'; activeDropdown = null; }
     }).catch(function() {
         if (!current()) return;
-        row.querySelector('.material-dropdown').style.display = 'none';
+        const dd = row.querySelector('.material-dropdown');
+        if (dd) dd.style.display = 'none';
         activeDropdown = null;
     });
 }
@@ -478,12 +536,14 @@ function focusNextEditable(current) {
 }
 
 function calcAmount(row) {
-    if (typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
+    const suspended = row.closest?.('table')?.dataset?.detailSortSuspend === '1' ||
+        (!row.isConnected && typeof document !== 'undefined' && document.getElementById?.('materialTable')?.dataset?.detailSortSuspend === '1');
+    if (!suspended && typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
     const qty = parseFloat(row.querySelector('.material-qty').value) || 0;
     const price = parseFloat(row.querySelector('.material-price').value) || 0;
     const amount = window.WMS?.recordedStockRow?.(row)?.amount ?? window.WMSMoney.product(qty, price);
     row.querySelector('.material-amount').value = amount.toFixed(2);
-    if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
+    if (!suspended) calcTotal();
 }
 
 function calcTotal() {
@@ -1072,41 +1132,129 @@ function restoreReceiptRowMeta(row, meta) {
 }
 
 ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
+    const materialTbody = document.getElementById('materialTableBody');
+    if (materialTbody && materialTbody.dataset.rowEventsDelegated !== '1') {
+        materialTbody.dataset.rowEventsDelegated = '1';
+        const onTbody = globalThis.WmsSheet?.events(materialTbody) || materialTbody;
+        onTbody.addEventListener('input', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.classList.contains('material-code')) {
+                handleMaterialCodeInput(row);
+                if (target.value.trim() && !row.nextElementSibling) addNewRow();
+            } else if (target.classList.contains('material-qty') || target.classList.contains('material-price')) {
+                calcAmount(row);
+            }
+        });
+        onTbody.addEventListener('keydown', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.classList.contains('material-code')) {
+                handleKeydown(event, row);
+            } else if (target.classList.contains('material-qty')) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (receiptPage.pricesVisible === false) {
+                        if (!row.nextElementSibling) addNewRow();
+                        row.nextElementSibling?.querySelector('.material-code')?.focus();
+                        return;
+                    }
+                    row.querySelector('.material-price').focus();
+                    row.querySelector('.material-price').select();
+                }
+            } else if (target.classList.contains('material-price')) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    let nextRow = row.nextElementSibling;
+                    if (!nextRow) {
+                        addNewRow();
+                        nextRow = document.querySelector('#materialTableBody tr:last-child');
+                    }
+                    nextRow.querySelector('.material-code').focus();
+                    nextRow.querySelector('.material-code').select();
+                }
+            }
+        });
+        onTbody.addEventListener('focusin', function(event) {
+            const target = event.target;
+            if (target && target.dataset && target.dataset.lazyDate === '1' && target.type !== 'date') {
+                target.type = 'date';
+            } else if (target && target.dataset && target.dataset.lazyNumber === '1' && target.type !== 'number') {
+                target.type = 'number';
+            }
+        });
+        onTbody.addEventListener('focusout', function(event) {
+            const target = event.target;
+            const row = target?.closest?.('tr');
+            if (!row) return;
+            if (target.dataset && target.dataset.lazyDate === '1' && !target.value && target.type === 'date') {
+                target.type = 'text';
+                return;
+            }
+            if (target.classList.contains('material-qty')) {
+                if (WMS.recordedStockRow?.(row, 'quantity')) return;
+                if (WMS.normalizeDecimalInput(target) === false) return;
+                if (target.value) {
+                    target.value = formatQtyTrim(target.value);
+                    calcAmount(row);
+                }
+            } else if (target.classList.contains('material-price')) {
+                if (WMS.recordedStockRow?.(row, 'price')) return;
+                WMS.normalizeDecimalInput(target, '单价');
+                if (target.value) {
+                    target.value = parseFloat(target.value).toFixed(2);
+                    calcAmount(row);
+                }
+            }
+        });
+    }
     WMS.materialCache.bindWarehouse(materials, receiptPage.isProductIn ? refreshReceiptMaterialUnit : null);
     if (receiptPage.businessType === '采购入库') {
         WMS.bindQuantityColumnPaste('materialTableBody', '.material-qty', () => !inOrderSubmitting);
     }
     const editItems = receiptPage.editItems;
-    WMS.registerStockRows?.(document.getElementById('materialTable'), editItems);
-    editItems.forEach((item) => {
-        addNewRow();
-        const row = document.querySelector('#materialTableBody tr:last-child');
-        row.querySelector('.material-code').value = item.material_code;
-        const supplied = row.querySelector('.line-customer-supplied');
-        if (supplied) supplied.checked = !!item.is_customer_supplied;
-        row.dataset.lineId = item.line_id || '';
-        if (item.source_purchase_order_item_id) {
-            row.dataset.sourcePurchaseOrderItemId = item.source_purchase_order_item_id;
-            if (typeof showReceiptSource === "function") showReceiptSource(row, item.receipt_source);
+    const materialTableEl = document.getElementById('materialTable');
+    WMS.registerStockRows?.(materialTableEl, editItems);
+    if (editItems.length) {
+        if (materialTableEl?.dataset) materialTableEl.dataset.detailSortSuspend = '1';
+        const editBatch = { blank: null };
+        try {
+            editItems.forEach((item) => {
+                const row = addNewRow(true, editBatch);
+                row.querySelector('.material-code').value = item.material_code;
+                const supplied = row.querySelector('.line-customer-supplied');
+                if (supplied) supplied.checked = !!item.is_customer_supplied;
+                row.dataset.lineId = item.line_id || '';
+                if (item.source_purchase_order_item_id) {
+                    row.dataset.sourcePurchaseOrderItemId = item.source_purchase_order_item_id;
+                    if (typeof showReceiptSource === "function") showReceiptSource(row, item.receipt_source);
+                }
+                const matched = findMaterialByCode(item.material_code);
+                if (matched) fillMaterialFields(row, matched);
+                row.querySelector('.material-qty').value = item.quantity;
+                row.querySelector('.material-price').value = item.price ?? '';
+                // BUG-2026-09-21-003：编辑草稿必须回填批次号/有效期，否则再保存时静默清空
+                if (row.querySelector('.material-box-no')) row.querySelector('.material-box-no').value = item.box_no || '';
+                row.querySelector('.material-batch-no').value = item.batch_no || '';
+                row.querySelector('.material-expiry').value = item.expiry_date || '';
+                row.querySelector('.line-contract-no').value = item.contract_no;
+                row.querySelector('.line-project-name').value = item.project_name;
+                if (WMS.purchaseReceiptContractLookup && item.contract_id) {
+                    WMS.ContractAutocomplete.setReceiptSelection(row.querySelector('.line-contract-no'),
+                        item.contract_id, item.contract_no, item.project_name);
+                }
+                row.querySelector('.material-remark').value = item.remark;
+                calcAmount(row);
+            });
+        } finally {
+            if (materialTableEl?.dataset) delete materialTableEl.dataset.detailSortSuspend;
         }
-        handleMaterialCodeInput(row);
-        row.querySelector('.material-qty').value = item.quantity;
-        row.querySelector('.material-price').value = item.price ?? '';
-        // BUG-2026-09-21-003：编辑草稿必须回填批次号/有效期，否则再保存时静默清空
-        if (row.querySelector('.material-box-no')) row.querySelector('.material-box-no').value = item.box_no || '';
-        row.querySelector('.material-batch-no').value = item.batch_no || '';
-        row.querySelector('.material-expiry').value = item.expiry_date || '';
-        row.querySelector('.line-contract-no').value = item.contract_no;
-        row.querySelector('.line-project-name').value = item.project_name;
-        if (WMS.purchaseReceiptContractLookup && item.contract_id) {
-            WMS.ContractAutocomplete.setReceiptSelection(row.querySelector('.line-contract-no'),
-                item.contract_id, item.contract_no, item.project_name);
-        }
-        row.querySelector('.material-remark').value = item.remark;
-        calcAmount(row);
-    });
+        calcTotal();
+    }
     if (!editItems.length && !document.querySelector('#materialTableBody tr')) {
-        for (let i = 0; i < 6; i++) addNewRow();
+        for (let i = 0; i < 6; i++) addNewRow(true);
     }
     if (window.WMS && window.WMS.ContractAutocomplete) {
         window.WMS.ContractAutocomplete.bindAll();
@@ -1144,7 +1292,7 @@ function restoreReceiptRowMeta(row, meta) {
             table: 'materialTable',
             bodyId: 'materialTableBody',
             // 单元格仍执行本行计算，整批完成只通知一次表单和草稿监听器。
-            batchInput: isOtherIn,
+            batchInput: true,
             maxPasteRows: isOtherIn ? 5000 : WMS.DocumentGrid.MAX_PASTE_ROWS,
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),
             enabled: () => !inOrderSubmitting,
@@ -1368,21 +1516,24 @@ function restoreReceiptRowMeta(row, meta) {
     }
 
     if (!receiptPage.isProductIn && sourcePurchaseOrderId) {
-        setTimeout(function() {
+        (globalThis.WmsSheet?.timeout || setTimeout)(function() {
             showPurchaseOrderSelectModal();
         }, 200);
     }
 
     // ==================== 监听基础资料更新广播 ====================
     try {
-        if (typeof BroadcastChannel !== 'undefined') {
-            const bc = new BroadcastChannel('wms_material_update');
+        const makeChannel = (name) => (globalThis.WmsSheet?.channel ? globalThis.WmsSheet.channel(name) : (typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(name) : null));
+        const bc = makeChannel('wms_material_update');
+        if (bc) {
             bc.onmessage = function(event) {
                 if (event.data && event.data.type === 'material_updated') {
                     refreshMaterials({ silent: true });
                 }
             };
-            const masterBc = new BroadcastChannel('wms_master_data_update');
+        }
+        const masterBc = makeChannel('wms_master_data_update');
+        if (masterBc) {
             masterBc.onmessage = function(event) {
                 const type = event.data && event.data.type;
                 if (type === 'unit_updated' || type === 'material_updated') {
@@ -1614,37 +1765,180 @@ async function parsePastedData() {
         // Cancel may remove the modal while the material lookup is in flight.
         if (!pasteArea.isConnected) return;
         const byCode = new Map(materials.map(material => [material.code, material]));
-        const emptyRows = Array.from(document.getElementById('materialTableBody')?.rows || [])
+        const tbody = document.getElementById('materialTableBody');
+        const emptyRows = Array.from(tbody?.rows || [])
             .filter(row => !row.querySelector('.material-code').value.trim() && !receiptRowHasDetails(row));
         const table = document.getElementById('materialTable');
-        const batch = { blank: null };
+        const useFragment = typeof document.createDocumentFragment === 'function' && tbody && typeof tbody.appendChild === 'function';
+        const baseRowCount = tbody?.rows?.length || 0;
+        const batch = useFragment
+            ? { blank: null, fragment: document.createDocumentFragment(), rowCount: baseRowCount }
+            : { blank: null };
         const previousSuspend = table?.dataset?.detailSortSuspend;
         if (table?.dataset) table.dataset.detailSortSuspend = '1';
+        let createdInFragment = 0;
+        const createdRows = [];
+        let fastIdx = null;
+        let preordered = false;
+        const matCache = new Map();
+        const prepareBlankFast = (blankRow) => {
+            if (!blankRow?.cells?.length) return;
+            const headerRow = table?.tHead?.rows?.[0];
+            if (headerRow?.cells?.length) {
+                const headOrder = Array.from(headerRow.cells, th => th.dataset?.columnKey).filter(Boolean);
+                const cellByKey = new Map();
+                for (let i = 0; i < blankRow.cells.length; i++) {
+                    const td = blankRow.cells[i];
+                    if (td.dataset?.columnKey) cellByKey.set(td.dataset.columnKey, td);
+                }
+                const currentKeys = Array.from(blankRow.cells, td => td.dataset?.columnKey);
+                const same = headOrder.length === currentKeys.length && headOrder.every((k, i) => k === currentKeys[i]);
+                if (!same) {
+                    const frag = document.createDocumentFragment();
+                    for (const key of headOrder) {
+                        const td = cellByKey.get(key);
+                        if (td) { frag.appendChild(td); cellByKey.delete(key); }
+                    }
+                    for (const td of cellByKey.values()) frag.appendChild(td);
+                    blankRow.appendChild(frag);
+                }
+                for (let i = 0; i < headerRow.cells.length; i++) {
+                    const th = headerRow.cells[i];
+                    const td = blankRow.cells[i];
+                    if (th && td && th.classList.contains('wms-field-column-hidden')) {
+                        td.classList.add('wms-field-column-hidden');
+                    }
+                }
+                preordered = true;
+            }
+            fastIdx = {};
+            for (let i = 0; i < blankRow.cells.length; i++) {
+                const k = blankRow.cells[i].dataset?.columnKey;
+                if (k) fastIdx[k] = i;
+            }
+        };
+        const getMatSnap = (material) => {
+            let snap = matCache.get(material);
+            if (!snap) {
+                const unitName = typeof getMaterialUnit === 'function' ? getMaterialUnit(material) : (material.unit?.name || material.unit || '');
+                const unitId = typeof getMaterialUnitId === 'function' ? getMaterialUnitId(material) : (Number(material.unit_id ?? material.unit?.id) || null);
+                const stockStr = typeof formatStock === 'function' ? formatStock(material.stock) : String(material.stock ?? '0.00');
+                snap = {
+                    code: material.code,
+                    brand: material.brand || '',
+                    name: material.name || '',
+                    spec: material.spec || '',
+                    unitName,
+                    unitId: unitId || '',
+                    stockStr,
+                    defaultPrice: Number(material.price) || 0,
+                };
+                matCache.set(material, snap);
+            }
+            return snap;
+        };
         try {
             parsed.forEach(entry => {
                 const material = byCode.get(entry.code);
                 if (!material) { reject(entry.line, entry.idx, '物料不存在或已停用：' + entry.code); return; }
                 writingRows = true;
-                const row = emptyRows[successCount] || addNewRow(true, batch);
-                fillMaterialFields(row, material, { forcePrice: true });
-                row.dataset.sourcePurchaseOrderItemId = '';
-                row.dataset.sourcePurchaseOrderNo = '';
-                if (typeof showReceiptSource === "function") showReceiptSource(row);
-                const sourceInput = row.querySelector('.line-source-in-item-id');
-                if (sourceInput) sourceInput.value = '';
-                row.querySelector('.material-qty').value = formatQtyTrim(entry.qty);
-                const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
-                row.querySelector('.material-price').value = price.toFixed(2);
-                row.querySelector('.material-batch-no').value = entry.batchNo;
-                row.querySelector('.material-expiry').value = entry.expiry;
-                calcAmount(row);
+                const reused = emptyRows[successCount];
+                const isFirstNew = !reused && useFragment && !batch.blank;
+                const row = reused || addNewRow(true, batch);
+                if (isFirstNew && batch.blank) {
+                    prepareBlankFast(batch.blank);
+                    if (preordered && row.cells?.length) {
+                        const headerRow = table?.tHead?.rows?.[0];
+                        if (headerRow?.cells?.length) {
+                            const headOrder = Array.from(headerRow.cells, th => th.dataset?.columnKey).filter(Boolean);
+                            const cellByKey = new Map();
+                            for (let i = 0; i < row.cells.length; i++) {
+                                const td = row.cells[i];
+                                if (td.dataset?.columnKey) cellByKey.set(td.dataset.columnKey, td);
+                            }
+                            const frag = document.createDocumentFragment();
+                            for (const key of headOrder) {
+                                const td = cellByKey.get(key);
+                                if (td) { frag.appendChild(td); cellByKey.delete(key); }
+                            }
+                            for (const td of cellByKey.values()) frag.appendChild(td);
+                            row.appendChild(frag);
+                            for (let i = 0; i < headerRow.cells.length; i++) {
+                                const th = headerRow.cells[i];
+                                const td = row.cells[i];
+                                if (th && td && th.classList.contains('wms-field-column-hidden')) {
+                                    td.classList.add('wms-field-column-hidden');
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!reused && batch.fragment) {
+                    createdInFragment++;
+                    createdRows.push(row);
+                }
+                if (!reused && fastIdx && row.cells?.length) {
+                    const snap = getMatSnap(material);
+                    const cells = row.cells;
+                    const setInitVal = (el, val) => {
+                        if (el.setAttribute) el.setAttribute('value', val);
+                        else el.value = val;
+                    };
+                    setInitVal(cells[fastIdx.material_code].firstElementChild.firstElementChild, snap.code);
+                    setInitVal(cells[fastIdx.brand].firstElementChild, snap.brand);
+                    setInitVal(cells[fastIdx.material_name].firstElementChild, snap.name);
+                    setInitVal(cells[fastIdx.spec].firstElementChild, snap.spec);
+                    const unitInput = cells[fastIdx.unit].firstElementChild;
+                    setInitVal(unitInput, snap.unitName);
+                    unitInput.dataset.archiveUnitCode = snap.code;
+                    unitInput.dataset.archiveUnitName = snap.unitName;
+                    unitInput.dataset.archiveUnitId = snap.unitId;
+                    setInitVal(cells[fastIdx.stock].firstElementChild, snap.stockStr);
+                    const qtyVal = entry.qty;
+                    const priceVal = entry.price === null ? snap.defaultPrice : entry.price;
+                    setInitVal(cells[fastIdx.quantity].firstElementChild, formatQtyTrim(qtyVal));
+                    setInitVal(cells[fastIdx.price].firstElementChild, priceVal.toFixed(2));
+                    const amt = window.WMSMoney ? window.WMSMoney.product(qtyVal, priceVal) : (qtyVal * priceVal);
+                    setInitVal(cells[fastIdx.amount].firstElementChild, amt.toFixed(2));
+                    if (entry.batchNo && fastIdx.batch_no !== undefined) setInitVal(cells[fastIdx.batch_no].firstElementChild, entry.batchNo);
+                    if (entry.expiry && fastIdx.expiry_date !== undefined) setInitVal(cells[fastIdx.expiry_date].firstElementChild, entry.expiry);
+                    row.dataset.sourcePurchaseOrderItemId = '';
+                    row.dataset.sourcePurchaseOrderNo = '';
+                } else {
+                    fillMaterialFields(row, material, { forcePrice: true, skipPurpose: successCount > 0 });
+                    row.dataset.sourcePurchaseOrderItemId = '';
+                    row.dataset.sourcePurchaseOrderNo = '';
+                    if (reused && typeof showReceiptSource === "function") showReceiptSource(row);
+                    const sourceInput = row.querySelector('.line-source-in-item-id');
+                    if (sourceInput) sourceInput.value = '';
+                    row.querySelector('.material-qty').value = formatQtyTrim(entry.qty);
+                    const price = entry.price === null ? (Number(material.price) || 0) : entry.price;
+                    row.querySelector('.material-price').value = price.toFixed(2);
+                    row.querySelector('.material-batch-no').value = entry.batchNo;
+                    row.querySelector('.material-expiry').value = entry.expiry;
+                    calcAmount(row);
+                }
                 successCount++;
             });
+            if (createdInFragment > 0) {
+                if (!failList.length) {
+                    document.getElementById('pasteModal')?.remove();
+                }
+                if (table && preordered) {
+                    table._wmsBulkMutating = true;
+                    Promise.resolve().then(() => { table._wmsBulkMutating = false; });
+                }
+                tbody.appendChild(batch.fragment);
+            }
         } finally {
             if (table?.dataset) {
                 if (previousSuspend === undefined) delete table.dataset.detailSortSuspend;
                 else table.dataset.detailSortSuspend = previousSuspend;
             }
+        }
+        if (createdInFragment > 0 && !preordered) {
+            if (window.inOrderColumnController) window.inOrderColumnController.applyOrder();
+            if (window.WmsFieldSettings?.reconcileTable) window.WmsFieldSettings.reconcileTable(table);
         }
         calcTotal();
         if (failList.length) {
@@ -1659,7 +1953,7 @@ async function parsePastedData() {
             result.textContent = '已导入 ' + successCount + ' 行，以下 ' + failList.length + ' 行未导入，修正后可重试：\n' + failList.join('\n');
             showToast('已导入 ' + successCount + ' 行，' + failList.length + ' 行待修正', 'warning');
         } else {
-            document.getElementById('pasteModal').remove();
+            document.getElementById('pasteModal')?.remove();
             showToast('成功导入 ' + successCount + ' 条记录', 'success');
         }
     } catch (error) {

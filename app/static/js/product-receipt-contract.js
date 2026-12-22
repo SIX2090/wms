@@ -47,30 +47,44 @@
                     }
                 });
             }
-            if (delayed) timer = setTimeout(search, 200);
+            if (delayed) timer = (global.WmsSheet?.timeout || setTimeout)(search, 200);
             else search();
         }
+        var on = function(target, name, fn) {
+            if (global.WmsSheet && typeof global.WmsSheet.listen === 'function') {
+                global.WmsSheet.listen(target, name, fn);
+            } else {
+                target.addEventListener(name, fn);
+            }
+        };
 
-        input.addEventListener('input', function() {
+        on(input, 'input', function() {
             contractEdited = true;
             if (autoProject && project.value === autoProject) project.value = '';
             autoProject = '';
             lookup(true);
         });
-        input.addEventListener('change', function() { lookup(false); });
-        input.addEventListener('blur', function() { lookup(false); });
-        input.addEventListener('focus', function() { if (!project.value.trim()) lookup(false); });
-        project.addEventListener('input', function() {
+        on(input, 'change', function() { lookup(false); });
+        on(input, 'blur', function() { lookup(false); });
+        on(input, 'focus', function() { if (!project.value.trim()) lookup(false); });
+        on(project, 'input', function() {
             if (applying) return;
             ++version;
-            clearTimeout(timer);
+            (global.WmsSheet?.clearTimeout || clearTimeout)(timer);
             autoProject = '';
             contractEdited = false;
         });
         if (input.value.trim() && !project.value.trim()) lookup(false);
     }
 
-    document.addEventListener('DOMContentLoaded', function() {
+    function initAll() {
         document.querySelectorAll('[data-product-contract]').forEach(bind);
-    });
+    }
+    if (global.WmsSheet && typeof global.WmsSheet.listen === 'function') {
+        global.WmsSheet.listen(document, 'DOMContentLoaded', initAll);
+    } else if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initAll);
+    } else {
+        initAll();
+    }
 })(window);

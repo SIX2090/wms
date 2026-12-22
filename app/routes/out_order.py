@@ -238,9 +238,7 @@ def _batch_out_order_title(orders):
     return titles.pop() if len(titles) == 1 else '出库单'
 
 
-def _out_order_party_label(business_type):
-    return {'其他出库': '客户/领用单位', '采购退货出库': '供应商',
-            '销售出库': '客户'}.get(business_type, '领料部门')
+from services.out_order_completion import _out_order_party_label
 
 
 def _sales_delivery_quantity(order):
