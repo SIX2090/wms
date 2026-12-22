@@ -313,6 +313,20 @@ def test_original_manual_inbound_question_is_not_generic_help(query_case, stream
     assert '可选来源' in ask(query_case,'没有采购订单，能不能手工采购入库？',stream)['reply']
 
 
+def test_wechat_vision_notice_keeps_supplier_and_rejects_customer_shipment(query_case):
+    with wms.app.test_request_context('/'):
+        counts = (wms.InOrder.query.count(), wms.OutOrder.query.count())
+        text = '明天合成供应商发6204轴承20套，请登记'
+        notice = wms._ai_try_wechat_document_from_vision_json({'ocr_text': text})
+        assert notice['document_type'] == 'in_order' and notice['supplier'] == '合成供应商'
+        assert notice['extracted_by'] == 'vision_ocr_text'
+        assert [row['quantity'] for row in notice['items']] == [20]
+        outbound = '销售出库，发给客户合成乙，A001 轴承 20套'
+        assert wms._ai_try_wechat_document_from_vision_json({'ocr_text': outbound}) is None
+        assert wms._ai_extract_document_from_text(outbound)['document_type'] == 'sales_out_order'
+        assert (wms.InOrder.query.count(), wms.OutOrder.query.count()) == counts
+
+
 def test_short_shipment_notice_matches_spec_without_creating_a_business_order(query_case):
     with wms.app.test_request_context('/'):
         extracted = wms._ai_extract_document_from_text('明天合成供应商发6204轴承20套，请登记')

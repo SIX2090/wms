@@ -276,6 +276,7 @@ def check_mobile_archive_spec_wrap_source(content: str) -> tuple[bool, str]:
 def main() -> int:
     require_test_runtime()
     app_py = read_text("app/app.py")
+    message_extraction = read_text("app/ai/documents/message_extraction.py")
     opening_lines = read_text("app/services/opening_lines.py")
     job_routes = read_text("app/routes/ai_document_jobs.py")
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
@@ -512,8 +513,10 @@ def main() -> int:
 
     checks.append((
         "AI-WECHAT-001",
-        "_ai_is_wechat_delivery_notice" in app_py
-        and "_ai_try_wechat_document_from_vision_json" in app_py
+        "from ai.documents.message_extraction import" in app_py
+        and "_ai_is_wechat_delivery_notice" in function_body(message_extraction, "_ai_try_wechat_document_from_vision_json")
+        and "_ai_try_wechat_document_from_vision_json" in function_body(app_py, "_ai_call_llm_document_vision_extract")
+        and "明天发鑫达 6204轴承 100套，M8螺母 500个" in function_body(message_extraction, "_ai_is_wechat_delivery_notice")
         and "明天发鑫达 6204轴承 100套，M8螺母 500个" in app_py
         and "classify it as in_order" in app_py
         and "source_text" in function_body(app_py, "_ai_call_llm_document_vision_extract")
