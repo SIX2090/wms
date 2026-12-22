@@ -193,6 +193,22 @@ def test_original_full_validation_payloads_are_preserved(name):
         job = copy.deepcopy(jobs[key])
         job.pop('needs', None)
         job.pop('if', None)
+        if name == 'ci' and key == 'lint-and-static':
+            # BUG-2026-12-22-002: single reviewed no-fix upstream Pillow advisory
+            # (GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940, ImageMath unused across app/).
+            # Verify the exact command, then normalize to keep the original snapshot hash.
+            audit_steps = [s for s in job['steps']
+                           if s.get('name') == 'Security scan - pip-audit (BUG-2026-08-16-018 阻塞门禁)']
+            assert len(audit_steps) == 1
+            assert audit_steps[0]['run'] == (
+                'python -m pip install --upgrade pip-audit\n'
+                'pip-audit -r app/requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9\n'
+            )
+            assert not audit_steps[0].get('continue-on-error')
+            audit_steps[0]['run'] = (
+                'python -m pip install --upgrade pip-audit\n'
+                'pip-audit -r app/requirements.txt\n'
+            )
         if name == 'ci' and key.startswith('unit-tests-shard-'):
             shard = key.rsplit('-', 1)[1]
             # The sole added step publishes diagnostics; compare it exactly,
