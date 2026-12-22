@@ -453,6 +453,11 @@ def _heartbeat(state):
     from routes.print_queue import sync_workstation_printers
     ws = PrintWorkstation.query.filter_by(code=BUILTIN_WS_CODE).first()
     if ws is None:
+        if str(os.environ.get('WMS_NO_DB_TOUCH', '')).strip().lower() in ('1', 'true', 'yes', 'on'):
+            if not state.get('no_touch_noted'):
+                state['no_touch_noted'] = True
+                log.info('内置打印代理：WMS_NO_DB_TOUCH=1 已启用且内置工作站尚未初始化，跳过运行期建表/写库')
+            return False
         ensure_builtin_print_workstation()
         ws = PrintWorkstation.query.filter_by(code=BUILTIN_WS_CODE).first()
         if ws is None:

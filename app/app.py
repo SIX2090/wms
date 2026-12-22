@@ -1951,9 +1951,12 @@ _SQLITE_PRAGMA_REGISTERED = False
 def _set_sqlite_pragma(dbapi_connection, connection_record):
     cursor = dbapi_connection.cursor()
     try:
-        cursor.execute('PRAGMA journal_mode=WAL')
-        cursor.execute('PRAGMA synchronous=NORMAL')
         cursor.execute('PRAGMA busy_timeout=30000')
+        try:
+            cursor.execute('PRAGMA journal_mode=WAL')
+        except Exception:
+            pass  # 只读库或只读文件系统无法切换 WAL，仍继续启用外键与超时保护
+        cursor.execute('PRAGMA synchronous=NORMAL')
         cursor.execute('PRAGMA foreign_keys=ON')
     finally:
         cursor.close()

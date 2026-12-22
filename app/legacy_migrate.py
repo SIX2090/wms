@@ -39,8 +39,8 @@ def auto_migrate_database():
         import sqlite3
         conn = sqlite3.connect(db_path, timeout=60)
         cursor = conn.cursor()
-        cursor.execute('PRAGMA journal_mode=WAL')
         cursor.execute('PRAGMA busy_timeout=60000')
+        cursor.execute('PRAGMA journal_mode=WAL')
         # Serialize startup schema inspection and DDL across worker processes.
         # Without this transaction two workers can both observe a missing column
         # and then race to execute the same ALTER TABLE statement.

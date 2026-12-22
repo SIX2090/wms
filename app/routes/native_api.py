@@ -314,17 +314,26 @@ def _native_outbound_stock_error(parsed, warehouse):
     return None
 
 
+_LOGIN_SCHEMA_READY_ENGINES = set()
+
+
 def _ensure_login_schema():
-    """确保登录所需的关键表和列存在（WMS_NO_DB_TOUCH=1 场景下兜底）。
+    """确保登录所需的关键表和列存在（仅在未禁用运行期 DB 修改时按引擎幂等检查一次）。
 
-    当 WMS_NO_DB_TOUCH=1 时，auto_migrate_database() 和 db.create_all() 均被跳过，
-    老数据库可能缺少 user 表的登录安全列、api_token 表或 login_log 表，
-    导致 /api/login 抛 OperationalError → 500 → nginx 502。
-
-    本函数在首次登录请求时补建缺失的表/列，确保登录功能正常。
+    - 尊重 WMS_NO_DB_TOUCH=1：受控只读/离线升级部署下绝不在登录请求中执行隐式 DDL，
+      避免绕过离线迁移与备份保护（schema 缺口由 scripts/upgrade_schema.py 统一离线升级）。
+    - 同进程同引擎只检查一次，消除每次登录重复 6 次 inspector 元数据查询开销。
     """
+    import logging as _logging
+    import os as _os
     from sqlalchemy import inspect as sa_inspect, text
     from db import db as _db
+    no_touch = str(_os.environ.get('WMS_NO_DB_TOUCH', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+    if no_touch:
+        return False
+    engine_key = id(_db.engine)
+    if engine_key in _LOGIN_SCHEMA_READY_ENGINES:
+        return True
     try:
         inspector = sa_inspect(_db.engine)
         # 1. 确保 api_token 表存在
@@ -370,8 +379,10 @@ def _ensure_login_schema():
                 with _db.engine.connect() as conn:
                     conn.execute(text('ALTER TABLE login_log ADD COLUMN fail_reason VARCHAR(200)'))
                     conn.commit()
+        _LOGIN_SCHEMA_READY_ENGINES.add(engine_key)
         return True
-    except Exception:
+    except Exception as exc:
+        _logging.getLogger('wms.native_api').warning('_ensure_login_schema 失败: %s', exc)
         return False
 
 
