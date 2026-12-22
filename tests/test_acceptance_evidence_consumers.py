@@ -109,7 +109,8 @@ def test_quality_query_failure_does_not_manufacture_seven_measures(acceptance_cl
     def unavailable(*args, **kwargs):
         assert kwargs == {'strict': True}
         raise RuntimeError('synthetic unavailable quality records')
-    monkeypatch.setattr(m, '_ai_bq_query_samples', unavailable)
+    from ai.ops import quality_queries
+    monkeypatch.setattr(quality_queries, '_ai_bq_query_samples', unavailable)
     assert m._ai_f02_query_daily_quality('2026-11-01') == {}
 
 

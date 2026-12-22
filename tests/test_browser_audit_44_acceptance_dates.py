@@ -165,13 +165,15 @@ def test_quality_day_excludes_next_midnight_at_actual_query_boundary(acceptance_
     case['seed']([feedback(case['actor'],DAY),
         feedback(case['actor'],DAY+timedelta(days=1,microseconds=-1)),
         feedback(case['actor'],DAY+timedelta(days=1))])
-    original=m._ai_bq_query_samples;observed=[]
+    from ai.ops import quality_queries
+    assert m._ai_bq_query_samples is quality_queries._ai_bq_query_samples
+    original=quality_queries._ai_bq_query_samples;observed=[]
     def observe(filters=None, **kwargs):
         assert kwargs == {'strict': True}
         samples=original(filters, **kwargs)
         observed.append({'filter':filters,'sample_dates':[sample.occurred_at for sample in samples]})
         return samples
-    monkeypatch.setattr(m,'_ai_bq_query_samples',observe)  # Observe real query, no sample substitution.
+    monkeypatch.setattr(quality_queries,'_ai_bq_query_samples',observe)  # Observe real query, no sample substitution.
     before=unchanged_rows();snapshot=collect(case,'2026-11-01')
     record('quality-midnight-boundary',{'observed_actual_samples':observed,'metrics':snapshot['quality_metrics']})
     assert observed and observed[0]['sample_dates']==['2026-11-01'],observed
