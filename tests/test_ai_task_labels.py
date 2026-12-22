@@ -2,6 +2,18 @@
 import app as wms
 
 
+def test_feedback_label_exports_share_the_registered_dictionaries():
+    from services.ai_feedback_labels import AI_FEEDBACK_ERROR_TYPE_LABELS, AI_FEEDBACK_RATING_LABELS
+
+    assert wms.AI_FEEDBACK_ERROR_TYPE_LABELS is AI_FEEDBACK_ERROR_TYPE_LABELS
+    assert wms.AI_FEEDBACK_RATING_LABELS is AI_FEEDBACK_RATING_LABELS
+    doc_label = wms.app.jinja_env.filters['ai_doc_label']
+    for code, label in AI_FEEDBACK_ERROR_TYPE_LABELS.items():
+        assert doc_label(code, 'error_type') == label
+    for code, label in AI_FEEDBACK_RATING_LABELS.items():
+        assert doc_label(code, 'rating') == label
+
+
 def test_live_document_labels_and_filters():
     labels = {
         'in_order': '入库单', 'out_order': '出库单', 'sales_out_order': '销售出库单',

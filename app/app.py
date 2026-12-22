@@ -15942,6 +15942,8 @@ def _ai_prelaunch_checks():
     }
 
 from ai.task_labels import _ai_agent_label_zh, _ai_agent_text_zh, _ai_doc_label_zh
+# 保留反馈页校验使用的入口名称，与过滤器共用同一份标签。
+from services.ai_feedback_labels import AI_FEEDBACK_ERROR_TYPE_LABELS, AI_FEEDBACK_RATING_LABELS
 
 app.jinja_env.filters['ai_agent_text'] = _ai_agent_text_zh
 app.jinja_env.filters['ai_agent_label'] = _ai_agent_label_zh
