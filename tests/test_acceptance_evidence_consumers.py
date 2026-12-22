@@ -33,10 +33,12 @@ def test_unknown_queries_never_turn_into_measured_zero(acceptance_client, monkey
         @property
         def query(self):
             raise RuntimeError('synthetic query failure')
-    monkeypatch.setattr(m, 'AIToolCall', Crash())
+    from ai.ops import acceptance_queries
+    assert m._ai_r17_acceptance_counts is acceptance_queries._ai_r17_acceptance_counts
+    monkeypatch.setattr(acceptance_queries, 'AIToolCall', Crash())
     def missing(*args):
         raise RuntimeError('synthetic missing register')
-    monkeypatch.setattr(m, '_ai_registered_duplicate_drafts', missing)
+    monkeypatch.setattr(acceptance_queries, '_ai_registered_duplicate_drafts', missing)
     for counts in (m._ai_r17_acceptance_counts(), m._ai_f02_query_daily_counts('2026-11-01')):
         assert counts['unauthorized_success'] is None
         assert counts['duplicate_drafts'] is None
