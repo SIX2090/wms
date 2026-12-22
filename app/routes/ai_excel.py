@@ -189,19 +189,33 @@ def api_document_ocr_excel():
         doc_type_label = DOC_TYPE_LABELS.get(
             str(extracted.get('document_type') or '').strip().lower(), '单据')
 
+        from flask_login import current_user as _current_user
+        from core.settings import price_dimension_enabled
+        from services.price_visibility import PricePurpose, can_expose_price
+        actor = _current_user if _current_user.is_authenticated else actions.bearer_user()
+        show_price = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(actor, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+
         rows = []
         for item in extracted.get('items') or []:
             if not isinstance(item, dict):
                 continue
-            rows.append([
+            row_values = [
                 str(item.get('code') or '').strip(),
                 str(item.get('name') or '').strip(),
                 str(item.get('spec') or '').strip(),
                 _to_float_or_none(item.get('quantity')),
-                _to_float_or_none(item.get('price')),
-                _to_float_or_none(item.get('amount')),
-                str(item.get('unit') or '').strip(),
-            ])
+            ]
+            if show_price:
+                row_values.extend([
+                    _to_float_or_none(item.get('price')),
+                    _to_float_or_none(item.get('amount')),
+                ])
+            row_values.append(str(item.get('unit') or '').strip())
+            rows.append(row_values)
 
         from openpyxl import Workbook
         from utils import _sanitize_excel_cell
@@ -214,12 +228,19 @@ def api_document_ocr_excel():
         ws.append(['日期', _sanitize_excel_cell(str(extracted.get('date') or '').strip())])
         ws.append(['备注', _sanitize_excel_cell(str(extracted.get('remarks') or '').strip())])
         ws.append([])
-        ws.append(['物料编码', '物料名称', '规格型号', '数量', '单价', '金额', '单位'])
+        if show_price:
+            ws.append(['物料编码', '物料名称', '规格型号', '数量', '单价', '金额', '单位'])
+            empty_row = ['（未识别到明细行）', '', '', None, None, None, '']
+            col_widths = zip('ABCDEFG', (16, 28, 18, 10, 10, 12, 8))
+        else:
+            ws.append(['物料编码', '物料名称', '规格型号', '数量', '单位'])
+            empty_row = ['（未识别到明细行）', '', '', None, '']
+            col_widths = zip('ABCDE', (16, 28, 18, 10, 8))
         for row in rows:
             ws.append([_sanitize_excel_cell(v) for v in row])
         if not rows:
-            ws.append(['（未识别到明细行）', '', '', None, None, None, ''])
-        for col, width in zip('ABCDEFG', (16, 28, 18, 10, 10, 12, 8)):
+            ws.append(empty_row)
+        for col, width in col_widths:
             ws.column_dimensions[col].width = width
 
         output = io.BytesIO()

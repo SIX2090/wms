@@ -2628,7 +2628,9 @@ def enforce_read_only_role():
     _role_forbidden_exports = globals().get('_ROLE_FORBIDDEN_EXPORT_PREFIXES', {})
 
     if is_write_restricted and not is_ro and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        if endpoint not in _low_allowed and not request.args.get('ptoken'):
+        # 普通业务请求按原角色和端点授权，不得因附带 ptoken 查询参数放宽读/导出隔离；
+        # 匿名合法打印代理在上方 actor is None 处交由 utils.print_token_or_login_required 专用验签绑定。
+        if endpoint not in _low_allowed:
             if any(
                 path == p or path.startswith(p if p.endswith('/') else p + '/') or path.startswith(p + '_')
                 for p in _low_forbidden_exports
@@ -2638,7 +2640,7 @@ def enforce_read_only_role():
                 return _deny_response('当前账号没有权限查看商业财务报表')
 
     if role in _role_forbidden_exports and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        if not request.args.get('ptoken') and not path.startswith('/api/'):
+        if not path.startswith('/api/'):
             for forbidden in _role_forbidden_exports[role]:
                 if path == forbidden or path.startswith(forbidden + '/') or path.startswith(forbidden + '_'):
                     if not path.endswith('/api/search'):

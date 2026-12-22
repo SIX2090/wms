@@ -16,8 +16,10 @@ from services.web_document_idempotency import stage_document_response, web_docum
 from utils import require_role, round_money_product, round_to_2_decimals
 
 from core.audit import get_request_ip
+from core.settings import price_dimension_enabled
 from services.material_lookup import material_selectable_filter
 from services.order_numbering import generate_order_no
+from services.price_visibility import PricePurpose, can_expose_price
 from services.sales_fulfillment import recalculate_sales_order
 from services.stock_primitives import (
     _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
@@ -101,9 +103,13 @@ def register_sales_quote_routes(app):
         if not quote and not can_manage:
             return jsonify(status='error', msg='没有新增销售报价权限'), 403
         can_write = can_manage and (not quote or quote.status == 'draft')
-        show_price = True
-        edit = can_write
-        revision = quote_revision(quote, current_user.id) if quote and can_write else ''
+        show_price = can_expose_price(
+            PricePurpose.DOCUMENT_QUERY,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
+        edit = can_write and show_price
+        revision = quote_revision(quote, current_user.id) if quote and edit else ''
         return render_template('sales_quote.html', quote=quote, today=date.today(), can_edit=edit,
                                revision=revision, show_price=show_price, warehouses=get_active_warehouses(),
                                default_warehouse=get_default_warehouse(),
@@ -270,15 +276,25 @@ def register_sales_quote_routes(app):
         from utils import _sanitize_excel_cell
 
         quote = db.get_or_404(SalesQuotation, id)
+        show_price = can_expose_price(
+            PricePurpose.EXPORT_CSV_EXCEL,
+            getattr(current_user, 'role', None),
+            price_enabled=price_dimension_enabled(),
+        )
         book = Workbook()
         sheet = book.active
         sheet.title = '销售报价单'
         sheet.append(['报价单', quote.quote_no, '客户', _sanitize_excel_cell(quote.customer.name)])
         sheet.append(['报价日期', quote.date, '有效期至', quote.valid_until, '币别', quote.currency])
-        sheet.append(['物料编码', '物料名称', '数量', '含税单价', '税率', '含税金额'])
+        headers = ['物料编码', '物料名称', '数量']
+        if show_price:
+            headers.extend(['含税单价', '税率', '含税金额'])
+        sheet.append(headers)
         for row in quote.items:
-            sheet.append([_sanitize_excel_cell(row['code']), _sanitize_excel_cell(row['name']), row['quantity'],
-                          row['price'], row['tax_rate'], row['amount']])
+            values = [_sanitize_excel_cell(row['code']), _sanitize_excel_cell(row['name']), row['quantity']]
+            if show_price:
+                values.extend([row['price'], row['tax_rate'], row['amount']])
+            sheet.append(values)
         sheet.append(['条款备注', _sanitize_excel_cell(quote.notes)])
         output = io.BytesIO()
         book.save(output)

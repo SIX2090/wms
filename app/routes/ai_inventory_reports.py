@@ -8,7 +8,7 @@ from flask_login import login_required
 
 from core.responses import api_error
 from services.stock_primitives import get_active_warehouses
-from utils import require_role, round_to_2_decimals
+from utils import _sanitize_excel_cell, require_role, round_to_2_decimals
 
 
 def register_ai_inventory_reports_routes(app, *,
@@ -130,17 +130,17 @@ def register_ai_inventory_reports_routes(app, *,
             for row in report['rows']:
                 writer.writerow([
                     row['health_score'],
-                    row['code'],
-                    row['name'],
-                    row['spec'],
-                    row['unit'],
+                    _sanitize_excel_cell(row['code']),
+                    _sanitize_excel_cell(row['name']),
+                    _sanitize_excel_cell(row['spec']),
+                    _sanitize_excel_cell(row['unit']),
                     row['current_stock'],
                     row['min_stock'],
                     row['max_stock'],
                     row['outbound_qty'],
                     row['days_of_supply'] if row['days_of_supply'] is not None else '',
-                    risk_labels.get(row['risk_type'], '正常'),
-                    row['ai_suggestion'],
+                    _sanitize_excel_cell(risk_labels.get(row['risk_type'], '正常')),
+                    _sanitize_excel_cell(row['ai_suggestion']),
                 ])
             wrapper.flush()
             wrapper.detach()  # 交还底层 buffer 所有权，防 wrapper 析构关闭 BytesIO
@@ -196,19 +196,19 @@ def register_ai_inventory_reports_routes(app, *,
             for row in report['rows']:
                 writer.writerow([
                     row['priority_score'],
-                    row['code'],
-                    row['name'],
-                    row['spec'],
-                    row['unit'],
+                    _sanitize_excel_cell(row['code']),
+                    _sanitize_excel_cell(row['name']),
+                    _sanitize_excel_cell(row['spec']),
+                    _sanitize_excel_cell(row['unit']),
                     row['current_stock'],
                     row['outbound_qty'],
                     row['avg_daily'],
                     row['days_of_supply'] if row['days_of_supply'] is not None else '',
                     row['on_order'],
                     row['suggested_qty'],
-                    row['trend_symbol'],
-                    row['ai_suggestion'],
-                    row['suggestion_confidence'],
+                    _sanitize_excel_cell(row['trend_symbol']),
+                    _sanitize_excel_cell(row['ai_suggestion']),
+                    _sanitize_excel_cell(row['suggestion_confidence']),
                     '是' if row['needs_review'] else '',
                 ])
             wrapper.flush()

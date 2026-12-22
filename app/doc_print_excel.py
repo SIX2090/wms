@@ -822,7 +822,12 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         status = getattr(order, 'status', None)
         overrides['status'] = {'pending': '待完成', 'completed': '已完成'}.get(status, status)
     from core.settings import price_dimension_enabled
-    show_price = price_dimension_enabled()
+    from services.price_visibility import PricePurpose, can_expose_price
+    show_price = can_expose_price(
+        PricePurpose.PRINT_PREVIEW,
+        None,
+        price_enabled=price_dimension_enabled(),
+    )
     _HIDE_ORDER_PRICE_FIELDS = (
         'total_amount', 'total_cost', 'untaxed_amount', 'tax_amount',
         'shipped_amount', 'remaining_amount', 'total_fee', 'amount_words',
