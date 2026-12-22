@@ -109,7 +109,7 @@ def register_sales_quote_routes(app):
             price_enabled=price_dimension_enabled(),
         )
         edit = can_write and show_price
-        revision = quote_revision(quote, current_user.id) if quote and edit else ''
+        revision = quote_revision(quote, current_user.id) if quote and can_write else ''
         return render_template('sales_quote.html', quote=quote, today=date.today(), can_edit=edit,
                                revision=revision, show_price=show_price, warehouses=get_active_warehouses(),
                                default_warehouse=get_default_warehouse(),

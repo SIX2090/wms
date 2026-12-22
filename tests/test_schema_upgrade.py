@@ -209,8 +209,14 @@ def test_upgrade_cli_covers_extra_models_partial_columns_conflict_and_noop(tmp_p
     for table in w.db.metadata.tables.values():
         if table.name not in extra_tables:
             table.to_metadata(seed_meta)
-    # 制造部分缺列（in_order 删一列）与缺失 5 张额外表并存场景
+    # 制造部分缺列（in_order 删一列，同时移除其关联外键与索引约束）与缺失 5 张额外表并存场景
     in_tbl = seed_meta.tables['in_order']
+    for constraint in list(in_tbl.constraints):
+        if any(c.name == 'source_purchase_order_id' for c in getattr(constraint, 'columns', ())):
+            in_tbl.constraints.remove(constraint)
+    for index in list(in_tbl.indexes):
+        if any(c.name == 'source_purchase_order_id' for c in index.columns):
+            in_tbl.indexes.remove(index)
     for col in list(in_tbl.columns):
         if col.name == 'source_purchase_order_id':
             in_tbl._columns.remove(col)

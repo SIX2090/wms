@@ -805,7 +805,7 @@ def prepare_in_order_revert_stock(order):
         if recorded_wh is None:
             return False, '该入库单有效过账周期的原仓库记录缺失，请先人工核对', None
         if header_wh is not None and header_wh.id != recorded_wh.id:
-            return False, '该入库单单据仓库与有效过账流水仓库不一致，请先人工核对', None
+            return False, '该入库单单据仓库与有效过账流水仓库不一致（且单据仓库存不足以安全回冲），请先人工核对', None
         wh_obj = recorded_wh
     else:
         wh_obj = header_wh

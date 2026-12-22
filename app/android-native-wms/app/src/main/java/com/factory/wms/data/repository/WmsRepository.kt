@@ -1091,7 +1091,11 @@ class WmsRepository(
             if (!replay && !delivery.mayHaveReachedServer) {
                 handleResponse<OutboundPreflightResult>(api.preflightOutbound(request)).getOrThrow()
             }
-            api.submitOutbound(requestId, request, delivery, decimalConfirmation)
+            if (decimalConfirmation.isNullOrBlank()) {
+                api.submitOutbound(requestId, request, delivery)
+            } else {
+                api.submitOutbound(requestId, request, delivery, decimalConfirmation)
+            }
         }
     }
 
@@ -1796,11 +1800,14 @@ class WmsRepository(
         decimalConfirmation: String? = null
     ): Result<VoiceOutDraftResult> {
         return nativeWrite("voice_out_draft:${request.dryRun}", request) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).voiceOutDraft(
-                id,
-                com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java),
-                decimalConfirmation
-            ) }
+            safeCall {
+                val payload = com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java)
+                if (decimalConfirmation.isNullOrBlank()) {
+                    RetrofitClient.apiServiceFor(session).voiceOutDraft(id, payload)
+                } else {
+                    RetrofitClient.apiServiceFor(session).voiceOutDraft(id, payload, decimalConfirmation)
+                }
+            }
         }
     }
 

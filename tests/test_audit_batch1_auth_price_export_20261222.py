@@ -115,10 +115,11 @@ def batch1_env(monkeypatch):
             in_order_id=in_order.id, material_id=mat.id, quantity=2, price=88.5, amount=177.0,
         ))
 
+        from utils import generate_print_token
         job = PrintJob(job_type='in_order', target_id=in_order.id)
         wms.db.session.add(job)
         wms.db.session.flush()
-        ptoken = wms.generate_print_token(job.id, job.workstation_id)
+        ptoken = generate_print_token(job.id, job.workstation_id)
 
         quote = SalesQuotation(
             quote_no='SQ-B1-001', date=date.today(), valid_until=date.today() + timedelta(days=10),
@@ -242,13 +243,15 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     assert 'name="price"' not in new_html
     assert '启用价格显示后可填写报价' in new_html
 
-    # 关价详情页进入只读展示，HTML 与内嵌 JSON 不泄露单价/税率/金额
+    # 关价详情页进入只读展示，HTML 与内嵌 JSON 不泄露单价/税率/金额（剔除无明文的 SHA256 data-revision 防哈希数字偶合）
+    import re as _re
     closed_html = client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True)
+    closed_body_no_rev = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', closed_html)
     assert 'saved-quote-lines' not in closed_html
     assert 'name="price"' not in closed_html
     assert '含税单价' not in closed_html
     assert '含税金额' not in closed_html
-    assert '113' not in closed_html and '565' not in closed_html
+    assert '113' not in closed_body_no_rev and '565' not in closed_body_no_rev
 
     # 关价导出删除单价/税率/含税金额三列，不填零
     closed_xlsx = client.get(f'/sales/quotes/{quote_id}/export')
@@ -291,7 +294,7 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     assert revised.items[0]['amount'] == 565.0
 
     # 历史查看（superseded 原版）关价不泄价
-    hist_html = client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True)
+    hist_html = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True))
     assert '113' not in hist_html and '565' not in hist_html
 
     # 确认新版并转销售订单，验证生成订单保留真实价格

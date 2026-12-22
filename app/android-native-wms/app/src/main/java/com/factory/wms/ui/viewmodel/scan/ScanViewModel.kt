@@ -2441,7 +2441,11 @@ class ScanViewModel(
         submitOutbound()
     }
 
-    fun submitOutbound(decimalConfirmation: String? = null) {
+    fun submitOutbound() {
+        submitOutboundWithConfirmation(null)
+    }
+
+    private fun submitOutboundWithConfirmation(decimalConfirmation: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
@@ -2524,7 +2528,7 @@ class ScanViewModel(
                             contractSuggestions = emptyList()
                         )
                     } else if (e is WmsRepository.Companion.DecimalReviewException) {
-                        pendingDecimalRetry = { token -> submitOutbound(token) }
+                        pendingDecimalRetry = { token -> submitOutboundWithConfirmation(token) }
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())

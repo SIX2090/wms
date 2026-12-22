@@ -3561,9 +3561,7 @@ def register_in_order_routes(
         from sqlalchemy.orm import selectinload
         # P2-3 收敛：反提交经同一入口，delta 取负与 complete 严格对称。
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import (
-            apply_stock_delta, _reverse_recorded_order_stock, prepare_in_order_revert_stock,
-        )
+        from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock, prepare_in_order_revert_stock
         order = InOrder.query.get_or_404(id)
         if _source_has_active_push(id):
             return jsonify({'status': 'error', 'msg': '该入库单存在有效下推单据，不能反提交；请先处理下游单据。'}), 409
@@ -4225,9 +4223,7 @@ def register_in_order_routes(
         from sqlalchemy.orm import joinedload, selectinload
         # P2-3 收敛：批量反审与 revert_in_order 共用同一写入入口。
         from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
-        from services.warehouse_stock_service import (
-            apply_stock_delta, _reverse_recorded_order_stock, prepare_in_order_revert_stock,
-        )
+        from services.warehouse_stock_service import apply_stock_delta, _reverse_recorded_order_stock, prepare_in_order_revert_stock
         payload = request.get_json(silent=True) or {}
         ids = payload.get('ids') or request.form.getlist('ids')
         select_all = payload.get('select_all', False)
