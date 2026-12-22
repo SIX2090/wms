@@ -2744,7 +2744,7 @@
 - **修复** 对应提交 `33d20f74d`。移除 `enforce_read_only_role` 中普通请求的 `ptoken` 放宽分支，合法打印继续沿用 `app/utils.py` 专用鉴权与任务/工作站/单据绑定，不改变既有角色矩阵；销售报价详情/编辑/复制/历史/打印/Excel 导出与 OCR Excel 导出统一按 `services/price_visibility.py` 在关价时隐藏价格列与字段，且保护库内真实金额不被写零覆盖；AI 库存两份 CSV 复用 `_sanitize_excel_cell` 保护文本字段同时保留真实负数、数值类型和 UTF-8 BOM。
 - **同类点已排查** 实测核查普通 BOM 列表/详情/打印/导出最终响应未带出成本；保留采购申请九角色导出契约（`tests/test_purchase_audit_batch3_20261203.py:527-529`，关价删两列）；核实工程 BOM 导出不含价且文本已强制字符串；售后/入库导出维持各自既有入口口径未强改 400。
 - **回归** `tests/test_audit_batch1_auth_price_export_20261222.py` 与离线真实验证脚本（覆盖 Web、Bearer、只读、跨岗、正常导出、合法打印、销售报价 HTML/JSON/工作簿二次读取、OCR Excel 二次读取、AI CSV 注入与负数保留）：修前 4/4 失败，修后 4/4 通过，R8 隔离副本回退 4/4 复现失败。因本机无 LPAC 隔离运行器，完整应用态 pytest 与隔离浏览器验收待 LPAC/CI 补跑。
-- **生效确认** 2026-12-22 仅本地提交（`33d20f74d`）与离线组件验证，未推送、未运行目标 CI、未部署或重启生产，生产与现场待验证。
+- **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）：三项 CI 全绿（WMS CI #3031、WMS AI Verification #3325 成功；Android APK Build #1054 于祖先 `3ec892c98` 全绿复用），`windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已受控切换至独立封存制品 `C:\wms_releases\20261222_wms_38d88ae4`（`artifact_id=f01870679b8e...`，7494 文件校验通过），`health_check.ps1` 被动身份 `identity_verified=true`（PID 17120），`/healthz` 与 `/login` 均返 200 且响应头 `X-WMS-Release`/`X-WMS-UI-Release` 均为目标 SHA。旧制品 `20261222_wms_52dcbe9b` 保留可回退；隔离浏览器与现场人工业务仍待验收。
 
 ### BUG-2026-12-22-016: 离线升级工具漏注册五张包外模型表且每日备份巡检调用错误接口
 
@@ -2752,7 +2752,7 @@
 - **修复** 对应提交 `315364a0c`。在 `app/schema_upgrade.py` 新增 `load_schema_models()` 统一注册全部运行时模型表且不导入 `app.py`、`scripts/upgrade_schema.py` 复用之；`app/notifications.py` 改调 `backup_scheduler.get_daily_backup_status()` 消费 `state` 并沿用 36 小时过期口径及 `WMS_BACKUP_DIR` 配置源；修正 `tests/test_audit_batch4_20261207.py` 改为临时状态文件加真实读取器集成回归。
 - **同类点已排查** 核对 `app/routes/backup.py` 已使用真实 `get_daily_backup_status()`；核对 `tools/run_scheduled_backup.py --directory` 与 `backup_scheduler` 状态文件读写目录一致；保留既有运行期迁移路径，未新建定时任务或发送真实告警。
 - **回归** `tests/test_schema_upgrade.py`、`tests/test_audit_batch4_20261207.py` 与离线真实验证脚本（106 表合成旧库预览/先备份再应用/原行不变/二次空计划/启动校验通过/部分缺列/唯一冲突整事务回滚/完整库无操作 + `success`/`failure`/`stale`/`unknown`/损坏记录/读取异常/恢复与同日去重）：修前 2/2 失败，修后 2/2 通过，R8 隔离副本回退 2/2 复现失败。完整应用态 pytest 待 LPAC/CI 补跑。
-- **生效确认** 2026-12-22 仅本地提交（`315364a0c`）与离线验证，未推送、未运行目标 CI、未部署或重启生产，生产与现场待验证。
+- **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）三项 CI 全绿（WMS CI #3031、WMS AI Verification #3325、Android #1054 复用）且 `windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已切换至 `C:\wms_releases\20261222_wms_38d88ae4`（PID 17120，`identity_verified=true`，`/healthz` 与 `/login` 200）。真实次日 09:00 备份巡检与实际离线升级命令待现场核验。
 
 ### BUG-2026-12-22-017: 入库单反提交原地修改已过账流水 location 并以全局量放宽本仓预检
 
@@ -2760,7 +2760,7 @@
 - **修复** 对应提交 `0589cfeff`。在 `app/services/warehouse_stock_service.py` 新增只读核验服务 `prepare_in_order_revert_stock(order)`：按该单最后一次 `revert_in` 之后的有效过账周期核验唯一仓库归属（兼容改仓名），存在有效多仓或单头冲突保守拒 409，仓级预检按同料多行合并且仅保留已验证的纯历史全未归属（BUG-2026-08-18-002）与老数据无仓兼容，严禁原地修改已过账原流水或借他仓/无关未归属流水顶替本仓量；`app/routes/in_order.py` 单笔与批量反提交在锁后统一调用并透传 `revert_wh`。
 - **同类点已排查** 复查出库、调拨、调整、盘点反提交未含该原地改流水逻辑；实证物料合并 `li.c.warehouse_id == None` 编译为 `IS NULL`，未按原报告误判改写；同步 `tests/test_recorded_order_quantity_source_20261113.py` 依赖注入与 `tests/test_f2_12_in_order_asymmetry.py` 断言。
 - **回归** `tests/test_audit_batch3_in_order_revert_20261222.py`、离线真实事务验证脚本（覆盖混合归属单笔 409/批量跳过且原流水零篡改、仅本单缺归属、纯历史未归属、改仓名、有效周期、同料多行、批量部分成功、重复请求、开关库位、历史四位精度、多仓冲突、来源采购单进度同步及三账相符）：修前误放行预检报 400，修后 6/6 全通，R8 隔离副本回退精确复现原 400；官方源码回归 `test_recorded_order_quantity_source_20261113.py` 与 `test_recorded_global_guard_source_20261113.py` 137/137 通过；A11 全量检查 0 违规。完整应用态 pytest 待 LPAC/CI 补跑。
-- **生效确认** 2026-12-22 仅本地提交（`0589cfeff`）与离线及官方源码套件验证，未推送、未运行目标 CI、未部署或重启生产，生产与现场待验证。
+- **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）三项 CI 全绿（WMS CI #3031、WMS AI Verification #3325、Android #1054 复用）且 `windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已切换至 `C:\wms_releases\20261222_wms_38d88ae4`（PID 17120，`identity_verified=true`，`/healthz` 与 `/login` 200）。生产真实入库反提交与现场核账待验收。
 
 ### BUG-2026-12-22-018: 打印队列 Web 回报空租约绕过校验、独立代理无浏览器分支漏传租约及 Android Release 发布未等待 lint 与单测
 
@@ -2768,7 +2768,7 @@
 - **修复** 对应提交 `3dd07b40a`。`print_queue.py` Web `/complete`、`/fail` 统一调用 `_claim_result_matches(job, req.lease_token)`（已发租约缺失/不匹配一律 409、空白 400，保留 `job.lease_token is None` 历史兼容与原子更新），异常入口统一 `db.session.rollback()` 并返回纯中文 500；`wms_print_agent.py` 无浏览器回报补传 `job.get("lease_token", "")`；`scripts/android_update_release.py` 新增 `prepare-publish` 复用原构建 APK 校验 SHA/size/签名与当前 `run_attempt`；`android-build.yml` 将公开 Release 迁至 `publish` 下游 job，强制 `needs: [build, lint, unit-test]` 三者均 `success` 且 `needs.build.outputs.publish == 'true'`，不重编 APK，保留候选资格、不可变标签、人工直链与稳定渠道晋升规则。
 - **同类点已排查** 核对 `print_queue.py` 的 API 上报路径、`print_station.html` 前端调用与内置打印代理均已传租约；核对 `.github/workflows/windows-release.yml` 与稳定晋升工作流未破坏既有发布门槛。
 - **回归** `tests/test_audit_batch4_print_lease_and_android_publish_20261222.py`、`tests/test_print_queue.py`、`tests/test_audit_print_state_cas.py` 与离线验证脚本（含数据库锁、提交异常回滚、独立代理 mock、工作流契约与非成功/取消/跳过/非候选阻断）：修前 2/2 失败，修后 2/2 通过，R8 隔离副本回退 2/2 复现失败；相邻 Android/CI 离线契约测试共 75 项全绿。未调用真实打印机或执行真实 GitHub 公开发包。
-- **生效确认** 2026-12-22 仅本地提交（`3dd07b40a`）与离线回归验证，未推送、未运行目标 CI、未发包、未部署或重启生产，生产与现场待验证。
+- **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）三项 CI 全绿：Android 新发布门控已在 #1053 实测拦截未过单测发包、在 #1054 四作业全绿后成功发布 `android-apk-1054-attempt-1`（`3.10.20 (146)`）；`windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已切换至 `C:\wms_releases\20261222_wms_38d88ae4`（PID 17120，`identity_verified=true`，`/healthz` 与 `/login` 200）。真实物理打印机与工作站出纸待现场验收。
 
 ### BUG-2026-12-22-019: 移动端多入口缺失超两位小数保存前确认协议及 run_server 可选启动更新加载混版
 
@@ -2776,4 +2776,4 @@
 - **修复** 对应提交 `0d8434b41`（含模板 `app/templates/mobile_scan.html` 改动，生产需重启 WMS 服务生效）。在 `app/services/entry_precision.py` 扩展 `review_mobile_decimals()`（409 + `X-WMS-Decimal-Review: 1` + `code=DECIMAL_REVIEW` + `success=False`），覆盖上述 4 个后端模块及全部移动端写入口（遵循设备先验整台、盘点空白先 400/0 放行/极小正数 0.004 预览、关价不泄价、历史未改高精度原值保留）；H5 `api.js`/`entry-precision.js`/`mobile_scan.html` 与 Android `WmsApiService`/`WmsRepository`/`DecimalReviewDialog`/扫码/期初/OCR ViewModel 与页面接入协议，严格区分普通 409 与精度确认、取消不落库且保留原幂等键与表单可改重验；`app/runtime_guard.py` 新增 `release_server_database_lease()`、`app/auto_update.py` 暴露 `LAST_UPDATE_STATUS` 及 `pip_install()` 返回值、`app/run_server.py` 保留应用上下文读开关并在 `updated=True` 时释放数据库租约接力重载同版本新进程（防二次更新死循环，依赖失败告警仍重载防混版），不触碰线上 `launch.cmd` 或 `run_wms_task.bat`。
 - **同类点已排查** 核对 PC 端入出库与导入原有 `entry_precision` 逻辑、Android 原生离线队列与断网幂等恢复均未受影响；核对 `verify_startup_auto_update.py` AST 抽离测试通过 `globals().get("LAST_UPDATE_STATUS")` 兼容。
 - **回归** `tests/test_audit_batch5_mobile_precision_and_startup_update_20261222.py`、`tests/test_mobile_scan_draft_flow.py`、Android `DecimalReviewProtocolTest` 及离线验证脚本（含 Node VM 验证 H5 与 4 路径隔离替身实测）：修前失败，修后 4/4 Python 单测与双 Part 全通，R8 隔离副本回退复现失败；Android 离线 `testReleaseUnitTest`（`DecimalReviewProtocolTest`、`MobileAudit20261206FixTest`、`NativePendingWriteRecoveryTest`）全通 0 失败；`test_startup_auto_update_verify_fail_closed_20261108` 2/2 通过。本机无 LPAC 运行器及真机，完整应用态 pytest、隔离浏览器与真机扫码待补验。
-- **生效确认** 2026-12-22 仅本地提交（`0d8434b41`）与离线回归验证，含模板 `mobile_scan.html` 改动生产须重启 WMS 服务生效；未推送、未运行目标 CI、未发包、未部署或重启生产，生产与现场待验证。
+- **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）三项 CI 全绿（WMS CI #3031、WMS AI Verification #3325、Android #1054 于 `3ec892c98` 全绿发布 `android-apk-1054-attempt-1` / `3.10.20 (146)`）且 `windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已切换至 `C:\wms_releases\20261222_wms_38d88ae4` 并重启生效（含模板 `mobile_scan.html`，PID 17120，`identity_verified=true`，`/healthz` 与 `/login` 200）。Android 稳定自动更新通道仍为 `v144`（需同 SHA 三绿或另行晋升），真机扫码与 H5 实机弹窗待现场验收。
