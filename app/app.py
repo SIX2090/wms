@@ -22296,19 +22296,8 @@ def _build_report_excel_download(report_type, filters):
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
-from services.report_filters import _sort_rows
+from services.report_filters import _paginate_rows, _sort_rows, sort_report_rows
 
-
-def sort_report_rows(report_type, rows, sort_field, sort_order):
-    """按报表类型执行行排序；库存台账强依赖时间顺序与累计结存，禁止打乱行序。"""
-    if report_type == 'ledger':
-        return rows
-    return _sort_rows(rows, sort_field, sort_order)
-
-def _paginate_rows(rows, page, page_size):
-    start = (page - 1) * page_size
-    end = start + page_size
-    return rows[start:end]
 
 def _inventory_columns():
     columns = [

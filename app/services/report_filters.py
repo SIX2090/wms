@@ -124,3 +124,16 @@ def _safe_float(value):
         return float(value or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def sort_report_rows(report_type, rows, sort_field, sort_order):
+    """按报表类型执行行排序；库存台账强依赖时间顺序与累计结存，禁止打乱行序。"""
+    if report_type == 'ledger':
+        return rows
+    return _sort_rows(rows, sort_field, sort_order)
+
+
+def _paginate_rows(rows, page, page_size):
+    start = (page - 1) * page_size
+    end = start + page_size
+    return rows[start:end]

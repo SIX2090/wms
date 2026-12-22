@@ -5,7 +5,7 @@
 Part A（纯单测 + AST/模板契约，Windows 本地 --noconftest 与 Linux CI 均可运行）：
   1. services/stock_consumption.py: is_non_consumption_reversal / net_warehouse_outflow_material_ids
   2. services/warehouse_material_scope.py: get_warehouse_scoped_material_ids 及三端委托契约
-  3. app/app.py: sort_report_rows（库存台账禁重排）与 _abc_classes（负库存防护）
+  3. services/report_filters.py: sort_report_rows（库存台账禁重排）与 _abc_classes（负库存防护）
   4. 仓库月报已核实金额保留、周转率负值保护、已完成历史盘点行兼容、期初进度 SQL ~exists 契约
   5. report_view.html / stock_query.html / index.html 模板交互与展示口径契约
 Part B（Flask + SQLite 内存库端到端集成测试，Linux CI 隔离环境运行）：
@@ -151,8 +151,7 @@ def test_sort_key():
 
 def test_sort_report_rows():
     """A9：库存台账（ledger）严禁按列重排破坏累计结存，其余报表正常排序。"""
-    sort = _extract_functions_from_file('app/services/report_filters.py', ('_sort_rows',))
-    ns = _extract_functions_from_file('app/app.py', ('sort_report_rows',), sort)
+    ns = _extract_functions_from_file('app/services/report_filters.py', ('_sort_rows', 'sort_report_rows'))
     sort_report_rows = ns['sort_report_rows']
 
     ledger_rows = [
