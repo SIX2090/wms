@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-CONTEXT -->
+2026-12-22 WMS-AI-THINK-001-FIX-CONTEXT，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-007。统一已绑定会话的追问原文、呆料筛选与模型失败状态，手机校验会话有效性，流式在结束前返回会话编号。入口 tests/test_ai_context_1222.py 和 tests/test_ai_assistant_mobile_001_chat_endpoint.py。代码验收以目标提交 CI 和月度完成记录为准。真实外部模型、生产生效和综合评分单独核对。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-SUPPLY -->
 2026-12-22 WMS-AI-THINK-001-FIX-SUPPLY，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-003。智能补货与库存预警核对同一仓库的确认待收和未下推请购量。保持全仓查询、价格权限、人工确认和草稿边界。回归入口 tests/test_replenishment_warehouse_1222.py。工程完成以月度完成记录及对应提交 CI 为准，生产与外部模型单独验收。
 

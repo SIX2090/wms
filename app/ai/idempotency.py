@@ -128,7 +128,8 @@ class AIIdempotencyService:
         record.updated_at = datetime.now()
         from flask import has_request_context
         run_failed = (response_status >= 400 or _response_failed(content_type, response_body)
-                      or (has_request_context() and bool(request.environ.get('wms.ai.intent_error'))))
+                      or (has_request_context() and bool(request.environ.get('wms.ai.intent_error')
+                                                         or request.environ.get('wms.ai.chat_failed'))))
         if record.ai_run_id:
             self.finish_run(record.ai_run_id, 'failed' if run_failed else 'completed')
         self.db.session.commit()

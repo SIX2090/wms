@@ -394,6 +394,7 @@ def test_streaming_same_origin_keeps_sse_and_timeout(monkeypatch):
         '_ai_append_history': lambda *a: history.append(a),
         'app': SimpleNamespace(logger=SimpleNamespace(warning=lambda *a: None)),
     }
+    env['stream_turn'] = extracted_app_function('stream_turn', env)
     generate = extracted_app_function('generate', env)
     assert list(generate()) == [('token', 'ok'), ('done', 'ok')]
     assert len(adapter.requests) == 2

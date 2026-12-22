@@ -4996,12 +4996,25 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         g._wms_bearer_user = user
         g.ai_history_channel = 'mobile'
         g.ai_bound_conversation_id = None
-        g.ai_requested_conversation_id = int(req.conversation_id) if req.conversation_id else None
+        g.ai_requested_conversation_id = None
         # 移动幂等层已校验回放权限，非 2xx 会释放占位，不会持久化限流结果。
         from ai.rate_guard import _rate_limited_response
         limited = _rate_limited_response()
         if limited is not None:
             return limited
+
+        # AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
+        # Android 只在成功返回新编号时更新会话。旧编号无效时不把本轮追问当独立指令执行。
+        if req.conversation_id:
+            from ai.audit import create_conversation, get_conversation
+            conv = get_conversation(req.conversation_id, user_id=user.id)
+            if not conv or conv.status != 'active':
+                fresh = create_conversation(user.id)
+                return api_json_success({
+                    'action': 'reply', 'conversation_id': fresh.id, 'cards': [], 'actions': [],
+                    'reply': '原会话不可用，已开启新会话。本次未处理，请重新发送完整问题及所需附件。',
+                }, 'AI 助手回复')
+            g.ai_requested_conversation_id = conv.id
 
         # BUG-2026-10-07-009：App 支持上传图片/文件给 AI 识别
         # AUDIT-2026-10-07-009-P3：MIME 按图片二进制头嗅探（PNG/WEBP/GIF/BMP），

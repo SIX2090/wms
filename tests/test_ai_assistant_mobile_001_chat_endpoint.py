@@ -250,3 +250,26 @@ def test_assistant_chat_invalid_image_and_shared_limit(monkeypatch):
         rate_guard.allow(key)
     limited = client.post(url, json={'text': '查询'}, headers=headers)
     assert limited.status_code == 429 and int(limited.headers['Retry-After']) > 0
+
+
+@pytest.mark.parametrize('archived', [False, True])
+def test_mobile_conversation_must_be_active_and_owned(monkeypatch, archived):
+    from ai.audit import create_conversation, archive_conversation
+    client, headers = _client()
+    owner = app_module.User.query.filter_by(username='admin' if archived else 'keeper').one()
+    conv = create_conversation(owner.id, '隔离验证')
+    if archived:
+        assert archive_conversation(conv.id, user_id=owner.id)
+    monkeypatch.setattr(app_module, '_ai_llm_configured', lambda: True)
+    monkeypatch.setattr(app_module, '_ai_call_llm_intent', lambda *a: pytest.fail('invalid conversation'))
+    r = client.post('/api/mobile/assistant_chat', headers=headers,
+                    json={'text':'今天概况', 'conversation_id':conv.id})
+    assert r.status_code == 200
+    data = r.get_json()['data']
+    assert '新会话' in data['reply'] and '重新' in data['reply']
+    assert data['conversation_id'] and data['conversation_id'] != conv.id
+    from ai.audit import get_conversation
+    current = app_module.User.query.filter_by(username='admin').one()
+    assert get_conversation(data['conversation_id'], user_id=current.id).status == 'active'
+    assert app_module.AIMessage.query.filter_by(conversation_id=conv.id).count() == 0
+    assert not data['cards'] and not data['actions']

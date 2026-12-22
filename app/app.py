@@ -8584,6 +8584,27 @@ def _ai_identity_response(message, intent=None):
     return None
 
 
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
+def _ai_question_history(payload, user_id):
+    # 显式会话用当前账号、当前入口的持久化原话。客户端缓存只兼容未绑定的旧入口。
+    cid = getattr(g, 'ai_requested_conversation_id', None)
+    if cid:
+        from ai.audit import list_messages
+        tag = 'entry:' + (getattr(g, 'ai_history_channel', None) or 'pc')
+        history = [{'role': row.role, 'content': row.content}
+                   for row in list_messages(cid, limit=AI_CHAT_HISTORY_MAX_TURNS * 2, user_id=user_id)
+                   if row.prompt_version == tag and row.role == 'user']
+    else:
+        history = payload.get('history')
+        if not isinstance(history, list):
+            history = _ai_get_history(user_id)
+    turns = [dict(role='user', content=t['content']) for t in history
+             if isinstance(t, dict) and t.get('role') == 'user'
+             and isinstance(t.get('content'), str) and 0 < len(t['content']) <= 500]
+    request.environ['wms.ai.question_turns'] = turns[-3:]
+    return history
+
+
 def _ai_understand_question(message):
     if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
         return None, _ai_basic_conversation_response(message)
@@ -8591,11 +8612,14 @@ def _ai_understand_question(message):
         configured = _ai_llm_configured()
         intent = _ai_call_llm_intent(message) if configured else None
     except (requests.Timeout, TimeoutError):
-        return None, _ai_json_response('模型服务超时，请稍后重试。')
-    except requests.RequestException:
-        return None, _ai_json_response('模型服务连接失败，请稍后重试。')
-    if configured and not intent and request.environ.get('wms.ai.intent_error'):
+        request.environ['wms.ai.intent_error'] = '模型服务超时，请稍后重试。'
         return None, _ai_json_response(request.environ['wms.ai.intent_error'])
+    except requests.RequestException:
+        request.environ['wms.ai.intent_error'] = '模型服务连接失败，请稍后重试。'
+        return None, _ai_json_response(request.environ['wms.ai.intent_error'])
+    if configured and not intent:
+        error = request.environ.setdefault('wms.ai.intent_error', '模型未返回有效意图，请重新提问。')
+        return None, _ai_json_response(error)
     identity = _ai_identity_response(message)
     if identity is not None:
         return intent, identity
@@ -9431,14 +9455,7 @@ def _ai_call_llm_intent(message, overrides=None):
         'max_tokens': _ai_llm_max_tokens(overrides),
     }
     if has_request_context() and not overrides:
-        # 同一对话仅传最近的用户原话。不能将客户端自报的角色、助手回复或附件当成指令。
-        body = request.get_json(silent=True)
-        history = body.get('history') if isinstance(body, dict) else None
-        if isinstance(history, list) and body.get('message', '') == message:
-            turns = [dict(role='user', content=t['content']) for t in history[-6:]
-                     if isinstance(t, dict) and t.get('role') == 'user'
-                     and isinstance(t.get('content'), str) and 0 < len(t['content']) <= 500]
-            payload['messages'][1:1] = turns[-3:]
+        payload['messages'][1:1] = request.environ.get('wms.ai.question_turns', [])
     request_payload = dict(payload, response_format={'type': 'json_object'})
     headers = _ai_llm_headers(overrides)
     try:
@@ -9522,6 +9539,7 @@ def _ai_call_llm_chat(message):
         'model': model_name,
         'messages': [
             {'role': 'system', 'content': system_prompt},
+            *(request.environ.get('wms.ai.question_turns', []) if has_request_context() else []),
             {'role': 'user', 'content': text_body},
         ],
         'temperature': 0.4,
@@ -9534,6 +9552,8 @@ def _ai_call_llm_chat(message):
     def _record_llm_run(status_text, err_text=None):
         if not has_request_context():
             return
+        if status_text == 'failed':
+            request.environ['wms.ai.chat_failed'] = True
         try:
             uid = getattr(current_user, 'id', None) if getattr(current_user, 'is_authenticated', False) else None
             if not uid:
@@ -19559,11 +19579,9 @@ def _ai_handle_warehouse_assistant_request(payload):
 
     try:
         if not images and not files:
-            intent_payload, query_response = _ai_understand_question(message)
             from ai.read_queries import history_summary, read_query_response
-            query_history = payload.get('history')
-            if not isinstance(query_history, list):
-                query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
+            query_history = _ai_question_history(payload, user_id)
+            intent_payload, query_response = _ai_understand_question(message)
             if query_response is None:
                 query_response = read_query_response(message, context, query_history, intent_payload)
             if query_response is not None:
@@ -19816,7 +19834,6 @@ def _ai_handle_chat_stream_request(payload):
     """
     payload = payload or {}
     message = (payload.get('message') or '').strip()
-    history_payload = payload.get('history')
     page_url = (payload.get('page_url') or '').strip()
     page_title = (payload.get('page_title') or '').strip()
     user_id = current_user.id if current_user.is_authenticated else 0
@@ -19840,19 +19857,23 @@ def _ai_handle_chat_stream_request(payload):
 
     context = {'page_url': page_url, 'page_title': page_title}
     from ai.read_queries import history_summary, read_query_response
-    query_history = payload.get('history')
-    if not isinstance(query_history, list):
-        query_history = _ai_get_history(user_id, getattr(g, 'ai_requested_conversation_id', None))
+    query_history = _ai_question_history(payload, user_id)
     intent_payload, query_response = _ai_understand_question(message)
     if query_response is None:
         query_response = read_query_response(message, context, query_history, intent_payload)
+    def stream_turn(text, reply, *, summary=None):
+        if reply:
+            cid = _ai_append_history(user_id, 'user', text)
+            _ai_append_history(user_id, 'assistant', summary or reply)
+            if cid:
+                yield sse_event('metadata', {'conversation_id': cid})
+
     if query_response is not None:
         def _query_generate():
             body = query_response.get_json(silent=True) or {}
             reply = str(body.get('reply') or '')
+            yield from stream_turn(message, reply, summary=history_summary(body))
             yield from stream_response_payload(reply, body.get('cards'), body.get('actions'))
-            _ai_append_history(user_id, 'user', message)
-            _ai_append_history(user_id, 'assistant', history_summary(body))
         return Response(stream_with_context(_query_generate()), content_type='text/event-stream; charset=utf-8',
                         headers={'Cache-Control':'no-cache', 'X-Accel-Buffering':'no'})
     # PC-P1-16：流式对话入口与 /api/ai/warehouse_assistant 对齐，文本制单先走确认台响应
@@ -19902,10 +19923,8 @@ def _ai_handle_chat_stream_request(payload):
         def priority_generate():
             body = priority_response.get_json(silent=True) or {}
             reply_text = str(body.get('reply') or '')
+            yield from stream_turn(message, reply_text)
             yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))
-            if reply_text:
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', reply_text)
 
         return Response(stream_with_context(priority_generate()), content_type='text/event-stream; charset=utf-8',
                         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
@@ -19959,12 +19978,8 @@ def _ai_handle_chat_stream_request(payload):
                 cards = body.get('cards') or []
                 actions = body.get('actions') or []
 
+                yield from stream_turn(message, reply_text)
                 yield from stream_response_payload(reply_text, cards, actions)
-
-                # 写入对话历史，业务回复也能被多轮引用
-                if reply_text:
-                    _ai_append_history(user_id, 'user', message)
-                    _ai_append_history(user_id, 'assistant', reply_text)
 
             except Exception as exc:
                 db.session.rollback()
@@ -19991,11 +20006,7 @@ def _ai_handle_chat_stream_request(payload):
         '回答要简洁直接，像仓库主管给操作建议，优先控制在 200 字以内。支持 Markdown 格式输出，可以使用列表、表格、加粗等。'
     )
     messages = [{'role': 'system', 'content': system_prompt}]
-    # 合并前端传来的历史（优先）+ 后端内存历史（兜底）
-    seen_history = history_payload if isinstance(history_payload, list) else _ai_get_history(user_id)
-    for item in seen_history[-AI_CHAT_HISTORY_MAX_TURNS * 2:]:
-        if isinstance(item, dict) and item.get('role') in ('user', 'assistant') and item.get('content'):
-            messages.append({'role': item['role'], 'content': str(item['content'])})
+    messages.extend(request.environ.get('wms.ai.question_turns', []))
     chat_message = _ai_strip_general_chat_marker(message)
     messages.append({'role': 'user', 'content': chat_message})
 
@@ -20065,9 +20076,7 @@ def _ai_handle_chat_stream_request(payload):
         if not finished or not reply_text:
             yield sse_event('error', '模型回答不完整或为空，请稍后重试。')
             return
-        if reply_text:
-            _ai_append_history(user_id, 'user', chat_message)
-            _ai_append_history(user_id, 'assistant', reply_text)
+        yield from stream_turn(chat_message, reply_text)
         yield sse_event('done', reply_text)
 
     return Response(stream_with_context(generate()), content_type='text/event-stream; charset=utf-8',

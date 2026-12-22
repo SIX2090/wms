@@ -25,12 +25,14 @@ def _local_read(message):
 def _idle_turns(message, history):
     if _ACTION.search(message):
         return []
-    if _IDLE.search(message):
-        return [message]
+    # AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
+    direct = [message] if _IDLE.search(message) else []
+    if direct and not _FOLLOW.match(message):
+        return direct
     if re.search('入库|到货|出库|领料|采购|待收|销售|工单|发货|流水|库存查询|库存多少|库存有多少',message):
-        return []
+        return direct
     if not _FOLLOW.match(message) or not isinstance(history, list):
-        return []
+        return direct
     turns = [message]
     for turn in reversed(history[-20:]):
         if not isinstance(turn, dict) or turn.get('role') != 'user':
@@ -40,10 +42,12 @@ def _idle_turns(message, history):
             break
         turns.insert(0, text)
         if _IDLE.search(text):
-            return turns
+            direct = turns.copy()
+            if not _FOLLOW.match(text):
+                return turns
         if not _FOLLOW.match(text):
             break
-    return []
+    return direct
 
 
 def _idle_response(turns):
@@ -128,7 +132,8 @@ def _idle_summary(days, *, warehouse=None, materials=None, per_warehouse=False, 
     if materials:
         scope += f'，限定 {len(ids)} 个匹配编码'
     lines.insert(0, f'{scope}，有库存且至少{days}天未出库的呆滞料共 {len(data)} 种。')
-    lines.append(f'截至{date.today()}，从未出库按建档日计算。分仓只看本仓出库，全仓看各仓最后一次出库。')
+    basis = '只看本仓出库。' if warehouse else '分仓只看本仓出库，全仓看各仓最后一次出库。'
+    lines.append(f'截至{date.today()}，从未出库按建档日计算。{basis}')
     if not data:
         return '\n'.join(lines)
     if per_warehouse and not warehouse:
