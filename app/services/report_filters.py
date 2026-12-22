@@ -137,3 +137,7 @@ def _paginate_rows(rows, page, page_size):
     start = (page - 1) * page_size
     end = start + page_size
     return rows[start:end]
+
+
+def _statement_scope_ready(filters):
+    return bool(filters.get('all_warehouses') or filters.get('warehouse_id') or filters.get('warehouse'))
