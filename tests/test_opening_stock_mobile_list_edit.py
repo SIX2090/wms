@@ -548,7 +548,7 @@ class TestMobileOpeningStockStaticContract:
             "编辑必须真正调用绑定原会话的API，不能仅声明方法"
         assert re.search(r'updateOpeningStock\((?:id|prepared\.requestId),\s*lineId,', body), \
             "传输必须使用原请求号和当前明细ID"
-        assert re.search(r'Gson\(\)\.fromJson\((?:json|prepared\.payloadJson),\s*OpeningStockUpdateRequest::class\.java\)', body), \
+        assert re.search(r'(?:Gson\(\)|WmsGson\.instance)\.fromJson\((?:json|prepared\.payloadJson),\s*OpeningStockUpdateRequest::class\.java\)', body), \
             "重试必须反序列化冻结报文，不能另取已编辑的请求"
         prepare = _kotlin_function_body(src, "prepareNativeWrite")
         assert "context.dataStore.edit" in prepare
