@@ -58,11 +58,13 @@ def test_t1_filters_registered():
             f"app.py 未注册 Jinja 过滤器 {fname}；"
             "BUG-2026-08-11-007：历史英文数据需渲染层转中文"
         )
-    # 映射表存在
+    # 入口只注册过滤器，映射表随实现迁入显示模块。
+    assert "from ai.task_labels import" in src
+    labels = _read(WORKSPACE / "app" / "ai" / "task_labels.py")
     for table in ("AI_AGENT_TYPE_LABELS", "AI_AGENT_TEXT_ZH", "AI_AGENT_TEXT_ZH_PATTERNS",
                   "AI_DOC_SOURCE_LABELS", "AI_DOC_JOB_STATUS_LABELS",
                   "AI_DOC_MATCH_STATUS_LABELS", "AI_ROLLOUT_MODE_LABELS"):
-        assert table in src, f"app.py 缺少映射表 {table}"
+        assert f"{table} =" in labels, f"ai/task_labels.py 缺少映射表 {table}"
 
 
 # ---------- T2: Agent 函数直接以中文创建任务 ----------
