@@ -379,37 +379,69 @@ def test_aud035_config_fingerprint_reflects_core_business_flags(isolated_app):
 # AUD-036: 运维就绪度每日自动巡检（含 A9 规范测试名 test_check_operations_readiness）
 # ---------------------------------------------------------------------------
 
-def test_check_operations_readiness(isolated_app):
-    """备份失败/超 36h 过期触发未读告警，恢复正常后更新为已读正常，且已挂载每日调度。"""
-    app_mod = isolated_app
-    Notification = app_mod.Notification
+def test_check_operations_readiness(isolated_app, tmp_path, monkeypatch):
+    """巡检复用 backup_scheduler.get_daily_backup_status()，覆盖全状态、坏记录、读取异常、恢复与同日去重。"""
+    import json
+    import backup_scheduler as bs
     from notifications import notification_manager
 
-    # 1. 模拟备份超 36 小时过期 -> 产生未读告警
-    stale_ts = (datetime.now() - timedelta(hours=40)).isoformat()
-    fake_bs_stale = mock.MagicMock()
-    fake_bs_stale.get_backup_status.return_value = {'status': 'ok', 'last_success_at': stale_ts}
-    with mock.patch.dict(sys.modules, {'backup_scheduler': fake_bs_stale}):
-        report_stale = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    app_mod = isolated_app
+    Notification = app_mod.Notification
+    status_file = tmp_path / bs.DAILY_STATUS_NAME
+    monkeypatch.setenv('WMS_BACKUP_DIR', str(tmp_path))
 
-    assert 'backup_stale' in report_stale['issues']
-    row = Notification.query.filter_by(type='operations_readiness').first()
-    assert row is not None
-    assert row.is_read is False
-    assert '告警' in row.title
+    # 1. 状态文件缺失 -> unknown，写未读告警
+    r_unknown = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_unknown['checks']['backup'] == 'unknown'
+    assert 'backup_unknown' in r_unknown['issues']
+    rows = Notification.query.filter_by(type='operations_readiness').all()
+    assert len(rows) == 1 and rows[0].is_read is False
 
-    # 2. 模拟备份刚成功且磁盘空间充足 -> 同一日记录更新为正常已读
-    fresh_ts = datetime.now().isoformat()
-    fake_bs_ok = mock.MagicMock()
-    fake_bs_ok.get_backup_status.return_value = {'status': 'ok', 'last_success_at': fresh_ts}
-    with mock.patch.dict(sys.modules, {'backup_scheduler': fake_bs_ok}):
-        report_ok = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    # 2. 状态文件损坏 -> unknown
+    status_file.write_text('{corrupt-json', encoding='utf-8')
+    r_corrupt = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_corrupt['checks']['backup'] == 'unknown'
+    assert 'backup_unknown' in r_corrupt['issues']
 
-    assert report_ok['issues'] == []
-    row2 = Notification.query.filter_by(type='operations_readiness').first()
-    assert row2 is not None
-    assert row2.is_read is True
+    # 3. 备份失败 -> failure + 未读告警
+    now_iso = datetime.now().astimezone().isoformat()
+    status_file.write_text(json.dumps({
+        'state': 'failure', 'last_attempt': now_iso, 'last_success': None,
+    }), encoding='utf-8')
+    r_fail = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_fail['checks']['backup'] == 'failure'
+    assert 'backup_failure' in r_fail['issues']
+    rows = Notification.query.filter_by(type='operations_readiness').all()
+    assert len(rows) == 1 and rows[0].is_read is False and '告警' in rows[0].title
 
-    # 3. 确认每日巡检任务已挂载 check_operations_readiness
+    # 4. 备份超 36 小时过期 -> stale + 同日去重更新
+    stale_ts = (datetime.now().astimezone() - timedelta(hours=37)).isoformat()
+    status_file.write_text(json.dumps({
+        'state': 'success', 'last_attempt': stale_ts, 'last_success': stale_ts,
+    }), encoding='utf-8')
+    r_stale = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_stale['checks']['backup'] == 'stale'
+    assert 'backup_stale' in r_stale['issues']
+    rows = Notification.query.filter_by(type='operations_readiness').all()
+    assert len(rows) == 1 and rows[0].is_read is False
+
+    # 5. 备份恢复正常 -> success + 同日记录更新为已读正常
+    fresh_ts = datetime.now().astimezone().isoformat()
+    status_file.write_text(json.dumps({
+        'state': 'success', 'last_attempt': fresh_ts, 'last_success': fresh_ts,
+    }), encoding='utf-8')
+    r_ok = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_ok['checks']['backup'] == 'success'
+    assert r_ok['issues'] == []
+    rows = Notification.query.filter_by(type='operations_readiness').all()
+    assert len(rows) == 1 and rows[0].is_read is True
+
+    # 6. 读取异常 -> 降级 unknown 不抛错
+    monkeypatch.setattr(bs, 'get_daily_backup_status', lambda: (_ for _ in ()).throw(OSError('read error')))
+    r_exc = notification_manager.check_operations_readiness(minimum_free_bytes=1)
+    assert r_exc['checks']['backup'] == 'unknown'
+    assert 'backup_unknown' in r_exc['issues']
+
+    # 7. 确认每日巡检任务已挂载 check_operations_readiness
     notif_src = (APP_DIR / 'notifications.py').read_text(encoding='utf-8')
     assert "'check_operations_readiness'" in notif_src

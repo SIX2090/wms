@@ -5,6 +5,15 @@ from sqlalchemy import literal, UniqueConstraint
 from schema_indexes import compare_model_indexes, read_sqlite_indexes
 
 
+def load_schema_models():
+    """Register every SQLAlchemy table used at runtime without importing app.py."""
+    from db import db
+    import models  # noqa: F401
+    import ai.models  # noqa: F401
+    import document_evidence  # noqa: F401
+    return db.metadata
+
+
 def plan_schema_upgrade(connection, metadata):
     """Return reviewable DDL; reject changes requiring data/constraint decisions."""
     compiler = dialect()

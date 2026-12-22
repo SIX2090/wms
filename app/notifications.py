@@ -337,21 +337,11 @@ class NotificationManager:
         backup_state = 'unknown'
         try:
             import backup_scheduler as _bs
-            status = _bs.get_backup_status() if hasattr(_bs, 'get_backup_status') else {}
+            status = _bs.get_daily_backup_status()
             if isinstance(status, dict):
-                last_ok = status.get('last_success_at') or status.get('last_backup_time')
-                last_status = str(status.get('status') or status.get('last_status') or '').lower()
-                if last_status in ('error', 'failed', 'failure'):
-                    backup_state = 'failure'
-                elif last_ok:
-                    try:
-                        ts = datetime.fromisoformat(str(last_ok).replace('Z', '+00:00')).replace(tzinfo=None)
-                        age_hours = (datetime.now() - ts).total_seconds() / 3600.0
-                        backup_state = 'stale' if age_hours > 36.0 else 'success'
-                    except Exception:
-                        backup_state = 'success' if last_status in ('ok', 'success') else 'unknown'
-                elif last_status in ('ok', 'success'):
-                    backup_state = 'success'
+                raw_state = status.get('state')
+                if raw_state in ('success', 'failure', 'stale', 'unknown'):
+                    backup_state = raw_state
         except Exception:
             backup_state = 'unknown'
 

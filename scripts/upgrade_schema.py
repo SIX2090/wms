@@ -8,10 +8,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'app'))
-from db import db
-import models  # noqa: F401 -- metadata only, deliberately never import app.py
 from runtime_guard import acquire_database_lease, resolve_existing_file
-from schema_upgrade import plan_schema_upgrade, apply_schema_upgrade
+from schema_upgrade import apply_schema_upgrade, load_schema_models, plan_schema_upgrade
+
+METADATA = load_schema_models()
 
 
 def main(argv=None):
@@ -26,7 +26,7 @@ def main(argv=None):
     lease = acquire_database_lease(target) if args.apply else None
     try:
         with sqlite3.connect(target.as_uri() + '?mode=ro', uri=True) as source:
-            plan = plan_schema_upgrade(source, db.metadata)
+            plan = plan_schema_upgrade(source, METADATA)
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             if plan['blocked']:
                 return 2
@@ -42,7 +42,7 @@ def main(argv=None):
                 if snapshot.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                     raise RuntimeError('备份完整性校验失败，未执行升级')
         with sqlite3.connect(target) as connection:
-            count = apply_schema_upgrade(connection, db.metadata)
+            count = apply_schema_upgrade(connection, METADATA)
         print(json.dumps({'applied': count, 'backup': str(backup)}, ensure_ascii=False))
         return 0
     finally:
