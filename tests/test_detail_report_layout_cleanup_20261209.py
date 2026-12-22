@@ -208,7 +208,7 @@ def test_in_detail_removes_purpose_while_out_detail_keeps_purpose():
     assert "'purpose'" not in in_cols_src
     assert "'用途'" not in in_cols_src
 
-    in_row_src = _func_source(APP_PY, "_in_detail_row")
+    in_row_src = _func_source(APP_PY.parent / "services/in_detail_report.py", "_in_detail_row")
     assert "'purpose'" not in in_row_src
 
     app_src = APP_PY.read_text(encoding="utf-8")
@@ -218,7 +218,7 @@ def test_in_detail_removes_purpose_while_out_detail_keeps_purpose():
     # 出库/领料/其他出库明细仍保留「用途」列（表示物料用在哪个产品上）
     out_cols_src = _func_source(REPORT_COLUMNS_PY, "_out_detail_columns")
     assert out_cols_src.count("{'field': 'purpose', 'title': '用途'}") == 3
-    out_row_src = _func_source(APP_PY, "_out_detail_row")
+    out_row_src = _func_source(APP_PY.parent / "services/out_detail_report.py", "_out_detail_row")
     assert "'purpose': order.purpose or ''" in out_row_src
 
 

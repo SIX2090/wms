@@ -1,5 +1,9 @@
 """库存流水引用的来源单、业务日期与详情链接。"""
+from flask import url_for
+
+from db import db
 from models import (
+    InOrderItem, Material, OutOrderItem,
     AdjustmentOrder, AfterSaleOutOrder, InOrder, InventoryCheck, InventoryCheckScan,
     OpeningStock, OutOrder, ProductionRequisition, SalesOrder, SubcontractIssue,
     SubcontractOrder, SubcontractReceive, TransferOrder,
@@ -83,4 +87,111 @@ def _ledger_document_date_map(transactions):
                 continue
             if doc is not None and getattr(doc, 'date', None) is not None:
                 result[t.id] = doc.date
+    return result
+
+
+def _report_detail_url(endpoint, doc_id):
+    if not endpoint or not doc_id:
+        return ''
+    try:
+        return url_for(endpoint, id=doc_id)
+    except Exception:
+        return ''
+
+
+def _report_reference_info(reference_type, reference_id, fallback_no='', opening_lines=None, warehouse_id=None, material_id=None, source_remark=None, documents=None):
+    if reference_type == 'material_initial':
+        material = (documents.get(('material_initial', reference_id)) if documents is not None else
+                    db.session.get(Material, reference_id) if reference_id else None)
+        label = f'物料初始库存 {material.code}' if material and (not material_id or material.id == material_id) else '物料初始库存'
+        return label, ''
+    if reference_type == 'opening_stock':
+        if source_remark == '新增物料初始库存' and (material_id is None or material_id == reference_id):
+            return '历史建账记录（来源待核对）', ''
+        fallback = f'期初记录 #{reference_id}' if reference_id else '期初库存'
+        line = (opening_lines.get(reference_id) if opening_lines is not None
+                else db.session.get(OpeningStock, reference_id) if reference_id else None)
+        doc = line.doc if line else None
+        if (not doc or (material_id and line.material_id != material_id) or
+                (warehouse_id and line.warehouse_id and line.warehouse_id != warehouse_id) or
+                (warehouse_id and not line.warehouse_id and doc.warehouse_id and doc.warehouse_id != warehouse_id)):
+            return fallback, ''
+        return doc.doc_no or fallback, _report_detail_url('opening_stock_doc_detail', doc.id)
+    config = REPORT_REFERENCE_LINKS.get(reference_type or '')
+    fallback_no = fallback_no or ''
+    if not config or not reference_id:
+        return fallback_no, ''
+
+    doc = (documents.get((reference_type, reference_id)) if documents is not None
+           else db.session.get(config['model'], reference_id))
+    if not doc:
+        return fallback_no, ''
+
+    number = getattr(doc, config['number'], None) or fallback_no or f'{reference_type}-{reference_id}'
+    if reference_type == 'adjustment' and doc.status == 'deleted':
+        return str(number), ''
+    return str(number), _report_detail_url(config['endpoint'], doc.id)
+
+
+def _ledger_out_order_labels(transactions):
+    """Batch-load actual outbound business types for web and native ledgers."""
+    ids = {t.reference_id for t in transactions
+           if t.reference_type == 'out_order' and t.reference_id}
+    if not ids:
+        return {}
+    rows = OutOrder.query.with_entities(OutOrder.id, OutOrder.business_type).filter(
+        OutOrder.id.in_(ids)).all()
+    labels = {'销售出库', '其他出库', '领料单', '采购退货出库'}
+    return {order_id: business_type if business_type in labels else '出库单'
+            for order_id, business_type in rows}
+
+
+def _ledger_contract_no_getters():
+    """reference_type -> (单据头 model, 明细行 model, 明细行外键字段名)。
+
+    FEAT-2026-09-24-001：台账明细要显示每笔流水的合同编号（入库是哪张合同、
+    出库是哪张合同）。只有入库单与领料单带合同：两者**单据头与明细行都有**
+    contract_no（明细行在下推/复制时从采购单行 / 销售单行继承，
+    in_order.py:684/715、out_order.py:215/239）——一张单多物料时各行的合同
+    可能不同，故必须按行取、不能只取单据头。
+    其余单据（调拨/盘点/调整/委外/售后出库）模型本身没有合同字段，
+    刻意不列入——给不存在的字段硬取会退化成恒空列，反而误导。
+    """
+    return {
+        'in_order': (InOrder, InOrderItem, 'in_order_id'),
+        'out_order': (OutOrder, OutOrderItem, 'out_order_id'),
+    }
+
+
+def _ledger_contract_no_map(transactions):
+    """流水 -> 合同编号，返回 {txn_id: 合同编号}（FEAT-2026-09-24-001）。
+
+    流水只关联单据和物料；同物料有多个行合同时保留歧义，禁止择一归属。
+    """
+    result = {}
+    by_type = {}
+    for t in transactions:
+        if not t.reference_type or not t.reference_id:
+            continue
+        by_type.setdefault(t.reference_type, []).append(t)
+    if not by_type:
+        return result
+    getters = _ledger_contract_no_getters()
+    for ref_type, txns in by_type.items():
+        entry = getters.get(ref_type)
+        if not entry:
+            continue
+        doc_model, item_model, fk_field = entry
+        ids = list({t.reference_id for t in txns})
+        doc_map = {}
+        for d in doc_model.query.filter(doc_model.id.in_(ids)).all():
+            doc_map[d.id] = (d.contract_no or '').strip()
+        item_map = {}
+        for it in item_model.query.filter(getattr(item_model, fk_field).in_(ids)).all():
+            order_id = getattr(it, fk_field)
+            number = (it.contract_no if it.contract_no is not None else doc_map.get(order_id, '')).strip()
+            item_map.setdefault((order_id, it.material_id), set()).add(number)
+        for t in txns:
+            values = item_map.get((t.reference_id, t.material_id), {doc_map.get(t.reference_id, '')})
+            result[t.id] = next(iter(values)) if len(values) == 1 else '多合同／归属待核（见原单明细）'
     return result

@@ -190,11 +190,12 @@ def test_part_a_system_settings_price_dimension_and_shell_tab_contract():
     assert pdef['default'] == '0'
     assert pdef['label'] == '启用价格与金额维度'
 
-    # app.py 报表分摊接入与 SQL/内存一致性
-    assert 'def _work_order_return_totals_by_wo_id(' in app_py
+    # 报表分摊接入与 SQL/内存一致性
+    report_py = (APP_DIR / 'services/requisition_report.py').read_text(encoding='utf-8')
+    assert 'def _work_order_return_totals_by_wo_id(' in report_py
     assert 'allocate_work_order_returns_to_requisitions' in ops_py
-    sql_block = app_py.split('def _sql_paged_requisition_report(filters):')[1].split('def _subcontract_extra_return_map(')[0]
-    mem_block = app_py.split('def _build_requisition_report(filters):')[1].split('def _work_order_return_totals_by_wo_id(')[0]
+    sql_block = report_py.split('def _sql_paged_requisition_report(filters):')[1]
+    mem_block = report_py.split('def _build_requisition_report(filters):')[1].split('def _work_order_return_totals_by_wo_id(')[0]
     assert 'allocate_work_order_returns_to_requisitions' in sql_block
     assert '_sql_paged_requisition_report' in mem_block
 

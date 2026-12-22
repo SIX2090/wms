@@ -49,7 +49,7 @@ def test_t1_anchor_has_blank_and_noopener():
 
 def test_t2_url_builder_returns_flask_routes():
     """_report_detail_url 必须使用 url_for 产出有效路由。"""
-    src = _app_text()
+    src = (WORKSPACE / "app/services/ledger_references.py").read_text(encoding="utf-8")
     m = re.search(r"def\s+_report_detail_url\s*\([^)]*\)\s*:.*?(?=\ndef\s|\nclass\s|\Z)",
                    src, re.DOTALL)
     assert m, "_report_detail_url 未找到"

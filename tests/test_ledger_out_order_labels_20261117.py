@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 
 def test_ledger_out_order_labels_follow_source_business_type():
-    tree = ast.parse((Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8'))
+    tree = ast.parse((Path(__file__).resolve().parents[1] / 'app/services/ledger_references.py').read_text(encoding='utf-8'))
     function = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
                      and n.name == '_ledger_out_order_labels'), None)
     class Column:

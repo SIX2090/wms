@@ -160,11 +160,11 @@ def test_batch3_purchase_reports_backend_contracts():
     assert "order.status == 'closed'" in exec_row_src
     exec_sql_body = _get_func_source('app/app.py', '_sql_paged_purchase_execution_report')
     assert "PurchaseOrder.status != 'closed'" in exec_sql_body
-    for fn_name in (
-        '_sql_paged_supplier_purchase_report',
-        '_sql_paged_material_purchase_report',
+    for source, fn_name in (
+        ('app/services/supplier_purchase_report.py', '_sql_paged_supplier_purchase_report'),
+        ('app/services/material_purchase_report.py', '_sql_paged_material_purchase_report'),
     ):
-        body = _get_func_source('app/app.py', fn_name)
+        body = _get_func_source(source, fn_name)
         assert "sub.c.order_status != 'closed'" in body, f'{fn_name} 缺少 closed 清零处理'
 
     # 5. 执行表逾期天数真 SQL 排序表达式
@@ -187,7 +187,7 @@ def test_batch3_purchase_reports_backend_contracts():
     assert "'unit'" in price_mem_src
     assert 'order_keys' in price_mem_src
     assert 'priced_quantity' in price_mem_src
-    price_sql_src = _get_func_source('app/app.py', '_sql_paged_purchase_price_analysis_report')
+    price_sql_src = _get_func_source('app/services/purchase_price_analysis_report.py', '_sql_paged_purchase_price_analysis_report')
     assert '_apply_mixed_unit_summary' in price_sql_src
     assert 'distinct(sub.c.order_id)' in price_sql_src
     assert 'positive_price_expr' in price_sql_src
@@ -207,7 +207,7 @@ def test_batch3_subcontract_requisition_and_detail_contracts():
     assert 'include_prices' in sub_tpl
 
     # 2. 委外报表 SQL 分页默认排除 cancelled 且支持 end_date 截断
-    sub_sql_src = _get_func_source('app/app.py', '_sql_paged_subcontract_report')
+    sub_sql_src = _get_func_source('app/services/subcontract_report.py', '_sql_paged_subcontract_report')
     assert "SubcontractOrder.status != 'cancelled'" in sub_sql_src
     assert "SubcontractIssue.date <= filters['end_date']" in sub_sql_src
     assert "SubcontractReceive.date <= filters['end_date']" in sub_sql_src

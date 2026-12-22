@@ -249,16 +249,16 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     _, mat_cols_body = _get_func(REPORT_COLUMNS_PY, "_material_purchase_summary_columns")
     assert "'returned_quantity'" not in mat_cols_body
 
-    for fn_name in (
-        "_sql_paged_purchase_execution_report",
-        "_sql_paged_supplier_purchase_report",
-        "_sql_paged_material_purchase_report",
-        "_sql_paged_purchase_price_analysis_report",
+    for source, fn_name in (
+        (APP_PY, "_sql_paged_purchase_execution_report"),
+        (APP_PY.parent / "services/supplier_purchase_report.py", "_sql_paged_supplier_purchase_report"),
+        (APP_PY.parent / "services/material_purchase_report.py", "_sql_paged_material_purchase_report"),
+        (APP_PY.parent / "services/purchase_price_analysis_report.py", "_sql_paged_purchase_price_analysis_report"),
     ):
-        _, body = _get_func(APP_PY, fn_name)
+        _, body = _get_func(source, fn_name)
         assert "filters.get('all_warehouses')" in body, f"{fn_name} must support all_warehouses=True"
 
-    sup_sql_node, sup_sql_body = _get_func(APP_PY, "_sql_paged_supplier_purchase_report")
+    sup_sql_node, sup_sql_body = _get_func(APP_PY.parent / "services/supplier_purchase_report.py", "_sql_paged_supplier_purchase_report")
     assert "Supplier.query.all()" not in ast.unparse(sup_sql_node)
     assert "Supplier.name.in_(" in sup_sql_body
     assert "unit_count" in sup_sql_body and "None if mixed_units" in sup_sql_body
@@ -267,7 +267,7 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "row_date > bucket['last_purchase_date']" in price_mem_body
     assert "row_date >= bucket['last_purchase_date']" not in price_mem_body
 
-    _, price_sql_body = _get_func(APP_PY, "_sql_paged_purchase_price_analysis_report")
+    _, price_sql_body = _get_func(APP_PY.parent / "services/purchase_price_analysis_report.py", "_sql_paged_purchase_price_analysis_report")
     assert "func.max(sub.c.order_no)" in price_sql_body
     assert "func.max(sub.c.item_id)" in price_sql_body
     assert "func.min(sub.c.order_no)" not in price_sql_body
