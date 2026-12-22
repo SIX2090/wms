@@ -303,6 +303,38 @@ class MobileAudit20261206FixTest {
         assertEquals(1, server.requestCount)
     }
 
+    private fun maintenance() = MockResponse().setResponseCode(503)
+        .setHeader("X-WMS-Maintenance", "1").setHeader("Retry-After", "2")
+        .setBody("""{"status":"error","msg":"系统维护中"}""")
+
+    @Test
+    fun plannedSwitchRecoversAfterFiftySecondsAndNeverRepeatsInbound() = kotlinx.coroutines.test.runTest {
+        val start = testScheduler.currentTime
+        repeat(5) { server.enqueue(maintenance()) }
+        server.enqueue(jsonOk("""{"items":[{"code":"WH-A","name":"一仓"}]}"""))
+        assertEquals("WH-A", repo.getWarehouses().getOrThrow().single().code)
+        assertTrue(testScheduler.currentTime - start >= 50_000)
+        repeat(6) { assertEquals("/api/warehouses", server.takeRequest(1, TimeUnit.SECONDS)!!.path) }
+        server.enqueue(maintenance())
+        val request = InboundRequest(lines = listOf(ScanLine("M001", 3.0)), warehouse = "WH-A", warehouseCode = "WH-A")
+        val result = repo.submitInbound(request, "switch-in-1")
+        assertTrue(result.exceptionOrNull() is OfflineQueuedException)
+        val sent = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", sent.method)
+        assertEquals("switch-in-1", sent.getHeader("X-Idempotency-Key"))
+        assertEquals(7, server.requestCount)
+    }
+
+    @Test
+    fun maintenanceRetriesAreBoundedAndOrdinary503IsNotRetried() = kotlinx.coroutines.test.runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"msg":"普通服务错误"}"""))
+        assertTrue(repo.getDepartments().isFailure)
+        assertEquals(1, server.requestCount)
+        repeat(6) { server.enqueue(maintenance()) }
+        assertTrue(repo.getSuppliers().exceptionOrNull()?.message.orEmpty().contains("维护"))
+        assertEquals(7, server.requestCount)
+    }
+
     @Test
     fun repeatedGatewayErrorsStopAndDoNotRetryBusinessRejections() = kotlinx.coroutines.test.runTest {
         repeat(5) { server.enqueue(MockResponse().setResponseCode(502)) }

@@ -1799,7 +1799,10 @@ class WmsRepository(
      */
     suspend fun getDashboard(warehouseId: String? = null): Result<DashboardDto> {
         ensureSession()
-        return safeCall { api.getDashboard(warehouseId) }
+        return safeCall {
+            val api = this.api
+            retryGatewayRead { api.getDashboard(warehouseId) }
+        }
     }
 
     // ── 物料档案（多图） ──
@@ -1850,14 +1853,6 @@ class WmsRepository(
         }
     }
 
-    /**
-     * 统一网络调用包装：HTTP/业务错误（已由 [handleResponse] 解出可读 msg）原样返回，
-     * 只有真正的网络层异常（IOException / 超时 / 解析失败等）才标注"网络错误"。
-     *
-     * BUG-2026-09-10-011：收口 20 处重复的 try/catch，避免服务端 msg 被吞。
-     */
-    // T 必须 reified：内部要调用同为 `inline fun <reified T>` 的 handleResponse，
-    // 非 reified 的 T 会报 "Cannot use 'T' as reified type parameter"（Release 编译失败）。
     // 仅用于扫码资料的只读接口。固定首次调用的客户端，不能用新账号重发旧查询。
     private suspend inline fun <reified T> scanQuery(
         read: (WmsApiService) -> Response<ApiEnvelope<T>>
@@ -1868,23 +1863,34 @@ class WmsRepository(
 
     private suspend inline fun <T> retryGatewayRead(read: () -> Response<T>): Response<T> {
         val generation = RetrofitClient.sessionSnapshot().generation
-        var response = read()
-        for (waitMs in longArrayOf(2_000, 5_000, 12_000, 23_000)) {
-            if (response.code() != 502 || response.raw().request.method != "GET") return response
+        // 原 502 最多等待 42 秒。只有网关明确标记的计划维护再留 18 秒给服务启动。
+        val waits = longArrayOf(2_000, 5_000, 12_000, 23_000, 18_000)
+        var attempt = 0
+        while (true) {
+            val response = read()
+            if (response.raw().request.method != "GET") return response
+            val maintenance = response.code() == 503 && response.headers()["X-WMS-Maintenance"] == "1"
+            if (!maintenance && response.code() != 502) return response
             response.errorBody()?.close()
-            kotlinx.coroutines.delay(waitMs)
+            if (attempt >= (if (maintenance) waits.size else waits.size - 1)) {
+                throw BusinessException(if (maintenance) "系统维护中，请稍后重试查询"
+                    else "服务器暂时无法连接（502），请稍后重试查询")
+            }
+            kotlinx.coroutines.delay(waits[attempt++])
             if (generation != RetrofitClient.sessionSnapshot().generation) {
                 throw BusinessException("登录状态已变化，请重新查询")
             }
-            response = read()
         }
-        if (response.code() == 502) {
-            response.errorBody()?.close()
-            throw BusinessException("服务器暂时无法连接（502），请稍后重试查询")
-        }
-        return response
     }
 
+    /**
+     * 统一网络调用包装：HTTP/业务错误（已由 [handleResponse] 解出可读 msg）原样返回，
+     * 只有真正的网络层异常（IOException / 超时 / 解析失败等）才标注"网络错误"。
+     *
+     * BUG-2026-09-10-011：收口 20 处重复的 try/catch，避免服务端 msg 被吞。
+     */
+    // T 必须 reified：内部要调用同为 `inline fun <reified T>` 的 handleResponse，
+    // 非 reified 的 T 会报 "Cannot use 'T' as reified type parameter"（Release 编译失败）。
     private suspend inline fun <reified T> safeCall(
         onSuccessEnvelope: (ApiEnvelope<T>) -> Unit = {},
         block: () -> Response<ApiEnvelope<T>>
