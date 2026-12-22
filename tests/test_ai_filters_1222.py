@@ -70,3 +70,52 @@ def test_live_facts_need_authorized_records_even_after_chat_classification(scope
     reply = ask(scoped_case, question, stream)['reply']
     intent.assert_called_once_with(question)
     assert expected in reply and '无依据' not in reply
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('仓库有铜排？', '108套'),
+    ('仓库里有没有60*10铜排？', '108套'),
+    ('原料仓A还有铜排吗？', '8套'),
+    ('铜排仓有铜排吗？', '100套'),
+    ('九号仓有铜排吗？', '没有找到仓库'),
+    ('仓库有A9999吗？', '找不到匹配的物料'),
+])
+def test_warehouse_availability_after_chat_classification(query_case, monkeypatch, stream, text, expected):
+    item = query_case[4]
+    item.name, item.spec = '铜排', '60*10'
+    query_case[3].name = '铜排仓'
+    w.db.session.commit()
+    monkeypatch.setattr(w, '_ai_llm_configured', lambda: True)
+    intent = MagicMock(return_value={'intent': 'general_chat', 'params': {}})
+    monkeypatch.setattr(w, '_ai_call_llm_intent', intent)
+    monkeypatch.setattr(w, '_ai_call_llm_chat', lambda *a, **kw: pytest.fail('chat cannot verify stock'))
+    monkeypatch.setattr(w, 'safe_ai_post', lambda *a, **kw: pytest.fail('unexpected provider request'))
+    reply = ask(query_case, text, stream)['reply']
+    intent.assert_called_once_with(text)
+    assert expected in reply
+    if expected.endswith('套'):
+        assert '60*10' in reply
+        if expected != '108套':
+            assert '108套' not in reply
+
+
+def test_warehouse_availability_keeps_other_topics(query_case):
+    from ai.read_queries import read_query_response
+    intent = {'intent': 'general_chat', 'params': {}}
+    for text in ('仓库有什么作用？', '仓库有什么轴承管理建议？', '仓库有轴承入库流程吗？'):
+        assert read_query_response(text, intent_payload=intent) is None
+
+
+def test_warehouse_availability_requires_successful_classification(query_case, monkeypatch):
+    from ai.read_queries import read_query_response
+    chat = {'intent': 'general_chat', 'params': {}}
+    with w.app.test_request_context('/'):
+        from flask_login import login_user
+        login_user(query_case[1])
+        response = read_query_response('仓库有不存在的配件吗？', intent_payload=chat)
+        assert response is not None and '核对' in response.get_json()['reply']
+        monkeypatch.setattr(w, 'get_warehouse_stock_quantities',
+                            lambda *a, **kw: pytest.fail('missing classification cannot start a stock read'))
+        monkeypatch.setattr(w, '_ai_stage4_deep_analysis_response', lambda *a: None)
+        assert read_query_response('仓库有A001吗？', intent_payload=None) is None

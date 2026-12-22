@@ -5,6 +5,7 @@ AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 AI_TASK: WMS-AI-THINK-001-SCOPE
 # AI_FIX_TASK: WMS-AI-THINK-001-TRACE
 # AI_FIX_TASK: WMS-AI-THINK-001-OPS
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-STOCK-QUESTION
 AI_TASK: AI-C01-FIX-PRICE-20261216-001
 Fix: AI-C01-FIX-TEXT-QUERIES-20261101-001
 Only query facts are inherited from recent user turns. Never inherit an action,
@@ -187,6 +188,14 @@ def _quantity(text, unit):
     return value, None
 
 
+# 口语问有无时仍须查账。排除流程、到货、建议等非结存问题。
+_WAREHOUSE_AVAILABILITY = re.compile(
+    r'(?!.*(?:什么|哪些|流程|建议|如何|怎么|入库|出库|到货|呆料|呆滞|单据|订单|领料|流水|报表|多少|草稿|盘点|权限|价格))'
+    r'(?:仓库|[\w-]{1,20}仓(?:库)?[A-Za-z0-9]*)(?:里|中|内)?(?:现在|还)?有(?:没有)?'
+    r'[^，,。！？?]{1,60}[？?]?'
+)
+
+
 def _query_turn(text, previous=None):
     """Resolve bounded stock-only context; an unrelated topic clears the state."""
     compact = re.sub(r'\s+', '', text or '')
@@ -198,7 +207,7 @@ def _query_turn(text, previous=None):
     if (re.search(r'报表|金额|价值|来源|入库|出库|草稿|开单|生成|创建|登记|新增', compact)
             or ('流水' in compact and not re.search('对不上|不对|差异',compact))):
         return None
-    if not stock and not followup:
+    if not stock and not followup and not _WAREHOUSE_AVAILABILITY.fullmatch(compact):
         return None
     state = dict(previous or {}) if followup else {}
     state.pop('error', None)
@@ -1008,6 +1017,15 @@ def read_query_response(message, context=None, history=None, intent_payload=None
                     return w._ai_execute_intent(message, {
                         'intent': 'query_material', 'params': {'warehouse': wh.name, 'keyword': ''}}, context)
     # 模型选择咨询时不要抢答 SOP、菜单和默认报表。明确的库存事实仍须查账。
+    # 只有模型已完成分类才核实口语有无问句，查不到物料也不能转给闲聊编答。
+    if _WAREHOUSE_AVAILABILITY.fullmatch(re.sub(r'\s+', '', message)):
+        if not intent_payload:
+            return None
+        if intent_payload.get('intent') in ('general_chat', 'query_material'):
+            stock = _stock_response(message, history)
+            if stock is not None:
+                return stock
+            return w._ai_json_response('未匹配到物料，请核对物料名称、编码或规格。')
     if (intent_payload or {}).get('intent') == 'general_chat':
         # 模型已返回分类。明确询问实时事实时必须查授权记录，不能用闲聊编数量。
         from ai.business_reads import _idle_response, _idle_turns

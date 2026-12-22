@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: WMS-AI-THINK-001-FIX-STOCK-QUESTION -->
+2026-12-22 WMS-AI-THINK-001-FIX-STOCK-QUESTION，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-014。模型把仓库有无物料误分成闲聊时，按权限核实物料与仓库库存。入口 tests/test_ai_filters_1222.py。目标 CI、生产生效和真实模型分别核实。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-FILTER -->
 2026-12-22 WMS-AI-THINK-001-FIX-FILTER，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-009。呆滞料组合筛选和换仓追问，采购多日期提示及模型分类为闲聊时的事实核对。入口 tests/test_ai_filters_1222.py。目标 CI、生产和真实模型问答分别核实。
 
