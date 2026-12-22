@@ -143,9 +143,39 @@ class AppUpdateManagerTest {
         assertEquals(1, h.verified)
     }
 
-    @Test fun foregroundIntervalAndManualCheckWithoutDuplicateDownload() = runTest {
+    @Test fun noBackgroundUpdateWhenReturningFromScanningOrRestoringCachedPackage() = runTest {
+        val h = Harness(this); h.installer.permission = true
+        val manager = h.manager(); manager.recover()
+        manager.foreground(activity); runCurrent()
+        assertEquals(0, h.checks); assertEquals(0, h.downloads); assertEquals(0, h.installer.created)
+        manager.check(); runCurrent()
+        assertTrue(manager.state.value.ready); assertEquals(1, h.downloads)
+        assertEquals(0, h.installer.created)
+        val restored = h.manager(); restored.recover()
+        advanceTimeBy(7 * 60 * 60 * 1000L)
+        restored.foreground(activity); runCurrent()
+        assertEquals(1, h.checks); assertEquals(0, h.installer.created)
+        assertTrue(h.gate.enterBusiness()); h.gate.leaveBusiness()
+    }
+
+    @Test fun scanConfirmationBlocksEvenManualInstallationAndNeverQueuesIt() = runTest {
+        val h = Harness(this); h.installer.permission = true
+        val manager = h.manager(); manager.recover()
+        h.gate.beginInteractiveGuard()
+        manager.foreground(activity); manager.check(); runCurrent()
+        manager.install(); runCurrent()
+        assertEquals(0, h.installer.created)
+        h.gate.endInteractiveGuard(); advanceTimeBy(5000); runCurrent()
+        assertEquals(0, h.installer.created)
+        manager.install(); runCurrent()
+        assertEquals(1, h.installer.committed)
+    }
+
+    @Test fun foregroundNeverChecksAndManualChecksReuseVerifiedDownload() = runTest {
         val h = Harness(this); val manager = h.manager(); manager.recover()
         manager.foreground(activity); runCurrent()
+        assertEquals(0, h.checks)
+        manager.check(); runCurrent()
         assertTrue(manager.state.value.ready); assertEquals(1, h.downloads)
         repeat(5) { manager.foreground(null); manager.foreground(activity) }
         runCurrent()
@@ -153,24 +183,29 @@ class AppUpdateManagerTest {
         manager.check(); manager.check(); runCurrent()
         assertEquals(2, h.checks); assertEquals(1, h.downloads)
         assertEquals(0, h.installer.created)
+        manager.install(); runCurrent()
         assertTrue(manager.state.value.message.contains("允许"))
     }
 
-    @Test fun noUpdateIsThrottledButManualCheckAlwaysWorks() = runTest {
+    @Test fun noUpdateCheckRequiresTapEvenAfterSixHours() = runTest {
         val h = Harness(this); h.currentRelease = release.copy(versionCode = 40)
         val manager = h.manager(); manager.recover()
         manager.foreground(activity); runCurrent()
         repeat(3) { manager.foreground(activity) }; runCurrent()
+        assertEquals(0, h.checks)
+        manager.check(); runCurrent()
         assertEquals(1, h.checks); assertEquals(0, h.downloads)
         manager.check(); runCurrent(); assertEquals(2, h.checks)
         assertTrue(manager.state.value.message.contains("没有更高"))
         advanceTimeBy(6 * 60 * 60 * 1000L + 1)
-        manager.foreground(activity); runCurrent(); assertEquals(3, h.checks)
+        manager.foreground(activity); runCurrent(); assertEquals(2, h.checks)
+        manager.check(); runCurrent(); assertEquals(3, h.checks)
     }
 
-    @Test fun failedAutomaticCheckIsThrottledAndManualRetryStillWorks() = runTest {
+    @Test fun failedManualCheckIsNotRetriedOnResume() = runTest {
         val h = Harness(this); h.failChecks = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
         assertTrue(manager.state.value.message.startsWith("更新未完成"))
         repeat(3) { manager.foreground(activity) }; runCurrent()
         assertEquals(1, h.checks)
@@ -182,6 +217,7 @@ class AppUpdateManagerTest {
     @Test fun readTimeoutIsExplainedInChineseAndManualRetryCanRecover() = runTest {
         val h = Harness(this); h.timeoutChecks = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
         assertTrue(manager.state.value.message.contains("连接更新服务超时"))
         assertFalse(manager.state.value.message.contains("Read timed out"))
         assertFalse(manager.state.value.busy); assertFalse(manager.state.value.ready)
@@ -200,27 +236,33 @@ class AppUpdateManagerTest {
         assertEquals(0, h.installer.created)
     }
 
-    @Test fun grantedPermissionOnReturnInstallsOnceAndBlocksNewBusiness() = runTest {
+    @Test fun permissionReturnRequiresNewTapThenInstallsOnceAndBlocksNewBusiness() = runTest {
         val h = Harness(this); val manager = h.manager(); manager.recover()
-        manager.foreground(activity); runCurrent()
+        manager.foreground(activity); manager.check(); runCurrent()
         manager.install(); runCurrent()
         assertEquals(0, h.installer.created) // Still denied, no assumption after opening Settings.
         h.installer.permission = true
-        manager.foreground(activity); manager.install(); manager.install(); runCurrent()
+        manager.foreground(null); manager.foreground(activity); runCurrent()
+        assertEquals(0, h.installer.created)
+        manager.install(); manager.install(); runCurrent()
         assertEquals(1, h.installer.created); assertEquals(1, h.installer.committed)
         assertFalse(h.gate.enterBusiness())
         assertTrue(manager.state.value.installing)
     }
 
-    @Test fun inFlightBusinessDelaysInstallWithoutClearingPendingData() = runTest {
+    @Test fun inFlightBusinessRejectsInstallWithoutQueuingOrClearingPendingData() = runTest {
         val h = Harness(this); h.installer.permission = true
         assertTrue(h.gate.enterBusiness())
         val businessFile = File(context.filesDir, "synthetic-unsynced-draft")
         businessFile.writeText("original request ID and payload")
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         assertEquals(0, h.installer.created)
         assertTrue(manager.state.value.message.contains("等待"))
-        h.gate.leaveBusiness(); advanceTimeBy(1001); runCurrent()
+        h.gate.leaveBusiness(); advanceTimeBy(5000); runCurrent()
+        assertEquals(0, h.installer.committed)
+        manager.install(); runCurrent()
         assertEquals(1, h.installer.committed)
         assertEquals("original request ID and payload", businessFile.readText())
     }
@@ -236,6 +278,8 @@ class AppUpdateManagerTest {
     @Test fun forgedCallbackCannotReleaseInstallAndCancelRestoresBusiness() = runTest {
         val h = Harness(this); h.installer.permission = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         manager.receive(callback(PackageInstaller.STATUS_SUCCESS, correct = false))
         assertTrue(manager.state.value.installing); assertFalse(h.gate.enterBusiness())
         manager.receive(callback(PackageInstaller.STATUS_FAILURE_ABORTED))
@@ -249,6 +293,8 @@ class AppUpdateManagerTest {
     @Test fun pendingUserActionIsRetainedInBackgroundAndShownOnReturn() = runTest {
         val h = Harness(this); h.installer.permission = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         manager.foreground(null)
         manager.receive(callback(PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT,
             Intent("synthetic.install.confirmation")))
@@ -263,6 +309,8 @@ class AppUpdateManagerTest {
     @Test fun installTimeoutAbandonsSessionAndReleasesBusiness() = runTest {
         val h = Harness(this); h.installer.permission = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         advanceTimeBy(120_001); runCurrent()
         assertFalse(h.installer.live); assertFalse(manager.state.value.installing)
         assertTrue(manager.state.value.message.contains("超时"))
@@ -272,10 +320,12 @@ class AppUpdateManagerTest {
     @Test fun failedVerificationOrCommitNeverLeavesBusinessFrozen() = runTest {
         val h = Harness(this); h.installer.permission = true; h.badSignature = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
         assertEquals(0, h.installer.created); assertFalse(manager.state.value.ready)
         assertTrue(h.gate.enterBusiness()); h.gate.leaveBusiness()
         h.badSignature = false; h.installer.failCommit = true
         manager.check(); runCurrent()
+        manager.install(); runCurrent()
         assertEquals(1, h.installer.created); assertFalse(manager.state.value.installing)
         assertTrue(h.gate.enterBusiness()); h.gate.leaveBusiness()
     }
@@ -283,6 +333,8 @@ class AppUpdateManagerTest {
     @Test fun processRecreationRestoresSessionAndSuccessfulVersionRetainsDrafts() = runTest {
         val h = Harness(this); h.installer.permission = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         val otherFile = File(context.filesDir, "synthetic-preserved-queue")
         otherFile.writeText("same owner and request ID")
         val newGate = UpdateBusinessGate()
@@ -300,6 +352,8 @@ class AppUpdateManagerTest {
     @Test fun unavailableInstallerDuringRecoveryCannotRaceBusinessOrCrashMonitor() = runTest {
         val h = Harness(this); h.installer.permission = true
         val manager = h.manager(); manager.recover(); manager.foreground(activity); runCurrent()
+        manager.check(); runCurrent()
+        manager.install(); runCurrent()
         h.installer.failQuery = true
         val gate = UpdateBusinessGate()
         val restored = h.manager(ownGate = gate); restored.recover()

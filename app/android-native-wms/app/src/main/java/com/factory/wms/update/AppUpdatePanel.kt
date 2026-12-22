@@ -16,6 +16,9 @@ internal fun AppUpdatePanel(manager: AppUpdateManager) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (!state.busy && !state.ready && !state.installing) {
+            Text("点击检查更新会下载可用新版，安装需另行确认。", style = MaterialTheme.typography.bodySmall)
+        }
         if (state.message.isNotBlank()) {
             Text(state.message, style = MaterialTheme.typography.bodySmall)
         }

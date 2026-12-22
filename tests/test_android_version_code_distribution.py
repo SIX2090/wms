@@ -125,7 +125,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertFalse(api.posts)
 
     def test_held_code_never_creates_stable_record(self):
-        for code in (82, 83):
+        for code in (82, 83, 143):
             with self.subTest(code=code):
                 api = _ReleaseApi()
                 api.meta['versionCode'] = code
@@ -147,7 +147,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertEqual('published', channel._publish_channel(channel_api, channel_api.upload))
 
     def test_held_apk_is_not_reserved_uploaded_or_published(self):
-        for code in (82, 83):
+        for code in (82, 83, 143):
             with self.subTest(code=code):
                 meta = dict(_ReleaseApi().meta, versionCode=code)
                 api = Mock(side_effect=AssertionError('held version reached distribution API'))

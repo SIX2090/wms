@@ -55,7 +55,6 @@ internal class AppUpdateManager(
     private var nonce = ""
     private var startedAt = 0L
     private var ownsGate = false
-    private var autoInstall = true
     private var monitor: Job? = null
 
     private fun installedPackageMessage(release: UpdateRelease, matched: String): String {
@@ -104,7 +103,6 @@ internal class AppUpdateManager(
         run {
             clearSession()
             if (parsedTarget != null && apk.exists()) {
-                synchronized(stateLock) { autoInstall = false } // After a process death, recheck first, then explicit retry.
                 mutable.value = UpdateUiState("更新包已保留，点安装更新继续", ready = true)
             }
         }
@@ -112,8 +110,6 @@ internal class AppUpdateManager(
 
     fun foreground(activity: android.app.Activity?) {
         val pendingConfirmation: Intent?
-        val shouldCheck: Boolean
-        val shouldInstall: Boolean
         synchronized(stateLock) {
             this.activity = activity
             foreground = activity != null
@@ -127,19 +123,12 @@ internal class AppUpdateManager(
             }
             pendingForegroundResume = false
             pendingConfirmation = confirmation
-            shouldCheck = pendingConfirmation == null && sessionId < 0
-            shouldInstall = shouldCheck && target != null
         }
-        if (pendingConfirmation != null) {
-            launchConfirmation(pendingConfirmation)
-            return
-        }
-        if (!shouldCheck) return
-        check(false)
-        if (shouldInstall && apk.exists()) installIfReady()
+        // 仅继续本人已发起的系统安装确认。回到前台不触发检查、下载或新安装。
+        if (pendingConfirmation != null) launchConfirmation(pendingConfirmation)
     }
 
-    /** 后台启动恢复完成后，切回主线程补派发启动期间暂存的安装结果广播，并按需补执行前台检查/安装恢复。 */
+    /** 启动恢复后只补派发已有安装会话的结果。 */
     internal fun onStartupRecoveryFinished() {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val queued = synchronized(stateLock) {
@@ -161,7 +150,7 @@ internal class AppUpdateManager(
         }
     }
 
-    fun check(manual: Boolean = true) {
+    fun check() {
         scope.launch {
             if (gate.isStartupRecoveryPending()) {
                 withContext(io) { gate.awaitStartupRecovery() }
@@ -170,10 +159,7 @@ internal class AppUpdateManager(
             if (!mutex.tryLock()) return@launch
             try {
                 if (synchronized(stateLock) { sessionId >= 0 }) return@launch
-                val last = prefs.getLong("last_check", 0)
-                if (!manual && last > 0 && now() >= last && now() - last < 6 * 60 * 60 * 1000L) return@launch
                 mutable.value = UpdateUiState("正在检查更新", busy = true)
-                prefs.edit().putLong("last_check", now()).apply()
                 val release = withContext(io) { downloads.latest() }
                 if (release == null || release.versionCode <= version) {
                     val message = when {
@@ -198,8 +184,7 @@ internal class AppUpdateManager(
                     }
                     verify(apk, release)
                 }
-                synchronized(stateLock) { autoInstall = true }
-                mutable.value = UpdateUiState("${release.versionName} 已准备好", ready = true)
+                mutable.value = UpdateUiState("${release.versionName} 已下载，点“安装更新”后才会安装", ready = true)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 val reason = when (e) {
@@ -213,26 +198,20 @@ internal class AppUpdateManager(
                 }
                 mutable.value = UpdateUiState("更新未完成：$reason")
             } finally { mutex.unlock() }
-            installIfReady()
         }
     }
 
     fun install() {
-        synchronized(stateLock) { autoInstall = true }
-        installIfReady(requestPermission = true)
-    }
-
-    private fun installIfReady(requestPermission: Boolean = false) {
         if (gate.isStartupRecoveryPending()) return
-        val canStart = synchronized(stateLock) { foreground && autoInstall && sessionId < 0 }
+        val canStart = synchronized(stateLock) { foreground && sessionId < 0 }
         if (!canStart || !mutable.value.ready) return
-        if (!requestPermission && gate.isInteractiveBusy()) {
-            mutable.value = mutable.value.copy(message = "更新已就绪，待当前扫码确认结束后自动安装")
+        if (gate.isInteractiveBusy()) {
+            mutable.value = mutable.value.copy(message = "请等待扫码确认结束，再点“安装更新”")
             return
         }
         if (!installer.permitted()) {
-            mutable.value = mutable.value.copy(message = "更新已下载，请允许 WMS 安装应用后继续")
-            if (requestPermission) runCatching {
+            mutable.value = mutable.value.copy(message = "请允许 WMS 安装应用，返回后再点“安装更新”")
+            runCatching {
                 val host = synchronized(stateLock) { activity }
                 host?.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")))
@@ -250,13 +229,13 @@ internal class AppUpdateManager(
                 val release = synchronized(stateLock) { target } ?: return@launch
                 // Verify again after cache/process changes, before acquiring the business lease.
                 withContext(io) { verify(apk, release) }
-                val readyForLease = synchronized(stateLock) { foreground && autoInstall && sessionId < 0 }
-                if (!requestPermission && gate.isInteractiveBusy()) {
-                    mutable.value = mutable.value.copy(message = "更新已就绪，待当前扫码确认结束后自动安装")
+                val readyForLease = synchronized(stateLock) { foreground && sessionId < 0 }
+                if (gate.isInteractiveBusy()) {
+                    mutable.value = mutable.value.copy(message = "请等待扫码确认结束，再点“安装更新”")
                     return@launch
                 }
                 if (!readyForLease || !gate.beginInstall()) {
-                    mutable.value = mutable.value.copy(message = "更新已就绪，等待当前业务操作结束")
+                    mutable.value = mutable.value.copy(message = "请等待当前业务操作结束，再点“安装更新”")
                     return@launch
                 }
                 synchronized(stateLock) { ownsGate = true }
@@ -288,12 +267,6 @@ internal class AppUpdateManager(
                 }
                 if (releaseLease) gate.endInstall()
                 mutex.unlock()
-                val shouldRetry = synchronized(stateLock) { !ownsGate && autoInstall && foreground } &&
-                    mutable.value.ready && !committed
-                if (shouldRetry) {
-                    delay(1000)
-                    installIfReady()
-                }
             }
         }
     }
@@ -333,7 +306,6 @@ internal class AppUpdateManager(
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 clearSession()
-                synchronized(stateLock) { autoInstall = false }
                 mutable.value = UpdateUiState("安装已完成，下次打开将核对新版本")
             }
             else -> cancelSession("安装已取消或失败，当前版本仍可使用，可点安装更新重试")
@@ -358,7 +330,6 @@ internal class AppUpdateManager(
                 delay(1000)
                 if (sessionAlive(observed) == false) {
                     clearSession()
-                    synchronized(stateLock) { autoInstall = false }
                     mutable.value = UpdateUiState("安装会话已结束，请核对版本或重试", ready = apk.exists())
                 } else {
                     val started = synchronized(stateLock) { startedAt }
@@ -374,10 +345,7 @@ internal class AppUpdateManager(
     }
 
     private fun cancelSession(message: String) {
-        val activeSession = synchronized(stateLock) {
-            autoInstall = false
-            sessionId
-        }
+        val activeSession = synchronized(stateLock) { sessionId }
         // Do not release writes while a still-live install can complete later.
         if (activeSession >= 0) {
             runCatching { installer.abandon(activeSession) }

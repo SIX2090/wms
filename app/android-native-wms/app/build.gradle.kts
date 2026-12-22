@@ -107,8 +107,9 @@ android {
         // 3.10.14 (140)：全面审计修复（ReportViewModel 会话隔离、401 监听容错、登出竞态、清零 !! 与散落 Gson、apiService 缓存、更新门闩退避、Room schema 导出、NavGraph 去重与副作用清理、崩溃日志限长、ATOMIC_MOVE 回退与 Lint 清理）。
         // 3.10.15 (141)：140 已绑定候选构建 #1047 摘要，因定时 pip-audit 上游新公告未晋升；修复门禁后以独立新编号自动晋升发布。
         // 3.10.16 (142)：141 已绑定候选构建 #1049 摘要，同步 ci.yml pip-audit 快照校验后以独立新编号完成同 SHA 三绿自动晋升。
-        versionCode = 142
-        versionName = "3.10.16"
+        // 3.10.17 (143)：更新须手动操作，扫码查询限次恢复 502；暂不分发。
+        versionCode = 143
+        versionName = "3.10.17"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

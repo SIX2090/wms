@@ -20,6 +20,9 @@ internal class AndroidUpdateInstaller(private val context: Context) : UpdateInst
     override fun permitted(): Boolean = context.packageManager.canRequestPackageInstalls()
     override fun create(release: UpdateRelease): Int {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
         params.setAppPackageName(context.packageName)
         params.setSize(release.size)
         return installer.createSession(params)

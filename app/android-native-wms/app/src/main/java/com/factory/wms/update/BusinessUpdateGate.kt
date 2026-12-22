@@ -73,7 +73,7 @@ internal class UpdateBusinessGate {
 
     @Synchronized fun endInstall() { installing = false }
 
-    /** 前台交互守卫（如正在展示微信扫码确认弹窗）：仅延迟自动触发安装，不阻塞手动点击安装。 */
+    /** 前台交互守卫（如正在展示微信扫码确认弹窗）：交互期间拒绝安装，结束后须由本人重新点击。 */
     @Synchronized fun beginInteractiveGuard() { interactiveGuards++ }
 
     @Synchronized fun endInteractiveGuard() {
