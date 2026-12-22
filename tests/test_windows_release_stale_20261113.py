@@ -156,6 +156,7 @@ class StaleReleaseTests(unittest.TestCase):
         for state, target_exit, expected_exit, expected_calls, version in (
             ('stale_skipped',0,0,['git','target'],'2026.11.99'),
             ('eligible',0,0,['git','target','ci','version','plan'],'2026.11.99'),
+            ('eligible',0,0,['git','target','ci','version','plan'],'2026.12.420'),
             ('eligible',0,0,['git','target','ci','version'],'2026.12.419'),
             ('eligible',1,1,['git','target'],'2026.11.99')):
             with self.subTest(state=state,target_exit=target_exit,version=version), tempfile.TemporaryDirectory(prefix='wms-pwsh-stale-') as folder:

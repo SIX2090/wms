@@ -125,12 +125,26 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertFalse(api.posts)
 
     def test_held_code_never_creates_stable_record(self):
-        for code in (82, 83, 143, 144):
+        for code in (82, 83, 143):
             with self.subTest(code=code):
                 api = _ReleaseApi()
                 api.meta['versionCode'] = code
                 self.assertEqual('distribution_held', _MODULE._promote(api.sha, api))
                 self.assertFalse(api.posts)
+
+    def test_approved_144_promotes_from_142_and_enters_public_channel(self):
+        api = _ReleaseApi()
+        api.stable(142)
+        api.meta.update(versionCode=144, versionName='3.10.18')
+        self.assertEqual('promoted', _MODULE._promote(api.sha, api, checkout_version_code=144))
+        published, = api.posts
+        self.assertEqual('android-mobile-stable-v144-' + api.sha, published['tag_name'])
+        channel_api = _ChannelApi()
+        channel_api.tag = published['tag_name']
+        channel_api.meta = json.loads(published['body'])
+        channel_api.runs = api.runs
+        self.assertEqual('published', channel._publish_channel(channel_api, channel_api.upload))
+        self.assertEqual(frozenset({82, 83, 143}), _MODULE.HELD_VERSION_CODES)
 
     def test_approved_84_promotes_from_81_and_enters_public_channel(self):
         api = _ReleaseApi()
@@ -147,7 +161,7 @@ class AndroidVersionCodeDistributionTest(unittest.TestCase):
         self.assertEqual('published', channel._publish_channel(channel_api, channel_api.upload))
 
     def test_held_apk_is_not_reserved_uploaded_or_published(self):
-        for code in (82, 83, 143, 144):
+        for code in (82, 83, 143):
             with self.subTest(code=code):
                 meta = dict(_ReleaseApi().meta, versionCode=code)
                 api = Mock(side_effect=AssertionError('held version reached distribution API'))
