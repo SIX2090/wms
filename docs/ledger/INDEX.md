@@ -222,6 +222,8 @@
 | WMS-AI-THINK-001-FIX-INTENT | ai | completions-2026-12.md |
 | WMS-AI-THINK-001-FIX-CONTRACT | ai | completions-2026-12.md |
 | WMS-AI-THINK-001-FIX-SUPPLY | ai | completions-2026-12.md |
+| WMS-AI-THINK-001-FIX-CONTEXT | ai | completions-2026-12.md |
+| WMS-AI-THINK-001-FIX-CATALOG | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
