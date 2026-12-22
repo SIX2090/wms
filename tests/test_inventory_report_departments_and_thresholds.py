@@ -127,3 +127,27 @@ def test_inventory_analysis_counts_each_unit_across_pages(menu_documents):
     other = client.get(url, query_string=dict(warehouse_id=second, hide_zero=1))
     assert other.json['summary']['quantity'] == 3
     assert other.json['summary']['unit_totals'] == [{'unit': '台', 'quantity': 3}]
+
+
+def test_inventory_analysis_resolves_settings_only_when_needed(menu_documents, monkeypatch):
+    _, ids = menu_documents
+    calls = []
+
+    def read_threshold(key, default):
+        calls.append((key, default))
+        return 45
+
+    monkeypatch.setattr(w, 'get_system_setting_int', read_threshold)
+    with w.app.app_context():
+        query = w._sql_paged_inventory_analysis_report
+        assert query({'include_prices': False})[1:] == ([], {'count': 0, 'quantity': 0.0}, 0)
+        scope = {'warehouse_id': ids['warehouses'][0], 'include_prices': False}
+        query(scope, idle_only=True, idle_threshold=30)
+        assert calls == []
+        columns, rows, summary, total = query(scope)
+        assert calls == [('stock_idle_days', 90)]
+        assert total == summary['count'] == len(rows) == 1
+        assert rows[0]['code'] == 'MENU-M'
+        assert {'price', 'stock_value'}.isdisjoint(c['field'] for c in columns)
+        assert {'price', 'stock_value'}.isdisjoint(rows[0])
+        assert 'amount' not in summary
