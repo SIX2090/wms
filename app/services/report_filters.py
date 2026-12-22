@@ -141,3 +141,18 @@ def _paginate_rows(rows, page, page_size):
 
 def _statement_scope_ready(filters):
     return bool(filters.get('all_warehouses') or filters.get('warehouse_id') or filters.get('warehouse'))
+
+
+def _parse_positive_int(value, default):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _hide_report_prices(columns, rows, include_prices):
+    if include_prices:
+        return columns, rows
+    from services.report_print_preview import visible_report_data
+    return visible_report_data(columns, rows, include_prices=False)
