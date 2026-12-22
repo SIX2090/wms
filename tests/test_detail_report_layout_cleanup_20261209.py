@@ -22,6 +22,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+REPORT_COLUMNS_PY = APP_PY.parent / "services" / "report_columns.py"
 DOC_PRINT_PY = ROOT / "app" / "doc_print_excel.py"
 REPORT_VIEW_HTML = ROOT / "app" / "templates" / "report_view.html"
 
@@ -203,7 +204,7 @@ def _func_source(path: Path, func_name: str) -> str:
 
 
 def test_in_detail_removes_purpose_while_out_detail_keeps_purpose():
-    in_cols_src = _func_source(APP_PY, "_in_detail_columns")
+    in_cols_src = _func_source(REPORT_COLUMNS_PY, "_in_detail_columns")
     assert "'purpose'" not in in_cols_src
     assert "'用途'" not in in_cols_src
 
@@ -215,7 +216,7 @@ def test_in_detail_removes_purpose_while_out_detail_keeps_purpose():
     assert "'purpose'" not in sort_seg
 
     # 出库/领料/其他出库明细仍保留「用途」列（表示物料用在哪个产品上）
-    out_cols_src = _func_source(APP_PY, "_out_detail_columns")
+    out_cols_src = _func_source(REPORT_COLUMNS_PY, "_out_detail_columns")
     assert out_cols_src.count("{'field': 'purpose', 'title': '用途'}") == 3
     out_row_src = _func_source(APP_PY, "_out_detail_row")
     assert "'purpose': order.purpose or ''" in out_row_src

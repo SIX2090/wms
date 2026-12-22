@@ -41,6 +41,7 @@ from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+REPORT_COLUMNS_PY = APP_PY.parent / "services" / "report_columns.py"
 OUT_ORDER_PY = ROOT / "app" / "routes" / "out_order.py"
 REPORT_PY = ROOT / "app" / "routes" / "report.py"
 EXPORT_PY = ROOT / "app" / "routes" / "export.py"
@@ -70,7 +71,7 @@ def _get_func(path: Path, name: str) -> tuple[ast.FunctionDef, str]:
 
 def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     """P1-1: out_detail matches in_detail columns, filters, sorting, inactive warehouses, web_print, and subtitle."""
-    _, cols_body = _get_func(APP_PY, "_out_detail_columns")
+    _, cols_body = _get_func(REPORT_COLUMNS_PY, "_out_detail_columns")
     for field in ("'contract_no'", "'project_name'", "'picker'", "'warehouse'", "'location'"):
         assert field in cols_body, f"_out_detail_columns missing {field}"
 

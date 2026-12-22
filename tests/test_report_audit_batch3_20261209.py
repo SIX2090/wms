@@ -173,15 +173,15 @@ def test_batch3_purchase_reports_backend_contracts():
     assert 'overdue_days=overdue_days_expr' in exec_sql_src
 
     # 6. 列定义契约：仅执行表含 returned_quantity，供应商/物料汇总列定义不破坏既有测试契约
-    exec_cols_src = _get_func_source('app/app.py', '_purchase_order_execution_columns')
-    sup_cols_src = _get_func_source('app/app.py', '_supplier_purchase_summary_columns')
-    mat_cols_src = _get_func_source('app/app.py', '_material_purchase_summary_columns')
+    exec_cols_src = _get_func_source('app/services/report_columns.py', '_purchase_order_execution_columns')
+    sup_cols_src = _get_func_source('app/services/report_columns.py', '_supplier_purchase_summary_columns')
+    mat_cols_src = _get_func_source('app/services/report_columns.py', '_material_purchase_summary_columns')
     assert "'returned_quantity'" in exec_cols_src
     assert "'returned_quantity'" not in sup_cols_src
     assert "'returned_quantity'" not in mat_cols_src
 
     # 7. 采购价格分析表：单位列 + 跨单位保护 + 订单去重次数 + 仅正价参与极值/均价
-    price_cols_src = _get_func_source('app/app.py', '_purchase_price_analysis_columns')
+    price_cols_src = _get_func_source('app/services/report_columns.py', '_purchase_price_analysis_columns')
     assert "'field': 'unit'" in price_cols_src
     price_mem_src = _get_func_source('app/app.py', '_build_purchase_price_analysis_report')
     assert "'unit'" in price_mem_src

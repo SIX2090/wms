@@ -33,6 +33,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+REPORT_COLUMNS_PY = APP_PY.parent / "services" / "report_columns.py"
 STOCK_PRIMITIVES_PY = ROOT / "app" / "services" / "stock_primitives.py"
 IN_ORDER_PY = ROOT / "app" / "routes" / "in_order.py"
 OUT_ORDER_PY = ROOT / "app" / "routes" / "out_order.py"
@@ -241,11 +242,11 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "'采购退货出库'" in receipts_body
     assert "source_in_order_item_id" in receipts_body
 
-    _, exec_cols_body = _get_func(APP_PY, "_purchase_order_execution_columns")
+    _, exec_cols_body = _get_func(REPORT_COLUMNS_PY, "_purchase_order_execution_columns")
     assert "'returned_quantity'" in exec_cols_body
-    _, sup_cols_body = _get_func(APP_PY, "_supplier_purchase_summary_columns")
+    _, sup_cols_body = _get_func(REPORT_COLUMNS_PY, "_supplier_purchase_summary_columns")
     assert "'returned_quantity'" not in sup_cols_body
-    _, mat_cols_body = _get_func(APP_PY, "_material_purchase_summary_columns")
+    _, mat_cols_body = _get_func(REPORT_COLUMNS_PY, "_material_purchase_summary_columns")
     assert "'returned_quantity'" not in mat_cols_body
 
     for fn_name in (

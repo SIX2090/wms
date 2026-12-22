@@ -57,7 +57,8 @@ def extract_function(source: str, name: str) -> str:
 print("== 静态校验 ==")
 
 # 1. _ledger_columns 含物料三列
-ledger_cols = extract_function(APP_PY, "_ledger_columns")
+column_source = (ROOT / "app/services/report_columns.py").read_text(encoding="utf-8")
+ledger_cols = extract_function(column_source, "_ledger_columns")
 require(
     "'material_code', 'title': '物料编码'" in ledger_cols,
     "_ledger_columns 含「物料编码」列"
