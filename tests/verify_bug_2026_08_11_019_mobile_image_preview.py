@@ -47,7 +47,7 @@ def test_t4_preview_dialog_supports_pinch_zoom():
     """T4: 预览大图必须支持双指捏合缩放与拖动平移（graphicsLayer + detectTransformGestures）。"""
     source = _source()
     assert "detectTransformGestures" in source
-    assert "var scale by remember { mutableStateOf(1f) }" in source
+    assert "var scale by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }" in source
     assert "var offset by remember { mutableStateOf(Offset.Zero) }" in source
     assert "graphicsLayer" in source
     assert "scaleX = scale" in source

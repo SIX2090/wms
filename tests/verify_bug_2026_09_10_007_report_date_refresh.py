@@ -32,10 +32,11 @@ def test_t1_ui_state_has_today_flag():
 
 def test_t2_load_refreshes_date_in_today_mode():
     src = _vm()
-    load_start = src.index("fun load()")
+    load_start = src.index("fun load(")
     load_body = src[load_start:src.index("fun selectType")]
     assert "dateIsToday" in load_body, "load() 未判断今天模式"
-    assert "apiDateFormat.format(Date())" in load_body, "load() 未校正为系统当天"
+    assert "val todayStr = today()" in load_body and "date = todayStr" in load_body, "load() 未校正为系统当天"
+    assert "LocalDate.now().format(apiDateFormatter)" in src, "today() 必须使用线程安全 LocalDate 取系统当天"
 
 
 def test_t3_shift_day_leaves_today_mode():

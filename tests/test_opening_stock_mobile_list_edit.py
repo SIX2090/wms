@@ -553,7 +553,7 @@ class TestMobileOpeningStockStaticContract:
         prepare = _kotlin_function_body(src, "prepareNativeWrite")
         assert "context.dataStore.edit" in prepare
         assert "existing.payloadJson == payloadJson" in prepare and "intent = existing" in prepare
-        assert "preferences[key] = Gson().toJson(intent)" in prepare
+        assert "preferences[key] = com.factory.wms.data.api.WmsGson.instance.toJson(intent)" in prepare
         transport = _kotlin_function_body(src, "nativeWrite")
         assert "intent.requestId" in transport and "intent.payloadJson" in transport
         models = self.KOTLIN_MODELS.read_text(encoding="utf-8")

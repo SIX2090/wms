@@ -67,7 +67,7 @@ def test_t2_repository_uses_safe_call_and_idempotency():
     assert 'nativeWrite("voice_out_draft:${request.dryRun}", request)' in body
     assert "safeCall" in body, "必须经safeCall统一错误映射"
     assert "RetrofitClient.apiServiceFor(session).voiceOutDraft(id," in body
-    assert "Gson().fromJson(json, VoiceOutDraftRequest::class.java)" in body
+    assert "WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java)" in body
     assert "newRequestId()" not in body, "人工重试不能在调用端重新生成原请求号"
     durable = _kotlin_function_body(repo, "prepareNativeWrite")
     assert "preferences[key]" in durable and "context.dataStore.edit" in durable

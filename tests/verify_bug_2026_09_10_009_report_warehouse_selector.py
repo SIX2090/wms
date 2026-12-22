@@ -54,7 +54,7 @@ def test_t3_view_model_holds_warehouse_state():
     src = VM.read_text(encoding="utf-8")
     assert "val warehouses: List<WarehouseDto> = emptyList()" in src
     assert "val selectedWarehouseId: String? = null" in src
-    assert "fun load()" in src
+    assert "fun load(forceRefreshWarehouses: Boolean = false)" in src
     assert "fun selectWarehouse(warehouseId: String?)" in src
     assert "state.selectedWarehouseId" in src, "load() 必须把选中仓传给 repository"
 
@@ -88,7 +88,7 @@ def test_t6_loads_warehouses_before_report():
     assert block.count("viewModel.load()") == 1
     assert "loadWarehouses()" not in block
     vm = VM.read_text(encoding="utf-8")
-    load = vm[vm.index("fun load()"):vm.index("fun selectWarehouse(")]
+    load = vm[vm.index("fun load("):vm.index("fun selectWarehouse(")]
     assert load.index("fetchWarehouses()") < load.index("fetchReport(")
     assert 'options.singleOrNull { it.isDefault }?.id?.toString()' in vm
     assert 'val selected = _uiState.value.selectedWarehouseId' in load

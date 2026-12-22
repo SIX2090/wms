@@ -56,9 +56,10 @@ def test_008_replay_false_branch_writes_back_status():
     """replay 返回 false 的分支必须调用 markFailure 回写状态，不能只 failCount++。"""
     body = _fn_body(_read(QUEUE), "internal suspend fun doSync()")
     assert "if (success) {" in body, "doSync 应保留成功/失败分支结构"
-    else_idx = body.index("} else {")
+    else_idx = body.index("if (success) {")
+    else_idx = body.index("} else {", else_idx)
     tail = body[else_idx:]
-    tail = tail[:tail.index("\n            }")] if "\n            }" in tail else tail
+    tail = tail[:tail.index("\n                }")] if "\n                }" in tail else tail
     assert "markFailure(" in tail, (
         "BUG-2026-09-12-008：replay==false 分支必须 markFailure 回写状态，"
         "否则该行卡在 SYNCING：listPending/countPending/countFailed 三处都取不到，"
@@ -69,9 +70,10 @@ def test_008_replay_false_branch_writes_back_status():
 def test_008_no_bare_failcount_in_else_branch():
     """反向断言：禁止回到"只 failCount++ 不回写"的旧写法。"""
     body = _fn_body(_read(QUEUE), "internal suspend fun doSync()")
-    else_idx = body.index("} else {")
+    else_idx = body.index("if (success) {")
+    else_idx = body.index("} else {", else_idx)
     tail = body[else_idx:]
-    tail = tail[:tail.index("\n            }")] if "\n            }" in tail else tail
+    tail = tail[:tail.index("\n                }")] if "\n                }" in tail else tail
     # 允许出现 failCount++，但不得是"markFailure 缺失"的那种
     assert "markFailure(" in tail, "else 分支缺少 markFailure（BUG-2026-09-12-008 复发）"
 

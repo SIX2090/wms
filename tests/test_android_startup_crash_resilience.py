@@ -91,8 +91,9 @@ def test_auth_view_model_init_cannot_kill_process():
     source = _read(AUTH_VIEW_MODEL)
     assert "会话还原失败，降级为未登录" in source
     assert "catch (e: Exception)" in source
-    # 401 登出链路同样兜底
-    assert "401 登出处理异常（已忽略）" in source
+    # 401 登出链路同样兜底（容错在 collect 内部，单次异常不终止后续监听）
+    assert "401 登出处理异常（已忽略" in source
+    assert "AuthEventBus.unauthorizedEvents.collect" in source
     # 降级后必须停留在未登录态，不得误判已登录
     assert "_uiState.value = _uiState.value.copy(isLoggedIn = false)" in source
 

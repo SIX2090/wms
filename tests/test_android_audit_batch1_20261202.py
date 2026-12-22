@@ -233,8 +233,8 @@ def test_and_def_01_android_source_guards_for_production_role():
     home = (ROOT / "app/android-native-wms/app/src/main/java/com/factory/wms/ui/screens/HomeScreen.kt").read_text(encoding="utf-8")
     queue = (ROOT / "app/android-native-wms/app/src/main/java/com/factory/wms/data/repository/OfflineQueueManager.kt").read_text(encoding="utf-8")
     assert "fun canDirectOutboundForRole(role: String)" in nav
-    assert "bottomTabsForRole(authState.role)" in nav
-    assert "if (!canDirectOutboundForRole(authState.role))" in nav
+    assert "bottomTabs().filter" in nav and "caps.canDirectOutbound" in nav
+    assert "if (!caps.canDirectOutbound)" in nav
     assert "canDirectOutboundForRole(role)" in home
     assert "if (code == 401 || code == 403) throw AuthenticationRequired(msg)" in queue
     assert "PendingOperationEntity.STATUS_AUTH_REQUIRED" in queue

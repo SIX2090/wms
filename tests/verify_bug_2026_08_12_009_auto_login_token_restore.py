@@ -132,7 +132,10 @@ def test_t6_unauthorized_event_triggers_logout():
     assert "AuthEventBus.unauthorizedEvents.collect" in src, (
         "AuthViewModel 未收集 AuthEventBus.unauthorizedEvents"
     )
-    assert re.search(r"unauthorizedEvents\.collect\s*\{\s*generation\s*->[\s\S]*?repository\.logout\(generation\)", src), (
-        "401 事件必须把原会话 generation 交给 repository.logout；"
+    assert re.search(r"performLogout\s*=\s*\{\s*generation\s*->\s*repository\.logout\(generation\)\s*\}", _read(AUTH_VM_FILE)), (
+        "performLogout 默认委托必须把原会话 generation 交给 repository.logout"
+    )
+    assert re.search(r"unauthorizedEvents\.collect\s*\{\s*generation\s*->[\s\S]*?performLogout\(generation\)", src), (
+        "401 事件必须把原会话 generation 交给 performLogout/repository.logout；"
         "过期 token 不应伪装成自动登录成功"
     )

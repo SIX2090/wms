@@ -51,7 +51,7 @@ def test_backup_bypasses_room_with_raw_readonly_sqlite():
     assert "SQLiteDatabase.OPEN_READONLY" in source
     assert "FROM pending_operations" in source
     # 可空列必须显式处理，不得读成字符串 "null"
-    assert "c.isNull(3)" in source and "c.isNull(7)" in source
+    assert "c.isNull(whIdx)" in source and "c.isNull(errIdx)" in source
 
 
 def test_restore_writes_via_open_helper_not_dao():
