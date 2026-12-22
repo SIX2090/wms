@@ -114,7 +114,7 @@ def test_net_warehouse_outflow_material_ids():
 
 
 def test_get_warehouse_scoped_material_ids():
-    """A9：本仓范围判定统一服务与三处预警消费点（首页/PC预警/手机端）委托契约。"""
+    """A9：核对 PC 预警、原生端和库龄报表对本仓范围服务的委托。"""
     # warehouse=None 时退回传入库存键集（不触碰数据库）
     scope_src = _read_text('app/services/warehouse_material_scope.py')
     assert 'abs(float(qty or 0)) >= STOCK_COMPARE_EPSILON' in scope_src
@@ -122,10 +122,14 @@ def test_get_warehouse_scoped_material_ids():
     assert 'StockTransaction.warehouse_id.is_(None)' in scope_src
     assert 'LocationInventory.warehouse_id.is_(None)' in scope_src
 
-    # 验证 3 处预警消费点全部统一委托 get_warehouse_scoped_material_ids
-    for rel_path in ('app/routes/inventory_alert.py', 'app/routes/native_api.py', 'app/app.py'):
+    # 库龄报表的查询随构建函数迁入服务，入口仍须将该实现注册到原报表键。
+    app_src = _read_text('app/app.py')
+    assert 'from services.inventory_aging_report import _build_inventory_aging_report' in app_src
+    assert "'inventory_aging': _build_inventory_aging_report" in app_src
+    for rel_path in ('app/routes/inventory_alert.py', 'app/routes/native_api.py', 'app/services/inventory_aging_report.py'):
         src = _read_text(rel_path)
         assert 'get_warehouse_scoped_material_ids' in src, f'{rel_path} 未接入统一本仓范围判定服务'
+    assert 'scoped_ids = get_warehouse_scoped_material_ids(warehouse)' in _read_text('app/services/inventory_aging_report.py')
 
     # 通过轻量替身校验 warehouse=None 与对象调用路径
     tree = ast.parse(scope_src)
