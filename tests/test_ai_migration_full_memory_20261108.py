@@ -168,7 +168,8 @@ class FullMigrationMemory(unittest.TestCase):
         helper_names = {'_create_opening_stock_doc_table', '_backfill_opening_stock_docs',
                         '_opening_stock_legacy_unique_index', '_opening_stock_rebuild_table',
                         '_location_inventory_rebuild_table'}
-        self.functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+        stock_tree = ast.parse((ROOT / 'app/legacy_stock_tables.py').read_text(encoding='utf-8-sig'))
+        self.functions = [node for node in tree.body + stock_tree.body if isinstance(node, ast.FunctionDef)
                           and node.name in helper_names] + [self.migration]
         self.assertEqual(len(self.functions), len(helper_names) + 1)
         synthetic_schema(self.db, self.migration)

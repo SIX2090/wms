@@ -25,7 +25,7 @@ class SyntheticOpeningRebuild(unittest.TestCase):
                       patch.object(subprocess, 'Popen', deny)):
             guard.start()
             self.addCleanup(guard.stop)
-        tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8-sig'))
+        tree = ast.parse((ROOT / 'app/legacy_stock_tables.py').read_text(encoding='utf-8-sig'))
         nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                  and node.name == '_opening_stock_rebuild_table']
         self.assertEqual(len(nodes), 1)

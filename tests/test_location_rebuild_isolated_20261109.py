@@ -13,7 +13,7 @@ def refuse(*_args, **_kwargs):
     raise AssertionError('network and subprocess forbidden')
 
 
-source = (Path(__file__).resolve().parents[1] / 'app' / 'app.py').read_text(encoding='utf-8')
+source = (Path(__file__).resolve().parents[1] / 'app' / 'legacy_stock_tables.py').read_text(encoding='utf-8')
 node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)
             and n.name == '_location_inventory_rebuild_table')
 namespace = {}
