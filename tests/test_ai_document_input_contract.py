@@ -55,3 +55,17 @@ def test_transfer_table_preserves_warehouse_direction():
     assert doc['document_type'] == 'transfer'
     assert (doc['from_location'], doc['to_location']) == ('东仓', '西仓')
     assert doc['items'][0]['quantity'] == 2
+
+
+def test_job_fields_and_vision_warnings_use_their_own_thresholds():
+    items = [{'code': name, 'confidence': confidence} for name, confidence in [
+        ('unset', 0), ('low', 0.74), ('boundary', 0.75), ('high', 0.80),
+    ]]
+    rows = [{'item': item} for item in items]
+    assert wms._ai_low_confidence_field_names(rows[2:]) == ['material_id', 'quantity']
+    assert wms._ai_low_confidence_field_names([rows[0], rows[3]]) == []
+    assert wms._ai_vision_low_confidence_items(items) == [{'label': 'low', 'confidence': 0.74}]
+    assert wms._ai_document_generated_type('sales_out_order') == 'out_order'
+    assert wms._ai_document_generated_type('check') == 'check'
+    assert wms._ai_document_summary_text({'items': items}) == 'unset\nlow\nboundary\nhigh'
+    assert wms._ai_document_summary_text({'source_text': '甲' * 550}) == '甲' * 500
