@@ -325,7 +325,8 @@ def test_part_a_execution_gates_rbac_and_requisition_masking_contracts():
     form = next(node for node in form_tree.body
                 if isinstance(node, ast.FunctionDef) and node.name == '_render_requisition_form')
     assert "current_user.role in ('admin', 'production', 'warehouse')" in ast.get_source_segment(forms_py, form)
-    sec_report_req = app_py.split('def _sql_paged_requisition_report(filters):')[1].split('def _subcontract_extra_return_map')[0]
+    report_py = (APP_DIR / 'services/requisition_report.py').read_text(encoding='utf-8')
+    sec_report_req = report_py.split('def _sql_paged_requisition_report(filters):')[1]
     assert '_hide_report_prices' in sec_report_req
     assert "filters.get('include_prices', True)" in sec_report_req
     assert "'requisition'" in app_py.split('def _build_report_filters(')[1].split('def _sql_paged_')[0]

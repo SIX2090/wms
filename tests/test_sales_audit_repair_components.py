@@ -1,6 +1,7 @@
 """Sales audit regressions using app report functions with synthetic in-memory models."""
 import ast
 import io
+import logging
 import re
 import sys
 from datetime import date, datetime
@@ -40,6 +41,8 @@ def sales_audit_component():
         '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
     nodes = [node for path in (source, source.parent / 'services/report_filters.py',
+                             source.parent / 'services/ledger_references.py',
+                             source.parent / 'services/report_paging.py',
                              source.parent / 'services/sales_dispatch.py')
              for node in ast.parse(path.read_text(encoding='utf-8-sig')).body
              if isinstance(node, ast.FunctionDef) and node.name in names]

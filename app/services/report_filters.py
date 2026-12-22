@@ -2,7 +2,7 @@
 from sqlalchemy import func, select
 
 from db import db
-from models import Material, StockTransaction, Supplier, Warehouse
+from models import Customer, Material, StockTransaction, Supplier, Warehouse
 from services.stock_primitives import ReportFilterError, _warehouse_location_filter_values, resolve_inventory_warehouse_id
 from services.warehouse_identity import warehouse_aliases
 
@@ -156,3 +156,61 @@ def _hide_report_prices(columns, rows, include_prices):
         return columns, rows
     from services.report_print_preview import visible_report_data
     return visible_report_data(columns, rows, include_prices=False)
+
+
+def _material_matches(material, keyword):
+    if not keyword:
+        return True
+    if material is None:
+        return False
+    haystack = ' '.join(
+        str(part or '').lower()
+        for part in (material.code, material.name, material.spec)
+    )
+    return all(token.lower() in haystack for token in keyword.split() if token)
+
+
+def _supplier_matches(supplier, keyword):
+    if not keyword:
+        return True
+    if supplier is None:
+        return False
+    haystack = ' '.join(
+        str(part or '').lower()
+        for part in (supplier.code, supplier.name)
+    )
+    return all(token.lower() in haystack for token in keyword.split() if token)
+
+
+def _within_date_range(value, start_date=None, end_date=None):
+    if value is None:
+        return False
+    if start_date and value < start_date:
+        return False
+    if end_date and value > end_date:
+        return False
+    return True
+
+
+def _customer_like_clause(customer_relation, token):
+    return customer_relation.has(db.or_(
+        Customer.name.icontains(token, autoescape=True),
+        Customer.code.icontains(token, autoescape=True),
+    ))
+
+
+def _scope_statement_query(query, header, item_model, filters):
+    if not filters.get('all_warehouses'):
+        clause = _document_warehouse_scope(header, filters)
+        if clause is not None:
+            query = query.filter(clause)
+    if filters.get('start_date'):
+        query = query.filter(header.date >= filters['start_date'])
+    if filters.get('end_date'):
+        query = query.filter(header.date <= filters['end_date'])
+    if filters.get('material_id'):
+        query = query.filter(item_model.material_id == filters['material_id'])
+    material_clause = _material_filter_clause(filters.get('material_code'))
+    if material_clause is not None:
+        query = query.filter(material_clause)
+    return query

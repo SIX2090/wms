@@ -15,7 +15,7 @@ for name in ('_stock_location_from_warehouse', 'resolve_inventory_warehouse_id',
 for name in ('_ledger_document_date_getters', '_ledger_document_date_map'):
     extract('app/services/ledger_references.py', name)
 for name in ('_report_detail_url', '_report_reference_info'):
-    extract('app/app.py', name)
+    extract('app/services/ledger_references.py', name)
 extract('app/services/warehouse_stock_service.py', 'apply_opening_balance')
 assignments = [node for node in trees['app/services/ledger_references.py'].body if isinstance(node, ast.Assign)
                and any(isinstance(target, ast.Name) and target.id == 'REPORT_REFERENCE_LINKS' for target in node.targets)]

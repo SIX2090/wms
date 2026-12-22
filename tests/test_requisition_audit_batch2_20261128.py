@@ -75,16 +75,16 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     for field in ("'contract_no'", "'project_name'", "'picker'", "'warehouse'", "'location'"):
         assert field in cols_body, f"_out_detail_columns missing {field}"
 
-    _, row_body = _get_func(APP_PY, "_out_detail_row")
+    _, row_body = _get_func(APP_PY.parent / "services/out_detail_report.py", "_out_detail_row")
     for key in ("'contract_no':", "'project_name':", "'picker':", "'warehouse':", "'location':"):
         assert key in row_body, f"_out_detail_row missing {key}"
 
-    _, query_body = _get_func(APP_PY, "_filtered_out_detail_query")
+    _, query_body = _get_func(APP_PY.parent / "services/out_detail_report.py", "_filtered_out_detail_query")
     assert "if filters.get('material_id'):" in query_body
     assert "_apply_header_or_item_contract_filters(" in query_body
     assert "item_level=True" in query_body
 
-    _, check_query_body = _get_func(APP_PY, "_filtered_check_query")
+    _, check_query_body = _get_func(APP_PY.parent / "services/stocktake_report_rows.py", "_filtered_check_query")
     assert "OutOrderItem" not in check_query_body, "_filtered_check_query must not touch OutOrderItem"
 
     _, filters_body = _get_func(APP_PY, "_build_report_filters")
@@ -92,7 +92,7 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     assert "report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES" in filters_body
 
     app_src = APP_PY.read_text(encoding="utf-8")
-    sort_seg = app_src[app_src.index("_OUT_DETAIL_SORT_MAP = {") : app_src.index("def _sql_order_by(")]
+    sort_seg = app_src[app_src.index("_OUT_DETAIL_SORT_MAP = {") : app_src.index("def _detail_unit_summary(")]
     assert "func.coalesce(func.nullif(OutOrder.business_type, ''), '领料单')" in sort_seg
     for key in ("'contract_no':", "'project_name':", "'picker':", "'warehouse':", "'location':"):
         assert key in sort_seg, f"_OUT_DETAIL_SORT_MAP missing {key}"
