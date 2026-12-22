@@ -273,13 +273,59 @@ class MobileAudit20261206FixTest {
     }
 
     @Test
+    fun scanWarehouseAndMaterialRecoverFromGatewayFailureWithoutChangingRequest() = kotlinx.coroutines.test.runTest {
+        server.enqueue(MockResponse().setResponseCode(502).setBody("Bad Gateway"))
+        server.enqueue(jsonOk("""{"items":[{"code":"WH-A","name":"一仓"}]}"""))
+        assertEquals("WH-A", repo.getWarehouses().getOrThrow().single().code)
+        server.enqueue(MockResponse().setResponseCode(502).setBody("Bad Gateway"))
+        server.enqueue(jsonOk("""{"code":"M001","name":"测试件","stock":4}"""))
+        assertEquals("M001", repo.getMaterialInfo("M001", "WH-A").getOrThrow().code)
+        assertEquals(4, server.requestCount)
+        repeat(2) {
+            val first = server.takeRequest()
+            val retry = server.takeRequest()
+            assertEquals("GET", retry.method)
+            assertEquals(first.path, retry.path)
+            assertEquals(first.getHeader("Authorization"), retry.getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun gatewayFailureCannotSendTheSameQueryAsAnotherAccount() = kotlinx.coroutines.test.runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                RetrofitClient.setSession(server.url("/").toString(), "other-token", 82)
+                return MockResponse().setResponseCode(502)
+            }
+        }
+        val result = repo.getEmployees(33)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("登录状态已变化"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun repeatedGatewayErrorsStopAndDoNotRetryBusinessRejections() = kotlinx.coroutines.test.runTest {
+        repeat(5) { server.enqueue(MockResponse().setResponseCode(502)) }
+        val failure = repo.getSuppliers().exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("稍后重试"))
+        assertEquals(5, server.requestCount)
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"msg":"请选择仓库"}"""))
+        assertTrue(repo.getDepartments().isFailure)
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test
     fun `MOB-AUD-03 入库502与504瞬态故障转入离线队列并保留原幂等键`() = runBlocking {
         for (code in listOf(502, 504)) {
             server.enqueue(MockResponse().setResponseCode(code).setBody("Bad Gateway"))
             val req = InboundRequest(lines = listOf(ScanLine("M001", 3.0)), warehouse = "WH-A", warehouseCode = "WH-A")
             val result = repo.submitInbound(req, "idem-5xx-$code")
             assertTrue("HTTP $code 应转离线队列，实际异常: ${result.exceptionOrNull()}", result.exceptionOrNull() is OfflineQueuedException)
+            val sent = server.takeRequest(1, TimeUnit.SECONDS)!!
+            assertEquals("POST", sent.method)
+            assertEquals("idem-5xx-$code", sent.getHeader("X-Idempotency-Key"))
         }
+        assertEquals(2, server.requestCount)
     }
 
     @Test

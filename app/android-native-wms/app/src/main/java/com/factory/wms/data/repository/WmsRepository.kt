@@ -655,7 +655,7 @@ class WmsRepository(
     suspend fun refreshProfileCapabilities(): Result<UserProfileData> {
         ensureSession()
         val generation = RetrofitClient.sessionSnapshot().generation
-        val result = safeCall { api.getProfile() }
+        val result = scanQuery { client -> client.getProfile() }
         result.getOrNull()?.let { profile ->
             withDataStoreFallback(Unit) {
                 context.dataStore.edit {
@@ -741,14 +741,17 @@ class WmsRepository(
         stockFilter: String? = null
     ): Result<StockQueryPageData> {
         return safeCall {
-            api.stockQuery(
-                warehouse = warehouse,
-                keyword = keyword?.takeIf { it.isNotBlank() },
-                page = page,
-                pageSize = pageSize,
-                sort = sort?.takeIf { it.isNotBlank() },
-                stockFilter = stockFilter?.takeIf { it.isNotBlank() }
-            )
+            val api = this.api
+            retryGatewayRead {
+                api.stockQuery(
+                    warehouse = warehouse,
+                    keyword = keyword?.takeIf { it.isNotBlank() },
+                    page = page,
+                    pageSize = pageSize,
+                    sort = sort?.takeIf { it.isNotBlank() },
+                    stockFilter = stockFilter?.takeIf { it.isNotBlank() }
+                )
+            }
         }
     }
 
@@ -829,7 +832,9 @@ class WmsRepository(
         } else null
         return try {
             // 网络优先：查库存要求实时准确，先请求后端（已选仓库时按仓库级口径），成功后再回写本地缓存
-            val response = RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)
+            val response = retryGatewayRead {
+                RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)
+            }
             val result = handleResponse<MaterialDto>(response)
             result.fold(
                 onSuccess = { dto ->
@@ -1350,7 +1355,7 @@ class WmsRepository(
 
     suspend fun getLocationOptions(warehouseCode: String): Result<LocationOptions> {
         return try {
-            val first = safeCall { api.getLocationOptions(warehouseCode, 1) }.getOrThrow()
+            val first = scanQuery { client -> client.getLocationOptions(warehouseCode, 1) }.getOrThrow()
             check(first.enabled != null && first.totalPages != null) { "库位配置响应不完整" }
             val expectedTotalPages = first.totalPages
             check(expectedTotalPages >= 0) { "库位分页数异常" }
@@ -1362,7 +1367,7 @@ class WmsRepository(
             var defaultLocation = first.defaultLocation?.takeIf { it.isNotBlank() }
             var last = first
             for (page in 2..expectedTotalPages) {
-                last = safeCall { api.getLocationOptions(warehouseCode, page) }.getOrThrow()
+                last = scanQuery { client -> client.getLocationOptions(warehouseCode, page) }.getOrThrow()
                 check(last.enabled != null && last.totalPages != null) { "库位配置响应不完整" }
                 check(last.totalPages <= expectedTotalPages) { "库位分页总数在拉取期间增加，请重试获取完整库位列表" }
                 if (defaultLocation == null && !last.defaultLocation.isNullOrBlank()) {
@@ -1394,7 +1399,7 @@ class WmsRepository(
         // baseUrl 为空会抛「服务器地址未配置」，token 缺失会让 401 拦截器误触发强制登出。
         // ensureSession 幂等，且 safeCall 全程兜底，重复调用零开销。
         ensureSession()
-        return safeCall { api.getWarehouses() }
+        return scanQuery { client -> client.getWarehouses() }
             .fold(
                 onSuccess = { data -> Result.success(data.items) },
                 onFailure = { Result.failure(it) }
@@ -1404,7 +1409,7 @@ class WmsRepository(
     /** 2026-09-12 领料部门下拉：启用部门列表 */
     suspend fun getDepartments(): Result<List<DepartmentDto>> {
         ensureSession()
-        return safeCall { api.getDepartments() }
+        return scanQuery { client -> client.getDepartments() }
             .fold(
                 onSuccess = { data -> Result.success(data.items) },
                 onFailure = { Result.failure(it) }
@@ -1414,7 +1419,7 @@ class WmsRepository(
     /** 2026-09-12 领料人下拉：员工列表，可选按部门过滤（选部门后联动） */
     suspend fun getEmployees(departmentId: Long? = null): Result<List<EmployeeDto>> {
         ensureSession()
-        return safeCall { api.getEmployees(departmentId) }
+        return scanQuery { client -> client.getEmployees(departmentId) }
             .fold(
                 onSuccess = { data -> Result.success(data.items) },
                 onFailure = { Result.failure(it) }
@@ -1424,7 +1429,7 @@ class WmsRepository(
     /** BUG-2026-09-18-008 入库供应商下拉（写入 InOrder.supplier_id，供日报供应商列归集） */
     suspend fun getSuppliers(): Result<List<SupplierDto>> {
         ensureSession()
-        return safeCall { api.getSuppliers() }
+        return scanQuery { client -> client.getSuppliers() }
             .fold(
                 onSuccess = { data -> Result.success(data.items) },
                 onFailure = { Result.failure(it) }
@@ -1434,7 +1439,7 @@ class WmsRepository(
     /** INV-BATCH-001-E：拉取某仓库进行中盘点单（盘点提交前必须先选单）。 */
     suspend fun loadPendingCheckOrders(warehouseCode: String): Result<List<CheckOrderDto>> {
         ensureSession()
-        return safeCall { api.listPendingCheckOrders(warehouseCode) }
+        return scanQuery { client -> client.listPendingCheckOrders(warehouseCode) }
             .fold(
                 onSuccess = { data -> Result.success(data.orders) },
                 onFailure = { Result.failure(it) }
@@ -1853,6 +1858,33 @@ class WmsRepository(
      */
     // T 必须 reified：内部要调用同为 `inline fun <reified T>` 的 handleResponse，
     // 非 reified 的 T 会报 "Cannot use 'T' as reified type parameter"（Release 编译失败）。
+    // 仅用于扫码资料的只读接口。固定首次调用的客户端，不能用新账号重发旧查询。
+    private suspend inline fun <reified T> scanQuery(
+        read: (WmsApiService) -> Response<ApiEnvelope<T>>
+    ): Result<T> = safeCall {
+        val client = api
+        retryGatewayRead { read(client) }
+    }
+
+    private suspend inline fun <T> retryGatewayRead(read: () -> Response<T>): Response<T> {
+        val generation = RetrofitClient.sessionSnapshot().generation
+        var response = read()
+        for (waitMs in longArrayOf(2_000, 5_000, 12_000, 23_000)) {
+            if (response.code() != 502 || response.raw().request.method != "GET") return response
+            response.errorBody()?.close()
+            kotlinx.coroutines.delay(waitMs)
+            if (generation != RetrofitClient.sessionSnapshot().generation) {
+                throw BusinessException("登录状态已变化，请重新查询")
+            }
+            response = read()
+        }
+        if (response.code() == 502) {
+            response.errorBody()?.close()
+            throw BusinessException("服务器暂时无法连接（502），请稍后重试查询")
+        }
+        return response
+    }
+
     private suspend inline fun <reified T> safeCall(
         onSuccessEnvelope: (ApiEnvelope<T>) -> Unit = {},
         block: () -> Response<ApiEnvelope<T>>
