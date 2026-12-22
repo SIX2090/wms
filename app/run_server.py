@@ -2,6 +2,7 @@ import atexit
 import logging
 import os
 import signal
+import subprocess
 import sys
 from datetime import datetime
 
@@ -15,7 +16,11 @@ from waitress import serve
 
 # Repair task: AUDIT-FULL-20261016-001-F01
 # 必须在导入app（含启动DDL/回填）之前取得运行锁，恢复期间不能启动写库。
-from runtime_guard import hold_server_database_lease, server_database_lease_active
+from runtime_guard import (
+    hold_server_database_lease,
+    release_server_database_lease,
+    server_database_lease_active,
+)
 from pathlib import Path
 from services.runtime_status import preflight_runtime_identity
 
@@ -146,12 +151,42 @@ def _github_auto_update_setting_enabled() -> bool:
         return False
 
 
+def _relaunch_after_startup_update(status: dict) -> None:
+    """实际拉取新代码后释放数据库租约并接力启动新版本进程，消除同进程混版运行。"""
+    if not status.get("deps_ok", True):
+        print(
+            f"[AUTO_UPDATE][警告] 代码已更新但依赖安装失败（{status.get('deps_error') or '未知原因'}），"
+            "仍将按新代码重新加载启动，由启动自检与依赖保护把关。",
+            flush=True,
+        )
+    print(
+        f"[AUTO_UPDATE] 检测到代码变更（{str(status.get('pre_sha') or '')[:10]} -> "
+        f"{str(status.get('post_sha') or '')[:10]}），释放运行锁并重新加载新版本服务...",
+        flush=True,
+    )
+    release_server_database_lease()
+    reloaded_env = os.environ.copy()
+    reloaded_env["WMS_SKIP_AUTO_UPDATE"] = "1"
+    reloaded_env["WMS_AUTO_UPDATE_RELOADED"] = "1"
+    cmd = [sys.executable, *sys.argv]
+    if os.name == "nt":
+        # Windows 上 os.execv 会使父进程立即退出导致计划任务/NSSM 误判停止；
+        # 改为释放租约后同步接力等待新版本子进程，保持单实例托管生命周期。
+        result = subprocess.run(cmd, env=reloaded_env)
+        sys.exit(result.returncode)
+    os.execve(sys.executable, cmd, reloaded_env)
+
+
 def _run_startup_auto_update():
     """AI-DEPLOY-F01 / AI-DEPLOY-F01-FIX-01: 可选的启动前 GitHub 更新。
 
     默认关闭；仅当系统设置「启动时自动从 GitHub 更新」开启时执行。
     任何步骤失败都不阻断 WMS 启动。WMS_SKIP_AUTO_UPDATE=1 可强制跳过。
+    实际拉取到新版本代码时自动释放租约并重载进程，确保全链路加载同一版本。
     """
+    if os.environ.get("WMS_AUTO_UPDATE_RELOADED", "").strip().lower() in ("1", "true", "yes", "on"):
+        print("[AUTO_UPDATE] 已处于更新后重载进程，跳过二次启动更新", flush=True)
+        return
     if os.environ.get("WMS_SKIP_AUTO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"):
         print("[AUTO_UPDATE] WMS_SKIP_AUTO_UPDATE=1, 跳过启动前自动更新", flush=True)
         return
@@ -170,6 +205,9 @@ def _run_startup_auto_update():
         # 自动更新失败不阻断 WMS 启动，用现有代码启动保证可用性
         print(f"[AUTO_UPDATE][警告] 自动更新异常（不阻断启动）: {e}", flush=True)
     print("=" * 60, flush=True)
+    status = getattr(auto_update, "LAST_UPDATE_STATUS", None)
+    if isinstance(status, dict) and status.get("updated"):
+        _relaunch_after_startup_update(status)
 
 
 def main():

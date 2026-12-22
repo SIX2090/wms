@@ -52,6 +52,7 @@ import com.factory.wms.data.api.DocumentOcrResult
 import com.factory.wms.data.api.RecognizeMaterialResult
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.ui.components.AiCaptureScaffold
+import com.factory.wms.ui.components.DecimalReviewDialog
 import com.factory.wms.ui.components.QuantityStepperButtonTopOffset
 import com.factory.wms.ui.components.WmsCard
 import com.factory.wms.ui.components.WmsEmptyState
@@ -595,6 +596,14 @@ fun DocumentOcrScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+    }
+
+    uiState.decimalReview?.let { prompt ->
+        DecimalReviewDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissDecimalReview() },
+            onConfirm = { viewModel.confirmDecimalReview() }
+        )
     }
 }
 

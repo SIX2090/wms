@@ -8,6 +8,9 @@ data class ApiEnvelope<T>(
     @SerializedName("msg") val msg: String?,
     @SerializedName("message") val message: String?,
     @SerializedName("data") val data: T?,
+    @SerializedName("code") val code: String? = null,
+    @SerializedName("confirmation") val confirmation: String? = null,
+    @SerializedName("action") val action: String? = null,
     val total: Int? = null,
     val truncated: Boolean? = null
 ) {
@@ -27,6 +30,22 @@ data class ApiEnvelope<T>(
     companion object {
         /** 提示消息最大长度（字符），超出部分截断并加 "..."。 */
         const val MAX_DISPLAY_MESSAGE_LENGTH: Int = 200
+
+        /** 清洗多行精度确认预览文本（去除 HTML 标签，保留完整逐行对比，上限 2000 字）。 */
+        internal fun sanitizeReviewMessage(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return trimmed
+            val noTags = Regex("<[^>]+>").replace(trimmed, "")
+            val decoded = noTags
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&")
+            val cleaned = Regex("<[^>]+>").replace(decoded, "")
+            return if (cleaned.length > 2000) cleaned.substring(0, 2000) + "..." else cleaned
+        }
 
         /**
          * 清洗后端返回的提示消息：

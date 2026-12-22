@@ -125,6 +125,11 @@ def review_paste_decimals(content, *, priced=True):
     return _review('粘贴明细', rows, 1, columns)
 
 
+def review_mobile_decimals(label, rows, columns, *, action='提交'):
+    """移动端/扫码入口复用的超两位小数核验（设备整台与空值校验由调用方先行完成）。"""
+    return _review(label, rows, 1, columns, action=action)
+
+
 def _review(label, rows, start, columns, *, action='导入'):
     fields = [(columns[key], key) for key in _FIELDS if columns.get(key) is not None]
     if not fields:
@@ -163,7 +168,7 @@ def _review(label, rows, start, columns, *, action='导入'):
         return None
     rule = '按两位小数和最低库存调整' if 'safety_stock' in columns else '四舍五入到两位'
     msg = f'「{label}」有 {len(changes)} 处将{rule}，确认后才{action}。'
-    response = jsonify(status='error', code='DECIMAL_REVIEW', confirmation=fingerprint, action=action,
+    response = jsonify(status='error', success=False, code='DECIMAL_REVIEW', confirmation=fingerprint, action=action,
                        msg=msg + '\n' + '\n'.join(changes))
     response.headers['X-WMS-Decimal-Review'] = '1'
     return response, 409

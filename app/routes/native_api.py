@@ -1102,6 +1102,15 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         parsed, error = parse_api_lines(payload)
         if error:
             return api_json_error(error)
+        from services.entry_precision import review_mobile_decimals
+        review = review_mobile_decimals(
+            '扫码入库',
+            [(line.get('quantity'), line.get('price')) for _, _, line in parsed],
+            {'quantity': 0, 'price': 1},
+            action='提交',
+        )
+        if review is not None:
+            return review
         evidence, evidence_error = _decode_evidence(payload)
         if evidence_error:
             return api_json_error(evidence_error, 400)
@@ -1401,6 +1410,15 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         parsed, error = parse_api_lines(payload)
         if error:
             return api_json_error(error)
+        from services.entry_precision import review_mobile_decimals
+        review = review_mobile_decimals(
+            '扫码出库',
+            [(line.get('quantity'), line.get('price')) for _, _, line in parsed],
+            {'quantity': 0, 'price': 1},
+            action='提交',
+        )
+        if review is not None:
+            return review
         warehouse, warehouse_error = resolve_request_warehouse(payload)
         if warehouse_error:
             return api_json_error(warehouse_error, 400)
@@ -1700,6 +1718,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                     existing_material_ids.add(existing_row.material_id)
                     frozen_by_material.setdefault(existing_row.material_id, existing_row.system_stock)
             locations_enabled = location_management_enabled()
+            staged_scan_lines = []
             for index, line in enumerate(lines, start=1):
                 code = _clean_text(line.get('material_code')) or _clean_text(line.get('code'))
                 # 盘点区域（可选；开启库位管理时必填）：分区盘点时按"物料+区域"分行
@@ -1727,7 +1746,21 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 except ValueError as error:
                     db.session.rollback()
                     return api_json_error(f'{material.code} {material.name}：{error}', 400)
-                actual_stock = round_to_2_decimals(parse_float_value(line.get('actual_stock'), 0))
+                staged_scan_lines.append((material, area, system_stock, line.get('actual_stock')))
+
+            from services.entry_precision import review_mobile_decimals
+            review = review_mobile_decimals(
+                '扫码盘点',
+                [(raw_actual,) for _, _, _, raw_actual in staged_scan_lines],
+                {'actual_stock': 0},
+                action='提交',
+            )
+            if review is not None:
+                db.session.rollback()
+                return review
+
+            for material, area, system_stock, raw_actual in staged_scan_lines:
+                actual_stock = round_to_2_decimals(parse_float_value(raw_actual, 0))
                 db.session.add(InventoryCheckScanItem(
                     check_scan_id=check.id,
                     material_id=material.id,
@@ -4052,6 +4085,21 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             db.session.rollback()
             return api_json_error('数量或单价无效，或金额超出可处理范围', 400)
 
+        from services.entry_precision import review_mobile_decimals
+        edit_review_row = [
+            payload.get('quantity') if ('quantity' in payload and raw_quantity_for_compare != float(opening.quantity or 0)) else None,
+            payload.get('price') if ('price' in payload and prices_visible and raw_price_for_compare != float(opening.price or 0)) else None,
+        ]
+        edit_review = review_mobile_decimals(
+            '修改期初库存',
+            [edit_review_row],
+            {'stock': 0, 'price': 1},
+            action='保存',
+        )
+        if edit_review is not None:
+            db.session.rollback()
+            return edit_review
+
         try:
             checked = _opening_stock_preserve_validated_line(opening, {
                 'line_id': opening.id, '_raw_quantity': raw_quantity_for_compare,
@@ -4134,7 +4182,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             price_dimension_enabled = native_api_bindings().price_dimension_enabled
             _begin_legacy_opening_write()
             prices_visible = price_dimension_enabled()
-            saved = []
+            staged_opening = []
             for index, line in enumerate(lines, start=1):
                 if not isinstance(line, dict):
                     db.session.rollback()
@@ -4160,17 +4208,35 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 except ValueError as error:
                     db.session.rollback()
                     return api_json_error(f'{material.code} {material.name}：{error}', 400)
-                quantity = normalize_stock_quantity(quantity)
+                raw_price = line.get('price') if prices_visible else None
+                if raw_price is not None and not (isinstance(raw_price, str) and not raw_price.strip()):
+                    if parse_float_value(raw_price, None) is None:
+                        raise ValueError(f'第 {index} 行单价必须是大于等于 0 的有限数字')
+                staged_opening.append((code, material, raw_qty, quantity, raw_price, line))
+
+            from services.entry_precision import review_mobile_decimals
+            opening_review = review_mobile_decimals(
+                '期初建账',
+                [(raw_qty, raw_price if prices_visible else None) for _, _, raw_qty, _, raw_price, _ in staged_opening],
+                {'stock': 0, 'price': 1} if prices_visible else {'stock': 0},
+                action='保存',
+            )
+            if opening_review is not None:
+                db.session.rollback()
+                return opening_review
+
+            saved = []
+            for code, material, _raw_qty, raw_quantity_num, raw_price, line in staged_opening:
+                quantity = normalize_stock_quantity(raw_quantity_num)
                 opening, compat_doc, effective_date = _resolve_legacy_opening(
                     material, warehouse, payload.get('date'), generate_order_no)
-                raw_price = line.get('price') if prices_visible else None
                 if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
                     base_price = opening.price if opening is not None else material.price
                     price = parse_float_value(base_price or 0, None)
                 else:
                     price = parse_float_value(raw_price, None)
                 if price is None:
-                    raise ValueError(f'第 {index} 行单价必须是大于等于 0 的有限数字')
+                    raise ValueError('单价必须是大于等于 0 的有限数字')
                 price = round_to_2_decimals(price)
                 amount = round_money_product(quantity, price)
                 remark = (line.get('remark') or '').strip() or None
@@ -4335,11 +4401,19 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                     else:
                         unmatched.append(code or '(空)')
                         continue
+                from services.device_quantities import check_device_quantity
+                try:
+                    check_device_quantity(material, line.quantity)
+                except ValueError as error:
+                    db.session.rollback()
+                    return api_json_error(f'{material.code} {material.name}：{error}', 400)
                 price = round_to_2_decimals(
                     line.price if line.price is not None else (material.price or 0)
                 )
                 matched.append({
                     'material': material,
+                    'raw_quantity': line.quantity,
+                    'raw_price': line.price,
                     'quantity': round_to_2_decimals(line.quantity),
                     'price': price,
                 })
@@ -4353,6 +4427,16 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             if not matched:
                 db.session.rollback()
                 return api_json_error('没有可生成草稿的有效物料行', 400)
+            from services.entry_precision import review_mobile_decimals
+            draft_review = review_mobile_decimals(
+                '识别入库草稿',
+                [(row['raw_quantity'], row['raw_price']) for row in matched],
+                {'quantity': 0, 'price': 1},
+                action='提交',
+            )
+            if draft_review is not None:
+                db.session.rollback()
+                return draft_review
 
             # 仓库必填：优先用传入值，否则自动带默认仓库
             warehouse_code = (req.warehouse_code or req.warehouse or '').strip()
@@ -4693,11 +4777,16 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
 
         try:
             from services.device_quantities import check_device_quantity
+            from services.entry_precision import review_mobile_decimals
             try:
                 check_device_quantity(material, quantity)
             except ValueError as error:
                 db.session.rollback()
                 return api_json_error(f'{material.code} {material.name}：{error}', 400)
+            voice_review = review_mobile_decimals('语音出库草稿', [[quantity]], {'quantity': 0}, action='提交')
+            if voice_review is not None:
+                db.session.rollback()
+                return voice_review
             qty = round_to_2_decimals(quantity)
             price = round_to_2_decimals(material.price or 0)
             order = OutOrder(

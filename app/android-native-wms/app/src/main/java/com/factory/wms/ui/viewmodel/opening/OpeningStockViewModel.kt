@@ -12,6 +12,7 @@ import com.factory.wms.data.model.QuantityDraft
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.data.repository.WmsRepository
 import com.factory.wms.ui.viewmodel.scan.MATERIAL_PENDING
+import com.factory.wms.ui.components.DecimalReviewPrompt
 import com.factory.wms.ui.viewmodel.scan.scanMaterialWarning
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -68,10 +69,26 @@ data class OpeningStockUiState(
     /** 正在编辑的明细行（弹窗） */
     val editingItem: OpeningStockDto? = null,
     /** 编辑提交中（禁用确认按钮，防重复提交） */
-    val updating: Boolean = false
+    val updating: Boolean = false,
+    /** 超两位小数核对弹窗状态（服务端 409 DECIMAL_REVIEW） */
+    val decimalReview: DecimalReviewPrompt? = null
 )
 
 class OpeningStockViewModel(application: Application) : AndroidViewModel(application) {
+    private var pendingDecimalRetry: ((String) -> Unit)? = null
+
+    fun dismissDecimalReview() {
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+    }
+
+    fun confirmDecimalReview() {
+        val prompt = _uiState.value.decimalReview ?: return
+        val retry = pendingDecimalRetry ?: return
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+        retry(prompt.confirmation)
+    }
 
     private val repository = WmsRepository(application)
 
@@ -487,7 +504,7 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
      * 成功后重新拉一次列表——差额调整会影响其他行的侧写（金额/流水），
      * 本地 patch 容易与服务端口径漂移，重拉最稳。
      */
-    fun submitEdit(newQuantity: Double, newPrice: Double?) {
+    fun submitEdit(newQuantity: Double, newPrice: Double?, decimalConfirmation: String? = null) {
         val state = _uiState.value
         val item = state.editingItem ?: return
         val lineId = item.id ?: return
@@ -516,7 +533,8 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
                     quantity = newQuantity,
                     price = if (item.showPrice) newPrice else null,
                     revision = item.revision
-                )
+                ),
+                decimalConfirmation = decimalConfirmation
             ).fold(
                 onSuccess = { result ->
                     _uiState.value = _uiState.value.copy(
@@ -528,11 +546,19 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
                     repository.acknowledgeNativeWrite("opening_stock_edit:$lineId")
                 },
                 onFailure = { e ->
-                    // 失败保留弹窗，用户可直接改了重试，不用重新找这一行
-                    _uiState.value = _uiState.value.copy(
-                        updating = false,
-                        error = e.message ?: "更新失败"
-                    )
+                    if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submitEdit(newQuantity, newPrice, token) }
+                        _uiState.value = _uiState.value.copy(
+                            updating = false,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
+                    } else {
+                        // 失败保留弹窗，用户可直接改了重试，不用重新找这一行
+                        _uiState.value = _uiState.value.copy(
+                            updating = false,
+                            error = e.message ?: "更新失败"
+                        )
+                    }
                 }
             )
         }
@@ -560,7 +586,7 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun submit() {
+    fun submit(decimalConfirmation: String? = null) {
         val state = _uiState.value
         val bad = state.lines.firstOrNull { state.materialWarnings[it.materialCode]?.let { warning -> warning != MATERIAL_PENDING } == true }
         if (bad != null) {
@@ -592,7 +618,7 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
         )
         viewModelScope.launch {
             _uiState.value = state.copy(isLoading = true, error = null)
-            val result = repository.submitOpeningStock(request)
+            val result = repository.submitOpeningStock(request, decimalConfirmation)
             result.fold(
                 onSuccess = { msg ->
                     _uiState.value = _uiState.value.copy(
@@ -605,10 +631,18 @@ class OpeningStockViewModel(application: Application) : AndroidViewModel(applica
                     repository.acknowledgeNativeWrite("opening_stock")
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = e.message
-                    )
+                    if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submit(token) }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
+                    } else {
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            error = e.message
+                        )
+                    }
                 }
             )
         }

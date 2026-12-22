@@ -162,13 +162,20 @@ class WmsRepository(
          * 现场看到"网络错误"却反复重试（其实网络正常，是业务前置条件未满足）。
          * 用独立类型标记，外层 catch 原样放行、不再加"网络错误"前缀。
          */
-        class BusinessException(message: String) : Exception(message) {
+        open class BusinessException(message: String) : Exception(message) {
             var safeToEdit: Boolean = false
 
             constructor(message: String, safeToEdit: Boolean) : this(message) {
                 this.safeToEdit = safeToEdit
             }
         }
+
+        /** 仅由服务端 409 + X-WMS-Decimal-Review: 1 + code=DECIMAL_REVIEW 触发的小数核对异常，绝不与其它 409 混淆。 */
+        class DecimalReviewException(
+            val confirmation: String,
+            val actionLabel: String,
+            message: String
+        ) : BusinessException(message, safeToEdit = true)
 
         /**
          * AI-MOB-OFFLINE-01：网络不可用但**已成功暂存到离线队列**。
@@ -1048,7 +1055,11 @@ class WmsRepository(
         } finally { gate.leaveBusiness() }
     }
 
-    suspend fun submitInbound(request: InboundRequest, requestId: String = newRequestId()): Result<SubmitResult> {
+    suspend fun submitInbound(
+        request: InboundRequest,
+        requestId: String = newRequestId(),
+        decimalConfirmation: String? = null
+    ): Result<SubmitResult> {
         val delivery = SubmissionDelivery()
         return submitWithOfflineFallback(
             operationType = PendingOperationEntity.TYPE_INBOUND,
@@ -1057,10 +1068,15 @@ class WmsRepository(
             lineCount = request.lines.size,
             label = "入库",
             requestId = requestId, delivery = delivery
-        ) { api, requestId -> api.submitInbound(requestId, request, delivery) }
+        ) { api, requestId -> api.submitInbound(requestId, request, delivery, decimalConfirmation) }
     }
 
-    suspend fun submitOutbound(request: OutboundRequest, requestId: String = newRequestId(), replay: Boolean = false): Result<SubmitResult> {
+    suspend fun submitOutbound(
+        request: OutboundRequest,
+        requestId: String = newRequestId(),
+        replay: Boolean = false,
+        decimalConfirmation: String? = null
+    ): Result<SubmitResult> {
         val delivery = SubmissionDelivery()
         return submitWithOfflineFallback(
             operationType = PendingOperationEntity.TYPE_OUTBOUND,
@@ -1075,7 +1091,7 @@ class WmsRepository(
             if (!replay && !delivery.mayHaveReachedServer) {
                 handleResponse<OutboundPreflightResult>(api.preflightOutbound(request)).getOrThrow()
             }
-            api.submitOutbound(requestId, request, delivery)
+            api.submitOutbound(requestId, request, delivery, decimalConfirmation)
         }
     }
 
@@ -1088,11 +1104,12 @@ class WmsRepository(
 
     suspend fun createOutboundQrDraft(
         request: OutboundRequest,
-        requestId: String = newRequestId()
+        requestId: String = newRequestId(),
+        decimalConfirmation: String? = null
     ): Result<OutboundQrDraftResult> {
         ensureSession()
         return safeCall {
-            api.createOutboundQrDraft(requestId, request)
+            api.createOutboundQrDraft(requestId, request, decimalConfirmation)
         }
     }
 
@@ -1117,13 +1134,17 @@ class WmsRepository(
         }
     }
 
-    suspend fun submitStocktake(request: StocktakeRequest, requestId: String? = null): Result<SubmitResult> =
+    suspend fun submitStocktake(
+        request: StocktakeRequest,
+        requestId: String? = null,
+        decimalConfirmation: String? = null
+    ): Result<SubmitResult> =
         nativeWrite("stocktake", request, requestId) { session, id, json ->
             val frozen = com.factory.wms.data.api.WmsGson.instance.fromJson(json, StocktakeRequest::class.java)
             val delivery = SubmissionDelivery()
             submitWithOfflineFallback(PendingOperationEntity.TYPE_STOCKTAKE, frozen,
                 frozen.warehouseCode ?: frozen.warehouse, frozen.lines.size, "盘点", id, session, delivery) { api, key ->
-                api.submitStocktake(key, frozen, delivery)
+                api.submitStocktake(key, frozen, delivery, decimalConfirmation)
             }
         }
 
@@ -1703,18 +1724,27 @@ class WmsRepository(
      */
     suspend fun updateOpeningStock(
         lineId: Int,
-        request: OpeningStockUpdateRequest
+        request: OpeningStockUpdateRequest,
+        decimalConfirmation: String? = null
     ): Result<OpeningStockUpdateResult> {
         return nativeWrite("opening_stock_edit:$lineId", request) { session, id, json ->
             safeCall { RetrofitClient.apiServiceFor(session).updateOpeningStock(id, lineId,
-                com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockUpdateRequest::class.java)) }
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockUpdateRequest::class.java),
+                decimalConfirmation) }
         }
     }
 
-    suspend fun submitOpeningStock(request: OpeningStockRequest): Result<String> {
+    suspend fun submitOpeningStock(
+        request: OpeningStockRequest,
+        decimalConfirmation: String? = null
+    ): Result<String> {
         return nativeWrite("opening_stock", request) { session, id, json ->
         try {
-            val response = RetrofitClient.apiServiceFor(session).submitOpeningStock(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockRequest::class.java))
+            val response = RetrofitClient.apiServiceFor(session).submitOpeningStock(
+                id,
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, OpeningStockRequest::class.java),
+                decimalConfirmation
+            )
             val result = handleResponse<SubmitResult>(response)
             result.fold(
                 onSuccess = {
@@ -1742,9 +1772,16 @@ class WmsRepository(
         }
     }
 
-    suspend fun createInboundDraft(request: InboundDraftRequest): Result<InboundDraftResult> {
+    suspend fun createInboundDraft(
+        request: InboundDraftRequest,
+        decimalConfirmation: String? = null
+    ): Result<InboundDraftResult> {
         return nativeWrite("inbound_draft", request) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).createInboundDraft(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, InboundDraftRequest::class.java)) }
+            safeCall { RetrofitClient.apiServiceFor(session).createInboundDraft(
+                id,
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, InboundDraftRequest::class.java),
+                decimalConfirmation
+            ) }
         }
     }
 
@@ -1754,9 +1791,16 @@ class WmsRepository(
      * dry_run=true 只解析匹配（消歧）；dry_run=false 用确认的物料+数量建草稿。
      * 走 safeCall 统一错误映射 + 幂等键，避免网络重试重复建单。
      */
-    suspend fun createVoiceOutDraft(request: VoiceOutDraftRequest): Result<VoiceOutDraftResult> {
+    suspend fun createVoiceOutDraft(
+        request: VoiceOutDraftRequest,
+        decimalConfirmation: String? = null
+    ): Result<VoiceOutDraftResult> {
         return nativeWrite("voice_out_draft:${request.dryRun}", request) { session, id, json ->
-            safeCall { RetrofitClient.apiServiceFor(session).voiceOutDraft(id, com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java)) }
+            safeCall { RetrofitClient.apiServiceFor(session).voiceOutDraft(
+                id,
+                com.factory.wms.data.api.WmsGson.instance.fromJson(json, VoiceOutDraftRequest::class.java),
+                decimalConfirmation
+            ) }
         }
     }
 
@@ -1933,10 +1977,26 @@ class WmsRepository(
                 Result.failure(BusinessException(envelope?.displayMessage() ?: "请求失败"))
             }
         } else {
-            val errorMsg = try {
-                val errorBody = response.errorBody()?.string()
-                com.factory.wms.data.api.WmsGson.instance.fromJson(errorBody, ApiEnvelope::class.java)?.displayMessage()
+            val errorBody = try { response.errorBody()?.string() } catch (_: Exception) { null }
+            val parsedEnvelope = try {
+                com.factory.wms.data.api.WmsGson.instance.fromJson(errorBody, ApiEnvelope::class.java)
             } catch (_: Exception) { null }
+            val reviewHeader = response.headers()["X-WMS-Decimal-Review"]
+            val confirmToken = parsedEnvelope?.confirmation?.trim().orEmpty()
+            if (response.code() == 409 && reviewHeader == "1" &&
+                parsedEnvelope?.code == "DECIMAL_REVIEW" && confirmToken.isNotEmpty()
+            ) {
+                val actionLabel = parsedEnvelope.action?.trim().takeUnless { it.isNullOrEmpty() } ?: "提交"
+                val rawReviewMsg = parsedEnvelope.message ?: parsedEnvelope.msg ?: "有数值将按两位小数四舍五入，请确认"
+                return Result.failure(
+                    DecimalReviewException(
+                        confirmation = confirmToken,
+                        actionLabel = actionLabel,
+                        message = ApiEnvelope.sanitizeReviewMessage(rawReviewMsg)
+                    )
+                )
+            }
+            val errorMsg = parsedEnvelope?.displayMessage()
             Result.failure(BusinessException(errorMsg ?: "请求失败 (${response.code()})",
                 safeToEdit = response.code() in listOf(400, 404, 422)))
         }

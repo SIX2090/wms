@@ -69,6 +69,20 @@ def hold_server_database_lease(environ):
         _server_lease = (os.getpid(), lease, target)
 
 
+def release_server_database_lease():
+    """显式释放当前进程持有的 SQLite 独占运行锁（用于启动更新后安全接力重载）。"""
+    global _server_lease
+    lease_info = _server_lease
+    _server_lease = None
+    if lease_info is not None:
+        handle = lease_info[1]
+        try:
+            if not handle.closed:
+                handle.close()
+        except OSError:
+            pass
+
+
 def server_database_path(environ):
     """按Flask SQLite相对路径语义定位；测试内存库、非SQLite不取文件锁。"""
     if environ.get('FLASK_ENV') == 'testing':

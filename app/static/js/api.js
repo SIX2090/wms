@@ -173,7 +173,7 @@
         }
         var requestPromise = fetch(url, fetchOpts);
         // 只对后端明确标记的、尚未写入的预览请求确认。沿用原文件和幂等键。
-        if (method === 'POST') {
+        if (method === 'POST' || method === 'PUT') {
             requestPromise = requestPromise.then(async function(response) {
                 if (response.status !== 409 || response.headers?.get?.('X-WMS-Decimal-Review') !== '1') return response;
                 const preview = await response.clone().json();

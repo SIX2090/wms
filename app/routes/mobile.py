@@ -650,10 +650,14 @@ def register_mobile_routes(
         try:
             if mode == 'in':
                 from services.device_quantities import check_device_quantity
+                from services.entry_precision import review_mobile_decimals
                 try:
                     check_device_quantity(material, data.get('quantity'))
                 except ValueError as error:
                     return jsonify(status='error', success=False, msg=str(error)), 400
+                review = review_mobile_decimals('手机扫码入库', [[data.get('quantity')]], {'quantity': 0}, action='提交')
+                if review is not None:
+                    return review
                 quantity = round_to_2_decimals(parse_float_value(data.get('quantity'), 0))
                 if quantity <= 0:
                     return jsonify({'status': 'error', 'success': False, 'msg': '入库数量必须大于0'}), 400
@@ -712,10 +716,14 @@ def register_mobile_routes(
 
             if mode == 'out':
                 from services.device_quantities import check_device_quantity
+                from services.entry_precision import review_mobile_decimals
                 try:
                     check_device_quantity(material, data.get('quantity'))
                 except ValueError as error:
                     return jsonify(status='error', success=False, msg=str(error)), 400
+                review = review_mobile_decimals('手机扫码出库', [[data.get('quantity')]], {'quantity': 0}, action='提交')
+                if review is not None:
+                    return review
                 quantity = round_to_2_decimals(parse_float_value(data.get('quantity'), 0))
                 if quantity <= 0:
                     return jsonify({'status': 'error', 'success': False, 'msg': '出库数量必须大于0'}), 400
@@ -833,10 +841,14 @@ def register_mobile_routes(
                 except (ValueError, TypeError):
                     return jsonify({'status': 'error', 'success': False, 'msg': '实际库存必须是有限数字且不能为负数'}), 400
                 from services.device_quantities import check_device_quantity
+                from services.entry_precision import review_mobile_decimals
                 try:
                     check_device_quantity(material, actual_raw)
                 except ValueError as error:
                     return jsonify(status='error', success=False, msg=str(error)), 400
+                review = review_mobile_decimals('手机扫码盘点', [[actual_raw]], {'actual_stock': 0}, action='提交')
+                if review is not None:
+                    return review
                 actual_stock = round_to_2_decimals(parse_float_value(actual_raw, 0))
                 # INV-BATCH-001-E / BUG-2026-09-04-005：盘点强制选单。必须先选择
                 # PC 端进行中的盘点单（check_id=InventoryCheck.id），本次盘点结果
@@ -1125,6 +1137,14 @@ def register_mobile_routes(
             if error or round_to_2_decimals(line.quantity) <= 0:
                 return jsonify(status='error', success=False, msg=error or f'第 {idx} 行数量四舍五入后必须大于零'), 400
             resolved.append((material, line))
+
+        from services.entry_precision import review_mobile_decimals
+        priced = price_dimension_enabled()
+        review_rows = [(line.quantity, line.price if priced else None) for _, line in resolved]
+        review_cols = {'quantity': 0, 'price': 1} if priced else {'quantity': 0}
+        review = review_mobile_decimals('手机批量扫码', review_rows, review_cols, action='提交')
+        if review is not None:
+            return review
 
         actor = current_user if current_user.is_authenticated else get_bearer_user()
 

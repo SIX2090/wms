@@ -10,6 +10,7 @@ import com.factory.wms.data.model.InboundDraftRequest
 import com.factory.wms.data.model.InboundDraftResult
 import com.factory.wms.data.model.WarehouseDto
 import com.factory.wms.data.repository.WmsRepository
+import com.factory.wms.ui.components.DecimalReviewPrompt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,10 +38,25 @@ data class AiUiState(
     // FEATURE-2026-10-08-EXCEL：OCR 结果导出 Excel
     val isExportingExcel: Boolean = false,
     val excelExportedPath: String? = null,
-    val excelExportedName: String? = null
+    val excelExportedName: String? = null,
+    val decimalReview: DecimalReviewPrompt? = null
 )
 
 class AiViewModel(application: Application) : AndroidViewModel(application) {
+    private var pendingDecimalRetry: ((String) -> Unit)? = null
+
+    fun dismissDecimalReview() {
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+    }
+
+    fun confirmDecimalReview() {
+        val prompt = _uiState.value.decimalReview ?: return
+        val retry = pendingDecimalRetry ?: return
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+        retry(prompt.confirmation)
+    }
 
     private val repository = WmsRepository(application)
 
@@ -195,7 +211,12 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(selectedWarehouse = warehouse)
     }
 
-    fun submitInboundDraft(businessType: String, remark: String? = null, autoCreateMaterial: Boolean = false) {
+    fun submitInboundDraft(
+        businessType: String,
+        remark: String? = null,
+        autoCreateMaterial: Boolean = false,
+        decimalConfirmation: String? = null
+    ) {
         if (_uiState.value.draftSubmitting) return
         val ocr = _uiState.value.ocrResult ?: run {
             _uiState.value = _uiState.value.copy(error = "请先识别单据")
@@ -252,7 +273,7 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
         val owner = RetrofitClient.sessionSnapshot()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(draftSubmitting = true, error = null)
-            val result = repository.createInboundDraft(request)
+            val result = repository.createInboundDraft(request, decimalConfirmation)
             if (owner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             _uiState.value = _uiState.value.copy(draftSubmitting = false)
             result.fold(
@@ -261,7 +282,14 @@ class AiViewModel(application: Application) : AndroidViewModel(application) {
                     repository.acknowledgeNativeWrite("inbound_draft")
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(error = e.message)
+                    if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submitInboundDraft(businessType, remark, autoCreateMaterial, token) }
+                        _uiState.value = _uiState.value.copy(
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
+                    } else {
+                        _uiState.value = _uiState.value.copy(error = e.message)
+                    }
                 }
             )
         }

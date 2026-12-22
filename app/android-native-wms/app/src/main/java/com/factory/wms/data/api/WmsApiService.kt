@@ -67,7 +67,8 @@ interface WmsApiService {
     suspend fun submitInbound(
         @Header("X-Idempotency-Key") requestId: String,
         @Body request: InboundRequest,
-        @Tag delivery: SubmissionDelivery? = null
+        @Tag delivery: SubmissionDelivery? = null,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     @POST("api/outbound/preflight")
@@ -79,7 +80,8 @@ interface WmsApiService {
     suspend fun submitOutbound(
         @Header("X-Idempotency-Key") requestId: String,
         @Body request: OutboundRequest,
-        @Tag delivery: SubmissionDelivery? = null
+        @Tag delivery: SubmissionDelivery? = null,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     @GET("api/mobile/outbound_qr_config")
@@ -88,7 +90,8 @@ interface WmsApiService {
     @POST("api/outbound/qr_draft")
     suspend fun createOutboundQrDraft(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: OutboundRequest
+        @Body request: OutboundRequest,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<OutboundQrDraftResult>>
 
     @GET("api/outbound/qr_status/{orderId}")
@@ -110,7 +113,8 @@ interface WmsApiService {
     suspend fun submitStocktake(
         @Header("X-Idempotency-Key") requestId: String,
         @Body request: StocktakeRequest,
-        @Tag delivery: SubmissionDelivery? = null
+        @Tag delivery: SubmissionDelivery? = null,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     /** INV-BATCH-001-E：某仓库进行中盘点单列表（盘点提交前必须先选单） */
@@ -294,7 +298,8 @@ interface WmsApiService {
     @POST("api/opening_stock")
     suspend fun submitOpeningStock(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: OpeningStockRequest
+        @Body request: OpeningStockRequest,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<SubmitResult>>
 
     /**
@@ -307,13 +312,15 @@ interface WmsApiService {
     suspend fun updateOpeningStock(
         @Header("X-Idempotency-Key") requestId: String,
         @Path("lineId") lineId: Int,
-        @Body request: OpeningStockUpdateRequest
+        @Body request: OpeningStockUpdateRequest,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<OpeningStockUpdateResult>>
 
     @POST("api/mobile/inbound_draft")
     suspend fun createInboundDraft(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: InboundDraftRequest
+        @Body request: InboundDraftRequest,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<InboundDraftResult>>
 
     /**
@@ -346,7 +353,8 @@ interface WmsApiService {
     @POST("api/mobile/voice_out_draft")
     suspend fun voiceOutDraft(
         @Header("X-Idempotency-Key") requestId: String,
-        @Body request: VoiceOutDraftRequest
+        @Body request: VoiceOutDraftRequest,
+        @Header("X-WMS-Decimal-Confirmation") decimalConfirmation: String? = null
     ): Response<ApiEnvelope<VoiceOutDraftResult>>
 
     @GET("api/mobile/dashboard")

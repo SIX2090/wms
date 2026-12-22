@@ -495,7 +495,18 @@ def test_scan_draft_two_places_after_equipment_check(client, mode, model, raw, u
         if expected is None:
             assert result.status_code == 400 and not rows, result.json
         else:
-            assert result.status_code == 200 and len(rows) == 1, result.json
+            # BUG-2026-12-22-019：超两位小数首次提交返回 409 DECIMAL_REVIEW 预览且不落库，确认后落库
+            assert result.status_code == 409 and result.headers.get("X-WMS-Decimal-Review") == "1"
+            assert result.json["code"] == "DECIMAL_REVIEW" and not rows
+            confirmed = client.post(
+                "/mobile/api/scan_batch_draft",
+                json={"mode": mode, "warehouse": "默认仓",
+                      "lines": [{"material_code": "ROUND", "quantity": raw, "price": 1.005}]},
+                headers={"X-WMS-Decimal-Confirmation": result.json["confirmation"]},
+            )
+            assert confirmed.status_code == 200, confirmed.json
+            rows = getattr(app_module, model).query.all()
+            assert len(rows) == 1
             item, = rows[0].items
             assert (item.quantity, item.price, float(item.amount)) == (expected, 1.01, 1.02)
             assert rows[0].status == "pending"

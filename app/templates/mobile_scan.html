@@ -790,7 +790,7 @@
                     ((error && (error.msg || error.message)) || '') + '请核对原单和待确认列表，勿重复建单。', 'error');
                 return;
             }
-            if ([400, 403, 404, 422].includes(error && error.status)) pendingBatchRequestId = null;
+            if ([400, 403, 404, 422].includes(error && error.status) || (error && error.code === 'IMPORT_CANCELLED')) pendingBatchRequestId = null;
             setStatus((error && (error.msg || error.message)) || '批量提交失败，明细已保留', 'error');
         }).finally(function() {
             batchSubmitting = false;
@@ -1118,6 +1118,7 @@
                     if (mode === 'check') refreshCheckProgress();
                 })
                 .catch(function(error) {
+                    if (error && error.code === 'IMPORT_CANCELLED') pendingScanRequestId = null;
                     setStatus((error && (error.msg || error.message)) || '提交失败', 'error');
                 })
                 .finally(function() {

@@ -43,6 +43,7 @@ import com.factory.wms.data.model.OpeningStockLine
 import com.factory.wms.data.model.QuantityDraft
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.WarehouseDto
+import com.factory.wms.ui.components.DecimalReviewDialog
 import com.factory.wms.ui.components.ScannerDialog
 import com.factory.wms.ui.components.QuantityStepperButtonTopOffset
 import com.factory.wms.ui.components.QuantityStepperSupportingText
@@ -839,6 +840,14 @@ fun OpeningStockScreen(
             dismissButton = {
                 TextButton(onClick = { showSubmitConfirm = false }) { Text("取消") }
             }
+        )
+    }
+
+    uiState.decimalReview?.let { prompt ->
+        DecimalReviewDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissDecimalReview() },
+            onConfirm = { viewModel.confirmDecimalReview() }
         )
     }
 }

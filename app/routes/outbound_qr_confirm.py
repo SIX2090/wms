@@ -176,6 +176,12 @@ def register_outbound_qr_confirm_routes(app, *, bindings: NativeApiBindings):
         if error:
             return api_json_error(error, 400)
 
+        from services.entry_precision import review_mobile_decimals
+        review_rows = [(line.get('quantity'), line.get('price')) for _, _, line in parsed]
+        review = review_mobile_decimals('扫码确认出库', review_rows, {'quantity': 0, 'price': 1}, action='提交')
+        if review is not None:
+            return review
+
         warehouse, warehouse_error = resolve_request_warehouse(payload)
         if warehouse_error:
             return api_json_error(warehouse_error, 400)

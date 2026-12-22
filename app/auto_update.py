@@ -49,6 +49,13 @@ PIP_REQUIRE_HASHES = os.environ.get("WMS_PIP_REQUIRE_HASHES", "0").strip().lower
 _GIT_EXE: str | None = None
 GIT_PROBE_TIMEOUT = 10
 GIT_COMMAND_TIMEOUT = 120
+LAST_UPDATE_STATUS: dict[str, object] = {
+    "updated": False,
+    "pre_sha": "",
+    "post_sha": "",
+    "deps_ok": True,
+    "deps_error": "",
+}
 
 
 # F3.13：auto_update.log 轮转——单文件超 2MB 时滚动为 .1（覆盖旧的 .1），
@@ -224,11 +231,11 @@ def backup_database() -> bool:
         return False
 
 
-def pip_install(python_exe: str) -> None:
-    """更新 Python 依赖，优先离线 wheelhouse，失败不阻断。"""
+def pip_install(python_exe: str) -> bool:
+    """更新 Python 依赖，优先离线 wheelhouse，返回是否成功（失败不阻断单步调用）。"""
     req = APP_DIR / "requirements.txt"
     if not req.exists():
-        return
+        return True
     wheelhouse = ROOT_DIR / "wheelhouse"
     if wheelhouse.exists():
         cmd = [
@@ -260,8 +267,14 @@ def pip_install(python_exe: str) -> None:
     if result.returncode == 0:
         log("依赖更新完成")
         log_pip_versions(python_exe)
-    else:
-        log(f"[警告] 依赖更新失败（不阻断启动）: {result.stderr.strip()[:500]}")
+        return True
+    err_detail = result.stderr.strip()[:500]
+    status_sink = globals().get("LAST_UPDATE_STATUS")
+    if isinstance(status_sink, dict):
+        status_sink["deps_ok"] = False
+        status_sink["deps_error"] = err_detail
+    log(f"[警告] 依赖更新失败（不阻断启动）: {err_detail}")
+    return False
 
 
 def count_commits(rev_range: str) -> tuple[bool, int, str]:
@@ -362,6 +375,16 @@ def stash_tracked_changes() -> tuple[bool, str, str | None]:
 
 
 def main() -> int:
+    status_sink = globals().get("LAST_UPDATE_STATUS")
+    if isinstance(status_sink, dict):
+        status_sink.clear()
+        status_sink.update({
+            "updated": False,
+            "pre_sha": "",
+            "post_sha": "",
+            "deps_ok": True,
+            "deps_error": "",
+        })
     log("=" * 60)
     log("WMS 启动前自动更新检查（AI-DEPLOY-F01-FIX-02）")
     log("说明: 仅当系统设置开启「启动时自动从 GitHub 更新」时才会进入本流程；"
@@ -450,6 +473,10 @@ def main() -> int:
     log(f"代码已更新:\n{out or '(fast-forward)'}")
 
     post_sha = resolve_sha("HEAD") or ""
+    if isinstance(status_sink, dict):
+        status_sink["pre_sha"] = pre_sha
+        status_sink["post_sha"] = post_sha
+        status_sink["updated"] = bool(post_sha and pre_sha and post_sha != pre_sha)
     if post_sha:
         log(f"更新后 HEAD SHA: {post_sha}")
     log_pulled_commits(pre_sha, post_sha)
@@ -458,9 +485,12 @@ def main() -> int:
     if python_exe:
         pip_install(python_exe)
     else:
+        if isinstance(status_sink, dict):
+            status_sink["deps_ok"] = False
+            status_sink["deps_error"] = "python_not_found"
         log("[警告] 未找到 Python，跳过依赖更新")
 
-    log("自动更新完成。若本次启动前已 import 旧模块，再重启一次 WMS 可确保全量新代码生效。")
+    log("自动更新完成；若发生代码变更，启动入口将自动重载以保证单一版本运行。")
     return 0
 
 

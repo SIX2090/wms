@@ -293,6 +293,16 @@ def _create_requisition_from_work_order_tx(wo_id: int, req_payload, *, actor, lo
                 db.session.rollback()
                 return False, {}, '数量四舍五入后必须大于零', 400
             requested_items.append({'material_id': it.material_id, 'quantity': qty})
+        from services.entry_precision import review_mobile_decimals
+        review = review_mobile_decimals(
+            '工单领料',
+            [(it.material_id, it.quantity) for it in req_payload.items],
+            {'quantity': 1},
+            action='提交',
+        )
+        if review is not None:
+            db.session.rollback()
+            return False, {'_decimal_review_response': review}, '', 409
     else:
         pushable = compute_work_order_pushable_issue_lines(
             list(material_map.values()),
@@ -749,6 +759,8 @@ def register_mobile_requisition_routes(app, *, _web_or_api_role_required, find_m
         try:
             ok, res_data, err_msg, status_code = _create_requisition_from_work_order_tx(wo_id, req_payload, actor=actor, lock_mode=True)
             if not ok:
+                if '_decimal_review_response' in res_data:
+                    return res_data['_decimal_review_response']
                 return jsonify({'status': 'error', 'success': False, 'msg': err_msg}), status_code
             req_doc = res_data['req_doc']
             response = {
@@ -800,13 +812,22 @@ def register_mobile_requisition_routes(app, *, _web_or_api_role_required, find_m
         actor = _current_actor()
         rev_token = c_req.revision if c_req.revision is not None else request.headers.get(DOC_REV_HEADER)
         from services.device_quantities import check_device_quantity
+        from services.entry_precision import review_mobile_decimals
         originals = {it.id: it for it in req_doc.items}
+        changed_decimal_rows = []
         for line in c_req.items or ():
             if line.item_id in originals:
                 try:
                     check_device_quantity(originals[line.item_id].material, line.quantity)
                 except ValueError as error:
                     return jsonify(status='error', success=False, msg=str(error)), 400
+                orig_qty = float(originals[line.item_id].quantity or 0)
+                if float(line.quantity) != orig_qty:
+                    changed_decimal_rows.append((line.item_id, line.quantity))
+        if changed_decimal_rows:
+            review = review_mobile_decimals('工单领料实发', changed_decimal_rows, {'quantity': 1}, action='确认')
+            if review is not None:
+                return review
         items_override_dicts = (
             [{'item_id': it.item_id, 'quantity': it.quantity} for it in c_req.items]
             if c_req.items is not None
@@ -893,6 +914,8 @@ def register_mobile_requisition_routes(app, *, _web_or_api_role_required, find_m
                 lock_mode=True,
             )
             if not ok:
+                if '_decimal_review_response' in res_data:
+                    return res_data['_decimal_review_response']
                 return jsonify({'status': 'error', 'success': False, 'msg': err_msg}), status_code
             req_doc = res_data['req_doc']
             db.session.flush()

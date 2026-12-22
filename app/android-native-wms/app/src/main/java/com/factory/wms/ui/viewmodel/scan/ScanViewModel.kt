@@ -10,6 +10,7 @@ import com.factory.wms.data.model.*
 import com.factory.wms.data.repository.WmsRepository
 import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.data.repository.WmsRepository.Companion.OfflineQueuedException
+import com.factory.wms.ui.components.DecimalReviewPrompt
 import com.factory.wms.util.formatQuantity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -216,7 +217,8 @@ data class ScanUiState(
     val offlineNeedsReview: Boolean = false,
     val offlineReadError: Boolean = false,
     val offlineSyncMessage: String? = null,
-    val offlineRetryAvailable: Boolean = false
+    val offlineRetryAvailable: Boolean = false,
+    val decimalReview: DecimalReviewPrompt? = null
 )
 
 @Immutable
@@ -280,6 +282,20 @@ class ScanViewModel(
 
     private val _uiState = MutableStateFlow(ScanUiState())
     val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
+    private var pendingDecimalRetry: ((String) -> Unit)? = null
+
+    fun dismissDecimalReview() {
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+    }
+
+    fun confirmDecimalReview() {
+        val prompt = _uiState.value.decimalReview ?: return
+        val retry = pendingDecimalRetry ?: return
+        pendingDecimalRetry = null
+        _uiState.value = _uiState.value.copy(decimalReview = null)
+        retry(prompt.confirmation)
+    }
     private var materialSearchSequence = 0
     private var materialSearchJob: Job? = null
     private var employeeRequestVersion = 0L
@@ -1637,7 +1653,7 @@ class ScanViewModel(
         }
     }
 
-    fun createOutboundQrDraft() {
+    fun createOutboundQrDraft(decimalConfirmation: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
@@ -1702,7 +1718,7 @@ class ScanViewModel(
                 remark = latestState.outboundRemark.trim().ifBlank { null },
                 evidence = latestState.evidence
             )
-            val result = repository.createOutboundQrDraft(request, qrReqId)
+            val result = repository.createOutboundQrDraft(request, qrReqId, decimalConfirmation)
             result.fold(
                 onSuccess = { draft ->
                     val oid = draft.orderId
@@ -1736,18 +1752,27 @@ class ScanViewModel(
                     startOutboundQrLoops(oid)
                 },
                 onFailure = { e ->
-                    val msg = e.message.orEmpty()
-                    val clearReqId = e is WmsRepository.Companion.BusinessException && e.safeToEdit
-                    val friendly = if (msg.contains("网络") || msg.contains("连接") || msg.contains("超时")) {
-                        "当前离线无法生成扫码确认码，请联网后重试或使用直接出库"
+                    if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> createOutboundQrDraft(token) }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            pendingQrRequestId = null,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
                     } else {
-                        msg.ifBlank { "生成扫码确认码失败" }
+                        val msg = e.message.orEmpty()
+                        val clearReqId = e is WmsRepository.Companion.BusinessException && e.safeToEdit
+                        val friendly = if (msg.contains("网络") || msg.contains("连接") || msg.contains("超时")) {
+                            "当前离线无法生成扫码确认码，请联网后重试或使用直接出库"
+                        } else {
+                            msg.ifBlank { "生成扫码确认码失败" }
+                        }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            pendingQrRequestId = if (clearReqId) null else _uiState.value.pendingQrRequestId,
+                            error = friendly
+                        )
                     }
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        pendingQrRequestId = if (clearReqId) null else _uiState.value.pendingQrRequestId,
-                        error = friendly
-                    )
                 }
             )
         }
@@ -2298,7 +2323,7 @@ class ScanViewModel(
         }
     }
 
-    fun submitInbound(businessType: String? = null) {
+    fun submitInbound(businessType: String? = null, decimalConfirmation: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
@@ -2345,7 +2370,7 @@ class ScanViewModel(
                 remark = _uiState.value.inboundRemark.ifBlank { null },
                 evidence = _uiState.value.evidence
             )
-            val result = repository.submitInbound(request, requestId)
+            val result = repository.submitInbound(request, requestId, decimalConfirmation)
             result.fold(
                 onSuccess = { submitResult ->
                     _uiState.value = _uiState.value.nextDocument().copy(
@@ -2384,6 +2409,12 @@ class ScanViewModel(
                             evidence = emptyList(),
                             totalQuantity = 0.0
                         )
+                    } else if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submitInbound(resolvedType, token) }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
                     } else {
                         _uiState.value = _uiState.value.copy(isLoading = false, error = e.message)
                     }
@@ -2410,7 +2441,7 @@ class ScanViewModel(
         submitOutbound()
     }
 
-    fun submitOutbound() {
+    fun submitOutbound(decimalConfirmation: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             if (!locationReadyForSubmission()) return@launch
@@ -2447,7 +2478,7 @@ class ScanViewModel(
                 remark = state.outboundRemark.trim().ifBlank { null },
                 evidence = state.evidence
             )
-            val result = repository.submitOutbound(request, requestId, replay = state.pendingSubmissionId != null)
+            val result = repository.submitOutbound(request, requestId, replay = state.pendingSubmissionId != null, decimalConfirmation = decimalConfirmation)
             result.fold(
                 onSuccess = { submitResult ->
                     _uiState.value = _uiState.value.nextDocument().copy(
@@ -2492,6 +2523,12 @@ class ScanViewModel(
                             contractNo = "",
                             contractSuggestions = emptyList()
                         )
+                    } else if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submitOutbound(token) }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
+                        )
                     } else {
                         _uiState.value = _uiState.value.copy(isLoading = false, error = e.message)
                     }
@@ -2533,7 +2570,7 @@ class ScanViewModel(
         }
     }
 
-    fun submitStocktake() {
+    fun submitStocktake(decimalConfirmation: String? = null) {
         viewModelScope.launch {
             if (!scanMaterialsReady()) return@launch
             // BUG-2026-09-12-010：防重复提交守卫（同 submitInbound）
@@ -2603,7 +2640,7 @@ class ScanViewModel(
                 )
                 return@launch
             }
-            val result = repository.submitStocktake(request, requestId)
+            val result = repository.submitStocktake(request, requestId, decimalConfirmation)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (submissionOwner.generation != RetrofitClient.sessionSnapshot().generation) return@launch
             result.fold(
@@ -2634,6 +2671,12 @@ class ScanViewModel(
                             pendingSubmissionId = null,
                             scanLines = emptyList(),
                             totalQuantity = 0.0
+                        )
+                    } else if (e is WmsRepository.Companion.DecimalReviewException) {
+                        pendingDecimalRetry = { token -> submitStocktake(token) }
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            decimalReview = DecimalReviewPrompt(e.confirmation, e.actionLabel, e.message.orEmpty())
                         )
                     } else {
                         _uiState.value = _uiState.value.copy(isLoading = false, error = e.message)

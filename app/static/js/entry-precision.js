@@ -2,7 +2,7 @@
 (function(global) {
     'use strict';
     function confirmDecimalReview(message, action) {
-        const verb = ['复制', '生成申请', '保存'].includes(action) ? action : '导入';
+        const verb = ['复制', '生成申请', '保存', '提交', '确认'].includes(action) ? action : '导入';
         const dialog = document.createElement('dialog');
         dialog.setAttribute('aria-label', verb + '前核对小数');
         dialog.className = 'border rounded shadow p-4';

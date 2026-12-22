@@ -47,6 +47,7 @@ import com.factory.wms.data.model.CheckOrderDto
 import com.factory.wms.data.model.DEFAULT_OTHER_IN_PURPOSES
 import com.factory.wms.data.model.ScanLine
 import com.factory.wms.data.model.WarehouseDto
+import com.factory.wms.ui.components.DecimalReviewDialog
 import com.factory.wms.ui.components.OfflineDataBanner
 import com.factory.wms.ui.components.PartyPickerDialog
 import com.factory.wms.ui.components.PartyPickerItem
@@ -529,6 +530,14 @@ fun InboundScreen(
                     ScanConfirmationLines(uiState.scanLines)
                 }
             }
+        )
+    }
+
+    uiState.decimalReview?.let { prompt ->
+        DecimalReviewDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissDecimalReview() },
+            onConfirm = { viewModel.confirmDecimalReview() }
         )
     }
 }
@@ -1031,6 +1040,14 @@ fun OutboundScreen(
             onRefresh = { viewModel.refreshOutboundQr() },
             onCancel = { viewModel.cancelOutboundQr() },
             onDismissExpired = { viewModel.cancelOutboundQr() }
+        )
+    }
+
+    uiState.decimalReview?.let { prompt ->
+        DecimalReviewDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissDecimalReview() },
+            onConfirm = { viewModel.confirmDecimalReview() }
         )
     }
 }
@@ -2476,6 +2493,14 @@ fun StocktakeScreen(
                     }
                 }
             }
+        )
+    }
+
+    uiState.decimalReview?.let { prompt ->
+        DecimalReviewDialog(
+            prompt = prompt,
+            onDismiss = { viewModel.dismissDecimalReview() },
+            onConfirm = { viewModel.confirmDecimalReview() }
         )
     }
 }
