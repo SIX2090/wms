@@ -2634,3 +2634,11 @@
 - **回归** 新增 `AuditP0SessionIsolationTest`（`sdk = 31`）4/4 通过，联动 10 个核心回归单测类合计 102/102 通过；`:app:lintRelease` 0 errors / 3 warnings（较旧基线 20 warnings 大幅收敛）；`:app:compileReleaseKotlin` 通过；pre-commit 规则检查 0 违规。
 - **生效确认** 待确认。待推送到 `main` 后验收目标 SHA 的 `Android APK Build`、`WMS CI`、`WMS AI Verification`、`Windows Portable Release` 及真机安装复验。
 
+### BUG-2026-12-22-002: Pillow 13.0.0 新公告 GHSA-rr9w-vmjp-9cg9 无修复版阻塞 pip-audit 导致 Android v140 未晋升
+
+- **根因与影响** `2026-12-22T00:26Z` 发布 `GHSA-rr9w-vmjp-9cg9`（`CVE-2026-137940`），`00:45Z` 同步入库 OSV，导致 `WMS CI #3012`（`schedule`）的 `pip-audit -r app/requirements.txt` 阻塞失败；受此影响，`android_update_release.py` 未将已通过 `#1047`/`#1048` 构建的 `v140` 晋升至 `gd2026.top`。PyPI 上 `Pillow` 最新版仍为 `13.0.0`（尚无修复版本，上游修复 PR `#10641`），且该漏洞仅影响 `ImageMath` 的 mode-`I` 整数除模。
+- **修复** 依 `.github/workflows/ci.yml` 既定规则，仅显式添加 `--ignore-vuln GHSA-rr9w-vmjp-9cg9` 并注明理由与移除条件（保持 `pip-audit` 阻塞门禁不变）；同时将 Android 递增为 `3.10.15 (141)`（`app/version.py` 递增为 `2026.12.414`）以避开已占用的 `v140` 摘要并重新触发同 SHA 三绿自动晋升上线。
+- **同类点已排查** 通过 OSV API 扫描 `app/requirements.txt` 全部 34 个钉版包，仅 `Pillow==13.0.0` 命中本条漏洞；全仓 `app/` 零调用 `ImageMath`；本地测试环境中的 `dnspython` 未钉版（PyPI 最新 `2.9.2` 已修复）。
+- **回归** 待推送后验收目标 SHA 的 `Android APK Build`、`WMS CI`（含 `pip-audit`）、`WMS AI Verification` 及 `Android Stable Update Promotion` 自动晋升至 `gd2026.top`。
+- **生效确认** 待确认。待 `gd2026.top/mobile/updates/channel.json` 指向 `android-mobile-stable-v141-*` 并核验 `Pillow` 新版发布后移除豁免。
+

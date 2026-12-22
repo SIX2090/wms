@@ -105,8 +105,9 @@ android {
         // 3.10.12 (138)：查库存首次进入和清空输入时不再自动请求整仓。
         // 3.10.13 (139)：版本检查和安装包下载优先使用 gd2026.top。
         // 3.10.14 (140)：全面审计修复（ReportViewModel 会话隔离、401 监听容错、登出竞态、清零 !! 与散落 Gson、apiService 缓存、更新门闩退避、Room schema 导出、NavGraph 去重与副作用清理、崩溃日志限长、ATOMIC_MOVE 回退与 Lint 清理）。
-        versionCode = 140
-        versionName = "3.10.14"
+        // 3.10.15 (141)：140 已绑定候选构建 #1047 摘要，因定时 pip-audit 上游新公告未晋升；修复门禁后以独立新编号自动晋升发布。
+        versionCode = 141
+        versionName = "3.10.15"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

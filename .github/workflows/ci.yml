@@ -192,10 +192,14 @@ jobs:
       # requirements.txt、与测试执行无关，且实测仅 13s，放在任一 job 均可；
       # 归入静态门禁后它与 lint 同处一条快速反馈通道，不占关键路径。
       # 注意：**阻塞门禁属性不变**（无 continue-on-error）。
+      # BUG-2026-12-22-002：GHSA-rr9w-vmjp-9cg9（CVE-2026-137940，Pillow==13.0.0）
+      # 于 2026-12-22 00:26Z 发布，PyPI 尚无修复版（最新仍为 13.0.0；上游修复 PR#10641）。
+      # 漏洞仅影响 ImageMath 对 mode-I 图像执行 INT32_MIN / -1 或 % -1；全仓零调用 ImageMath。
+      # 待 Pillow 发布修复版本后立即升级 app/requirements.txt 并移除本条 --ignore-vuln。
       - name: "Security scan - pip-audit (BUG-2026-08-16-018 阻塞门禁)"
         run: |
           python -m pip install --upgrade pip-audit
-          pip-audit -r app/requirements.txt
+          pip-audit -r app/requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       # 验证 install-hooks.sh 的可重现性（仅作可达性证明，CI 本身不强制）
       - name: "Check hooks install script reproducibility"
