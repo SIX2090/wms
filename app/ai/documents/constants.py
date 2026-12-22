@@ -7,3 +7,14 @@ BUG-2026-10-17-011-F06：低置信度阈值曾在三处漂移（0.80 / 0.85 / 0.
 
 # 低于该值视为"低置信度"，必须人工确认后才允许建单。
 LOW_CONFIDENCE_THRESHOLD = 0.80
+
+
+AI_DOC_TYPE_LABELS = {
+    'in_order': '入库单',
+    'out_order': '出库单',
+    'sales_out_order': '销售出库单',
+    'transfer': '调拨单',
+    'adjustment': '调整单',
+    'check': '盘点单',
+    'purchase_request': '采购申请',
+}
