@@ -153,11 +153,12 @@ class StaleReleaseTests(unittest.TestCase):
         end = workflow.index('      - name: Download pinned',start)
         body = '\n'.join(line[10:] for line in workflow[start:end].rstrip().splitlines())
         body = body.replace('${{ github.run_id }}','1').replace('${{ github.run_attempt }}','1').replace('${{ github.repository }}','owner/wms')
-        for state, target_exit, expected_exit, expected_calls in (
-            ('stale_skipped',0,0,['git','target']),
-            ('eligible',0,0,['git','target','ci','version','plan']),
-            ('eligible',1,1,['git','target'])):
-            with self.subTest(state=state,target_exit=target_exit), tempfile.TemporaryDirectory(prefix='wms-pwsh-stale-') as folder:
+        for state, target_exit, expected_exit, expected_calls, version in (
+            ('stale_skipped',0,0,['git','target'],'2026.11.99'),
+            ('eligible',0,0,['git','target','ci','version','plan'],'2026.11.99'),
+            ('eligible',0,0,['git','target','ci','version'],'2026.12.419'),
+            ('eligible',1,1,['git','target'],'2026.11.99')):
+            with self.subTest(state=state,target_exit=target_exit,version=version), tempfile.TemporaryDirectory(prefix='wms-pwsh-stale-') as folder:
                 folder = Path(folder);script=folder/'probe.ps1';calls=folder/'calls.txt'
                 wrapper = r"""
 $ErrorActionPreference='Stop'
@@ -166,21 +167,27 @@ function global:gh { 'gh' >> $env:MODEL_CALLS; $global:LASTEXITCODE=0; return $e
 function global:python {
  if ($args[1] -eq 'target') { 'target' >> $env:MODEL_CALLS; $global:LASTEXITCODE=[int]$env:MODEL_TARGET_EXIT; return ('{"state":"'+$env:MODEL_STATE+'"}') }
  if ($args[0] -eq 'scripts/check_ci_green.py') { 'ci' >> $env:MODEL_CALLS; if ($args[2] -ne $env:MODEL_SHA) { throw 'CI target changed' }; $global:LASTEXITCODE=0; return }
- if ($args[0] -eq '-c') { 'version' >> $env:MODEL_CALLS; $global:LASTEXITCODE=0; return '2026.11.99' }
+ if ($args[0] -eq '-c') { 'version' >> $env:MODEL_CALLS; $global:LASTEXITCODE=0; return $env:MODEL_VERSION }
  if ($args[0] -eq 'tools/windows_release.py' -and $args[1] -eq 'plan') { 'plan' >> $env:MODEL_CALLS; $global:LASTEXITCODE=0; return }
  throw 'Unexpected Python or build invocation forbidden in this model.'
 }
 """
                 script.write_text(wrapper+'\ntry {\n'+body+'\n} catch { Write-Error $_ -ErrorAction Continue; exit 1 }\n',encoding='utf-8')
                 env = dict(os.environ, MODEL_CALLS=str(calls), MODEL_SHA=A, RELEASE_TRIGGER_SHA=A,
-                           MODEL_STATE=state, MODEL_TARGET_EXIT=str(target_exit), MODEL_REMOTE_SHA=B if state=='stale_skipped' else A,
+                           MODEL_STATE=state, MODEL_VERSION=version, MODEL_TARGET_EXIT=str(target_exit), MODEL_REMOTE_SHA=B if state=='stale_skipped' else A,
                            RUNNER_TEMP=str(folder), GITHUB_OUTPUT=str(folder/'outputs'),
                            GITHUB_STEP_SUMMARY=str(folder/'summary'))
                 result = subprocess.run([shell,'-NoProfile','-NonInteractive','-File',str(script)],
                                         env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=30)
                 self.assertEqual(result.returncode,expected_exit,result.stdout+result.stderr)
                 self.assertEqual(calls.read_text(encoding='utf-8-sig').splitlines(),expected_calls)
-                self.assertEqual(sorted(p.name for p in folder.iterdir()),['calls.txt','probe.ps1'])
+                if version == '2026.12.419':
+                    self.assertEqual((folder/'outputs').read_text(encoding='utf-8-sig').splitlines(), ['distribution_held=true'])
+                    self.assertIn('2026.12.419', (folder/'summary').read_text(encoding='utf-8-sig'))
+                    self.assertIn("if: steps.release.outputs.state != 'stale_skipped' && steps.release.outputs.distribution_held != 'true'", workflow)
+                    self.assertEqual(sorted(p.name for p in folder.iterdir()),['calls.txt','outputs','probe.ps1','summary'])
+                else:
+                    self.assertEqual(sorted(p.name for p in folder.iterdir()),['calls.txt','probe.ps1'])
 
 
 if __name__ == '__main__':

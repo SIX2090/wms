@@ -53,6 +53,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Full CI gate was not verified.' }
           $version = python -c "import runpy; print(runpy.run_path('app/version.py')['__version__'])"
           if ($version -notmatch '^20[0-9]{2}\.[0-9]{2}\.[0-9]+$') { throw 'Invalid version.' }
+          # This gateway and mobile batch is approved for deployment without installer distribution.
+          if ($version -eq '2026.12.419') {
+            "distribution_held=true" >> $env:GITHUB_OUTPUT
+            "Windows $version distribution held. No installer built or published." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
           $work = Join-Path $env:RUNNER_TEMP "wms-release-${{ github.run_id }}-${{ github.run_attempt }}"
           python tools/windows_release.py plan --root $pwd --version $version --work $work --github-output $env:GITHUB_OUTPUT
           if ($LASTEXITCODE -ne 0) { throw 'Release inputs or existing assets were not verified.' }
@@ -98,7 +104,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Failed to upload one-click EXE installer to release.' }
           }
       - name: Record verified build or reuse
-        if: steps.release.outputs.state != 'stale_skipped'
+        if: steps.release.outputs.state != 'stale_skipped' && steps.release.outputs.distribution_held != 'true'
         shell: pwsh
         run: |
           $plan = Get-Content -Raw '${{ steps.release.outputs.work_dir }}/plan.json' | ConvertFrom-Json
