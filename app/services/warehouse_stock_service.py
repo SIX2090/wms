@@ -756,6 +756,92 @@ def guard_three_ledgers(material) -> bool:
     return False
 
 
+def prepare_in_order_revert_stock(order):
+    """核验入库单常规反提交的原仓库归属与仓级可用库存（只读，绝不改写已过账流水）。
+
+    规则（BUG-2026-12-22-017）：
+    - 仅取本单最后一次 revert_in 之后的有效过账周期流水（in/add_in_item/adjust_in_item/delete_in_item）；
+    - 若有效过账周期涉及多个不同 warehouse_id，或单据头显式仓库与唯一有效流水仓库 ID 冲突，拒绝自动动账；
+    - 若有效过账周期有唯一 warehouse_id，直接沿用该现行 Warehouse（兼容仓库改名）；
+    - 若有效过账周期缺 warehouse_id，回退单据头严格解析的仓库；仅本单缺归属时
+      get_warehouse_stock_quantities 已通过来源单据自动归入本仓，无需原地修改流水；
+    - 禁止因存在无关历史未归属流水而放宽预检；仅全系统纯未归属（_material_stock_unattributed，
+      BUG-2026-08-18-002）或老数据无有效仓库（BUG-2026-08-17-002）保留既定兜底。
+
+    返回：(ok, error_msg, revert_warehouse)。
+    """
+    from core.settings import allow_negative_stock
+    from db import db
+    from models import StockTransaction, Warehouse
+    from services.stock_primitives import (
+        _material_stock_unattributed, get_warehouse_stock_quantities,
+    )
+    from services.warehouse_identity import resolve_warehouse_text
+    from utils import is_stock_sufficient, normalize_stock_quantity
+
+    rows = (
+        StockTransaction.query
+        .filter_by(reference_type='in_order', reference_id=order.id)
+        .order_by(StockTransaction.id)
+        .all()
+    )
+    last_revert_idx = -1
+    for idx, row in enumerate(rows):
+        if row.transaction_type == 'revert_in':
+            last_revert_idx = idx
+    active_rows = [
+        row for row in rows[last_revert_idx + 1:]
+        if row.transaction_type in ('in', 'add_in_item', 'adjust_in_item', 'delete_in_item')
+    ]
+    active_wh_ids = {row.warehouse_id for row in active_rows if row.warehouse_id is not None}
+
+    wh_key = (order.warehouse or '').strip()
+    header_wh = resolve_warehouse_text(wh_key, strict=True) if wh_key else None
+
+    if len(active_wh_ids) > 1:
+        return False, '该入库单有效过账周期涉及多个仓库归属，请先人工核对', None
+    if len(active_wh_ids) == 1:
+        recorded_wh = db.session.get(Warehouse, next(iter(active_wh_ids)))
+        if recorded_wh is None:
+            return False, '该入库单有效过账周期的原仓库记录缺失，请先人工核对', None
+        if header_wh is not None and header_wh.id != recorded_wh.id:
+            return False, '该入库单单据仓库与有效过账流水仓库不一致，请先人工核对', None
+        wh_obj = recorded_wh
+    else:
+        wh_obj = header_wh
+
+    if allow_negative_stock():
+        return True, '', wh_obj
+
+    warehouse_stock = get_warehouse_stock_quantities(wh_obj) if wh_obj is not None else {}
+    # BUG-2026-10-17-013-F01：同单多行同物料按物料合计校验。
+    required_by_material = {}
+    material_by_id = {}
+    for item in order.items:
+        required_by_material[item.material_id] = (
+            required_by_material.get(item.material_id, 0)
+            + normalize_stock_quantity(item.quantity or 0)
+        )
+        material_by_id[item.material_id] = item.material
+
+    for material_id, quantity in required_by_material.items():
+        if quantity <= 0:
+            continue
+        material = material_by_id.get(material_id)
+        if wh_obj is not None:
+            current_stock = warehouse_stock.get(material_id, 0)
+            if not is_stock_sufficient(current_stock, quantity) and _material_stock_unattributed(material_id):
+                # stock-truth:reason=仓库级聚合查不到且库存全部为历史未归属流水时回退全局总账（BUG-2026-08-18-002 登记的兼容兜底）
+                current_stock = material.stock if material else 0
+        else:
+            # stock-truth:reason=老数据无仓库或仓库解析失败时回退全局总账（BUG-2026-08-17-002 登记的兼容兜底，与 deduct_stock 口径一致）
+            current_stock = material.stock if material else 0
+        if not is_stock_sufficient(current_stock, quantity):
+            return False, f'物料 {material.code if material else "-"} 库存不足，不能反提交', wh_obj
+
+    return True, '', wh_obj
+
+
 def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
                       reference_id=None, remark='', warehouse=None, location=None, operator_id=None):
     """库存三账（①总账 + ③流水 + ②库位账）写入唯一入口。

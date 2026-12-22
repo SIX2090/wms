@@ -31,7 +31,7 @@ extract('app/services/sales_dispatch.py','sync_sales_order_shipment')
 extract('app/services/operation_history.py','log_audit')
 extract('app/utils.py','is_stock_sufficient')
 for name in ('three_ledger_guard_enabled','three_ledger_guard_strict','verify_material_three_ledgers',
-             'guard_three_ledgers','apply_stock_delta'):
+             'guard_three_ledgers','prepare_in_order_revert_stock','apply_stock_delta'):
     extract('app/services/warehouse_stock_service.py',name)
 for name in ('is_detached_sales_copy','sales_outbound_revert_check','purchase_inbound_revert_check'):
     extract('app/services/document_return_guard.py',name)

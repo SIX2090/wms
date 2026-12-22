@@ -118,19 +118,20 @@ def test_bug_a_attribution_correction_after_lock():
     src = _src(io_mod.register_in_order_routes)
     single = src.split("def revert_in_order(id):", 1)[1]
     single = single.split("\n    @app.route", 1)[0]
-    # 注意：必须匹配**调用**行，不能匹配函数顶部的 from app import ...（import
-    # 里也含 `_acquire_order_write_lock` 字样，会把位置算错）。
+    # BUG-2026-12-22-017：单笔与批量统一在写锁之后调用 prepare_in_order_revert_stock
+    # 核验有效过账周期归属与仓级可用量，且严禁原地 UPDATE 已过账流水 location。
     lock_at = single.index("locked, ok = _acquire_order_write_lock")
-    correction_at = single.index("update({'location': order.warehouse.strip()}")
-    assert lock_at < correction_at, (
-        "BUG-A 回归：revert_in_order 的流水归属修正必须在 _acquire_order_write_lock "
-        "之后，否则会被锁内的 db.session.rollback() 丢弃（死代码）")
+    prep_at = single.index("prepare_in_order_revert_stock(order)")
+    assert lock_at < prep_at, (
+        "BUG-A 回归：revert_in_order 的归属与仓级预检必须在 _acquire_order_write_lock 之后")
+    assert "update({'location':" not in single, "禁止原地篡改已过账入库流水 location"
 
-    # 与批量版对齐：批量版同为「先加锁、后修正」
+    # 与批量版对齐：批量版同为「先加锁、后调用 prepare_in_order_revert_stock」，且严禁原地改流水
     batch = src.split("def batch_revert_in_order():", 1)[1]
     batch = batch.split("\n    @app.route", 1)[0]
     assert batch.index("locked, lock_ok = _acquire_order_write_lock") < batch.index(
-        "update({'location': order.warehouse.strip()}")
+        "prepare_in_order_revert_stock(order)")
+    assert "update({'location':" not in batch, "禁止批量反提交原地篡改已过账入库流水 location"
 
 
 # ---------------------------------------------------------------------------
