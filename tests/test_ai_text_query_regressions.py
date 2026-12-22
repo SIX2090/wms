@@ -313,6 +313,46 @@ def test_original_manual_inbound_question_is_not_generic_help(query_case, stream
     assert '可选来源' in ask(query_case,'没有采购订单，能不能手工采购入库？',stream)['reply']
 
 
+def test_delivery_lookup_respects_supplier_and_open_source_line(query_case):
+    with wms.app.test_request_context('/'):
+        material = wms.Material.query.filter_by(code='A001').one()
+        order = wms.PurchaseOrder.query.filter_by(order_no='PO26110001').one()
+        line = order.items[0]
+        found = wms._ai_query_open_purchase_orders_for_delivery('合成供应商', ['A001'])
+        assert len(found) == 1 and found[0].order_id == order.id
+        assert found[0].lines[0].line_id == line.id
+        assert (found[0].lines[0].quantity, found[0].lines[0].received_quantity) == (10, 6)
+        assert wms._ai_query_purchase_order_by_no(order.order_no) == found[0]
+        assert wms._ai_query_purchase_order_by_no('NO-SUCH-PO') is None
+        assert not wms._ai_query_open_purchase_orders_for_delivery('其他供应商', ['A001'])
+        assert not wms._ai_query_open_purchase_orders_for_delivery('合成供应商', [])
+        matched = [{'material': material, 'quantity': q} for q in (1.5, 2.5)]
+        candidates = wms._ai_find_purchase_order_candidates_for_matches(matched)
+        assert len(candidates) == 1
+        assert candidates[0]['submitted_qty_by_id'] == {line.id: 4}
+        assert candidates[0]['score'] == 3
+        assert not wms._ai_find_purchase_order_candidates_for_matches(matched + matched)
+        assert line.received_quantity == 6 and not wms.db.session.dirty
+
+
+def test_governance_lookup_excludes_disabled_aliases(query_case):
+    with wms.app.test_request_context('/'):
+        material = wms.Material.query.filter_by(code='A001').one()
+        for name, disabled in [('synthetic-a', False), ('synthetic-b', True)]:
+            wms.db.session.add(wms.AIMaterialAlias(
+                alias=name, alias_key=name, material=material, disabled=disabled,
+            ))
+        wms.db.session.flush()
+        rows = wms._ai_mg_query_materials_by_codes(['a001', 'A001', ''])
+        assert len(rows) == 1 and rows[0].code == 'A001'
+        assert rows[0].aliases == ('synthetic-a',)
+        assert wms._ai_mg_query_aliases(['synthetic-b']) == []
+        assert wms._ai_mg_query_aliases(['synthetic-a', 'synthetic-a']) == rows
+        assert wms._ai_mg_query_materials_by_name('6204') == rows
+        assert {row.code for row in wms._ai_mg_query_materials_by_name('轴承')} == {'A001', 'A004'}
+        assert not wms.db.session.dirty
+
+
 def test_wechat_vision_notice_keeps_supplier_and_rejects_customer_shipment(query_case):
     with wms.app.test_request_context('/'):
         counts = (wms.InOrder.query.count(), wms.OutOrder.query.count())
