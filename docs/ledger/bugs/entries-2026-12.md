@@ -2777,3 +2777,35 @@
 - **同类点已排查** 核对 PC 端入出库与导入原有 `entry_precision` 逻辑、Android 原生离线队列与断网幂等恢复均未受影响；核对 `verify_startup_auto_update.py` AST 抽离测试通过 `globals().get("LAST_UPDATE_STATUS")` 兼容。
 - **回归** `tests/test_audit_batch5_mobile_precision_and_startup_update_20261222.py`、`tests/test_mobile_scan_draft_flow.py`、Android `DecimalReviewProtocolTest` 及离线验证脚本（含 Node VM 验证 H5 与 4 路径隔离替身实测）：修前失败，修后 4/4 Python 单测与双 Part 全通，R8 隔离副本回退复现失败；Android 离线 `testReleaseUnitTest`（`DecimalReviewProtocolTest`、`MobileAudit20261206FixTest`、`NativePendingWriteRecoveryTest`）全通 0 失败；`test_startup_auto_update_verify_fail_closed_20261108` 2/2 通过。本机无 LPAC 运行器及真机，完整应用态 pytest、隔离浏览器与真机扫码待补验。
 - **生效确认** 2026-12-22 19:28 核实目标提交 `38d88ae453625dc07c098e1117c2d00611a559e6`（`2026.12.425`）三项 CI 全绿（WMS CI #3031、WMS AI Verification #3325、Android #1054 于 `3ec892c98` 全绿发布 `android-apk-1054-attempt-1` / `3.10.20 (146)`）且 `windows-v2026.12.425` 已发布。本机 `WMS-Warehouse` 已切换至 `C:\wms_releases\20261222_wms_38d88ae4` 并重启生效（含模板 `mobile_scan.html`，PID 17120，`identity_verified=true`，`/healthz` 与 `/login` 200）。Android 稳定自动更新通道仍为 `v144`（需同 SHA 三绿或另行晋升），真机扫码与 H5 实机弹窗待现场验收。
+
+### BUG-2026-12-22-020: 大批量录入观察器与监听风暴、模板静态缓存破坏失效及仓库库存/月报全仓扫描瓶颈
+
+- **根因与影响** 采购入库与领料单批量粘贴 500–1000 行时，同步清除 `detailSortSuspend` 早于微任务阶段运行的 `MutationObserver` 回调，触发 6 遍全表扫描，叠加逐行 15+ 监听、`input.value` 触发 `selectionchange` 与原生 `date`/`number` Shadow DOM 膨胀，500 行中位提速长期卡在 <20%；全仓 8 处模板裸写未定义 `STATIC_VERSION`、2 处业务脚本漏 `?v=` 导致浏览器静态缓存失效；`deduct_stock_atomic`/`material_lookup`/`stock_query` 查单页或单料库存时全仓扫所有物料，`warehouse_monthly_report` 未下推供应商/编码筛选且对历史期初流水重复回查明细单价；`services/mobile_payloads.py` 存在全仓唯一 `services -> routes` 反向依赖。
+- **修复** 对应提交 `b4c41aad7`（含模板与静态资源改动，生产需重启 WMS 服务生效）。在入/出库表与公共脚本引入微任务排空标记 `_wmsBulkMutating`、事件委托、`DocumentFragment` 批挂载、惰性日期/数字/下拉与零 `!important` `contain: layout style` 隔离；修复全部 8 处裸 `STATIC_VERSION` 与 2 处漏 `?v=` 并升级 26 处至单文件 `static_asset_version`；后端全部热点改用分物料聚合 `get_warehouse_stock_quantities_for_materials` / `get_all_warehouses_stock_quantities(material_ids=...)`，月报下推筛选并跳过期初流水回查；下沉 `_out_order_party_label` 清零 `services -> routes`。
+- **同类点已排查** 排查全部 `app/templates/**/*.html` 静态资源版本、全仓 `app/services/**/*.py` 反向导入及全部 `MutationObserver` 消费点；保留 `document-form.css` 原字节与样式测试契约。
+- **回归** 72 次离线 Chrome 交替 AB/BA 基准（`perf_ab72_final/`）：入库 500 行提速 31.91%（P95 降 32.1%）、领料 500 行提速 23.05%（P95 降 40.3%），6 档全部提速且监听增量由 1505–17990 降至 ≤1；隔离 SQLite 基准：单仓/全仓分页库存聚合提速 96.6%（SQL 降 20 倍），仓库月报提速 46.25%；`tests/test_arch_batch1_perf_and_decouple.py` 4/4 通过，R8 物理回退反证 4/4 复现失败。
+- **生效确认** 2026-12-22 仅本地提交并完成离线 Chrome 与隔离 SQLite 验证；尚未推送、未触发远端 CI、未部署生产，生产需经授权发布并重启 WMS 服务生效。
+
+### BUG-2026-12-22-021: 销售订单双表单配置重复、详情页关价表尾错位及单据翻单裸跳转定时器泄漏
+
+- **根因与影响** `sales_order_add.html` 与 `sales_order_edit.html` 重复维护列控制、`DocumentGrid`、`DocumentDraft` 与按钮栏块，且新增页缺少统一 `data-prices` 关价隐藏契约；`sales_order_detail.html` 关价模式下 `tfoot` 少计前 6 列致表尾右端错位；15 个单据翻单页存在 47 处裸 `setTimeout(location...)`，翻单卸载旧单据后仍可能触发过期跳转覆盖新单。
+- **修复** 对应提交 `4a590b32b`（含模板与静态资源改动，生产需重启 WMS 服务生效）。抽离 `app/static/js/pages/sales-order-shared.js` 统一列宽/剪贴板/草稿与关价隐藏，删除 `sales_order_edit.html` 重复 `sales_entry_actions` 块；修复 `sales_order_detail.html` 关价 `tfoot` 为 `12 + batch + outbound` 列；47 处单据翻单延迟跳转统一托管至 `WmsSheet.timeout` 并在 `document-sheet.js` `unload()` 完整回收销售订单控制器。
+- **同类点已排查** 排查全部 25 类业务单据模板、`document_table_form.html`、出入库/采购/委外/售后/调整/期初翻单页及 21 份存量销售前端契约测试。
+- **回归** `tests/test_frontend_document_unification.py`、`tests/test_doc_footer_column_alignment.py`（含 T6 八组合表尾对齐）及 23 项样式单测全通；离线 Chrome 双视口（1440px/390px）20/20 项单据交互、关价隐价与金额联动通过；R8 物理回退反证 3/3 复现失败。
+- **生效确认** 2026-12-22 仅本地提交与离线 Chrome 验证；尚未推送、未验收远端目标 CI、未部署生产，生产需授权发布并重启 WMS 服务生效。
+
+### BUG-2026-12-22-022: 采购订单泛型打印导入缺失函数致非管理员 500 及无登录上下文库存扣减异常
+
+- **根因与影响** `app/routes/document_print.py:283` 的 `_check_generic_print_role('purchase_order')` 导入了并不存在的 `routes.purchase_order.can_read_purchase_order`，非管理员角色访问采购泛型打印路由必然触发 500 `ImportError`；`app/services/stock_primitives.py` 三处直接访问 `current_user.is_authenticated`，在无 `LoginManager` 的后台/隔离上下文未显式传 `operator_id` 时抛 `AttributeError`；全仓存在 23 条非注册 `routes -> routes` 跨路由业务互导。
+- **修复** 对应提交 `2203b0d5b`。新建 `services/purchase_order_access.py`、`services/batch_expiry.py`、`services/print_dispatch.py` 下沉 14 条高频跨路由业务函数（原路由保留兼容重导出），修正 `document_print.py` 与 `purchase_order.py` 使用真实 `can_read_purchase_order` 与 `services.document_detail.get_out_order_box_numbers`；`stock_primitives.py` 三处改为 `getattr(current_user, 'is_authenticated', False)`；`out_order.py` 复用同循环已查 `SalesOrderItem` 消除二次查表。
+- **同类点已排查** 全仓 AST 扫描 403 个 Python 文件，核实 `services -> routes = 0`、`routes -> app = 0`，非注册 `routes -> routes` 由 23 压降至 11；同步核验 AI 单次意图调用次数（实测=1）、熔断打开后 0 调用降级及双账号草稿幂等键隔离。
+- **回归** `tests/test_arch_batch3_backend_tx_and_ai.py` 4/4 通过，R8 物理回退反证 2/2 复现失败。
+- **生效确认** 2026-12-22 仅本地提交与隔离 SQLite 验证；尚未推送、未验收远端目标 CI、未部署生产。
+
+### BUG-2026-12-22-023: SQLite PRAGMA 顺序倒置、运行期隐式 DDL 绕过保护开关及部署脚本便携 Python 路径失配
+
+- **根因与影响** `app/app.py:_set_sqlite_pragma` 与 `app/legacy_migrate.py` 先执行 `PRAGMA journal_mode=WAL` 后设 `busy_timeout`，遇建连并发锁或只读库会直接中断后续 `foreign_keys=ON`；`routes/native_api.py:_ensure_login_schema` 与 `local_print_agent.py:_heartbeat` 在 `WMS_NO_DB_TOUCH=1` 时仍可能触发运行期隐式 DDL 且登录检查未做进程级幂等缓存；`deploy_cloud.bat` 硬编码 `python\python.exe` 与 `install_portable_python.bat` 实际安装路径 `runtime\Python311\python.exe` 不一致，全新云端部署必然失败。
+- **修复** 对应提交 `6a1574ff7` 及本批交付提交。先设 `PRAGMA busy_timeout` 再设 WAL 并对只读库 WAL 切换捕获降级确保外键开启；`_ensure_login_schema` 与 `_heartbeat` 严格遵守 `WMS_NO_DB_TOUCH=1` 且登录检查按引擎幂等缓存；`deploy_cloud.bat` 优先探测 `runtime\Python311\python.exe` 并兼容回退 `python\python.exe`；同步收紧 `lint_full_scan_baseline.json`（A8/A9/A10/A13/A14 全清零硬门禁）、将 `app/ai/` 纳入 A7、新增 `scripts/lint_architecture.py` 与 `check_guidance.py` 接入 CI，并完成 Android 三大类高内聚拆分（`ScanDialogs.kt`/`ScanSessionModels.kt`/`WmsRepositoryMappers.kt`）。
+- **同类点已排查** 复核全部启动守卫测试（40/40 通过）、部署服务配置测试（109/109 通过）、12 类库存流转四仓/开关库位/三账恒等式及 114 项 Android 源码契约测试；不触碰生产 `launch.cmd` 与 `run_wms_task.bat`。
+- **回归** `tests/test_db_and_stock_comprehensive.py` 4/4 通过、`tests/test_stability_fault_injection_and_gates.py` 与门禁/部署回归 109/109 通过、R8 物理回退反证全通、Android 离线 Gradle `testReleaseUnitTest` 与 114 项源码契约测试回归验收。
+- **生效确认** 2026-12-22 仅本地提交与隔离验证；尚未推送、未验收远端目标 CI、未公开发包、未部署生产，待用户明确授权后执行推送与发布。

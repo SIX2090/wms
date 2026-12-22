@@ -22,16 +22,19 @@
   },
   "rules": {
     "a8": {
-      "count": 66,
-      "description": "新增 POST/PUT/DELETE 路由必须用 pydantic 输入模型"
+      "count": 0,
+      "description": "新增 POST/PUT/DELETE 路由必须用 pydantic 输入模型",
+      "hard_gate": true
     },
     "a9": {
-      "count": 217,
-      "description": "新增业务函数必须在 tests/ 至少有 1 个失败测试"
+      "count": 0,
+      "description": "新增业务函数必须在 tests/ 至少有 1 个失败测试",
+      "hard_gate": true
     },
     "a10": {
-      "count": 102,
-      "description": "app.py 禁止新增 @app.route 路由（强制走 app/routes/）"
+      "count": 0,
+      "description": "app.py 禁止新增 @app.route 路由（强制走 app/routes/）",
+      "hard_gate": true
     },
     "a13": {
       "count": 0,
@@ -39,8 +42,9 @@
       "hard_gate": true
     },
     "a14": {
-      "count": 32,
-      "description": "CI 脚本以 production 导入 app 必须显式放行生产硬门禁（R6）"
+      "count": 0,
+      "description": "CI 脚本以 production 导入 app 必须显式放行生产硬门禁（R6）",
+      "hard_gate": true
     }
   }
 }

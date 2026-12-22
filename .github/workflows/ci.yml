@@ -126,6 +126,14 @@ jobs:
       - name: "Lint - A8/A9/A10/A13/A14 全量棘轮门禁"
         run: python3 scripts/lint_wms_rules.py --full --full-gate
 
+      # 长期维护架构门禁：依赖方向、模板缓存破坏、翻单裸定时器、PRAGMA 顺序与离线模型集合一致
+      - name: "Lint - 架构质量自动化门禁"
+        run: python3 scripts/lint_architecture.py --full-gate
+
+      # 规则与技能索引加载预算与引用有效性门禁
+      - name: "Lint - 规则与技能指引一致性检查"
+        run: python3 .agents/skills/wms-regression-test/scripts/check_guidance.py
+
       # Lint: 禁止裸调非 GET fetch (防 CSRF 漏写)
       - name: "Lint - 禁止裸调非 GET fetch"
         run: python3 scripts/lint_no_raw_post_fetch.py

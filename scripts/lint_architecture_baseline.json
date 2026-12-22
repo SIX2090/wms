@@ -1,0 +1,41 @@
+{
+  "_generated_at": "2026-12-22",
+  "_policy": "架构质量棘轮门禁：硬门禁项上限为 0，棘轮项只减不增，新增跨层反向依赖或模板缓存破坏直接阻断 CI。",
+  "rules": {
+    "arch_services_to_routes": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "app/services/** 禁止反向依赖 routes"
+    },
+    "arch_routes_to_app": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "app/routes/** 禁止直接反向导入 app"
+    },
+    "arch_routes_to_routes_biz": {
+      "max_allowed": 11,
+      "hard_gate": false,
+      "description": "非 register_* 跨路由业务导入边棘轮（已由 23 压降至 11，只减不增）"
+    },
+    "arch_template_static_version": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "模板禁止未定义 STATIC_VERSION 或缺 ?v= 的业务本地静态 CSS/JS"
+    },
+    "arch_sheet_bare_nav_timeout": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "单据翻单页禁止未托管的裸导航 setTimeout"
+    },
+    "arch_sqlite_pragma_order": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "SQLite PRAGMA busy_timeout 必须先于 journal_mode=WAL"
+    },
+    "arch_schema_upgrade_models": {
+      "max_allowed": 0,
+      "hard_gate": true,
+      "description": "离线升级模型注册必须同时覆盖业务 models 与 ai.models"
+    }
+  }
+}

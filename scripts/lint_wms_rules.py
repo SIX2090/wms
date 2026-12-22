@@ -1098,7 +1098,7 @@ class RuleA7NoSqlConcat(Rule):
     description = "SQL 必须参数化，禁止字符串拼接（严格）"
     enabled = True
     scan_paths = ("app",)
-    exclude_paths = ("app/ai",)
+    exclude_paths = ()
     extensions = (".py",)
 
     # 真正危险的模式：text(f"...SQL...{var}...") 或 db.session.execute(f"...SQL...{var}...")
@@ -1117,9 +1117,6 @@ class RuleA7NoSqlConcat(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
-            rel = str(f.relative_to(repo_root)).replace("\\", "/")
-            if rel.startswith("app/ai/"):
-                continue
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:
@@ -1168,7 +1165,7 @@ class RuleA8NewRoutePydantic(Rule):
     description = "新增 POST/PUT/DELETE 路由必须用 pydantic 输入模型"
     enabled = True
     scan_paths = ("app",)
-    exclude_paths = ("app/ai",)
+    exclude_paths = ()
     extensions = (".py",)
 
     # 匹配写路由: methods=[..., 'POST'/'PUT'/'DELETE', ...]
@@ -1241,9 +1238,6 @@ class RuleA8NewRoutePydantic(Rule):
     def scan(self, files: Sequence[Path], repo_root: Path) -> List[Violation]:
         violations: List[Violation] = []
         for f in files:
-            rel = str(f.relative_to(repo_root)).replace("\\", "/")
-            if rel.startswith("app/ai/"):
-                continue
             try:
                 text = _read_rule_text(repo_root, f)
             except OSError:

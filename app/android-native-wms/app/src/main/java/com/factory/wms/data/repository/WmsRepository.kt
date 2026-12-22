@@ -2010,31 +2010,4 @@ class WmsRepository(
     }
 }
 
-// Extension functions for model-entity conversion
-private fun MaterialDto.toEntity(): MaterialEntity = MaterialEntity(
-    code = code ?: "",
-    name = name,
-    spec = spec,
-    unit = unit,
-    stock = stock,
-    price = price,
-    category = category,
-    supplier = supplier,
-    minStock = minStock,
-    reorderPoint = reorderPoint
-)
-
-private fun MaterialEntity.toDto(): MaterialDto = MaterialDto(
-    id = null,
-    code = code,
-    name = name,
-    brand = null,
-    spec = spec,
-    unit = unit,
-    category = category,
-    supplier = supplier,
-    stock = stock,
-    price = price,
-    minStock = minStock,
-    reorderPoint = reorderPoint
-)
+// MaterialDto.toEntity() / MaterialEntity.toDto() 已拆至同包 WmsRepositoryMappers.kt

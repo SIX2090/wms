@@ -151,8 +151,16 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Resolve portable Python path (prefer runtime\Python311 installed by install_portable_python.bat, fallback to legacy python\)
+set "PY_EXE=%INSTALL_DIR%\runtime\Python311\python.exe"
+if not exist "%PY_EXE%" set "PY_EXE=%INSTALL_DIR%\python\python.exe"
+if not exist "%PY_EXE%" (
+    echo [ERROR] Portable Python not found at %INSTALL_DIR%\runtime\Python311\python.exe or %INSTALL_DIR%\python\python.exe
+    exit /b 1
+)
+
 REM Verify mode in the same interpreter before service registration. Never import the app here.
-"%INSTALL_DIR%\python\python.exe" "%INSTALL_DIR%\app\service_launcher.py" --check-idle --check-database
+"%PY_EXE%" "%INSTALL_DIR%\app\service_launcher.py" --check-idle --check-database
 if errorlevel 1 (
     echo [ERROR] Configuration/database preflight failed. No service was installed or started.
     echo         First initialize a fresh installation using the offline installer, or migrate a verified business database.
@@ -243,7 +251,7 @@ echo [INFO] Service status:
 echo.
 echo [INFO] Health check:
 set "WMS_HEALTH_SERVICE_NAME=%SERVICE_NAME%"
-"%INSTALL_DIR%\python\python.exe" "%INSTALL_DIR%\app\service_launcher.py" --health
+"%PY_EXE%" "%INSTALL_DIR%\app\service_launcher.py" --health
 if errorlevel 1 goto :service_setup_failed
 
 echo.
