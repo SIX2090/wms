@@ -293,14 +293,19 @@ def test_batch2_templates_dashboard_and_summary_contracts():
     assert "from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES" in app_src
     assert "'warehouse_monthly', 'material_movement'" in app_src
     assert "raw_business_type in ('all', 'requisition')" in app_src
-    assert "if out_business_type and out_business_type not in ('all', 'requisition'):" in app_src
+    out_src = _read_text('app/services/out_detail_report.py')
+    assert 'from services.out_detail_report import' in app_src
+    assert "if out_business_type and out_business_type not in ('all', 'requisition'):" in out_src
     assert "abs(_safe_float(quantity)) >= STOCK_COMPARE_EPSILON" in app_src
     assert "'Uncategorized'" not in app_src
+    summary_src = _read_text('app/services/in_out_summary_report.py')
+    assert 'from services.in_out_summary_report import' in app_src
+    assert "'Uncategorized'" not in out_src and "'Uncategorized'" not in summary_src
     for key in (
         'in_quantity_total', 'out_quantity_total', 'net_quantity_total',
         'in_amount_total', 'out_amount_total', 'net_amount_total',
     ):
-        assert f"'{key}'" in app_src
+        assert f"'{key}'" in summary_src
 
 
 # ==================== Part B：Linux CI 隔离环境端到端集成测试 ====================
