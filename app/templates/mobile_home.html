@@ -66,7 +66,8 @@
 <script>
 document.querySelectorAll('.h5-home [data-scan-tab]').forEach(function (button) {
   button.addEventListener('click', function () {
-    const tab = document.querySelector('.h5-app-nav [data-mobile-tab="' + button.dataset.scanTab + '"]');
+    const tab = Array.from(document.querySelectorAll('.h5-app-nav a[data-mobile-tab]'))
+      .find(link => link.dataset.mobileTab === button.dataset.scanTab);
     if (tab) tab.click();
   });
 });
