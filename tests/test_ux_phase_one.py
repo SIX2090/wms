@@ -136,3 +136,41 @@ def test_home_scope(engineering_case):
     page = _page(client, '/')
     assert '全部物料档案' in page.get_text()
     assert '不按仓库筛选' in page.get_text()
+
+
+def test_two_paper_seven_work_report_rows(engineering_case):
+    client, root, body, ids = _case(engineering_case)
+    _release(client, ids)
+    _, _, wh, mid = engineering_case[1]
+    vendor, other = _masters(engineering_case[1])
+    rec = _post(client, '/in_order/add', dict(business_type='采购入库', supplier_id=vendor,
+                warehouse_id=wh, items=[dict(code='RETRY', quantity=20, price=1)]), 'supply')
+    _post(client, f"/in_order/{rec['id']}/complete", {}, 'received')
+    for i in range(2):
+        doc = _post(client, '/out_order/add', dict(business_type='领料单', warehouse_id=wh,
+                    purpose=f'部门{i}', items=[dict(code='RETRY', quantity=i+1, price=1)]), f'paper{i}')
+        _post(client, f"/out_order/{doc['id']}/complete", {}, f'done{i}')
+    for i in range(7):
+        item = dict(material_id=mid, quantity=(i + 1) / 10)
+        doc = _post(client, root + '/requisition', dict(body, items=[item]), f'pick{i}')
+        _post(client, f"/requisition/{doc['id']}/complete", {}, f'post{i}')
+    assert round(_balances(mid)[wh], 2) == 14.2
+    for typ, expected in [('out_detail', 2), ('all_outbound_detail', 9), ('requisition_detail', 2), ('requisition', 7)]:
+        params = dict(warehouse_id=wh, page_size=2)
+        if typ == 'out_detail':
+            params['business_type'] = 'all'
+        api = '/report/api/' + typ
+        data = client.get(api, query_string=params).json
+        assert data['total'] == expected, (typ, data)
+        rows = list(data['data'])
+        for i in range(2, data['total_pages'] + 1):
+            part = client.get(api, query_string=dict(params, page=i)).json
+            assert part['summary'] == data['summary']
+            rows.extend(part['data'])
+        assert len(rows) == expected
+        blob = client.get(api, query_string=dict(params, export='excel')).data
+        assert len(list(load_workbook(BytesIO(blob), read_only=True).active.values)) == expected + 1
+        preview = _page(client, f'/report/{typ}/print_preview?' + '&'.join(f'{k}={v}' for k,v in params.items()))
+        assert len(preview.select('tbody tr')) == expected + 1
+    assert '仅本表' in _page(client, '/report/view/out_detail').get_text()
+    assert '含工单领料' in _page(client, '/report/view/all_outbound_detail').get_text()
