@@ -16586,8 +16586,10 @@ from services.document_filters import (
 )
 
 from services.document_print_context import (
-    _fmt_date, _material_row_common, _material_unit_name, _operator_name, _print_status_label,
-    _render_generic_document_print, _subcontract_issue_status_label,
+    _fmt_date, _material_row_common, _material_unit_name,
+    _normalize_html_template_content, _operator_name, _print_status_label,
+    _render_generic_document_print, _render_html_print_content,
+    _subcontract_issue_status_label,
     _subcontract_receive_status_label, _subcontract_status_label,
 )
 
@@ -20725,37 +20727,7 @@ def _ai_page_capability_denied_response(label):
 
 
 # ==================== Print template ====================
-
-def _normalize_html_template_content(content):
-    content = (content or '').strip()
-    if not content:
-        return ''
-    # Older help text documented {order.order_no}; support it while also accepting Jinja {{ ... }} and {% ... %}.
-    return re.sub(
-        r'(?<!\{)\{(?![%#\{])\s*((?:order|item|template|now)\b[\w\.\|\'"\(\), =+\-*/%]*)\s*\}(?!\})',
-        r'{{ \1 }}',
-        content,
-    )
-
-def _render_html_print_content(content, **context):
-    content = _normalize_html_template_content(content)
-    if not content:
-        return ''
-    try:
-        # 使用沙箱环境渲染用户自定义模板，阻止访问 config、request 等 Flask 上下文敏感对象，
-        # 防 SSTI 攻击（仅允许 order/item/template/now 等业务上下文变量）
-        from jinja2.sandbox import SandboxedEnvironment
-        from jinja2 import Environment
-        env = SandboxedEnvironment(autoescape=True, trim_blocks=True, lstrip_blocks=True)
-        # 仅暴露业务上下文，不暴露 Flask 全局（config/request/url_for 等）
-        template = env.from_string(content)
-        rendered = template.render(**context)
-        # 渲染后用白名单净化器二次过滤，移除 <script>/<iframe>/on* 事件属性等
-        # 危险内容，防止管理员账号被攻破后通过打印模板注入存储型 XSS
-        return sanitize_print_html(rendered)
-    except Exception as exc:
-        app.logger.warning(f'打印HTML模板渲染失败: {exc}')
-        return f'<div style="color:#b91c1c;border:1px solid #fecaca;padding:12px;">打印模板渲染失败：{escape(str(exc))}</div>'
+# _normalize_html_template_content 与 _render_html_print_content 已迁入 services/document_print_context.py 并在上方重导出。
 
 
 

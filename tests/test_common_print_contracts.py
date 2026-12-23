@@ -133,3 +133,26 @@ def test_range_filter():
 def test_add_filter():
     assert utils.add_filter('1', '2') == 3
     assert utils.add_filter(1, -1) == 0
+
+
+def test_normalize_and_render_html_print_content():
+    from types import SimpleNamespace
+    import app as m
+    from services import document_print_context as dpc
+
+    assert m._normalize_html_template_content is dpc._normalize_html_template_content
+    assert m._render_html_print_content is dpc._render_html_print_content
+    assert dpc._normalize_html_template_content('') == ''
+    assert dpc._normalize_html_template_content('{order.order_no}') == '{{ order.order_no }}'
+    assert dpc._normalize_html_template_content('{{ order.order_no }}') == '{{ order.order_no }}'
+
+    order = SimpleNamespace(order_no='IN-2026-01', remark='<B>加急</B>')
+    html = dpc._render_html_print_content(
+        '<div onclick="evil()">单号：{order.order_no}<script>alert(1)</script></div>',
+        order=order,
+    )
+    assert html == '<div>单号：IN-2026-01</div>'
+
+    assert dpc._render_html_print_content('{{ order.__class__ }}', order=order) == ''
+    blocked = dpc._render_html_print_content('{{ order.__init__() }}', order=order)
+    assert '打印模板渲染失败：' in blocked and '#b91c1c' in blocked

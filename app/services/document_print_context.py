@@ -1,10 +1,14 @@
 """通用单据打印所需的只读明细、状态与展示上下文。"""
 
 from datetime import date, datetime
+import logging
+import re
 
 from flask import render_template
+from markupsafe import escape
 
 from core.settings import price_dimension_enabled
+from utils import sanitize_print_html
 
 
 def _subcontract_status_label(status):
@@ -89,3 +93,35 @@ def _render_generic_document_print(payload):
         payload['info'] = [pair for pair in payload.get('info', ()) if not any(word in pair[0] for word in money)]
         payload['total_amount'] = None
     return render_template('document_print.html', doc=payload)
+
+
+def _normalize_html_template_content(content):
+    content = (content or '').strip()
+    if not content:
+        return ''
+    # Older help text documented {order.order_no}; support it while also accepting Jinja {{ ... }} and {% ... %}.
+    return re.sub(
+        r'(?<!\{)\{(?![%#\{])\s*((?:order|item|template|now)\b[\w\.\|\'"\(\), =+\-*/%]*)\s*\}(?!\})',
+        r'{{ \1 }}',
+        content,
+    )
+
+
+def _render_html_print_content(content, **context):
+    content = _normalize_html_template_content(content)
+    if not content:
+        return ''
+    try:
+        # 使用沙箱环境渲染用户自定义模板，阻止访问 config、request 等 Flask 上下文敏感对象，
+        # 防 SSTI 攻击（仅允许 order/item/template/now 等业务上下文变量）
+        from jinja2.sandbox import SandboxedEnvironment
+        env = SandboxedEnvironment(autoescape=True, trim_blocks=True, lstrip_blocks=True)
+        # 仅暴露业务上下文，不暴露 Flask 全局（config/request/url_for 等）
+        template = env.from_string(content)
+        rendered = template.render(**context)
+        # 渲染后用白名单净化器二次过滤，移除 <script>/<iframe>/on* 事件属性等
+        # 危险内容，防止管理员账号被攻破后通过打印模板注入存储型 XSS
+        return sanitize_print_html(rendered)
+    except Exception as exc:
+        logging.getLogger('app').warning(f'打印HTML模板渲染失败: {exc}')
+        return f'<div style="color:#b91c1c;border:1px solid #fecaca;padding:12px;">打印模板渲染失败：{escape(str(exc))}</div>'
