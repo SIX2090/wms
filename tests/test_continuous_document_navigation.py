@@ -106,3 +106,38 @@ def test_browser_browse_addresses():
     root = Path(__file__).resolve().parents[1]
     subprocess.run([node, str(root / 'tests' / 'frontend_continuous_browse.cjs')], cwd=root,
                    timeout=20, check=True)
+
+
+def test_document_navigation_service_binding_and_helpers():
+    from types import SimpleNamespace
+    from services import document_watch as dw
+
+    assert w.DOCUMENT_NAVIGATION_MODULES is dw.DOCUMENT_NAVIGATION_MODULES
+    assert w._serialize_document_nav_item is dw._serialize_document_nav_item
+    assert w._document_nav_matches is dw._document_nav_matches
+
+    cfg = dw.DOCUMENT_NAVIGATION_MODULES['in_order']
+    item = SimpleNamespace(
+        id=42,
+        order_no='IN-0042',
+        date=date(2026, 12, 23),
+        status='completed',
+        supplier=SimpleNamespace(name='鑫达轴承'),
+        purpose='',
+        warehouse='主仓',
+        remark='含6204样品',
+        items=[SimpleNamespace(material=SimpleNamespace(code='6204', name='深沟球轴承', spec='P5'))],
+    )
+    row = dw._serialize_document_nav_item(item, cfg)
+    assert row == {
+        'id': 42,
+        'no': 'IN-0042',
+        'date': '2026-12-23',
+        'title': '鑫达轴承',
+        'status': 'completed',
+        'url': '/in_order/42',
+    }
+    assert dw._document_nav_matches(item, row, cfg, '') is True
+    assert dw._document_nav_matches(item, row, cfg, '已完成') is True
+    assert dw._document_nav_matches(item, row, cfg, '深沟球轴承') is True
+    assert dw._document_nav_matches(item, row, cfg, '不存在关键字') is False
