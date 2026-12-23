@@ -232,9 +232,11 @@ def test_sub4_source_wiring_rbac_print_and_android_contracts():
     assert 'stock_value' in preview_src and 'return_amount' in preview_src
 
     aging_src = (ROOT / 'app/services/inventory_aging_report.py').read_text(encoding='utf-8')
+    catalog_src = (ROOT / 'app/services/report_catalog.py').read_text(encoding='utf-8')
     for txn_type in ('check_in', 'check_out', 'requisition', 'subcontract_issue', 'subcontract_receive', 'revert_subcontract_issue', 'revert_subcontract_receive'):
-        owner = aging_src if txn_type in ('check_in', 'subcontract_receive', 'revert_subcontract_receive') else app_src
-        assert f"'{txn_type}'" in owner
+        assert f"'{txn_type}'" in catalog_src
+        if txn_type in ('check_in', 'subcontract_receive', 'revert_subcontract_receive'):
+            assert f"'{txn_type}'" in aging_src
 
     assert 'id="return_direction"' in view_html
 

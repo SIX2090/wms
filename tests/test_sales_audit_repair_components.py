@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'app'))
 
 from db import db
 from models import (Customer, DocumentPushLine, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
-                    SalesOrder, SalesOrderItem, Warehouse)
+                    SalesOrder, SalesOrderItem, Supplier, Warehouse)
 from services.report_catalog import STATUS_LABELS, _status_label
 from services.sales_returns import check_shipment_return, returned_by_shipment
 from services.warehouse_identity import warehouse_aliases
@@ -33,9 +33,9 @@ def sales_audit_component():
         app.add_url_rule(f'/{name}/<int:id>', name, lambda id: str(id))
     source = ROOT / 'app' / 'app.py'
     names = {
-        '_keyword_tokens', '_material_filter_clause', '_document_warehouse_scope', '_report_detail_url',
-        '_report_check_row_limit', '_warn_report_row_limit', '_statement_scope_ready', '_customer_like_clause',
-        '_scope_statement_query', '_append_customer_statement_row', '_customer_statement_rows',
+        '_keyword_tokens', '_material_filter_clause', '_supplier_filter_clause', '_document_warehouse_scope',
+        '_report_detail_url', '_report_check_row_limit', '_warn_report_row_limit', '_statement_scope_ready',
+        '_customer_like_clause', '_scope_statement_query', '_append_customer_statement_row', '_customer_statement_rows',
         '_build_customer_reconciliation_report',
         'sales_return_remaining_check', '_build_return_quality_analysis_report', '_safe_float', '_hide_report_prices',
         '_build_report_excel_download', '_iter_report_export_batches', '_report_export_truncation',
@@ -45,6 +45,7 @@ def sales_audit_component():
                              source.parent / 'services/report_export_batches.py',
                              source.parent / 'services/report_excel_download.py',
                              source.parent / 'services/customer_reconciliation_report.py',
+                             source.parent / 'services/return_quality_report.py',
                              source.parent / 'services/report_filters.py',
                              source.parent / 'services/ledger_references.py',
                              source.parent / 'services/report_paging.py',
