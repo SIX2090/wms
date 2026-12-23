@@ -11,7 +11,7 @@
 {% block content %}
 <div class="container-fluid py-3">
 {% if order.status in ('released', 'in_progress') %}
-<p class="small text-muted">{% if project_contract_id %}按本工单总 BOM 发料。本工单实际净领料为零时禁止完工，允许分批入库，最后一批前须逐项领齐。{% else %}完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。{% endif %}</p>
+<details class="small text-muted"><summary>完工条件</summary>{% if project_contract_id %}按本工单总 BOM 发料。本工单实际净领料为零时禁止完工，允许分批入库，最后一批前须逐项领齐。{% else %}完工前须在本工单实际领料。仅保存领料草稿、其他工单领料或材料已全部退回时，不能完工入库。{% endif %}</details>
 {% endif %}
   <div class="page-header mb-3">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
@@ -114,6 +114,37 @@
     <div class="col-md-3"><div class="card card-body py-2"><span class="text-muted small">发料仓 → 入库仓</span><strong>{{ order.issue_warehouse.name if order.issue_warehouse else '-' }} → {{ order.receipt_warehouse.name if order.receipt_warehouse else '-' }}</strong></div></div>
   </div>
 
+  <section id="woFinishGuide" class="small mb-3{% if can_manage_wo and (finish_reason or pending_fg_qty) %} alert alert-warning py-2{% endif %}" aria-label="完工办理提示">
+    {% if can_manage_wo %}
+    入库草稿占用 {{ pending_fg_qty|quantity }} · 剩余可申请量（仅按计划） {{ default_finished_qty|quantity }}
+    {% if pending_fg_qty %} · 请先核对下方已有产品入库草稿，避免重复开单。{% endif %}
+    {% endif %}
+    {% if finish_reason %}<strong class="d-block">{{ finish_reason }}</strong>
+    {% elif project_contract_id %} · 已领齐，可按实际完工量生成草稿。
+    {% else %} · 可按实际完工量生成草稿。{% endif %}
+    {% for item, gap, balance in finish_gaps %}
+    {% if loop.index == 2 %}<details><summary>另有 {{ loop.length - 1 }} 项未领齐</summary>{% endif %}
+    <div class="mt-1">
+      <b>{{ item.code }} {{ item.name }} · 尚需领料 {{ gap|quantity }} {{ item.unit_name }}</b>
+      · 计划 {{ item.quantity|quantity }}，已领 {{ balance.issued|quantity }}，已退 {{ balance.returned|quantity }}，实际净领 {{ balance.net|quantity }}。
+      领料草稿 {{ balance.pending_issue|quantity }} · 可新增领料 {{ balance.available_to_issue|quantity }}。
+      {{ order.issue_warehouse.name }} 可用 {{ balance.stock|quantity }} · 尚需请购 {{ balance.requestable|quantity }}。
+      {{ balance.next_step }}。
+      {% if balance.pending_issue and not balance.available_to_issue %}请打开原单完成出库，无需重复开单。{% endif %}
+    </div>
+    {% if loop.last and loop.index > 1 %}</details>{% endif %}
+    {% endfor %}
+    {% if can_manage_wo and (finish_reason or pending_req_count or pending_fg_qty) %}
+    <div class="mt-1 d-flex flex-wrap gap-3">
+      {% if bom_contract_id %}<a href="{{ url_for('project_bom_page', id=bom_contract_id, work_order=order.id) }}">查看本单用料总表与缺料{% if project_contract_id and order.status in ('released', 'in_progress') %} · 办理工单领料{% endif %}</a>{% endif %}
+      {% if linked_requisitions %}<a href="#woIssues">查看领料记录</a>{% endif %}
+      {% if linked_in_orders %}<a href="#woReceipts">查看入库及退料记录</a>{% endif %}
+      {% for doc in linked_requisitions if doc.status == 'pending' %}
+      <a href="{{ url_for('requisition_detail', id=doc.id) }}">领料草稿 {{ doc.req_no }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
   {{ self.work_order_form() }}
 
   <div class="card mb-3">
@@ -177,7 +208,7 @@
     <div class="col-md-6">
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <strong>{{ '本工单工程领料单' if project_contract_id else '关联工单领料单' }}</strong>
+          <strong id="woIssues">{{ '本工单工程领料单' if project_contract_id else '关联工单领料单' }}</strong>
           {% if project_contract_id %}<span class="text-muted small">工程退料从原领料单办理</span>{% endif %}
           <span class="text-muted small">共 {{ linked_requisitions|length }} 张</span>
         </div>
@@ -209,7 +240,7 @@
     <div class="col-md-6">
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <strong>关联完工产品入库 / 退料单</strong>
+          <strong id="woReceipts">关联完工产品入库 / 退料单</strong>
           <span class="text-muted small">共 {{ linked_in_orders|length }} 张</span>
         </div>
         <div class="table-responsive">
@@ -420,7 +451,8 @@
       <div class="modal-body">
         <p class="small text-muted mb-2">仅生成「产品入库」待处理草稿，仍需仓库核对库位/数量后人工确认入账。</p>
         <div class="mb-2">
-          <label class="form-label small">本次完工入库数量</label>
+          <div id="woFinishedError" class="alert alert-warning py-2" role="alert" hidden></div>
+          <label class="form-label small" for="woFinishedQtyInput">本次完工入库数量（最多 {{ default_finished_qty|quantity }}，含草稿不得超计划）</label>
           <input id="woFinishedQtyInput" type="number" min="0.0001" step="any" class="form-control form-control-sm" max="{{ default_finished_qty }}" value="{{ default_finished_qty or '' }}">
         </div>
         <div class="mb-2">
@@ -654,6 +686,15 @@ function submitFinishedIn() {
   const btn = document.getElementById('btnWoSubmitFin');
   if (btn && btn.disabled) return;
   if (btn) btn.disabled = true;
+  const error = document.getElementById('woFinishedError');
+  error.hidden = true;
+  const failed = message => {
+    if (btn) btn.disabled = false;
+    error.textContent = message && /[一-龥]/.test(message) && !/异常|Traceback|SQL|HTTP|Exception|Error|失败[:：]/i.test(message)
+      ? message + '。请核对本单领退记录及已有入库草稿。'
+      : '未能确认生成结果，请先核对本单入库记录，避免重复办理。';
+    error.hidden = false;
+  };
   const qty = Number(document.getElementById('woFinishedQtyInput')?.value || 0);
   const remark = (document.getElementById('woFinishedRemarkInput')?.value || '').trim();
   WMS.api.postRaw(WO_DETAIL_CONFIG.createFinishedInUrl, {
@@ -665,13 +706,9 @@ function submitFinishedIn() {
       if (res.redirect_url) location.href = res.redirect_url;
       else location.reload();
     } else {
-      if (btn) btn.disabled = false;
-      showToast((res && res.msg) || '生成产品入库失败', 'danger', 4000);
+      failed(res && res.msg);
     }
-  }).catch(function(err) {
-    if (btn) btn.disabled = false;
-    showToast((err && err.message) || '生成产品入库失败', 'danger', 4000);
-  });
+  }).catch(err => failed(err && err.message));
 }
 const editForm = document.querySelector('#workOrderForm:not([data-locked])');
 if (editForm) {

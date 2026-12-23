@@ -1,0 +1,110 @@
+"""第一阶段操作提示，使用原始 HTTP 写入口和隔离测试库。"""
+from io import BytesIO
+
+import app as w
+from bs4 import BeautifulSoup
+from openpyxl import load_workbook
+from tests.test_engineering_chain_20261213 import _case, _release, _stock, _reject
+from tests.test_flow_chain_20261214 import _masters, _balances
+from tests.test_purchase_push_reservation_concurrency import purchase_race
+from tests.test_project_equipment_http import engineering_case, receipt_case, _post
+
+
+def _page(client, path):
+    response = client.get(path)
+    assert response.status_code == 200, path
+    return BeautifulSoup(response.data, 'html.parser', from_encoding='utf8')
+
+
+def _guide(client, wid):
+    page = _page(client, f'/work_order/{wid}')
+    node = page.select_one('#woFinishGuide')
+    assert node and page.select_one('#woFinishedError[role=alert]')
+    return ' '.join(node.stripped_strings)
+
+
+def test_finish_guide_drafts_and_sibling(engineering_case):
+    client, root, body, ids = _case(engineering_case, 2)
+    mid = engineering_case[1][3]
+    _stock(engineering_case[1])
+    assert '下达' in _guide(client, ids[0])
+    _release(client, ids)
+    assert '没有实际净领料' in _guide(client, ids[0])
+    assert '总表' in _guide(client, ids[1])
+    _post(client, root + f'/save?work_order={ids[1]}', dict(mode='replace', items=[dict(code='RETRY', quantity=5)]), 'second')
+
+    def issue(qty, key):
+        doc = _post(client, root + '/requisition', dict(body, items=[dict(material_id=mid, quantity=qty)]), key)
+        return f"/requisition/{doc['id']}"
+
+    first = issue(1, 'first')
+    assert '没有实际净领料' in _guide(client, ids[0])
+    _post(client, first + '/complete', {}, 'issued')
+    finish = f'/work_order/{ids[0]}/create_finished_in'
+    for qty, free in [(0, 5), (3, 2), (5, 0)]:
+        if qty:
+            draft = issue(qty, f'draft{qty}')
+        guide = _guide(client, ids[0])
+        assert '尚需领料 5' in guide and f'领料草稿 {qty}' in guide
+        assert f'可新增领料 {free}' in guide and '最后' in guide and '分批' in guide
+        assert '领料草稿 0' in _guide(client, ids[1])
+        if qty == 3:
+            _post(client, draft + '/delete', {}, 'delete')
+        _reject(client, finish, {'quantity': 2}, f'blocked{qty}', '领齐')
+    _post(client, draft + '/complete', {}, 'posted')
+    assert '已领齐' in _guide(client, ids[0])
+    _reject(client, f'/work_order/{ids[1]}/create_finished_in', {'quantity': 1}, 'sibling', '领料')
+    _post(client, draft + '/revert', {}, 'undo')
+    assert '领料草稿 5' in _guide(client, ids[0])
+    _post(client, finish, {'quantity': 1}, 'partial')
+    assert '入库草稿占用 1' in _guide(client, ids[0])
+    _reject(client, finish, {'quantity': 2}, 'excess', '超过')
+
+
+def test_same_work_concurrent_drafts(purchase_race):
+    """两个独立仓管同时为同一张工单请求最后 6 件，只能留一张待办。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    users, wh, _, _ = purchase_race
+    editor = w.User(username='ux-planner', role='admin', password_hash='unused', must_change_password=False)
+    project = w.Contract(contract_no='ENGINEERING-SYN', project_name='合成并发工程')
+    customer = w.Customer(code='ENG-C', name='并发客户')
+    raw = w.Material(code='RETRY', name='并发用料', unit=w.Unit(code='UX', name='件'))
+    w.db.session.add_all([editor, project, customer, raw])
+    w.db.session.commit()
+    keys = project.id, customer.id, wh, raw.id
+    actors = []
+    for uid in [editor.id, *users]:
+        actor = w.app.test_client()
+        with actor.session_transaction() as session:
+            session['_user_id'] = str(uid)
+            session['_fresh'] = True
+        actors.append(actor)
+    w.db.session.remove()
+    client, root, body, ids = _case((actors[0], keys))
+    _release(client, ids)
+    receipt = _post(client, '/in_order/add', dict(business_type='其他入库', warehouse_id=wh,
+                    items=[dict(code='RETRY', quantity=6, price=1)]), 'ux-start')
+    _post(client, f"/in_order/{receipt['id']}/complete", {}, 'ux-start-done')
+    w.db.session.remove()
+    gate = Barrier(2)
+
+    def send(index):
+        gate.wait(timeout=10)
+        response = actors[index].post(root + '/requisition', json=body,
+                                      headers={'X-Idempotency-Key': f'ux-race-{index}'})
+        return response.status_code, response.json
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(send, (1, 2)))
+    assert sum(code == 200 and result['status'] == 'success' for code, result in outcomes) == 1, outcomes
+    assert all(code in (200, 400, 409, 423) for code, _ in outcomes), outcomes
+    w.db.session.remove()
+    assert w.ProductionRequisition.query.filter_by(status='pending').count() == 1
+    for actor in actors[1:]:
+        # purchase_race holds its own app context. Each browser needs a fresh login scope.
+        with w.app.app_context():
+            text = _guide(actor, ids[0])
+            assert '领料草稿 6' in text and '可新增领料 0' in text
+    assert _balances(keys[3])[wh] == 6

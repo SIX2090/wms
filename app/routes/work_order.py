@@ -677,7 +677,12 @@ def register_work_order_routes(app):
         pushable_return_lines = compute_work_order_pushable_return_lines(
             progress['lines'], pending_return_qty_by_mat,
         )
-        default_finished_qty = round(max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0) - pending_fg_qty), 4)
+        from services.work_order_sync import _finish_guide, work_order_finished_receipt_remaining
+
+        default_finished_qty = work_order_finished_receipt_remaining(wo)
+        finish_reason, finish_gaps = ('当前账号只可查看工单，不能生成产品入库草稿。', [])
+        if current_user.role in ('admin', 'warehouse', 'production'):
+            finish_reason, finish_gaps = _finish_guide(wo, project, default_finished_qty)
 
         wo_mat_code = (wo.material.code or '').strip() if wo.material else ''
         if wo_mat_code:
@@ -732,6 +737,8 @@ def register_work_order_routes(app):
             pending_req_count=pending_req_count,
             pending_fg_qty=pending_fg_qty,
             default_finished_qty=default_finished_qty,
+            finish_reason=finish_reason,
+            finish_gaps=finish_gaps,
             boms=boms,
             warehouses=warehouses,
             departments=departments,

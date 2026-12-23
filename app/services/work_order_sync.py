@@ -69,6 +69,10 @@ def work_order_net_materials(work_order_id, *, excluding=None, changing_return=N
     return net
 
 
+def _has_project_issue(current, net):
+    return any(net.get(item.material_id, 0) > _QTY_EPS for item in current.items)
+
+
 def _contract_finish_error(revision, *, work=None, quantity=0, exclude_receipt=None,
                            include_pending=False, excluding=None, changing_return=None, returns=None):
     """Block the last receipt on this work order, independent of sibling work orders."""
@@ -91,20 +95,24 @@ def _contract_finish_error(revision, *, work=None, quantity=0, exclude_receipt=N
     net = _contract_net(current, excluding=excluding, changing_return=changing_return)
     for mid, returned in (returns or {}).items():
         net[mid] = round(net.get(mid, 0) - returned, 4)
-    if not any(net.get(item.material_id, 0) > _QTY_EPS for item in current.items):
+    if not _has_project_issue(current, net):
         return '本工单没有实际净领料，禁止完工入库，已有完工时也不能将净领料归零'
     remaining = work_order_finished_receipt_remaining(
         row, exclude_id=exclude_receipt, include_pending=include_pending)
     if remaining > quantity + _QTY_EPS:
         return ''
-    missing = []
-    for item in current.items:
-        gap = round(item.quantity - net.get(item.material_id, 0), 4)
-        if gap > _QTY_EPS:
-            missing.append(f'{item.code} {item.name} 缺 {gap:g} {item.unit_name}')
+    missing = [f'{item.code} {item.name} 缺 {gap:g} {item.unit_name}'
+               for item, gap in _missing_materials(current, net)]
     if missing:
         return '本工单最后一批完工须按本单总 BOM 逐项领齐，已全部完工也须保持领齐。' + '，'.join(missing)
     return ''
+
+
+def _missing_materials(current, net):
+    for item in current.items:
+        gap = round(item.quantity - net.get(item.material_id, 0), 4)
+        if gap > _QTY_EPS:
+            yield item, gap
 
 
 def _finish_material_error(work, quantity, *, exclude_id=None, include_pending=False):
@@ -122,6 +130,41 @@ def _finish_material_error(work, quantity, *, exclude_id=None, include_pending=F
     if not any(qty > _QTY_EPS for qty in work_order_net_materials(work.id).values()):
         return '本工单没有实际净领料，禁止完工入库。请先完成关联领料单'
     return ''
+
+
+def _finish_guide(work, revision, remaining):
+    """Read-only preview. Do not acquire the posting locks or reserve materials on GET."""
+    from services.project_bom_supply import _contract_net, calculate_project_shortages
+
+    if work.status == 'draft':
+        return '请先核对计划并下达工单。', []
+    if work.status == 'closed':
+        return '工单已结案，不能再办理完工入库。', []
+    if work.status not in ('released', 'in_progress', 'completed'):
+        return '当前状态不能生成产品入库草稿。', []
+    if not remaining:
+        return '没有可新增的完工数量，请核对入库记录。', []
+    if not work.material or work.material.status != 'active':
+        return '成品不存在或已停用，请核对物料档案。', []
+    if not work.receipt_warehouse or work.receipt_warehouse.status != 'active':
+        return '入库仓不存在或已停用，请核对仓库档案。', []
+    if not revision:
+        return _finish_material_error(work, remaining, include_pending=True), []
+
+    net = _contract_net(revision)
+    gaps = list(_missing_materials(revision, net))
+    if not _has_project_issue(revision, net):
+        reason = '本工单没有实际净领料，暂不能完工。请先办理领料，草稿或已全部退回的领料不算实领。'
+    elif gaps:
+        unit = work.material.unit.name if work.material.unit else ''
+        reason = f'暂不能办理最后 {remaining:g}{unit}完工入库。分批办理时，最后一批前须逐项领齐。'
+    else:
+        return '', []
+    warehouse = work.issue_warehouse
+    if not warehouse or warehouse.status != 'active':
+        return reason + ' 发料仓无效，请先核对仓库。', []
+    rows = calculate_project_shortages(revision, warehouse, work.planned_start_date or date.today())
+    return reason, [(item, gap, rows[item.material_id]) for item, gap in gaps]
 
 
 def _protect_finished_work(work_order_id, *, excluding=None, changing_return=None, quantities=None):

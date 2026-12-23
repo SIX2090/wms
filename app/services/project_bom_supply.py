@@ -141,6 +141,7 @@ def project_issue_quantities(revision, *, exclude_id=None):
 def _issue_balance(total, issued, returned, pending):
     net = round(issued - returned, 2)
     return dict(total=total, issued=issued, returned=returned, net=net, pending_issue=pending,
+                still_needed=max(0, round(total - net, 2)),
                 available_to_issue=max(0, round(total - net - pending, 2)),
                 surplus=max(0, round(net - total, 2)))
 
@@ -240,7 +241,8 @@ def _single_project(revision, warehouse, required_date):
         usage = balances.get(material_id) or _issue_balance(0, 0, 0, 0)
         supply = coverage.get(material_id) or _empty_supply()
         available = max(0, round(stock.get(material_id, 0) - committed.get(material_id, 0), 2))
-        result[material_id] = {**usage, **supply, **_project_purchase_balance(usage, supply, available)}
+        result[material_id] = {**usage, **supply, 'on_hand': stock.get(material_id, 0),
+                               **_project_purchase_balance(usage, supply, available)}
     return result
 
 
@@ -321,9 +323,36 @@ def _warehouse_projects(warehouse, *, focus=None, required_date=None):
     return projects
 
 
+def _next_material_step(row):
+    """Only explain the existing simulation. A draft is neither stock nor an issue."""
+    if row['surplus']:
+        return '存在超领，请核对领退记录'
+    if not row['still_needed']:
+        return '已领齐' if row['total'] else '请核对原用料版本'
+    notes = []
+    if row['pending_issue']:
+        notes.append('先核对已有领料草稿，勿重复开单')
+    if row['requestable']:
+        notes.append('尚需请购，请核对需求')
+    elif row['allocated'] >= row['still_needed']:
+        notes.append('本仓试算充足，无需新增采购')
+    if row['stock'] < row['still_needed']:
+        notes.append('本仓可用不足')
+    if row['unordered']:
+        notes.append('跟进申请转单')
+    if row['inbound']:
+        notes.append('跟进订单到货')
+    if row['available_to_issue'] and row['allocated'] > 0:
+        notes.append('核对后按本工单领料')
+    return '；'.join(notes) or '请核对供给和领料记录'
+
+
 def calculate_project_shortages(revision, warehouse, required_date):
     key = (revision.contract_id, _revision_work_id(revision))
-    return _warehouse_projects(warehouse, focus=revision, required_date=required_date)[key]['rows']
+    rows = _warehouse_projects(warehouse, focus=revision, required_date=required_date)[key]['rows']
+    for row in rows.values():
+        row['next_step'] = _next_material_step(row)
+    return rows
 
 
 def _project_purchase_balance(usage, supply, available):
