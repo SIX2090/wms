@@ -140,7 +140,7 @@
       {% if linked_requisitions %}<a href="#woIssues">查看领料记录</a>{% endif %}
       {% if linked_in_orders %}<a href="#woReceipts">查看入库及退料记录</a>{% endif %}
       {% for doc in linked_requisitions if doc.status == 'pending' %}
-      <a href="{{ url_for('requisition_detail', id=doc.id) }}">领料草稿 {{ doc.req_no }}</a>
+      <a href="{{ url_for('requisition_detail', id=doc.id) }}" target="_blank" rel="noopener">领料草稿 {{ doc.req_no }}</a>
       {% endfor %}
     </div>
     {% endif %}
