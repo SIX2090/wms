@@ -119,6 +119,17 @@ if(query)vm.runInContext(p.lookup,ctx);
 vm.runInContext(p.listener,ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
+ if(fields.batchMode.checked){
+   for(const invalid of ['0', '', '-1']){
+     fields.quantityInput.value=invalid;
+     handler({preventDefault:()=>{}});await flush();await flush();
+     assert.equal(ctx.batchQueue.length,0,'invalid quantity entered the queue');
+     assert.equal(queueRenders,0);assert.equal(requests.length,0);
+     assert.equal(button.disabled,false);assert.equal(fields.quantityInput.value,invalid);
+     assert.match(messages.at(-1),/数量.*大于/);
+   }
+   fields.quantityInput.value='2';
+ }
  handler({preventDefault:()=>{}});await flush();await flush();
  assert.equal(button.disabled,false,'submit must recover on success and exceptions');
  if(query){

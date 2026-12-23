@@ -182,3 +182,15 @@ def test_mobile_tasks(engineering_case):
     for mode in ['in', 'out', 'query']:
         assert page.select_one(f'.h5-home button.h5-function-card[type=button][data-scan-tab="{mode}"]')
         assert len(page.select(f'a[data-mobile-tab="{mode}"][href*="mode={mode}"]')) == 1
+
+
+def test_mobile_scan_order(engineering_case):
+    client, _ = engineering_case
+    for mode in ('in', 'out'):
+        form = _page(client, '/mobile/scan?mode='+mode).select_one('#scanForm')
+        controls = [x['id'] for x in form.select('[id]')]
+        assert controls.index('batchMode') < controls.index('submitBtn') < controls.index('remarkInput')
+        assert form.select_one('#warehouseInput[required]')
+    for mode in ('in', 'out', 'query', 'check'):
+        page = _page(client, '/mobile/scan?mode=' + mode)
+        assert page.select_one('a.mobile-app-download')

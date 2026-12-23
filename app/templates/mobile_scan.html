@@ -43,17 +43,10 @@
             </div>
         </div>
 
-        <div class="mobile-camera-help" role="note">点击条码按钮打开摄像头扫码；也可拍照识物或输入编码查找。</div>
-
-        <a class="btn btn-outline-primary mobile-app-download" href="{{ url_for('mobile_connect') }}" title="手机连接配置">
-            <i class="bi bi-qr-code"></i>
-            <span>连接二维码</span>
-        </a>
-
         <div class="mobile-scan-codebox">
             <label class="mobile-scan-label" for="scanCode">物料编码</label>
             <div class="mobile-scan-input-row">
-                <input id="scanCode" class="form-control mobile-scan-code-input" type="text" inputmode="text" autocomplete="off" placeholder="扫描或输入编码" value="{{ initial_code | default('') }}">
+                <input id="scanCode" class="form-control mobile-scan-code-input" type="text" inputmode="text" autocomplete="off" placeholder="扫码或输入" value="{{ initial_code | default('') }}">
                 <button type="button" class="btn btn-outline-primary mobile-scan-camera" id="cameraBtn" title="拍照识物">
                     <i class="bi bi-camera"></i>
                 </button>
@@ -157,7 +150,7 @@
                 <input id="quantityInput" class="form-control" type="number" step="any" min="0" inputmode="decimal" value="1">
             </div>
 
-            <div class="mobile-scan-field">
+            <div class="mobile-scan-field warehouse-field">
                 <label class="mobile-scan-label" for="warehouseInput">仓库</label>
                 <select id="warehouseInput" class="form-select" required value="{{ default_warehouse.name if default_warehouse else '' }}">
                     <option value="">请选择仓库</option>
@@ -208,7 +201,7 @@
             {% endif %}
 
             <div class="mobile-scan-field {% if mode != 'out' %}d-none{% endif %}">
-                <label class="mobile-scan-label" for="targetInput">领用对象</label>
+                <label class="mobile-scan-label" for="targetInput">领用对象（普通领料，无需工单）</label>
                 <input id="targetInput" class="form-control" list="departmentOptions" autocomplete="off" placeholder="部门或领用人">
                 <datalist id="departmentOptions">
                     {% for department in departments %}
@@ -217,25 +210,24 @@
                 </datalist>
             </div>
 
-            <div class="mobile-scan-field {% if mode == 'query' %}d-none{% endif %}">
-                <label class="mobile-scan-label" for="remarkInput">备注</label>
-                <input id="remarkInput" class="form-control" type="text" autocomplete="off" placeholder="可不填">
-            </div>
-
             {% if not can_write and mode != 'query' %}
             <div class="mobile-scan-warning">当前账号只能查询，不能提交仓库单据。</div>
             {% endif %}
 
-            <button type="submit" class="btn btn-primary mobile-scan-submit" id="submitBtn" {% if not can_write and mode != 'query' %}disabled{% endif %}>
-                <i class="bi {{ mode_config.icon }}"></i>
-                <span>{% if mode == 'query' %}查询库存{% elif mode == 'check' %}保存盘点{% elif mode == 'out' %}确认出库{% else %}确认入库{% endif %}</span>
-            </button>
             {% if can_write and mode in ('in', 'out') %}
             <label class="mobile-batch-toggle" for="batchMode">
                 <input type="checkbox" id="batchMode">
                 <span>连续批量扫码</span>
             </label>
             {% endif %}
+            <button type="submit" class="btn btn-primary mobile-scan-submit" id="submitBtn" {% if not can_write and mode != 'query' %}disabled{% endif %}>
+                <i class="bi {{ mode_config.icon }}"></i>
+                <span>{% if mode == 'query' %}查询库存{% elif mode == 'check' %}保存盘点{% elif mode == 'out' %}确认出库{% else %}确认入库{% endif %}</span>
+            </button>
+            <div class="mobile-scan-field {% if mode == 'query' %}d-none{% endif %}">
+                <label class="mobile-scan-label" for="remarkInput">备注</label>
+                <input id="remarkInput" class="form-control" type="text" autocomplete="off" placeholder="可不填">
+            </div>
         </form>
         {% if mode != 'query' %}
         <section class="mobile-batch-panel" id="batchPanel" hidden>
@@ -249,6 +241,13 @@
             <div id="batchList"></div>
         </section>
         {% endif %}
+
+        <div class="mobile-camera-help" role="note">点击条码按钮打开摄像头扫码；也可拍照识物或输入编码查找。</div>
+
+        <a class="btn btn-outline-primary mobile-app-download" href="{{ url_for('mobile_connect') }}" title="手机连接配置">
+            <i class="bi bi-qr-code"></i>
+            <span>连接二维码</span>
+        </a>
     </section>
 
     <section class="mobile-scan-history" id="scanHistory" hidden>
@@ -791,7 +790,9 @@
                 return;
             }
             if ([400, 403, 404, 422].includes(error && error.status) || (error && error.code === 'IMPORT_CANCELLED')) pendingBatchRequestId = null;
-            setStatus((error && (error.msg || error.message)) || '批量提交失败，明细已保留', 'error');
+            var reason = error && (error.msg || error.message);
+            setStatus(reason && /[一-龥]/.test(reason) && !/HTTP|异常|Traceback|请求失败 \(\d+/i.test(reason)
+                ? reason : '未确认批量办理结果，明细已保留。请核对原单和网络后再试。', 'error');
         }).finally(function() {
             batchSubmitting = false;
             renderBatchQueue();
@@ -1064,9 +1065,14 @@
                 }
             }
 
+            var quantity = quantityInput ? quantityInput.value : '';
+            if (batchMode && (batchMode.checked || batchQueue.length)
+                && (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0)) {
+                setStatus('未加入清单，入库或出库数量必须大于 0。', 'error');
+                return;
+            }
             submitBtn.disabled = true;
             setStatus('提交中...', '');
-            var quantity = quantityInput ? quantityInput.value : '';
             var payload = {
                 request_id: pendingScanRequestId || (pendingScanRequestId = newRequestId()),
                 mode: mode,
