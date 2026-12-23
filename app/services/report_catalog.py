@@ -721,3 +721,12 @@ def _get_report_definition(report_type, business_type=None):
 
 def _status_label(status):
     return STATUS_LABELS.get(status, status or '-')
+
+
+def _serialize_excel_value(column, row):
+    value = row.get(column['field'])
+    if value is None:
+        return ''
+    if column.get('type') == 'status':
+        return _status_label(value)
+    return value

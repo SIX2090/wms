@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'app'))
 from db import db
 from models import (Customer, DocumentPushLine, InOrder, InOrderItem, Material, OutOrder, OutOrderItem,
                     SalesOrder, SalesOrderItem, Warehouse)
+from services.report_catalog import STATUS_LABELS, _status_label
 from services.sales_returns import check_shipment_return, returned_by_shipment
 from services.warehouse_identity import warehouse_aliases
 from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
@@ -40,7 +41,8 @@ def sales_audit_component():
         '_build_report_excel_download', '_iter_report_export_batches', '_report_export_truncation',
         '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
-    nodes = [node for path in (source, source.parent / 'services/report_filters.py',
+    nodes = [node for path in (source, source.parent / 'services/report_catalog.py',
+                             source.parent / 'services/report_filters.py',
                              source.parent / 'services/ledger_references.py',
                              source.parent / 'services/report_paging.py',
                              source.parent / 'services/sales_dispatch.py')
@@ -299,3 +301,29 @@ def test_report_print_amount(tmp_path):
         assert expected in str(preview)
         preview = build_report_print_preview('检查', columns, rows, path, report_type=kind, include_prices=False)
         assert expected not in str(preview) and '1,130' not in str(preview)
+
+
+def test_serialize_excel_value_edge_cases():
+    from decimal import Decimal
+    from services.report_catalog import _serialize_excel_value
+
+    text_col = {'field': 'remark', 'title': '备注'}
+    num_col = {'field': 'qty', 'title': '数量', 'type': 'number'}
+    flag_col = {'field': 'active', 'title': '启用'}
+    date_col = {'field': 'biz_date', 'title': '日期'}
+    status_col = {'field': 'status', 'title': '状态', 'type': 'status'}
+
+    assert _serialize_excel_value(text_col, {}) == ''
+    assert _serialize_excel_value(text_col, {'remark': None}) == ''
+    assert _serialize_excel_value(num_col, {'qty': 0}) == 0
+    assert _serialize_excel_value(num_col, {'qty': 0.0}) == 0.0
+    assert _serialize_excel_value(flag_col, {'active': False}) is False
+    d = date(2026, 12, 23)
+    assert _serialize_excel_value(date_col, {'biz_date': d}) == d
+    assert _serialize_excel_value(num_col, {'qty': 12.3456}) == 12.3456
+    assert _serialize_excel_value(num_col, {'qty': Decimal('10.2500')}) == Decimal('10.2500')
+    assert _serialize_excel_value(status_col, {'status': 'completed'}) == '已完成'
+    assert _serialize_excel_value(status_col, {'status': 'pending'}) == '待处理'
+    assert _serialize_excel_value(status_col, {'status': 'custom_unknown'}) == 'custom_unknown'
+    assert _serialize_excel_value(status_col, {'status': ''}) == '-'
+    assert _serialize_excel_value(status_col, {'status': None}) == ''

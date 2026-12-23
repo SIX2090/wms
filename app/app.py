@@ -17538,7 +17538,8 @@ from services.report_columns import (
     _requisition_columns,
 )
 from services.report_catalog import (
-    _get_report_definition, _status_label, REFERENCE_TYPE_LABELS, REPORT_DEFINITIONS,
+    _get_report_definition, _serialize_excel_value, _status_label,
+    REFERENCE_TYPE_LABELS, REPORT_DEFINITIONS,
     REPORT_TYPE_ORDER, STATUS_LABELS, TRANSACTION_TYPE_LABELS,
 )
 
@@ -17994,14 +17995,6 @@ from services.report_filters import (
     _supplier_filter_clause, _supplier_matches, _within_date_range,
 )
 
-
-def _serialize_excel_value(column, row):
-    value = row.get(column['field'])
-    if value is None:
-        return ''
-    if column.get('type') == 'status':
-        return _status_label(value)
-    return value
 
 def _iter_report_export_batches(report_type, filters):
     """按当前筛选迭代导出行（BUG-2026-09-07-020 分批全量导出），yield (columns, rows)。
