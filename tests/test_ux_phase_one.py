@@ -174,3 +174,11 @@ def test_two_paper_seven_work_report_rows(engineering_case):
         assert len(preview.select('tbody tr')) == expected + 1
     assert '仅本表' in _page(client, '/report/view/out_detail').get_text()
     assert '含工单领料' in _page(client, '/report/view/all_outbound_detail').get_text()
+
+
+def test_mobile_tasks(engineering_case):
+    client, _ = engineering_case
+    page = _page(client, '/mobile')
+    for mode in ['in', 'out', 'query']:
+        assert page.select_one(f'.h5-home button.h5-function-card[type=button][data-scan-tab="{mode}"]')
+        assert len(page.select(f'a[data-mobile-tab="{mode}"][href*="mode={mode}"]')) == 1
