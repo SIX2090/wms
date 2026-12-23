@@ -14,9 +14,11 @@ from models import InventoryCheck, InventoryCheckItem, Material
 from services.material_label import material_scan_code
 from services.material_lookup import material_selectable_filter
 from services.stock_primitives import (
-    get_warehouse_stock_quantities,
+    get_warehouse_stock_quantities as _default_get_warehouse_stock_quantities,
     get_warehouse_stock_quantities_for_materials,
 )
+
+get_warehouse_stock_quantities = _default_get_warehouse_stock_quantities
 from services.warehouse_scope import _warehouse_document_match_clause
 
 
@@ -121,10 +123,15 @@ def register_material_lookup_routes(
         # 重复一次全仓聚合 + 一次库位查询（2N 次），命中上限 100 条时高达 200+ 次
         # 查询，手机端搜索明显卡顿。现固定为 1 次聚合 + 1 次库位 IN 查询。
         _per_mat_fn = globals().get('get_warehouse_stock_quantities_for_materials')
+        _agg_fn = globals().get('get_warehouse_stock_quantities')
+        _use_scoped_agg = (
+            callable(_per_mat_fn)
+            and _agg_fn is _default_get_warehouse_stock_quantities
+        )
         _warehouse_stock_map = (
             (
                 _per_mat_fn(_wh_obj, [m.id for m in materials])
-                if callable(_per_mat_fn)
+                if _use_scoped_agg
                 else get_warehouse_stock_quantities(_wh_obj)
             )
             if _wh_obj is not None else None

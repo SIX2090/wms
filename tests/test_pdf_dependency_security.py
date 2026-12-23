@@ -48,6 +48,18 @@ def test_installed_pdf_parser_includes_october_31_security_fixes():
     assert tuple(map(int, __version__.split('.'))) >= (6, 21, 4)
 
 
+def test_dependency_pin_includes_december_22_cmap_fix():
+    # BUG-2026-12-23-001: CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w) requires pypdf >= 7.2.0.
+    pins = [line.partition('==')[2] for line in (ROOT / 'app/requirements.txt').read_text(encoding='utf-8').splitlines() if line.startswith('pypdf==')]
+    assert len(pins) == 1
+    assert tuple(map(int, pins[0].split('.'))) >= (7, 2, 0)
+
+
+def test_installed_pdf_parser_includes_december_22_cmap_fix():
+    from pypdf import __version__
+    assert tuple(map(int, __version__.split('.'))) >= (7, 2, 0)
+
+
 def test_repeated_missing_object_does_not_rescan_whole_pdf():
     class CountedPdf(BytesIO):
         full_reads = 0

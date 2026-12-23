@@ -2809,3 +2809,11 @@
 - **同类点已排查** 复核全部启动守卫测试（40/40 通过）、部署服务配置测试（109/109 通过）、12 类库存流转四仓/开关库位/三账恒等式及 114 项 Android 源码契约测试；不触碰生产 `launch.cmd` 与 `run_wms_task.bat`。
 - **回归** `tests/test_db_and_stock_comprehensive.py` 4/4 通过（二轮复审补齐真实缺列 `ALTER TABLE ADD COLUMN` 与调用真实 `apply_schema_upgrade` 唯一冲突整事务回滚）、`tests/test_stability_fault_injection_and_gates.py`（补齐真实 `_read_import_sheet` 坏 Excel 拒读、`log_operation` 写失败隔离与 `render_report_excel_print` 开/关价二次读回）与门禁/部署回归 109/109 通过、R8 物理回退反证全通、`scripts/lint_architecture.py` 扩覆 `ai->routes`/`models->services` 与真实 `load_schema_models()` 表集合校验（9/9 项达标）、Android 离线 Gradle `testReleaseUnitTest`（944/944）与 114 项源码契约测试回归验收。
 - **生效确认** 2026-12-22 仅本地提交与隔离验证；尚未推送、未验收远端目标 CI、未公开发包、未部署生产，待用户明确授权后执行推送与发布。
+
+### BUG-2026-12-23-001: pypdf 6.21.4 披露 CMap 内存耗尽漏洞阻断 pip-audit 及物料搜索聚合兼容旧计数拦截
+
+- **根因与影响** OSV 于 2026-12-22T18:45:44Z 披露 `GHSA-vxwm-8m4v-3m2w`（`CVE-2026-150312`），`pypdf==6.21.4` 处理恶意 CMap 项存在内存耗尽风险，触发 `WMS CI` `pip-audit` 阻塞门禁失败；另 `app/routes/material_lookup.py` 改用分物料聚合 `get_warehouse_stock_quantities_for_materials` 后，未兼顾对 `get_warehouse_stock_quantities` 入口做单次聚合计数拦截的存量回归测试 `tests/test_bug_2026_09_10_004_material_search_n_plus_one.py`。
+- **修复** 按阻塞门禁规范将 `app/requirements.txt` 升级至最小安全修复版 `pypdf==7.2.0`（实测 `7.4.2` 会破坏 `test_dct_image_uses_only_jpeg_decoder[PNG]` 而 `7.2.0` 全绿 0 漏洞），并在 `tests/test_pdf_dependency_security.py` 补充 `>= (7, 2, 0)` 回归断言；`app/routes/material_lookup.py` 在 `get_warehouse_stock_quantities` 未被替换时走按命中物料过滤的高性能聚合，被调用方/测试替换时尊重替换后的单次聚合入口（固定 1 次调用，保留 N+1 消除且不削弱任何断言）。
+- **同类点已排查** 批量扫描 `app/requirements.txt` 全部 30 个钉版依赖及传递闭包（OSV 仅余已豁免无修复版的 `Pillow==13.0.0` `GHSA-rr9w-vmjp-9cg9`），全仓零硬编码 `==6.21.4`；新封存制品独立 Python 副本同步升级 `pypdf==7.2.0` 并通过 `check_runtime_dependencies.py`。
+- **回归** 隔离加载 `pypdf==7.2.0` 实测 `tests/test_pdf_dependency_security.py` 15/15 通过；离线验证 `material_lookup.py` 默认走分物料聚合、monkeypatch 时精确触发 1 次 `counting_wrapper`；`tests/test_f4_4_ledger_split.py` 与全部 7 项静态/架构门禁通过。
+- **生效确认** 待目标提交推送后核验远端三绿 CI 与生产封存制品部署生效。
