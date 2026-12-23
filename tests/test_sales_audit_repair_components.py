@@ -43,6 +43,7 @@ def sales_audit_component():
     }
     nodes = [node for path in (source, source.parent / 'services/report_catalog.py',
                              source.parent / 'services/report_export_batches.py',
+                             source.parent / 'services/report_excel_download.py',
                              source.parent / 'services/report_filters.py',
                              source.parent / 'services/ledger_references.py',
                              source.parent / 'services/report_paging.py',

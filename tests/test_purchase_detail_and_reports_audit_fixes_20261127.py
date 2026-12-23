@@ -285,7 +285,7 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
         if str(ROOT / "app") in sys.path:
             sys.path.remove(str(ROOT / "app"))
 
-    _, xl_body = _get_func(APP_PY, "_build_report_excel_download")
+    _, xl_body = _get_func(APP_PY.parent / "services/report_excel_download.py", "_build_report_excel_download")
     assert "hcell.data_type = 's'" in xl_body and "cell.data_type = 's'" in xl_body
     assert "ws.title = 'Report'" not in xl_body
     assert "not filters.get('include_prices', True)" in xl_body
