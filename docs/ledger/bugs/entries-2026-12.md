@@ -2784,7 +2784,7 @@
 - **修复** 对应提交 `b4c41aad7`（含模板与静态资源改动，生产需重启 WMS 服务生效）。在入/出库表与公共脚本引入微任务排空标记 `_wmsBulkMutating`、事件委托、`DocumentFragment` 批挂载、惰性日期/数字/下拉与零 `!important` `contain: layout style` 隔离；修复全部 8 处裸 `STATIC_VERSION` 与 2 处漏 `?v=` 并升级 26 处至单文件 `static_asset_version`；后端全部热点改用分物料聚合 `get_warehouse_stock_quantities_for_materials` / `get_all_warehouses_stock_quantities(material_ids=...)`，月报下推筛选并跳过期初流水回查；下沉 `_out_order_party_label` 清零 `services -> routes`。
 - **同类点已排查** 排查全部 `app/templates/**/*.html` 静态资源版本、全仓 `app/services/**/*.py` 反向导入及全部 `MutationObserver` 消费点；保留 `document-form.css` 原字节与样式测试契约。
 - **回归** 72 次离线 Chrome 交替 AB/BA 基准（`perf_ab72_final/`）：入库 500 行提速 31.91%（P95 降 32.1%）、领料 500 行提速 23.05%（P95 降 40.3%），6 档全部提速且监听增量由 1505–17990 降至 ≤1；隔离 SQLite 基准（2026-12-22 独立复审勘误修正单次分页口径）：单仓 20 料单次分页聚合提速约 50%（6 SQL 保持不变，消除初版脚本 20 倍循环伪基线）、四仓全仓单次分页提速约 2.7%、50 行连续扣减提速 35.03%、仓库月报提速 46.25%；`tests/test_arch_batch1_perf_and_decouple.py` 4/4 通过，R8 物理回退反证 4/4 复现失败。二轮复审补修（批次 6）修正 `in-order-add.js` 与 `out_order_add.html` 中 `_wmsBulkMutating` 复位微任务移至 `tbody.appendChild(batch.fragment)` 之后并补齐入库快速路径首行 `fillPurposeFromMaterial` 调用。
-- **生效确认** 2026-12-22 仅本地提交并完成离线 Chrome 与隔离 SQLite 验证；尚未推送、未触发远端 CI、未部署生产，生产需经授权发布并重启 WMS 服务生效。
+- **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041、WMS AI Verification #3335、Android APK Build #1057 祖先复用；Windows Portable Release #1057 已发布）。本机 `WMS-Warehouse` 已受控切换至独立封存制品 `C:\wms_releases\20261223_wms_c0e0b038`（`artifact_id: 31ef6a36912614070e8d88f515330c4572b1f47a1be55e45fbaab89a2a3416f1`，`7518` 文件，已通过离线合成库及只读 `launch.cmd --preflight`）并重启生效（含模板与静态资源，PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200 且 `X-WMS-Release`/`X-WMS-UI-Release` 均为 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`），保留旧制品 `20261222_wms_38d88ae4` 可一键回退。生产现场大批量粘贴体感及真实业务核账待人工验收。
 
 ### BUG-2026-12-22-021: 销售订单双表单配置重复、详情页关价表尾错位及单据翻单裸跳转定时器泄漏
 
@@ -2792,7 +2792,7 @@
 - **修复** 对应提交 `4a590b32b`（含模板与静态资源改动，生产需重启 WMS 服务生效）。抽离 `app/static/js/pages/sales-order-shared.js` 统一列宽/剪贴板/草稿与关价隐藏，删除 `sales_order_edit.html` 重复 `sales_entry_actions` 块；修复 `sales_order_detail.html` 关价 `tfoot` 为 `12 + batch + outbound` 列；47 处单据翻单延迟跳转统一托管至 `WmsSheet.timeout` 并在 `document-sheet.js` `unload()` 完整回收销售订单控制器。
 - **同类点已排查** 排查全部 25 类业务单据模板、`document_table_form.html`、出入库/采购/委外/售后/调整/期初翻单页及 21 份存量销售前端契约测试。
 - **回归** `tests/test_frontend_document_unification.py`、`tests/test_doc_footer_column_alignment.py`（含 T6 八组合表尾对齐）及 23 项样式单测全通；离线 Chrome 双视口（1440px/390px）20/20 项单据交互、关价隐价与金额联动通过；R8 物理回退反证 3/3 复现失败。
-- **生效确认** 2026-12-22 仅本地提交与离线 Chrome 验证；尚未推送、未验收远端目标 CI、未部署生产，生产需授权发布并重启 WMS 服务生效。
+- **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041、WMS AI Verification #3335、Android APK Build #1057 祖先复用；Windows Portable Release #1057 已发布）。本机 `WMS-Warehouse` 已受控切换至 `C:\wms_releases\20261223_wms_c0e0b038` 并重启生效（含模板与静态资源，PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200），保留 `20261222_wms_38d88ae4` 可一键回退。现场销售订单新增/编辑/翻单与关价交互待人工验收。
 
 ### BUG-2026-12-22-022: 采购订单泛型打印导入缺失函数致非管理员 500 及无登录上下文库存扣减异常
 
@@ -2800,7 +2800,7 @@
 - **修复** 对应提交 `2203b0d5b`。新建 `services/purchase_order_access.py`、`services/batch_expiry.py`、`services/print_dispatch.py` 下沉 14 条高频跨路由业务函数（原路由保留兼容重导出），修正 `document_print.py` 与 `purchase_order.py` 使用真实 `can_read_purchase_order` 与 `services.document_detail.get_out_order_box_numbers`；`stock_primitives.py` 三处改为 `getattr(current_user, 'is_authenticated', False)`；`out_order.py` 复用同循环已查 `SalesOrderItem` 消除二次查表。
 - **同类点已排查** 全仓 AST 扫描 403 个 Python 文件，核实 `services -> routes = 0`、`routes -> app = 0`，非注册 `routes -> routes` 由 23 压降至 11；同步核验 AI 单次意图调用次数（实测=1）、熔断打开后 0 调用降级及双账号草稿幂等键隔离。
 - **回归** `tests/test_arch_batch3_backend_tx_and_ai.py` 4/4 通过，R8 物理回退反证 2/2 复现失败。
-- **生效确认** 2026-12-22 仅本地提交与隔离 SQLite 验证；尚未推送、未验收远端目标 CI、未部署生产。
+- **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041、WMS AI Verification #3335、Android APK Build #1057 祖先复用；Windows Portable Release #1057 已发布）。本机 `WMS-Warehouse` 已受控切换至 `C:\wms_releases\20261223_wms_c0e0b038` 并重启生效（PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200），保留 `20261222_wms_38d88ae4` 可一键回退。现场采购单打印与 AI 实际业务查询待人工验收。
 
 ### BUG-2026-12-22-023: SQLite PRAGMA 顺序倒置、运行期隐式 DDL 绕过保护开关及部署脚本便携 Python 路径失配
 
@@ -2808,7 +2808,7 @@
 - **修复** 对应提交 `6a1574ff7` 及本批交付提交。先设 `PRAGMA busy_timeout` 再设 WAL 并对只读库 WAL 切换捕获降级确保外键开启；`_ensure_login_schema` 与 `_heartbeat` 严格遵守 `WMS_NO_DB_TOUCH=1` 且登录检查按引擎幂等缓存；`deploy_cloud.bat` 优先探测 `runtime\Python311\python.exe` 并兼容回退 `python\python.exe`；同步收紧 `lint_full_scan_baseline.json`（A8/A9/A10/A13/A14 全清零硬门禁）、将 `app/ai/` 纳入 A7、新增 `scripts/lint_architecture.py` 与 `check_guidance.py` 接入 CI，并完成 Android 三大类高内聚拆分（`ScanDialogs.kt`/`ScanSessionModels.kt`/`WmsRepositoryMappers.kt`）。
 - **同类点已排查** 复核全部启动守卫测试（40/40 通过）、部署服务配置测试（109/109 通过）、12 类库存流转四仓/开关库位/三账恒等式及 114 项 Android 源码契约测试；不触碰生产 `launch.cmd` 与 `run_wms_task.bat`。
 - **回归** `tests/test_db_and_stock_comprehensive.py` 4/4 通过（二轮复审补齐真实缺列 `ALTER TABLE ADD COLUMN` 与调用真实 `apply_schema_upgrade` 唯一冲突整事务回滚）、`tests/test_stability_fault_injection_and_gates.py`（补齐真实 `_read_import_sheet` 坏 Excel 拒读、`log_operation` 写失败隔离与 `render_report_excel_print` 开/关价二次读回）与门禁/部署回归 109/109 通过、R8 物理回退反证全通、`scripts/lint_architecture.py` 扩覆 `ai->routes`/`models->services` 与真实 `load_schema_models()` 表集合校验（9/9 项达标）、Android 离线 Gradle `testReleaseUnitTest`（944/944）与 114 项源码契约测试回归验收。
-- **生效确认** 2026-12-22 仅本地提交与隔离验证；尚未推送、未验收远端目标 CI、未公开发包、未部署生产，待用户明确授权后执行推送与发布。
+- **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041、WMS AI Verification #3335、Android APK Build #1057 祖先复用，对应 `android-apk-1056-attempt-1` / `3.10.22 (148)` 正式签名包；Windows Portable Release #1057 已发布）。本机 `WMS-Warehouse` 已受控切换至 `C:\wms_releases\20261223_wms_c0e0b038`（含已验 `3.10.22 (148)` APK，PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200），保留 `20261222_wms_38d88ae4` 可一键回退。Android 稳定自动更新通道仍为 `v144`（按既定通道规则另行晋升），真机实测待现场验收。
 
 ### BUG-2026-12-23-001: pypdf 6.21.4 披露 CMap 内存耗尽漏洞阻断 pip-audit 及物料搜索聚合兼容旧计数拦截
 
@@ -2816,4 +2816,4 @@
 - **修复** 按阻塞门禁规范将 `app/requirements.txt` 升级至最小安全修复版 `pypdf==7.2.0`（实测 `7.4.2` 会破坏 `test_dct_image_uses_only_jpeg_decoder[PNG]` 而 `7.2.0` 全绿 0 漏洞），并在 `tests/test_pdf_dependency_security.py` 补充 `>= (7, 2, 0)` 回归断言；`app/routes/material_lookup.py` 在 `get_warehouse_stock_quantities` 未被替换时走按命中物料过滤的高性能聚合，被调用方/测试替换时尊重替换后的单次聚合入口（固定 1 次调用，保留 N+1 消除且不削弱任何断言）。
 - **同类点已排查** 批量扫描 `app/requirements.txt` 全部 30 个钉版依赖及传递闭包（OSV 仅余已豁免无修复版的 `Pillow==13.0.0` `GHSA-rr9w-vmjp-9cg9`），全仓零硬编码 `==6.21.4`；新封存制品独立 Python 副本同步升级 `pypdf==7.2.0` 并通过 `check_runtime_dependencies.py`。
 - **回归** 隔离加载 `pypdf==7.2.0` 实测 `tests/test_pdf_dependency_security.py` 15/15 通过；离线验证 `material_lookup.py` 默认走分物料聚合、monkeypatch 时精确触发 1 次 `counting_wrapper`；`tests/test_f4_4_ledger_split.py` 与全部 7 项静态/架构门禁通过。
-- **生效确认** 待目标提交推送后核验远端三绿 CI 与生产封存制品部署生效。
+- **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041 中 `lint-and-static` `pip-audit` 与全量 8 组单测全通、WMS AI Verification #3335、Android APK Build #1057 祖先复用；Windows Portable Release #1057 已发布）。新封存制品 `C:\wms_releases\20261223_wms_c0e0b038` 独立 Python 副本已同步安装 `pypdf==7.2.0` 并通过 `check_runtime_dependencies.py` 与受控预检，本机 `WMS-Warehouse` 已切换生效（PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200）。真实 PDF 附件上传与移动端物料搜索体感待现场人工验收。
