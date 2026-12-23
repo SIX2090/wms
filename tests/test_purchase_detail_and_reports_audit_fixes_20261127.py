@@ -290,7 +290,7 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "ws.title = 'Report'" not in xl_body
     assert "not filters.get('include_prices', True)" in xl_body
 
-    _, iter_body = _get_func(APP_PY, "_iter_report_export_batches")
+    _, iter_body = _get_func(APP_PY.parent / "services/report_export_batches.py", "_iter_report_export_batches")
     assert "_skip_summary" in iter_body and "_known_total" in iter_body
 
     _, report_view_body = _get_func(REPORT_PY, "report_view")

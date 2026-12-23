@@ -17996,70 +17996,39 @@ from services.report_filters import (
 )
 
 
-def _iter_report_export_batches(report_type, filters):
-    """按当前筛选迭代导出行（BUG-2026-09-07-020 分批全量导出），yield (columns, rows)。
+from services.report_export_batches import (
+    _collect_report_export_rows as _collect_report_export_rows_service,
+    _iter_report_export_batches as _iter_report_export_batches_service,
+    _report_export_truncation as _report_export_truncation_service,
+)
 
-    - SQL 分页报表：循环 builder 的分页分支逐批取回（每批 REPORT_EXPORT_BATCH_SIZE），
-      突破 REPORT_ROW_LIMIT 单次上限——builder 的 export=excel 全量分支不再用于下载。
-      批间行序由 builder 内排序（含表头 sort_field 的全量排序回退）保证连续，
-      退出条件 page*batch >= total，多批拼接 = 筛选全集、无重复无遗漏。
-    - 内存路径报表（台账/月报）：单次全量构建——结存/期末倒推是运行期值，
-      台账超出期间明细上限时直接报错。其他构建器若发生截断，截断信息由
-      调用方读 flask.g（_report_truncated_total）并在文件内提示。
-    """
-    sql_builder = SQL_PAGED_REPORT_BUILDERS.get(report_type)
-    if sql_builder is not None:
-        batch = REPORT_EXPORT_BATCH_SIZE
-        page = 1
-        total = None
-        while True:
-            batch_filters = dict(
-                filters,
-                page=page,
-                page_size=batch,
-                export='',
-                _skip_summary=True,
-                _known_total=total,
-            )
-            columns, rows, _summary, batch_total = sql_builder(batch_filters)
-            if total is None:
-                total = batch_total
-            yield columns, rows
-            if not rows or page * batch >= total:
-                return
-            page += 1
-    builder = REPORT_BUILDERS.get(report_type)
-    if builder is None:
-        raise ValueError('unsupported report type')
-    columns, rows, _summary = builder(filters)
-    rows = sort_report_rows(report_type, rows, filters.get('sort_field'), filters.get('sort_order'))
-    yield columns, rows
+
+def _iter_report_export_batches(report_type, filters):
+    yield from _iter_report_export_batches_service(
+        report_type,
+        filters,
+        sql_paged_builders=SQL_PAGED_REPORT_BUILDERS,
+        report_builders=REPORT_BUILDERS,
+        batch_size=REPORT_EXPORT_BATCH_SIZE,
+        sort_rows_fn=sort_report_rows,
+    )
 
 
 def _report_export_truncation(report_type, written):
-    """导出截断信息：SQL 分页报表分批全量取回不截断；内存路径报表读 g 标记。"""
-    if report_type in SQL_PAGED_REPORT_BUILDERS:
-        return False, None
-    truncated_total = 0
-    try:
-        truncated_total = getattr(g, '_report_truncated_total', 0) or 0
-        g._report_truncated_total = 0  # 读后即清，防同一上下文二次查询串值
-    except RuntimeError:
-        pass  # 非请求上下文（脚本直跑）只按行数判定
-    truncated = bool(truncated_total)  # 输出另含期初与合计行，不能用输出行数判断流水是否取全。
-    return truncated, (truncated_total if truncated else written)
+    return _report_export_truncation_service(
+        report_type,
+        written,
+        sql_paged_builders=SQL_PAGED_REPORT_BUILDERS,
+    )
 
 
 def _collect_report_export_rows(report_type, filters):
-    """导出行物化收集（模板打印 print_excel 用）：返回 (columns, rows, truncated, raw_total)。"""
-    columns = None
-    rows_out = []
-    for batch_columns, rows in _iter_report_export_batches(report_type, filters):
-        if columns is None:
-            columns = batch_columns
-        rows_out.extend(rows)
-    truncated, raw_total = _report_export_truncation(report_type, len(rows_out))
-    return columns, rows_out, truncated, raw_total
+    return _collect_report_export_rows_service(
+        report_type,
+        filters,
+        iter_batches_fn=_iter_report_export_batches,
+        truncation_fn=_report_export_truncation,
+    )
 
 
 def _build_report_excel_download(report_type, filters):

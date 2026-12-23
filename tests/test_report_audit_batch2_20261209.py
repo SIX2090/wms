@@ -181,14 +181,24 @@ def test_sort_report_rows():
     app_src = _read_text('app/app.py')
     app_tree = ast.parse(app_src)
     fn_map = {n.name: n for n in app_tree.body if isinstance(n, ast.FunctionDef)}
-    for caller in ('_build_report_payload', '_iter_report_export_batches'):
+    export_src = _read_text('app/services/report_export_batches.py')
+    export_tree = ast.parse(export_src)
+    export_fn_map = {n.name: n for n in export_tree.body if isinstance(n, ast.FunctionDef)}
+    for caller, target_map in (
+        ('_build_report_payload', fn_map),
+        ('_iter_report_export_batches', export_fn_map),
+    ):
         calls = [
             node.func.id
-            for node in ast.walk(fn_map[caller])
+            for node in ast.walk(target_map[caller])
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         ]
         assert 'sort_report_rows' in calls, f'{caller} 未调用 sort_report_rows'
         assert '_sort_rows' not in calls, f'{caller} 仍残留直接调用 _sort_rows'
+    wrapper_names = [
+        node.id for node in ast.walk(fn_map['_iter_report_export_batches']) if isinstance(node, ast.Name)
+    ]
+    assert '_iter_report_export_batches_service' in wrapper_names and 'sort_report_rows' in wrapper_names
 
 
 def test_abc_classes_negative_stock_resilience():

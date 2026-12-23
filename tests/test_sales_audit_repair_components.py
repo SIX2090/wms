@@ -42,6 +42,7 @@ def sales_audit_component():
         '_collect_report_export_rows', 'sort_report_rows', '_sort_rows', '_serialize_excel_value',
     }
     nodes = [node for path in (source, source.parent / 'services/report_catalog.py',
+                             source.parent / 'services/report_export_batches.py',
                              source.parent / 'services/report_filters.py',
                              source.parent / 'services/ledger_references.py',
                              source.parent / 'services/report_paging.py',
