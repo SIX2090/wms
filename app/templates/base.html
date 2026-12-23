@@ -600,7 +600,7 @@
                         <div class="flyout-col">
                             <div class="flyout-col-title">表单</div>
                             <a class="flyout-link" href="/in_order/add?type=product"><i class="bi bi-box-arrow-in-down"></i> 产品入库</a>
-                            <a class="flyout-link" href="/out_order/add"><i class="bi bi-box-arrow-up"></i> 领料单</a>
+                            <a class="flyout-link" href="/out_order/add"><i class="bi bi-box-arrow-up"></i> 普通领料（纸单）</a>
                             <a class="flyout-link" href="/other_in_order/add"><i class="bi bi-box-arrow-in-down"></i> 其他入库单</a>
                             <a class="flyout-link" href="/other_out_order/add"><i class="bi bi-box-arrow-up"></i> 其他出库单</a>
                             <a class="flyout-link" href="/transfer"><i class="bi bi-arrow-left-right"></i> 库存调拨</a>
@@ -616,7 +616,7 @@
                             <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-card-list"></i> 入库明细表</a>
                             <a class="flyout-link" href="/report/view/in_detail?scope=other_in&amp;business_type={{ '其他入库'|urlencode }}"><i class="bi bi-card-list"></i> 其他入库明细报表</a>
                             <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 出库明细表</a>
-                            <a class="flyout-link" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
+                            <a class="flyout-link" title="普通领料，不含工单领料" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
                             <a class="flyout-link" href="/report/view/other_out_detail"><i class="bi bi-card-list"></i> 其他出库明细报表</a>
                             <a class="flyout-link" href="/report/view/check"><i class="bi bi-clipboard-check"></i> 盘点报表</a>
                             <a class="flyout-link" href="/report/view/inventory_aging"><i class="bi bi-hourglass-bottom"></i> 库龄分析表</a>
@@ -698,7 +698,7 @@
                     <a class="flyout-link" href="/report/view/ledger"><i class="bi bi-journal-text"></i> 库存台账</a>
                     <a class="flyout-link" href="/report/view/in_detail"><i class="bi bi-box-arrow-in-down"></i> 入库明细表</a>
                     <a class="flyout-link" href="/report/view/all_outbound_detail"><i class="bi bi-box-arrow-up-right"></i> 出库明细表</a>
-                    <a class="flyout-link" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
+                    <a class="flyout-link" title="普通领料，不含工单领料" href="/report/view/requisition_detail"><i class="bi bi-box-arrow-up"></i> 领料明细报表</a>
                     <a class="flyout-link" href="/report/view/other_out_detail"><i class="bi bi-card-list"></i> 其他出库明细报表</a>
                     <a class="flyout-link" href="/report/view/check"><i class="bi bi-clipboard-check"></i> 盘点报表</a>
                     <div class="flyout-divider"></div>
@@ -800,7 +800,7 @@
             </li>
             <li class="nav-item">
                 <a class="nav-link" href="/out_order/add">
-                    <i class="bi bi-box-arrow-up"></i> 领料单
+                    <i class="bi bi-box-arrow-up"></i> 普通领料（纸单）
                 </a>
             </li>
             <li class="nav-item"><a class="nav-link" href="/other_in_order/add"><i class="bi bi-box-arrow-in-down"></i> 其他入库单</a></li>
@@ -911,7 +911,7 @@
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link" href="/report/view/requisition_detail">
+                <a class="nav-link" title="普通领料，不含工单领料" href="/report/view/requisition_detail">
                     <i class="bi bi-box-arrow-up"></i> 领料明细报表
                 </a>
             </li>

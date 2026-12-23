@@ -121,3 +121,11 @@ def test_project_shortage_guide(engineering_case):
         assert row['on_hand'] == stock and row['still_needed'] == 6
         assert row['requestable'] == 6 - stock and row['available_to_issue'] == 6
         assert ('请购' if not stock else '领料') in row['next_step']
+
+
+def test_paper_and_work_entry(engineering_case):
+    client, _ = engineering_case
+    assert '普通领料（纸单）' in _page(client, '/').get_text()
+    assert '普通领料' in _page(client, '/out_order').get_text()
+    assert '无需工单' in _page(client, '/out_order/add').get_text()
+    assert '纸单' in _page(client, '/requisition').get_text()
