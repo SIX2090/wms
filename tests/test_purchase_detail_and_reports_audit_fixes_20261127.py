@@ -250,7 +250,7 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "'returned_quantity'" not in mat_cols_body
 
     for source, fn_name in (
-        (APP_PY, "_sql_paged_purchase_execution_report"),
+        (APP_PY.parent / "services/purchase_order_execution_report.py", "_sql_paged_purchase_execution_report"),
         (APP_PY.parent / "services/supplier_purchase_report.py", "_sql_paged_supplier_purchase_report"),
         (APP_PY.parent / "services/material_purchase_report.py", "_sql_paged_material_purchase_report"),
         (APP_PY.parent / "services/purchase_price_analysis_report.py", "_sql_paged_purchase_price_analysis_report"),
@@ -263,7 +263,10 @@ def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     assert "Supplier.name.in_(" in sup_sql_body
     assert "unit_count" in sup_sql_body and "None if mixed_units" in sup_sql_body
 
-    _, price_mem_body = _get_func(APP_PY, "_build_purchase_price_analysis_report")
+    _, price_mem_body = _get_func(
+        APP_PY.parent / "services/purchase_order_execution_report.py",
+        "_build_purchase_price_analysis_report",
+    )
     assert "row_date > bucket['last_purchase_date']" in price_mem_body
     assert "row_date >= bucket['last_purchase_date']" not in price_mem_body
 

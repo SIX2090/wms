@@ -156,9 +156,9 @@ def test_batch3_purchase_reports_backend_contracts():
     assert "OutOrder.date <= filters['end_date']" in receipts_src
 
     # 4. closed 采购单未入库清零（内存行 + 3 个 SQL 路径）
-    exec_row_src = _get_func_source('app/app.py', '_purchase_execution_row')
+    exec_row_src = _get_func_source('app/services/purchase_order_execution_report.py', '_purchase_execution_row')
     assert "order.status == 'closed'" in exec_row_src
-    exec_sql_body = _get_func_source('app/app.py', '_sql_paged_purchase_execution_report')
+    exec_sql_body = _get_func_source('app/services/purchase_order_execution_report.py', '_sql_paged_purchase_execution_report')
     assert "PurchaseOrder.status != 'closed'" in exec_sql_body
     for source, fn_name in (
         ('app/services/supplier_purchase_report.py', '_sql_paged_supplier_purchase_report'),
@@ -168,7 +168,7 @@ def test_batch3_purchase_reports_backend_contracts():
         assert "sub.c.order_status != 'closed'" in body, f'{fn_name} 缺少 closed 清零处理'
 
     # 5. 执行表逾期天数真 SQL 排序表达式
-    exec_sql_src = _get_func_source('app/app.py', '_sql_paged_purchase_execution_report')
+    exec_sql_src = _get_func_source('app/services/purchase_order_execution_report.py', '_sql_paged_purchase_execution_report')
     assert 'overdue_days_expr' in exec_sql_src
     assert 'overdue_days=overdue_days_expr' in exec_sql_src
 
@@ -183,7 +183,7 @@ def test_batch3_purchase_reports_backend_contracts():
     # 7. 采购价格分析表：单位列 + 跨单位保护 + 订单去重次数 + 仅正价参与极值/均价
     price_cols_src = _get_func_source('app/services/report_columns.py', '_purchase_price_analysis_columns')
     assert "'field': 'unit'" in price_cols_src
-    price_mem_src = _get_func_source('app/app.py', '_build_purchase_price_analysis_report')
+    price_mem_src = _get_func_source('app/services/purchase_order_execution_report.py', '_build_purchase_price_analysis_report')
     assert "'unit'" in price_mem_src
     assert 'order_keys' in price_mem_src
     assert 'priced_quantity' in price_mem_src

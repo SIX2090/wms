@@ -91,6 +91,7 @@ class MoneyConsumerTests(unittest.TestCase):
                         ('routes/sales_order_lookup.py',
                          'register_sales_order_lookup_routes.api_sales_order_selectable', 1),
                         ('services/customer_reconciliation_report.py', '_customer_statement_rows', 1),
+                        ('services/purchase_order_execution_report.py', '_purchase_execution_row', 3),
                     ],
                     'app/routes/sales.py': [
                         ('services/sales_fulfillment.py', '_sales_edit_financial_values', 1),
