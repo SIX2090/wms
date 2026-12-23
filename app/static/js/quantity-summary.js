@@ -52,15 +52,9 @@
                 try { table._wmsQuantitySummaryObserver.disconnect(); } catch (_e) {}
                 table._wmsQuantitySummaryObserver = null;
             }
-            var queued = false;
             var scheduleUpdate = function() {
                 if (table._wmsBulkMutating || (table.dataset && table.dataset.detailSortSuspend === '1')) return;
-                if (queued) return;
-                queued = true;
-                Promise.resolve().then(function() {
-                    queued = false;
-                    if (table.isConnected !== false) refresh(id);
-                });
+                if (table.isConnected !== false) refresh(id);
             };
             var bind = function(target, eventName, handler) {
                 if (sheet && typeof sheet.listen === 'function') {

@@ -710,7 +710,7 @@
     // 页面加载后绑定 #addForm 脏状态、统一草稿恢复横幅与离开保护
     ;(globalThis.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
         const form = document.querySelector('#addForm');
-        const clearManagedInterval = globalThis.WmsSheet?.clearInterval || clearInterval;
+        const clearManagedInterval = globalThis.WmsSheet?.clearInterval || (typeof clearInterval === 'function' ? clearInterval : function() {});
         const scheduleAutoSave = function() {
             if (workspaceDraft) return;
             clearManagedInterval(autoSaveTimer);

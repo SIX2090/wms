@@ -156,12 +156,12 @@
     function buildDraftOptions(opts) {
         var draftOptions = {
             scope: opts.scope,
-            form: 'addForm',
-            bodyId: 'materialTableBody',
-            createRow: function() { return opts.addRow(); },
-            renumberRows: opts.renumber,
+            form: opts.form || 'addForm',
+            bodyId: opts.bodyId || 'materialTableBody',
+            createRow: opts.createRow || function() { return opts.addRow(); },
+            renumberRows: opts.renumberRows || opts.renumber,
             recalcRow: opts.recalcRow,
-            recalcTotal: opts.recalc,
+            recalcTotal: opts.recalcTotal || opts.recalc,
             restoreMaterialCode: opts.restoreMaterialCode || function(row, code) {
                 row.querySelector('.material-code').value = code || '';
                 opts.fillRow(row, code ? opts.findMaterial(code) : null);
