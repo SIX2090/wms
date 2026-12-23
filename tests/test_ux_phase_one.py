@@ -172,8 +172,11 @@ def test_two_paper_seven_work_report_rows(engineering_case):
         assert len(list(load_workbook(BytesIO(blob), read_only=True).active.values)) == expected + 1
         preview = _page(client, f'/report/{typ}/print_preview?' + '&'.join(f'{k}={v}' for k,v in params.items()))
         assert len(preview.select('tbody tr')) == expected + 1
-    assert '仅本表' in _page(client, '/report/view/out_detail').get_text()
-    assert '含工单领料' in _page(client, '/report/view/all_outbound_detail').get_text()
+    legacy = _page(client, '/report/view/out_detail').get_text()
+    combined = _page(client, '/report/view/all_outbound_detail').get_text()
+    assert '仅本表' in legacy and '含工单领料' in combined
+    assert '「出库明细表」' in legacy and '默认全部仓库' in combined
+    assert '「工单用料分析表」' in _page(client, '/report/view/requisition').get_text()
 
 
 def test_mobile_tasks(engineering_case):

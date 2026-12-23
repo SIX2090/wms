@@ -10,9 +10,9 @@
         <div>
             <h2 class="mb-1"><i class="bi bi-graph-up"></i> <span id="reportHeading">{{ title }}</span></h2>
             {% set scope = {
-                'out_detail': '“全部出库类型”仅本表出库单，含普通领料、销售、其他出库及采购退货。查工单领料请看综合出库明细。',
-                'all_outbound_detail': '已完成的出库单，另含工单领料、售后出库和委外发料。不含调拨。',
-                'requisition': '独立工单领料记录，不含普通纸单。核对退料后的净领请看用料差异。',
+                'out_detail': '“全部出库类型”仅本表四类单据，不含独立工单领料。合查请看「出库明细表」，注意选同一仓库和日期。',
+                'all_outbound_detail': '默认全部仓库。已完成的出库单，另含工单领料、售后出库和委外发料。不含调拨。',
+                'requisition': '按独立工单领料单汇总退料和净领，不含普通纸单。逐项核对物料请看「工单用料分析表」。',
                 'requisition_detail': '普通领料（含纸单），不含独立工单领料。'
             }.get(report_type) %}
             {% if scope %}<div class="small text-muted">{{ scope }}</div>{% endif %}
