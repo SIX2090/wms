@@ -129,3 +129,10 @@ def test_paper_and_work_entry(engineering_case):
     assert '普通领料' in _page(client, '/out_order').get_text()
     assert '无需工单' in _page(client, '/out_order/add').get_text()
     assert '纸单' in _page(client, '/requisition').get_text()
+
+
+def test_home_scope(engineering_case):
+    client, _ = engineering_case
+    page = _page(client, '/')
+    assert '全部物料档案' in page.get_text()
+    assert '不按仓库筛选' in page.get_text()
