@@ -146,10 +146,17 @@ def test_return_quality_summary_hides_opposite_direction_breakdown():
 
 
 def test_app_passes_return_direction_to_summarize_return_quality_rows():
-    src = APP_PY.read_text(encoding="utf-8")
-    tree = ast.parse(src)
+    entry = ast.parse(APP_PY.read_text(encoding="utf-8"))
+    service = APP_DIR / "services" / "return_quality_report.py"
+    report = ast.parse(service.read_text(encoding="utf-8"))
+    assert any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "services.return_quality_report"
+        and any(alias.name == "_build_return_quality_analysis_report" for alias in node.names)
+        for node in entry.body
+    )
     found_kw = False
-    for node in ast.walk(tree):
+    for node in (*ast.walk(entry), *ast.walk(report)):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -158,4 +165,4 @@ def test_app_passes_return_direction_to_summarize_return_quality_rows():
             kw_names = {kw.arg for kw in node.keywords}
             assert "return_direction" in kw_names
             found_kw = True
-    assert found_kw, "app.py 中未找到 summarize_return_quality_rows(..., return_direction=...)"
+    assert found_kw, "报表调用链中未找到 summarize_return_quality_rows(..., return_direction=...)"
