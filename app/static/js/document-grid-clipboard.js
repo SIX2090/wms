@@ -360,7 +360,7 @@
         // 表头不占明细额度，去掉表头后仍按起始位置检查整单行数。
         let matrix;
         try {
-            matrix = parseTsv(text, maxTotalRows, visibleColumns.slice(startColIndex));
+            matrix = params.inputRows || parseTsv(text, maxTotalRows, visibleColumns.slice(startColIndex));
         } catch (error) {
             return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: error.message }] };
         }
@@ -369,14 +369,14 @@
         }
 
         const sliceCols = visibleColumns.slice(startColIndex);
-        if (matrix.length > 1 && isHeaderRow(matrix[0], sliceCols)) {
+        if (!params.inputRows && matrix.length > 1 && isHeaderRow(matrix[0], sliceCols)) {
             matrix = matrix.slice(1);
-        } else if (matrix.length === 1 && isHeaderRow(matrix[0], sliceCols)) {
+        } else if (!params.inputRows && matrix.length === 1 && isHeaderRow(matrix[0], sliceCols)) {
             return { ok: false, errors: [{ row: startRowIndex + 1, col: '', message: '仅复制了表头行，请包含明细数据后再粘贴' }] };
         }
 
         const srcRows = matrix.length;
-        const srcCols = Math.max(...matrix.map(r => r.length));
+        const srcCols = params.inputRows ? visibleColumns.length : Math.max(...matrix.map(r => r.length));
 
         let targetRows = srcRows;
         let targetCols = srcCols;
@@ -439,6 +439,10 @@
                     continue;
                 }
 
+                if (params.inputRows && c >= srcRow.length) {
+                    errors.push({ row: absRow + 1, colIndex: absCol, message: '该行缺少「' + colDef.label + '」列，请核对' });
+                    continue;
+                }
                 let processed = String(rawCell == null ? '' : rawCell).trim();
                 if (processed.startsWith('=') && (colDef.type === 'number' || colDef.allowFormula)) {
                     const evalResult = evaluateSimpleFormula(processed, colDef.maxDecimals);
@@ -457,11 +461,13 @@
                 if (colDef.type === 'number') {
                     const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
                     if (!check.ok) {
+                        const negative = params.inputRows && /^-\d+(?:\.\d+)?$/.test(cleanNumericText(processed));
+                        const reason = negative ? (colDef.numberRule === 'positive' ? '须大于 0' : '不能小于 0') : check.error;
                         errors.push({
                             row: absRow + 1,
                             colIndex: absCol,
                             col: colDef.label || colDef.key,
-                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + check.error
+                            message: '第 ' + (absRow + 1) + ' 行「' + (colDef.label || colDef.key) + '」' + reason
                         });
                         continue;
                     }
@@ -544,6 +550,8 @@
         }
 
         if (errors.length) {
+            // 只用于查料。失败的计划绝不交给写入函数。
+            if (params.inputRows) return { ok: false, errors, lookupPatches: patches, targetRows };
             return { ok: false, errors };
         }
         if (editableWrittenCount === 0) {
@@ -640,6 +648,7 @@
         let fillPreviewCells = [];
         let fillTargetRect = null;
         let busyLookup = false;
+        let activeReview = null;
         let revision = 0;
         let cellBeforeEditValue = new WeakMap();
 
@@ -1186,6 +1195,7 @@
                         .join('、') + (missing.length > 5 ? ' 等共 ' + missing.length + ' 项' : '');
                     return {
                         ok: false,
+                        missing,
                         error: '物料不存在或已停用：' + summary,
                         firstError: { rowIdx: missing[0].row - 1, colIdx: missing[0].colIndex, colKey: missing[0].colKey }
                     };
@@ -1306,87 +1316,127 @@
                 ? { rows: selectionRect.rows, cols: selectionRect.cols }
                 : null;
 
-            const plan = planMatrixPaste({
-                text,
-                visibleColumns: effectiveCols,
-                startColIndex: effectiveStartCol,
-                startRowIndex: startRowIdx,
-                selectionRect: rectForPlan,
-                isCellLocked: (rIdx, colDef) => isCellLocked(rIdx, colDef, rows),
-                maxTotalRows: config.maxPasteRows || MAX_PASTE_ROWS
-            });
+            if (activeReview) return false;
+            const ticket = revision;
+            const contextSnapshot = typeof config.captureContext === 'function' ? config.captureContext() : null;
+            let closed = false;
 
-            if (!plan.ok) {
-                const top = plan.errors.slice(0, 5).map(e => e.message).join('；') +
-                    (plan.errors.length > 5 ? ' 等共 ' + plan.errors.length + ' 处错误' : '');
-                notify('粘贴未执行：' + top, 'warning');
-                if (plan.errors[0] && typeof plan.errors[0].colIndex === 'number') {
-                    const errColKey = effectiveCols[plan.errors[0].colIndex]?.key;
-                    highlightErrorCell(plan.errors[0].row - 1, errColKey || plan.errors[0].colIndex);
-                }
+            function warn(message) {
+                if (activeReview) activeReview.update([], message);
+                else notify(message, 'warning');
                 return false;
             }
 
-            // 等待查料期间，来源、控件锁定状态或个人栏目也可能发生变化。
-            function targetsValid() {
+            function contextValid() {
+                return !closed && body.isConnected && revision === ticket && isEnabled() &&
+                    (typeof config.contextUnchanged !== 'function' || config.contextUnchanged(contextSnapshot));
+            }
+
+            // 核对期间沿用最初的仓库、行身份及栏目映射，重试时不能重新认领已变更的单据。
+            function targetsValid(targetRows) {
                 if (!custom?.validateTarget) return true;
                 const current = getRows();
                 if (current.length !== rows.length || current.some((target, i) => target !== rows[i])) {
-                    notify('明细行已变化，请核对后重新粘贴', 'warning');
-                    return false;
+                    return warn('明细行已变化，请核对后重新粘贴');
                 }
-                const end = Math.min(current.length, startRowIdx + plan.targetRows);
+                const end = Math.min(current.length, startRowIdx + targetRows);
                 for (let rowIndex = startRowIdx; rowIndex < end; rowIndex++) {
                     const target = current[rowIndex];
                     const reason = custom.validateTarget(target);
                     const locked = effectiveCols.find(col => isCellLocked(rowIndex, col, current) ||
                         !isElementVisible(getCell(target, col.key)));
                     if (reason || locked) {
-                        notify('第 ' + (rowIndex + 1) + ' 行' + (reason || '「' + locked.label + '」不可写'), 'warning');
+                        return warn('第 ' + (rowIndex + 1) + ' 行' + (reason || '「' + locked.label + '」不可写'));
+                    }
+                }
+                return true;
+            }
+
+            function reviewErrors(errors, message) {
+                if (activeReview) {
+                    activeReview.update(errors, message);
+                } else {
+                    activeReview = custom.openReview({
+                        text, rows: custom.reviewRows, columns: effectiveCols, headerRows: custom.headerRows,
+                        startRow: startRowIdx + 1, errors, message, retry: attempt,
+                        onClose() { closed = true; activeReview = null; }
+                    });
+                }
+                return false;
+            }
+
+            async function attempt(inputRows) {
+                if (closed || busyLookup) return false;
+                const stale = '页面状态或仓库已变化，请核对后重新粘贴';
+                if (inputRows && !contextValid()) return warn(stale);
+                const plan = planMatrixPaste({
+                    text, inputRows,
+                    visibleColumns: effectiveCols,
+                    startColIndex: effectiveStartCol,
+                    startRowIndex: startRowIdx,
+                    selectionRect: rectForPlan,
+                    isCellLocked: (rIdx, colDef) => isCellLocked(rIdx, colDef, rows),
+                    maxTotalRows: config.maxPasteRows || MAX_PASTE_ROWS
+                });
+
+                if (!plan.ok && !plan.lookupPatches) {
+                    const top = plan.errors.slice(0, 5).map(e => e.message).join('；') +
+                        (plan.errors.length > 5 ? ' 等共 ' + plan.errors.length + ' 处错误' : '');
+                    notify('粘贴未执行：' + top, 'warning');
+                    if (plan.errors[0] && typeof plan.errors[0].colIndex === 'number') {
+                        const errColKey = effectiveCols[plan.errors[0].colIndex]?.key;
+                        highlightErrorCell(plan.errors[0].row - 1, errColKey || plan.errors[0].colIndex);
+                    }
+                    return false;
+                }
+                if (!targetsValid(plan.targetRows)) return false;
+                busyLookup = true;
+                let lookup;
+                try {
+                    lookup = await lookupMaterialsIfNeeded(plan.ok ? plan.patches : plan.lookupPatches);
+                    if (closed) return false;
+                    if (!contextValid()) return warn(stale);
+                    if (!targetsValid(plan.targetRows)) return false;
+                    if (inputRows && custom.openReview && (!plan.ok || !lookup.ok)) {
+                        const errors = [...(plan.errors || [])];
+                        for (const item of lookup.missing || []) {
+                            errors.push({ row: item.row, colIndex: item.colIndex, message: '物料不存在或已停用' });
+                        }
+                        return reviewErrors(errors, lookup.missing ? '' : lookup.error);
+                    }
+                    if (!plan.ok) return warn(plan.errors[0].message);
+                    if (!lookup.ok) {
+                        notify(lookup.error, 'danger');
+                        if (lookup.firstError) {
+                            highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
+                        }
                         return false;
                     }
-                }
-                return true;
-            }
-            if (!targetsValid()) return false;
-            const ticket = revision;
-            const contextSnapshot = typeof config.captureContext === 'function' ? config.captureContext() : null;
-            busyLookup = true;
-            try {
-                const lookup = await lookupMaterialsIfNeeded(plan.patches);
-                if (!body.isConnected || revision !== ticket || !isEnabled() ||
-                    (typeof config.contextUnchanged === 'function' && !config.contextUnchanged(contextSnapshot))) {
-                    notify('页面状态或仓库已变化，请核对后重新粘贴', 'warning');
-                    return false;
-                }
-                if (!lookup.ok) {
-                    notify(lookup.error, 'danger');
-                    if (lookup.firstError) {
-                        highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
+                    applyPatchesToDom(plan.patches, lookup.map);
+                    // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
+                    const currentRows = getRows();
+                    const endR = Math.min(currentRows.length - 1, startRowIdx + plan.targetRows - 1);
+                    const latestCols = getVisibleColumns(currentRows[startRowIdx] || row);
+                    const mapped = effectiveCols.slice(effectiveStartCol, effectiveStartCol + plan.targetCols)
+                        .map(col => latestCols.findIndex(c => c.key === col.key)).filter(i => i >= 0);
+                    const minSelC = mapped.length ? Math.min(...mapped) : startColIdx;
+                    const maxSelC = mapped.length ? Math.max(...mapped) : startColIdx;
+                    anchor = { rowIdx: startRowIdx, colKey: latestCols[minSelC]?.key || cols[startColIdx].key };
+                    focusEnd = { rowIdx: endR, colKey: latestCols[maxSelC]?.key || cols[startColIdx].key };
+                    applyRectSelection(startRowIdx, minSelC, endR, maxSelC);
+                    notify('已粘贴 ' + plan.patches.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
+                    return true;
+                } catch (err) {
+                    if (closed) return false;
+                    if (!lookup && inputRows && custom.openReview && contextValid() && targetsValid(plan.targetRows)) {
+                        return reviewErrors(plan.errors || [], '物料查询失败，请稍后重新校验。');
                     }
-                    return false;
+                    return warn('粘贴失败：' + (err && err.message ? err.message : '网络异常'));
+                } finally {
+                    busyLookup = false;
                 }
-                if (!targetsValid()) return false;
-                applyPatchesToDom(plan.patches, lookup.map);
-                // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
-                const currentRows = getRows();
-                const endR = Math.min(currentRows.length - 1, startRowIdx + plan.targetRows - 1);
-                const latestCols = getVisibleColumns(currentRows[startRowIdx] || row);
-                const mapped = effectiveCols.slice(effectiveStartCol, effectiveStartCol + plan.targetCols)
-                    .map(col => latestCols.findIndex(c => c.key === col.key)).filter(i => i >= 0);
-                const minSelC = mapped.length ? Math.min(...mapped) : startColIdx;
-                const maxSelC = mapped.length ? Math.max(...mapped) : startColIdx;
-                anchor = { rowIdx: startRowIdx, colKey: latestCols[minSelC]?.key || cols[startColIdx].key };
-                focusEnd = { rowIdx: endR, colKey: latestCols[maxSelC]?.key || cols[startColIdx].key };
-                applyRectSelection(startRowIdx, minSelC, endR, maxSelC);
-                notify('已粘贴 ' + plan.patches.length + ' 行（可按 Ctrl+Z 撤销）', 'success');
-                return true;
-            } catch (err) {
-                notify('粘贴失败：' + (err && err.message ? err.message : '网络异常'), 'danger');
-                return false;
-            } finally {
-                busyLookup = false;
             }
+            return attempt(custom?.reviewRows);
         }
 
         function clearSelectedCells() {
@@ -2626,6 +2676,8 @@
 
         const instance = {
             destroy() {
+                revision++;
+                activeReview?.close();
                 listeners.forEach(({ target, type, fn, opts }) => target.removeEventListener(type, fn, opts));
                 listeners.length = 0;
                 errorHighlightTimers.forEach(id => clearTimeout(id));

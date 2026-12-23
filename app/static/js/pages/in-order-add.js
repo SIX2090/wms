@@ -1335,13 +1335,15 @@ function restoreReceiptRowMeta(row, meta) {
                 return { error: '目标栏目已隐藏或只读，请检查栏目设置。' };
             }
             const codeIndex = keys.indexOf('material_code');
-            for (let i = hasHeader ? 1 : 0; i < rows.length; i++) {
-                if (rows[i].length !== width) return { error: '复制内容第 ' + (i + 1) + ' 行列数不一致。' };
-                if (!rows[i][codeIndex].trim()) return { error: '复制内容第 ' + (i + 1) + ' 行物料编码为空。' };
-            }
+            const headerRows = hasHeader ? 1 : 0;
+            if (rows.length === headerRows) return { error: '仅复制了表头行，请包含明细数据后再粘贴' };
+            columns[codeIndex] = { ...columns[codeIndex], validate: value => value ? null : '不能为空' };
             return {
                 columns, startColIndex: 0,
+                reviewRows: rows.slice(headerRows), headerRows,
+                openReview: WMS.showPurchasePasteReview,
                 validateTarget(row) {
+                    if (keys.includes('price') && receiptPage.pricesVisible === false) return '无单价权限。';
                     if (row.dataset.sourcePurchaseOrderItemId || row.dataset.sourcePurchaseOrderNo) return '已关联采购订单，请从空白行粘贴。';
                     if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
                         return '已有内容，请从空白行粘贴。';

@@ -1179,8 +1179,13 @@ async function runAuditRegressionTests() {
             return tr;
         }
         let dropdowns = 0;
+        let review;
+        function showPurchasePasteReview(options) {
+            review = options;
+            return { update(errors) { options.errors = errors; }, close: options.onClose };
+        }
         require('node:vm').runInNewContext(codeInput + details + setup, {
-            window: win, document: doc, WMS: { DocumentGrid }, receiptPage, isOtherIn: false,
+            window: win, document: doc, WMS: { DocumentGrid, showPurchasePasteReview }, receiptPage, isOtherIn: false,
             inOrderSubmitting: false, renumberRows: noop, addNewRow, calcAmount: noop,
             showDropdown() { dropdowns++; }, findMaterialByCode: code => code && { code }, clearMaterialFields: noop,
             captureReceiptRowMeta: noop, restoreReceiptRowMeta: noop,
@@ -1221,6 +1226,8 @@ async function runAuditRegressionTests() {
         for (const text of ['A\t1\nB\t-1', 'A\t1\nBAD\t2', 'A\t1\n\t2', 'A\t1\nB\t2\t3',
             '物料编码\t数量\t数量\nA\t2\t3', 'A\t1\t-2', '物料编码\t单价\nA\t1', 'A\t1\t2\t3']) {
             assert.equal(await inst.executePaste(text, cell(empty)), false, text);
+            review?.onClose();
+            review = null;
             assert.deepEqual(values(empty), ['', '', '']);
         }
         last.dataset.sourcePurchaseOrderItemId = '101';
@@ -1238,6 +1245,45 @@ async function runAuditRegressionTests() {
         assert.equal(await inst.executePaste('物料代码\t数量\nA\t1', cell(empty)), true);
         assert.deepEqual(values(empty), ['A', '1', '9.00']);
         assert.deepEqual(values(first), ['WL001', '100', '2.50']);
+        receiptPage.pricesVisible = true;
+        last.querySelector('.material-qty').disabled = false;
+        review = null;
+        const sourceText = '编码\t数量\t单价\nA\t1\t1\nBAD\t2\t2\nC\t0\t3\nD\t4\t4\nE\t5\t-1\nF\t6\t6';
+        const start = body.rows.length;
+        assert.equal(await inst.executePaste(sourceText, cell(last)), false);
+        assert.ok(review, '采购入库混合错误应保留全部原始行供一次核对');
+        assert.equal(review.text, sourceText);
+        assert.equal(review.headerRows, 1);
+        assert.equal(review.startRow, start);
+        assert.equal(review.rows.length, 6);
+        const problems = () => Array.from(review.errors, e => [e.row - start + 1, e.colIndex]).sort();
+        assert.deepEqual(problems(), [[2, 0], [3, 1], [5, 2]]);
+        assert.deepEqual(values(last), ['', '', '']);
+        assert.equal(body.rows.length, start);
+        const edits = Array.from(review.rows, r => [...r]);
+        edits[2][1] = '3';
+        edits[4][2] = '5';
+        assert.equal(await review.retry(edits), false);
+        assert.deepEqual(problems(), [[2, 0]]);
+        assert.deepEqual(values(last), ['', '', '']);
+        edits[1][0] = 'B';
+        last.dataset.sourcePurchaseOrderItemId = '101';
+        assert.equal(await review.retry(edits), false);
+        assert.deepEqual(values(last), ['', '', '']);
+        last.dataset.sourcePurchaseOrderItemId = '';
+        receiptPage.pricesVisible = false;
+        assert.equal(await review.retry(edits), false);
+        assert.deepEqual(values(last), ['', '', '']);
+        receiptPage.pricesVisible = true;
+        assert.equal(await review.retry(edits), true);
+        review.onClose();
+        assert.equal(await review.retry(edits), false);
+        assert.deepEqual(Array.from(body.rows).slice(start - 1).map(values), edits);
+        assert.equal(inst.undo(), true);
+        assert.equal(body.rows.length, start);
+        assert.deepEqual(values(last), ['', '', '']);
+        assert.equal(inst.redo(), true);
+        assert.deepEqual(Array.from(body.rows).slice(start - 1).map(values), edits);
         inst.destroy();
         table.remove();
     }

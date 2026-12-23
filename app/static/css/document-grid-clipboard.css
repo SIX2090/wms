@@ -228,3 +228,43 @@
     background: #f0fdf4 !important;
     color: #166534 !important;
 }
+
+/* 采购入库粘贴纠错，独立于单据表单和草稿。 */
+.purchase-paste-review {
+    width: min(760px, 95vw);
+    max-height: 90vh;
+    padding: 20px;
+    border: 0;
+    border-radius: 12px;
+    color: #203349;
+    background: #fff;
+    box-shadow: 0 16px 60px #13274640;
+    font: 14px/1.5 system-ui, sans-serif;
+}
+.purchase-paste-review::backdrop { background: #11233c70; }
+.purchase-paste-review h2 { margin: 0; font-size: 19px; }
+.purchase-paste-review p { margin: 6px 0 12px; }
+.purchase-paste-review .review-scroll { max-height: 50vh; overflow: auto; border: 1px solid #d3dde8; }
+.purchase-paste-review table { width: 100%; border-spacing: 0; }
+.purchase-paste-review th,
+.purchase-paste-review td { padding: 5px; vertical-align: top; text-align: center; border-bottom: 1px solid #e2e9f1; }
+.purchase-paste-review th { white-space: nowrap; }
+.purchase-paste-review thead th { position: sticky; top: 0; background: #edf3fa; }
+.purchase-paste-review textarea {
+    display: block;
+    box-sizing: border-box;
+    min-width: 100px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid #c8d5e2;
+    border-radius: 4px;
+    resize: vertical;
+    font: inherit;
+}
+.purchase-paste-review textarea:focus { outline: 2px solid #1765bd; }
+.purchase-paste-review textarea[aria-invalid] { border-color: #ba3429; background: #fff4f1; }
+.purchase-paste-review small { display: block; color: #a72b22; text-align: left; overflow-wrap: anywhere; }
+.purchase-paste-review details { margin: 12px 0; }
+.purchase-paste-review summary { cursor: pointer; color: #185b9d; }
+.purchase-paste-review .review-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.purchase-paste-review .review-actions button:first-child { margin-right: auto; }

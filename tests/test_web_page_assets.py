@@ -78,6 +78,10 @@ def test_purchase_order_data_is_safe_and_script_order_is_preserved():
                  'js/pages/in-order-add.js?v=assets-fixture', 'js/pages/flatpickr-dates.js')
         assert [html.index(value) for value in order] == sorted(html.index(value) for value in order)
         assert ('js/quantity-column-paste.js' in html) == (business == '采购入库')
+        review = 'js/purchase-paste-review.js?v=assets-fixture'
+        assert (review in html) == (business == '采购入库')
+        if business == '采购入库':
+            assert html.index(review) < html.index('js/pages/in-order-add.js')
 
 
 def test_date_picker_initializes_existing_and_explicit_dynamic_inputs_once():
