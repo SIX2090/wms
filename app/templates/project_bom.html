@@ -188,9 +188,9 @@
     <h2 class="h5">工程缺料和领料</h2>
     <p class="mb-2">按已保存的生效版本核算，未保存的修改不计入。选择领料仓和需料日期（留空按今天），点击“核算缺料”。</p>
     <details class="mb-3">
-        <summary class="text-primary">怎么看“可请购”和“可领”？</summary>
-        <p class="my-2"><strong>可请购</strong>是尚需采购的数量。剩余需求扣除本仓可用、已请购未转订单和有效在途后，还有缺口才需要请购。</p>
-        <p class="mb-2"><strong>可领</strong>是工程还允许领的数量，已扣除净领料量（已领减已退）和草稿占用。实际发料还要看本仓可用库存。</p>
+        <summary class="text-primary">尚需领料不等于尚需请购 · 查看试算说明</summary>
+        <p class="my-2"><strong>可请购</strong>指尚需请购。请购不代表已下单，下单不代表已收货。剩余需求扣除本仓可用、已请购未转订单和有效在途后，还有缺口才需要请购。</p>
+        <p class="mb-2"><strong>可领</strong>指可新增领料，已扣除净领料量（已领减已退）和草稿占用。有库存不等于已领，草稿不算实领，净领不等于实际消耗。试算分配不锁库存，未确认按期到仓的在制和委外量不抵扣。实际发料还要看本仓可用库存。</p>
         {% if contract.status == 'active' and current_user.role in ('admin', 'production', 'purchase', 'warehouse') %}
         <p>按合同查找，按工单总表分别发料。勾选后可批量填数，未勾选时填全部可办行。允许减少本次数量。请购不能超过“可请购”，领料不能超过“可领”。生成草稿不会扣库存。</p>
         {% endif %}
@@ -212,7 +212,7 @@
     </div>
     <div class="table-responsive mt-3">
         <table class="table table-sm text-nowrap">
-            <thead><tr><th>选</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>需求</th><th>已领</th><th>已退</th><th>本仓可用</th><th>请购未转</th><th>有效在途</th><th title="逾期、未确认或计划到其他仓的供给">其他采购承诺</th><th>已收</th><th>缺口</th><th>可请购</th><th>可领</th><th>多领</th><th>本次数量</th></tr></thead>
+            <thead><tr><th>选</th><th>物料编码</th><th>物料名称</th><th>规格</th><th>计划需求</th><th>累计领料</th><th>累计退料</th><th>本仓可用 / 分配</th><th>请购未转</th><th>有效在途</th><th title="逾期、未确认或计划到其他仓的供给">其他采购承诺</th><th>已收</th><th>缺口</th><th>尚需请购</th><th>可新增领料</th><th>多领</th><th>本次数量</th></tr></thead>
             <tbody id="projectQuantities"></tbody>
         </table>
     </div>

@@ -108,3 +108,16 @@ def test_same_work_concurrent_drafts(purchase_race):
             text = _guide(actor, ids[0])
             assert '领料草稿 6' in text and '可新增领料 0' in text
     assert _balances(keys[3])[wh] == 6
+
+
+def test_project_shortage_guide(engineering_case):
+    client, root, body, ids = _case(engineering_case)
+    _stock(engineering_case[1])
+    _release(client, ids)
+    _, other = _masters(engineering_case[1])
+    for wh, stock in [(other, 0), (body['warehouse_id'], 6)]:
+        data = client.get(f"{root}/shortage?work_order={ids[0]}&warehouse_id={wh}").json
+        row = data['rows'][0]
+        assert row['on_hand'] == stock and row['still_needed'] == 6
+        assert row['requestable'] == 6 - stock and row['available_to_issue'] == 6
+        assert ('请购' if not stock else '领料') in row['next_step']

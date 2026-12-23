@@ -73,6 +73,15 @@
                 }
                 row.cells[7].textContent = item.stock + ' / 分配 ' + item.allocated;
                 row.cells[7].title = '前序工程试算占用 ' + item.prior + '，单独测算缺 ' + item.single_shortage;
+                if (item.next_step) {
+                    const detail = document.createElement('details');
+                    detail.className = 'small text-wrap';
+                    const summary = document.createElement('summary');
+                    summary.className = 'text-primary text-nowrap';
+                    summary.textContent = '尚需领料 ' + item.still_needed + ' · 草稿 ' + item.pending_issue;
+                    detail.append(summary, '实存 ' + item.on_hand + '，实际净领 ' + item.net + '。' + item.next_step);
+                    row.cells[2].append(detail);
+                }
                 if (item.warning) row.cells[10].textContent += ' · ' + item.warning;
                 const quantityInput = document.createElement('input');
                 quantityInput.type = 'number';
