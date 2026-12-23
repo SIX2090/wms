@@ -145,7 +145,7 @@ function clearMaterialFields(row) {
     if (typeof refreshWmsEntryCellHints === 'function') refreshWmsEntryCellHints(row);
 }
 
-function handleMaterialCodeInput(row) {
+function handleMaterialCodeInput(row, showSuggestions = true) {
     const material = findMaterialByCode(row.querySelector('.material-code').value);
     if (material) {
         fillMaterialFields(row, material);
@@ -153,7 +153,7 @@ function handleMaterialCodeInput(row) {
     } else {
         if (!row.querySelector('.material-box-no')) clearMaterialFields(row);
     }
-    showDropdown(row);
+    if (showSuggestions) showDropdown(row);
 }
 
 // Only the source line ID is submitted. Quantities below describe the saved purchase order.
@@ -1293,6 +1293,63 @@ function restoreReceiptRowMeta(row, meta) {
             { key: 'project_name', selector: '.line-project-name', label: '工程名称', headerAliases: ['项目名称'], maxLength: 200 },
             { key: 'remark', selector: '.material-remark', label: '备注', maxLength: 500 }
         ];
+        // 采购明细的紧凑格式不含品牌、名称等只读列，不能按当前屏幕位置逐格对应。
+        function resolvePurchasePaste(text, visibleCols, startIdx) {
+            if (!text.includes('\t')) return null;
+            const grid = WMS.DocumentGrid;
+            let rows;
+            try {
+                // 此处只辨认格式。映射后由表格按真实表头和起始行核定明细额度。
+                rows = grid.parseTsv(text, Infinity);
+            } catch (error) {
+                return { error: error.message };
+            }
+            if (rows.length > grid.MAX_PASTE_ROWS + 1) {
+                return { error: '一次最多粘贴 ' + grid.MAX_PASTE_ROWS + ' 行，请分批粘贴' };
+            }
+            const fields = ['material_code', 'quantity', 'price'];
+            const first = rows[0];
+            const headers = first.map(value => inCols.find(col =>
+                [col.label, ...(col.headerAliases || [])].includes(value.trim()))?.key);
+            const hasHeader = headers.includes('material_code') ||
+                (headers.some(key => key === 'quantity' || key === 'price') && visibleCols[startIdx].key === 'material_code');
+            if (!hasHeader && visibleCols[startIdx].key !== 'material_code') return null;
+            const width = Math.max(...rows.map(row => row.length));
+            if (width === 1) return null;
+            const formatError = { error: '请复制物料编码、数量和可选的单价，或使用粘贴导入。' };
+            if (width > 3) {
+                // 保留按当前表格布局复制的完整矩形。
+                const physical = visibleCols.slice(startIdx, startIdx + width);
+                if (physical.length !== width || !physical.some(col => col.key === 'quantity')) return formatError;
+                if (hasHeader && !headers.every((key, i) => key && key === physical[i].key)) return formatError;
+                return null;
+            }
+            const keys = hasHeader ? headers : fields.slice(0, width);
+            if (!keys.includes('material_code') || !keys.includes('quantity') ||
+                keys.some(key => !fields.includes(key)) || new Set(keys).size !== width) return formatError;
+            const columns = keys.map(key => visibleCols.find(col => col.key === key));
+            if (keys.includes('price') && receiptPage.pricesVisible === false) {
+                return { error: '无单价权限，请只粘贴物料编码和数量。' };
+            }
+            if (columns.some(col => !col || col.readonly)) {
+                return { error: '目标栏目已隐藏或只读，请检查栏目设置。' };
+            }
+            const codeIndex = keys.indexOf('material_code');
+            for (let i = hasHeader ? 1 : 0; i < rows.length; i++) {
+                if (rows[i].length !== width) return { error: '复制内容第 ' + (i + 1) + ' 行列数不一致。' };
+                if (!rows[i][codeIndex].trim()) return { error: '复制内容第 ' + (i + 1) + ' 行物料编码为空。' };
+            }
+            return {
+                columns, startColIndex: 0,
+                validateTarget(row) {
+                    if (row.dataset.sourcePurchaseOrderItemId || row.dataset.sourcePurchaseOrderNo) return '已关联采购订单，请从空白行粘贴。';
+                    if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
+                        return '已有内容，请从空白行粘贴。';
+                    }
+                    return '';
+                }
+            };
+        }
         window.inOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
@@ -1316,7 +1373,7 @@ function restoreReceiptRowMeta(row, meta) {
                     return map;
                 }
                 : lookup.lookupMaterials,
-            resolvePasteColumns: receiptPage.isProductIn
+            resolvePasteColumns: receiptPage.businessType === '采购入库' ? resolvePurchasePaste : receiptPage.isProductIn
                 ? (text, visibleCols, startIdx) => {
                     if (visibleCols[startIdx]?.key !== 'box_no') return null;
                     try {
@@ -1371,7 +1428,8 @@ function restoreReceiptRowMeta(row, meta) {
             restoreMaterialCode: (row, code) => {
                 const input = row.querySelector('.material-code');
                 if (input) input.value = code || '';
-                handleMaterialCodeInput(row);
+                // 撤销/重做是恢复快照，弹出联想菜单会拦截下一次快捷键。
+                handleMaterialCodeInput(row, false);
             },
             captureRowMeta: captureReceiptRowMeta,
             restoreRowMeta: restoreReceiptRowMeta,

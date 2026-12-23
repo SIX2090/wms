@@ -1291,18 +1291,16 @@
             const startColIdx = cols.findIndex(c => c.key === startCell.dataset.columnKey);
             if (startRowIdx < 0 || startColIdx < 0) return false;
 
-            // 产品入库五列特例兼容：从 box_no 粘贴 5 列时映射到 [box_no, material_name, spec, unit, quantity]
-            let effectiveCols = cols;
-            let effectiveStartCol = startColIdx;
-            if (typeof config.resolvePasteColumns === 'function') {
-                const custom = config.resolvePasteColumns(text, cols, startColIdx);
-                if (custom && Array.isArray(custom.columns)) {
-                    effectiveCols = custom.columns;
-                    effectiveStartCol = custom.startColIndex;
-                }
+            const custom = config.resolvePasteColumns?.(text, cols, startColIdx);
+            if (custom?.error) {
+                notify('粘贴未执行：' + custom.error, 'warning');
+                return false;
             }
+            const effectiveCols = custom?.columns || cols;
+            const effectiveStartCol = custom?.startColIndex ?? startColIdx;
 
-            const rectForPlan = selectionRect &&
+            // 整批导入按源数据行数写入，不在旧选区内重复平铺。
+            const rectForPlan = !custom?.validateTarget && selectionRect &&
                 startRowIdx === selectionRect.r1 &&
                 startColIdx === selectionRect.c1
                 ? { rows: selectionRect.rows, cols: selectionRect.cols }
@@ -1329,6 +1327,28 @@
                 return false;
             }
 
+            // 等待查料期间，来源、控件锁定状态或个人栏目也可能发生变化。
+            function targetsValid() {
+                if (!custom?.validateTarget) return true;
+                const current = getRows();
+                if (current.length !== rows.length || current.some((target, i) => target !== rows[i])) {
+                    notify('明细行已变化，请核对后重新粘贴', 'warning');
+                    return false;
+                }
+                const end = Math.min(current.length, startRowIdx + plan.targetRows);
+                for (let rowIndex = startRowIdx; rowIndex < end; rowIndex++) {
+                    const target = current[rowIndex];
+                    const reason = custom.validateTarget(target);
+                    const locked = effectiveCols.find(col => isCellLocked(rowIndex, col, current) ||
+                        !isElementVisible(getCell(target, col.key)));
+                    if (reason || locked) {
+                        notify('第 ' + (rowIndex + 1) + ' 行' + (reason || '「' + locked.label + '」不可写'), 'warning');
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (!targetsValid()) return false;
             const ticket = revision;
             const contextSnapshot = typeof config.captureContext === 'function' ? config.captureContext() : null;
             busyLookup = true;
@@ -1346,21 +1366,16 @@
                     }
                     return false;
                 }
+                if (!targetsValid()) return false;
                 applyPatchesToDom(plan.patches, lookup.map);
                 // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
                 const currentRows = getRows();
                 const endR = Math.min(currentRows.length - 1, startRowIdx + plan.targetRows - 1);
                 const latestCols = getVisibleColumns(currentRows[startRowIdx] || row);
-                const firstKey = effectiveCols[effectiveStartCol]?.key;
-                const lastKey = effectiveCols[effectiveStartCol + plan.targetCols - 1]?.key;
-                const mappedStartC = firstKey ? latestCols.findIndex(c => c.key === firstKey) : startColIdx;
-                const mappedEndC = lastKey ? latestCols.findIndex(c => c.key === lastKey) : -1;
-                const selStartC = mappedStartC >= 0 ? mappedStartC : startColIdx;
-                const selEndC = mappedEndC >= 0
-                    ? mappedEndC
-                    : Math.min(latestCols.length - 1, selStartC + plan.targetCols - 1);
-                const minSelC = Math.min(selStartC, selEndC);
-                const maxSelC = Math.max(selStartC, selEndC);
+                const mapped = effectiveCols.slice(effectiveStartCol, effectiveStartCol + plan.targetCols)
+                    .map(col => latestCols.findIndex(c => c.key === col.key)).filter(i => i >= 0);
+                const minSelC = mapped.length ? Math.min(...mapped) : startColIdx;
+                const maxSelC = mapped.length ? Math.max(...mapped) : startColIdx;
                 anchor = { rowIdx: startRowIdx, colKey: latestCols[minSelC]?.key || cols[startColIdx].key };
                 focusEnd = { rowIdx: endR, colKey: latestCols[maxSelC]?.key || cols[startColIdx].key };
                 applyRectSelection(startRowIdx, minSelC, endR, maxSelC);

@@ -2817,3 +2817,12 @@
 - **同类点已排查** 批量扫描 `app/requirements.txt` 全部 30 个钉版依赖及传递闭包（OSV 仅余已豁免无修复版的 `Pillow==13.0.0` `GHSA-rr9w-vmjp-9cg9`），全仓零硬编码 `==6.21.4`；新封存制品独立 Python 副本同步升级 `pypdf==7.2.0` 并通过 `check_runtime_dependencies.py`。
 - **回归** 隔离加载 `pypdf==7.2.0` 实测 `tests/test_pdf_dependency_security.py` 15/15 通过；离线验证 `material_lookup.py` 默认走分物料聚合、monkeypatch 时精确触发 1 次 `counting_wrapper`；`tests/test_f4_4_ledger_split.py` 与全部 7 项静态/架构门禁通过。
 - **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041 中 `lint-and-static` `pip-audit` 与全量 8 组单测全通、WMS AI Verification #3335、Android APK Build #1057 祖先复用；Windows Portable Release #1057 已发布）。新封存制品 `C:\wms_releases\20261223_wms_c0e0b038` 独立 Python 副本已同步安装 `pypdf==7.2.0` 并通过 `check_runtime_dependencies.py` 与受控预检，本机 `WMS-Warehouse` 已切换生效（PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200）。真实 PDF 附件上传与移动端物料搜索体感待现场人工验收。
+
+### BUG-2026-12-23-002: 采购入库直接粘贴编码、数量和单价时跳列丢值，撤销后联想框阻挡重做
+
+- **根因与影响** 入库明细按屏幕列逐格映射，跳过品牌、名称等只读格时仍消耗剪贴板的值。旧版粘贴 WL001、100、2.50 后数量为空，单价仍为档案值 9.00。恢复快照逐行启动物料联想，Ctrl+Y 被菜单拦截。
+- **修复** 普通采购入库从空白编码格支持编码、数量、可选单价，无表头采用此顺序，带表头可换序。复用原查料、校验和合计，查料前后检查目标行、来源和可写栏目，异常整批拒绝。入库快照恢复不再触发联想。未改库存、价格授权、提交或后端接口。
+- **同类点已排查** 核对 DocumentGrid 的列适配器、产品入库五列映射、其他入库、原粘贴导入、数量与编码单列、领料和出库批量入口，以及表单取值、按仓查询和价格过滤。此次两列及三列格式仅在采购入库启用，其他单据不扩展该操作。
+- **回归** tests/frontend_document_grid_clipboard.cjs 在原版本复现，修复后与数量列用例通过。离线 Chrome 合成明细验证调列、过期响应、Ctrl+Z 和 Ctrl+Y、三行合计 2710.00、10/100/500/1000 行及 1001 行拒绝。
+- **隔离验收** 基线 a20731c8f 和叠加本次代码、测试文件的 LPAC 合成环境分别通过 611/611，均无失败或跳过。核对受保护文件哈希未变，临时身份与网络过滤器已清理。
+- **生效确认** 待确认。仅在本地验证，未推送、未部署，目标提交 CI 和现场 Excel/WPS 实操待验。

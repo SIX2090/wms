@@ -1142,6 +1142,106 @@ async function runAuditRegressionTests() {
         inst.destroy();
     }
 
+    // 从入库页加载实际列定义与粘贴适配器，防止仅测试手工拼出的理想列序。
+    {
+        const source = require('node:fs').readFileSync(path.join(ROOT, 'app/static/js/pages/in-order-add.js'), 'utf8');
+        const setup = source.slice(source.indexOf('const inCols = ['), source.indexOf('\n    }', source.indexOf('window.inOrderGridClipboard =')));
+        const details = source.slice(source.indexOf('function receiptRowHasDetails('), source.indexOf('function findEmptyRow('));
+        const codeInput = source.slice(source.indexOf('function handleMaterialCodeInput('), source.indexOf('const receiptSources ='));
+        const table = makeElement('table', doc);
+        table.id = 'materialTable';
+        const body = makeElement('tbody', doc);
+        body.id = 'materialTableBody';
+        table.appendChild(body);
+        doc.body.appendChild(table);
+        const receiptPage = { businessType: '采购入库', pricesVisible: true };
+        const win = {};
+        const noop = () => {};
+        let columns;
+        const DocumentGrid = { ...Grid, attach(options) {
+            columns = options.columns;
+            return Grid.attach({ ...options, document: doc });
+        }};
+        const keys = ['material_code', 'brand', 'material_name', 'spec', 'unit', 'quantity', 'price'];
+        function addNewRow() {
+            const tr = makeElement('tr', doc);
+            for (const key of keys) {
+                const def = columns.find(c => c.key === key);
+                const td = makeElement('td', doc);
+                td.dataset.columnKey = key;
+                const input = makeElement('input', doc);
+                input.classList.add(def.selector.slice(1));
+                input.readOnly = !!def.readonly;
+                td.appendChild(input);
+                tr.appendChild(td);
+            }
+            body.appendChild(tr);
+            return tr;
+        }
+        let dropdowns = 0;
+        require('node:vm').runInNewContext(codeInput + details + setup, {
+            window: win, document: doc, WMS: { DocumentGrid }, receiptPage, isOtherIn: false,
+            inOrderSubmitting: false, renumberRows: noop, addNewRow, calcAmount: noop,
+            showDropdown() { dropdowns++; }, findMaterialByCode: code => code && { code }, clearMaterialFields: noop,
+            captureReceiptRowMeta: noop, restoreReceiptRowMeta: noop,
+            lookup: { lookupMaterials: async codes => new Map(codes.filter(k => k !== 'BAD').map(code => [code, { code }])) },
+            fillMaterialFields(row, mat) {
+                row.querySelector('.material-code').value = mat.code;
+                row.querySelector('.material-price').value = '9.00';
+            }
+        });
+        const inst = win.inOrderGridClipboard;
+        const cell = (tr, key = 'material_code') => tr.querySelector('td[data-column-key="' + key + '"]');
+        const values = tr => ['.material-code', '.material-qty', '.material-price'].map(s => tr.querySelector(s).value);
+        const first = addNewRow();
+        assert.equal(await inst.executePaste('WL001\t100\t2.50', cell(first)), true);
+        assert.deepEqual(values(first), ['WL001', '100', '2.50']);
+        assert.equal(inst.undo(), true);
+        assert.deepEqual(values(first), ['', '', '']);
+        assert.equal(dropdowns, 0, '撤销不能弹出物料下拉框拦截下一次 Ctrl+Y');
+        assert.equal(inst.redo(), true);
+        assert.deepEqual(values(first), ['WL001', '100', '2.50']);
+        assert.equal(dropdowns, 0);
+        assert.equal(await inst.executePaste('X\t10', cell(first)), false);
+        const physical = addNewRow();
+        assert.equal(await inst.executePaste('B\t品牌\t名称\t规格\t件\t2\t3.50', cell(physical)), true);
+        assert.deepEqual(values(physical), ['B', '2', '3.50']);
+        physical.remove();
+        keys.splice(0, keys.length, 'price', 'material_code', 'material_name', 'quantity');
+        const second = addNewRow();
+        assert.equal(await inst.executePaste('数量\t单价\t编码\r\n2\t3.60\t001\r\n4\t5.80\t001', cell(second, 'quantity')), true);
+        assert.deepEqual(values(second), ['001', '2', '3.60']);
+        assert.deepEqual(values(body.rows[2]), ['001', '4', '5.80']);
+        assert.equal(inst.getSelectionRect().c1, 0);
+        assert.equal(inst.getSelectionRect().c2, 3);
+        const empty = addNewRow();
+        const last = addNewRow();
+        assert.equal(await inst.executePaste('编码\t数量\n' + 'A\t1\n'.repeat(1001), cell(empty)), false);
+        assert.match(toasts.at(-1).msg, /最多粘贴 1000 行/);
+        for (const text of ['A\t1\nB\t-1', 'A\t1\nBAD\t2', 'A\t1\n\t2', 'A\t1\nB\t2\t3',
+            '物料编码\t数量\t数量\nA\t2\t3', 'A\t1\t-2', '物料编码\t单价\nA\t1', 'A\t1\t2\t3']) {
+            assert.equal(await inst.executePaste(text, cell(empty)), false, text);
+            assert.deepEqual(values(empty), ['', '', '']);
+        }
+        last.dataset.sourcePurchaseOrderItemId = '101';
+        assert.equal(await inst.executePaste('A\t1\nB\t2', cell(empty)), false);
+        assert.equal(last.dataset.sourcePurchaseOrderItemId, '101');
+        last.dataset.sourcePurchaseOrderItemId = '';
+        last.querySelector('.material-qty').disabled = true;
+        assert.equal(await inst.executePaste('A\t1\nB\t2', cell(empty)), false);
+        assert.deepEqual(values(empty), ['', '', '']);
+        cell(empty, 'price').hidden = true;
+        assert.equal(await inst.executePaste('A\t1\t5', cell(empty)), false);
+        cell(empty, 'price').hidden = false;
+        receiptPage.pricesVisible = false;
+        assert.equal(await inst.executePaste('A\t1\t5', cell(empty)), false);
+        assert.equal(await inst.executePaste('物料代码\t数量\nA\t1', cell(empty)), true);
+        assert.deepEqual(values(empty), ['A', '1', '9.00']);
+        assert.deepEqual(values(first), ['WL001', '100', '2.50']);
+        inst.destroy();
+        table.remove();
+    }
+
     // 5) T-06：产品入库 5 列特例（跨只读 brand 列）报错精准高亮 & 成功粘贴精准框选至 quantity
     {
         const table = makeElement('table', doc);
