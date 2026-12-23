@@ -18496,8 +18496,7 @@ def _build_in_detail_report(filters):
 
 
 def _build_purchase_in_detail_report(filters):
-    columns, rows, summary, _ = _sql_paged_purchase_in_detail_report(dict(filters, export='excel'))
-    return columns, rows, summary
+    return _service_build_purchase_in_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 # ===== 子批 2（BUG-2026-12-09-007）：往来对账 / 全口径出库 / 实际采购入库汇总 =====
@@ -18848,125 +18847,18 @@ def _sql_paged_in_detail_report(filters):
     return columns, rows, summary, total
 
 
-def _purchase_in_detail_columns():
-    from services.purchase_in_detail_report import purchase_in_detail_columns
-    return purchase_in_detail_columns()
-
-
 from services.purchase_in_detail_query import (
-    _purchase_in_detail_returned_subquery,
+    _build_purchase_in_detail_report as _service_build_purchase_in_detail_report,
     _filtered_purchase_in_detail_query,
+    _purchase_in_detail_columns,
+    _purchase_in_detail_returned_subquery,
     _purchase_in_detail_row,
+    _sql_paged_purchase_in_detail_report as _service_sql_paged_purchase_in_detail_report,
 )
 
 
 def _sql_paged_purchase_in_detail_report(filters):
-    """采购入库明细表 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
-    from services.purchase_in_detail_report import purchase_in_summary_rows, summarize_purchase_in_unit_rows
-    columns = _purchase_in_detail_columns()
-    include_prices = bool(filters.get('include_prices', True))
-    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
-        empty_summary = summarize_purchase_in_unit_rows([], include_prices=include_prices)
-        if not include_prices:
-            from services.report_print_preview import visible_report_data
-            columns, _ = visible_report_data(columns, [], include_prices=False)
-        return columns, [], empty_summary, 0
-
-    ret_subq = _purchase_in_detail_returned_subquery(filters)
-    base = _filtered_purchase_in_detail_query(filters, returned_subq=ret_subq)
-    ret_qty_expr = func.coalesce(ret_subq.c.returned_quantity, 0)
-    raw_net_expr = InOrderItem.quantity - ret_qty_expr
-    net_qty_expr = case((raw_net_expr > 0, raw_net_expr), else_=0)
-    net_amt_expr = case(
-        (ret_qty_expr <= STOCK_COMPARE_EPSILON, InOrderItem.amount),
-        (net_qty_expr <= STOCK_COMPARE_EPSILON, 0),
-        else_=net_qty_expr * InOrderItem.price,
-    )
-
-    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
-        total = int(filters['_known_total'])
-        summary = {'count': total, 'quantity': 0, 'returned_quantity': 0, 'net_quantity': 0}
-        if include_prices:
-            summary['amount'] = 0
-            summary['net_amount'] = 0
-    else:
-        unit_query = base.with_entities(
-            Unit.name,
-            func.count(InOrderItem.id),
-            func.coalesce(func.sum(InOrderItem.quantity), 0),
-            func.coalesce(func.sum(ret_qty_expr), 0),
-            func.coalesce(func.sum(net_qty_expr), 0),
-        ).group_by(Unit.id, Unit.name)
-        if include_prices:
-            # 仅退货行和保留分位尾差的历史金额按明细结算，其余在 SQL 按单位合计。
-            separate_line = case(
-                (ret_qty_expr > 0, InOrderItem.id),
-                (InOrderItem.amount != func.round(InOrderItem.amount, 2), InOrderItem.id),
-            )
-            grouped = unit_query.add_columns(
-                func.coalesce(func.sum(InOrderItem.amount), 0),
-                func.max(InOrderItem.price),
-                separate_line,
-            ).group_by(separate_line).yield_per(1000)
-            unit_rows = purchase_in_summary_rows(grouped)
-        else:
-            unit_rows = unit_query.add_columns(literal(0), literal(0))
-        summary = summarize_purchase_in_unit_rows(unit_rows, include_prices=include_prices)
-        total = summary['count']
-
-    sort_map = {
-        'date': InOrder.date,
-        'order_no': InOrder.order_no,
-        'source_purchase_order_no': func.coalesce(PurchaseOrder.order_no, ''),
-        'supplier': Supplier.name,
-        'warehouse': InOrder.warehouse,
-        'location': InOrder.location,
-        'contract_no': func.coalesce(InOrderItem.contract_no, InOrder.contract_no, ''),
-        'project_name': func.coalesce(InOrderItem.project_name, InOrder.project_name, ''),
-        'material_code': Material.code,
-        'material_name': Material.name,
-        'spec': Material.spec,
-        'batch_no': InOrderItem.batch_no,
-        'expiry_date': InOrderItem.expiry_date,
-        'unit': Unit.name,
-        'quantity': InOrderItem.quantity,
-        'returned_quantity': ret_qty_expr,
-        'net_quantity': net_qty_expr,
-        'price': InOrderItem.price,
-        'amount': InOrderItem.amount,
-        'net_amount': net_amt_expr,
-        'status': InOrder.status,
-        'operator': User.username,
-        'remark': InOrder.remark,
-        'item_remark': InOrderItem.remark,
-    }
-    query = _sql_order_by(
-        base, sort_map,
-        filters.get('sort_field'), filters.get('sort_order'),
-        (InOrder.date.desc(), InOrder.order_no.desc(), InOrderItem.id.desc()),
-        InOrderItem.id,
-    ).add_columns(ret_qty_expr, PurchaseOrder.id, PurchaseOrder.order_no).options(
-        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
-        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
-        joinedload(InOrderItem.material).joinedload(Material.unit),
-    )
-    if filters.get('export') == 'excel':
-        records = _report_check_row_limit(query, REPORT_ROW_LIMIT, '采购入库明细导出').all()
-    else:
-        page = max(int(filters.get('page') or 1), 1)
-        page_size = max(int(filters.get('page_size') or 20), 1)
-        offset = (page - 1) * page_size
-        records = query.offset(offset).limit(page_size).all() if offset < total else []
-
-    rows = []
-    for item, ret_qty, po_id, po_no in records:
-        row = _purchase_in_detail_row(item, ret_qty, po_id, po_no or '', include_prices=include_prices)
-        if row is not None:
-            rows.append(row)
-    if not include_prices:
-        from services.report_print_preview import visible_report_data
-        columns, rows = visible_report_data(columns, rows, include_prices=False)
-    return columns, rows, summary, total
+    return _service_sql_paged_purchase_in_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _sql_paged_out_detail_report(filters, report_type='out_detail'):
