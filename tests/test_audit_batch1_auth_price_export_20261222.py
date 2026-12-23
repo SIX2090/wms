@@ -264,10 +264,14 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
     assert 'name="price"' not in new_html
     assert '启用价格显示后可填写报价' in new_html
 
-    # 关价详情页进入只读展示，HTML 与内嵌 JSON 不泄露单价/税率/金额（剔除无明文的 SHA256 data-revision 防哈希数字偶合）
+    # 关价详情页进入只读展示，HTML 与内嵌 JSON 不泄露单价/税率/金额（剔除无明文的 SHA256 data-revision 与静态指纹 ?v= 防哈希数字偶合）
     import re as _re
+    def _strip_opaque_hashes(html: str) -> str:
+        text = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', html)
+        return _re.sub(r'\?v=[0-9a-fA-F]+', '?v=', text)
+
     closed_html = client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True)
-    closed_body_no_rev = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', closed_html)
+    closed_body_no_rev = _strip_opaque_hashes(closed_html)
     assert 'saved-quote-lines' not in closed_html
     assert 'name="price"' not in closed_html
     assert '含税单价' not in closed_html
@@ -317,7 +321,7 @@ def test_sales_quote_price_visibility_html_export_print_and_actions(batch1_env):
         assert revised.items[0]['amount'] == 565.0
 
     # 历史查看（superseded 原版）关价不泄价
-    hist_html = _re.sub(r'data-revision="[^"]*"', 'data-revision=""', client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True))
+    hist_html = _strip_opaque_hashes(client.get(f'/sales/quotes/{quote_id}').get_data(as_text=True))
     assert '113' not in hist_html and '565' not in hist_html
 
     # 确认新版并转销售订单，验证生成订单保留真实价格
