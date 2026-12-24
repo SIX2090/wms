@@ -17,7 +17,7 @@
   <form data-wms-query-presets class="card-body d-flex flex-wrap gap-2 align-items-center" method="get">
     {% if request.args.get('embedded') %}<input type="hidden" name="embedded" value="1">{% endif %}
     {% if source_number %}<input type="hidden" name="source_id" value="{{ filters.source_id }}"><span class="badge text-bg-primary">送货单 {{ source_number }}</span>{% endif %}
-    <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm w-auto flex-grow-1" aria-label="查询发货信息" placeholder="送货单号、客户、合同编号、工程名称、运单号、物流公司或地址">
+    <input type="search" name="q" value="{{ filters.q }}" class="form-control form-control-sm w-auto flex-grow-1" aria-label="查询发货信息" placeholder="送货单号、客户、合同编号、工程名称、运单号、跨越客户订单号、物流公司或地址">
     <label class="small" for="start">发货日期</label>
     <input type="date" name="start" id="start" value="{{ filters.start }}" class="form-control form-control-sm w-auto">
     至 <input type="date" name="end" value="{{ filters.end }}" aria-label="截至日期" class="form-control form-control-sm w-auto">
@@ -72,7 +72,31 @@
           </td>
           <td data-column-key="customer" class="text-wrap text-break">{{ notes|map(attribute='customer')|unique|join('、') }}</td>
           <td data-column-key="tracking">{{ row.carrier }}</td>
-          <td data-column-key="waybill" class="text-wrap text-break">{{ row.waybill or '—' }}</td>
+          <td data-column-key="waybill" class="text-wrap text-break">
+            {{ row.waybill or '—' }}
+            {% set booking = row.bookings|first %}
+            {% if booking %}
+              <details>
+                <summary class="small {{ 'text-success' if booking.state == '已下单' else 'text-danger' }}">{{ '沙盒 · ' if booking.environment == 'sandbox' }}{{ booking.state }}</summary>
+                {% for attempt in row.bookings %}
+                  <div class="small border-top py-1">
+                    {{ attempt.created_at.strftime('%m-%d %H:%M') }} · {{ attempt.state }}<br>客户订单号 {{ attempt.order_no }}<br>
+                    {{ services.get(attempt.details.serviceMode, '') }} · {{ attempt.details.goodsType }} {{ attempt.details.count }} 件<br>
+                    货好 {{ attempt.details.goodsTime }} · {{ {10:'原件及照片',30:'照片',20:'无需回单'}.get(attempt.details.receiptFlag) }}
+                    {% if attempt.waybill and not row.waybill %}<br>待核单号 {{ attempt.waybill }}{% endif %}
+                  </div>
+                {% endfor %}
+              </details>
+              {% if booking.state in ('结果待核','待确认') %}<small>请先在跨越核实，生效后编辑补录单号，勿重复下单</small>{% endif %}
+            {% endif %}
+            {% if can_write and row.carrier in ('跨越', '跨越物流', '跨越速运') and not row.waybill and not row.signed and not days and not attached and not (booking and booking.active) %}
+              {% if booking_env and notes %}
+                <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-book="{{ url_for('sales_shipment_order',id=row.id) }}"
+                        data-version="{{ row.version }}" data-env="{{ booking_env }}" data-count="{{ notes|length }}"
+                        data-summary="送货单　{{ notes|map(attribute='number')|join('、') or '手工登记' }} · {{ row.payment or '未选付款方式' }}&#10;寄自　{{ row.origin }}&#10;送至　{{ notes[0].customer }} · {{ notes[0].destination }} · {{ notes[0].phone or '未填电话' }}">{{ '沙盒下单' if booking_env == 'sandbox' else '跨越下单' }}</button>
+              {% else %}<small>未启用跨越下单</small>{% endif %}
+            {% endif %}
+          </td>
           <td data-column-key="signoff" class="text-wrap">{{ '已签收' if row.signed else '未签收' }}{% if row.signed_at %}<div class="small">{{ row.signed_at }}</div>{% endif %}</td>
           <td data-column-key="receipt">
             {% if can_write %}<a href="{{ edit }}">{% endif %}
@@ -119,6 +143,7 @@
     </dialog>
   {% endfor %}
   {% include '_shipment_receipts.html' %}
+  {% if can_write and booking_env %}{% include '_kye_booking.html' %}{% endif %}
   {% if pagination.pages > 1 %}
   <nav class="card-footer d-flex gap-3 justify-content-center" aria-label="发货信息分页">
     {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, pending_fee=filters.pending_fee, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
@@ -130,5 +155,8 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if can_write and booking_env %}
+<script src="{{ url_for('static', filename='js/pages/kye-booking.js') }}?v={{ static_asset_version('js/pages/kye-booking.js') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
 {% endblock %}

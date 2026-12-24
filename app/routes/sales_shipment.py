@@ -1,5 +1,6 @@
 """发货登记独立于库存，签收货物和签回纸质送货单分别记录。"""
 import hmac
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -13,8 +14,9 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from core.settings import price_dimension_enabled
 from db import db
-from models import Customer, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
+from models import Customer, KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
 from services.document_contracts import line_terms
+from services.kye_booking import BookingInput, SERVICES, book_shipment, booking_environment
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
 
@@ -164,6 +166,7 @@ def register_sales_shipment_routes(app):
         if q:
             query = query.filter(db.or_(
                 SalesShipment.waybill.icontains(q, autoescape=True),
+                SalesShipment.bookings.any(KyeBooking.order_no == q),
                 SalesShipment.carrier.icontains(q, autoescape=True),
                 SalesShipment.origin.icontains(q, autoescape=True),
                 SalesShipment.notes.any(db.or_(
@@ -190,13 +193,14 @@ def register_sales_shipment_routes(app):
         if navigation:
             return query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
             SalesShipment.shipped_on.desc(), SalesShipment.id.desc())
-        page = query.options(selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts),
+        page = query.options(selectinload(SalesShipment.bookings), selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts),
                              joinedload(SalesShipment.operator)).order_by(
             SalesShipment.shipped_on.desc(), SalesShipment.id.desc()).paginate(
                 page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
         ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
         return render_template('sales_shipments.html', pagination=page, live=live,
+                               booking_env=booking_environment(), services=SERVICES,
                                show_price=show_price, can_write=current_user.role in ('admin', 'warehouse', 'sales'),
                                source_number=source.order_no if source_id else '',
                                filters=dict(q=q, receipt=receipt, start=start, end=end, pending_fee='1' if pending_fee else None,
@@ -246,7 +250,36 @@ def register_sales_shipment_routes(app):
         # Keep local carrier profiles separate across WMS accounts. Never send carrier cookies to WMS.
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
         return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(), profile=profile,
+                               booking_enabled=bool(booking_environment()),
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
+
+    @app.route('/sales/shipments/<int:id>/kye/order', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_order(id):
+        from pydantic import ValidationError
+        from services.kye_api import KyeError
+        try:
+            data = BookingInput.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请检查件数、重量、体积、货好时间和回单要求'), 400
+        if data.environment != booking_environment():
+            return jsonify(status='error', msg='当前环境未启用跨越下单，请刷新后核对'), 403
+        row = db.session.get(SalesShipment, id)
+        if not row or data.version != row.version or any(b.active for b in row.bookings):
+            return jsonify(status='error', msg='记录已更新或已经发起下单，请刷新核对，勿重复预约'), 409
+        if (row.carrier not in KYE_NAMES or row.waybill or row.signed or row.freight is not None
+                or any(n.returned_on for n in row.notes) or any(r.active for r in row.receipts)):
+            return jsonify(status='error', msg='请使用尚未填写单号、费用及签收回单的跨越发货记录'), 409
+        try:
+            state = book_shipment(row, data, current_user.id, KYE_NAMES)
+        except (ValueError, KyeError) as exc:
+            db.session.rollback()
+            return jsonify(status='error', msg=str(exc)), 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            return jsonify(status='error', msg='记录发生变化或结果未能保存，请先核对跨越订单，勿重复预约'), 409
+        return jsonify(status='success', data=dict(state=state))
 
     @app.route('/sales/shipments/kye/history', methods=['POST'])
     @login_required
@@ -317,7 +350,6 @@ def register_sales_shipment_routes(app):
                 row = db.session.get(SalesShipment, data.id)
                 if not row or row.version != data.version or row.request_key != data.key:
                     return jsonify(status='error', msg='该记录已变更，请刷新后核对'), 409
-                row.version += 1  # 即便只改子表的回单，也校验并递增整单版本
             else:
                 row = SalesShipment(request_key=data.key)
                 db.session.add(row)
@@ -325,6 +357,20 @@ def register_sales_shipment_routes(app):
             bill = data.waybill.upper() or None
             same_carrier = _carrier_name(row.carrier) == carrier
             changed = data.id and (not same_carrier or (row.waybill or '').upper() != (bill or ''))
+            booking = next((b for b in row.bookings if b.active), None) if data.id else None
+            if booking:
+                reconcile = (changed and not row.waybill and same_carrier and data.correct_waybill
+                             and data.confirm_change and booking.state in ('待确认', '结果待核')
+                             and re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill or '')
+                             and (not booking.waybill or booking.waybill == bill))
+                current = [(n.source_id, n.number, n.customer, n.destination, n.phone or '') for n in row.notes]
+                proposed = [(n.source_id, n.number, n.customer, n.destination, n.phone or '') for n in data.notes]
+                if ((changed and not reconcile) or data.origin != row.origin
+                        or data.payment != row.payment or current != proposed):
+                    db.session.rollback()
+                    return jsonify(status='error', msg='已发起跨越预约，不可直接修改运单、付款、寄收信息或送货单'), 409
+            if data.id:
+                row.version += 1  # 校验关联信息后再递增，避免懒加载提前刷新整单版本
             if changed:
                 if data.correct_waybill and (not same_carrier or not bill):
                     raise ValueError('仅同一承运方补录或更正单号时可保留原单信息')
@@ -369,6 +415,9 @@ def register_sales_shipment_routes(app):
                 if duplicate:
                     db.session.rollback()
                     return jsonify(status='error', msg='该跨越运单已登记，请核对原记录'), 409
+            if changed and booking:
+                booking.waybill = bill
+                booking.state = '人工核实'
             row.notes = _checked_notes(data.notes, row.notes)
             action = '修改' if data.id else '新增'
             db.session.add(OperationLog(user_id=current_user.id, target_type='sales_shipment',

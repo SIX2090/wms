@@ -1,0 +1,173 @@
+"""一趟发货只预约一次普通速运。调用前提交占位，网络异常不得自动重发。"""
+import os
+import re
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from db import db
+from models import KyeBooking, OperationLog, OutOrder, SalesShipment
+from services import kye_api, runtime_status
+
+
+SERVICES = {10: '当天达', 20: '次日达', 30: '隔日达', 40: '陆运件', 50: '同城次日',
+            70: '同城即日', 160: '省内次日', 170: '省内即日', 210: '空运', 220: '专运'}
+
+
+class BookingInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, allow_inf_nan=False)
+    version: int = Field(gt=0, strict=True)
+    environment: Literal['sandbox', 'production']
+    confirm: bool = Field(strict=True)
+    sender: str = Field(min_length=1, max_length=50)
+    sender_phone: str = Field(min_length=6, max_length=40)
+    recipient: str = Field(min_length=1, max_length=50)
+    service: int = Field(strict=True)
+    goods: str = Field(min_length=1, max_length=64)
+    packages: int = Field(gt=0, le=3000, strict=True)
+    weight: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
+    volume: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
+    pickup: str = Field(pattern=r'^\d{4}-\d\d-\d\dT\d\d:\d\d$')
+    receipt: Literal[10, 20, 30]
+    receipt_count: int = Field(ge=1, le=200, strict=True)
+    requirements: list[Literal['10', '20', '30']] = Field(max_length=3)
+
+
+def booking_environment():
+    env = os.getenv('WMS_KYE_ENV', '').strip()
+    if (env in ('sandbox', 'production') and env == os.getenv('WMS_KYE_ORDER_ENV')
+            and not runtime_status.external_operations_paused()):
+        return env
+    return ''
+
+
+def _party(person, address, phone):
+    phone = re.sub(r'\s', '', phone or '')
+    party = dict(person=person, address=address)
+    if re.fullmatch(r'1[3-9]\d{9}', phone):
+        party['mobile'] = phone
+    elif re.fullmatch(r'0\d{2,3}-?\d{7,8}(-\d{1,6})?', phone):
+        party['phone'] = phone
+    else:
+        raise ValueError('请核对寄收双方的手机或带区号的固定电话')
+    return party
+
+
+def _payload(row, data, client, order_id):
+    if not data.confirm or data.service not in SERVICES:
+        raise ValueError('请选择服务方式并确认预约上门')
+    if datetime.fromisoformat(data.pickup) <= datetime.now():
+        raise ValueError('请选择未来的货好时间')
+    if row.payment not in ('月结', '到付'):
+        raise ValueError('请先在发货信息中核对付款方式，选择月结或到付')
+    destinations = {(n.customer, n.destination, n.phone) for n in row.notes}
+    if len(destinations) != 1:
+        raise ValueError('一票只能送往同一客户、地址和电话，请分开发货')
+    _, address, phone = destinations.pop()
+    item = dict(orderId=order_id, serviceMode=data.service, payMode=10 if row.payment == '月结' else 20,
+                preWaybillDelivery=_party(data.sender, row.origin, data.sender_phone),
+                preWaybillPickup=_party(data.recipient, address, phone),
+                goodsType=data.goods, count=data.packages, receiptFlag=data.receipt,
+                dismantling=10, goodsTime=data.pickup.replace('T', ' '), pickupMode='20')
+    if row.payment == '月结':
+        item['paymentCustomer'] = client.customer
+    if data.receipt != 20:
+        item.update(receiptCount=data.receipt_count, receiptRequirements=list(dict.fromkeys(data.requirements)))
+    if data.weight is not None:
+        item['actualWeight'] = float(data.weight)
+    if data.volume is not None:
+        item['volume'] = float(data.volume)
+    return dict(platformFlag=client.flag, repeatCheck='10', orderInfos=[item])
+
+
+def _outcome(result, order_id):
+    unknown = ('结果待核', None)
+    if not isinstance(result, dict):
+        return unknown
+    groups = ('success', 'failure', 'unconfirm')
+    entries = []
+    for key in groups:
+        rows = result.get(key, [])
+        if not isinstance(rows, list):
+            return unknown
+        entries.extend((key, r) for r in rows)
+    total = result.get('total')
+    if total is not None:
+        if not isinstance(total, dict):
+            return unknown
+        for group in groups:
+            count = total.get(group + 'Total')
+            if count is not None and str(count) != str(len(result.get(group, []))):
+                return unknown
+    if len(entries) != 1:
+        return unknown
+    key, item = entries[0]
+    if not isinstance(item, dict) or item.get('orderId') != order_id:
+        return unknown
+    bill = item.get('waybillNumber')
+    if key == 'failure':
+        return unknown if bill else ('下单失败', None)
+    if not isinstance(bill, str) or not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill):
+        return unknown
+    return ('已下单' if key == 'success' else '待确认', bill)
+
+
+def _log(row, booking, user_id):
+    db.session.add(OperationLog(user_id=user_id, target_type='sales_shipment', target_id=row.id,
+                                operation_type='跨越下单',
+                                operation_content=f'发货 #{row.id} 跨越 {booking.order_no} {booking.state}'))
+
+
+def book_shipment(row, data, user_id, carriers):
+    client = kye_api._Client()
+    if not client.flag or client.env != data.environment:
+        raise ValueError('请核对跨越平台标识和下单环境')
+    order_id = uuid4().hex
+    payload = _payload(row, data, client, order_id)
+    booking = KyeBooking(shipment_id=row.id, order_no=order_id, state='结果待核', active=True,
+                         environment=client.env, operator_id=user_id, details=payload['orderInfos'][0].copy())
+    # 不在业务表保存客户账号、平台标识或鉴权信息。
+    booking.details.pop('paymentCustomer', None)
+    row.version += 1
+    db.session.flush()
+    ids = [n.source_id for n in row.notes if n.source_id]
+    if ids:
+        valid = {(o.id, o.order_no, o.customer or '') for o in OutOrder.query.filter_by(
+            business_type='销售出库', status='completed').filter(OutOrder.id.in_(ids))}
+        if any(n.source_id and (n.source_id, n.number, n.customer) not in valid for n in row.notes):
+            raise ValueError('原送货单已发生变化，请重新核对')
+    db.session.add(booking)
+    _log(row, booking, user_id)
+    db.session.commit()
+    try:
+        result = client._call('open.api.openCommon.batchOrder', payload)
+    except kye_api.KyeError:
+        return '结果待核'
+    state, bill = _outcome(result, order_id)
+    if state == '结果待核':
+        return state
+    # 网络调用期间不持有数据库锁。旧页提交和重复请求均由整单版本、唯一占位拦截。
+    db.session.refresh(row)
+    db.session.refresh(booking)
+    if booking.state != '结果待核' or row.waybill:
+        return booking.state
+    row.version += 1
+    db.session.flush()
+    if state == '已下单':
+        duplicate = SalesShipment.query.filter(
+            SalesShipment.carrier.in_(carriers), db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first()
+        if duplicate or row.waybill:
+            state = '结果待核'
+        else:
+            row.waybill = bill
+            row.operator_id = user_id
+    booking.state = state
+    booking.waybill = bill
+    if state == '下单失败':
+        booking.active = None
+    _log(row, booking, user_id)
+    db.session.commit()
+    return state

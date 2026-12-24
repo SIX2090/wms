@@ -1,0 +1,43 @@
+<dialog id="kyeBooking" class="border-0 rounded-3 shadow p-0 m-auto" style="width:min(690px,96vw);max-height:92vh">
+  <form class="p-3" autocomplete="off">
+    <div class="d-flex justify-content-between align-items-center">
+      <h3 class="h5 mb-0">跨越普通速运 · 预约上门</h3>
+      <button type="button" class="btn-close" data-close aria-label="关闭"></button>
+    </div>
+    <div class="small text-break bg-light rounded p-2 my-2" style="white-space:pre-line" data-summary></div>
+    <div class="row g-2">
+      <label class="col-6">寄件人<input name="sender" class="form-control" required maxlength="50"></label>
+      <label class="col-6">寄件电话<input name="sender_phone" type="tel" class="form-control" required maxlength="40"></label>
+      <label class="col-6">收件人<input name="recipient" class="form-control" required maxlength="50"></label>
+      <label class="col-6">货好时间<input type="datetime-local" name="pickup" class="form-control" required></label>
+      <label class="col-6">服务方式<select name="service" class="form-select" required>
+        <option value="">按协议和寄收地区选择</option>
+        {% for code,name in services.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+      </select></label>
+      <label class="col-6">货物名称<input name="goods" class="form-control" required maxlength="64"></label>
+      <label class="col-4">件数<input name="packages" type="number" min="1" max="3000" class="form-control" required></label>
+      <label class="col-4">重量（kg）<input name="weight" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
+      <label class="col-4">体积（m³）<input name="volume" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
+      <label class="col-8">回单方式<select name="receipt" class="form-select">
+        <option value="10">回单原件（寄回纸质原件并上传照片）</option>
+        <option value="30">只上传回单照片</option><option value="20">无需回单</option>
+      </select></label>
+      <label class="col-4">回单张数<input name="receipt_count" type="number" min="1" max="200" class="form-control" required></label>
+      <fieldset class="col-12 d-flex flex-wrap gap-3" data-requirements>
+        <span>签回要求</span>
+        {% for code, name in [('10','签字'),('20','盖章'),('30','签日期')] %}
+        <label><input type="checkbox" name="requirements" value="{{ code }}"> {{ name }}</label>
+        {% endfor %}
+      </fieldset>
+    </div>
+    <label class="d-block mt-3 alert {{ 'alert-warning' if booking_env == 'production' else 'alert-info' }} py-2 mb-2">
+      <input type="checkbox" required name="confirm">
+      {% if booking_env == 'production' %}已核对寄收信息、付款及回单要求，确认真实叫车，可能产生费用。{% else %}确认发送至跨越沙盒，仅使用测试资料，不会真实叫车。{% endif %}
+    </label>
+    <div class="text-danger small text-break" role="alert"></div>
+    <div class="d-flex gap-2 justify-content-end mt-2">
+      <button type="button" class="btn btn-light" data-close>返回</button>
+      <button class="btn btn-primary" type="submit">{{ '确认下单并预约取货' if booking_env == 'production' else '提交沙盒预约' }}</button>
+    </div>
+  </form>
+</dialog>

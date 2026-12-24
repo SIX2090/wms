@@ -52,6 +52,15 @@
     <div class="px-3 pt-2">
       <button class="btn btn-sm btn-outline-primary" type="button" id="kyeHistory" data-url="{{ url_for('sales_shipment_history') }}">跨越历史运单</button>
     </div>
+    {% if row and row.bookings and row.bookings[0].active %}
+    <div class="px-3 pt-2 small text-primary">
+      跨越客户订单号 {{ row.bookings[0].order_no }} · {{ row.bookings[0].state }}。
+      {% if not row.waybill %}请在跨越核对该订单确已生效后，再按同一票补录单号，切勿重复下单。{% endif %}
+      已预约的物流公司、寄收信息、付款方式和关联送货单不能直接更改。
+    </div>
+    {% elif booking_enabled %}
+    <div class="px-3 pt-2 small text-secondary">如需跨越上门，请选跨越速运，填完整寄收地址和收货电话，选择月结或到付。物流单号、实际运费留空，保存后在发货列表点下单。</div>
+    {% endif %}
     <div id="platformTip" class="px-3 pt-2 text-secondary small" role="status" hidden></div>
     <div class="card-body row g-3">
       <label class="col-sm-6 col-lg-3">发货日期<input class="form-control" name="shipped_on" type="date" required value="{{ row.shipped_on if row else today }}"></label>

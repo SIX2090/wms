@@ -49,6 +49,7 @@ __all__ = [
     'SalesShipment',
     'ShipmentNote',
     'ShipmentReceipt',
+    'KyeBooking',
     'SubcontractIssue',
     'SubcontractIssueItem',
     'SubcontractItem',
@@ -1448,8 +1449,25 @@ class SalesShipment(db.Model):
     operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     operator = db.relationship('User')
     signed_at = db.Column(db.DateTime)
+    bookings = db.relationship('KyeBooking', order_by='KyeBooking.id.desc()')
     receipts = db.relationship('ShipmentReceipt', order_by='ShipmentReceipt.id')
     notes = db.relationship('ShipmentNote', cascade='all, delete-orphan', order_by='ShipmentNote.id')
+
+
+class KyeBooking(db.Model):
+    """已发送或可能已发送的预约保留唯一占位，仅明确失败后允许重新下单。"""
+    __tablename__ = 'kye_booking'
+    __table_args__ = (db.UniqueConstraint('shipment_id', 'active'),)
+    id = db.Column(db.Integer, primary_key=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey('sales_shipment.id'), nullable=False)
+    order_no = db.Column(db.String(32), nullable=False, unique=True)
+    state = db.Column(db.String(20), nullable=False)
+    active = db.Column(db.Boolean)
+    environment = db.Column(db.String(12), nullable=False)
+    waybill = db.Column(db.String(32))
+    details = db.Column(db.JSON, nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
 
 class ShipmentNote(db.Model):
