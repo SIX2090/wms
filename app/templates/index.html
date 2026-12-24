@@ -405,7 +405,7 @@
             {% endmacro %}
             {% if can_edit_stock_orders %}
             {{ shortcut('/in_order/add', '新建采购入库单', 'bi-box-arrow-in-down') }}
-            {{ shortcut('/out_order/add', '新建领料单', 'bi-box-arrow-up') }}
+            {{ shortcut('/out_order/add', '新建普通领料单', 'bi-box-arrow-up') }}
             {% endif %}
             {% if can_approve_purchase_requests %}
             {{ shortcut('/purchase_request/add', '新建采购申请', 'bi-cart-plus') }}
@@ -431,7 +431,7 @@
             {% if activity_warehouse %}
             <div class="todo-card">
                 <div class="todo-head">
-                    <h4>待完成入库单</h4>
+                    <h4>待完成入库单</h4><small>{{ activity_warehouse.name }} · 按单计，列表展开明细</small>
                     <a href="/in_order?status=pending&amp;warehouse_id={{ activity_warehouse.id }}" class="todo-count text-decoration-none" aria-label="查看{{ activity_warehouse.name }}待完成入库单，共 {{ pending_in }} 张">{{ pending_in }}</a>
                 </div>
                 <div class="meta">{{ activity_warehouse.name }}</div>
@@ -451,7 +451,7 @@
             </div>
             <div class="todo-card">
                 <div class="todo-head">
-                    <h4>待完成领料单</h4>
+                    <h4>待完成领料单</h4><small>{{ activity_warehouse.name }} · 普通领料，按单计</small>
                     <a href="/out_order?status=pending&amp;warehouse_id={{ activity_warehouse.id }}" class="todo-count text-decoration-none" aria-label="查看{{ activity_warehouse.name }}待完成领料单，共 {{ pending_out }} 张">{{ pending_out }}</a>
                 </div>
                 <div class="meta">{{ activity_warehouse.name }}</div>
@@ -481,7 +481,7 @@
             {% if can_approve_purchase_requests %}
             <div class="todo-card">
                 <div class="todo-head">
-                    <h4>待审批采购申请</h4>
+                    <h4>待审批采购申请</h4><small>不按仓库筛选</small>
                     <a href="{{ url_for('purchase_request_list', status='pending') }}" class="todo-count text-decoration-none" aria-label="查看待审批采购申请，共 {{ pending_purchase }} 张">{{ pending_purchase }}</a>
                 </div>
                 <div class="todo-list">
@@ -500,10 +500,10 @@
             </div>
             {% endif %}
             {% if current_user.role in ('admin','warehouse','production') %}
-            <a class="summary-card" href="/requisition?status=pending"><div class="label">待办工单领料</div></a>
+            <a class="summary-card" href="/requisition?status=pending"><div class="label">待办工单领料</div><div class="hint">待完成 · 不按仓库筛选</div></a>
             {% endif %}
             {% if current_user.role in ('admin','warehouse') %}
-            <a class="summary-card" href="/in_order?status=pending&amp;business_type=产品入库"><div class="label">待办产品入库</div></a>
+            <a class="summary-card" href="/in_order?status=pending&amp;business_type=产品入库"><div class="label">待办产品入库</div><div class="hint">待完成 · 以列表仓库为准</div></a>
             <a class="summary-card" href="/sales/outbound_selection"><div class="label">销售选单发货</div></a>
             {% endif %}
             {% if current_user.role == 'sales' %}
@@ -522,12 +522,12 @@
             <a class="summary-card" href="/purchase_order?status=open">
                 <div class="label">待入库采购单</div>
                 <div class="value">{{ purchase_order_summary.open_count }}</div>
-                <div class="hint">待收货数量 {{ "%.2f"|format(purchase_order_summary.pending_receipt_qty) }}</div>
+                <div class="hint">全部仓库 · 待收货数量 {{ "%.2f"|format(purchase_order_summary.pending_receipt_qty) }}</div>
             </a>
             <a class="summary-card" href="{{ url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc') }}">
                 <div class="label">逾期采购</div>
                 <div class="value">{{ purchase_order_summary.overdue_count }}</div>
-                <div class="hint">预计到货已过且未完成</div>
+                <div class="hint">全部仓库 · 预计到货已过且未完成</div>
             </a>
             {% endif %}
             {% if inventory_alert_enabled %}
@@ -555,7 +555,7 @@
         </div>
     </section>
     <section class="summary-grid" aria-label="业务概览">
-        <div class="summary-card"><div class="label">物料总数</div><div class="value">{{ total_materials }}</div></div>
+        <div class="summary-card"><div class="label">物料总数</div><div class="hint">全部物料档案 · 不按仓库筛选</div><div class="value">{{ total_materials }}</div></div>
         <a class="summary-card" href="/in_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
             <div class="label">今日入库</div>
             <div class="value">{{ today_in if activity_warehouse else '—' }}</div>
@@ -565,14 +565,14 @@
         <a class="summary-card" href="/out_order?status=completed&amp;date_start={{ today_date }}&amp;date_end={{ today_date }}{% if activity_warehouse %}&amp;warehouse_id={{ activity_warehouse.id }}{% endif %}">
             <div class="label">今日领料</div>
             <div class="value">{{ today_out if activity_warehouse else '—' }}</div>
-            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成领料单数{% else %}请选择仓库{% endif %}</div>
+            <div class="hint">{% if activity_warehouse %}{{ activity_warehouse.name }} · 已完成领料单数（普通）{% else %}请选择仓库{% endif %}</div>
         </a>
         {% endif %}
     </section>
     <section class="section-card">
         <div class="section-header">
             <div>
-                <h3><i class="bi bi-clock-history"></i> 最近操作</h3>
+                <h3><i class="bi bi-clock-history"></i> 最近操作</h3><small class="text-muted">跨仓近单 · 不限本人，已列出的待办不重复显示</small>
             </div>
         </div>
         <div class="section-body recent-list">

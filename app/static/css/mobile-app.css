@@ -56,8 +56,6 @@ body.mobile-app-page .embedded-content { display:block !important; padding:14px;
 @media print { .mobile-app-page { padding-bottom:0; }.h5-app-nav,.h5-app-header { display:none; } }
 
 /* Match the native workbench grouping without hiding existing H5 entrances. */
-.h5-home .h5-task-note { border:0; background:#eaf0fb; padding:10px 12px; gap:4px 10px; display:grid; grid-template-columns:40px minmax(0,1fr); align-items:center; text-align:left; }
-.h5-home .h5-task-note .h5-card-icon { grid-row:span 2; background:transparent; }
 .h5-primary-tasks .h5-function-card { align-items:flex-start; text-align:left; padding:14px; }
 .h5-primary-tasks .h5-function-card strong { font-size:19px; }
 .h5-stock-entry { margin:10px 0; }
@@ -69,3 +67,24 @@ body.mobile-app-page .embedded-content { display:block !important; padding:14px;
     html:has(body.mobile-app-page), body.mobile-app-page { height:auto; overflow-y:auto; }
     body.mobile-app-page .app-wrapper, body.mobile-app-page .main-content { height:auto; overflow:visible; }
 }
+.h5-home button.h5-function-card { width:100%; font:inherit; cursor:pointer; }
+.h5-home button.h5-function-card:active { background:#eaf0fb; }
+
+/* 顶栏已标明作业类型。主操作留在文档流，给软键盘和底栏留出空间。 */
+.mobile-app-page .mobile-scan-shell:is([data-mode="in"], [data-mode="out"]) .mobile-scan-heading { display:none; }
+.mobile-app-page .mobile-scan-shell .mobile-scan-input-row .mobile-scan-code-input { flex-basis:90px; }
+.mobile-app-page .mobile-scan-shell:is([data-mode="in"], [data-mode="out"]) #scanForm {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:10px;
+}
+.mobile-app-page #scanForm > * { min-width:0; grid-column:1 / -1; }
+.mobile-app-page .mobile-scan-shell:is([data-mode="in"], [data-mode="out"]) #scanForm > :is(.quantity-field, .warehouse-field) {
+    display:grid;
+    grid-template-columns:5em minmax(0,1fr);
+    align-items:center;
+}
+.mobile-app-page .mobile-scan-shell:is([data-mode="in"], [data-mode="out"]) #scanForm > .warehouse-field { order:-1; }
+.mobile-app-page #scanForm > .warehouse-field select { min-width:0; }
+.mobile-app-page #scanForm :is(input,select,button) { scroll-margin-block:76px 104px; }
+.mobile-app-page .mobile-scan-shell .mobile-scan-panel { padding:12px; }

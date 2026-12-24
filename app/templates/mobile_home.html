@@ -7,10 +7,10 @@
 {%- endmacro %}
 {% macro quick_task(title, description, icon, mode, color) -%}
   {% if h5_app %}
-  <div class="h5-function-card h5-task-note">
+  <button type="button" class="h5-function-card" data-scan-tab="{{ mode }}">
     <span class="h5-card-icon {{ color }}"><i class="bi {{ icon }}" aria-hidden="true"></i></span>
-    <strong>{{ title }}</strong><small>{{ description }} · 从底栏进入</small>
-  </div>
+    <strong>{{ title }}</strong><small>{{ description }}</small>
+  </button>
   {% else %}
   {{ card(title, description, icon, url_for('mobile_scan', mode=mode), color) }}
   {% endif %}
@@ -21,7 +21,7 @@
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid h5-primary-tasks">
     {{ quick_task('入库', '扫码或手工录入', 'bi-box-arrow-in-down', 'in', 'blue') }}
-    {{ quick_task('出库', '核对物料与数量', 'bi-box-arrow-up', 'out', 'green') }}
+    {{ quick_task('出库', '普通领料 · 无需工单', 'bi-box-arrow-up', 'out', 'green') }}
   </div>
   {% endif %}
   <div class="h5-stock-entry">{{ quick_task('查库存', '扫码查询 · 实时库存', 'bi-search', 'query', 'orange') }}</div>
@@ -62,6 +62,17 @@
   </div>
   <section class="h5-home-tip"><i class="bi bi-qr-code-scan" aria-hidden="true"></i><p>入库、出库和盘点均可使用浏览器摄像头扫码。库存变更及草稿确认以各页面提示为准。</p></section>
 </main>
+{% if h5_app %}
+<script>
+document.querySelectorAll('.h5-home [data-scan-tab]').forEach(function (button) {
+  button.addEventListener('click', function () {
+    const tab = Array.from(document.querySelectorAll('.h5-app-nav a[data-mobile-tab]'))
+      .find(link => link.dataset.mobileTab === button.dataset.scanTab);
+    if (tab) tab.click();
+  });
+});
+</script>
+{% endif %}
 <style>
 .h5-requisition-banner {
   box-sizing: border-box;
