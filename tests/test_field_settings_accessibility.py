@@ -80,7 +80,7 @@ def test_observer_reloads_saved_order_instead_of_reverting_it():
     script = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(process.argv[1]);let applied;
 const saved={order:['memo','quantity'],hidden:['memo'],labels:{memo:'已保存备注'}};
-const controller={table:{id:'fixture'},columns:[{key:'quantity',locked:true},{key:'memo',locked:false}],state:{order:['quantity','memo'],hidden:[],labels:{}}};
+const controller={table:{id:'fixture',dataset:{}},columns:[{key:'quantity',locked:true},{key:'memo',locked:false}],state:{order:['quantity','memo'],hidden:[],labels:{}}};
 const ctx={location:{pathname:'/isolated'},localStorage:{getItem:()=>JSON.stringify(saved)},applyState:c=>applied=c.state};vm.createContext(ctx);vm.runInContext(p,ctx);ctx.refreshSavedFieldSettings(controller);assert.equal(JSON.stringify(applied),JSON.stringify(saved));
 '''
     result = subprocess.run([node, '--max-old-space-size=64', '-e', script, json.dumps(functions)], capture_output=True, text=True, encoding='utf-8', timeout=20)
