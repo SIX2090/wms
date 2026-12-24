@@ -17878,24 +17878,15 @@ def _build_report_excel_download(report_type, filters):
 from services.report_filters import _paginate_rows, _sort_rows, sort_report_rows
 
 
-def _inventory_columns():
-    columns = [
-        {'field': 'code', 'title': '物料编码'},
-        {'field': 'name', 'title': '物料名称'},
-        {'field': 'spec', 'title': '规格型号'},
-        {'field': 'category', 'title': '分类'},
-        {'field': 'unit', 'title': '单位'},
-        {'field': 'supplier', 'title': '供应商'},
-        {'field': 'stock', 'title': '当前库存'},
-        {'field': 'price', 'title': '单价', 'type': 'money'},
-        {'field': 'stock_value', 'title': '库存金额', 'type': 'money'},
-        {'field': 'max_stock', 'title': '最高库存'},
-    ]
-    if inventory_alert_enabled():
-        columns.insert(-1, {'field': 'min_stock', 'title': '最低库存'})
-    return columns
+from services.inventory_report_rows import (
+    _build_inventory_report as _service_build_inventory_report,
+    _collect_inventory_rows,
+    _inventory_columns as _service_inventory_columns,
+)
 
-from services.inventory_report_rows import _collect_inventory_rows
+
+def _inventory_columns():
+    return _service_inventory_columns(alert_enabled_fn=inventory_alert_enabled)
 
 
 # 出库方向类型口径（与 _is_inbound_transaction 同源，SQL 侧复刻）
@@ -17944,16 +17935,20 @@ def _collect_out_detail_rows(filters):
     return _service_collect_out_detail_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 from services.stocktake_report_rows import (
+    _CHECK_SORT_MAP,
     _adjustment_status_label,
+    _build_check_report as _service_build_check_report,
     _check_adjustment_lookup,
     _check_row,
+    _collect_check_rows as _service_collect_check_rows,
     _filtered_check_query,
     _independent_check_scan_rows,
+    _sql_paged_check_report as _service_sql_paged_check_report,
 )
 
 
 def _collect_check_rows(filters):
-    return _sql_paged_check_report(dict(filters, export='excel', sort_field=''))[1]
+    return _service_collect_check_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 from services.ledger_references import (
@@ -18441,21 +18436,11 @@ def _build_purchase_price_analysis_report(filters):
     return _service_build_purchase_price_analysis_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _build_inventory_report(filters):
-    rows = _collect_inventory_rows(filters)
-    quantities = {}
-    for row in rows:
-        unit = row['unit'] or '未设单位'
-        quantities[unit] = quantities.get(unit, 0) + row['stock']
-    summary = {
-        'count': len(rows),
-        'quantity': next(iter(quantities.values()), 0) if len(quantities) <= 1 else None,
-        'unit_totals': [{'unit': unit, 'quantity': qty} for unit, qty in sorted(quantities.items())],
-    }
-    include_prices = filters.get('include_prices', True)
-    if include_prices:
-        summary['amount'] = sum(row['stock_value'] for row in rows)
-    columns, rows = _hide_report_prices(_inventory_columns(), rows, include_prices)
-    return columns, rows, summary
+    return _service_build_inventory_report(
+        filters,
+        columns_fn=_inventory_columns,
+        collect_rows_fn=_collect_inventory_rows,
+    )
 
 def _build_in_detail_report(filters):
     return _service_build_in_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
@@ -18546,8 +18531,7 @@ from services.in_out_summary_report import (
 
 
 def _build_check_report(filters):
-    columns, rows, summary, _ = _sql_paged_check_report(dict(filters, export='excel'))
-    return columns, rows, summary
+    return _service_build_check_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _build_ledger_report(filters):
     # 库存台账必须按单一物料查询，未指定物料时返回空数据并给出提示
@@ -18731,171 +18715,8 @@ def _sql_paged_out_detail_report(filters, report_type='out_detail'):
     )
 
 
-_CHECK_SORT_MAP = {
-    'date': InventoryCheck.date,
-    'check_no': InventoryCheck.check_no,
-    'material_code': Material.code,
-    'material_name': Material.name,
-    'spec': Material.spec,
-    'unit': Unit.name,
-    'system_stock': InventoryCheckItem.system_stock,
-    'actual_stock': InventoryCheckItem.actual_stock,
-    'difference': InventoryCheckItem.difference,
-    'status': InventoryCheck.status,
-    'operator': User.username,
-    'reason': InventoryCheckItem.reason,
-}
-
-
 def _sql_paged_check_report(filters):
-    """盘点明细 SQL 分页 builder（BUG-2026-09-07-011 / 子批 3 闭环增强）：返回 (columns, rows, summary, total)。"""
-    from services.operations_reports import summarize_stocktake_rows
-    from services.report_quantity_units import format_quantities
-    from services.stocktake import stocktake_report_totals
-
-    include_prices = bool(filters.get('include_prices', True))
-    columns = _check_columns()
-    # AGENTS.md 报表仓库必填，无仓库不返回数据
-    if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        cols_out, _ = _hide_report_prices(columns, [], include_prices)
-        return cols_out, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
-
-    scan_rows = _independent_check_scan_rows(filters)
-    base = _filtered_check_query(filters)
-    pc_total = base.count()
-    total = pc_total + len(scan_rows)
-    if total == 0:
-        cols_out, _ = _hide_report_prices(columns, [], include_prices)
-        return cols_out, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
-
-    if not scan_rows:
-        per_material = stocktake_report_totals(base).subquery()
-        groups = db.session.query(Unit.name, func.sum(per_material.c.actual), func.sum(func.abs(per_material.c.net)),
-            func.count(per_material.c.first_id) - func.count(per_material.c.net)).select_from(per_material).join(
-            Material, Material.id == per_material.c.material_id).outerjoin(Unit, Unit.id == Material.unit_id).group_by(Unit.name).all()
-        counted = {unit or '未设单位': _safe_float(actual) for unit, actual, _, _ in groups}
-        variances = {unit or '未设单位': _safe_float(net) for unit, _, net, _ in groups if net is not None}
-        pending = sum(row[3] for row in groups)
-        summary = {
-            'count': total,
-            'quantity': next(iter(counted.values()), 0) if len(counted) <= 1 else None,
-            'amount': next(iter(variances.values()), None if pending else 0) if len(variances) <= 1 else None,
-        }
-        if counted:
-            summary['quantity_text'] = format_quantities(counted)
-        if variances:
-            summary['amount_text'] = format_quantities(variances)
-        if pending:
-            summary['uncounted_groups'] = pending
-        base_q = base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id).add_columns(
-            per_material.c.book, per_material.c.net)
-
-        # 全集轻量化摘要（零 N+1）算盈亏闭环与参考金额（仅经报表过滤器或含独立扫码时注入，兼容历史单函数精简断言）
-        all_pc_meta = base_q.with_entities(
-            InventoryCheckItem.inventory_check_id,
-            per_material.c.net,
-            Material.price,
-            Unit.name,
-        ).all()
-        all_pc_ids = sorted({row[0] for row in all_pc_meta if row[0]})
-        all_adj_map = _check_adjustment_lookup(all_pc_ids, [])
-        if filters.get('include_stocktake_closure'):
-            summary_rows = [
-                {
-                    'source_type': 'check',
-                    'unit': u_name or '',
-                    'difference': d_val,
-                    'diff_amount': round(_safe_float(d_val) * _safe_float(m_price), 2) if d_val is not None else None,
-                    'adjustment_status': _adjustment_status_label(all_adj_map.get(('check', cid)), d_val),
-                }
-                for cid, d_val, m_price, u_name in all_pc_meta
-            ]
-            summary.update(summarize_stocktake_rows(summary_rows, include_prices))
-
-        sort_map = dict(_CHECK_SORT_MAP, area=InventoryCheckItem.area, system_stock=per_material.c.book,
-                        difference=per_material.c.net)
-        query = _sql_order_by(
-            base_q, sort_map,
-            filters.get('sort_field'), filters.get('sort_order'),
-            (InventoryCheck.date.desc(), InventoryCheck.check_no.desc(), InventoryCheckItem.id.desc()),
-            InventoryCheckItem.id,
-        ).options(
-            joinedload(InventoryCheckItem.inventory_check).joinedload(InventoryCheck.operator),
-            joinedload(InventoryCheckItem.material).joinedload(Material.unit),
-        )
-        if filters.get('export') == 'excel':
-            items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '盘点明细导出').all()
-        else:
-            page = max(int(filters.get('page') or 1), 1)
-            page_size = max(int(filters.get('page_size') or 20), 1)
-            items = query.offset((page - 1) * page_size).limit(page_size).all()
-        page_pc_ids = sorted({it.inventory_check_id for it, _, _ in items if it.inventory_check_id})
-        page_adj_map = all_adj_map if page_pc_ids == all_pc_ids else _check_adjustment_lookup(page_pc_ids, [])
-        rows = []
-        for item, book, difference in items:
-            row = _check_row(item, book, difference, adj=page_adj_map.get(('check', item.inventory_check_id)))
-            if row is not None:
-                rows.append(row)
-        cols_out, rows = _hide_report_prices(columns, rows, include_prices)
-        return cols_out, rows, summary, total
-
-    # 存在独立手机扫码盘点单时：统一归并电脑盘点与独立扫码盘点，完整汇总并一致排序分页
-    per_material = stocktake_report_totals(base).subquery()
-    pc_items = (
-        base.outerjoin(per_material, InventoryCheckItem.id == per_material.c.first_id)
-        .add_columns(per_material.c.book, per_material.c.net)
-        .options(
-            joinedload(InventoryCheckItem.inventory_check).joinedload(InventoryCheck.operator),
-            joinedload(InventoryCheckItem.material).joinedload(Material.unit),
-        )
-        .all()
-    )
-    pc_ids = sorted({it.inventory_check_id for it, _, _ in pc_items if it.inventory_check_id})
-    pc_adj_map = _check_adjustment_lookup(pc_ids, [])
-    all_rows = []
-    for item, book, difference in pc_items:
-        row = _check_row(item, book, difference, adj=pc_adj_map.get(('check', item.inventory_check_id)))
-        if row is not None:
-            all_rows.append(row)
-    all_rows.extend(scan_rows)
-
-    counted = {}
-    variances = {}
-    pending = 0
-    for r in all_rows:
-        u_key = (r.get('unit') or '').strip() or '未设单位'
-        if r.get('actual_stock') is not None:
-            counted[u_key] = counted.get(u_key, 0.0) + _safe_float(r['actual_stock'])
-        if r.get('difference') is not None:
-            variances[u_key] = variances.get(u_key, 0.0) + abs(_safe_float(r['difference']))
-        elif r.get('source_type') == 'check' and r.get('system_stock') is not None:
-            pending += 1
-    summary = {
-        'count': len(all_rows),
-        'quantity': next(iter(counted.values()), 0) if len(counted) <= 1 else None,
-        'amount': next(iter(variances.values()), None if pending else 0) if len(variances) <= 1 else None,
-    }
-    if counted:
-        summary['quantity_text'] = format_quantities(counted)
-    if variances:
-        summary['amount_text'] = format_quantities(variances)
-    if pending:
-        summary['uncounted_groups'] = pending
-    summary.update(summarize_stocktake_rows(all_rows, include_prices))
-
-    sort_field = (filters.get('sort_field') or '').strip()
-    if sort_field:
-        all_rows = _sort_rows(all_rows, sort_field, filters.get('sort_order'))
-    else:
-        all_rows.sort(key=lambda r: (r['date'], r['check_no']), reverse=True)
-    if filters.get('export') == 'excel':
-        paged = all_rows[:REPORT_ROW_LIMIT]
-    else:
-        page = max(int(filters.get('page') or 1), 1)
-        page_size = max(int(filters.get('page_size') or 20), 1)
-        paged = _paginate_rows(all_rows, page, page_size)
-    cols_out, paged = _hide_report_prices(columns, paged, include_prices)
-    return cols_out, paged, summary, len(all_rows)
+    return _service_sql_paged_check_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _sql_paged_purchase_execution_report(filters):
