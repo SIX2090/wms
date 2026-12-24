@@ -8074,24 +8074,12 @@ def _ai_llm_headers(overrides=None):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) WMS-AI-Assistant/1.0',
     }
 
-def _ai_extract_json_object(text):
-    text = (text or '').strip()
-    if not text:
-        return None
-    if text.startswith('```'):
-        text = re.sub(r'^```(?:json)?\s*', '', text, flags=re.IGNORECASE)
-        text = re.sub(r'\s*```$', '', text)
-    try:
-        return json.loads(text)
-    except ValueError:
-        start = text.find('{')
-        end = text.rfind('}')
-        if start >= 0 and end > start:
-            try:
-                return json.loads(text[start:end + 1])
-            except ValueError:
-                return None
-    return None
+from ai.documents.vision_parsing import (
+    _ai_extract_json_object,
+    _ai_material_alias_key,
+    _ai_vision_extracted_fallback_reply,
+    _ai_vision_parse_extracted,
+)
 
 def _ai_normalize_image_attachments(raw_attachments):
     if not isinstance(raw_attachments, list):
@@ -8685,59 +8673,6 @@ def _asr_call_tokenhub(audio_bytes, voice_format='wav'):
         return None, '未识别到语音内容'
     return text, ''
 
-def _ai_vision_parse_extracted(content):
-    """从视觉模型回复中解析末尾的 JSON 代码块，返回 (clean_reply, extracted_or_none)"""
-    if not content:
-        return '', None
-    # 兼容 ```json\n...```、```json...```、```...``` 等多种写法，不强求换行符
-    match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
-    if not match:
-        return content.strip(), None
-    json_str = match.group(1).strip()
-    try:
-        extracted = json.loads(json_str)
-        if isinstance(extracted, dict):
-            clean = content[:match.start()].rstrip()
-            return clean, extracted
-    except (ValueError, TypeError):
-        pass
-    return content.strip(), None
-
-
-def _ai_vision_extracted_fallback_reply(extracted):
-    """BUG-2026-10-07-004：视觉模型只返回结构化提取（无文字说明）时的兜底回复。
-
-    模型按 doc prompt 输出纯 JSON 时，主链路不应把提取结果当成「模型没有返回」。
-    这里把 items 渲染成用户可读的明细列表，供后续建单/确认流程继续走。
-    """
-    if not isinstance(extracted, dict):
-        return ''
-    items = extracted.get('items') or []
-    lines = ['图片已识别，提取到以下内容：']
-    doc_type = str(extracted.get('document_type') or '').strip()
-    if doc_type:
-        label = AI_DOC_TYPE_LABELS.get(doc_type) or doc_type
-        lines.append(f'单据类型：{label}')
-    for field in ('order_no', 'delivery_no', 'supplier', 'customer'):
-        value = str(extracted.get(field) or '').strip()
-        if value:
-            lines.append(f'{field}：{value}')
-    for item in items[:20]:
-        if not isinstance(item, dict):
-            continue
-        bits = []
-        for key, label in (('code', '编码'), ('name', '名称'), ('spec', '规格'), ('quantity', '数量'), ('unit', '单位')):
-            value = str(item.get(key) or '').strip()
-            if value and value not in ('0', '0.0'):
-                bits.append(f'{label} {value}')
-        if bits:
-            lines.append('・' + '，'.join(bits))
-    if len(items) > 20:
-        lines.append(f'……共 {len(items)} 条明细')
-    if not extracted.get('order_no') and not items:
-        return ''
-    return '\n'.join(lines)
-
 def _ai_vision_try_create_draft(extracted, message):
     """根据视觉模型提取的结构化数据尝试创建单据草稿。
     返回 (reply, cards, actions) 或 None。
@@ -8821,11 +8756,6 @@ def _ai_vision_try_create_draft(extracted, message):
     return '\n'.join(reply_parts), draft['items'], [{'label': '打开草稿', 'url': draft['url']}]
 
 from ai.documents.constants import AI_DOC_TYPE_LABELS
-
-def _ai_material_alias_key(value):
-    value = (value or '').strip().lower()
-    value = re.sub(r'[\s\-_/#:：，,;；]+', '', value)
-    return value[:120]
 
 def _ai_learn_material_alias(alias, material_id, source='confirm'):
     alias = (alias or '').strip()

@@ -19,21 +19,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PY = ROOT / "app" / "app.py"
+VISION_PARSING_PY = ROOT / "app" / "ai" / "documents" / "vision_parsing.py"
 
 
 def _read() -> str:
     return APP_PY.read_bytes().decode("utf-8", errors="replace")
 
 
+def _read_vision_parsing() -> str:
+    return VISION_PARSING_PY.read_bytes().decode("utf-8", errors="replace")
+
+
+def _func_source(src: str, func_name: str) -> str:
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == func_name:
+            return ast.get_source_segment(src, node) or ""
+    return ""
+
+
 def test_files_exist():
     assert APP_PY.exists(), f"missing {APP_PY}"
+    assert VISION_PARSING_PY.exists(), f"missing {VISION_PARSING_PY}"
 
 
 def test_bare_json_fallback_in_vision_call():
     src = _read()
-    i = src.find("def _ai_call_llm_vision")
-    assert i > 0, "_ai_call_llm_vision not found"
-    body = src[i : src.find("def _ai_vision_parse_extracted")]
+    body = _func_source(src, "_ai_call_llm_vision")
+    assert body, "_ai_call_llm_vision not found"
     assert "if not extracted:" in body, "vision call must check empty extracted"
     assert "_ai_extract_json_object(content)" in body, (
         "vision call must fall back to _ai_extract_json_object for bare JSON replies"
@@ -57,10 +70,11 @@ def test_main_chain_uses_fallback_reply():
 
 
 def test_fallback_helper_defined():
-    src = _read()
-    i = src.find("def _ai_vision_extracted_fallback_reply")
-    assert i > 0, "_ai_vision_extracted_fallback_reply not defined"
-    body = src[i : src.find("\ndef ", i + 10)]
+    app_src = _read()
+    assert "_ai_vision_extracted_fallback_reply" in app_src, "app.py must re-export _ai_vision_extracted_fallback_reply"
+    vp_src = _read_vision_parsing()
+    body = _func_source(vp_src, "_ai_vision_extracted_fallback_reply")
+    assert body, "_ai_vision_extracted_fallback_reply not defined"
     for token in ("items", "code", "name", "spec", "quantity", "unit"):
         assert token in body, f"fallback helper missing token {token}"
     # 空提取保护：无单号且无 items 时返回空串
@@ -70,18 +84,16 @@ def test_fallback_helper_defined():
 
 
 def test_helper_handles_labels_and_limits():
-    src = _read()
-    i = src.find("def _ai_vision_extracted_fallback_reply")
-    body = src[i : src.find("\ndef ", i + 10)]
+    vp_src = _read_vision_parsing()
+    body = _func_source(vp_src, "_ai_vision_extracted_fallback_reply")
     assert "AI_DOC_TYPE_LABELS.get(doc_type)" in body, "helper should map doc type label"
     assert "items[:20]" in body, "helper should cap rendered items at 20"
 
 
 def test_fallback_reply_empty_for_empty_extraction():
     """直接 import 不可行（Flask app 模块重），用 exec 提取函数体做行为验证。"""
-    src = _read()
-    i = src.find("def _ai_vision_extracted_fallback_reply")
-    body = src[i : src.find("\ndef ", i + 10)]
+    vp_src = _read_vision_parsing()
+    body = _func_source(vp_src, "_ai_vision_extracted_fallback_reply")
     # 剥离 docstring 依赖：函数引用 AI_DOC_TYPE_LABELS（模块级），用桩替换后 exec
     tree = ast.parse(body)
     fn = tree.body[0]
@@ -109,8 +121,7 @@ def test_fallback_reply_empty_for_empty_extraction():
 
 def test_misleading_error_branch_still_guarded():
     src = _read()
-    i = src.find("def _ai_vision_extracted_fallback_reply")
-    j = src.find("没有返回具体错误", i)
+    j = src.find("没有返回具体错误")
     assert j > 0, "misleading error text should still exist for genuine failures"
     # 错误分支应保持 vision_error 的传递（存在 '供应商返回：' 前缀拼接）
     assert "供应商返回：" in src[j - 600 : j + 600]
