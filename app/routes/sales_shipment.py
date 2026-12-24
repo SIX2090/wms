@@ -2,7 +2,6 @@
 import hmac
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
 from uuid import uuid4
 
 from flask import abort, jsonify, render_template, request, url_for
@@ -18,13 +17,6 @@ from models import Customer, OperationLog, OutOrder, OutOrderItem, SalesShipment
 from services.document_contracts import line_terms
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
-
-
-class KyeQuery(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
-    action: Literal['lookup', 'receipt'] = 'lookup'
-    shipment_id: int | None = Field(None, gt=0, le=2147483647)
 
 
 class HistoryQuery(BaseModel):
@@ -275,7 +267,7 @@ def register_sales_shipment_routes(app):
         from services import kye_api, runtime_status
 
         try:
-            query = KyeQuery.model_validate(request.get_json(silent=True))
+            query = kye_api.KyeQuery.model_validate(request.get_json(silent=True))
         except ValidationError:
             return jsonify(status='error', msg='请输入一张跨越运单的完整单号'), 400
         if runtime_status.external_operations_paused():

@@ -8,9 +8,11 @@ import os
 import re
 import threading
 import time
+from typing import Literal
 from urllib.parse import urlsplit
 
 import requests
+from pydantic import BaseModel, ConfigDict, Field
 
 
 _ROOT = 'https://open.ky-express.com'
@@ -20,6 +22,13 @@ _PATHS = {
 }
 _lock = threading.Lock()
 _cached = None
+
+
+class KyeQuery(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
+    action: Literal['lookup', 'receipt'] = 'lookup'
+    shipment_id: int | None = Field(None, gt=0, le=2147483647)
 
 
 class KyeError(Exception):

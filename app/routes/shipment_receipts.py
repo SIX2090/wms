@@ -53,7 +53,6 @@ def register_shipment_receipts(app):
         if request.method == 'GET':
             return _private(_listing(row))
         from pydantic import ValidationError
-        from routes.sales_shipment import KyeQuery
         created = []
         committed = False
         try:
@@ -65,7 +64,7 @@ def register_shipment_receipts(app):
                     raise ValueError('请先保存跨越物流公司和运单号')
                 if runtime_status.external_operations_paused():
                     return jsonify(status='error', msg='外部接口暂停，可查看已保存的回单'), 503
-                bill = KyeQuery(waybill=row.waybill).waybill
+                bill = kye_api.KyeQuery(waybill=row.waybill).waybill
                 result = preview_receipts(row, current_user.id, kye_api.query_kye_receipts(bill))
                 db.session.refresh(row)
                 if row.version != data.version:
