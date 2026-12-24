@@ -107,9 +107,35 @@ assert.deepEqual(seen, [existing, dynamic]);
     subprocess.run(['node', '-e', program, str(ROOT / 'app/static/js/pages/flatpickr-dates.js')], check=True)
 
 
+def test_date_picker_keeps_modal_dates_native_even_when_initialized_before_show_modal():
+    program = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const dialog = {open: false};
+const field = id => ({id, type:'date', value:'2026-12-24',
+    closest: selector => selector === 'dialog' ? dialog : null});
+const start = field('historyStart'), end = field('historyEnd');
+const outside = {type:'date', closest: () => null};
+const initialized = [];
+const context = {document: {querySelectorAll: () => [start, end, outside]},
+    flatpickr(input) { initialized.push(input.id || 'outside'); input.type='hidden'; }};
+context.window = context;
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+dialog.open = true;
+context.initFlatpickrDates({querySelectorAll: () => [start, end]});
+assert.deepEqual(initialized, ['outside']);
+assert.equal(start.type, 'date');
+assert.equal(end.type, 'date');
+assert.equal(start.value, '2026-12-24');
+'''
+    subprocess.run(['node', '-e', program, str(ROOT / 'app/static/js/pages/flatpickr-dates.js')], check=True)
+
+
 if __name__ == '__main__':
     test_shell_loads_only_declared_page_assets()
     test_all_page_asset_consumers_declare_dependencies()
     test_purchase_order_data_is_safe_and_script_order_is_preserved()
     test_date_picker_initializes_existing_and_explicit_dynamic_inputs_once()
-    print('4 offline frontend asset checks passed')
+    test_date_picker_keeps_modal_dates_native_even_when_initialized_before_show_modal()
+    print('5 offline frontend asset checks passed')

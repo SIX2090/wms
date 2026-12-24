@@ -3,7 +3,8 @@
     // 将所有原生 date 输入框替换为 flatpickr，显示中文格式 YYYY年MM月DD日
     // dateFormat 控制提交值（Y-m-d），altFormat 控制显示格式
     function initDateInput(input) {
-        if (input._flatpickr) return;
+        // showModal 会让挂在 body 下的日历无法点击。弹窗内保留原生日期选择器。
+        if (input._flatpickr || input.closest?.('dialog')) return;
         var labels = Array.from(input.labels || []).filter(function(label) {
             return input.id && label.htmlFor === input.id;
         });
