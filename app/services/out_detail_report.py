@@ -1,11 +1,17 @@
-"""领料及其他出库明细的联表筛选、往来单位和行映射。"""
+"""领料及其他出库明细的联表筛选、往来单位、行映射、SQL 分页与报表构建。"""
 from sqlalchemy import case, func
+from sqlalchemy.orm import joinedload
 
 from db import db
 from models import Department, Material, OutOrder, OutOrderItem, Unit, User
 from services.document_filters import _apply_header_or_item_contract_filters
 from services.ledger_references import _report_detail_url
+from services.report_columns import _out_detail_columns
+from services.report_detail_summary import _detail_unit_summary, summarize_detail_by_business_type
 from services.report_filters import _document_warehouse_scope, _material_filter_clause, _safe_float
+from services.report_paging import _report_check_row_limit, _sql_order_by
+
+REPORT_ROW_LIMIT = 50000
 
 
 # BUG-2026-09-22-013：出库报表默认口径要**排除**的业务类型。
@@ -145,3 +151,143 @@ def _filtered_out_detail_query(filters):
         query, OutOrder, OutOrderItem, 'out_order_id',
         contract_no_filter=filters.get('contract_no'),
         project_name_filter=filters.get('project_name'), item_level=True)
+
+
+_OUT_DETAIL_SORT_MAP = {
+    'date': OutOrder.date,
+    'order_no': OutOrder.order_no,
+    # BUG-2026-09-22-013：业务类型列可排序，与 _IN_DETAIL_SORT_MAP 对齐（空值归一化为领料单）
+    'business_type': func.coalesce(func.nullif(OutOrder.business_type, ''), '领料单'),
+    'contract_no': func.coalesce(func.nullif(OutOrderItem.contract_no, ''), OutOrder.contract_no, ''),
+    'project_name': func.coalesce(func.nullif(OutOrderItem.project_name, ''), OutOrder.project_name, ''),
+    'customer': _out_detail_party_expression(),
+    'picker': OutOrder.picker,
+    'warehouse': OutOrder.warehouse,
+    'location': OutOrder.location,
+    'material_code': Material.code,
+    'material_name': Material.name,
+    'spec': Material.spec,
+    'unit': Unit.name,
+    'quantity': OutOrderItem.quantity,
+    'price': OutOrderItem.price,
+    'amount': OutOrderItem.amount,
+    'status': OutOrder.status,
+    'operator': User.username,
+    'purpose': OutOrder.purpose,
+    'remark': OutOrder.remark,
+    'item_remark': OutOrderItem.remark,
+}
+
+
+def _collect_out_detail_rows(filters, *, row_limit=None):
+    # BUG-2026-08-02-014：AGENTS.md 报表仓库必填，无仓库不返回数据（显式全部仓库除外）
+    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
+        return []
+    limit = REPORT_ROW_LIMIT if row_limit is None else row_limit
+    query = _filtered_out_detail_query(filters).options(
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.department),
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.operator),
+        joinedload(OutOrderItem.material).joinedload(Material.unit),
+    ).order_by(
+        OutOrder.date.desc(),
+        OutOrder.order_no.desc(),
+        OutOrderItem.id.desc(),
+    )
+    items = _report_check_row_limit(query, limit, '出库明细').all()
+    rows = []
+    for item in items:
+        row = _out_detail_row(item)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+def _sql_paged_out_detail_report(filters, report_type='out_detail', *, row_limit=None):
+    """出库明细 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
+    if report_type == 'requisition_detail':
+        filters = dict(filters, business_type='')
+    elif report_type == 'other_out_detail':
+        filters = dict(filters, business_type='其他出库')
+    columns = _out_detail_columns(report_type)
+    include_prices = filters.get('include_prices', True)
+    # AGENTS.md 报表仓库必填，无仓库不返回数据（显式全部仓库除外）
+    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
+        empty_summary = {'count': 0, 'quantity': 0, 'amount': 0}
+        if not include_prices:
+            from services.report_print_preview import visible_report_data
+
+            columns, _ = visible_report_data(columns, [], include_prices=False)
+            empty_summary.pop('amount', None)
+        return columns, [], empty_summary, 0
+    limit = REPORT_ROW_LIMIT if row_limit is None else row_limit
+    base = _filtered_out_detail_query(filters)
+    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
+        total = int(filters['_known_total'])
+        summary = {'count': total, 'quantity': 0, 'amount': 0}
+    else:
+        summary = _detail_unit_summary(base, OutOrderItem)
+        bt_rows = base.with_entities(
+            OutOrder.business_type,
+            Unit.name,
+            func.count(OutOrderItem.id),
+            func.sum(OutOrderItem.quantity),
+            func.sum(OutOrderItem.amount),
+        ).group_by(OutOrder.business_type, Unit.id, Unit.name).all()
+        summary.update(summarize_detail_by_business_type(bt_rows))
+        total = summary['count']
+    query = _sql_order_by(
+        base,
+        _OUT_DETAIL_SORT_MAP,
+        filters.get('sort_field'),
+        filters.get('sort_order'),
+        (OutOrder.date.desc(), OutOrder.order_no.desc(), OutOrderItem.id.desc()),
+        OutOrderItem.id,
+    ).options(
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.department),
+        joinedload(OutOrderItem.out_order).joinedload(OutOrder.operator),
+        joinedload(OutOrderItem.material).joinedload(Material.unit),
+    )
+    if filters.get('export') == 'excel':
+        items = _report_check_row_limit(query, limit, '出库明细导出').all()
+    else:
+        page = max(int(filters.get('page') or 1), 1)
+        page_size = max(int(filters.get('page_size') or 20), 1)
+        offset = (page - 1) * page_size
+        items = query.offset(offset).limit(page_size).all() if offset < total else []
+    rows = []
+    for item in items:
+        row = _out_detail_row(item)
+        if row is not None:
+            rows.append(row)
+    if not include_prices:
+        from services.report_print_preview import visible_report_data
+
+        columns, rows = visible_report_data(columns, rows, include_prices=False)
+        summary.pop('amount', None)
+        summary.pop('net_amount', None)
+        for bt_row in summary.get('by_business_type') or ():
+            bt_row.pop('amount', None)
+    return columns, rows, summary, total
+
+
+def _build_out_detail_report(filters, report_type='out_detail', *, row_limit=None):
+    columns, rows, summary, _ = _sql_paged_out_detail_report(
+        dict(filters, export='excel'), report_type=report_type, row_limit=row_limit
+    )
+    return columns, rows, summary
+
+
+def _build_requisition_detail_report(filters, *, row_limit=None):
+    return _build_out_detail_report(filters, report_type='requisition_detail', row_limit=row_limit)
+
+
+def _build_other_out_detail_report(filters, *, row_limit=None):
+    return _build_out_detail_report(filters, report_type='other_out_detail', row_limit=row_limit)
+
+
+def _sql_paged_requisition_detail_report(filters, *, row_limit=None):
+    return _sql_paged_out_detail_report(filters, report_type='requisition_detail', row_limit=row_limit)
+
+
+def _sql_paged_other_out_detail_report(filters, *, row_limit=None):
+    return _sql_paged_out_detail_report(filters, report_type='other_out_detail', row_limit=row_limit)

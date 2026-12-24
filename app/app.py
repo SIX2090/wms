@@ -17616,9 +17616,17 @@ register_document_navigation_routes(
 
 from services.out_detail_report import (
     OUT_NON_REQUISITION_BUSINESS_TYPES,
-    _out_detail_row,
-    _out_detail_party_expression,
+    _OUT_DETAIL_SORT_MAP,
+    _build_other_out_detail_report as _service_build_other_out_detail_report,
+    _build_out_detail_report as _service_build_out_detail_report,
+    _build_requisition_detail_report as _service_build_requisition_detail_report,
+    _collect_out_detail_rows as _service_collect_out_detail_rows,
     _filtered_out_detail_query,
+    _out_detail_party_expression,
+    _out_detail_row,
+    _sql_paged_other_out_detail_report as _service_sql_paged_other_out_detail_report,
+    _sql_paged_out_detail_report as _service_sql_paged_out_detail_report,
+    _sql_paged_requisition_detail_report as _service_sql_paged_requisition_detail_report,
 )
 
 
@@ -17933,29 +17941,7 @@ def _collect_in_detail_rows(filters):
     return _service_collect_in_detail_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _collect_out_detail_rows(filters):
-    # BUG-2026-08-02-014：AGENTS.md 报表仓库必填，无仓库不返回数据（显式全部仓库除外）
-    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return []
-    query = _filtered_out_detail_query(filters).options(
-        joinedload(OutOrderItem.out_order).joinedload(OutOrder.department),
-        joinedload(OutOrderItem.out_order).joinedload(OutOrder.operator),
-        joinedload(OutOrderItem.material).joinedload(Material.unit)
-    ).order_by(
-        OutOrder.date.desc(),
-        OutOrder.order_no.desc(),
-        OutOrderItem.id.desc()
-    )
-
-    # BUG-2026-08-30-003：明细超限不再静默截断，先计数告警再取数
-    # BUG-2026-09-07-003：截断信息透传前端（统一走 _report_check_row_limit）
-    items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '出库明细').all()
-
-    rows = []
-    for item in items:
-        row = _out_detail_row(item)
-        if row is not None:
-            rows.append(row)
-    return rows
+    return _service_collect_out_detail_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 from services.stocktake_report_rows import (
     _adjustment_status_label,
@@ -18541,14 +18527,17 @@ def _build_all_outbound_detail_report(filters):
     return _build_all_outbound_detail_report_service(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _build_out_detail_report(filters, report_type='out_detail'):
-    columns, rows, summary, _ = _sql_paged_out_detail_report(dict(filters, export='excel'), report_type=report_type)
-    return columns, rows, summary
+    return _service_build_out_detail_report(
+        filters, report_type=report_type, row_limit=REPORT_ROW_LIMIT
+    )
+
 
 def _build_requisition_detail_report(filters):
-    return _build_out_detail_report(filters, report_type='requisition_detail')
+    return _service_build_requisition_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
+
 
 def _build_other_out_detail_report(filters):
-    return _build_out_detail_report(filters, report_type='other_out_detail')
+    return _service_build_other_out_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 from services.in_out_summary_report import (
     _build_summary_report,
@@ -18715,31 +18704,6 @@ REPORT_BUILDERS = {
 # SQL 路径：count/聚合/排序/分页全部在数据库层完成——翻页只取当页数据，
 # 汇总基于筛选后全集（R2：汇总 = 明细全集），total 为真实总数不再截断；
 # 导出仍受 REPORT_ROW_LIMIT 保护并沿用 BUG-2026-09-07-003 截断提示。
-_OUT_DETAIL_SORT_MAP = {
-    'date': OutOrder.date,
-    'order_no': OutOrder.order_no,
-    # BUG-2026-09-22-013：业务类型列可排序，与 _IN_DETAIL_SORT_MAP 对齐（空值归一化为领料单）
-    'business_type': func.coalesce(func.nullif(OutOrder.business_type, ''), '领料单'),
-    'contract_no': func.coalesce(func.nullif(OutOrderItem.contract_no, ''), OutOrder.contract_no, ''),
-    'project_name': func.coalesce(func.nullif(OutOrderItem.project_name, ''), OutOrder.project_name, ''),
-    'customer': _out_detail_party_expression(),
-    'picker': OutOrder.picker,
-    'warehouse': OutOrder.warehouse,
-    'location': OutOrder.location,
-    'material_code': Material.code,
-    'material_name': Material.name,
-    'spec': Material.spec,
-    'unit': Unit.name,
-    'quantity': OutOrderItem.quantity,
-    'price': OutOrderItem.price,
-    'amount': OutOrderItem.amount,
-    'status': OutOrder.status,
-    'operator': User.username,
-    'purpose': OutOrder.purpose,
-    'remark': OutOrder.remark,
-    'item_remark': OutOrderItem.remark,
-}
-
 from services.report_detail_summary import _detail_unit_summary
 
 
@@ -18762,64 +18726,9 @@ def _sql_paged_purchase_in_detail_report(filters):
 
 
 def _sql_paged_out_detail_report(filters, report_type='out_detail'):
-    """出库明细 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
-    if report_type == 'requisition_detail':
-        filters = dict(filters, business_type='')
-    elif report_type == 'other_out_detail':
-        filters = dict(filters, business_type='其他出库')
-    columns = _out_detail_columns(report_type)
-    include_prices = filters.get('include_prices', True)
-    # AGENTS.md 报表仓库必填，无仓库不返回数据（显式全部仓库除外）
-    if not filters.get('all_warehouses') and not filters.get('warehouse_id') and not filters.get('warehouse'):
-        empty_summary = {'count': 0, 'quantity': 0, 'amount': 0}
-        if not include_prices:
-            from services.report_print_preview import visible_report_data
-            columns, _ = visible_report_data(columns, [], include_prices=False)
-            empty_summary.pop('amount', None)
-        return columns, [], empty_summary, 0
-    base = _filtered_out_detail_query(filters)
-    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
-        total = int(filters['_known_total'])
-        summary = {'count': total, 'quantity': 0, 'amount': 0}
-    else:
-        summary = _detail_unit_summary(base, OutOrderItem)
-        from services.report_detail_summary import summarize_detail_by_business_type
-        bt_rows = base.with_entities(
-            OutOrder.business_type, Unit.name, func.count(OutOrderItem.id),
-            func.sum(OutOrderItem.quantity), func.sum(OutOrderItem.amount),
-        ).group_by(OutOrder.business_type, Unit.id, Unit.name).all()
-        summary.update(summarize_detail_by_business_type(bt_rows))
-        total = summary['count']
-    query = _sql_order_by(
-        base, _OUT_DETAIL_SORT_MAP,
-        filters.get('sort_field'), filters.get('sort_order'),
-        (OutOrder.date.desc(), OutOrder.order_no.desc(), OutOrderItem.id.desc()),
-        OutOrderItem.id,
-    ).options(
-        joinedload(OutOrderItem.out_order).joinedload(OutOrder.department),
-        joinedload(OutOrderItem.out_order).joinedload(OutOrder.operator),
-        joinedload(OutOrderItem.material).joinedload(Material.unit),
+    return _service_sql_paged_out_detail_report(
+        filters, report_type=report_type, row_limit=REPORT_ROW_LIMIT
     )
-    if filters.get('export') == 'excel':
-        items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '出库明细导出').all()
-    else:
-        page = max(int(filters.get('page') or 1), 1)
-        page_size = max(int(filters.get('page_size') or 20), 1)
-        offset = (page - 1) * page_size
-        items = query.offset(offset).limit(page_size).all() if offset < total else []
-    rows = []
-    for item in items:
-        row = _out_detail_row(item)
-        if row is not None:
-            rows.append(row)
-    if not include_prices:
-        from services.report_print_preview import visible_report_data
-        columns, rows = visible_report_data(columns, rows, include_prices=False)
-        summary.pop('amount', None)
-        summary.pop('net_amount', None)
-        for bt_row in summary.get('by_business_type') or ():
-            bt_row.pop('amount', None)
-    return columns, rows, summary, total
 
 
 _CHECK_SORT_MAP = {
@@ -19003,11 +18912,11 @@ from services.purchase_price_analysis_report import _sql_paged_purchase_price_an
 
 
 def _sql_paged_requisition_detail_report(filters):
-    return _sql_paged_out_detail_report(filters, report_type='requisition_detail')
+    return _service_sql_paged_requisition_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _sql_paged_other_out_detail_report(filters):
-    return _sql_paged_out_detail_report(filters, report_type='other_out_detail')
+    return _service_sql_paged_other_out_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 SQL_PAGED_REPORT_BUILDERS = {

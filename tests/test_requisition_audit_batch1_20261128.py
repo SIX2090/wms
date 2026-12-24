@@ -200,7 +200,7 @@ def test_p0_6_price_dimension_enabled_across_reports_prints_detail_ai():
     """P0-6: price_dimension_enabled enforced on out_detail, print_out, print_out_with_excel, _build_out_order_excel, detail, AI."""
     _, filters_body = _get_func(APP_PY, "_build_report_filters")
     assert "'in_detail', 'out_detail'" in filters_body
-    _, paged_body = _get_func(APP_PY, "_sql_paged_out_detail_report")
+    _, paged_body = _get_func(APP_PY.parent / "services/out_detail_report.py", "_sql_paged_out_detail_report")
     assert "visible_report_data(columns, rows, include_prices=False)" in paged_body
     assert "summary.pop('amount', None)" in paged_body
     _, payload_body = _get_func(APP_PY, "_build_report_payload")

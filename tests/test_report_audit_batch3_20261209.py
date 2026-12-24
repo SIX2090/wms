@@ -215,7 +215,7 @@ def test_batch3_subcontract_requisition_and_detail_contracts():
     # 3. 入/出库明细按业务类型分项汇总与价格脱敏
     for source_path, fn_name in (
         ('app/services/in_detail_report.py', '_sql_paged_in_detail_report'),
-        ('app/app.py', '_sql_paged_out_detail_report'),
+        ('app/services/out_detail_report.py', '_sql_paged_out_detail_report'),
     ):
         body = _get_func_source(source_path, fn_name)
         assert 'summarize_detail_by_business_type' in body
