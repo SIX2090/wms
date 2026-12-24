@@ -4764,7 +4764,11 @@ def register_in_order_routes(
         wb = Workbook()
         ws = wb.active
         ws.title = '入库单'
-        ws.append(['单据编号', '日期', '用途', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
+        show_location = order.business_type == '其他入库'
+        headers = ['单据编号', '日期', '用途', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注']
+        if show_location:
+            headers.insert(6, '存放库位')
+        ws.append(headers)
         if order.business_type in ('产品入库', '销售退货入库'):
             ws.cell(1, 16, '客户名称')
             ws.cell(1, 17, '箱体编号')
@@ -4777,6 +4781,7 @@ def register_in_order_routes(
                     order.supplier.name if order.supplier else '',
                     order.warehouse or '',
                     item.material.code if item.material else '',
+                    *([item.material.storage_location if item.material else ''] if show_location else []),
                     item.material.name if item.material else '',
                     item.material.spec if item.material else '',
                     *line_terms(item, order)[1:],
@@ -4790,7 +4795,7 @@ def register_in_order_routes(
                     ws.cell(ws.max_row, 16, _sanitize_excel_cell(order.customer.name if order.customer else ''))
                     ws.cell(ws.max_row, 17, _sanitize_excel_cell(item.box_no or ''))
         if not show_price:
-            ws.delete_cols(13, 2)
+            ws.delete_cols(headers.index('单价') + 1, 2)
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)

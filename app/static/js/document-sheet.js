@@ -239,7 +239,7 @@
     }
 
     const lineOrder = {
-        in_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 批次号 有效期 客供 合同编号 工程名称 备注 原销售订单',
+        in_order:'序号 物料编码 存放库位 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 批次号 有效期 客供 合同编号 工程名称 备注 原销售订单',
         out_order:'序号 物料编码 箱体编号 品牌 物料名称 规格 单位 数量 单价 金额 当前库存 合同编号 工程名称 备注',
         purchase_order:'序号 物料编码 物料名称 规格 单位 数量 单价 金额 合同编号 工程名称 备注',
         purchase_request:'序号 物料编码 物料名称 规格 单位 当前库存 数量 预估单价 预估金额 推荐供应商 合同编号 工程名称 备注',
@@ -293,6 +293,10 @@
         if (!Array.isArray(shared?.order) || !Array.isArray(shared.hidden)) return state;
         const byName = new Map(Array.from(ids,([k,v])=>[v,k]));
         const sorted = [...new Set(shared.order.map(field=>byName.get(field)).filter(Boolean))];
+        // 旧版跨页面布局没有档案库位，首次显示时跟随物料编码，之后尊重用户的列序。
+        if (ids.get('storage_location') === '存放库位' && !sorted.includes('storage_location') && sorted.includes('material_code')) {
+            sorted.splice(sorted.indexOf('material_code') + 1, 0, 'storage_location');
+        }
         const rest = state.order.filter(k=>!sorted.includes(k));
         state.order = sorted.concat(rest);
         for (const id of sorted) {

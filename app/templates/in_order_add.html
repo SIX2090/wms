@@ -331,6 +331,7 @@
                     <tr>
                             <th data-column-key="row_no" class="row-num">序号<span class="col-resize"></span></th>
                             <th data-column-key="material_code" style="width: 150px;">物料编码<span class="col-resize"></span></th>
+                            {% if is_other_in %}<th data-column-key="storage_location" style="width: 120px;" title="物料档案当前的存放库位">存放库位<span class="col-resize"></span></th>{% endif %}
                             {% if is_product_in or is_sales_return %}<th data-column-key="box_no" style="width: 140px;">{{ '原退箱体编号' if is_sales_return else '箱体编号' }}<span class="col-resize"></span></th>{% endif %}
                             <th data-column-key="brand" style="width: 100px;">品牌<span class="col-resize"></span></th>
                             <th data-column-key="material_name">物料名称<span class="col-resize"></span></th>
@@ -365,6 +366,7 @@
                         <tr class="total-row" data-total-row="true">
                             <td data-column-key="row_no"></td>
                             <td data-column-key="material_code"></td>
+                            {% if is_other_in %}<td data-column-key="storage_location"></td>{% endif %}
                             {% if is_product_in %}<td data-column-key="box_no"></td>{% endif %}
                             <td data-column-key="brand"></td>
                             <td data-column-key="material_name"></td>

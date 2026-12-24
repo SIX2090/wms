@@ -571,6 +571,7 @@ function fillAddMaterialInfo(material, row) {
         const input = scope.querySelector(selector);
         if (input) input.value = value;
     };
+    setValue('.material-location-field', material.storage_location || '');
     setValue('.material-brand-field, #brand', material.brand || '');
     setValue('.material-name-field, #name', material.name || '');
     setValue('.material-spec-field, #spec', material.spec || '');
@@ -587,7 +588,7 @@ function fillAddMaterialInfo(material, row) {
 
 function clearAddMaterialInfo(row) {
     const scope = row || document;
-    ['.material-brand-field, #brand', '.material-name-field, #name', '.material-spec-field, #spec', '.material-unit-field, #unit', '.material-stock-field, #stock', '.material-id-field'].forEach(function(selector) {
+    ['.material-location-field', '.material-brand-field, #brand', '.material-name-field, #name', '.material-spec-field, #spec', '.material-unit-field, #unit', '.material-stock-field, #stock', '.material-id-field'].forEach(function(selector) {
         const input = scope.querySelector(selector);
         if (input) input.value = '';
     });
@@ -925,6 +926,7 @@ function addInlineMaterialRow(beforeRow) {
                 <div class="material-quick-dropdown" style="display:none;"></div>
             </div>
         </td>
+        ${inDetailConfig.other ? '<td data-column-key="storage_location"><input class="form-control material-location-field" readonly></td>' : ''}
         <td data-column-key="brand"><input class="form-control material-brand-field" readonly></td>
         <td data-column-key="material_name"><input class="form-control material-name-field" readonly></td>
         <td data-column-key="spec"><input class="form-control material-spec-field" readonly></td>
@@ -996,6 +998,7 @@ function copyDetailMaterialRow(row) {
     if (!target) return;
     const columns = {
         code: 'material_code',
+        location: 'storage_location',
         brand: 'brand',
         name: 'material_name',
         spec: 'spec',
@@ -1549,6 +1552,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                     <tr id="receipt-item-{{ item.id }}" data-id="{{ item.id }}" data-material-id="{{ item.material_id }}" data-customer-supplied="{{ 'true' if item.is_customer_supplied else 'false' }}">
                         <td class="text-center" data-column-key="row_no"><span class="row-num">{{ loop.index }}</span></td>
                         <td class="fw-medium" data-column-key="material_code">{{ item.material.code }}</td>
+                        {% if order.business_type == '其他入库' %}<td data-column-key="storage_location">{{ item.material.storage_location or '' }}</td>{% endif %}
                         {% if order.business_type in ('产品入库', '销售退货入库') %}<td class="{% if editable_pending and order.business_type == '产品入库' %}editable-cell{% endif %}" data-column-key="box_no" data-field="box_no" data-value="{{ item.box_no or '' }}">{{ item.box_no or '' }}</td>{% endif %}
                         <td data-column-key="brand">{{ item.material.brand or '-' }}</td>
                         <td data-column-key="material_name">{{ item.material.name }}</td>
@@ -1613,7 +1617,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="{{ (22 if editable_pending else 21) - (0 if price_dimension_enabled else 2) + (1 if order.business_type == '其他入库' else 0) - (4 if order.business_type == '产品入库' else 3 if order.business_type == '销售退货入库' else 0) }}" class="empty-state">
+                        <td colspan="{{ (22 if editable_pending else 21) - (0 if price_dimension_enabled else 2) + (2 if order.business_type == '其他入库' else 0) - (4 if order.business_type == '产品入库' else 3 if order.business_type == '销售退货入库' else 0) }}" class="empty-state">
                             <i class="bi bi-inbox"></i>
                             <p>暂无明细{% if editable_pending %}，请添加物料{% endif %}</p>
                         </td>
@@ -1626,6 +1630,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                     <tr class="total-row">
                         <td data-column-key="row_no">合计</td>
                         <td data-column-key="material_code"></td>
+                        {% if order.business_type == '其他入库' %}<td data-column-key="storage_location"></td>{% endif %}
                         {% if order.business_type == '产品入库' %}<td data-column-key="box_no"></td>{% elif order.business_type == '销售退货入库' %}<td data-column-key="box_no"></td>{% endif %}
                         <td data-column-key="brand"></td>
                         <td data-column-key="material_name"></td>

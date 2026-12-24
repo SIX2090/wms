@@ -132,6 +132,10 @@
                 const index = saved.order.findIndex(key => ['stock', 'ending_quantity', 'balance_quantity'].includes(key));
                 if (index >= 0) saved.order.splice(index + 1, 0, 'storage_location');
             }
+            if (table.dataset.sheetColumns?.startsWith('in_order:') && !saved.order.includes('storage_location') &&
+                saved.order.includes('material_code') && columns.some(c => c.key === 'storage_location')) {
+                saved.order.splice(saved.order.indexOf('material_code') + 1, 0, 'storage_location');
+            }
             columns.forEach(function(c) { if (saved.order.indexOf(c.key) === -1) saved.order.push(c.key); });
             saved.order = saved.order.filter(function(key) { return columns.some(function(c) { return c.key === key; }); });
             saved.hidden = Array.isArray(saved.hidden) ? saved.hidden : [];

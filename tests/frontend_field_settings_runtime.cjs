@@ -516,6 +516,28 @@ function run() {
         assert.equal(store.get(own.fieldKey),original);
         return;
     }
+    if (scenario === 'other-in-storage-location') {
+        const source = fs.readFileSync(root + '/app/static/js/document-sheet.js', 'utf8');
+        const start = source.indexOf('    function preferences(');
+        const end = source.indexOf('\n    }', start);
+        const keys = ['material_code', 'storage_location', 'quantity', 'memo'];
+        for (const shared of [false, true]) {
+            const store = new Map();
+            const f = fixture({keys, store});
+            f.table.dataset.sheetColumns = 'in_order:其他入库';
+            const names = {material_code:'物料编码', storage_location:'存放库位', quantity:'数量', memo:'备注'};
+            for (const th of f.header.cells) th.dataset.sheetColumn = names[th.dataset.columnKey];
+            vm.runInContext(source.slice(start, end + 6) + '\nwindow.WmsSheet = {preferences};', f.ctx);
+            store.set(shared ? 'wms:sheet:fields:in_order:其他入库' : f.fieldKey, JSON.stringify({
+                order: shared ? ['备注','物料编码','数量'] : ['memo','material_code','quantity'], hidden:[]
+            }));
+            f.initialize(); f.open();
+            assert.deepEqual(f.order(), ['memo','material_code','storage_location','quantity']);
+            f.move('storage_location','top'); f.ok();
+            assert.equal(JSON.parse(store.get('wms:sheet:fields:in_order:其他入库')).order[0], '存放库位');
+        }
+        return;
+    }
     if (scenario === 'sheet-absent-price') {
         const source = fs.readFileSync(root + '/app/static/js/document-sheet.js', 'utf8');
         const start = source.indexOf('    function preferences(');

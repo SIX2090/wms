@@ -104,6 +104,8 @@ function escapeAttr(value) {
 
 function fillMaterialFields(row, material, options = {}) {
     row.querySelector('.material-code').value = material.code;
+    const locationField = row.querySelector('.material-storage-location');
+    if (locationField) locationField.value = material.storage_location || '';
     row.querySelector('.material-brand').value = material.brand || '';
     row.querySelector('.material-name').value = material.name;
     row.querySelector('.material-spec').value = material.spec || '';
@@ -127,6 +129,8 @@ function fillPurposeFromMaterial(material) {
 }
 
 function clearMaterialFields(row) {
+    const locationField = row.querySelector('.material-storage-location');
+    if (locationField) locationField.value = '';
     row.querySelector('.material-brand').value = '';
     row.querySelector('.material-name').value = '';
     row.querySelector('.material-spec').value = '';
@@ -186,6 +190,7 @@ function populateMaterialRow(row, rowIndex) {
                 <input type="text" class="form-control material-code" placeholder="">
             </div>
         </td>
+        ${isOtherIn ? '<td data-column-key="storage_location"><input class="form-control material-storage-location" readonly></td>' : ''}
         ${receiptPage.isProductIn ? '<td data-column-key="box_no"><input type="text" class="form-control material-box-no" maxlength="100" autocomplete="off"></td>' : ''}
         <td data-column-key="brand"><input type="text" class="form-control material-brand" readonly></td>
         <td data-column-key="material_name"><input type="text" class="form-control material-name" ${receiptPage.isProductIn ? '' : 'readonly'} maxlength="100"></td>
@@ -596,7 +601,7 @@ function copyValuesToRow(source, target) {
     target.dataset.sourcePurchaseOrderItemId = source.dataset.sourcePurchaseOrderItemId || '';
     target.dataset.sourcePurchaseOrderNo = source.dataset.sourcePurchaseOrderNo || '';
     if (typeof showReceiptSource === "function") showReceiptSource(target);
-    ['material-code', 'material-brand', 'material-name', 'material-spec', 'material-unit',
+    ['material-code', 'material-storage-location', 'material-brand', 'material-name', 'material-spec', 'material-unit',
      'material-stock', 'material-qty', 'material-price', 'material-batch-no', 'material-expiry',
      'material-box-no', 'line-contract-no', 'line-project-name', 'material-remark'].forEach(cls => {
         const input = source.querySelector('.' + cls);
@@ -763,6 +768,7 @@ function exportDetailRows() {
     };
     const headers = ['物料编码','品牌','物料名称','规格','单位','数量','单价','金额','合同编号','工程名称','备注'];
     if (isProductIn) headers.splice(1, 0, '箱体编号');
+    if (otherReceipt) headers.splice(1, 0, '存放库位');
     if (otherReceipt) headers.push('客供');
     const lines = [headers.join(',')];
     document.querySelectorAll('#materialTableBody tr').forEach(function(row) {
@@ -782,6 +788,7 @@ function exportDetailRows() {
             row.querySelector('.material-remark')?.value || ''
         ];
         if (isProductIn) values.splice(1, 0, row.querySelector('.material-box-no')?.value || '');
+        if (otherReceipt) values.splice(1, 0, row.querySelector('.material-storage-location')?.value || '');
         if (otherReceipt) values.push(row.querySelector('.line-customer-supplied')?.checked ? '是' : '否');
         lines.push(values.map(function(v) { return '"' + sanitizeCsvCell(v).replace(/"/g, '""') + '"'; }).join(','));
     });
@@ -1277,6 +1284,7 @@ function restoreReceiptRowMeta(row, meta) {
         const lookup = WMS.DocumentGrid.createMaterialLookup({ materials, requireWarehouse: true });
         const inCols = [
             { key: 'material_code', selector: '.material-code', label: '物料编码', headerAliases: ['编码', '物料代码'], maxLength: 50 },
+            { key: 'storage_location', selector: '.material-storage-location', label: '存放库位', readonly: true },
             { key: 'box_no', selector: '.material-box-no', label: '箱体编号', headerAliases: ['箱号'], maxLength: 100, allowSeries: true },
             { key: 'brand', selector: '.material-brand', label: '品牌', readonly: true },
             { key: 'material_name', selector: '.material-name', label: '物料名称', headerAliases: ['设备名称', '品名', '名称'], maxLength: 100, readonly: !receiptPage.isProductIn },
@@ -1950,6 +1958,7 @@ async function parsePastedData() {
                         else el.value = val;
                     };
                     setInitVal(cells[fastIdx.material_code].firstElementChild.firstElementChild, snap.code);
+                    if (fastIdx.storage_location != null) setInitVal(cells[fastIdx.storage_location].firstElementChild, material.storage_location || '');
                     setInitVal(cells[fastIdx.brand].firstElementChild, snap.brand);
                     setInitVal(cells[fastIdx.material_name].firstElementChild, snap.name);
                     setInitVal(cells[fastIdx.spec].firstElementChild, snap.spec);
@@ -2134,6 +2143,8 @@ function applyPurchaseOrderSelectionToForm() {
                 fillMaterialFields(row, material, { forcePrice: true });
             } else {
                 row.querySelector('.material-code').value = source.material_code || '';
+                const locationField = row.querySelector('.material-storage-location');
+                if (locationField) locationField.value = source.storage_location || '';
                 row.querySelector('.material-brand').value = source.brand || '';
                 row.querySelector('.material-name').value = source.material_name || '';
                 row.querySelector('.material-spec').value = source.spec || '';
