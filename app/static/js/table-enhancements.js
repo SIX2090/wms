@@ -5,7 +5,7 @@ function setupResizableTable(config) {
     const table = typeof config.tableSelector === 'string'
         ? document.querySelector(config.tableSelector)
         : config.tableSelector;
-    if (!table || table.dataset.colResizeReady === 'true') return null;
+    if (!table || (table.dataset.colResizeReady === 'true' && !config.replaceHeaders)) return null;
 
     const headerCells = Array.from(table.querySelectorAll('thead th'));
     if (!headerCells.length) return null;
@@ -113,6 +113,10 @@ function setupResizableTable(config) {
                 state.widths[key] = width;
             }
             const col = cols[index];
+            // 月报含金额时按标题留足列宽，允许横向滚动，优先保留用户拖动后的宽度。
+            if (!width && table.classList.contains('monthly-stock-table')) {
+                width = Math.max(104, (th.dataset.defaultLabel || '').length * 14 + 42);
+            }
             // Default widths only. Dragging a column keeps the operator's saved width.
             if (!width && ['purchaseRequestTable', 'purchaseOrderTable', 'inOrderTable', 'outOrderTable'].includes(table.id)) {
                 const field = th.dataset.sortable || key;
@@ -279,7 +283,10 @@ function setupResizableTable(config) {
 
     // BUG-2026-08-19-002: 字段设置重排/隐藏表头后重建 colgroup 与列宽，避免 col 索引错位。
     if (table.tHead && typeof MutationObserver !== 'undefined') {
-        new MutationObserver(function() { applyWidths(); }).observe(table.tHead, {
+        // 报表每次查询都会替换所有 th，解除旧监听，避免保留旧表头和过期列宽。
+        table._wmsWidthObserver?.disconnect();
+        table._wmsWidthObserver = new MutationObserver(function() { applyWidths(); });
+        table._wmsWidthObserver.observe(table.tHead, {
             childList: true, subtree: true, attributes: true, attributeFilter: ['class']
         });
     }

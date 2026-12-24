@@ -215,6 +215,20 @@
                 </select>
             </div>
 
+            {% if report_type in ('inventory', 'warehouse_monthly', 'material_movement', 'summary') %}
+            <div class="col-md-3">
+                <label for="storage_location" class="form-label">库位</label>
+                <div class="input-group input-group-sm">
+                    <input id="storage_location" name="storage_location" type="search" class="form-control"
+                           placeholder="输入档案库位" maxlength="100">
+                    <div class="input-group-text">
+                        <input id="storage_location_empty" name="storage_location_empty" type="checkbox"
+                               class="form-check-input mt-0 me-1" value="1">
+                        <label for="storage_location_empty">未设置库位</label>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
             {% if category_rows is defined and category_rows is not none %}
             <div class="col-md-3">
                 <label for="category_id" class="form-label">物料分类（含下级）</label>
@@ -904,7 +918,7 @@ function renderPrintArea(columns, rows, truncated, printContext) {
         const cells = columns.map((column) => {
             let value = row[column.field];
             if (column.type === 'status') value = statusLabel(value);
-            return `<td>${escapeHtml(formatValue(value, column.type))}</td>`;
+            return `<td>${escapeHtml(formatValue(value, column.type, column.field))}</td>`;
         }).join('');
         return `<tr>${cells}</tr>`;
     }).join('');
@@ -976,9 +990,9 @@ function statusLabel(value) {
     return STATUS_LABELS[value] || value;
 }
 
-function formatValue(value, type) {
+function formatValue(value, type, field) {
     if (value === null || value === undefined || value === '') {
-        return '-';
+        return field === 'storage_location' ? '' : '-';
     }
     if ((type === 'money' || type === 'number') && !Number.isFinite(Number(value))) return '-';
     if (type === 'money') {
@@ -1099,6 +1113,17 @@ function renderTable(columns, rows) {
         tableHeaderRow.appendChild(th);
     });
 
+    // 查询或排序都会替换表头，按字段键恢复拖动手柄及保存的列宽。
+    if (columns.some(column => column.field === 'storage_location') &&
+        typeof setupResizableTable === 'function' && !isMobileViewport()) {
+        const table = tableHeaderRow.closest('table');
+        setupResizableTable({
+            tableSelector: table,
+            tableId: (document.body.dataset.pageKey || window.location.pathname) + '_' + table.id,
+            minWidth: 70, enableColumnReorder: false, replaceHeaders: true
+        });
+    }
+
     if (!rows.length) {
         const emptyHint = reportType === 'ledger'
             ? '请先在筛选条件中选择一个物料（编码 / 名称 / 规格），再点击查询。'
@@ -1115,7 +1140,7 @@ function renderTable(columns, rows) {
             if (column.type === 'status' && STATUS_LABELS[value]) {
                 return `<td data-column-key="${escapeHtml(key)}"><span class="badge ${escapeHtml(STATUS_BADGES[value])}">${escapeHtml(STATUS_LABELS[value])}</span></td>`;
             }
-            const displayValue = formatValue(value, column.type);
+            const displayValue = formatValue(value, column.type, key);
             const link = column.link_field ? row[column.link_field] : '';
             if (link && value !== null && value !== undefined && value !== '') {
                 // 新标签页打开单据详情，库存台账/各报表页保留不关闭；
@@ -1540,7 +1565,7 @@ document.querySelectorAll('[data-summary-view], [data-purchase-view]').forEach(l
         event.stopPropagation();
         const url = new URL(link.href, window.location.href);
         const current = buildParams();
-        const keys = ['warehouse_id', 'start_date', 'end_date', 'category_id', 'material_code', 'date_scope', 'hide_zero'];
+        const keys = ['warehouse_id', 'start_date', 'end_date', 'category_id', 'storage_location', 'storage_location_empty', 'material_code', 'date_scope', 'hide_zero'];
         if (/\/report\/view\/(?:purchase_order_execution|(?:supplier|material)_purchase_summary|actual_purchase_in_by_(?:supplier|material))$/.test(url.pathname)) {
             keys.push('supplier', 'status', 'supplier_id', 'material_id', 'order_no', 'contract_no');
         }
@@ -1572,6 +1597,17 @@ if (['in_detail', 'out_detail', 'requisition_detail', 'other_out_detail', 'suppl
 }
 
 restoreReportFilters();
+const emptyLocation = document.getElementById('storage_location_empty');
+if (emptyLocation) {
+    const locationInput = document.getElementById('storage_location');
+    const syncLocation = () => {
+        if (emptyLocation.checked) locationInput.value = '';
+        locationInput.disabled = emptyLocation.checked;
+    };
+    emptyLocation.addEventListener('change', syncLocation);
+    filterForm.addEventListener('reset', () => { locationInput.disabled = false; });
+    syncLocation();
+}
 if (reportType === 'material_movement') {
     const initial = new URLSearchParams(window.location.search);
     if (!initial.has('date_scope') && !initial.has('start_date') && !initial.has('end_date')) {

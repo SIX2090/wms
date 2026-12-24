@@ -42,6 +42,8 @@ if (scenario === 'units' || scenario === 'error') {
     vm.runInContext(shared.slice(start, end) + '\n' + slice('function formatValue(', '\nfunction renderSummary(') + '\n' + slice('function renderPrintArea(', '\nfunction buildParams('), ctx);
     ctx.renderPrintArea([{ field: 'material_name', title: '物料名称' }], [{ material_name: '<img onerror=bad>' }], false,
         { metaParts: [], summary: data, summaryLabels: { count: '物料数', opening_quantity: '期初', in_quantity: '入库', out_quantity: '出库', balance_quantity: '结存' }, summaryTypes: { count: 'number' } });
+    assert.equal(ctx.formatValue('', undefined, 'storage_location'), '');
+    assert.equal(ctx.formatValue('', undefined, 'spec'), '-');
     const html = nodes.printArea.innerHTML;
     assert(html.includes('结存 11 件 / 15 米&lt;&amp;&gt;'));
     assert(html.includes('物料数 2')); assert(!html.includes('<img onerror=bad>'));
@@ -54,7 +56,7 @@ if (scenario === 'units' || scenario === 'error') {
     ctx.window.location = { origin: 'http://qa.test', search: '?embedded=1',
         get href() { return 'http://qa.test/report/view/summary?embedded=1'; },
         set href(value) { assigned = new URL(value, this.origin); }, assign(url) { assigned = new URL(url); } };
-    ctx.buildParams = () => new URLSearchParams('warehouse_id=4&category_id=12&material_code=A%26B&page=8&status=pending&' +
+    ctx.buildParams = () => new URLSearchParams('warehouse_id=4&category_id=12&storage_location=A01&material_code=A%26B&page=8&status=pending&' +
         (scenario === 'embedded_all_switch' ? 'date_scope=all' : 'start_date=2026-10-01&end_date=2026-10-20&date_scope=period'));
     if (scenario !== 'switch') {
         // Run the real document delegate after the real link handler, as the browser does.
@@ -72,6 +74,7 @@ if (scenario === 'units' || scenario === 'error') {
     assert.equal(assigned.searchParams.get('summary_view'), 'daily');
     assert.equal(assigned.searchParams.get('warehouse_id'), '4');
     assert.equal(assigned.searchParams.get('category_id'), '12');
+    assert.equal(assigned.searchParams.get('storage_location'), 'A01');
     assert.equal(assigned.searchParams.get('material_code'), 'A&B');
     assert.equal(assigned.searchParams.get('embedded'), '1');
     assert(!assigned.searchParams.has('status') && !assigned.searchParams.has('page'));

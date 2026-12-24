@@ -6,7 +6,7 @@ from services.in_detail_report import _filtered_in_detail_query
 from services.out_detail_report import _filtered_out_detail_query
 from services.report_columns import _summary_columns
 from services.report_filters import _paginate_rows, _safe_float, _sort_rows
-from services.report_material_category import report_category_clause
+from services.report_material_category import report_material_scope
 
 
 def _build_summary_report(filters):
@@ -51,12 +51,12 @@ def _sql_paged_summary_report(filters):
     sources = [('in', _filtered_in_detail_query(filters), InOrder, InOrderItem)]
     if not (filters.get('supplier_id') or filters.get('supplier')):
         sources.append(('out', _filtered_out_detail_query(filters), OutOrder, OutOrderItem))
-    category_clause = report_category_clause(filters.get('category_id'))
+    material_scope = report_material_scope(filters)
     buckets = {}
     quantities = {}
     for direction, query, order, item in sources:
-        if category_clause is not None:
-            query = query.filter(category_clause)
+        if material_scope is not None:
+            query = query.filter(material_scope)
         grouped = query.with_entities(order.date, Unit.name, func.count(item.id),
             func.sum(item.quantity), func.sum(item.amount)).group_by(order.date, Unit.name)
         for day, unit_name, count, qty, amount in grouped:

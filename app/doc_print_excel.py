@@ -993,16 +993,18 @@ _STATEMENT_PRINT_REPORT_TYPES = (
 
 def _dynamic_report_template(report_type, template):
     target = report_target_code(report_type)
+    if report_type in ('inventory', 'warehouse_monthly', 'material_movement'):
+        suffixes = {'default', 'location_price', 'location_quantity'}
+        if report_type == 'warehouse_monthly':
+            suffixes.update(('fee_v2', 'quantity'))
+        elif report_type == 'inventory':
+            suffixes.add('quantity')
+        return template.excel_template_path in {
+            f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx' for suffix in suffixes}
     # 首次关价打印登记的数量版也是内置模板，开价后应按当前列重新选择。
-    if report_type in ('inventory', 'summary') and template.excel_template_path == (
+    if report_type == 'summary' and template.excel_template_path == (
             f'/static/uploads/print_templates/builtin_{target}_quantity.xlsx'):
         return True
-    if report_type == 'inventory':
-        return template.excel_template_path == f'/static/uploads/print_templates/{_builtin_filename(target)}'
-    if report_type == 'warehouse_monthly':
-        return template.excel_template_path in {
-            f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
-            for suffix in ('default', 'fee_v2', 'quantity')}
     if report_type in ('check', 'summary', 'requisition', 'subcontract'):
         return template.excel_template_path in {
             f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
@@ -1062,7 +1064,12 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
     os.makedirs(abs_dir, exist_ok=True)
     target = report_target_code(report_type)
     filename = _builtin_filename(target)
-    if report_type == 'warehouse_monthly' and not any(col['field'] == 'inventory_amount' for col in columns):
+    # 独立版本文件避免复用缺少档案库位列的旧内置模板，保留自定义文件。
+    if report_type in ('inventory', 'warehouse_monthly', 'material_movement') and any(
+            col['field'] == 'storage_location' for col in columns):
+        variant = 'price' if any(col['field'] in ('price', 'inventory_amount') for col in columns) else 'quantity'
+        filename = f'builtin_{target}_location_{variant}.xlsx'
+    elif report_type == 'warehouse_monthly' and not any(col['field'] == 'inventory_amount' for col in columns):
         filename = f'builtin_{target}_quantity.xlsx'
     elif report_type == 'inventory_turnover':
         variant = 'price' if any(col['field'] == 'inventory_amount' for col in columns) else 'quantity'

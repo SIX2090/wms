@@ -11,7 +11,7 @@ from db import db
 from models import AfterSaleOutOrderItem, InOrderItem, Material, OutOrderItem, StockTransaction, Warehouse
 from services.ledger_references import _ledger_document_date_map
 from services.report_filters import _material_filter_clause, _supplier_filter_clause, _safe_float, _warehouse_scoped_txn_condition
-from services.report_material_category import report_category_clause
+from services.report_material_category import report_material_scope
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 FIELDS = ('beginning_quantity', 'in_quantity', 'out_quantity', 'ending_quantity')
@@ -49,9 +49,9 @@ def build_warehouse_monthly_report(filters):
                  warehouse_code=warehouse.code)
     names, condition, wid = _warehouse_scoped_txn_condition(scope)
     query = Material.query.options(joinedload(Material.unit))
-    category_clause = report_category_clause(filters.get('category_id'))
-    if category_clause is not None:
-        query = query.filter(category_clause)
+    material_scope = report_material_scope(filters)
+    if material_scope is not None:
+        query = query.filter(material_scope)
     if filters.get('supplier_id'):
         query = query.filter(Material.supplier_id == filters['supplier_id'])
     supplier = _supplier_filter_clause(filters.get('supplier'))
@@ -67,7 +67,7 @@ def build_warehouse_monthly_report(filters):
     if condition is not None:
         transactions = transactions.filter(condition)
     if (
-        category_clause is not None
+        material_scope is not None
         or filters.get('supplier_id')
         or supplier is not None
         or clause is not None
@@ -146,6 +146,7 @@ def build_warehouse_monthly_report(filters):
         row = dict(material_code=material.code or '',
                    material_name=material.name or '', spec=material.spec or '', unit=unit,
                    beginning_quantity=float(beginning), ending_quantity=float(balance),
+                   storage_location=(material.storage_location or '').strip(),
                    price=float(material.price or 0),
                    inventory_amount=float((balance * Decimal(str(material.price or 0))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)),
                    document_count=len(bucket['document_keys']), transaction_count=bucket['transaction_count'],
@@ -192,6 +193,7 @@ def _warehouse_monthly_columns():
         {'field': 'in_quantity', 'title': '入库数量'},
         {'field': 'out_quantity', 'title': '出库数量'},
         {'field': 'ending_quantity', 'title': '期末结存'},
+        {'field': 'storage_location', 'title': '库位'},
         {'field': 'price', 'title': '单价', 'type': 'money'},
         {'field': 'in_amount', 'title': '入库金额', 'type': 'money'},
         {'field': 'out_amount', 'title': '出库金额', 'type': 'money'},

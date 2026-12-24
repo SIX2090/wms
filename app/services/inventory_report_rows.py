@@ -9,7 +9,7 @@ from services.report_filters import (
     _safe_float,
     _supplier_filter_clause,
 )
-from services.report_material_category import report_category_clause
+from services.report_material_category import report_material_scope
 from services.stock_primitives import get_warehouse_stock_quantities
 from utils import STOCK_COMPARE_EPSILON
 
@@ -33,9 +33,9 @@ def _collect_inventory_rows(filters):
         selectinload(Material.unit),
         selectinload(Material.supplier),
     ).order_by(Material.code.asc(), Material.id.asc())
-    category_clause = report_category_clause(filters.get('category_id'))
-    if category_clause is not None:
-        query = query.filter(category_clause)
+    material_scope = report_material_scope(filters)
+    if material_scope is not None:
+        query = query.filter(material_scope)
     if filters['supplier_id']:
         query = query.filter(Material.supplier_id == filters['supplier_id'])
     supplier_clause = _supplier_filter_clause(filters.get('supplier'))
@@ -63,6 +63,7 @@ def _collect_inventory_rows(filters):
             'unit': material.unit.name if material.unit else '',
             'supplier': material.supplier.name if material.supplier else '',
             'stock': stock,
+            'storage_location': (material.storage_location or '').strip(),
             'price': price,
             'stock_value': stock * price,
             'min_stock': _safe_float(material.min_stock),
@@ -81,6 +82,7 @@ def _inventory_columns(*, alert_enabled_fn=None):
         {'field': 'unit', 'title': '单位'},
         {'field': 'supplier', 'title': '供应商'},
         {'field': 'stock', 'title': '当前库存'},
+        {'field': 'storage_location', 'title': '库位'},
         {'field': 'price', 'title': '单价', 'type': 'money'},
         {'field': 'stock_value', 'title': '库存金额', 'type': 'money'},
         {'field': 'max_stock', 'title': '最高库存'},

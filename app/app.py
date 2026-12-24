@@ -17704,6 +17704,10 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None):
         'purchase_scope': request.args.get('purchase_scope', '') if report_type == 'purchase_order_execution' else '',
         **(turnover_filters(request.args) if report_type == 'inventory_turnover' else {}),
         **({'category_id': parse_report_category(request.args)} if report_type in CATEGORY_FILTER_REPORTS else {}),
+        **({
+            'storage_location': (request.args.get('storage_location') or '').strip(),
+            'storage_location_empty': request.args.get('storage_location_empty') == '1',
+        } if report_type in ('inventory', 'warehouse_monthly', 'material_movement', 'summary') else {}),
         'start_month': (request.args.get('start_month') or '').strip(),
         'end_month': (request.args.get('end_month') or '').strip(),
         'start_date': start_date,

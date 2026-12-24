@@ -1,7 +1,7 @@
-"""Shared material-category selection for inventory reports."""
+"""库存报表共用的物料分类与档案库位筛选。"""
 import re
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
 # 周转率报表通过 turnover_filters 单独解析分类和标准周转天数。
 CATEGORY_FILTER_REPORTS = frozenset({
@@ -17,6 +17,21 @@ def parse_report_category(args):
             not re.fullmatch(r'[0-9]{1,19}', category_id) or not 0 < int(category_id) < 2**63):
         raise ReportFilterError('请选择有效的物料分类')
     return category_id
+
+
+def report_material_scope(filters):
+    """只限定物料档案，分仓归属和库存流水仍按报表原规则处理。"""
+    from models import Material
+
+    category = report_category_clause(filters.get('category_id'))
+    keyword = (filters.get('storage_location') or '').strip()
+    if filters.get('storage_location_empty'):
+        location = func.trim(func.coalesce(Material.storage_location, ''), ' \t\r\n　') == ''
+    elif keyword:
+        location = Material.storage_location.icontains(keyword, autoescape=True)
+    else:
+        return category
+    return and_(category, location) if category is not None else location
 
 
 def report_category_clause(category_id):

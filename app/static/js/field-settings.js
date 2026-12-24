@@ -126,6 +126,12 @@
             var saved = readPreferenceRecord(table);
             if (!saved && table._wmsLegacyColumnOrder) saved = { order: table._wmsLegacyColumnOrder.slice() };
             if (!saved || !Array.isArray(saved.order)) return globalThis.WmsSheet?.preferences?.(table,fallback) || fallback;
+            // 旧报表布局只补入新增的档案库位，保留已保存的栏目顺序及显隐。
+            if (table.id === 'reportTable' && !saved.order.includes('storage_location') &&
+                columns.some(c => c.key === 'storage_location')) {
+                const index = saved.order.findIndex(key => ['stock', 'ending_quantity', 'balance_quantity'].includes(key));
+                if (index >= 0) saved.order.splice(index + 1, 0, 'storage_location');
+            }
             columns.forEach(function(c) { if (saved.order.indexOf(c.key) === -1) saved.order.push(c.key); });
             saved.order = saved.order.filter(function(key) { return columns.some(function(c) { return c.key === key; }); });
             saved.hidden = Array.isArray(saved.hidden) ? saved.hidden : [];
@@ -349,7 +355,8 @@
                 var control = label.control?.name ? label.control : node?.querySelector(
                     'select[name],input[name]:not([type="hidden"]),input.flatpickr-input[name]'
                 );
-                if (!node || !control?.name) return;
+                // “未设置库位”与输入框共用一个筛选栏位，统一移动及显隐。
+                if (!node || !control?.name || control.name === 'storage_location_empty') return;
                 var caption = regionCaption(label);
                 if (!caption) return;
                 var locked = control.name === 'warehouse_id' || control.required || control.disabled ||
@@ -466,7 +473,12 @@
         ['head','summary','foot'].forEach(function(part) {
             var cols = regions[part], previous = saved[part] || {};
             var available = cols.map(function(c) { return c.key; });
-            var order = (Array.isArray(previous.order) ? previous.order : []).concat(available);
+            var order = Array.isArray(previous.order) ? previous.order.slice() : [];
+            if (regions.report && available.includes('storage_location') && !order.includes('storage_location') &&
+                order.includes('warehouse_id')) {
+                order.splice(order.indexOf('warehouse_id') + 1, 0, 'storage_location');
+            }
+            order = order.concat(available);
             result[part] = {
                 order:order.filter(function(k,i) { return available.includes(k) && order.indexOf(k) === i; }),
                 hidden:(Array.isArray(previous.hidden) ? previous.hidden : []).filter(function(k) {

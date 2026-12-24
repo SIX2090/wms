@@ -10,7 +10,7 @@ from db import db
 from models import Material, StockTransaction, Warehouse
 from services.ledger_references import _ledger_document_date_map
 from services.report_filters import _material_filter_clause, _sort_rows, _warehouse_scoped_txn_condition
-from services.report_material_category import report_category_clause
+from services.report_material_category import report_material_scope
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
 from services.stock_report_flow import is_opening_transaction, stock_report_flow
 
@@ -35,6 +35,7 @@ def _columns():
         {'field': 'spec', 'title': '规格型号'}, {'field': 'unit', 'title': '单位'},
         *({'field': key, 'title': DEFINITION['summary_labels'][key], 'type': 'number'}
           for key in QUANTITY_FIELDS),
+        {'field': 'storage_location', 'title': '库位'},
     ]
 
 
@@ -115,7 +116,7 @@ def _sql_paged_material_movement_report(filters):
     columns = _columns()
     start, end = filters.get('start_date'), filters.get('end_date')
     warehouse, materials, balances = warehouse_material_balances(
-        filters, category_filter=report_category_clause(filters.get('category_id')), net_corrections=True)
+        filters, category_filter=report_material_scope(filters), net_corrections=True)
     rows = []
     totals = defaultdict(lambda: {key: Decimal(0) for key in QUANTITY_FIELDS})
     for mid, (opening, incoming, outgoing) in balances.items():
@@ -130,6 +131,7 @@ def _sql_paged_material_movement_report(filters):
         if end: params['end_date'] = end.isoformat()
         rows.append({'material_code': material.code or '', 'material_name': material.name or '',
                      'spec': material.spec or '', 'unit': unit,
+                     'storage_location': (material.storage_location or '').strip(),
                      **{key: float(value) for key, value in values.items()},
                      'ledger_url': '/report/view/ledger?' + urlencode(params)})
         for key, value in values.items():
