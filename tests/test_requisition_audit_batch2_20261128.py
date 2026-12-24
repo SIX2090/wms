@@ -92,7 +92,13 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     assert "report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES" in filters_body
 
     app_src = APP_PY.read_text(encoding="utf-8")
-    sort_seg = app_src[app_src.index("_OUT_DETAIL_SORT_MAP = {") : app_src.index("def _detail_unit_summary(")]
+    app_tree = ast.parse(app_src)
+    out_sort_node = next(
+        node for node in app_tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "_OUT_DETAIL_SORT_MAP" for t in node.targets)
+    )
+    sort_seg = ast.get_source_segment(app_src, out_sort_node) or ""
     assert "func.coalesce(func.nullif(OutOrder.business_type, ''), '领料单')" in sort_seg
     for key in ("'contract_no':", "'project_name':", "'picker':", "'warehouse':", "'location':"):
         assert key in sort_seg, f"_OUT_DETAIL_SORT_MAP missing {key}"

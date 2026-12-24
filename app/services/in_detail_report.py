@@ -1,11 +1,45 @@
-"""入库明细的联表筛选和行映射。汇总与明细共用筛选条件。"""
+"""入库明细的联表筛选、行映射、SQL 分页与报表构建。汇总与明细共用筛选条件。"""
+from sqlalchemy import func
+from sqlalchemy.orm import joinedload
+
 from db import db
 from models import Customer, InOrder, InOrderItem, Material, Supplier, Unit, User
 from services.document_filters import _apply_header_or_item_contract_filters
 from services.ledger_references import _report_detail_url
+from services.report_columns import _in_detail_columns
+from services.report_detail_summary import _detail_unit_summary, summarize_detail_by_business_type
 from services.report_filters import (
     _document_warehouse_scope, _material_filter_clause, _safe_float, _supplier_filter_clause,
 )
+from services.report_paging import _report_check_row_limit, _sql_order_by
+
+REPORT_ROW_LIMIT = 50000
+
+_IN_DETAIL_SORT_MAP = {
+    'date': InOrder.date,
+    'order_no': InOrder.order_no,
+    'business_type': func.coalesce(func.nullif(InOrder.business_type, ''), '采购入库'),
+    'contract_no': func.coalesce(InOrderItem.contract_no, InOrder.contract_no, ''),
+    'project_name': func.coalesce(InOrderItem.project_name, InOrder.project_name, ''),
+    'supplier': Supplier.name,
+    'customer': Customer.name,
+    'warehouse': InOrder.warehouse,
+    'location': InOrder.location,
+    'is_customer_supplied': InOrderItem.is_customer_supplied,
+    'material_code': Material.code,
+    'material_name': Material.name,
+    'spec': Material.spec,
+    'batch_no': InOrderItem.batch_no,
+    'expiry_date': InOrderItem.expiry_date,
+    'unit': Unit.name,
+    'quantity': InOrderItem.quantity,
+    'price': InOrderItem.price,
+    'amount': InOrderItem.amount,
+    'status': InOrder.status,
+    'operator': User.username,
+    'remark': InOrder.remark,
+    'item_remark': InOrderItem.remark,
+}
 
 
 def _in_detail_row(item):
@@ -97,3 +131,92 @@ def _filtered_in_detail_query(filters):
         query, InOrder, InOrderItem, 'in_order_id',
         contract_no_filter=filters.get('contract_no'),
         project_name_filter=filters.get('project_name'), item_level=True)
+
+
+def _collect_in_detail_rows(filters, *, row_limit=None):
+    # BUG-2026-08-02-014：AGENTS.md 报表仓库必填，无仓库不返回数据
+    if not filters.get('warehouse_id') and not filters.get('warehouse'):
+        return []
+    limit = REPORT_ROW_LIMIT if row_limit is None else row_limit
+    query = _filtered_in_detail_query(filters).options(
+        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).order_by(
+        InOrder.date.desc(),
+        InOrder.order_no.desc(),
+        InOrderItem.id.desc(),
+    )
+    items = _report_check_row_limit(query, limit, '入库明细').all()
+    rows = []
+    for item in items:
+        row = _in_detail_row(item)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+def _sql_paged_in_detail_report(filters, *, row_limit=None):
+    """入库明细 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
+    columns = _in_detail_columns()
+    # AGENTS.md 报表仓库必填，无仓库不返回数据
+    if not filters.get('warehouse_id') and not filters.get('warehouse'):
+        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
+    limit = REPORT_ROW_LIMIT if row_limit is None else row_limit
+    base = _filtered_in_detail_query(filters)
+    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
+        total = int(filters['_known_total'])
+        summary = {'count': total, 'quantity': 0, 'amount': 0}
+    else:
+        summary = _detail_unit_summary(base, InOrderItem)
+        bt_rows = base.with_entities(
+            InOrder.business_type,
+            Unit.name,
+            func.count(InOrderItem.id),
+            func.sum(InOrderItem.quantity),
+            func.sum(InOrderItem.amount),
+        ).group_by(InOrder.business_type, Unit.id, Unit.name).all()
+        summary.update(summarize_detail_by_business_type(bt_rows))
+        total = summary['count']
+    query = _sql_order_by(
+        base,
+        _IN_DETAIL_SORT_MAP,
+        filters.get('sort_field'),
+        filters.get('sort_order'),
+        (InOrder.date.desc(), InOrder.order_no.desc(), InOrderItem.id.desc()),
+        InOrderItem.id,
+    ).options(
+        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
+        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    )
+    if filters.get('export') == 'excel':
+        items = _report_check_row_limit(query, limit, '入库明细导出').all()
+    else:
+        page = max(int(filters.get('page') or 1), 1)
+        page_size = max(int(filters.get('page_size') or 20), 1)
+        offset = (page - 1) * page_size
+        items = query.offset(offset).limit(page_size).all() if offset < total else []
+    rows = []
+    for item in items:
+        row = _in_detail_row(item)
+        if row is not None:
+            rows.append(row)
+    if not filters.get('include_prices', True):
+        from services.report_print_preview import visible_report_data
+
+        columns, rows = visible_report_data(columns, rows, include_prices=False)
+        summary.pop('amount', None)
+        summary.pop('net_amount', None)
+        for bt_row in summary.get('by_business_type') or ():
+            bt_row.pop('amount', None)
+    return columns, rows, summary, total
+
+
+def _build_in_detail_report(filters, *, row_limit=None):
+    columns, rows, summary, _ = _sql_paged_in_detail_report(
+        dict(filters, export='excel'), row_limit=row_limit
+    )
+    return columns, rows, summary

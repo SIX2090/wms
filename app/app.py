@@ -17920,36 +17920,17 @@ def _build_inventory_analysis_report(filters):
 
 
 from services.in_detail_report import (
-    _in_detail_row,
+    _IN_DETAIL_SORT_MAP,
+    _build_in_detail_report as _service_build_in_detail_report,
+    _collect_in_detail_rows as _service_collect_in_detail_rows,
     _filtered_in_detail_query,
+    _in_detail_row,
+    _sql_paged_in_detail_report as _service_sql_paged_in_detail_report,
 )
 
 
 def _collect_in_detail_rows(filters):
-    # BUG-2026-08-02-014：AGENTS.md 报表仓库必填，无仓库不返回数据
-    if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return []
-    query = _filtered_in_detail_query(filters).options(
-        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
-        joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
-        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
-        joinedload(InOrderItem.material).joinedload(Material.unit)
-    ).order_by(
-        InOrder.date.desc(),
-        InOrder.order_no.desc(),
-        InOrderItem.id.desc()
-    )
-
-    # BUG-2026-08-30-003：明细超限不再静默截断，先计数告警再取数
-    # BUG-2026-09-07-003：截断信息透传前端（统一走 _report_check_row_limit）
-    items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '入库明细').all()
-
-    rows = []
-    for item in items:
-        row = _in_detail_row(item)
-        if row is not None:
-            rows.append(row)
-    return rows
+    return _service_collect_in_detail_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _collect_out_detail_rows(filters):
     # BUG-2026-08-02-014：AGENTS.md 报表仓库必填，无仓库不返回数据（显式全部仓库除外）
@@ -18491,8 +18472,7 @@ def _build_inventory_report(filters):
     return columns, rows, summary
 
 def _build_in_detail_report(filters):
-    columns, rows, summary, _ = _sql_paged_in_detail_report(dict(filters, export='excel'))
-    return columns, rows, summary
+    return _service_build_in_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_purchase_in_detail_report(filters):
@@ -18735,32 +18715,6 @@ REPORT_BUILDERS = {
 # SQL 路径：count/聚合/排序/分页全部在数据库层完成——翻页只取当页数据，
 # 汇总基于筛选后全集（R2：汇总 = 明细全集），total 为真实总数不再截断；
 # 导出仍受 REPORT_ROW_LIMIT 保护并沿用 BUG-2026-09-07-003 截断提示。
-_IN_DETAIL_SORT_MAP = {
-    'date': InOrder.date,
-    'order_no': InOrder.order_no,
-    'business_type': func.coalesce(func.nullif(InOrder.business_type, ''), '采购入库'),
-    'contract_no': func.coalesce(InOrderItem.contract_no, InOrder.contract_no, ''),
-    'project_name': func.coalesce(InOrderItem.project_name, InOrder.project_name, ''),
-    'supplier': Supplier.name,
-    'customer': Customer.name,
-    'warehouse': InOrder.warehouse,
-    'location': InOrder.location,
-    'is_customer_supplied': InOrderItem.is_customer_supplied,
-    'material_code': Material.code,
-    'material_name': Material.name,
-    'spec': Material.spec,
-    'batch_no': InOrderItem.batch_no,
-    'expiry_date': InOrderItem.expiry_date,
-    'unit': Unit.name,
-    'quantity': InOrderItem.quantity,
-    'price': InOrderItem.price,
-    'amount': InOrderItem.amount,
-    'status': InOrder.status,
-    'operator': User.username,
-    'remark': InOrder.remark,
-    'item_remark': InOrderItem.remark,
-}
-
 _OUT_DETAIL_SORT_MAP = {
     'date': OutOrder.date,
     'order_no': OutOrder.order_no,
@@ -18786,65 +18740,11 @@ _OUT_DETAIL_SORT_MAP = {
     'item_remark': OutOrderItem.remark,
 }
 
+from services.report_detail_summary import _detail_unit_summary
 
-def _detail_unit_summary(base, item):
-    groups = base.with_entities(Unit.name, func.count(item.id), func.sum(item.quantity),
-                                func.sum(item.amount)).group_by(Unit.id, Unit.name).order_by(Unit.name, Unit.id).all()
-    totals = [{'unit': unit or '未设单位', 'quantity': _safe_float(qty)} for unit, _, qty, _ in groups]
-    return {'count': sum(count for _, count, _, _ in groups),
-            'quantity': totals[0]['quantity'] if len(totals) == 1 else (None if totals else 0),
-            'unit_totals': totals, 'amount': sum(_safe_float(amount) for _, _, _, amount in groups)}
 
 def _sql_paged_in_detail_report(filters):
-    """入库明细 SQL 分页 builder：返回 (columns, rows, summary, total)。"""
-    columns = _in_detail_columns()
-    # AGENTS.md 报表仓库必填，无仓库不返回数据
-    if not filters.get('warehouse_id') and not filters.get('warehouse'):
-        return columns, [], {'count': 0, 'quantity': 0, 'amount': 0}, 0
-    base = _filtered_in_detail_query(filters)
-    if filters.get('_skip_summary') and filters.get('_known_total') is not None:
-        total = int(filters['_known_total'])
-        summary = {'count': total, 'quantity': 0, 'amount': 0}
-    else:
-        summary = _detail_unit_summary(base, InOrderItem)
-        from services.report_detail_summary import summarize_detail_by_business_type
-        bt_rows = base.with_entities(
-            InOrder.business_type, Unit.name, func.count(InOrderItem.id),
-            func.sum(InOrderItem.quantity), func.sum(InOrderItem.amount),
-        ).group_by(InOrder.business_type, Unit.id, Unit.name).all()
-        summary.update(summarize_detail_by_business_type(bt_rows))
-        total = summary['count']
-    query = _sql_order_by(
-        base, _IN_DETAIL_SORT_MAP,
-        filters.get('sort_field'), filters.get('sort_order'),
-        (InOrder.date.desc(), InOrder.order_no.desc(), InOrderItem.id.desc()),
-        InOrderItem.id,
-    ).options(
-        joinedload(InOrderItem.in_order).joinedload(InOrder.supplier),
-        joinedload(InOrderItem.in_order).joinedload(InOrder.customer),
-        joinedload(InOrderItem.in_order).joinedload(InOrder.operator),
-        joinedload(InOrderItem.material).joinedload(Material.unit),
-    )
-    if filters.get('export') == 'excel':
-        items = _report_check_row_limit(query, REPORT_ROW_LIMIT, '入库明细导出').all()
-    else:
-        page = max(int(filters.get('page') or 1), 1)
-        page_size = max(int(filters.get('page_size') or 20), 1)
-        offset = (page - 1) * page_size
-        items = query.offset(offset).limit(page_size).all() if offset < total else []
-    rows = []
-    for item in items:
-        row = _in_detail_row(item)
-        if row is not None:
-            rows.append(row)
-    if not filters.get('include_prices', True):
-        from services.report_print_preview import visible_report_data
-        columns, rows = visible_report_data(columns, rows, include_prices=False)
-        summary.pop('amount', None)
-        summary.pop('net_amount', None)
-        for bt_row in summary.get('by_business_type') or ():
-            bt_row.pop('amount', None)
-    return columns, rows, summary, total
+    return _service_sql_paged_in_detail_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 from services.purchase_in_detail_query import (

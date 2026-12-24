@@ -133,3 +133,29 @@ def sync_purchase_orders_for_return_out_order(out_order):
             update_purchase_order_status(po)
             refreshed.append(po.id)
     return refreshed
+
+
+def _detail_unit_summary(base, item):
+    """入/出库明细报表共用的按单位分组计数、数量与金额 SQL 聚合。"""
+    from sqlalchemy import func
+    from models import Unit
+    from services.report_filters import _safe_float
+
+    groups = (
+        base.with_entities(
+            Unit.name,
+            func.count(item.id),
+            func.sum(item.quantity),
+            func.sum(item.amount),
+        )
+        .group_by(Unit.id, Unit.name)
+        .order_by(Unit.name, Unit.id)
+        .all()
+    )
+    totals = [{'unit': unit or '未设单位', 'quantity': _safe_float(qty)} for unit, _, qty, _ in groups]
+    return {
+        'count': sum(count for _, count, _, _ in groups),
+        'quantity': totals[0]['quantity'] if len(totals) == 1 else (None if totals else 0),
+        'unit_totals': totals,
+        'amount': sum(_safe_float(amount) for _, _, _, amount in groups),
+    }

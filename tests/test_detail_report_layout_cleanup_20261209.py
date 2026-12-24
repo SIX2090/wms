@@ -211,8 +211,14 @@ def test_in_detail_removes_purpose_while_out_detail_keeps_purpose():
     in_row_src = _func_source(APP_PY.parent / "services/in_detail_report.py", "_in_detail_row")
     assert "'purpose'" not in in_row_src
 
-    app_src = APP_PY.read_text(encoding="utf-8")
-    sort_seg = app_src[app_src.index("_IN_DETAIL_SORT_MAP = {"):app_src.index("_OUT_DETAIL_SORT_MAP = {")]
+    in_detail_src = (APP_PY.parent / "services/in_detail_report.py").read_text(encoding="utf-8")
+    in_detail_tree = ast.parse(in_detail_src)
+    sort_node = next(
+        node for node in in_detail_tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "_IN_DETAIL_SORT_MAP" for t in node.targets)
+    )
+    sort_seg = ast.get_source_segment(in_detail_src, sort_node) or ""
     assert "'purpose'" not in sort_seg
 
     # 出库/领料/其他出库明细仍保留「用途」列（表示物料用在哪个产品上）
