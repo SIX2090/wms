@@ -91,6 +91,32 @@ def _get(client, entity, **params):
     return client.get("/api/options/%s" % entity, query_string=params)
 
 
+def test_material_archive_stock_is_fresh_and_private():
+    client = _make_client()
+    user = User.query.one()
+    user.role = "warehouse"
+    mat = Material.query.filter_by(code="207004").one()
+    mat.unit = app_module.Unit(code="PCS", name="个")
+    db.session.commit()
+    params = dict(kw="207004", archive_stock=1)
+    response = _get(client, "material", **params)
+    item = response.get_json()["data"][0]
+    assert item["stock_text"] == "0 个"
+    assert response.cache_control.no_store
+    mat.stock = -1.125
+    db.session.commit()
+    refreshed = _get(client, "material", **params).get_json()
+    assert refreshed["cached"] and refreshed["data"][0]["stock_text"] == "-1.125 个"
+    assert "stock_text" not in _get(client, "material", kw="207004").get_json()["data"][0]
+    mat.status = "inactive"
+    user.role = "finance"
+    db.session.commit()
+    assert _get(client, "material_all", **params).get_json()["data"][0]["stock_text"] == "-1.125 个"
+    user.role = "purchase"
+    db.session.commit()
+    assert _get(client, "material_all", **params).status_code == 403
+
+
 def test_t1_material_item_exposes_spec_brand_fields():
     client = _make_client()
     j = _get(client, "material", kw="207004").get_json()

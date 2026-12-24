@@ -102,7 +102,7 @@
         return out;
     }
 
-    function getOptions(entity, kw, cb, offset) {
+    function getOptions(entity, kw, cb, offset, archiveStock) {
         offset = offset || 0;
         var p = pools[entity];
         function remoteResult(d) {
@@ -116,11 +116,12 @@
         }
         function remoteSearch() {
             ajax(API_BASE + encodeURIComponent(entity) + '?kw=' + encodeURIComponent(kw) +
-                 '&limit=' + MAX_ITEMS + (offset ? '&offset=' + offset : ''), remoteResult);
+                 '&limit=' + MAX_ITEMS + (offset ? '&offset=' + offset : '') +
+                 (archiveStock ? '&archive_stock=1' : ''), remoteResult);
         }
 
         // 远程模式（大数据集）：每次带关键词请求，服务端做拼音匹配
-        if (entity === 'contract_active' || (p && p.remote)) {
+        if (archiveStock || entity === 'contract_active' || (p && p.remote)) {
             remoteSearch();
             return;
         }
@@ -252,6 +253,7 @@
                (name && name !== main
                    ? '<span class="ks-rich-name">' + highlight(name, kw) + '</span>' : '') +
                inactiveTag +
+               (it.stock_text != null ? '<span class="ks-stock">全仓库存 ' + esc(it.stock_text) + '</span>' : '') +
                '</div>' +
                (extras.length
                    ? '<div class="ks-rich-sub">' + extras.join(' · ') + '</div>' : '') +
@@ -316,7 +318,7 @@
         var ticket = seq, kw = menu._ksKeyword, offset = menu._ksItems.length;
         menu._ksLoading = true;
         renderMore();
-        getOptions(input.getAttribute('data-ks'), kw, function (items, total, failed) {
+        getOptions(input._ksEntity, kw, function (items, total, failed) {
             if (ticket !== seq || !menuVisibleFor(input) || !input.isConnected || input.value !== menu._ksValue) return;
             menu._ksLoading = false;
             menu._ksFailed = failed || !items.length;
@@ -336,7 +338,7 @@
                 menu._ksTotal = Math.max(total, menu._ksItems.length);
             }
             renderMore();
-        }, offset);
+        }, offset, input.dataset.ksArchiveStock === '1');
     }
 
     function hideMenu() {
@@ -416,6 +418,7 @@
         var rawEntity = input.getAttribute('data-ks');
         var entity = (rawEntity === 'material' && input.getAttribute('data-ks-include-inactive') === '1')
             ? 'material_all' : rawEntity;
+        input._ksEntity = entity;
         var composing = false;   // 中文输入法组合态：期间不触发搜索、不劫持按键
 
         var doSearch = function (showAll) {
@@ -433,7 +436,7 @@
                 if ((input.value || '') !== inputValue) return;
                 ensureMenu();
                 renderMenu(input, items, kw, total, failed);
-            });
+            }, 0, input.dataset.ksArchiveStock === '1');
         };
 
         var debounced = debounce(function () { doSearch(false); }, DEBOUNCE_MS);
@@ -555,6 +558,7 @@
             '.ks-rich-line1{display:flex;gap:8px;align-items:baseline;min-width:0;',
             'white-space:nowrap;overflow:hidden}',
             '.ks-rich-name{color:#475569;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+            '.ks-stock{flex:none;margin-left:auto;color:#1d4ed8;font-weight:600;font-variant-numeric:tabular-nums}',
             '.ks-rich-sub{color:#94a3b8;font-size:12px;overflow:hidden;text-overflow:ellipsis;',
             'white-space:nowrap}',
             '.ks-empty{padding:10px;color:#94a3b8;text-align:center}',

@@ -366,6 +366,15 @@ def register_options_routes(app):
             message = '未知实体: %s' % entity
             return jsonify({'status': 'error', 'msg': message, 'message': message, 'data': []}), 404
 
+        archive_stock = entity in ('material', 'material_all') and request.args.get('archive_stock') == '1'
+        if archive_stock:
+            from flask_login import current_user
+            from utils import is_read_only_role
+            if not current_user.is_authenticated or not (
+                current_user.role in ('admin', 'warehouse') or is_read_only_role()
+            ):
+                return jsonify(status='error', msg='无权查看物料档案库存', data=[]), 403
+
         kw = (request.values.get('kw')
               or request.values.get('keyword')
               or request.values.get('q')
@@ -393,6 +402,17 @@ def register_options_routes(app):
             data = []
             for _s, item in scored[offset:offset + limit]:
                 data.append({k: v for k, v in item.items() if not k.startswith('_')})
+            if archive_stock and data:
+                # 与档案列表同口径。只补查当前页，库存不写入共享候选池。
+                from utils import format_quantity
+                material, unit = models.Material, models.Unit
+                rows = (material.query.with_entities(material.id, material.stock, unit.name)
+                        .outerjoin(unit, material.unit_id == unit.id)
+                        .filter(material.id.in_([row['id'] for row in data])))
+                stocks = {mid: (format_quantity(qty) + ' ' + (name or '')).strip()
+                          for mid, qty, name in rows if qty is not None}
+                for row in data:
+                    row['stock_text'] = stocks.get(row['id'], '—')
             response = jsonify({
                 'status': 'success',
                 'data': data,
@@ -403,7 +423,7 @@ def register_options_routes(app):
                 'cached': cached,
                 'pinyin': _HAS_PINYIN,
             })
-            if entity == 'contract_active':
+            if entity == 'contract_active' or archive_stock:
                 response.cache_control.no_store = True
             return response
         except Exception:
