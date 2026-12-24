@@ -65,8 +65,10 @@
         el('Label').textContent = (i+1) + ' / ' + entries.length + ' · ' +
             (item.kind === 'electronic' ? '电子回单' : '回单照片') + ' · ' + sourceName[item.source] +
             ' · ' + (item.created || '待归档');
+        if (item.carrier) el('Label').textContent = '旧运单 · ' + item.carrier + ' · ' +
+            (item.waybill || '未登记单号') + ' · ' + el('Label').textContent;
         image.src = item.url || ('data:' + item.mime + ';base64,' + item.content);
-        el('Download').href = item.url ? item.url + '?download=1' : image.src;
+        el('Download').href = item.url ? item.url + (item.url.includes('?') ? '&' : '?') + 'download=1' : image.src;
         el('Download').download = item.url ? '' : 'receipt-' + (i+1) + (item.mime === 'image/png' ? '.png' : '.jpg');
     }
     function show(files, action, notice) {
@@ -76,7 +78,7 @@
         display(0);
     }
     function busy(value) {
-        for (const id of ['Query','Upload','Save','Stored']) { if (el(id)) el(id).disabled = value; }
+        for (const id of ['Query','Upload','Save','Stored','History']) { if (el(id)) el(id).disabled = value; }
         dialog.querySelectorAll('[data-close]').forEach(b => {b.disabled = value;});
     }
     function label(files) {
@@ -107,6 +109,7 @@
         button.onclick = () => run(async () => {
             selected = button;
             stored = null;
+            el('History').hidden = true;
             el('Context').textContent = '';
             if (el('Query')) el('Query').hidden = button.dataset.kye !== '1';
             show([], '', '正在读取已归档回单…');
@@ -115,7 +118,9 @@
             if (data.version !== Number(button.dataset.version)) throw new Error('记录已更新，请刷新页面');
             stored = data;
             el('Context').textContent = [data.carrier,data.waybill,...data.notes.map(n => (n.number || '手工单')+' · '+n.customer)].join(' / ');
+            el('History').hidden = !data.history.length;
             if (data.files.length) show(data.files,'',label(data.files));
+            else if (data.history.length) el('History').onclick();
             else if (el('Query') && !el('Query').hidden && button.textContent.trim() !== '无查询权限') await query();
             else show([], '', '尚无归档，可手工上传照片。');
         });
@@ -128,7 +133,10 @@
     };
     image.onerror = () => { if (image.hasAttribute('src')) message.textContent = '图片无法读取，请核对归档或重新查询'; };
     if (el('Query')) el('Query').onclick = () => { if (stored) run(query); };
-    if (el('Stored')) el('Stored').onclick = () => { if (stored) show(stored.files,'',stored.files.length ? label(stored.files) : '尚无归档'); };
+    el('History').onclick = () => {
+        if (stored) show(stored.history, '', '历史回单 · 仅供追溯，不属于当前运单');
+    };
+    el('Stored').onclick = () => { if (stored) show(stored.files,'',stored.files.length ? label(stored.files) : '尚无归档'); };
     el('Zoom').onclick = () => zoom(el('Zoom').textContent === '放大');
     el('Prev').onclick = () => display(index-1);
     el('Next').onclick = () => display(index+1);

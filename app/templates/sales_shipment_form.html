@@ -74,6 +74,16 @@
       </label>
       <label class="col-sm-6 col-lg-3">物流签收时间<input type="datetime-local" class="form-control" name="signed_at" step="1" value="{{ row.signed_at.isoformat() if row and row.signed_at else '' }}"></label>
       <label class="col-sm-6 col-lg-3">物流签收<select name="signed" class="form-select"><option value="0">未签收</option><option value="1" {% if row and row.signed %}selected{% endif %}>已签收</option></select></label>
+      {% if row %}
+      <label class="col-12" id="waybillChange" hidden>承运方或单号已变更
+        <select class="form-select" id="waybillMode">
+          <option value="">请选择处理方式</option>
+          <option value="correct">同一承运方补录或更正单号，保留原记录</option>
+          {% if show_price %}<option value="replace">更换运单，清除原物流签收和实际运费，保存后重新核对</option>{% endif %}
+        </select>
+        {% if not show_price %}<small>价格关闭时仅可更正同一票的单号。更换运单请另行新增或联系管理员。</small>{% endif %}
+      </label>
+      {% endif %}
       <label class="col-sm-6 col-lg-3">备注<input class="form-control" name="remark" maxlength="500" value="{{ row.remark if row else '' }}"></label>
     </div>
   </div>

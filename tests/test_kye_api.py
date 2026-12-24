@@ -227,3 +227,53 @@ def test_kye_recheck_freight_before_paper_return(carrier):
     del row['receivableAmount']
     assert 'freight' not in api.query_kye_shipment(BILL, show_price=True)
     assert calls.count(FEE) == 3
+
+
+@pytest.mark.parametrize('mode', ['history', 'route_error', 'time', 'node_time', 'no_flag'])
+def test_kye_contradiction_blocks_fee(carrier, monkeypatch, mode):
+    api, calls, replies = carrier
+    base = replies[BASE]['data']['esWaybills'][0]
+    base.update(operateEndTime='2026-12-12 11:11:12')
+    if mode in ('time', 'node_time'):
+        base.update(operateEndTime='2026-12-10 11:11:12')
+        if mode == 'time':
+            replies[ROUTE]['data']['esWaybill'][0]['receiveDate'] = '2026-12-12 11:11:12'
+    else:
+        base.update(ecWaybillNumber='KY7777777')
+    if mode == 'route_error':
+        replies[ROUTE] = dict(code=10010)
+    if mode == 'no_flag':
+        monkeypatch.delenv('WMS_KYE_PLATFORM_FLAG')
+    result = api.query_kye_shipment(BILL, show_price=True, confirmed=True)
+    assert not {'signed', 'signed_at', 'freight'}.intersection(result)
+    assert FEE not in calls and '核实' in ''.join(result['warnings'])
+
+
+def test_kye_empty_history_tracking_only(carrier):
+    api, calls, replies = carrier
+    replies[BASE]['data'].update(rowTotal=0, pageTotal=0, esWaybills=[])
+    result = api.query_kye_shipment(BILL, show_price=True)
+    assert result['tracking'] and 'signed' not in result and FEE not in calls
+    replies[BASE]['data'].update(rowTotal=2, pageTotal=1)
+    with pytest.raises(api.KyeError):
+        api.query_kye_shipment(BILL, show_price=True)
+    assert calls.count(ROUTE) == 1
+
+
+def test_kye_route_diagnostics(carrier):
+    api, calls, replies = carrier
+    replies[ROUTE] = dict(code=10010, msg='sensitive')
+    warnings = str(api.query_kye_shipment(BILL, show_price=False)['warnings'])
+    assert '10010' in warnings and '无查询权限' not in warnings and 'sensitive' not in warnings
+    replies[ROUTE] = dict(code=10000, data=dict(notFindWaybillNumbers=[BILL]))
+    assert '没有轨迹' in str(api.query_kye_shipment(BILL, show_price=False)['warnings'])
+
+
+def test_query_kye_tracking(carrier):
+    api, calls, replies = carrier
+    replies[ROUTE]['data']['esWaybill'][0]['returnFlag'] = '10'
+    data = api.query_kye_tracking(BILL)
+    assert calls == ['token', ROUTE] and data['tracking']
+    assert '退回' in str(data['warnings']) and not {'signed', 'signed_at', 'freight'}.intersection(data)
+    replies[ROUTE]['data']['esWaybill'][0]['waybillNumber'] = 'KY7654321'
+    assert not api.query_kye_tracking(BILL)['tracking']

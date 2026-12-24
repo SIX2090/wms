@@ -35,6 +35,14 @@ class KyeError(Exception):
     """只向用户返回本地提示，禁止转发请求、密钥或平台错误正文。"""
 
 
+class KyeDateError(KyeError):
+    pass
+
+
+class KyeTimeout(KyeError):
+    pass
+
+
 class KyePermissionError(KyeError):
     pass
 
@@ -54,7 +62,7 @@ def _post(path, headers, body, limit):
                     raw.extend(chunk)
                 result = json.loads(raw, parse_float=Decimal)
     except requests.Timeout:
-        raise KyeError('跨越查询超时，请重试') from None
+        raise KyeTimeout('跨越查询超时，请重试') from None
     except (requests.RequestException, ValueError, RecursionError):
         raise KyeError('跨越连接失败或响应异常，请稍后重试') from None
     if not isinstance(result, dict):
@@ -112,7 +120,7 @@ class _Client:
             if status == code and result.get('success') is not False:
                 return result.get('data')
             if status in {'10108', '10010'}:
-                raise KyePermissionError(f'无查询权限（{status}），请核对应用授权和运单所属渠道')
+                raise KyePermissionError(f'查询未成功（{status}），请核对应用授权和运单所属渠道')
             raise KyeError('跨越未接受请求，请核对客户编码、运单号和接口订阅状态')
 
 
@@ -168,8 +176,10 @@ def _contact_fields(base):
 
 
 def query_kye_history(start, end, page):
-    if not 0 <= (end - start).days <= 6:
-        raise KyeError('每次请选择不超过七天的寄件日期')
+    if start > end:
+        raise KyeDateError('寄件开始日期不能晚于结束日期')
+    if (end - start).days > 6:
+        raise KyeDateError('寄件日期含首尾最多七天')
     client = _Client()
     size = 20
     data = _object(client._call('open.api.openCommon.queryWaybillInfo', dict(
@@ -192,6 +202,27 @@ def query_kye_history(start, end, page):
     return dict(rows=rows, total=total, page=page, page_size=size, total_pages=pages, sandbox=client.env == 'sandbox')
 
 
+def _returned(row):
+    return str(row.get('returnFlag')) == '10' or bool(_text(row.get('ecWaybillNumber')))
+
+
+def query_kye_tracking(bill):
+    """历史超时后只展示单号严格匹配的轨迹，不推断签收或费用。"""
+    return _tracking_only(_Client(), bill, '历史运单查询超时')
+
+
+def _tracking_only(client, bill, reason):
+    order = dict(waybill=bill, warnings=[reason + '，请人工核实签收和费用。'],
+                 tracking=[], sandbox=client.env == 'sandbox')
+    if client.flag:
+        if _read_route(client, bill, order, set()):
+            order['warnings'].append('该单有退回记录，请到跨越核实后手工登记。')
+        order.pop('signed', None)
+    else:
+        order['warnings'].append('未配置 platformFlag，暂不能查询轨迹。')
+    return order
+
+
 def query_kye_shipment(bill, *, show_price, confirmed=False):
     client = _Client()
     warnings = []
@@ -199,6 +230,9 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
     try:
         result = _object(client._call('open.api.openCommon.queryWaybillInfo',
                                       dict(waybillNumber=bill, page=1, pageSize=10)))
+        if (str(result.get('rowTotal')) == '0' and str(result.get('pageTotal')) in ('0', '1')
+                and result.get('esWaybills') == []):
+            return _tracking_only(client, bill, '历史记录中未找到该单')
         if str(result.get('rowTotal')) != '1' or str(result.get('pageTotal')) != '1':
             raise KyeError('未查到唯一匹配的跨越运单')
         base = _match(result.get('esWaybills'), bill)
@@ -210,11 +244,30 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
         if base and key not in order:
             warnings.append(label + '地址不完整，请手工核对。')
     stamp = _date(base.get('operateEndTime'))
-    if stamp:
-        order.update(signed='1', signed_at=stamp)
-    if not client.flag:
+    stamps = {stamp} if stamp else set()
+    returned = _returned(base)
+    if client.flag:
+        returned = _read_route(client, bill, order, stamps) or returned
+    else:
         warnings.append('未配置 platformFlag，暂不能查询轨迹' + ('及费用。' if show_price else '。'))
+    if returned or len(stamps) > 1:
+        order.pop('signed', None)
+        warnings.append(('该单有退回记录' if returned else '签收时间不一致') + '，请到跨越核实后手工登记。')
         return order
+    if stamps:
+        order.update(signed='1', signed_at=stamps.pop())
+    if show_price and client.flag:
+        if not (order.get('signed') or confirmed):
+            warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
+        else:
+            try:
+                order['freight'] = _freight(client, bill, order)
+            except KyeError:
+                warnings.append('未获取到唯一有效的实收费用，请核对账单及接口授权。')
+    return order
+
+
+def _read_route(client, bill, order, stamps):
     returned = False
     try:
         data = _object(client._call('open.api.openCommon.queryPublicRoute', dict(
@@ -222,9 +275,9 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
         if bill in (data.get('notFindWaybillNumbers') or []):
             raise KyeError('该运单没有轨迹')
         route = _match(data.get('esWaybill'), bill)
-        returned = str(route.get('returnFlag')) == '10' or bool(_text(route.get('ecWaybillNumber')))
+        returned = _returned(route)
         if _date(route.get('receiveDate')):
-            order.update(signed='1', signed_at=_date(route.get('receiveDate')))
+            stamps.add(_date(route.get('receiveDate')))
         events = route.get('exteriorRouteList')
         if not isinstance(events, list) or not events:
             raise KyeError('暂无轨迹')
@@ -236,24 +289,11 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
             if str(_object(event).get('id')) == '100':
                 order['signed'] = '1'
                 if _date(event.get('uploadDate')):
-                    order.setdefault('signed_at', _date(event.get('uploadDate')))
+                    stamps.add(_date(event.get('uploadDate')))
         order['tracking'].sort(reverse=True)
-    except KyePermissionError as exc:
-        warnings.append('轨迹' + str(exc))
-    except KyeError:
-        warnings.append('未获取到轨迹，请核对轨迹接口授权或稍后重试。')
-    if returned:
-        order.pop('signed', None)
-        order.pop('signed_at', None)
-        warnings.append('该单有退回记录，请到跨越核实后手工登记。')
-    elif show_price and not (order.get('signed') or confirmed):
-        warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
-    elif show_price:
-        try:
-            order['freight'] = _freight(client, bill, order)
-        except KyeError:
-            warnings.append('未获取到唯一有效的实收费用，请核对账单及接口授权。')
-    return order
+    except KyeError as exc:
+        order['warnings'].append('轨迹查询：' + str(exc))
+    return returned
 
 
 def _receipt_file(item):

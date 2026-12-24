@@ -19,6 +19,13 @@ from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
 
 
+KYE_NAMES = ('跨越速运', '跨越', '跨越物流')
+
+
+def _carrier_name(value):
+    return KYE_NAMES[0] if value in KYE_NAMES else value
+
+
 class HistoryQuery(BaseModel):
     model_config = ConfigDict(extra='forbid')
     start: date
@@ -52,6 +59,7 @@ class ShipmentInput(BaseModel):
     signed: bool = False
     signed_at: datetime | None = None
     confirm_change: bool = False
+    correct_waybill: bool = False
     remark: str = Field('', max_length=500)
     notes: list[ShipmentNoteInput] = Field(min_length=1, max_length=200)
 
@@ -253,6 +261,8 @@ def register_sales_shipment_routes(app):
             result = kye_api.query_kye_history(query.start, query.end, query.page)
         except ValidationError:
             return jsonify(status='error', msg='请核对寄件日期及页码'), 400
+        except kye_api.KyeDateError as exc:
+            return jsonify(status='error', msg=str(exc)), 400
         except kye_api.KyeError as exc:
             return jsonify(status='error', msg=str(exc)), 502
         response = jsonify(status='success', data=result)
@@ -278,10 +288,12 @@ def register_sales_shipment_routes(app):
                 result = kye_api.query_kye_receipts(bill)
             else:
                 saved = db.session.get(SalesShipment, query.shipment_id) if query.shipment_id else None
-                confirmed = saved and saved.signed and saved.waybill == bill and saved.carrier in (
-                    '跨越', '跨越速运', '跨越物流')
-                result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled(),
-                                                    **({'confirmed': True} if confirmed else {}))
+                confirmed = saved and saved.signed and saved.waybill == bill and saved.carrier in KYE_NAMES
+                try:
+                    result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled(),
+                                                        **({'confirmed': True} if confirmed else {}))
+                except kye_api.KyeTimeout:
+                    result = kye_api.query_kye_tracking(bill)
         except kye_api.KyeError as exc:
             app.logger.warning('跨越速运查询失败，操作类型=%s', query.action)
             return jsonify(status='error', msg=str(exc)), 502
@@ -309,8 +321,20 @@ def register_sales_shipment_routes(app):
             else:
                 row = SalesShipment(request_key=data.key)
                 db.session.add(row)
-            changed = data.id and (row.carrier, row.waybill) != (data.carrier, data.waybill.upper() or None)
+            carrier = _carrier_name(data.carrier)
+            bill = data.waybill.upper() or None
+            same_carrier = _carrier_name(row.carrier) == carrier
+            changed = data.id and (not same_carrier or (row.waybill or '').upper() != (bill or ''))
             if changed:
+                if data.correct_waybill and (not same_carrier or not bill):
+                    raise ValueError('仅同一承运方补录或更正单号时可保留原单信息')
+                if not data.correct_waybill:
+                    if not price_dimension_enabled():
+                        raise ValueError('价格关闭时不能替换原运单，请另建发货记录或联系管理员核对')
+                    # 旧客户端也可能提交原单的完整表头。新票保存后再独立核对签收与费用。
+                    data.signed = False
+                    data.signed_at = None
+                    data.freight = None
                 linked = [f for f in row.receipts if f.active]
                 if linked and not data.confirm_change:
                     db.session.rollback()
@@ -319,28 +343,39 @@ def register_sales_shipment_routes(app):
                     attachment.active = None
             row.operator_id = current_user.id
             row.shipped_on = data.shipped_on
-            row.carrier = data.carrier
-            row.waybill = data.waybill.upper() or None
+            if not data.id or changed:
+                row.carrier = carrier
+                row.waybill = bill
             row.origin = data.origin
             if 'freight' in data.model_fields_set:
                 row.freight = data.freight
             row.payment = data.payment
-            if data.signed_at and (data.signed_at.tzinfo or data.signed_at > datetime.now()
-                                   or data.signed_at.date() < data.shipped_on or not data.signed):
-                raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
-            if not data.signed or changed or 'signed_at' in data.model_fields_set:
+            if not data.signed or 'signed_at' in data.model_fields_set:
                 row.signed_at = data.signed_at
             row.signed = data.signed
+            stamp = row.signed_at
+            if stamp and (stamp.tzinfo or stamp > datetime.now()
+                          or stamp.date() < row.shipped_on or not row.signed):
+                raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
             row.remark = data.remark
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
             if any(n.returned_on and not data.shipped_on <= n.returned_on <= date.today() for n in data.notes):
                 raise ValueError('签回日期不能早于发货日期或晚于今天')
+            # 新写入使用统一名称，旧票不自动改名。拿到写锁后再检查历史别名。
+            if bill and carrier in KYE_NAMES and (not data.id or changed):
+                duplicate = SalesShipment.query.filter(
+                    SalesShipment.id != row.id, SalesShipment.carrier.in_(KYE_NAMES),
+                    db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first()
+                if duplicate:
+                    db.session.rollback()
+                    return jsonify(status='error', msg='该跨越运单已登记，请核对原记录'), 409
             row.notes = _checked_notes(data.notes, row.notes)
             action = '修改' if data.id else '新增'
             db.session.add(OperationLog(user_id=current_user.id, target_type='sales_shipment',
                 target_id=row.id, operation_type=action, ip_address=request.remote_addr,
                 operation_content=f'{action}发货信息 #{row.id}，{len(row.notes)} 张送货单，'
                                   f'已签回 {sum(bool(n.returned_on) for n in row.notes)} 张'
+                                  + (('，更正单号' if data.correct_waybill else '，更换运单') if changed else '')
                                   + (f'，换单保留 {len(linked)} 份原附件' if changed else '')))
             saved_id = row.id
             db.session.commit()

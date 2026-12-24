@@ -4,11 +4,13 @@
     <button type="button" data-close class="btn-close" aria-label="关闭"></button>
   </div>
   <div class="text-break mb-2" id="receiptContext"></div>
-  {% if can_write %}<div class="d-flex flex-wrap gap-2 mb-2">
+  <div class="d-flex flex-wrap gap-2 mb-2">
     <button class="btn btn-outline-primary btn-sm" type="button" id="receiptStored">已归档</button>
-    <button class="btn btn-outline-primary btn-sm" type="button" id="receiptQuery">重新查询跨越</button>
+    <button class="btn btn-outline-secondary btn-sm" type="button" id="receiptHistory" hidden>历史回单</button>
+    {% if can_write %}<button class="btn btn-outline-primary btn-sm" type="button" id="receiptQuery">重新查询跨越</button>
     <label class="btn btn-outline-primary btn-sm mb-0">上传照片<input id="receiptUpload" type="file" class="visually-hidden" accept="image/jpeg,image/png" multiple></label>
-  </div>{% endif %}
+    {% endif %}
+  </div>
   <div id="receiptMessage" class="mb-2" role="status"></div>
   <section id="receiptViewer" hidden>
     <div class="d-flex gap-2 align-items-center flex-wrap mb-2">

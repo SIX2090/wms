@@ -39,7 +39,11 @@ def _listing(row):
                 notes=[dict(number=n.number, customer=n.customer) for n in row.notes],
                 files=[dict(url=url_for('shipment_receipt_file', id=row.id, file_id=f.id),
                             kind=f.kind, source=f.source, created=f.created_at.strftime('%Y-%m-%d %H:%M'))
-                       for f in row.receipts if f.active])
+                       for f in row.receipts if f.active],
+                history=[dict(url=url_for('shipment_receipt_file', id=row.id, file_id=f.id, history=1),
+                              carrier=f.carrier, waybill=f.waybill, kind=f.kind, source=f.source,
+                              created=f.created_at.strftime('%Y-%m-%d %H:%M'))
+                         for f in row.receipts if f.active is None])
 
 
 def register_shipment_receipts(app):
@@ -104,7 +108,8 @@ def register_shipment_receipts(app):
     @login_required
     @require_role('warehouse', 'sales', 'finance')
     def shipment_receipt_file(id, file_id):
-        attachment = ShipmentReceipt.query.filter_by(id=file_id, shipment_id=id, active=True).first_or_404()
+        active = None if request.args.get('history') == '1' else True
+        attachment = ShipmentReceipt.query.filter_by(id=file_id, shipment_id=id, active=active).first_or_404()
         try:
             raw = receipt_bytes(attachment)
         except (OSError, ValueError):

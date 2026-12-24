@@ -82,9 +82,9 @@
           </td>
           <td data-column-key="returned" class="text-wrap">{% if complete %}{{ days|max }}{% elif days %}<button type="button" class="btn btn-link btn-sm p-0" data-notes="{{ row.id }}">查看明细</button>{% else %}—{% endif %}</td>
           <td data-column-key="photos">
-            {% if can_write or attached %}<button class="btn btn-sm btn-outline-primary" type="button" data-open-receipts="{{ url_for('shipment_receipts',id=row.id) }}" data-version="{{ row.version }}" data-kye="{{ 1 if kye and can_write else 0 }}">{% endif %}
-            {% if photos %}查看 {{ photos|length }} 张{% elif attached %}查看电子回单{% elif not can_write %}0 张{% elif kye %}查回单{% else %}上传照片{% endif %}
-            {% if can_write or attached %}</button>{% endif %}
+            {% if can_write or row.receipts %}<button class="btn btn-sm btn-outline-primary" type="button" data-open-receipts="{{ url_for('shipment_receipts',id=row.id) }}" data-version="{{ row.version }}" data-kye="{{ 1 if kye and can_write else 0 }}">{% endif %}
+            {% if photos %}查看 {{ photos|length }} 张{% elif attached %}查看电子回单{% elif row.receipts %}历史回单{% elif not can_write %}0 张{% elif kye %}查回单{% else %}上传照片{% endif %}
+            {% if can_write or row.receipts %}</button>{% endif %}
           </td>
           <td data-column-key="origin" class="text-wrap text-break">{{ row.origin }}</td>
           <td data-column-key="destination" class="text-wrap text-break">{{ notes|map(attribute='destination')|unique|join('、') }}</td>

@@ -148,18 +148,20 @@ def test_workspace_submitters_mark_original_forms_without_marking_search_or_list
 
 def test_shipping_toolbar_locks_external_form_submitter_and_restores_it_on_rejection():
     src = (SCRIPTS / 'pages/sales-shipment.js').read_text(encoding='utf-8')
+    identity = src[src.index('const bill ='):src.index('let importedBill =')]
     callback = src[src.index('form.onsubmit ='):src.rindex('})();')]
     _script_test(r"""
 const button={type:'submit',disabled:false},error={},requests=[];
 const form={dataset:{save:'/shipment'},querySelector:()=>null,elements:[button]};
 for(const key of ['signed','shipped_on','carrier','origin','waybill','payment','remark']){
-    form.elements[key]={value:''};
+    form.elements[key]={value:'',defaultValue:''};
 }
+const names={kye:'跨越速运'};
 const byId=()=>error, rows={rows:[{dataset:{}}]},field=()=>({value:''});
 const sourceRestorePending=false,cancelLookup=()=>{};
 const WMS={api:{post:(_,data)=>new Promise((resolve,reject)=>requests.push({data,resolve,reject}))}};
 let pending=null;
-""" + callback + r"""
+""" + identity + callback + r"""
 (async()=>{
     const event={preventDefault(){},submitter:button};
     const first=form.onsubmit(event);

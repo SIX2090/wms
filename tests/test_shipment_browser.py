@@ -76,3 +76,44 @@ const make = (address, visible, waybill) => ({
     }}, 'isolated-test');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """], cwd=ROOT, check=True)
+
+def test_shipment_history_discards_old_page():
+    subprocess.run(['node', '-e', """
+const assert = require('node:assert/strict');
+const js = require('fs').readFileSync('app/static/js/pages/sales-shipment.js','utf8');
+const code = js.slice(js.indexOf('const historyPicker ='),js.indexOf('const manualNoteNames'));
+const nodes = {};
+const byId = id => nodes[id] ||= {
+    value:'2026-12-24',rows:[], open:true, dataset:{url:'/sales/shipments/kye/history'},
+    addEventListener(name,fn){this['on'+name]=fn;},
+    append(item){this.rows.push(item);},replaceChildren(){this.rows=[];}
+};
+const document = {createElement(){return {};}};
+let resolve;
+const WMS = {api:{post:()=>new Promise(done=>{resolve=done;})}};
+require('node:vm').runInNewContext(code, {byId, document, WMS});
+(async()=>{
+    const result = {page:1,total:21,total_pages:2,rows:[{waybill:'KY1234567'}]};
+    const rows = byId('historyRows');
+    const search = byId('historySearch');
+    const first = search.onclick();
+    resolve(result);
+    await first;
+    assert.equal(rows.rows.length,1);
+    byId('historyStart').value = '2026-12-22';
+    byId('historyStart').oninput?.();
+    assert.equal(rows.rows.length,0);
+    assert.equal(byId('historyNext').disabled,true);
+    const second = search.onclick();
+    byId('historyEnd').value = '2026-12-23';
+    byId('historyEnd').onchange?.();
+    resolve(result);
+    await second;
+    assert.equal(rows.rows.length,0);
+    const third = search.onclick();
+    byId('historyPicker').onclose();
+    resolve(result);
+    await third;
+    assert.equal(rows.rows.length,0);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""], cwd=ROOT, check=True)

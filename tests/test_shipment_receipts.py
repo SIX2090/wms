@@ -265,3 +265,125 @@ def test_shipment_electronic_only_and_changed_bill(trip, monkeypatch):
     rejected = c.post(path, json=dict(payload, version=changed['version']))
     assert rejected.status_code == 400 and '不匹配' in rejected.json['msg']
     assert not c.get(path).json['data']['files']
+
+@pytest.mark.parametrize('alias', ['跨越物流', '跨越'])
+def test_kye_identity(trip, alias):
+    from models import SalesShipment
+    clients, doc, path = trip
+    c = clients('warehouse')
+    with w.app.app_context():
+        original = w.db.session.get(SalesShipment, doc['id'])
+        original.carrier = '跨越物流'
+        w.db.session.commit()
+        doc['version'] = original.version
+    other = dict(doc, id=None, key=uuid4().hex, carrier='跨越速运', waybill=doc['waybill'].lower())
+    assert c.post(URL+'/save', json=other).status_code == 409
+    assert c.post(URL+'/save', json=dict(doc, carrier=alias)).status_code == 200
+    assert c.post(URL+'/save', json=dict(other, carrier=alias)).status_code == 409
+    with w.app.app_context():
+        assert SalesShipment.query.count() == 1
+        row = w.db.session.get(SalesShipment, doc['id'])
+        assert row.signed and str(row.freight) == '913.47'
+
+
+def test_replacement_and_old_photos(trip):
+    from models import SalesShipment
+    clients, doc, path = trip
+    c = clients('sales')
+    payload = dict(action='upload', version=1, files=[dict(content=picture())])
+    data = c.post(path, json=payload).json['data']
+    doc.update(version=data['version'], waybill='KY987652221', confirm_change=True)
+    assert c.post(URL+'/save', json=doc).status_code == 200
+    with w.app.app_context():
+        row = w.db.session.get(SalesShipment, doc['id'])
+        assert not row.signed and row.signed_at is None and row.freight is None
+        assert any(n.returned_on for n in row.notes)
+    assert c.get(data['files'][0]['url']).status_code == 404
+    current = clients('finance').get(path).json['data']
+    assert current['files'] == []
+    old, = current['history']
+    assert old['waybill'] == 'KY1234567890'
+    assert b64encode(clients('finance').get(old['url']+'&download=1').data).decode() == picture()
+    assert clients('purchase').get(old['url'], headers={'Accept':'application/json'}).status_code == 403
+    assert c.get(old['url'].replace(path, URL+'/999/receipts')).status_code == 404
+    assert soup(clients('finance').get(URL)).select_one('[data-open-receipts]')
+
+
+def test_legacy_photos_separate(trip):
+    clients, doc, path = trip
+    c = clients('warehouse')
+    payload = dict(action='upload', version=1, files=[dict(content=picture())])
+    data = c.post(path, json=payload).json['data']
+    doc.update(version=data['version'], waybill='KY987652221', confirm_change=True)
+    assert c.post(URL+'/save', json=doc).status_code == 200
+    assert c.get(path).json['data'].get('history'), '缺少历史回单入口'
+
+
+def test_hidden_price_replacement_and_correction(trip):
+    from models import SalesShipment
+    clients, doc, path = trip
+    c = clients('warehouse')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    doc.pop('freight')
+    doc.update(waybill='KY999999000')
+    for opts in [{}, dict(carrier='货拉拉', correct_waybill=True)]:
+        response = c.post(URL+'/save', json=dict(doc, **opts))
+        assert response.status_code == 400 and b'913.47' not in response.data
+    assert c.post(URL+'/save', json=dict(doc, correct_waybill=True)).status_code == 200
+    with w.app.app_context():
+        row = w.db.session.get(SalesShipment, doc['id'])
+        assert row.signed and row.signed_at and str(row.freight) == '913.47'
+
+
+def test_omitted_signoff_time(trip):
+    clients, doc, path = trip
+    doc.pop('signed_at')
+    for note in doc['notes']:
+        note['returned_on'] = None
+    doc['shipped_on'] = (date.today() + timedelta(days=1)).isoformat()
+    c = clients('warehouse')
+    assert c.post(URL+'/save', json=doc).status_code == 400
+    assert c.get(path).json['data']['version'] == 1
+    assert c.post(URL+'/save', json=dict(doc, signed=False)).status_code == 200
+
+
+@pytest.mark.parametrize('days,phrase', [(-1,'晚于'), (7,'七天')])
+def test_history_range_input(trip, monkeypatch, days, phrase):
+    from services import runtime_status
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: False)
+    clients, doc, path = trip
+    query = dict(start=doc['shipped_on'], end=(date.today()+timedelta(days=days)).isoformat())
+    r = clients('sales').post(URL+'/kye/history', json=query)
+    assert r.status_code == 400 and phrase in r.json['msg']
+
+
+def test_timeout_tracking_only(trip, monkeypatch):
+    from services import runtime_status, kye_api
+    from tests.test_kye_api import BASE, ROUTE, BILL
+    import requests
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: False)
+    for k in ['APP_KEY','APP_SECRET','PLATFORM_FLAG','CUSTOMER_CODE']:
+        monkeypatch.setenv('WMS_KYE_'+k, 'fixture')
+    monkeypatch.setenv('WMS_KYE_ENV','sandbox')
+    monkeypatch.setattr(kye_api._Client, '_token', lambda *args: 'fixture')
+    calls = []
+
+    def post(session, url, **kw):
+        method = kw['headers']['method']
+        calls.append(method)
+        if method == BASE:
+            raise requests.Timeout('private')
+        assert method == ROUTE
+        r = requests.Response()
+        r.status_code = 200
+        r._content = ('{"code":10000,"data":{"esWaybill":[{"waybillNumber":"' + BILL +
+                      '","exteriorRouteList":[{"id":100,"routeStep":"signed"}]}]}}').encode()
+        r._content_consumed = True
+        return r
+
+    monkeypatch.setattr(requests.Session, 'post', post)
+    r = trip[0]('sales').post(URL+'/kye',json=dict(waybill=BILL))
+    assert r.status_code == 200 and calls == [BASE, ROUTE]
+    assert r.json['data']['tracking'] and 'signed' not in r.json['data'] and b'private' not in r.data

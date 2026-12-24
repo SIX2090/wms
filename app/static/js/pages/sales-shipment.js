@@ -158,6 +158,19 @@
     const receipts = byId('kyeReceipts');
     const files = byId('kyeFiles');
     const bill = () => form.elements.waybill.value.trim().toUpperCase();
+    const carrierKey = value => ['跨越', '跨越速运', '跨越物流'].includes(value.trim()) ? names.kye : value.trim();
+    const originalCarrier = carrierKey(form.elements.carrier.defaultValue);
+    const originalBill = form.elements.waybill.defaultValue.trim().toUpperCase();
+    const changeMode = byId('waybillMode');
+    function checkIdentity(reset = false) {
+        if (!form.dataset.id) return false;
+        const sameCarrier = carrierKey(form.elements.carrier.value) === originalCarrier;
+        const changed = !sameCarrier || bill() !== originalBill;
+        byId('waybillChange').hidden = !changed;
+        if (reset || !changed) changeMode.value = '';
+        changeMode.querySelector('[value="correct"]').disabled = !sameCarrier || !bill();
+        return changed;
+    }
     let importedBill = '';
     let lookupVersion = 0;
     let receiptVersion = 0;
@@ -168,6 +181,7 @@
     for (const input of [form.elements.waybill, form.elements.carrier]) {
         input.addEventListener('input', () => {
             cancelLookup();
+            checkIdentity(true);
             platformTip('');
         });
     }
@@ -341,6 +355,7 @@
                 if (item.input === form.elements.freight) importedBill = order.waybill.toUpperCase();
             }
             if (form.elements.signed.value !== '1') form.elements.signed_at.value = '';
+            checkIdentity(true);
             preview.close();
             platformTip('请核对物流单号、地址及运费，确认后点击「保存发货信息」。');
         };
@@ -354,20 +369,42 @@
     const historyPicker = byId('historyPicker');
     let historyPage = 1;
     let historyVersion = 0;
+    const historyStart = byId('historyStart');
+    const historyEnd = byId('historyEnd');
+    function resetHistory() {
+        historyVersion++;
+        historyPage = 1;
+        byId('historyRows').replaceChildren();
+        byId('historyPrev').disabled = byId('historyNext').disabled = true;
+        byId('historyStatus').textContent = '每次最多查询七天，请点击查询。';
+    }
+    for (const date of [historyStart, historyEnd]) {
+        date.addEventListener('input', resetHistory);
+        date.addEventListener('change', resetHistory);
+    }
     async function searchHistory(page) {
         const seq = ++historyVersion;
+        const start = historyStart.value, end = historyEnd.value;
+        const current = () => seq === historyVersion && historyPicker.open &&
+            start === historyStart.value && end === historyEnd.value;
         const status = byId('historyStatus');
         const list = byId('historyRows');
         const prev = byId('historyPrev');
         const next = byId('historyNext');
         prev.disabled = next.disabled = true;
         list.replaceChildren();
+        if (!start || !end) {
+            status.textContent = '请选择完整的寄件日期范围';
+            return;
+        }
+        if (start > end || Date.parse(end) - Date.parse(start) > 6 * 86400000) {
+            status.textContent = start > end ? '寄件开始日期不能晚于结束日期' : '寄件日期含首尾最多七天';
+            return;
+        }
         status.textContent = '查询中…';
         try {
-            const result = await WMS.api.post(byId('kyeHistory').dataset.url, {
-                start:byId('historyStart').value, end:byId('historyEnd').value, page
-            },{handlesErrors:true});
-            if (seq !== historyVersion) return;
+            const result = await WMS.api.post(byId('kyeHistory').dataset.url, {start, end, page}, {handlesErrors:true});
+            if (!current()) return;
             historyPage = result.page;
             status.textContent = result.total ? '共 ' + result.total + ' 张 · 第 ' + page + ' / ' + result.total_pages + ' 页' : '暂无记录';
             prev.disabled = page <= 1;
@@ -378,18 +415,19 @@
                 pick.type = 'button';
                 pick.textContent = [item.pickup,item.waybill,item.destination].filter(Boolean).join(' · ');
                 pick.onclick = () => {
+                    if (!current()) return;
                     historyPicker.close();
                     showOrder(names.kye, {...item,tracking:[],warnings:[],sandbox:result.sandbox},true);
                 };
                 list.append(pick);
             }
         } catch (error) {
-            if (seq === historyVersion) status.textContent = error.message || '查询失败，可继续手工输入单号';
+            if (current()) status.textContent = error.message || '查询失败，可继续手工输入单号';
         }
     }
     byId('kyeHistory').onclick = () => historyPicker.showModal();
     byId('closeHistory').onclick = () => historyPicker.close();
-    historyPicker.onclose = () => {historyVersion++;};
+    historyPicker.onclose = resetHistory;
     byId('historySearch').onclick = () => searchHistory(1);
     byId('historyPrev').onclick = () => searchHistory(historyPage-1);
     byId('historyNext').onclick = () => searchHistory(historyPage+1);
@@ -508,10 +546,18 @@
             data[key] = form.elements[key].value;
         }
         data.signed_at = form.elements.signed_at?.value || null;
-        if (Number(form.dataset.attachments) && (data.carrier.trim() !== form.elements.carrier.defaultValue ||
-                data.waybill.trim().toUpperCase() !== form.elements.waybill.defaultValue)) {
-            data.confirm_change = window.confirm('更换承运方或单号后，原有 ' + form.dataset.attachments +
-                ' 份附件将保留为历史记录，不会带入新运单。确认更换？');
+        if (checkIdentity()) {
+            if (!changeMode.value) {
+                error.textContent = '请选择更正原单号或更换运单。';
+                changeMode.focus();
+                return;
+            }
+            data.correct_waybill = changeMode.value === 'correct';
+            const warning = data.correct_waybill ? '确认是同一票货物，仅补录或更正单号并保留签收及费用？' :
+                '更换后会清除这条记录的原物流签收和实际运费。新票请保存后再核对，需保留原账请另行新增。确认更换？';
+            const attachments = Number(form.dataset.attachments) ?
+                '原有 ' + form.dataset.attachments + ' 份附件将转入历史回单。' : '';
+            data.confirm_change = window.confirm(attachments + warning);
             if (!data.confirm_change) return;
         }
         if (form.elements.freight) data.freight = form.elements.freight.value || null;
