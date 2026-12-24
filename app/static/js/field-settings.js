@@ -96,6 +96,7 @@
                 (table.dataset.wmsColumnContext === 'master' && ['id','code','name'].includes(key));
             var required = th.dataset.fieldSettingsRequired === 'true';
             return { key: key, label: label, defaultLabel: label, selection: hasOnlyCheckbox, defaultIndex: Number(th.dataset.wmsDefaultColumnIndex),
+                initiallyHidden: !required && th.dataset.initiallyHidden === 'true',
                 unavailable: th.dataset.fieldSettingsExcluded === 'true' ||
                     (table.dataset.quantityOnly === '1' && (key === 'price' || key === 'amount')) ||
                     (table.dataset.hideSalesBrand !== undefined && key === 'brand'),
@@ -121,11 +122,15 @@
     }
 
     function readState(table, columns) {
-        var fallback = { order: columns.map(function(c) { return c.key; }), hidden: [], labels: {} };
+        var fallback = { order: columns.map(function(c) { return c.key; }), hidden: columns.filter(c => c.initiallyHidden).map(c => c.key), labels: {} };
         try {
             var saved = readPreferenceRecord(table);
             if (!saved && table._wmsLegacyColumnOrder) saved = { order: table._wmsLegacyColumnOrder.slice() };
             if (!saved || !Array.isArray(saved.order)) return globalThis.WmsSheet?.preferences?.(table,fallback) || fallback;
+            if (table.id === 'salesShipmentGroupedTable' && !saved.order.includes('photos')) {
+                // 旧合并表只能设置显隐与名称，新增列按横表顺序插入。
+                saved.order = fallback.order.slice();
+            }
             // 旧报表布局只补入新增的档案库位，保留已保存的栏目顺序及显隐。
             if (table.id === 'reportTable' && !saved.order.includes('storage_location') &&
                 columns.some(c => c.key === 'storage_location')) {
@@ -622,6 +627,7 @@
             const defaults = region.columns.filter(c => !c.unavailable).map(c => c.key);
             region.state.order = fixed.size ? region.state.order.map(k => fixed.has(k) ? k : defaults.shift()) : defaults;
             region.state.hidden = region.state.hidden.filter(k => fixed.has(k));
+            region.columns.forEach(c => { if (c.initiallyHidden && !fixed.has(c.key)) region.state.hidden.push(c.key); });
             region.state.labels = Object.fromEntries(Object.entries(region.state.labels).filter(([k]) => fixed.has(k)));
             (region.owner || activeController).regionDirty[activeController.tab] = true;
             if (!region.region) activeController.orderIntent = true;

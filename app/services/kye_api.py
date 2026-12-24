@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -25,6 +26,10 @@ class KyeError(Exception):
     """只向用户返回本地提示，禁止转发请求、密钥或平台错误正文。"""
 
 
+class KyePermissionError(KyeError):
+    pass
+
+
 def _post(path, headers, body, limit):
     try:
         with requests.Session() as client:
@@ -39,6 +44,8 @@ def _post(path, headers, body, limit):
                         raise KyeError('跨越返回内容过大，请到平台核对')
                     raw.extend(chunk)
                 result = json.loads(raw, parse_float=Decimal)
+    except requests.Timeout:
+        raise KyeError('跨越查询超时，请重试') from None
     except (requests.RequestException, ValueError, RecursionError):
         raise KyeError('跨越连接失败或响应异常，请稍后重试') from None
     if not isinstance(result, dict):
@@ -95,6 +102,8 @@ class _Client:
                 continue
             if status == code and result.get('success') is not False:
                 return result.get('data')
+            if status in {'10108', '10010'}:
+                raise KyePermissionError(f'无查询权限（{status}），请核对应用授权和运单所属渠道')
             raise KyeError('跨越未接受请求，请核对客户编码、运单号和接口订阅状态')
 
 
@@ -119,7 +128,7 @@ def _date(value):
         return ''
 
 
-def _freight(client, bill):
+def _freight(client, bill, order):
     data = _object(client._call('open.api.standard.reconciliation', dict(
         platformFlag=client.flag, waybillNumber=bill, page=1, pageSize=100)))
     # 单号精确查询必须只有一条，拒绝从多页或多笔账单猜测本次费用。
@@ -129,37 +138,84 @@ def _freight(client, bill):
     try:
         amount = Decimal(str(row.get('receivableAmount')))
         if amount.is_finite() and 0 <= amount < 10**10 and amount == amount.quantize(Decimal('0.01')):
+            for key, value in _contact_fields(row).items():
+                order.setdefault(key, value)
             return format(amount, '.2f')
     except InvalidOperation:
         pass
     raise KyeError('未返回可核对的实收费用')
 
 
-def query_kye_shipment(bill, *, show_price):
+def _contact_fields(base):
+    fields = {}
+    for key, source in [('origin', 'address'), ('destination', 'collectAddress')]:
+        address = _text(base.get(source))
+        if address and len(address) <= 200 and not re.search('[*＊]', address):
+            fields[key] = address
+    phone = _text(base.get('collectMobile'))
+    if re.fullmatch(r'[+0-9() -]{6,40}', phone) and sum(c.isdigit() for c in phone) >= 6:
+        fields['phone'] = phone
+    return fields
+
+
+def query_kye_history(start, end, page):
+    if not 0 <= (end - start).days <= 6:
+        raise KyeError('每次请选择不超过七天的寄件日期')
     client = _Client()
-    base = _match(client._call('open.api.openCommon.getWaybillBaseInfo',
-                              {'waybillNumber': [bill]}, code='0'), bill)
+    size = 20
+    data = _object(client._call('open.api.openCommon.queryWaybillInfo', dict(
+        beginTime=f'{start} 00:00:00', endTime=f'{end} 23:59:59', page=page, pageSize=size)))
+    try:
+        total, pages = int(data['rowTotal']), int(data['pageTotal'])
+        if (int(data['page']) != page or int(data['pageSize']) != size or total < 0
+                or pages != (total + size - 1) // size or not isinstance(data['esWaybills'], list)
+                or len(data['esWaybills']) != max(0, min(size, total - (page - 1) * size))):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise KyeError('跨越历史分页异常，请缩短日期范围重试') from None
+    rows = []
+    for item in data['esWaybills']:
+        row = _object(item)
+        bill, pickup = _text(row.get('waybillNumber')), _date(row.get('pickupTime'))
+        if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or not str(start) <= pickup[:10] <= str(end):
+            raise KyeError('跨越历史单号或寄件时间异常，请到平台核实')
+        rows.append(dict(waybill=bill, pickup=pickup, **_contact_fields(row)))
+    return dict(rows=rows, total=total, page=page, page_size=size, total_pages=pages, sandbox=client.env == 'sandbox')
+
+
+def query_kye_shipment(bill, *, show_price, confirmed=False):
+    client = _Client()
     warnings = []
     order = dict(waybill=bill, warnings=warnings, tracking=[], sandbox=client.env == 'sandbox')
-    for key, side in [('origin', 'waybillDelivery'), ('destination', 'waybillPickup')]:
-        address = _text(_object(base.get(side)).get('address'))
-        if address and len(address) <= 200 and '*' not in address and '＊' not in address:
-            order[key] = address
-        else:
-            warnings.append(('起点' if key == 'origin' else '终点') + '地址不完整，请手工核对。')
-    if _date(base.get('operateEndTime')):
-        order['signed'] = '1'
+    try:
+        result = _object(client._call('open.api.openCommon.queryWaybillInfo',
+                                      dict(waybillNumber=bill, page=1, pageSize=10)))
+        if str(result.get('rowTotal')) != '1' or str(result.get('pageTotal')) != '1':
+            raise KyeError('未查到唯一匹配的跨越运单')
+        base = _match(result.get('esWaybills'), bill)
+    except KyePermissionError as exc:
+        warnings.append('历史运单' + str(exc))
+        base = {}
+    order.update(_contact_fields(base))
+    for key, label in [('origin', '起点'), ('destination', '终点')]:
+        if base and key not in order:
+            warnings.append(label + '地址不完整，请手工核对。')
+    stamp = _date(base.get('operateEndTime'))
+    if stamp:
+        order.update(signed='1', signed_at=stamp)
     if not client.flag:
         warnings.append('未配置 platformFlag，暂不能查询轨迹' + ('及费用。' if show_price else '。'))
         return order
     returned = False
     try:
-        data = _object(client._call('open.api.openCommon.queryRoute', dict(
+        data = _object(client._call('open.api.openCommon.queryPublicRoute', dict(
             platformFlag=client.flag, waybillNumbers=[bill])))
+        if bill in (data.get('notFindWaybillNumbers') or []):
+            raise KyeError('该运单没有轨迹')
         route = _match(data.get('esWaybill'), bill)
         returned = str(route.get('returnFlag')) == '10' or bool(_text(route.get('ecWaybillNumber')))
         if _date(route.get('receiveDate')):
-            order['signed'] = '1'
+            order.update(signed='1', signed_at=_date(route.get('receiveDate')))
         events = route.get('exteriorRouteList')
         if not isinstance(events, list) or not events:
             raise KyeError('暂无轨迹')
@@ -170,17 +226,22 @@ def query_kye_shipment(bill, *, show_price):
                     _date(event.get('uploadDate')), _text(event.get('city'))[:50], step[:80]))))
             if str(_object(event).get('id')) == '100':
                 order['signed'] = '1'
+                if _date(event.get('uploadDate')):
+                    order.setdefault('signed_at', _date(event.get('uploadDate')))
         order['tracking'].sort(reverse=True)
+    except KyePermissionError as exc:
+        warnings.append('轨迹' + str(exc))
     except KyeError:
         warnings.append('未获取到轨迹，请核对轨迹接口授权或稍后重试。')
     if returned:
         order.pop('signed', None)
+        order.pop('signed_at', None)
         warnings.append('该单有退回记录，请到跨越核实后手工登记。')
-    elif show_price and not order.get('signed'):
+    elif show_price and not (order.get('signed') or confirmed):
         warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
     elif show_price:
         try:
-            order['freight'] = _freight(client, bill)
+            order['freight'] = _freight(client, bill, order)
         except KyeError:
             warnings.append('未获取到唯一有效的实收费用，请核对账单及接口授权。')
     return order
@@ -214,7 +275,22 @@ def query_kye_receipts(bill):
     row = _match([client._call('open.api.openCommon.queryWaybillPicture',
                                 dict(waybillNumber=bill, pictureType='30'), limit=12 * 1024 * 1024)], bill)
     images = row.get('filePictureInfoRes')
-    files = [_receipt_file(_object(item)) for item in images] if isinstance(images, list) else []
-    if not any(files):
-        raise KyeError('未取得可下载的跨越回单，请核对回单服务授权或在平台查看')
-    return dict(waybill=bill, sandbox=client.env == 'sandbox', files=list(filter(None, files)))
+    # V1.1 由应用订阅选择。仅明确的照片和电子回单可归档。
+    if images is None:
+        images = []
+    if not isinstance(images, list):
+        raise KyeError('跨越回单格式异常')
+    entries, files = [], []
+    for item in images:
+        file = _object(item)
+        try:
+            value = _receipt_file(file)
+        except ValueError:
+            continue
+        kind = {'10': 'photo', '20': 'electronic'}.get(str(file.get('bizType')))
+        if value and kind:
+            entries.append(dict(kind=kind, value=value))
+        if value and (kind or 'bizType' not in file):
+            files.append(value)
+    return dict(waybill=bill, sandbox=client.env == 'sandbox', files=files,
+                entries=entries, skipped=len(images) - len(entries))

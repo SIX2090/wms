@@ -9,6 +9,7 @@
   <td data-column-key="column_3"><input class="form-control form-control-sm" name="project_name" aria-label="工程名称" maxlength="200" value="{{ n.project_name }}" {% if n.source_id %}readonly{% endif %}></td>
   <td data-column-key="column_4"><input class="form-control form-control-sm" name="destination" aria-label="终点" maxlength="200" value="{{ n.destination }}" placeholder="实际收货地址" required>
     <small class="text-muted text-break" data-contact-hint>{% if n.contact_hint %}客户档案参考 · {{ n.contact_hint }}{% endif %}</small></td>
+  <td data-column-key="phone"><input type="tel" class="form-control form-control-sm" name="phone" aria-label="收货人电话" maxlength="40" value="{{ n.phone or '' }}" autocomplete="off"></td>
   <td data-column-key="column_5"><label class="text-nowrap"><input type="checkbox" name="returned" class="form-check-input" {% if n.returned_on %}checked{% endif %}> 已签回</label></td>
   <td data-column-key="column_6"><input type="date" name="returned_on" aria-label="签回日期" class="form-control form-control-sm" max="{{ today }}" value="{{ n.returned_on or '' }}" {% if not n.returned_on %}disabled{% endif %} required></td>
   <td data-column-key="column_7"><button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-remove>移除</button></td>
@@ -20,7 +21,7 @@
   <h2 class="h4 mb-0">{{ '编辑发货信息' if row else '登记发货' }}</h2>
   <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
-<form id="shipmentForm" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
+<form id="shipmentForm" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
       data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
   {% if not row and notes and notes[0].linked %}
   <div class="alert alert-warning">该送货单已有发货记录。分批发货可继续登记，补运费或签回请<a href="{{ url_for('sales_shipment_list', source_id=notes[0].source_id) }}">编辑原记录</a>。</div>
@@ -33,7 +34,7 @@
     </div>
     <div class="table-responsive">
       <table data-wms-doc-primary-grid data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
-        <thead class="table-light"><tr><th data-column-key="column_0">送货单号</th><th data-column-key="column_1" data-field-settings-required="true">客户</th><th data-column-key="column_2">合同编号</th><th data-column-key="column_3" style="width:18%">工程名称</th><th data-column-key="column_4" data-field-settings-required="true" style="width:20%">终点</th><th data-column-key="column_5" data-field-settings-required="true">送货单回单</th><th data-column-key="column_6" data-field-settings-required="true">签回日期</th><th data-column-key="column_7" data-field-settings-required="true">操作</th></tr></thead>
+        <thead class="table-light"><tr><th data-column-key="column_0">送货单号</th><th data-column-key="column_1" data-field-settings-required="true">客户</th><th data-column-key="column_2">合同编号</th><th data-column-key="column_3" style="width:18%">工程名称</th><th data-column-key="column_4" data-field-settings-required="true" style="width:20%">终点</th><th data-column-key="phone">收货人电话</th><th data-column-key="column_5" data-field-settings-required="true">送货单回单</th><th data-column-key="column_6" data-field-settings-required="true">签回日期</th><th data-column-key="column_7" data-field-settings-required="true">操作</th></tr></thead>
         <tbody id="noteRows">
           {% for n in notes %}{{ note_line(n) }}{% else %}{{ note_line({}) }}{% endfor %}
         </tbody>
@@ -47,6 +48,9 @@
       <strong class="me-auto">运输信息</strong>
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="hll">货拉拉选单</button>
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="kye">跨越速运选单</button>
+    </div>
+    <div class="px-3 pt-2">
+      <button class="btn btn-sm btn-outline-primary" type="button" id="kyeHistory" data-url="{{ url_for('sales_shipment_history') }}">跨越历史运单</button>
     </div>
     <div id="platformTip" class="px-3 pt-2 text-secondary small" role="status" hidden></div>
     <div class="card-body row g-3">
@@ -63,11 +67,12 @@
       </div>
       <label class="col-sm-6 col-lg-3">起点<input name="origin" class="form-control" required maxlength="200" value="{{ row.origin if row else (notes[0].origin if notes else '') }}" placeholder="实际发货地址"></label>
       {% if show_price %}
-      <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="订单完成后补录" value="{{ row.freight if row and row.freight is not none else '' }}"></label>
+      <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="按实际账单补录" value="{{ row.freight if row and row.freight is not none else '' }}"><small class="text-muted">下单报价可能调整，收回单时请按最新账单核对。</small></label>
       {% endif %}
       <label class="col-sm-6 col-lg-3">付款方式<input name="payment" class="form-control" maxlength="30" list="payments" value="{{ row.payment if row else '' }}" placeholder="选择或输入">
         <datalist id="payments"><option>月结</option><option>现付</option><option>到付</option></datalist>
       </label>
+      <label class="col-sm-6 col-lg-3">物流签收时间<input type="datetime-local" class="form-control" name="signed_at" step="1" value="{{ row.signed_at.isoformat() if row and row.signed_at else '' }}"></label>
       <label class="col-sm-6 col-lg-3">物流签收<select name="signed" class="form-select"><option value="0">未签收</option><option value="1" {% if row and row.signed %}selected{% endif %}>已签收</option></select></label>
       <label class="col-sm-6 col-lg-3">备注<input class="form-control" name="remark" maxlength="500" value="{{ row.remark if row else '' }}"></label>
     </div>
@@ -92,7 +97,7 @@
     </div>
   </div>
   {% if show_price %}<label id="feeConfirmation" class="form-check mb-2" hidden>
-    <input class="form-check-input" type="checkbox" id="confirmFreight"> 我已核实平台订单完成，按核对后的金额填入运费
+    <input class="form-check-input" type="checkbox" id="confirmFreight"> 我已核实平台订单完成，并按最新账单确认实际运费，填入本次金额
   </label>{% endif %}
   <label id="destinationChoice" class="mb-2 w-100">终点对应的送货单<select id="destinationRow" class="form-select"></select></label>
   <div class="table-responsive">
@@ -105,6 +110,19 @@
     <button type="button" class="btn btn-outline-secondary" id="cancelPlatform">取消</button>
     <button type="button" class="btn btn-primary" id="applyPlatform">确认填入</button>
   </div>
+</dialog>
+<dialog id="historyPicker" class="border rounded shadow p-3" style="width:min(800px,96vw)">
+  <button class="btn-close float-end" id="closeHistory" aria-label="关闭" type="button"></button>
+  <h5>跨越历史运单</h5>
+  <div class="d-flex align-items-end gap-2 flex-wrap">
+    <label>寄件日期<input type="date" id="historyStart" value="{{ today }}" class="form-control"></label>
+    <label>至<input type="date" id="historyEnd" value="{{ today }}" class="form-control"></label>
+    <button type="button" id="historySearch" class="btn btn-primary">查询</button>
+  </div>
+  <div role="status" class="my-2" id="historyStatus">每次最多查询七天</div>
+  <div id="historyRows" class="list-group"></div>
+  <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="historyPrev" disabled>上一页</button>
+  <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="historyNext" disabled>下一页</button>
 </dialog>
 <dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(1120px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
   <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>

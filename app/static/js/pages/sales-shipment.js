@@ -196,7 +196,7 @@
         lookup.disabled = true;
         platformTip('正在查询跨越运单…');
         try {
-            const order = await WMS.api.post(lookup.dataset.url, {waybill}, {handlesErrors: true});
+            const order = await WMS.api.post(lookup.dataset.url, {waybill, shipment_id:Number(form.dataset.id) || null}, {handlesErrors: true});
             if (version !== lookupVersion || bill() !== waybill || preview.open) return;
             platformTip('');
             showOrder(names.kye, order, true);
@@ -219,7 +219,7 @@
     function showKyeDetails(order) {
         const messages = [...order.warnings];
         if (order.sandbox) messages.unshift('沙盒测试，仅预览，不会填入发货单。');
-        if (order.freight) messages.push('实收费用仅供核对，结算以跨越对账单为准。');
+        if (order.freight) messages.push('当前账单金额可能调整。收回单时请再次查单，按跨越最新对账单确认实际运费。');
         byId('kyeNotice').textContent = messages.join(' ');
         byId('kyeNotice').hidden = !messages.length;
         byId('kyeTimeline').hidden = !order.tracking.length;
@@ -242,17 +242,18 @@
                     throw new Error('回单与当前查询不符，请重新查单。');
                 }
                 files.replaceChildren();
-                result.files.forEach((url, index) => {
+                for (const {kind,value} of result.entries) {
                     const link = document.createElement('a');
-                    const embedded = url.startsWith('data:image/');
-                    link.href = url;
+                    link.href = value;
                     link.rel = 'noopener noreferrer';
                     link.target = '_blank';
-                    link.textContent = (embedded ? '下载回单 ' : '打开回单 ') + (index + 1);
-                    if (embedded) link.download = order.waybill + '-' + (index + 1) +
-                        (url.startsWith('data:image/png') ? '.png' : '.jpg');
+                    link.textContent = kind === 'electronic' ? '电子回单' : '回单照片';
+                    if (value.startsWith('data:image/')) link.download = order.waybill + '-' + files.children.length +
+                        (value.startsWith('data:image/png') ? '.png' : '.jpg');
                     files.append(link);
-                });
+                }
+                files.append(result.entries.length ? '请在发货列表中查询并归档。' :
+                    result.skipped ? '未取得可识别的回单文件，请核实文件类型。' : '暂无照片');
             } catch (err) {
                 if (version === receiptVersion) files.textContent = err.message || '未查询到回单。';
             } finally {
@@ -275,6 +276,7 @@
         byId('platformTitle').textContent = carrier + ' · 核对订单信息';
         const items = [];
         const display = (key, value) => key === 'signed' ? (value === '1' ? '已签收' : '未签收') : value || '—';
+        const targetFields = [];
         function add(key, label, value, input) {
             if (!value || typeof value !== 'string') return;
             const tr = fields.insertRow();
@@ -298,24 +300,23 @@
                 check.checked = !!element && (identity || !element.value || element.value === value || key === 'signed');
             };
             bind(input);
-            if (key === 'destination') {
-                target.onchange = () => {
-                    bind(target.value ? field(rows.rows[Number(target.value)], 'destination') : null);
-                    check.checked = !check.disabled;
-                };
-            }
+            if (key === 'destination' || key === 'phone') targetFields.push({key, bind});
         }
+        target.onchange = () => {
+            for (const {key, bind} of targetFields) bind(target.value ? field(rows.rows[Number(target.value)], key) : null);
+        };
         target.replaceChildren(new Option('保持原终点', ''));
         Array.from(rows.rows).forEach((line, index) => {
             const label = [field(line, 'number').value, field(line, 'customer').value,
                 field(line, 'project_name').value].filter(Boolean).join(' · ');
             target.add(new Option((index + 1) + '. ' + (label || '手工行'), String(index)));
         });
-        byId('destinationChoice').hidden = !order.destination || rows.rows.length < 2;
+        byId('destinationChoice').hidden = (!order.destination && !order.phone) || rows.rows.length < 2;
         add('carrier', '物流公司', carrier, form.elements.carrier);
         add('waybill', '物流单号', order.waybill, form.elements.waybill);
         add('origin', '起点', order.origin, form.elements.origin);
         add('destination', '终点', order.destination, rows.rows.length === 1 ? field(rows.rows[0], 'destination') : null);
+        add('phone', '收货人电话', order.phone, rows.rows.length === 1 ? field(rows.rows[0], 'phone') : null);
         if (form.elements.freight) {
             const confirm = byId('confirmFreight');
             const amount = typeof order.freight === 'string' ? order.freight : '';
@@ -323,7 +324,7 @@
             confirm.checked = false;
             confirm.onchange = null;
             if (amount) {
-                add('freight', fromApi ? '实收费用（元）' : '实际运费', amount, form.elements.freight);
+                add('freight', fromApi ? '当前账单金额（元）' : '实际运费', amount, form.elements.freight);
                 const money = items[items.length - 1].check;
                 money.checked = false;
                 money.disabled = true;
@@ -331,13 +332,15 @@
             }
         }
         if (order.signed === '1') add('signed', '物流签收', order.signed, form.elements.signed);
+        if (order.signed_at) add('signed_at', '签收时间', order.signed_at.replace(' ', 'T'), form.elements.signed_at);
         byId('applyPlatform').onclick = () => {
-            if (fromApi && (order.sandbox || bill() !== order.waybill)) return;
+            if (fromApi && (order.sandbox || (bill() && bill() !== order.waybill))) return;
             for (const item of items) {
                 if (!item.check.checked || !item.input) continue;
                 item.input.value = item.value;
                 if (item.input === form.elements.freight) importedBill = order.waybill.toUpperCase();
             }
+            if (form.elements.signed.value !== '1') form.elements.signed_at.value = '';
             preview.close();
             platformTip('请核对物流单号、地址及运费，确认后点击「保存发货信息」。');
         };
@@ -345,16 +348,63 @@
         preview.showModal();
     }
 
-    const manualNoteNames = ['number','customer','contract_no','project_name','destination'];
+    form.elements.signed.onchange = () => {
+        if (form.elements.signed.value !== '1') form.elements.signed_at.value = '';
+    };
+    const historyPicker = byId('historyPicker');
+    let historyPage = 1;
+    let historyVersion = 0;
+    async function searchHistory(page) {
+        const seq = ++historyVersion;
+        const status = byId('historyStatus');
+        const list = byId('historyRows');
+        const prev = byId('historyPrev');
+        const next = byId('historyNext');
+        prev.disabled = next.disabled = true;
+        list.replaceChildren();
+        status.textContent = '查询中…';
+        try {
+            const result = await WMS.api.post(byId('kyeHistory').dataset.url, {
+                start:byId('historyStart').value, end:byId('historyEnd').value, page
+            },{handlesErrors:true});
+            if (seq !== historyVersion) return;
+            historyPage = result.page;
+            status.textContent = result.total ? '共 ' + result.total + ' 张 · 第 ' + page + ' / ' + result.total_pages + ' 页' : '暂无记录';
+            prev.disabled = page <= 1;
+            next.disabled = page >= result.total_pages;
+            for (const item of result.rows) {
+                const pick = document.createElement('button');
+                pick.className = 'list-group-item list-group-item-action';
+                pick.type = 'button';
+                pick.textContent = [item.pickup,item.waybill,item.destination].filter(Boolean).join(' · ');
+                pick.onclick = () => {
+                    historyPicker.close();
+                    showOrder(names.kye, {...item,tracking:[],warnings:[],sandbox:result.sandbox},true);
+                };
+                list.append(pick);
+            }
+        } catch (error) {
+            if (seq === historyVersion) status.textContent = error.message || '查询失败，可继续手工输入单号';
+        }
+    }
+    byId('kyeHistory').onclick = () => historyPicker.showModal();
+    byId('closeHistory').onclick = () => historyPicker.close();
+    historyPicker.onclose = () => {historyVersion++;};
+    byId('historySearch').onclick = () => searchHistory(1);
+    byId('historyPrev').onclick = () => searchHistory(historyPage-1);
+    byId('historyNext').onclick = () => searchHistory(historyPage+1);
+
+    const manualNoteNames = ['number','customer','contract_no','project_name','destination','phone'];
     const readDraftNotes = () => [...rows.rows].map(line => {
         const source = line.dataset.source || '';
-        const keys = source ? ['number','destination'] : manualNoteNames;
+        const keys = source ? ['number','destination','phone'] : manualNoteNames;
         return {source, returned:field(line,'returned').checked, day:field(line,'returned_on').value,
             ...Object.fromEntries(keys.map(key => [key,field(line,key).value]))};
     });
     function applyDraftNote(line, record) {
-        for (const key of record.source ? ['destination'] : manualNoteNames) {
+        for (const key of record.source ? ['destination','phone'] : manualNoteNames) {
             const input = field(line,key);
+            if (key === 'phone' && !Object.hasOwn(record,key)) continue;
             if (!input.readOnly && !input.disabled) input.value = record[key] || '';
         }
         const returned = field(line,'returned');
@@ -412,7 +462,7 @@
     WMS.DocumentDraft?.attach({
         form, bodyId:'noteRows', scope:'sales-shipment:' + (form.dataset.id || 'new'),
         dateFields:['shipped_on'],
-        headerFilter: input => ['shipped_on','carrier','origin','waybill','payment','signed','remark'].includes(input.name),
+        headerFilter: input => ['shipped_on','carrier','origin','waybill','payment','signed','signed_at','remark'].includes(input.name),
         captureRows: readDraftNotes,
         restoreRows: saved => {
             const original = [...rows.rows];
@@ -457,10 +507,17 @@
         for (const key of ['shipped_on', 'carrier', 'origin', 'waybill', 'payment', 'remark']) {
             data[key] = form.elements[key].value;
         }
+        data.signed_at = form.elements.signed_at?.value || null;
+        if (Number(form.dataset.attachments) && (data.carrier.trim() !== form.elements.carrier.defaultValue ||
+                data.waybill.trim().toUpperCase() !== form.elements.waybill.defaultValue)) {
+            data.confirm_change = window.confirm('更换承运方或单号后，原有 ' + form.dataset.attachments +
+                ' 份附件将保留为历史记录，不会带入新运单。确认更换？');
+            if (!data.confirm_change) return;
+        }
         if (form.elements.freight) data.freight = form.elements.freight.value || null;
         data.notes = Array.from(rows.rows, line => ({
             source_id: Number(line.dataset.source) || null, number: field(line, 'number').value,
-            customer: field(line, 'customer').value, destination: field(line, 'destination').value,
+            phone: field(line, 'phone').value, customer: field(line, 'customer').value, destination: field(line, 'destination').value,
             contract_no: line.dataset.source ? undefined : field(line, 'contract_no').value,
             project_name: line.dataset.source ? undefined : field(line, 'project_name').value,
             returned_on: field(line, 'returned_on').value || null

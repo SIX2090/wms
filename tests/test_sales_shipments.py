@@ -136,7 +136,8 @@ def test_shipment_contract_project(shipped):
     saved = c.post(URL + '/save', json=data).get_json()['data']
     page = soup(c.get(URL + '?q=HT-03'))
     assert '错误合同' not in page.text and '错误工程' not in page.text
-    for tr, pair in zip(page.select('tbody tr'), [('LINE-C', '行工程'), ('HT-02', '二期工程'),
+    assert len(page.select('#salesShipmentGroupedTable tbody tr')) == 1
+    for tr, pair in zip(page.select('[data-shipment-note]'), [('LINE-C', '行工程'), ('HT-02', '二期工程'),
                                                  ('HT-03', '三期工程')], strict=True):
         assert all(value in tr.text for value in pair)
     assert 'KY123' in soup(c.get(URL + '?q=二期工程')).text
@@ -268,3 +269,22 @@ def test_pending_shipment_fee(shipped):
     assert c.post(URL + '/save', json=pending).status_code == 200
     assert 'KY012341' not in soup(c.get(path)).text
     assert '165.50' in soup(c.get(URL + '?receipt=pending')).text
+    # 收回单前运费可能调整，经办人在同一笔记录上重新核对。
+    pending.update(version=2, freight='178.25')
+    assert c.post(URL + '/save', json=pending).status_code == 200
+    updated = soup(c.get(URL + '?receipt=pending'))
+    matches = [tr for tr in updated.select('#salesShipmentGroupedTable tbody tr')
+               if 'KY012341' in tr.get_text()]
+    assert len(matches) == 1 and matches[0].select_one('[data-column-key=freight]').text == '178.25'
+    assert '165.50' not in updated.text
+    with w.app.app_context():
+        from models import SalesShipment
+        assert SalesShipment.query.filter_by(waybill='KY012341').one().id == record['id']
+
+
+def test_finance_read_only_shipment_menu(shipped):
+    clients,_,_=shipped
+    home=soup(clients('finance').get('/'))
+    assert home.select_one('a.flyout-link[href="/sales/shipments"]')
+    assert not home.select_one('a[href="/sales/shipments/new"]')
+    assert clients('finance').get(URL+'/new').status_code == 403

@@ -2,6 +2,7 @@
 {% from '_list_macros.html' import list_columns_toolbar %}
 {% set uses_date_picker = true %}
 {% block title %}发货信息{% endblock %}
+{% macro masked(value) %}{% if value %}<details data-phone><summary>{{ (value[:3] ~ '****' ~ value[-4:] if value|length >= 11 else '****') }}</summary>{{ value }}</details>{% else %}—{% endif %}{% endmacro %}
 {% block content %}
 <div class="page-header d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
   <h2 class="h4 mb-0">发货信息 <span class="small text-muted">共 {{ pagination.total }} 次</span></h2>
@@ -30,54 +31,94 @@
     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">清除</a>
   </form>
   {{ list_columns_toolbar('salesShipmentGroupedTable') }}
-  <div class="table-responsive">
-    <table id="salesShipmentGroupedTable" data-wms-column-context="list" data-wms-column-layout="grouped" data-disable-auto-resize="true" data-mobile-live-table class="table table-hover align-middle mb-0 text-nowrap">
+  <div class="px-3 pb-2 d-flex gap-2 flex-wrap">
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-jump="shipped_date">回到首列</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-jump="receipt">签回与照片</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-jump="origin">地址与电话</button>
+  </div>
+  <div class="table-responsive" id="shipmentScroll">
+    <table id="salesShipmentGroupedTable" data-wms-column-context="list" data-mobile-live-table class="table table-hover align-middle mb-0 text-nowrap" style="min-width:1850px">
       <thead class="table-light"><tr>
-        <th data-column-key="shipped_date" data-field-settings-required="true">发货日期</th><th data-column-key="tracking" data-field-settings-required="true">物流公司 / 运单号</th><th data-column-key="origin">起点</th><th data-column-key="order_no">送货单 / 客户</th><th data-column-key="contract_no">合同编号</th><th data-column-key="project_name">工程名称</th><th data-column-key="destination">终点</th>
-        <th data-column-key="receipt">送货单回单</th><th data-column-key="signoff">物流签收</th>
-        {% if show_price %}<th data-column-key="freight" class="text-end">运费（元）</th>{% endif %}
-        <th data-column-key="payment">付款方式</th><th data-column-key="remark">备注</th><th data-column-key="operator">最后经办</th>
+      {% for key, label in [('shipped_date','发货日期'),('order_no','送货单号'),('customer','客户名称'),('tracking','物流公司'),
+        ('waybill','物流单号'),('signoff','物流签收'),('receipt','送货单签回'),('returned','签回日期'),('photos','回单照片'),
+        ('origin','发货地址'),('destination','收货地址'),('phone','收货人电话'),('freight','实际运费'),('remark','备注'),('action','操作'),
+        ('contract_no','合同编号'),('project_name','工程名称'),('payment','付款方式'),('operator','最后经办')] %}
+        {% if key != 'freight' or show_price %}
+        <th data-column-key="{{ key }}" {% if key in ('order_no','receipt','photos','action') %}data-field-settings-required="true"{% endif %}
+            {% if loop.index > 15 %}data-initially-hidden="true"{% endif %}>{{ label }}</th>
+        {% endif %}
+      {% endfor %}
       </tr></thead>
       <tbody>
       {% for row in pagination.items %}
-        {% set span = row.notes|length %}
-        {% for n in row.notes %}
+        {% set notes = row.notes %}
+        {% set days = notes|map(attribute='returned_on')|select|list %}
+        {% set complete = days and days|length == notes|length %}
+        {% set attached = row.receipts|selectattr('active')|list %}
+        {% set photos = attached|selectattr('kind','eq','photo')|list %}
+        {% set kye = row.carrier in ('跨越', '跨越物流', '跨越速运') and row.waybill %}
+        {% set edit = url_for('sales_shipment_form', id=row.id, mode='edit') %}
         <tr>
-          {% if loop.first %}
-          <td data-column-key="shipped_date" rowspan="{{ span }}">{{ row.shipped_on }}
-            {% if can_write %}<br><a class="btn btn-outline-primary btn-sm mt-1" href="{{ url_for('sales_shipment_form', id=row.id) }}">编辑 / 签回</a>{% endif %}
-          </td>
-          <td data-column-key="tracking" rowspan="{{ span }}">{{ row.carrier }}<br><strong>{{ row.waybill or '—' }}</strong></td>
-          <td data-column-key="origin" rowspan="{{ span }}" class="text-wrap" style="min-width:9rem">{{ row.origin }}</td>
-          {% endif %}
-          <td data-column-key="order_no">
-            {% if (n.source_id, n.number, n.customer) in live %}
-              <a href="{{ url_for('out_order_detail', id=n.source_id) }}" target="_blank" rel="noopener">{{ n.number }}</a>
-            {% else %}
-              {{ n.number or '手工登记' }} {% if n.source_id %}<span class="badge bg-warning text-dark">原单待核</span>{% endif %}
+          <td data-column-key="shipped_date">{{ row.shipped_on }}</td>
+          <td data-column-key="order_no" class="text-wrap text-break">
+          {% for n in notes %}
+            {% if loop.first %}
+              {% if (n.source_id,n.number,n.customer) in live %}<a href="{{ url_for('out_order_detail',id=n.source_id) }}" target="_blank" rel="noopener">{{ n.number }}</a>
+              {% else %}{{ n.number or '手工登记' }}{% endif %}
             {% endif %}
-            <div class="text-secondary small">{{ n.customer }}</div>
+            {% if n.source_id and (n.source_id,n.number,n.customer) not in live %}<span class="badge bg-warning text-dark">原单待核</span>{% endif %}
+          {% endfor %}
+          {% if notes|length > 1 %}<button class="btn btn-sm btn-link p-0" data-notes="{{ row.id }}" type="button">等 {{ notes|length }} 单</button>{% endif %}
           </td>
-          <td data-column-key="contract_no" class="text-wrap text-break" style="min-width:7rem">{{ n.contract_no or '—' }}</td>
-          <td data-column-key="project_name" class="text-wrap text-break" style="min-width:9rem">{{ n.project_name or '—' }}</td>
-          <td data-column-key="destination" class="text-wrap" style="min-width:9rem">{{ n.destination }}</td>
-          <td data-column-key="receipt">{% if n.returned_on %}<span class="badge bg-success">已签回</span><br>{{ n.returned_on }}
-              {% else %}<span class="badge bg-warning text-dark">未签回</span>{% endif %}</td>
-          {% if loop.first %}
-          <td data-column-key="signoff" rowspan="{{ span }}">{{ '已签收' if row.signed else '未签收' }}</td>
-          {% if show_price %}<td data-column-key="freight" rowspan="{{ span }}" class="text-end">{{ row.freight if row.freight is not none else '待补' }}</td>{% endif %}
-          <td data-column-key="payment" rowspan="{{ span }}">{{ row.payment or '—' }}</td>
-          <td data-column-key="remark" rowspan="{{ span }}" class="text-wrap" style="max-width:16rem">{{ row.remark or '—' }}</td>
-          <td data-column-key="operator" rowspan="{{ span }}">{{ row.operator.username if row.operator else '—' }}</td>
-          {% endif %}
+          <td data-column-key="customer" class="text-wrap text-break">{{ notes|map(attribute='customer')|unique|join('、') }}</td>
+          <td data-column-key="tracking">{{ row.carrier }}</td>
+          <td data-column-key="waybill" class="text-wrap text-break">{{ row.waybill or '—' }}</td>
+          <td data-column-key="signoff" class="text-wrap">{{ '已签收' if row.signed else '未签收' }}{% if row.signed_at %}<div class="small">{{ row.signed_at }}</div>{% endif %}</td>
+          <td data-column-key="receipt">
+            {% if can_write %}<a href="{{ edit }}">{% endif %}
+            <span class="badge text-wrap {{ 'bg-success' if complete else 'text-bg-warning' if days else 'bg-danger' }}">
+              {% if complete %}已签回{% elif days %}部分签回 {{ days|length }}/{{ notes|length }}{% else %}未签回{% endif %}
+            </span>{% if can_write %}</a>{% endif %}
+          </td>
+          <td data-column-key="returned" class="text-wrap">{% if complete %}{{ days|max }}{% elif days %}<button type="button" class="btn btn-link btn-sm p-0" data-notes="{{ row.id }}">查看明细</button>{% else %}—{% endif %}</td>
+          <td data-column-key="photos">
+            {% if can_write or attached %}<button class="btn btn-sm btn-outline-primary" type="button" data-open-receipts="{{ url_for('shipment_receipts',id=row.id) }}" data-version="{{ row.version }}" data-kye="{{ 1 if kye and can_write else 0 }}">{% endif %}
+            {% if photos %}查看 {{ photos|length }} 张{% elif attached %}查看电子回单{% elif not can_write %}0 张{% elif kye %}查回单{% else %}上传照片{% endif %}
+            {% if can_write or attached %}</button>{% endif %}
+          </td>
+          <td data-column-key="origin" class="text-wrap text-break">{{ row.origin }}</td>
+          <td data-column-key="destination" class="text-wrap text-break">{{ notes|map(attribute='destination')|unique|join('、') }}</td>
+          <td data-column-key="phone" class="text-wrap text-break">{% for n in notes %}{{ masked(n.phone) }}{% endfor %}</td>
+          {% if show_price %}<td data-column-key="freight" class="text-end">{{ row.freight if row.freight is not none else '待补' }}</td>{% endif %}
+          <td data-column-key="remark" class="text-wrap text-break">{{ row.remark or '—' }}</td>
+          <td data-column-key="action">{% if can_write %}<a href="{{ edit }}">编辑 / 签回</a>{% else %}只读{% endif %}</td>
+          <td data-column-key="contract_no">{{ notes|map(attribute='contract_no')|select|unique|join('、') or '—' }}</td>
+          <td data-column-key="project_name">{{ notes|map(attribute='project_name')|select|unique|join('、') or '—' }}</td>
+          <td data-column-key="payment">{{ row.payment or '—' }}</td>
+          <td data-column-key="operator">{{ row.operator.username if row.operator else '—' }}</td>
         </tr>
-        {% endfor %}
       {% else %}
-        <tr><td data-wms-empty-fullspan colspan="{{ 12 + show_price|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
+        <tr><td data-wms-empty-fullspan colspan="{{ 18 + show_price|int }}" class="text-center text-muted py-5">暂无符合条件的发货记录</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% for row in pagination.items if row.notes|length > 1 %}
+    <dialog class="border rounded p-3 shadow" id="notes-{{ row.id }}" style="width:min(960px,95vw)">
+      <button type="button" class="btn-close float-end" aria-label="关闭" data-close></button>
+      <h5>{{ row.carrier }} · {{ row.waybill or '手工登记' }} · 签回明细</h5>
+      {% for n in row.notes %}
+      <div class="border-top py-2" data-shipment-note>
+        {% if (n.source_id,n.number,n.customer) in live %}<a href="{{ url_for('out_order_detail',id=n.source_id) }}" target="_blank" rel="noopener">{{ n.number }}</a>
+        {% else %}{{ n.number or '手工登记' }}{% endif %}
+        · {{ n.customer }} · {{ n.contract_no or '—' }} · {{ n.project_name or '—' }}
+        <div class="text-break">{{ n.destination }} · {{ masked(n.phone) }} · {{ '已签回 ' ~ n.returned_on if n.returned_on else '未签回' }}</div>
+      </div>
+      {% endfor %}
+      {% if can_write %}<a class="btn btn-primary btn-sm" href="{{ url_for('sales_shipment_form',id=row.id,mode='edit') }}">编辑 / 签回</a>{% endif %}
+    </dialog>
+  {% endfor %}
+  {% include '_shipment_receipts.html' %}
   {% if pagination.pages > 1 %}
   <nav class="card-footer d-flex gap-3 justify-content-center" aria-label="发货信息分页">
     {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, pending_fee=filters.pending_fee, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
@@ -86,4 +127,8 @@
   </nav>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
 {% endblock %}

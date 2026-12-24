@@ -1,6 +1,6 @@
 """发货登记独立于库存，签收货物和签回纸质送货单分别记录。"""
 import hmac
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
@@ -24,6 +24,14 @@ class KyeQuery(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
     action: Literal['lookup', 'receipt'] = 'lookup'
+    shipment_id: int | None = Field(None, gt=0, le=2147483647)
+
+
+class HistoryQuery(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    start: date
+    end: date
+    page: int = Field(1, gt=0, le=100000)
 
 
 class ShipmentNoteInput(BaseModel):
@@ -34,6 +42,7 @@ class ShipmentNoteInput(BaseModel):
     contract_no: str = Field('', max_length=50)
     project_name: str = Field('', max_length=200)
     destination: str = Field(min_length=1, max_length=200)
+    phone: str = Field("", max_length=40)
     returned_on: date | None = None
 
 
@@ -49,6 +58,8 @@ class ShipmentInput(BaseModel):
     freight: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
     payment: str = Field('', max_length=30)
     signed: bool = False
+    signed_at: datetime | None = None
+    confirm_change: bool = False
     remark: str = Field('', max_length=500)
     notes: list[ShipmentNoteInput] = Field(min_length=1, max_length=200)
 
@@ -114,7 +125,12 @@ def _checked_notes(notes, previous):
     sources = {o.id: o for o in _sources().options(selectinload(OutOrder.items)).filter(
         OutOrder.id.in_([n.source_id for n in notes if n.source_id])).all()}
     numbers = set()
+    phones = {(n.source_id, n.number, n.customer): n.phone or '' for n in previous if n.source_id or n.number}
     for note in notes:
+        if 'phone' not in note.model_fields_set:
+            note.phone = phones.get((note.source_id, note.number, note.customer), '')
+        if '*' in note.phone or '＊' in note.phone:
+            raise ValueError('不能保存脱敏号码，请核对收货人电话')
         if note.source_id:
             order = sources.get(note.source_id)
             if not order or order.order_no != note.number or (order.customer or '') != note.customer:
@@ -128,6 +144,9 @@ def _checked_notes(notes, previous):
 
 
 def register_sales_shipment_routes(app):
+    from routes.shipment_receipts import register_shipment_receipts
+    register_shipment_receipts(app)
+
     @app.route('/sales/shipments')
     @login_required
     @require_role('warehouse', 'sales', 'finance')
@@ -171,13 +190,14 @@ def register_sales_shipment_routes(app):
         if navigation:
             return query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
             SalesShipment.shipped_on.desc(), SalesShipment.id.desc())
-        page = query.options(selectinload(SalesShipment.notes), joinedload(SalesShipment.operator)).order_by(
+        page = query.options(selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts),
+                             joinedload(SalesShipment.operator)).order_by(
             SalesShipment.shipped_on.desc(), SalesShipment.id.desc()).paginate(
                 page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
         ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
         return render_template('sales_shipments.html', pagination=page, live=live,
-                               show_price=show_price, can_write=current_user.role != 'finance',
+                               show_price=show_price, can_write=current_user.role in ('admin', 'warehouse', 'sales'),
                                source_number=source.order_no if source_id else '',
                                filters=dict(q=q, receipt=receipt, start=start, end=end, pending_fee='1' if pending_fee else None,
                                             source_id=source_id, embedded=request.args.get('embedded')))
@@ -210,14 +230,14 @@ def register_sales_shipment_routes(app):
     @login_required
     @require_role('sales', 'warehouse')
     def sales_shipment_form(id=None):
-        if current_user.role == 'finance':
+        if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
         row = SalesShipment.query.get_or_404(id) if id is not None else None
         notes = []
         if row:
             notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
                           contract_no=n.contract_no or '', project_name=n.project_name or '',
-                          destination=n.destination, returned_on=str(n.returned_on or '')) for n in row.notes]
+                          destination=n.destination, phone=n.phone or '', returned_on=str(n.returned_on or '')) for n in row.notes]
         elif 'source_id' in request.args:
             order = _sources().filter_by(id=request.args.get('source_id', type=int)).first()
             if not order:
@@ -227,6 +247,25 @@ def register_sales_shipment_routes(app):
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
         return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(), profile=profile,
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
+
+    @app.route('/sales/shipments/kye/history', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_history():
+        from pydantic import ValidationError
+        from services import kye_api, runtime_status
+        if runtime_status.external_operations_paused():
+            return jsonify(status='error', msg='当前已暂停外部接口'), 503
+        try:
+            query = HistoryQuery.model_validate(request.get_json(silent=True))
+            result = kye_api.query_kye_history(query.start, query.end, query.page)
+        except ValidationError:
+            return jsonify(status='error', msg='请核对寄件日期及页码'), 400
+        except kye_api.KyeError as exc:
+            return jsonify(status='error', msg=str(exc)), 502
+        response = jsonify(status='success', data=result)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
 
     @app.route('/sales/shipments/kye', methods=['POST'])
     @login_required
@@ -246,7 +285,11 @@ def register_sales_shipment_routes(app):
             if query.action == 'receipt':
                 result = kye_api.query_kye_receipts(bill)
             else:
-                result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled())
+                saved = db.session.get(SalesShipment, query.shipment_id) if query.shipment_id else None
+                confirmed = saved and saved.signed and saved.waybill == bill and saved.carrier in (
+                    '跨越', '跨越速运', '跨越物流')
+                result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled(),
+                                                    **({'confirmed': True} if confirmed else {}))
         except kye_api.KyeError as exc:
             app.logger.warning('跨越速运查询失败，操作类型=%s', query.action)
             return jsonify(status='error', msg=str(exc)), 502
@@ -274,6 +317,14 @@ def register_sales_shipment_routes(app):
             else:
                 row = SalesShipment(request_key=data.key)
                 db.session.add(row)
+            changed = data.id and (row.carrier, row.waybill) != (data.carrier, data.waybill.upper() or None)
+            if changed:
+                linked = [f for f in row.receipts if f.active]
+                if linked and not data.confirm_change:
+                    db.session.rollback()
+                    return jsonify(status='error', msg='更换运单前请确认保留原附件为历史记录'), 409
+                for attachment in linked:
+                    attachment.active = None
             row.operator_id = current_user.id
             row.shipped_on = data.shipped_on
             row.carrier = data.carrier
@@ -282,6 +333,11 @@ def register_sales_shipment_routes(app):
             if 'freight' in data.model_fields_set:
                 row.freight = data.freight
             row.payment = data.payment
+            if data.signed_at and (data.signed_at.tzinfo or data.signed_at > datetime.now()
+                                   or data.signed_at.date() < data.shipped_on or not data.signed):
+                raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
+            if not data.signed or changed or 'signed_at' in data.model_fields_set:
+                row.signed_at = data.signed_at
             row.signed = data.signed
             row.remark = data.remark
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
@@ -292,7 +348,8 @@ def register_sales_shipment_routes(app):
             db.session.add(OperationLog(user_id=current_user.id, target_type='sales_shipment',
                 target_id=row.id, operation_type=action, ip_address=request.remote_addr,
                 operation_content=f'{action}发货信息 #{row.id}，{len(row.notes)} 张送货单，'
-                                  f'已签回 {sum(bool(n.returned_on) for n in row.notes)} 张'))
+                                  f'已签回 {sum(bool(n.returned_on) for n in row.notes)} 张'
+                                  + (f'，换单保留 {len(linked)} 份原附件' if changed else '')))
             saved_id = row.id
             db.session.commit()
         except ValueError as error:

@@ -6,8 +6,8 @@ import pytest
 import requests
 
 BILL = 'KY1234567890123'
-BASE = 'open.api.openCommon.getWaybillBaseInfo'
-ROUTE = 'open.api.openCommon.queryRoute'
+BASE = 'open.api.openCommon.queryWaybillInfo'
+ROUTE = 'open.api.openCommon.queryPublicRoute'
 FEE = 'open.api.standard.reconciliation'
 PIC = 'open.api.openCommon.queryWaybillPicture'
 
@@ -22,8 +22,8 @@ def carrier(monkeypatch):
     calls = []
     replies = {
         'token': dict(code=0, success=True, data={'token': 'temporary', 'expire_time': 3600}),
-        BASE: dict(code=0, success=True, data=[dict(waybillNumber=BILL, receiptFlag='10',
-            waybillDelivery={'address': '寄件路', 'mobile': 'sensitive'}, waybillPickup={'address': '收件路'})]),
+        BASE: dict(code=10000, success=True, data=dict(rowTotal=1, pageTotal=1, esWaybills=[dict(waybillNumber=BILL, receiptFlag='10',
+            address='寄件路', mobile='sensitive', collectAddress='收件路')])),
         ROUTE: dict(code=10000, success=True, data={'esWaybill': [dict(waybillNumber=BILL,
             totalFreightAmount='250', exteriorRouteList=[
                 dict(id=100, routeStep='签收完毕', routeDescription='sensitive', uploadDate='2026-12-12 11:11:12'),
@@ -55,7 +55,9 @@ def carrier(monkeypatch):
             if method == ROUTE:
                 assert body['waybillNumbers'] == [BILL]
             else:
-                assert body['waybillNumber'] == ([BILL] if method == BASE else BILL)
+                assert body['waybillNumber'] == BILL
+                if method == BASE:
+                    assert body['page'] == 1 and body['pageSize'] == 10
             if method in (ROUTE, FEE):
                 assert body['platformFlag'] == 'fixture-flag'
             if method == PIC:
@@ -92,7 +94,7 @@ def test_query_kye_shipment(carrier):
 def test_kye_no_flag_or_auth(carrier, monkeypatch):
     api, calls, replies = carrier
     monkeypatch.delenv('WMS_KYE_PLATFORM_FLAG')
-    replies[BASE]['data'][0]['operateEndTime'] = '2026-12-12 14:22:20'
+    replies[BASE]['data']['esWaybills'][0]['operateEndTime'] = '2026-12-12 14:22:20'
     data = api.query_kye_shipment(BILL, show_price=True)
     assert calls == ['token', BASE] and data['warnings'] and data['signed'] == '1'
     assert 'freight' not in data
@@ -124,12 +126,12 @@ def test_kye_no_estimates(carrier, amt):
 
 def test_kye_mismatch_and_partial(carrier):
     api, calls, replies = carrier
-    replies[BASE]['data'][0]['operateEndTime'] = '2026-12-12 11:11:12'
+    replies[BASE]['data']['esWaybills'][0]['operateEndTime'] = '2026-12-12 11:11:12'
     replies[ROUTE] = requests.Timeout('sensitive')
     replies[FEE]['data']['esWaybills'][0]['waybillNumber'] = 'KY000000'
     data = api.query_kye_shipment(BILL, show_price=True)
     assert len(data['warnings']) == 2 and 'freight' not in data and 'sensitive' not in str(data)
-    replies[BASE]['data'][0]['waybillNumber'] = 'KY000000'
+    replies[BASE]['data']['esWaybills'][0]['waybillNumber'] = 'KY000000'
     with pytest.raises(api.KyeError):
         api.query_kye_shipment(BILL, show_price=True)
 
@@ -159,9 +161,9 @@ def test_kye_confirmed_zero_and_nonunique_fee(carrier):
 
 def test_kye_failed_platform_and_masked_address(carrier):
     api, _, replies = carrier
-    replies[BASE]['data'][0]['waybillDelivery']['address'] = '广东＊＊'
+    replies[BASE]['data']['esWaybills'][0]['address'] = '广东＊＊'
     assert 'origin' not in api.query_kye_shipment(BILL, show_price=False)
-    for bad in (None, {'success': False, 'code': 0, 'data': replies[BASE]['data']}, requests.Timeout()):
+    for bad in (None, {'success': False, 'code': 10000, 'data': replies[BASE]['data']}, requests.Timeout()):
         replies[BASE] = bad
         with pytest.raises(api.KyeError):
             api.query_kye_shipment(BILL, show_price=True)
@@ -178,3 +180,50 @@ def test_query_kye_receipts(carrier):
     replies[PIC]['data']['waybillNumber'] = 'KY000000'
     with pytest.raises(api.KyeError):
         api.query_kye_receipts(BILL)
+
+def test_query_kye_history(carrier, monkeypatch):
+    from datetime import date
+    api, _, replies = carrier
+    base = replies[BASE]['data']
+    base.update(page=1,pageSize=20)
+    base['esWaybills'][0].update(pickupTime='2026-12-12 15:00:00', collectMobile='138****0000', freight=123)
+    def call(self, method, payload):
+        assert method == BASE and payload == dict(beginTime='2026-12-12 00:00:00',
+            endTime='2026-12-12 23:59:59',page=1,pageSize=20)
+        return base
+    monkeypatch.setattr(api._Client, '_call', call)
+    day = date(2026,12,12)
+    result = api.query_kye_history(day,day,1)
+    assert result['total_pages'] == 1 and result['rows'][0]['waybill'] == BILL
+    assert 'phone' not in result['rows'][0] and 'freight' not in result['rows'][0]
+    base.update(rowTotal=50)
+    with pytest.raises(api.KyeError):
+        api.query_kye_history(day,day,1)
+
+
+def test_kye_public_permission_fallback(carrier):
+    api, calls, replies = carrier
+    replies[BASE] = dict(code=10108)
+    replies[ROUTE] = dict(code=10010)
+    result = api.query_kye_shipment(BILL,show_price=True)
+    assert '10108' in str(result['warnings']) and '10010' in str(result['warnings'])
+    assert not result.get('signed') and FEE not in calls
+    assert api.query_kye_shipment(BILL,show_price=True,confirmed=True)['freight'] == '106.75'
+    assert 'freight' not in api.query_kye_shipment(BILL,show_price=False,confirmed=True)
+    assert calls.count(FEE) == 1
+    replies[PIC]['data']['filePictureInfoRes'] = [
+        {'bizType':k,'url':'https://api.ky-express.com/test.jpg'} for k in ['10','20','99']]
+    result = api.query_kye_receipts(BILL)
+    assert [x['kind'] for x in result['entries']] == ['photo','electronic']
+    assert result['skipped']==1
+
+
+def test_kye_recheck_freight_before_paper_return(carrier):
+    api, calls, replies = carrier
+    row = replies[FEE]['data']['esWaybills'][0]
+    assert api.query_kye_shipment(BILL, show_price=True)['freight'] == '106.75'
+    row['receivableAmount'] = '112.30'
+    assert api.query_kye_shipment(BILL, show_price=True)['freight'] == '112.30'
+    del row['receivableAmount']
+    assert 'freight' not in api.query_kye_shipment(BILL, show_price=True)
+    assert calls.count(FEE) == 3

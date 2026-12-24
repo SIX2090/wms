@@ -1,0 +1,29 @@
+<dialog id="receiptDialog" aria-labelledby="receiptTitle" class="border rounded shadow p-3" style="width:min(860px,96vw)">
+  <div class="d-flex justify-content-between">
+    <h5 id="receiptTitle">回单照片</h5>
+    <button type="button" data-close class="btn-close" aria-label="关闭"></button>
+  </div>
+  <div class="text-break mb-2" id="receiptContext"></div>
+  {% if can_write %}<div class="d-flex flex-wrap gap-2 mb-2">
+    <button class="btn btn-outline-primary btn-sm" type="button" id="receiptStored">已归档</button>
+    <button class="btn btn-outline-primary btn-sm" type="button" id="receiptQuery">重新查询跨越</button>
+    <label class="btn btn-outline-primary btn-sm mb-0">上传照片<input id="receiptUpload" type="file" class="visually-hidden" accept="image/jpeg,image/png" multiple></label>
+  </div>{% endif %}
+  <div id="receiptMessage" class="mb-2" role="status"></div>
+  <section id="receiptViewer" hidden>
+    <div class="d-flex gap-2 align-items-center flex-wrap mb-2">
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="receiptPrev">上一张</button>
+      <span id="receiptLabel"></span>
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="receiptNext">下一张</button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="receiptZoom">放大</button>
+      <a class="btn btn-sm btn-outline-secondary" id="receiptDownload" download>下载原图</a>
+    </div>
+    <div class="overflow-auto text-center bg-light" style="max-height:51vh">
+      <img id="receiptImage" alt="回单预览">
+    </div>
+  </section>
+  <div class="d-flex justify-content-end gap-2 mt-3">
+    <button class="btn btn-secondary btn-sm" type="button" data-close>关闭</button>
+    <button class="btn btn-primary btn-sm" id="receiptSave" type="button" hidden>确认归档</button>
+  </div>
+</dialog>

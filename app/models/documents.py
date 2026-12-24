@@ -48,6 +48,7 @@ __all__ = [
     'SalesQuotation',
     'SalesShipment',
     'ShipmentNote',
+    'ShipmentReceipt',
     'SubcontractIssue',
     'SubcontractIssueItem',
     'SubcontractItem',
@@ -1446,6 +1447,8 @@ class SalesShipment(db.Model):
     remark = db.Column(db.String(500), nullable=False)
     operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     operator = db.relationship('User')
+    signed_at = db.Column(db.DateTime)
+    receipts = db.relationship('ShipmentReceipt', order_by='ShipmentReceipt.id')
     notes = db.relationship('ShipmentNote', cascade='all, delete-orphan', order_by='ShipmentNote.id')
 
 
@@ -1461,3 +1464,25 @@ class ShipmentNote(db.Model):
     project_name = db.Column(db.Text)
     destination = db.Column(db.String(200), nullable=False)
     returned_on = db.Column(db.Date)
+    phone = db.Column(db.String(40))
+
+
+class ShipmentReceipt(db.Model):
+    """不可变的发货附件。换单只解除当前归属，不迁移或删除原图。"""
+    __tablename__ = 'shipment_receipt'
+    __table_args__ = (db.UniqueConstraint('shipment_id', 'active', 'kind', 'digest',
+                                          name='uq_shipment_active_receipt'),)
+    id = db.Column(db.Integer, primary_key=True)
+    shipment_id = db.Column(db.Integer, db.ForeignKey('sales_shipment.id'), nullable=False, index=True)
+    # SQLite 允许多个 NULL 历史项，当前批次固定为 True。
+    active = db.Column(db.Boolean)
+    carrier = db.Column(db.String(80), nullable=False)
+    waybill = db.Column(db.String(100))
+    source = db.Column(db.String(16), nullable=False)
+    kind = db.Column(db.String(16), nullable=False)
+    storage_key = db.Column(db.String(32), unique=True, nullable=False)
+    digest = db.Column(db.String(64), nullable=False)
+    mime = db.Column(db.String(32), nullable=False)
+    size = db.Column(db.Integer, nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
