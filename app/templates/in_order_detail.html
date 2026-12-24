@@ -227,7 +227,7 @@
                         <li><hr class="dropdown-divider"></li>
                     {% endif %}
                     {% if can_edit_in or current_user.role in ['finance', 'purchase'] %}
-                    <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.exportToExcel()"><i class="bi bi-file-earmark-excel"></i> 导出 Excel</button></li>
+                    <li><a class="dropdown-item" href="{{ url_for('export_single_in_order', id=order.id) }}" download><i class="bi bi-file-earmark-excel"></i> 导出 Excel</a></li>
                     {% endif %}
                     {% if editable_pending %}
                     <li><button type="button" class="dropdown-item" onclick="window.wmsExcelImportExport && window.wmsExcelImportExport.showImportModal()"><i class="bi bi-upload"></i> 导入明细</button></li>
