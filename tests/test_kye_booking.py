@@ -9,6 +9,129 @@ from tests.test_sales_shipments import URL, shipped, menu_documents, w  # noqa: 
 SEND = URL + '/kye/booking'
 TRACK = URL + '/kye/track'
 DIRECT = URL + '/kye/order'
+CONTACTS = URL + '/kye/addresses'
+
+
+def test_booking_contacts_and_repeat(booking):
+    c, clients, _, _, _, _, calls = booking
+    data = dict(direct_request(booking), order_name='下单甲', order_mobile='13900001111',
+                contact_name='仓库乙', contact_phone='13800002222', driver_remark='取件前联系',
+                provider='10')
+    for change in [dict(order_name=''), dict(order_mobile='1234'), dict(contact_phone=''),
+                   dict(contact_name=''), dict(provider='30'), dict(driver_remark='长' * 151)]:
+        assert c.post(DIRECT, json=dict(data, **change)).status_code == 400
+    assert not calls
+    assert c.post(DIRECT, json=data).status_code == 200
+    item = calls[0]['orderInfos'][0]
+    sender = item['preWaybillDelivery']
+    assert sender['orderName'] == '下单甲' and sender['orderMobile'] == data['order_mobile']
+    assert sender['contactName'] == '仓库乙' and sender['contactPhone'] == data['contact_phone']
+    assert sender['mobile'] == data['sender_phone']
+    assert item['driverRemark'] == '取件前联系' and item['receiptProvider'] == '10'
+    for query in ['role=order&q=1111', 'role=order&q=13900001111', 'role=sender&q=0002',
+                  'role=contact&q=2222', 'pay=10', 'scope=mine']:
+        assert 'KY1234567890' in c.get(TRACK + '?' + query).text
+    for query in ['role=sender&q=1111', 'role=order&q=0002', 'pay=20']:
+        assert 'KY1234567890' not in c.get(TRACK + '?' + query).text
+    assert 'KY1234567890' not in clients('sales').get(TRACK + '?scope=mine').text
+    url = SEND + '?repeat=' + item['orderId']
+    page = BeautifulSoup(c.get(url).data, 'html.parser')
+    assert page.select_one('#kyeBooking')['data-key'] != data['key']
+    assert page.select_one('[name=recipient]')['value'] == data['recipient']
+    assert page.select_one('[name=origin]').text == data['origin']
+    for field in ['pickup', 'order_mobile', 'order_name']:
+        assert not page.select_one('[name=' + field + ']').get('value')
+    assert not page.select_one('#confirmBooking[checked]')
+    assert c.get(SEND + '?repeat=' + uuid4().hex).status_code == 404
+    assert len(calls) == 1
+    contacts = c.post(CONTACTS, json=dict(side='receive', action='history')).json['data']
+    assert contacts['total'] == 1 and contacts['rows'][0]['phone'] == data['phone']
+    assert c.post(CONTACTS, json=dict(side='send', action='history', q=data['recipient'])).json['data']['total'] == 0
+
+
+def test_history_addresses(booking, monkeypatch):
+    from models import KyeWaybill
+    from services import kye_enterprise
+    c, _, _, _, _, _, calls = booking
+    data = direct_request(booking)
+    data.update(receipt=20, provider='10', requirements=[])
+    assert c.post(DIRECT, json=data).status_code == 200
+    item = calls[0]['orderInfos'][0]
+    assert 'receiptProvider' not in item and 'driverRemark' not in item
+    assert 'contactPhone' not in item['preWaybillDelivery'] and 'orderMobile' not in item['preWaybillDelivery']
+    with w.app.app_context():
+        scope = kye_enterprise._settings()[0]
+        for i in range(12):
+            w.db.session.add(KyeWaybill(scope=scope if i < 11 else 'other', waybill=f'KY4440000{i}',
+                pickup=datetime.now(), sender='不带寄方手机', recipient=f'历史收件人{i}',
+                origin='寄货地', destination='送达路', phone='13800000001', channel='系统对接', transport='已签收'))
+        w.db.session.commit()
+    query = dict(action='history', side='receive', q='历史收件人')
+    result = c.post(CONTACTS, json=query).json['data']
+    assert result['total'] == 11 and result['total_pages'] == 2 and len(result['rows']) == 10
+    assert len(c.post(CONTACTS, json=dict(query, page=2)).json['data']['rows']) == 1
+    assert c.post(CONTACTS, json=dict(query, side='send', q='寄货地')).json['data']['total'] == 0
+    monkeypatch.setenv('WMS_KYE_ENV', 'production')
+    monkeypatch.setenv('WMS_KYE_ORDER_ENV', 'production')
+    assert c.get(SEND + '?repeat=' + item['orderId']).status_code == 404
+    assert not c.post(CONTACTS, json=dict(query, q='')).json['data']['total']
+    assert len(calls) == 1
+
+
+def test_sales_logistics_addresses(booking):
+    c, clients, _, _, _, _, calls = booking
+    args = dict(side='send', action='save', person='测试联系人', phone='13800003333',
+                address='合成地址一号', company='示例甲')
+    assert clients('finance').post(CONTACTS, json=args).status_code in (302, 403)
+    assert c.post(CONTACTS, json=dict(args, phone='错误号码')).status_code == 400
+    assert c.post(CONTACTS, json=args).status_code == 200
+    assert c.post(CONTACTS, json=args).status_code == 409
+    query = dict(side='send', action='list', q='示例')
+    result = c.post(CONTACTS, json=query).json['data']
+    assert result['total'] == result['total_pages'] == 1
+    assert c.post(CONTACTS, json=dict(query, side='receive')).json['data']['total'] == 0
+    other = clients('sales')
+    assert other.post(CONTACTS, json=query).json['data']['total'] == 0
+    remove = dict(side='send', action='remove', id=result['rows'][0]['id'])
+    assert other.post(CONTACTS, json=remove).status_code == 404
+    assert c.post(CONTACTS, json=remove).status_code == 200
+    assert c.post(CONTACTS, json=query).json['data']['total'] == 0
+    assert not calls
+
+
+def test_query_kye_paper(booking, monkeypatch):
+    from services import kye_api
+    c, _, _, _, _, key, _ = booking
+    bill = 'KY1234567890'
+    response = dict(waybillNumber=bill, receiptFlag='10', receiptWaybillNumber='KY99887766',
+                    exteriorRouteList=[dict(id=100, routeStep='签收完毕', uploadDate='2026-12-23 12:00:00')])
+
+    def mock(self, method, payload):
+        assert method == 'open.api.openCommon.getReceiptAreaAndHandler'
+        assert payload == {'waybillNumber': bill}
+        return response
+
+    monkeypatch.setattr(kye_api._Client, '_call', mock)
+    def read():
+        return c.post(URL + '/kye', json=dict(waybill=bill, action='paper'))
+    result = read().json['data']
+    assert result['number'] == 'KY99887766' and result['signed_at'] == '2026-12-23 12:00:00'
+    assert '签收完毕' in result['events'][0]
+    response.update(receiptWaybillNumber='')
+    assert not read().json['data']['signed_at']
+    response.update(receiptFlag='30')
+    assert '照片' in read().json['data']['status']
+    response.update(waybillNumber='KY1234567899')
+    assert read().status_code == 502
+    def denied(self, method, payload):
+        raise kye_api.KyePermissionError('10108')
+    monkeypatch.setattr(kye_api._Client, '_call', denied)
+    failed = read()
+    assert failed.status_code == 502 and '10108' in failed.json['msg']
+    assert 'data' not in failed.json
+    with w.app.app_context():
+        row = w.db.session.get(w.SalesShipment, key)
+        assert not row.signed and not row.notes[0].returned_on
 
 
 def direct_request(booking):

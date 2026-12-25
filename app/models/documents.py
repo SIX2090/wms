@@ -51,6 +51,7 @@ __all__ = [
     'ShipmentReceipt',
     'KyeBooking',
     'KyeDispatch',
+    'KyeAddress',
     'KyeWaybill',
     'KyeSyncStatus',
     'SubcontractIssue',
@@ -1487,6 +1488,21 @@ class KyeDispatch(db.Model):
     operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     shipment_id = db.Column(db.Integer, db.ForeignKey('sales_shipment.id'), unique=True)
+
+
+class KyeAddress(db.Model):
+    """按操作员、环境和寄收方向分开的常用地址。"""
+    __tablename__ = 'kye_address'
+    __table_args__ = (db.UniqueConstraint('operator_id', 'scope', 'side', 'person', 'phone',
+                                         'address', 'company'), {'sqlite_autoincrement': True})
+    id = db.Column(db.Integer, primary_key=True)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    scope = db.Column(db.String(64), nullable=False)
+    side = db.Column(db.String(8), nullable=False)
+    person = db.Column(db.String(50), nullable=False)
+    phone = db.Column(db.String(40), nullable=False)
+    address = db.Column(db.String(200), nullable=False)
+    company = db.Column(db.String(100), nullable=False)
 
 
 class KyeWaybill(db.Model):

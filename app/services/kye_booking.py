@@ -24,6 +24,12 @@ class BookingInput(BaseModel):
     confirm: bool = Field(strict=True)
     sender: str = Field(min_length=1, max_length=50)
     sender_phone: str = Field(min_length=6, max_length=40)
+    order_name: str = Field('', max_length=50)
+    order_mobile: str = Field('', max_length=11)
+    contact_name: str = Field('', max_length=50)
+    contact_phone: str = Field('', max_length=40)
+    driver_remark: str = Field('', max_length=150)
+    provider: Literal['10', '20'] = '20'
     recipient: str = Field(min_length=1, max_length=50)
     service: int = Field(strict=True)
     goods: str = Field(min_length=1, max_length=64)
@@ -52,7 +58,7 @@ def _party(person, address, phone):
     elif re.fullmatch(r'0\d{2,3}-?\d{7,8}(-\d{1,6})?', phone):
         party['phone'] = phone
     else:
-        raise ValueError('请核对寄收双方的手机或带区号的固定电话')
+        raise ValueError('请核对联系人手机或带区号的固定电话')
     return party
 
 
@@ -74,10 +80,24 @@ def _payload(row, data, client, order_id):
                 preWaybillPickup=_party(data.recipient, address, phone),
                 goodsType=data.goods, count=data.packages, receiptFlag=data.receipt,
                 dismantling=10, goodsTime=data.pickup.replace('T', ' '), pickupMode='20')
+    sender = item['preWaybillDelivery']
+    if data.order_name or data.order_mobile:
+        if not data.order_name or not re.fullmatch(r'1[3-9][0-9]{9}', data.order_mobile):
+            raise ValueError('请同时填写下单人姓名和正确的手机号码')
+        sender.update(orderName=data.order_name, orderMobile=data.order_mobile)
+    if data.contact_name or data.contact_phone:
+        if not data.contact_name or not data.contact_phone:
+            raise ValueError('请同时填写取货联系人和电话')
+        contact = _party(data.contact_name, '', data.contact_phone)
+        sender.update(contactName=data.contact_name, contactPhone=contact.get('mobile') or contact['phone'])
+    if data.driver_remark:
+        item['driverRemark'] = data.driver_remark
     if payment == '月结':
         item['paymentCustomer'] = client.customer
     if data.receipt != 20:
         item.update(receiptCount=data.receipt_count, receiptRequirements=list(dict.fromkeys(data.requirements)))
+        if data.receipt == 10:
+            item['receiptProvider'] = data.provider
     if data.weight is not None:
         item['actualWeight'] = float(data.weight)
     if data.volume is not None:

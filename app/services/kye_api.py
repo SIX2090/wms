@@ -27,7 +27,7 @@ _cached = None
 class KyeQuery(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
-    action: Literal['lookup', 'receipt'] = 'lookup'
+    action: Literal['lookup', 'receipt', 'paper'] = 'lookup'
     shipment_id: int | None = Field(None, gt=0, le=2147483647)
 
 
@@ -263,6 +263,13 @@ def query_kye_history(start, end, page, *, sync_client=None):
         if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or not str(start) <= pickup[:10] <= str(end):
             raise KyeError('跨越历史单号或寄件时间异常，请到平台核实')
         item = dict(waybill=bill, pickup=pickup, **_contact_fields(row))
+        if sync_client is None:
+            mobile = _text(row.get('sendMobile'))
+            item.update(mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
+                        sender=_text(row.get('sendPerson'))[:100],
+                        pay={'10': '寄付', '20': '到付', '30': '第三方', '寄方付': '寄付',
+                             '收方付': '到付', '第三方付': '第三方', '寄付': '寄付', '到付': '到付'}.get(
+                            str(row.get('payMode')), '待核实'))
         if sync_client is not None:
             item.update(sender=_text(row.get('sendPerson'))[:100], recipient=_text(row.get('collectPerson'))[:100],
                         channel={'10': '系统对接', '20': '非系统对接'}.get(str(row.get('waybillSource')), '未知'),
@@ -364,6 +371,42 @@ def _read_route(client, bill, order, stamps):
     except KyeError as exc:
         order['warnings'].append('轨迹查询：' + str(exc))
     return returned
+
+
+def query_kye_paper(bill):
+    """只读回单专用路由。主运单退货单号及货物签收均不能作为回单签回依据。"""
+    client = _Client()
+    row = _match([client._call('open.api.openCommon.getReceiptAreaAndHandler',
+                               dict(waybillNumber=bill))], bill)
+    flag = str(row.get('receiptFlag'))
+    status = {'10': '尚无回寄单号', '20': '无需回单', '30': '仅回单照片', '40': '电子回单'}
+    if flag not in status:
+        raise KyeError('回单类型不明，请到跨越核对')
+    result = dict(waybill=bill, sandbox=client.env == 'sandbox', number='', status=status[flag],
+                  events=[], signed_at='')
+    number = _text(row.get('receiptWaybillNumber')).upper()
+    if flag != '10' or not number:
+        return result
+    if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', number) or number == bill:
+        raise KyeError('回单返回单号异常，请到跨越核对')
+    result.update(number=number, status='已生成回寄单号，暂无轨迹')
+    events = row.get('exteriorRouteList')
+    if events is None:
+        return result
+    if not isinstance(events, list):
+        raise KyeError('回单路由格式异常')
+    for event in events:
+        event = _object(event)
+        stamp = _date(event.get('uploadDate'))
+        step = _text(event.get('routeStep'))[:80]
+        if stamp and step:
+            result['events'].append(stamp + ' ' + step)
+            if str(event.get('id')) == '100':
+                result['signed_at'] = max(result['signed_at'], stamp)
+    result['events'].sort(reverse=True)
+    if result['events']:
+        result['status'] = '回寄件已签收' if result['signed_at'] else '回寄件尚未查到签收'
+    return result
 
 
 def _receipt_file(item):

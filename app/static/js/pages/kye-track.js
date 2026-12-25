@@ -19,11 +19,12 @@
     function clear() {
         sequence++;
         details.clear();
+        byId('paperEvents').replaceChildren();
         byId('kyeDetails').hidden = true;
         status.textContent = '';
     }
     number.oninput = clear;
-    async function lookup(receiptOnly) {
+    async function lookup(action) {
         clear();
         const waybill = number.value.trim().toUpperCase();
         if (!/^(KY)?[0-9]{6,30}$/.test(waybill)) {
@@ -33,7 +34,21 @@
         const version = sequence;
         status.textContent = '正在查询 ' + waybill + '…';
         try {
-            if (receiptOnly) {
+            if (action === 'paper') {
+                const result = await WMS.api.post(form.dataset.url, {waybill, action}, {handlesErrors:true});
+                if (version !== sequence) return;
+                if (result.waybill !== waybill) throw new Error('返回单号不一致，请核对');
+                status.textContent = [result.sandbox ? '沙盒预览' : '', '原运单 ' + waybill,
+                    result.number && '回寄单号 ' + result.number, result.status, result.signed_at,
+                    '仅供核对，不自动登记送货单签回。'].filter(Boolean).join('　');
+                for (const text of result.events) {
+                    const li = document.createElement('li');
+                    li.textContent = text;
+                    byId('paperEvents').append(li);
+                }
+                return;
+            }
+            if (action === 'receipt') {
                 await details.receipt(waybill);
                 if (version !== sequence) return;
                 status.textContent = '运单 ' + waybill;
@@ -49,17 +64,20 @@
             details.show(order);
             byId('kyeTimeline').open = true;
         } catch (err) {
-            if (version === sequence) status.textContent = err.message || '查询未成功，请重试';
+            if (version === sequence) status.textContent = (action === 'paper' ?
+                '回单路由未取得，请核对「查询回单运单号」接口权限。照片可单独查询。' : '') +
+                (err.message || '查询未成功，请重试');
         }
     }
-    form.onsubmit = event => { event.preventDefault(); lookup(false); };
-    byId('trackReceipt').onclick = () => lookup(true);
+    form.onsubmit = event => { event.preventDefault(); lookup('lookup'); };
+    byId('trackReceipt').onclick = () => lookup('receipt');
+    byId('trackPaper').onclick = () => lookup('paper');
     byId('trackSources').addEventListener('click', event => {
-        const link = event.target.closest('[data-track],[data-receipt]');
+        const link = event.target.closest('[data-track],[data-receipt],[data-paper]');
         if (!link) return;
-        number.value = link.dataset.track || link.dataset.receipt;
+        number.value = link.dataset.track || link.dataset.receipt || link.dataset.paper;
         form.scrollIntoView({block:'nearest'});
-        lookup(!!link.dataset.receipt);
+        lookup(link.dataset.paper ? 'paper' : link.dataset.receipt ? 'receipt' : 'lookup');
     });
 
     const review = byId('bindReview');

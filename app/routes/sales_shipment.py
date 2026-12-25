@@ -3,6 +3,7 @@ import hmac
 import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import uuid4
 
 from flask import abort, jsonify, render_template, request, url_for
@@ -15,7 +16,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from core.settings import price_dimension_enabled
 from db import db
 from models import Customer, KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
-from models import KyeDispatch, KyeSyncStatus, KyeWaybill
+from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill
 from services import kye_enterprise, runtime_status
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
@@ -56,6 +57,19 @@ class BindDispatch(BaseModel):
     sources: list[DeliverySource] = Field(min_length=1, max_length=200)
     customer: str = Field(min_length=1, max_length=100)
     split: bool = Field(False, strict=True)
+
+
+class AddressRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    action: Literal['list', 'history', 'save', 'remove']
+    side: Literal['send', 'receive']
+    id: int | None = Field(None, strict=True, ge=1, le=2147483647)
+    person: str = Field('', max_length=50)
+    phone: str = Field('', max_length=40)
+    address: str = Field('', max_length=200)
+    company: str = Field('', max_length=100)
+    q: str = Field('', max_length=100)
+    page: int = Field(1, strict=True, ge=1, le=1000000)
 
 
 class DirectBooking(BookingInput):
@@ -209,6 +223,32 @@ def _enterprise_bill(key):
     if env == 'production' and key and 0 < key <= 2147483647:
         return KyeWaybill.query.filter_by(scope=scope, id=key).first()
     return None
+
+
+def _local_orders():
+    from sqlalchemy import union_all
+    # 独立预约绑定后只读取发货预约，保留原始下单人和时间。
+    return union_all(*[db.select(model.order_no, model.waybill, model.state, model.environment,
+        model.details, model.created_at, model.operator_id, model.shipment_id, model.id.label('record_id')).where(condition)
+        for model, condition in ((KyeDispatch, KyeDispatch.shipment_id.is_(None)), (KyeBooking, True))]).subquery()
+
+
+def _history_addresses(side, env, scope):
+    orders = _local_orders()
+    sending = side == 'send'
+    party = orders.c.details['preWaybillDelivery' if sending else 'preWaybillPickup']
+    local = db.select(party['person'].as_string().label('person'),
+                      db.func.coalesce(party['mobile'].as_string(), party['phone'].as_string()).label('phone'),
+                      party['address'].as_string().label('address'), orders.c.created_at.label('used_at')).where(
+        orders.c.environment == env, orders.c.state.in_(['已下单', '人工核实']), orders.c.waybill.isnot(None))
+    if not sending:
+        # 企业历史只保存了收件电话，不能把它带入寄件人。
+        local = local.union_all(db.select(KyeWaybill.recipient, KyeWaybill.phone, KyeWaybill.destination,
+                                         KyeWaybill.pickup).where(KyeWaybill.scope == scope))
+    h = local.subquery().c
+    return db.session.query(h.person, h.phone, h.address, db.literal('').label('company'),
+                            db.literal(None).label('id'), db.func.max(h.used_at).label('last_used')).filter(
+        h.address != '', h.person != '', h.phone != '').group_by(h.person, h.phone, h.address).subquery()
 
 
 def register_sales_shipment_routes(app):
@@ -374,6 +414,62 @@ def register_sales_shipment_routes(app):
                                booking_enabled=bool(booking_environment()),
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
 
+    @app.route('/sales/shipments/kye/addresses', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_logistics_addresses():
+        from pydantic import ValidationError
+        from services.kye_booking import _party
+        if current_user.role not in ('admin', 'warehouse', 'sales'):
+            abort(403)
+        scope, env, _ = kye_enterprise._settings()
+        if not scope:
+            return jsonify(status='error', msg='请先配置跨越账号'), 400
+        try:
+            data = AddressRequest.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请核对地址资料或查询条件'), 400
+        owner = dict(operator_id=current_user.id, scope=scope, side=data.side)
+        saved = KyeAddress.query.filter_by(**owner)
+        if data.action in ('save', 'remove'):
+            try:
+                if data.action == 'save':
+                    if not data.person or not data.address:
+                        raise ValueError('请填写联系人和详细地址')
+                    party = _party(data.person, data.address, data.phone)
+                    db.session.add(KyeAddress(**owner, person=data.person, company=data.company,
+                        phone=party.get('mobile') or party['phone'], address=data.address))
+                else:
+                    entry = saved.filter_by(id=data.id).first_or_404()
+                    db.session.delete(entry)
+                db.session.commit()
+                return jsonify(status='success', data=dict(saved=data.action == 'save'))
+            except ValueError as exc:
+                return jsonify(status='error', msg=str(exc)), 400
+            except IntegrityError:
+                db.session.rollback()
+                return jsonify(status='error', msg='此地址已保存，请在常用地址中选择'), 409
+            except SQLAlchemyError:
+                db.session.rollback()
+                return jsonify(status='error', msg='暂时无法更新地址簿，请刷新核对'), 409
+        if data.action == 'history':
+            history = _history_addresses(data.side, env, scope)
+            cols = history.c
+            query = db.session.query(history).order_by(cols.last_used.desc(), cols.person, cols.phone, cols.address)
+        else:
+            cols = KyeAddress
+            query = saved.order_by(cols.id.desc())
+        if data.q:
+            query = query.filter(db.or_(*(field.contains(data.q, autoescape=True)
+                for field in (cols.person, cols.phone, cols.address, cols.company))))
+        page = query.paginate(page=data.page, per_page=10, error_out=False)
+        rows = [dict(id=r.id, person=r.person, phone=r.phone, address=r.address, company=r.company)
+                for r in page.items]
+        response = jsonify(status='success', data=dict(rows=rows, total=page.total, page=page.page,
+                                                      page_size=page.per_page, total_pages=page.pages))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @app.route('/sales/shipments/kye/booking')
     @app.route('/sales/shipments/<int:id>/kye/booking')
     @login_required
@@ -391,7 +487,15 @@ def register_sales_shipment_routes(app):
         if row and (row.payment not in ('月结', '到付') or not row.notes[0].phone or
                     len({(n.customer, n.destination, n.phone) for n in row.notes}) != 1):
             problem = '请先编辑发货信息，核对月结或到付，并确保所有送货单的客户、地址及收件电话完整且相同。'
-        response = app.make_response(render_template('kye_booking.html', row=row, services=SERVICES,
+        repeat = None
+        if 'repeat' in request.args:
+            key = request.args['repeat']
+            if row or not re.fullmatch('[0-9a-f]{32}', key):
+                abort(400)
+            orders = _local_orders()
+            repeat = db.session.query(orders).filter(orders.c.order_no == key, orders.c.environment == env,
+                orders.c.waybill.isnot(None), orders.c.state.in_(['已下单', '人工核实'])).first_or_404().details
+        response = app.make_response(render_template('kye_booking.html', row=row, services=SERVICES, repeat=repeat,
             booking_env=env, key=uuid4().hex, problem=problem))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -400,13 +504,9 @@ def register_sales_shipment_routes(app):
     @login_required
     @require_role('warehouse', 'sales')
     def sales_logistics_track():
-        from sqlalchemy import union_all
         if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
-        # 两种来源共用一套排序与分页，绑定后只在发货预约中显示一次。
-        orders = union_all(*[db.select(model.order_no, model.waybill, model.state, model.environment,
-            model.details, model.created_at, model.shipment_id, model.id.label('record_id')).where(condition)
-            for model, condition in ((KyeDispatch, KyeDispatch.shipment_id.is_(None)), (KyeBooking, True))]).subquery()
+        orders = _local_orders()
         q = request.args.get('q', '').strip()
         query = db.session.query(orders)
         today = date.today()
@@ -423,15 +523,31 @@ def register_sales_shipment_routes(app):
             abort(400, '请核对下单时间范围')
         if start:
             query = query.filter(orders.c.created_at >= datetime.combine(start, datetime.min.time()))
+        role = request.args.get('role', 'auto')
+        pay = request.args.get('pay', '')
+        scope = request.args.get('scope', 'all')
+        phones = {'order': 'orderMobile', 'contact': 'contactPhone', 'sender': 'mobile'}
+        if role not in ('auto', *phones) or pay not in ('', '10', '20') or scope not in ('all', 'mine'):
+            abort(400)
+        if scope == 'mine':
+            query = query.filter(orders.c.operator_id == current_user.id)
+        if pay:
+            query = query.filter(orders.c.details['payMode'].as_integer() == int(pay))
         if q:
-            if re.fullmatch('[0-9]{4}', q):
-                mobile = orders.c.details['preWaybillDelivery']['mobile'].as_string()
-                query = query.filter(db.func.substr(mobile, -4) == q)
+            if role in phones or re.fullmatch('[0-9]{4}', q):
+                mobile = orders.c.details['preWaybillDelivery'][phones.get(role, 'mobile')].as_string()
+                query = query.filter(db.func.substr(mobile, -4) == q if len(q) == 4 else mobile == q)
             else:
                 query = query.filter(db.or_(orders.c.order_no == q, orders.c.waybill == q.upper()))
         page = query.order_by(orders.c.created_at.desc(), orders.c.order_no.desc()).paginate(
             page=max(1, request.args.get('page', 1, type=int)), per_page=20, error_out=False)
+        ids = [r.shipment_id for r in page.items if r.shipment_id]
+        progress = {s.id: (sum(n.returned_on is not None for n in s.notes), len(s.notes),
+                           sum(bool(r.active) for r in s.receipts))
+                    for s in SalesShipment.query.options(selectinload(SalesShipment.notes),
+                        selectinload(SalesShipment.receipts)).filter(SalesShipment.id.in_(ids))} if ids else {}
         response = app.make_response(render_template('kye_track.html', pagination=page, q=q, today=today, period=period,
+            role_filter=role, pay=pay, scope=scope, progress=progress, booking_env=booking_environment(),
             show_price=price_dimension_enabled(), inline_bills=True))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -586,7 +702,9 @@ def register_sales_shipment_routes(app):
             return jsonify(status='error', msg='当前已暂停外部接口，请手工登记'), 503
         bill = query.waybill.upper()
         try:
-            if query.action == 'receipt':
+            if query.action == 'paper':
+                result = kye_api.query_kye_paper(bill)
+            elif query.action == 'receipt':
                 result = kye_api.query_kye_receipts(bill)
             else:
                 saved = db.session.get(SalesShipment, query.shipment_id) if query.shipment_id else None

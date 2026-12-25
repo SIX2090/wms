@@ -7,7 +7,8 @@
     function init(dialog, isHistory) {
         const find = selector => dialog.querySelector(selector);
         const period = find(isHistory ? '[name=period]' : '#billPeriod');
-        const mobile = find('#billMobile'), pay = find('#billPay');
+        const mobile = find(isHistory ? '#billMobileHistory' : '#billMobile');
+        const pay = find(isHistory ? '#billPayHistory' : '#billPay');
         const status = find(isHistory ? '[role=status]' : '#billStatus'), submit = find('[type=submit]');
         const body = find('tbody'), table = find('.table-responsive'), nav = find('nav');
         const canPick = !!document.getElementById('shipmentForm');
@@ -52,11 +53,12 @@
         function render(next) {
             if (!result) return;
             page = next;
-            const rows = result.rows.filter(item => isHistory || !pay.value || item.pay === pay.value);
+            const rows = result.rows.filter(item => (!pay.value || item.pay === pay.value) &&
+                (!isHistory || !mobile.value || item.mobile?.endsWith(mobile.value)));
             const pages = Math.ceil(rows.length / pageSize);
             status.textContent = (result.sandbox ? '沙盒预览 · ' : '') + '共 ' + result.rows.length +
-                (isHistory ? ' 票' : ' 票，当前显示 ' + (pay.value || '全部') + ' ' + rows.length + ' 票。') +
-                (result.rows.length > rows.length ? '可选「全部」查看其他付款方式。' : '') +
+                ' 票，当前显示 ' + (pay.value || '全部付款方式') + ' ' + rows.length + ' 票。' +
+                (result.rows.length > rows.length ? '可调整筛选条件查看其他运单。' : '') +
                 (result.unknown ? '原账单中有 ' + result.unknown + ' 票寄件手机不完整，无法按手机匹配。' : '');
             body.replaceChildren();
             for (const item of rows.slice((page - 1) * pageSize, page * pageSize)) {
@@ -84,16 +86,24 @@
                     bill.append(link);
                 } else bill.append(item.waybill);
                 const cell = value => { tr.insertCell().textContent = value || '—'; };
+                if (dialog.tagName === 'SECTION') {
+                    const links = tr.insertCell();
+                    for (const [key, label] of [['receipt','查回单'],['paper','查回寄']]) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'btn btn-link p-0 me-2';
+                        button.dataset[key] = item.waybill;
+                        button.textContent = label;
+                        links.append(button);
+                    }
+                }
                 if (isHistory) {
-                    const button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'btn btn-link p-0';
-                    button.dataset.receipt = item.waybill;
-                    button.textContent = '查回单';
-                    tr.insertCell().append(button);
                     cell(item.origin);
                     cell(item.destination);
                     phoneCell(tr, item.phone);
+                    cell(item.sender);
+                    phoneCell(tr, item.mobile);
+                    cell(item.pay);
                     continue;
                 }
                 cell(item.pickup);
@@ -164,10 +174,8 @@
         find('[data-prev]').onclick = () => render(page - 1);
         find('[data-next]').onclick = () => render(page + 1);
         period.onchange = reset;
-        if (!isHistory) {
-            mobile.oninput = reset;
-            pay.onchange = () => render(1);
-        }
+        mobile.oninput = isHistory ? () => render(1) : reset;
+        pay.onchange = () => render(1);
         if (dialog.tagName === 'SECTION') {
             reset();
             return;

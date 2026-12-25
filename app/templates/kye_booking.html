@@ -2,6 +2,7 @@
 {% block title %}寄件{% endblock %}
 {% block content %}
 {% set note = row.notes[0] if row else none %}
+{% set old = repeat or {} %}
 <div class="page-header d-flex align-items-center gap-3 mb-3">
   <h2 class="h4 mb-0">寄件</h2><span class="text-muted">跨越速运 · 预约上门</span>
   {% if booking_env == 'sandbox' %}<span class="badge bg-warning text-dark">沙盒测试</span>{% endif %}
@@ -9,7 +10,9 @@
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_shipment_form', id=row.id) if row else url_for('sales_shipment_list') }}">发货信息</a>
 </div>
 {% if not booking_env or problem %}<div class="alert alert-warning">{{ problem or '当前未启用跨越下单，暂时不能预约。' }}</div>{% endif %}
+{% if repeat %}<div class="alert alert-info">再来一单 · 已带入寄收双方、货物和服务选项。请重新核对地址、取货人和件数，选择货好时间。原送货单、订单号和确认状态不会复制。</div>{% endif %}
 <form id="kyeBooking" autocomplete="off" data-key="{{ key }}" data-env="{{ booking_env }}" data-version="{{ row.version if row else 1 }}"
+      data-addresses="{{ url_for('sales_logistics_addresses') }}"
       data-sources="{{ url_for('sales_shipment_sources') }}" data-existing="{{ 1 if row else 0 }}"
       data-url="{{ url_for('sales_shipment_order',id=row.id) if row else url_for('sales_shipment_order') }}">
   <div class="card p-3 mb-3">
@@ -25,15 +28,35 @@
       {% endif %}
     </div>
   </div>
+  <section class="card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+      <label class="col-sm-3">下单人<input class="form-control" name="order_name" maxlength="50" placeholder="选填，实际下单人"></label>
+      <label class="col-sm-3">下单人手机<input class="form-control" type="tel" name="order_mobile" maxlength="11" pattern="1[3-9][0-9]{9}" placeholder="与姓名一起填写"></label>
+      <div class="col-sm-6 small text-secondary">操作记录归当前 WMS 账号。下单人信息单独传给跨越，不替代寄件人。</div>
+    </div>
+  </section>
   <div class="row g-3 mb-3">
   {% for send in [true, false] %}
+    {% set party = old.get('preWaybillDelivery' if send else 'preWaybillPickup', {}) %}
+    {% set side = 'send' if send else 'receive' %}
     <div class="col-12 col-lg-6">
       <section class="card h-100 p-3">
-        <h3 class="h6 mb-3"><span class="badge {{ 'bg-primary' if send else 'bg-success' }} me-2">{{ '寄' if send else '收' }}</span>{{ '上门取件' if send else '送达信息' }}</h3>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <h3 class="h6 mb-0 me-auto"><span class="badge {{ 'bg-primary' if send else 'bg-success' }} me-2">{{ '寄' if send else '收' }}</span>{{ '上门取件' if send else '送达信息' }}</h3>
+          {% if not row %}
+          <button type="button" class="btn btn-sm btn-outline-primary" data-book="{{ side }}">地址簿</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-save-address="{{ side }}">存为常用</button>
+          {% endif %}
+        </div>
+        <span role="status" class="small" data-saved="{{ side }}"></span>
         <div class="row g-3">
-          <label class="col-sm-5">{{ '寄件人' if send else '收件人' }}<input name="{{ 'sender' if send else 'recipient' }}" required maxlength="50" class="form-control" placeholder="联系人姓名"></label>
-          <label class="col-sm-7">{{ '寄件电话' if send else '收件电话' }}<input name="{{ 'sender_phone' if send else 'phone' }}" type="tel" required maxlength="40" minlength="6" class="form-control" placeholder="手机或带区号的座机" value="{{ note.phone or '' if row and not send else '' }}" {% if row and not send %}readonly{% endif %}></label>
-          <label class="col-12">{{ '取货地址' if send else '收货地址' }}<textarea class="form-control" rows="2" required maxlength="200" name="{{ 'origin' if send else 'destination' }}" placeholder="省、市、区县、街道、门牌号及公司名称" {% if row %}readonly{% endif %}>{{ (row.origin if send else note.destination) if row else '' }}</textarea></label>
+          <label class="col-sm-5">{{ '寄件人' if send else '收件人' }}<input name="{{ 'sender' if send else 'recipient' }}" required maxlength="50" class="form-control" placeholder="联系人姓名" value="{{ party.person or '' }}"></label>
+          <label class="col-sm-7">{{ '寄件电话' if send else '收件电话' }}<input name="{{ 'sender_phone' if send else 'phone' }}" type="tel" required maxlength="40" minlength="6" class="form-control" placeholder="手机或带区号的座机" value="{{ note.phone or '' if row and not send else (party.mobile or party.phone or '') }}" {% if row and not send %}readonly{% endif %}></label>
+          <label class="col-12">{{ '取货地址' if send else '收货地址' }}<textarea class="form-control" rows="2" required maxlength="200" name="{{ 'origin' if send else 'destination' }}" placeholder="省、市、区县、街道、门牌号及公司名称" {% if row %}readonly{% endif %}>{{ (row.origin if send else note.destination) if row else (party.address or '') }}</textarea></label>
+          {% if send %}
+          <label class="col-sm-5">取货联系人<input class="form-control" name="contact_name" maxlength="50" placeholder="不填则联系寄件人"></label>
+          <label class="col-sm-7">取货联系电话<input class="form-control" name="contact_phone" type="tel" maxlength="40" placeholder="司机优先联系此号码"></label>
+          {% endif %}
           {% if send %}<label class="col-12">货好时间<input type="datetime-local" name="pickup" class="form-control" required></label>
           {% else %}<label class="col-12">客户名称<input class="form-control" name="customer" maxlength="100" placeholder="选填，选择送货单后自动带入" value="{{ note.customer if row else '' }}" {% if row %}readonly{% endif %}></label>
           <small id="contactHint" class="text-secondary"></small>{% endif %}
@@ -45,19 +68,21 @@
   <section class="card p-3 mb-3">
     <h3 class="h6 mb-3">货物与服务</h3>
     <div class="row g-3">
-      <label class="col-6 col-lg-3">货物名称<input name="goods" class="form-control" required maxlength="64"></label>
-      <label class="col-6 col-lg-1">件数<input name="packages" type="number" min="1" max="3000" class="form-control" required></label>
+      <label class="col-6 col-lg-3">货物名称<input name="goods" class="form-control" required maxlength="64" value="{{ old.goodsType or '' }}"></label>
+      <label class="col-6 col-lg-1">件数<input name="packages" type="number" min="1" max="3000" class="form-control" required value="{{ old.count or '' }}"></label>
       <label class="col-6 col-lg-2">重量（kg）<input name="weight" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
       <label class="col-6 col-lg-2">体积（m³）<input name="volume" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
-      <label class="col-6 col-lg-2">服务方式<select name="service" class="form-select" required><option value="">请选择</option>{% for code,name in services.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></label>
+      <label class="col-6 col-lg-2">服务方式<select name="service" class="form-select" required><option value="">请选择</option>{% for code,name in services.items() %}<option value="{{ code }}" {% if code == old.serviceMode %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
       <label class="col-6 col-lg-2">付款方式<select name="payment" class="form-select" required {% if row %}disabled{% endif %}><option value="">请选择</option>{% for value in ['月结','到付'] %}<option {% if row and row.payment==value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-      <label class="col-md-5">回单方式<select name="receipt" class="form-select">
-        <option value="10">回单原件（寄回纸质原件并上传照片）</option><option value="30">只上传回单照片</option><option value="20">无需回单</option>
+      <label class="col-md-4">回单方式<select name="receipt" class="form-select">
+        <option value="10">回单原件（寄回纸质原件并上传照片）</option><option value="30" {% if old.receiptFlag == 30 %}selected{% endif %}>只上传回单照片</option><option value="20" {% if old.receiptFlag == 20 %}selected{% endif %}>无需回单</option>
       </select></label>
+      <label class="col-md-2">回单提供方<select name="provider" class="form-select"><option value="20">寄方提供</option><option value="10" {% if old.receiptProvider == '10' %}selected{% endif %}>收方提供</option></select></label>
       <label class="col-4 col-md-2">回单张数<input name="receipt_count" type="number" min="1" max="200" class="form-control" value="{{ row.notes|length if row else 1 }}" required></label>
       <fieldset class="col-8 col-md-5 d-flex align-items-end gap-3 pb-2" data-requirements>
-        {% for code, name in [('10','签字'),('20','盖章'),('30','签日期')] %}<label><input type="checkbox" name="requirements" value="{{ code }}"> {{ name }}</label>{% endfor %}
+        {% for code, name in [('10','签字'),('20','盖章'),('30','签日期')] %}<label><input type="checkbox" name="requirements" value="{{ code }}" {% if code in old.get('receiptRequirements', []) %}checked{% endif %}> {{ name }}</label>{% endfor %}
       </fieldset>
+      <label class="col-md-7">给取货司机留言<input class="form-control" name="driver_remark" maxlength="150" placeholder="选填，例如提前联系、需要尾板车"></label>
     </div>
   </section>
   <div class="d-flex align-items-center gap-3 flex-wrap justify-content-end mb-3">
@@ -80,9 +105,22 @@
     <button class="btn btn-primary" type="button" disabled data-send>{{ '确认下单并预约取货' if booking_env == 'production' else '提交沙盒预约' }}</button>
   </div>
 </dialog>
+{% if not row %}
+<dialog id="addressBook" class="border rounded shadow p-3" style="width:min(720px,94vw);margin:auto">
+  <div class="d-flex align-items-center mb-2"><h3 class="h5 me-auto"></h3><button type="button" class="btn-close" aria-label="关闭地址簿"></button></div>
+  <form class="d-flex gap-2 mb-2">
+    <select aria-label="地址来源" class="form-select w-auto" name="source"><option value="list">我的常用地址</option><option value="history">历史寄件</option></select>
+    <input class="form-control" name="search" maxlength="100" placeholder="姓名、电话、地址或常用地址的公司名">
+    <button class="btn btn-primary text-nowrap">查询</button>
+  </form>
+  <div role="status" class="small text-secondary"></div>
+  <div data-rows></div>
+  <nav class="mt-2" hidden><button class="btn btn-sm btn-outline-secondary" data-prev>上一页</button> <button class="btn btn-sm btn-outline-secondary" data-next>下一页</button></nav>
+</dialog>
+{% endif %}
 {% endblock %}
 {% block extra_js %}
-{% for name in ['shipment-sources','kye-booking'] %}
+{% for name in ['shipment-sources','kye-booking','kye-addresses'] %}
 <script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
 {% endfor %}
 {% endblock %}

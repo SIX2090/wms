@@ -30,7 +30,7 @@
   <div class="table-responsive" style="max-height:52vh" hidden>
     <table class="table table-sm table-hover align-middle mb-0 text-nowrap" data-disable-auto-resize="true">
       <thead class="table-light sticky-top"><tr>
-        <th>运单号</th><th>寄件时间</th><th>寄件人</th><th>寄件手机</th><th>收件人</th>
+        <th>运单号</th>{% if inline_bills %}<th>回单照片 / 路由</th>{% endif %}<th>寄件时间</th><th>寄件人</th><th>寄件手机</th><th>收件人</th>
         <th>付款方式</th><th>账单金额（元）</th><th>签收时间</th><th>发货地址</th><th>收货地址</th><th>收货电话</th>
       </tr></thead>
       <tbody></tbody>

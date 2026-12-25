@@ -59,7 +59,13 @@
     }
     f.receipt.onchange = () => {
         f.receipt_count.disabled = form.querySelector('[data-requirements]').disabled = f.receipt.value === '20';
+        f.provider.disabled = f.receipt.value !== '10';
     };
+    f.receipt.onchange();
+    for (const [name, phone] of [[f.order_name, f.order_mobile], [f.contact_name, f.contact_phone]]) {
+        const check = () => { name.required = phone.required = !!(name.value.trim() || phone.value.trim()); };
+        name.oninput = phone.oninput = check;
+    }
     const choice = field => field.selectedOptions[0].textContent;
     form.onsubmit = event => {
         event.preventDefault();
@@ -69,6 +75,9 @@
         pending = {
             version:Number(form.dataset.version), environment:form.dataset.env, confirm:true,
             sender:text('sender'), sender_phone:text('sender_phone'), recipient:text('recipient'),
+            order_name:text('order_name'), order_mobile:text('order_mobile'),
+            contact_name:text('contact_name'), contact_phone:text('contact_phone'),
+            driver_remark:text('driver_remark'), provider:f.provider.value,
             pickup:text('pickup'), goods:text('goods'), packages:Number(input.get('packages')),
             service:Number(input.get('service')), weight:input.get('weight') || null,
             volume:input.get('volume') || null, receipt:Number(input.get('receipt')),
@@ -79,7 +88,10 @@
             customer:text('customer'), payment:text('payment'), sources, split:f.split.checked
         });
         review.querySelector('[data-summary]').textContent = [
+            pending.order_name ? '下单人　' + pending.order_name + '　' + pending.order_mobile : '未另填下单人信息',
             '寄件　' + pending.sender + '　' + pending.sender_phone + '　' + text('origin'),
+            '司机联系　' + (pending.contact_name ? pending.contact_name + '　' + pending.contact_phone : '寄件人'),
+            pending.driver_remark && '司机留言　' + pending.driver_remark,
             '收件　' + pending.recipient + '　' + text('phone') + '　' + text('destination'),
             '客户　' + (text('customer') || '未填'),
             '货物　' + pending.goods + ' × ' + pending.packages + ' 件' +
@@ -88,8 +100,9 @@
             '回单　' + choice(f.receipt) + (pending.receipt === 20 ? '' : ' × ' + pending.receipt_count + ' 张　' +
                 [...form.querySelectorAll('[name=requirements]:checked')].map(el => el.parentElement.textContent.trim()).join('、')),
             existing ? '关联原发货记录' : sources.length ? '送货单　' + sources.map(n => n.number).join('、') :
-                '本次不关联送货单，只在查件中保存。'
-        ].join('\n');
+                '本次不关联送货单，只在查件中保存。',
+            pending.receipt === 10 ? '回单提供方　' + choice(f.provider) : ''
+        ].filter(Boolean).join('\n');
         confirm.checked = false;
         send.disabled = true;
         notice.textContent = '';
@@ -104,6 +117,11 @@
         notice.textContent = '正在提交，请勿重复预约…';
         try {
             const result = await WMS.api.post(form.dataset.url, pending, {handlesErrors:true});
+            if (!result?.url || !result.state) {
+                notice.textContent = '预约结果不完整，请先到查件核对，不要重复提交。';
+                busy = back.disabled = false;
+                return;
+            }
             dirty = false;
             window.location.assign(result.url);
         } catch (err) {
