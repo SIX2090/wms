@@ -39,6 +39,27 @@ def ledger(shipped, monkeypatch):
     return clients, rows, calls
 
 
+def test_query_kye_bill(ledger):
+    clients, rows, calls = ledger
+    c = clients('warehouse')
+    del rows[1:]
+    body = dict(waybill=rows[0]['waybillNumber'], action='bill')
+    res = c.post(URL+'/kye', json=body)
+    assert res.status_code == 200 and res.json['data']['amount'] == '18.60'
+    assert res.json['data']['recipient'] == '收件人' and res.json['data']['pay'] == '寄付'
+    assert calls == [dict(platformFlag='simulation', waybillNumber=body['waybill'], page=1, pageSize=100)]
+    rows[0]['operateEndTime'] = ''
+    assert c.post(URL+'/kye', json=body).json['data']['amount'] == ''
+    rows[0]['waybillNumber'] = 'KY9888888888'
+    assert c.post(URL+'/kye', json=body).status_code == 502
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert c.post(URL+'/kye', json=body).status_code == 403
+    assert 'trackBill' not in c.get(URL+'/kye/track').text
+    assert len(calls) == 3
+
+
 def test_sales_shipment_bills(ledger):
     clients, rows, calls = ledger
     c = clients('sales')

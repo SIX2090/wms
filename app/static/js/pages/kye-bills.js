@@ -12,6 +12,8 @@
         const status = find(isHistory ? '[role=status]' : '#billStatus'), submit = find('[type=submit]');
         const body = find('tbody'), table = find('.table-responsive'), nav = find('nav');
         const canPick = !!document.getElementById('shipmentForm');
+        const keyword = dialog.tagName === 'SECTION' ? find('[data-filter]') : null;
+        const alternative = isHistory && find('#historyToBills');
         const config = isHistory ? find('form').dataset : dialog.dataset;
         const day = 86400000, today = Date.parse(config.today + 'T00:00:00Z');
         const iso = time => new Date(time).toISOString().slice(0, 10);
@@ -36,6 +38,7 @@
             status.textContent = '';
             body.replaceChildren();
             table.hidden = nav.hidden = true;
+            if (alternative) alternative.hidden = true;
             find(isHistory ? '[data-range]' : '#billRange').textContent = iso(startTime()) + ' 至 ' + iso(today);
         }
         function phoneCell(tr, value) {
@@ -53,8 +56,12 @@
         function render(next) {
             if (!result) return;
             page = next;
+            const term = keyword?.value.trim().toLowerCase();
             const rows = result.rows.filter(item => (!pay.value || item.pay === pay.value) &&
+                (!term || [item.waybill, item.sender, item.recipient, item.origin, item.destination, item.phone]
+                    .some(value => value?.toLowerCase().includes(term))) &&
                 (!isHistory || !mobile.value || item.mobile?.endsWith(mobile.value)));
+            if (alternative) alternative.hidden = rows.length > 0;
             const pages = Math.ceil(rows.length / pageSize);
             status.textContent = (result.sandbox ? '沙盒预览 · ' : '') + '共 ' + result.rows.length +
                 ' 票，当前显示 ' + (pay.value || '全部付款方式') + ' ' + rows.length + ' 票。' +
@@ -86,6 +93,7 @@
                     bill.append(link);
                 } else bill.append(item.waybill);
                 const cell = value => { tr.insertCell().textContent = value || '—'; };
+                if (isHistory) cell(item.returned ? '有退回记录' : item.delivered_at || '待核实');
                 if (dialog.tagName === 'SECTION') {
                     const links = tr.insertCell();
                     for (const [key, label] of [['receipt','查回单'],['paper','查回寄']]) {
@@ -101,6 +109,7 @@
                     cell(item.origin);
                     cell(item.destination);
                     phoneCell(tr, item.phone);
+                    cell(item.recipient);
                     cell(item.sender);
                     phoneCell(tr, item.mobile);
                     cell(item.pay);
@@ -166,6 +175,10 @@
                 if (request === controller) {
                     reset();
                     status.textContent = (isHistory ? '未取得完整历史运单。' : '未取得完整账单。') + (error.message || '请重试');
+                    if (isHistory && error.message?.includes('10108')) {
+                        status.textContent += ' 跨越未允许本次历史查询，不能据此判断没有寄件。可在上方凭运单号单独查回单照片。';
+                    }
+                    if (alternative) alternative.hidden = false;
                 }
             } finally {
                 if (request === controller) submit.disabled = false;
@@ -176,6 +189,18 @@
         period.onchange = reset;
         mobile.oninput = isHistory ? () => render(1) : reset;
         pay.onchange = () => render(1);
+        if (keyword) keyword.oninput = () => render(1);
+        if (alternative) alternative.onclick = () => {
+            if (!find('form').reportValidity()) return;
+            document.querySelector('[data-panel="kyeBills"]').click();
+            const target = document.getElementById('kyeBills');
+            target.querySelector('#billPeriod').value = period.value;
+            target.querySelector('#billMobile').value = mobile.value;
+            target.querySelector('#billPay').value = pay.value;
+            target.querySelector('[data-filter]').value = keyword.value;
+            target.querySelector('#billPeriod').dispatchEvent(new Event('change'));
+            target.querySelector('form').requestSubmit();
+        };
         if (dialog.tagName === 'SECTION') {
             reset();
             return;

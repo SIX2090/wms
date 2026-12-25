@@ -16,7 +16,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from core.settings import price_dimension_enabled
 from db import db
 from models import Customer, KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
-from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill
+from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
 from services import kye_enterprise, runtime_status
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
@@ -229,8 +229,45 @@ def _local_orders():
     from sqlalchemy import union_all
     # 独立预约绑定后只读取发货预约，保留原始下单人和时间。
     return union_all(*[db.select(model.order_no, model.waybill, model.state, model.environment,
+        (model.customer if model is KyeDispatch else db.literal('')).label('customer'),
         model.details, model.created_at, model.operator_id, model.shipment_id, model.id.label('record_id')).where(condition)
         for model, condition in ((KyeDispatch, KyeDispatch.shipment_id.is_(None)), (KyeBooking, True))]).subquery()
+
+
+def _track_records(bill):
+    """按原运单查本地凭证。不同来源分列，不推测签收或改写登记。"""
+    from routes.shipment_receipts import _listing
+    scope, env, _ = kye_enterprise._settings()
+    snapshot = KyeWaybill.query.filter_by(scope=scope, waybill=bill).first() if scope else None
+    enterprise = None
+    if snapshot:
+        enterprise = dict(sandbox=env == 'sandbox', sender=snapshot.sender, recipient=snapshot.recipient,
+                          origin=snapshot.origin, destination=snapshot.destination, phone=snapshot.phone,
+                          pickup=snapshot.pickup.isoformat(' '), transport=snapshot.transport)
+    appointments = []
+    orders = _local_orders()
+    for order in db.session.query(orders).filter(orders.c.waybill == bill).order_by(orders.c.created_at.desc()):
+        sender = order.details.get('preWaybillDelivery') or {}
+        recipient = order.details.get('preWaybillPickup') or {}
+        appointments.append(dict(sandbox=order.environment == 'sandbox', state=order.state,
+            created=order.created_at.strftime('%Y-%m-%d %H:%M'), sender=sender.get('person'),
+            origin=sender.get('address'), recipient=recipient.get('person'), destination=recipient.get('address'),
+            phone=recipient.get('mobile') or recipient.get('phone'), goods=order.details.get('goodsType'),
+            count=order.details.get('count'), order_no=order.order_no))
+    shipments = []
+    show_price = price_dimension_enabled()
+    for row in SalesShipment.query.options(selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts)).filter(
+            SalesShipment.carrier.in_(KYE_NAMES), db.func.upper(db.func.trim(SalesShipment.waybill)) == bill):
+        item = dict(date=str(row.shipped_on), signed=row.signed, origin=row.origin,
+                    signed_at=row.signed_at.isoformat(' ') if row.signed_at else '',
+                    url=url_for('sales_shipment_form', id=row.id, mode='edit'),
+                    files=_listing(row)['files'],
+                    notes=[dict(number=n.number, customer=n.customer, destination=n.destination,
+                                phone=n.phone, returned=str(n.returned_on or '')) for n in row.notes])
+        if show_price and row.freight is not None:
+            item['freight'] = str(row.freight)
+        shipments.append(item)
+    return dict(waybill=bill, shipments=shipments, orders=appointments, enterprise=enterprise)
 
 
 def _history_addresses(side, env, scope):
@@ -526,6 +563,19 @@ def register_sales_shipment_routes(app):
         role = request.args.get('role', 'auto')
         pay = request.args.get('pay', '')
         scope = request.args.get('scope', 'all')
+        receipt = request.args.get('receipt', '')
+        if receipt == 'unbound':
+            query = query.filter(orders.c.shipment_id.is_(None))
+        elif receipt == 'archived':
+            query = query.filter(db.exists().where(ShipmentReceipt.shipment_id == orders.c.shipment_id,
+                                                   ShipmentReceipt.active.is_(True)))
+        elif receipt in ('pending', 'returned'):
+            missing = db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id,
+                                        ShipmentNote.returned_on.is_(None))
+            query = query.filter(missing if receipt == 'pending' else db.and_(~missing,
+                db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id)))
+        elif receipt:
+            abort(400)
         phones = {'order': 'orderMobile', 'contact': 'contactPhone', 'sender': 'mobile'}
         if role not in ('auto', *phones) or pay not in ('', '10', '20') or scope not in ('all', 'mine'):
             abort(400)
@@ -538,7 +588,15 @@ def register_sales_shipment_routes(app):
                 mobile = orders.c.details['preWaybillDelivery'][phones.get(role, 'mobile')].as_string()
                 query = query.filter(db.func.substr(mobile, -4) == q if len(q) == 4 else mobile == q)
             else:
-                query = query.filter(db.or_(orders.c.order_no == q, orders.c.waybill == q.upper()))
+                sender = orders.c.details['preWaybillDelivery']
+                recipient = orders.c.details['preWaybillPickup']
+                fields = [party[key].as_string() for party in (sender, recipient)
+                          for key in ('person', 'address', 'mobile', 'phone')]
+                source = db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id, db.or_(
+                    ShipmentNote.number.icontains(q, autoescape=True), ShipmentNote.customer.icontains(q, autoescape=True)))
+                query = query.filter(db.or_(orders.c.order_no == q, orders.c.waybill == q.upper(), source,
+                    orders.c.customer.icontains(q, autoescape=True),
+                    *(field.icontains(q, autoescape=True) for field in fields)))
         page = query.order_by(orders.c.created_at.desc(), orders.c.order_no.desc()).paginate(
             page=max(1, request.args.get('page', 1, type=int)), per_page=20, error_out=False)
         ids = [r.shipment_id for r in page.items if r.shipment_id]
@@ -547,7 +605,7 @@ def register_sales_shipment_routes(app):
                     for s in SalesShipment.query.options(selectinload(SalesShipment.notes),
                         selectinload(SalesShipment.receipts)).filter(SalesShipment.id.in_(ids))} if ids else {}
         response = app.make_response(render_template('kye_track.html', pagination=page, q=q, today=today, period=period,
-            role_filter=role, pay=pay, scope=scope, progress=progress, booking_env=booking_environment(),
+            role_filter=role, pay=pay, scope=scope, receipt=receipt, progress=progress, booking_env=booking_environment(),
             show_price=price_dimension_enabled(), inline_bills=True))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -698,11 +756,19 @@ def register_sales_shipment_routes(app):
             query = kye_api.KyeQuery.model_validate(request.get_json(silent=True))
         except ValidationError:
             return jsonify(status='error', msg='请输入一张跨越运单的完整单号'), 400
+        if query.action == 'records':
+            response = jsonify(status='success', data=_track_records(query.waybill.upper()))
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         if runtime_status.external_operations_paused():
             return jsonify(status='error', msg='当前已暂停外部接口，请手工登记'), 503
         bill = query.waybill.upper()
         try:
-            if query.action == 'paper':
+            if query.action == 'bill':
+                if not price_dimension_enabled():
+                    return jsonify(status='error', msg='价格维度已关闭，不能查询账单'), 403
+                result = kye_api.query_kye_bill(bill)
+            elif query.action == 'paper':
                 result = kye_api.query_kye_paper(bill)
             elif query.action == 'receipt':
                 result = kye_api.query_kye_receipts(bill)

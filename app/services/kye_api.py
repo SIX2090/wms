@@ -27,7 +27,7 @@ _cached = None
 class KyeQuery(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
-    action: Literal['lookup', 'receipt', 'paper'] = 'lookup'
+    action: Literal['lookup', 'receipt', 'paper', 'records', 'bill'] = 'lookup'
     shipment_id: int | None = Field(None, gt=0, le=2147483647)
 
 
@@ -145,13 +145,18 @@ def _date(value):
         return ''
 
 
-def _freight(client, bill, order):
+def _bill_row(client, bill, *, preview=False):
     data = _object(client._call('open.api.standard.reconciliation', dict(
         platformFlag=client.flag, waybillNumber=bill, page=1, pageSize=100)))
     # 单号精确查询必须只有一条，拒绝从多页或多笔账单猜测本次费用。
-    if str(data.get('rowTotal')) != '1' or str(data.get('pageTotal')) != '1':
+    if (str(data.get('rowTotal')) != '1' or str(data.get('pageTotal', 1 if preview else None)) != '1'
+            or str(data.get('page', 1)) != '1' or str(data.get('pageSize', 100)) != '100'):
         raise KyeError('没有唯一的费用明细')
-    row = _match(data.get('esWaybills'), bill)
+    return _match(data.get('esWaybills'), bill)
+
+
+def _freight(client, bill, order):
+    row = _bill_row(client, bill)
     amount = _receivable(row)
     if not amount:
         raise KyeError('未返回可核对的实收费用')
@@ -180,6 +185,23 @@ def _contact_fields(base):
     if re.fullmatch(r'[+0-9() -]{6,40}', phone) and sum(c.isdigit() for c in phone) >= 6:
         fields['phone'] = phone
     return fields
+
+
+def _bill_fields(row, bill):
+    signed_at = _date(row.get('operateEndTime'))
+    mobile = _text(row.get('sendMobile'))
+    return dict(waybill=bill, pickup=_date(row.get('pickupTime')),
+                sender=_text(row.get('sendPerson'))[:100], mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
+                recipient=_text(row.get('collectPerson'))[:100],
+                pay={'10': '寄付', '20': '到付', '30': '第三方'}.get(str(row.get('customerPayMode')), '待核实'),
+                delivered_at=signed_at, amount=_receivable(row) if signed_at else '', **_contact_fields(row))
+
+
+def query_kye_bill(bill):
+    client = _Client()
+    if not client.flag:
+        raise KyeError('跨越账单需要配置平台标识')
+    return dict(_bill_fields(_bill_row(client, bill, preview=True), bill), sandbox=client.env == 'sandbox')
 
 
 def query_kye_bills(start, end, mobile):
@@ -218,20 +240,12 @@ def query_kye_bills(start, end, mobile):
             if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or bill in seen:
                 raise KyeError('账单运单号无效或重复，请缩短查询范围后重试')
             seen.add(bill)
-            phone = _text(row.get('sendMobile'))
-            if not re.fullmatch(r'1[0-9]{10}', phone):
+            fields = _bill_fields(row, bill)
+            if not fields['mobile']:
                 unknown += 1
-                phone = ''
-            if mobile and not phone.endswith(mobile):
+            if mobile and not fields['mobile'].endswith(mobile):
                 continue
-            signed_at = _date(row.get('operateEndTime'))
-            rows.append(dict(waybill=bill, pickup=_date(row.get('pickupTime')),
-                             sender=_text(row.get('sendPerson'))[:100], mobile=phone,
-                             recipient=_text(row.get('collectPerson'))[:100],
-                             pay={'10': '寄付', '20': '到付', '30': '第三方'}.get(
-                                 str(row.get('customerPayMode')), '待核实'),
-                             delivered_at=signed_at, amount=_receivable(row) if signed_at else '',
-                             **_contact_fields(row)))
+            rows.append(fields)
         if page >= pages:
             break
         page += 1
@@ -266,6 +280,9 @@ def query_kye_history(start, end, page, *, sync_client=None):
         if sync_client is None:
             mobile = _text(row.get('sendMobile'))
             item.update(mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
+                        recipient=_text(row.get('collectPerson'))[:100],
+                        delivered_at='' if _returned(row) else _date(row.get('operateEndTime')),
+                        returned=_returned(row),
                         sender=_text(row.get('sendPerson'))[:100],
                         pay={'10': '寄付', '20': '到付', '30': '第三方', '寄方付': '寄付',
                              '收方付': '到付', '第三方付': '第三方', '寄付': '寄付', '到付': '到付'}.get(

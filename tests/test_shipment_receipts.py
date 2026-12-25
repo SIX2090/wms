@@ -29,6 +29,27 @@ def trip(shipped, tmp_path, monkeypatch):
     return clients, doc, f"{URL}/{doc['id']}/receipts"
 
 
+def test_track_registered_receipts(trip, monkeypatch):
+    from services import runtime_status
+    clients, doc, path = trip
+    c = clients('warehouse')
+    upload = c.post(path, json=dict(version=1, action='upload', files=[dict(content=picture())]))
+    assert upload.status_code == 200
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: True)
+    body = dict(action='records', waybill=doc['waybill'])
+    res = c.post(URL+'/kye', json=body)
+    assert res.status_code == 200
+    row, = res.json['data']['shipments']
+    assert row['freight'] == '913.47' and row['signed']
+    assert [n['returned'] for n in row['notes']] == [doc['shipped_on'], '']
+    assert c.get(row['files'][0]['url']).mimetype == 'image/png'
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert 'freight' not in c.post(URL+'/kye', json=body).json['data']['shipments'][0]
+    assert not c.post(URL+'/kye', json=dict(body, waybill='KY1234567891')).json['data']['shipments']
+
+
 def test_shipment_horizontal(trip):
     clients, doc, path = trip
     page = soup(clients('finance').get(URL))

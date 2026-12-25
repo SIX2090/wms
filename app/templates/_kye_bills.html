@@ -23,6 +23,7 @@
         <option>寄付</option><option value="">全部</option><option>到付</option><option>第三方</option><option>待核实</option>
       </select>
     </label>
+    {% if inline_bills %}<label>结果内查找<input type="search" class="form-control form-control-sm" data-filter placeholder="运单号、姓名、地址或收件电话"></label>{% endif %}
     <button class="btn btn-primary btn-sm" type="submit">查询</button>
     <span id="billRange" class="text-muted small"></span>
   </form>

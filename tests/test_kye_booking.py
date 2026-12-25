@@ -141,6 +141,65 @@ def direct_request(booking):
                 destination=note['destination'], phone=note['phone'], customer='合成收货公司', sources=[])
 
 
+def test_kye_track_records(booking, monkeypatch):
+    from services import runtime_status, kye_enterprise
+    from models import KyeWaybill
+    c, clients, _, _, _, _, calls = booking
+    assert c.post(DIRECT, json=direct_request(booking)).status_code == 200
+    monkeypatch.setattr(runtime_status, 'external_operations_paused', lambda: True)
+    body = dict(action='records', waybill='ky1234567890')
+    with w.app.app_context():
+        for scope, name in [(kye_enterprise._settings()[0], '已同步甲'), ('another', '无关乙')]:
+            w.db.session.add(KyeWaybill(scope=scope, waybill='KY1234567890', pickup=datetime.now(),
+                sender=name, recipient='接收人', origin='东区', destination='西区',
+                phone='13800000009', channel='非系统对接', transport='已签收'))
+        w.db.session.commit()
+    res = c.post(URL+'/kye', json=body)
+    assert res.status_code == 200 and 'no-store' in res.headers['Cache-Control']
+    result = res.json['data']
+    assert result['waybill'] == 'KY1234567890' and result['enterprise']['sender'] == '已同步甲'
+    assert result['orders'][0]['recipient'] == '测试收方' and result['orders'][0]['sandbox']
+    assert not result['shipments'] and '无关乙' not in str(result)
+    assert clients('finance').post(URL+'/kye', json=body).status_code in (302, 403)
+    assert len(calls) == 1
+
+
+def test_kye_track_filters(booking):
+    c, _, path, form, data, _, calls = booking
+    assert c.post(path, json=form).status_code == 200
+    note = data['notes'][0]
+    for q in ['测试收方', '测试寄方', '合成街', note['number'], note['customer'], form['sender_phone']]:
+        assert 'KY1234567890' in c.get(TRACK, query_string={'q':q, 'receipt':'pending'}).text
+    for filters in [{'q':'不存在的地址'}, {'receipt':'returned'}, {'receipt':'unbound'},
+                    {'receipt':'archived'}, {'q':'%'}]:
+        assert 'KY1234567890' not in c.get(TRACK, query_string=filters).text
+    assert c.get(TRACK+'?receipt=bogus').status_code == 400
+    assert len(calls) == 1
+
+
+def test_track_customer_pagination(booking):
+    from models import KyeDispatch
+    c, _, _, _, _, _, calls = booking
+    data = direct_request(booking)
+    assert c.post(DIRECT, json=data).status_code == 200
+    with w.app.app_context():
+        original = KyeDispatch.query.one()
+        for i in range(20):
+            w.db.session.add(KyeDispatch(request_key=uuid4().hex, order_no=uuid4().hex,
+                waybill=f'KY88888000{i:02}', customer=original.customer, state=original.state,
+                environment=original.environment, operator_id=original.operator_id, details=original.details))
+        w.db.session.commit()
+    first = BeautifulSoup(c.get(TRACK, query_string=dict(q=data['customer'], receipt='unbound',
+        scope='mine', pay='10')).data, 'html.parser')
+    link = first.select_one('#localOrders a[href*="page=2"]')['href']
+    assert 'receipt=unbound' in link and 'scope=mine' in link and 'pay=10' in link
+    second = BeautifulSoup(c.get(link).data, 'html.parser')
+    assert len(first.select('#localOrders [data-track]')) == 20
+    assert len(second.select('#localOrders [data-track]')) == 1
+    assert len({e['data-track'] for page in (first, second) for e in page.select('#localOrders [data-track]')}) == 21
+    assert len(calls) == 1
+
+
 def test_sales_logistics_booking(booking):
     c, clients, _, _, _, key, calls = booking
     for path in [SEND, TRACK, f'{URL}/{key}/kye/booking']:

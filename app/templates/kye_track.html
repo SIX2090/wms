@@ -10,13 +10,18 @@
   <form id="trackWaybill" data-url="{{ url_for('sales_shipment_kye') }}" class="d-flex flex-wrap gap-2 align-items-center">
     <label for="trackNumber" class="fw-bold">运单号</label>
     <input id="trackNumber" name="waybill" class="form-control w-auto flex-grow-1" placeholder="输入完整跨越运单号" maxlength="32" required>
-    <button class="btn btn-primary" type="submit">查轨迹</button>
-    <button class="btn btn-outline-primary" type="button" id="trackReceipt">查回单</button>
-    <button class="btn btn-outline-primary" type="button" id="trackPaper">回单路由</button>
+    <button class="btn btn-primary" type="submit">查件与轨迹</button>
+    <button class="btn btn-outline-primary" type="button" id="trackReceipt">回单照片</button>
+    <button class="btn btn-outline-primary" type="button" id="trackPaper">纸质回单路由</button>
+    {% if show_price %}<button class="btn btn-outline-primary" type="button" id="trackBill">查本票账单</button>{% endif %}
+    <button class="btn btn-outline-secondary" type="button" id="trackLocal">仅查本地</button>
   </form>
+  <div id="trackRecords" class="mt-2 text-break" role="status" hidden></div>
   <div id="trackStatus" class="text-break mt-2" role="status"></div>
-  <ol id="paperEvents" class="small mb-0"></ol>
   {% include '_kye_details.html' %}
+  <div id="paperStatus" class="text-break" role="status"></div>
+  <ol id="paperEvents" class="small mb-0"></ol>
+  {% if show_price %}<div id="trackBillResult" class="text-break" role="status"></div>{% endif %}
 </section>
 <div class="card" id="trackSources" data-sources="{{ url_for('sales_shipment_sources') }}">
   <div class="nav nav-tabs flex-wrap" aria-label="运单来源">
@@ -36,12 +41,13 @@
       {% for field, label, selected, options in [
         ('scope','寄出范围',scope,[('all','本系统全部寄出'),('mine','我在本系统下单')]),
         ('pay','付款方式',pay,[('','全部付款方式'),('10','寄方月结'),('20','收方到付')]),
-        ('role','查询条件',role_filter,[('auto','单号或寄件手机尾号'),('order','下单人手机'),('sender','寄件人手机'),('contact','取货联系电话')])] %}
+        ('receipt','回单筛选',receipt,[('','全部回单状态'),('pending','送货单未签齐'),('returned','送货单已签齐'),('archived','有归档照片'),('unbound','未绑定送货单')]),
+        ('role','查询条件',role_filter,[('auto','综合查询'),('order','下单人手机'),('sender','寄件人手机'),('contact','取货联系电话')])] %}
         <select name="{{ field }}" aria-label="{{ label }}" class="form-select w-auto">
           {% for value,name in options %}<option value="{{ value }}" {% if selected == value %}selected{% endif %}>{{ name }}</option>{% endfor %}
         </select>
       {% endfor %}
-      <input name="q" class="form-control w-auto flex-grow-1" aria-label="查询本系统寄件" value="{{ q }}" placeholder="完整单号，电话可选填后四位">
+      <input name="q" class="form-control w-auto flex-grow-1" aria-label="查询本系统寄件" value="{{ q }}" placeholder="单号、客户、姓名、地址或寄件手机后四位">
       <button class="btn btn-outline-primary" type="submit">查询</button>
       <a href="{{ url_for('sales_logistics_track',period='all') }}">全部寄件</a>
       <span>共 {{ pagination.total }} 票</span>
@@ -79,8 +85,8 @@
         </tbody>
       </table>
     </div>
-    {% if pagination.has_prev %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,role=role_filter,pay=pay,scope=scope,page=pagination.prev_num) }}">上一页</a>{% endif %}
-    {% if pagination.has_next %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,role=role_filter,pay=pay,scope=scope,page=pagination.next_num) }}">下一页</a>{% endif %}
+    {% if pagination.has_prev %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,role=role_filter,pay=pay,scope=scope,receipt=receipt,page=pagination.prev_num) }}">上一页</a>{% endif %}
+    {% if pagination.has_next %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,role=role_filter,pay=pay,scope=scope,receipt=receipt,page=pagination.next_num) }}">下一页</a>{% endif %}
   </section>
   <section id="historyOrders" class="p-3" hidden>
     <form class="d-flex flex-wrap align-items-end gap-2 mb-2" data-url="{{ url_for('sales_shipment_history') }}" data-today="{{ today }}">
@@ -89,15 +95,17 @@
         <option value="year">近 1 年</option><option value="ytd">今年</option>
       </select></label>
       <label>寄件手机<input type="tel" id="billMobileHistory" class="form-control" maxlength="11" pattern="[0-9]{4}|1[0-9]{10}" placeholder="完整手机号或后四位"></label>
+      <label>结果内查找<input type="search" class="form-control" data-filter placeholder="运单号、姓名、地址或收件电话"></label>
       <label>付款方式<select id="billPayHistory" class="form-select"><option value="">全部</option><option>寄付</option><option>到付</option><option>第三方</option><option>待核实</option></select></label>
       <button class="btn btn-primary" type="submit">查询</button>
       <span class="text-muted" data-range></span>
     </form>
     <p class="small text-muted">按跨越授权范围查询。寄件手机与下单人手机可能不同，寄付不代表已结清。</p>
     <div role="status" class="my-2"></div>
+    {% if show_price %}<button id="historyToBills" type="button" class="btn btn-outline-primary btn-sm mb-2" hidden>沿用条件查企业账单（仅已出账）</button>{% endif %}
     <div class="table-responsive" hidden>
       <table class="table text-nowrap align-middle" data-disable-auto-resize="true">
-        <thead><tr><th>寄件时间</th><th>运单号</th><th>回单照片 / 路由</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>寄件人</th><th>寄件手机</th><th>付款方式</th></tr></thead>
+        <thead><tr><th>寄件时间</th><th>运单号</th><th>物流签收</th><th>回单照片 / 路由</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>收件人</th><th>寄件人</th><th>寄件手机</th><th>付款方式</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>

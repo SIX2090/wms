@@ -3,14 +3,21 @@ window.initKyeDetails = function (lookup) {
     const byId = id => document.getElementById(id);
     const receipts = byId('kyeReceipts');
     const files = byId('kyeFiles');
+    const trackingPage = lookup.id === 'trackWaybill';
     let receiptVersion = 0;
     function clear() {
         receiptVersion++;
         files.replaceChildren();
         receipts.onclick = null;
+        if (trackingPage) {
+            receipts.hidden = true;
+            byId('kyeTimeline').hidden = byId('kyeNotice').hidden = true;
+            byId('kyeEvents').replaceChildren();
+            byId('kyeNotice').textContent = '';
+        }
     }
     function showKyeDetails(order) {
-        clear();
+        if (!trackingPage) clear();
         const messages = [...order.warnings];
         if (order.sandbox) messages.unshift('沙盒测试，仅供预览。');
         if (order.freight) messages.push('当前账单金额可能调整。收回单时请再次查单，按跨越最新对账单确认实际运费。');
@@ -23,6 +30,7 @@ window.initKyeDetails = function (lookup) {
             li.textContent = step;
             return li;
         }));
+        if (trackingPage) return;
         receipts.hidden = receipts.disabled = false;
         receipts.onclick = () => loadReceipts(order.waybill, order.sandbox);
     }
@@ -45,8 +53,22 @@ window.initKyeDetails = function (lookup) {
                 link.rel = 'noopener noreferrer';
                 link.target = '_blank';
                 link.textContent = kind === 'electronic' ? '电子回单' : '回单照片';
-                if (value.startsWith('data:image/')) link.download = waybill + '-' + files.children.length +
-                    (value.startsWith('data:image/png') ? '.png' : '.jpg');
+                if (value.startsWith('data:image/')) {
+                    const index = files.querySelectorAll('a').length + 1;
+                    link.download = waybill + '-' + index + (value.startsWith('data:image/png') ? '.png' : '.jpg');
+                    if (trackingPage) {
+                        const preview = document.createElement('details');
+                        const title = document.createElement('summary');
+                        title.textContent = '预览' + link.textContent + ' ' + index;
+                        const image = document.createElement('img');
+                        image.alt = title.textContent;
+                        image.src = value;
+                        image.className = 'img-fluid';
+                        preview.append(title, image);
+                        files.append(preview);
+                        link.textContent = '下载 ' + index;
+                    }
+                }
                 files.append(link);
             }
             files.append(result.entries.length ? '已绑定送货单的运单可在发货信息中归档。' :
@@ -59,8 +81,6 @@ window.initKyeDetails = function (lookup) {
     }
     async function receipt(waybill) {
         byId('kyeDetails').hidden = false;
-        byId('kyeTimeline').hidden = true;
-        byId('kyeNotice').hidden = true;
         receipts.hidden = true;
         await loadReceipts(waybill);
     }

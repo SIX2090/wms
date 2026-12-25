@@ -196,9 +196,14 @@ def test_query_kye_history(carrier, monkeypatch):
     result = api.query_kye_history(day,day,1)
     assert result['total_pages'] == 1 and result['rows'][0]['waybill'] == BILL
     assert 'phone' not in result['rows'][0] and 'freight' not in result['rows'][0]
-    base['esWaybills'][0].update(sendMobile='13900007777', payMode='10')
+    base['esWaybills'][0].update(sendMobile='13900007777', payMode='10', collectPerson='测试收件人',
+                                operateEndTime='2026-12-13 11:00:00')
     outbound = api.query_kye_history(day, day, 1)['rows'][0]
     assert outbound['pay'] == '寄付' and outbound['mobile'] == '13900007777'
+    assert outbound['recipient'] == '测试收件人' and outbound['delivered_at'] == '2026-12-13 11:00:00'
+    base['esWaybills'][0]['returnFlag'] = 10
+    returned = api.query_kye_history(day, day, 1)['rows'][0]
+    assert returned['returned'] and not returned['delivered_at']
     base['esWaybills'][0].update(sendMobile='139****7777', payMode='unknown')
     unknown = api.query_kye_history(day, day, 1)['rows'][0]
     assert unknown['pay'] == '待核实' and not unknown['mobile']
