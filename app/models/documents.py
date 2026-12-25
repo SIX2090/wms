@@ -50,6 +50,8 @@ __all__ = [
     'ShipmentNote',
     'ShipmentReceipt',
     'KyeBooking',
+    'KyeWaybill',
+    'KyeSyncStatus',
     'SubcontractIssue',
     'SubcontractIssueItem',
     'SubcontractItem',
@@ -1468,6 +1470,32 @@ class KyeBooking(db.Model):
     details = db.Column(db.JSON, nullable=False)
     operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+
+class KyeWaybill(db.Model):
+    """企业运单快照。不代替发货单，不写入账单或回单。"""
+    __tablename__ = 'kye_waybill'
+    __table_args__ = (db.UniqueConstraint('scope', 'waybill'),)
+    id = db.Column(db.Integer, primary_key=True)
+    scope = db.Column(db.String(64), nullable=False)
+    waybill = db.Column(db.String(32), nullable=False)
+    pickup = db.Column(db.DateTime, nullable=False)
+    sender = db.Column(db.String(100), nullable=False)
+    recipient = db.Column(db.String(100), nullable=False)
+    origin = db.Column(db.String(200), nullable=False)
+    destination = db.Column(db.String(200), nullable=False)
+    phone = db.Column(db.String(40), nullable=False)
+    channel = db.Column(db.String(12), nullable=False)
+    transport = db.Column(db.String(12), nullable=False)
+
+
+class KyeSyncStatus(db.Model):
+    __tablename__ = 'kye_sync_status'
+    scope = db.Column(db.String(64), primary_key=True)
+    last_success = db.Column(db.DateTime)
+    range_start = db.Column(db.Date)
+    range_end = db.Column(db.Date)
+    error = db.Column(db.String(160), nullable=False, default='')
 
 
 class ShipmentNote(db.Model):

@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+{% block title %}跨越企业运单{% endblock %}
+{% block content %}
+<div class="page-header d-flex flex-wrap gap-2 align-items-center mb-3">
+  <h2 class="h4 m-0 me-auto">跨越企业运单 {% if env == 'sandbox' %}<span class="badge text-bg-warning">沙盒</span>{% endif %}</h2>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
+</div>
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="d-flex align-items-center flex-wrap gap-3">
+      <div class="me-auto">
+        <strong>{% if not env %}跨越接口尚未配置{% elif paused %}外部接口已暂停{% elif automatic %}每 30 分钟同步近 7 天{% else %}自动同步未启用{% endif %}</strong>
+        <div class="small text-muted mt-1">{% if status and status.last_success %}上次同步成功 {{ status.last_success.strftime('%Y-%m-%d %H:%M') }} · 寄件日期 {{ status.range_start }} 至 {{ status.range_end }}{% else %}暂无成功同步记录{% endif %}</div>
+      </div>
+      {% if can_write and env and not paused %}
+      <form id="enterpriseSync" class="d-flex flex-wrap align-items-center gap-2" data-url="{{ url_for('sales_shipment_enterprise_sync') }}">
+        <label for="syncStart">寄件日期</label>
+        <input id="syncStart" type="date" class="form-control form-control-sm w-auto" name="start" required value="{{ start }}" max="{{ today }}">
+        至 <input type="date" class="form-control form-control-sm w-auto" aria-label="寄件截止日期" name="end" required value="{{ today }}" max="{{ today }}">
+        <button class="btn btn-sm btn-primary" type="submit">立即同步</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="small text-muted mt-2">按企业客户编码查询授权范围内的寄件，每次最多 7 天。非系统对接可能包含手机订单。同步不会自动确认费用或纸质签回。</div>
+    <div class="text-danger mt-1" role="status" id="syncStatus">{% if status and status.error %}{{ status.error }}。已保留原记录。{% endif %}</div>
+  </div>
+</div>
+<div class="card">
+  <form method="get" class="card-body d-flex gap-3 flex-wrap align-items-center">
+    {% if request.args.get('embedded') %}<input type="hidden" name="embedded" value="1">{% endif %}
+    <input type="search" name="q" class="form-control form-control-sm w-auto flex-grow-1" aria-label="搜索企业运单" placeholder="运单号、寄件人、收件人或收货地址" value="{{ q }}">
+    {% if env == 'production' %}<label><input class="form-check-input" type="checkbox" name="pending" value="1" {% if pending %}checked{% endif %}> 仅待登记</label>{% endif %}
+    <button type="submit" class="btn btn-outline-primary btn-sm">查询</button>
+    <span>共 {{ pagination.total }} 票</span>
+  </form>
+  <div class="table-responsive">
+    <table id="kyeEnterpriseTable" data-disable-auto-resize="true" class="table table-hover align-middle text-nowrap mb-0">
+      <thead class="table-light"><tr>
+        <th>寄件时间</th><th>运单号</th><th>寄件人</th><th>发货登记</th><th>送货单签回</th><th>回单照片</th>
+        <th>发货地址</th><th>收货地址</th><th>收货人电话</th><th>收件人</th>
+        {% if show_price %}<th>已登记运费</th>{% endif %}<th>跨越签收</th><th>单据来源</th>
+      </tr></thead>
+      <tbody>
+        {% for item in pagination.items %}
+        {% set matches = linked.get(item.waybill, []) %}
+        {% set local = matches[0] if matches|length == 1 else none %}
+        <tr>
+          <td>{{ item.pickup.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>{{ item.waybill }}</td><td>{{ item.sender or '—' }}</td>
+          <td>{% if env == 'sandbox' %}沙盒预览
+          {% elif matches %}<a href="{{ url_for('sales_shipment_list', q=item.waybill) }}">{{ '已登记' if local else '重号待核' }}</a>
+          {% elif can_write %}<a href="{{ url_for('sales_shipment_form', kye_id=item.id, pick=1) }}">关联送货单</a>{% else %}待登记{% endif %}</td>
+          <td>{% if local %}{% set count = local.notes|selectattr('returned_on')|list|length %}
+            <span class="{{ 'text-success' if count and count == local.notes|length else 'text-danger' }}">已签回 {{ count }}/{{ local.notes|length }}</span>{% else %}—{% endif %}</td>
+          <td>{% if local %}{% set photos = local.receipts|selectattr('active')|selectattr('kind','eq','photo')|list %}
+            {% if can_write or local.receipts %}<button class="btn btn-sm btn-outline-primary" type="button" data-open-receipts="{{ url_for('shipment_receipts',id=local.id) }}" data-version="{{ local.version }}" data-kye="{{ 1 if can_write else 0 }}">{{ (photos|length ~ ' 张') if photos else ('查回单' if can_write else '查看附件') }}</button>{% else %}0 张{% endif %}
+            {% else %}—{% endif %}</td>
+          {% for text in (item.origin, item.destination) %}<td class="text-wrap text-break" style="min-width:14rem">{{ text or '—' }}</td>{% endfor %}
+          <td>{% if item.phone %}<details><summary>{{ (item.phone[:3] ~ '****' ~ item.phone[-4:]) if item.phone|length >= 11 else '****' }}</summary>{{ item.phone }}</details>{% else %}—{% endif %}</td>
+          <td>{{ item.recipient or '—' }}</td>
+          {% if show_price %}<td>{{ local.freight if local and local.freight is not none else '—' }}</td>{% endif %}
+          <td>{{ item.transport }}</td><td>{{ item.channel }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 12 + show_price|int }}" class="text-center py-5 text-muted">暂无符合条件的企业运单</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pagination.pages > 1 %}
+  <nav class="card-footer d-flex justify-content-center gap-3">
+    {% for number, label in [(pagination.prev_num,'上一页'),(pagination.next_num,'下一页')] %}
+      {% if number %}<a href="{{ url_for('sales_shipment_enterprise', page=number, q=q, pending='1' if pending else none, embedded=request.args.get('embedded')) }}">{{ label }}</a>{% endif %}
+      {% if loop.first %}第 {{ pagination.page }} / {{ pagination.pages }} 页{% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>
+{% include '_shipment_receipts.html' %}
+{% endblock %}
+{% block extra_js %}
+{% for script in ['shipment-receipts','kye-enterprise'] %}
+<script src="{{ url_for('static', filename='js/pages/' ~ script ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ script ~ '.js') }}"></script>
+{% endfor %}
+{% endblock %}

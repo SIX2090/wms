@@ -603,6 +603,9 @@ def init_notification_scheduler(
         max_instances=1,
     )
 
+    if os.getenv('WMS_KYE_SYNC_ENV'):
+        from services.kye_enterprise import register_kye_sync
+        register_kye_sync(scheduler, app)
     scheduler.start()
     _active_scheduler = scheduler
     return scheduler

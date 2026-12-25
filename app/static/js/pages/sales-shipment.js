@@ -24,6 +24,10 @@
             }
             if (!form.elements.origin.value) form.elements.origin.value = note.origin;
         }
+        if (form.dataset.kyeId && !rows.rows.length) {
+            if (form.dataset.destination) field(line, 'destination').value = form.dataset.destination;
+            field(line, 'phone').value = form.dataset.phone;
+        }
         rows.append(line);
         if (window.initFlatpickrDates) window.initFlatpickrDates(line);
         return line;
@@ -498,7 +502,7 @@
         }
     }
     WMS.DocumentDraft?.attach({
-        form, bodyId:'noteRows', scope:'sales-shipment:' + (form.dataset.id || 'new'),
+        form, bodyId:'noteRows', scope:'sales-shipment:' + (form.dataset.id || (form.dataset.kyeId ? 'kye-' + form.dataset.kyeId : 'new')),
         dateFields:['shipped_on'],
         headerFilter: input => ['shipped_on','carrier','origin','waybill','payment','signed','signed_at','remark'].includes(input.name),
         captureRows: readDraftNotes,
@@ -545,6 +549,7 @@
         for (const key of ['shipped_on', 'carrier', 'origin', 'waybill', 'payment', 'remark']) {
             data[key] = form.elements[key].value;
         }
+        if (form.dataset.kyeId) data.kye_id = Number(form.dataset.kyeId);
         data.signed_at = form.elements.signed_at?.value || null;
         if (checkIdentity()) {
             if (!changeMode.value) {

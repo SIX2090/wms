@@ -175,12 +175,12 @@ def _contact_fields(base):
     return fields
 
 
-def query_kye_history(start, end, page):
+def query_kye_history(start, end, page, *, sync_client=None):
     if start > end:
         raise KyeDateError('寄件开始日期不能晚于结束日期')
     if (end - start).days > 6:
         raise KyeDateError('寄件日期含首尾最多七天')
-    client = _Client()
+    client = sync_client or _Client()
     size = 20
     data = _object(client._call('open.api.openCommon.queryWaybillInfo', dict(
         beginTime=f'{start} 00:00:00', endTime=f'{end} 23:59:59', page=page, pageSize=size)))
@@ -198,7 +198,13 @@ def query_kye_history(start, end, page):
         bill, pickup = _text(row.get('waybillNumber')), _date(row.get('pickupTime'))
         if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or not str(start) <= pickup[:10] <= str(end):
             raise KyeError('跨越历史单号或寄件时间异常，请到平台核实')
-        rows.append(dict(waybill=bill, pickup=pickup, **_contact_fields(row)))
+        item = dict(waybill=bill, pickup=pickup, **_contact_fields(row))
+        if sync_client is not None:
+            item.update(sender=_text(row.get('sendPerson'))[:100], recipient=_text(row.get('collectPerson'))[:100],
+                        channel={'10': '系统对接', '20': '非系统对接'}.get(str(row.get('waybillSource')), '未知'),
+                        transport='有退回记录' if _returned(row) else (
+                            '已签收' if _date(row.get('operateEndTime')) else '待核实'))
+        rows.append(item)
     return dict(rows=rows, total=total, page=page, page_size=size, total_pages=pages, sandbox=client.env == 'sandbox')
 
 

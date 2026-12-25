@@ -1,7 +1,7 @@
 """发货登记独立于库存，签收货物和签回纸质送货单分别记录。"""
 import hmac
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -15,6 +15,8 @@ from sqlalchemy.orm.exc import StaleDataError
 from core.settings import price_dimension_enabled
 from db import db
 from models import Customer, KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote
+from models import KyeSyncStatus, KyeWaybill
+from services import kye_enterprise, runtime_status
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_shipment, booking_environment
 from services.warehouse_identity import resolve_warehouse_text
@@ -28,10 +30,13 @@ def _carrier_name(value):
     return KYE_NAMES[0] if value in KYE_NAMES else value
 
 
-class HistoryQuery(BaseModel):
+class SyncRange(BaseModel):
     model_config = ConfigDict(extra='forbid')
     start: date
     end: date
+
+
+class HistoryQuery(SyncRange):
     page: int = Field(1, gt=0, le=100000)
 
 
@@ -49,6 +54,7 @@ class ShipmentNoteInput(BaseModel):
 
 class ShipmentInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    kye_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     id: int | None = Field(None, gt=0, le=2147483647)
     version: int | None = Field(None, gt=0)
     key: str = Field(pattern=r'^[0-9a-f]{32}$')
@@ -145,6 +151,18 @@ def _checked_notes(notes, previous):
     return [ShipmentNote(**n.model_dump()) for n in notes]
 
 
+def _registered_bills():
+    return SalesShipment.query.filter(SalesShipment.carrier.in_(KYE_NAMES),
+                                      SalesShipment.waybill.isnot(None))
+
+
+def _enterprise_bill(key):
+    scope, env, _ = kye_enterprise._settings()
+    if env == 'production' and key and 0 < key <= 2147483647:
+        return KyeWaybill.query.filter_by(scope=scope, id=key).first()
+    return None
+
+
 def register_sales_shipment_routes(app):
     from routes.shipment_receipts import register_shipment_receipts
     register_shipment_receipts(app)
@@ -206,6 +224,50 @@ def register_sales_shipment_routes(app):
                                filters=dict(q=q, receipt=receipt, start=start, end=end, pending_fee='1' if pending_fee else None,
                                             source_id=source_id, embedded=request.args.get('embedded')))
 
+    @app.route('/sales/shipments/kye/enterprise')
+    @login_required
+    @require_role('warehouse', 'sales', 'finance')
+    def sales_shipment_enterprise():
+        scope, env, automatic = kye_enterprise._settings()
+        status = db.session.get(KyeSyncStatus, scope) if scope else None
+        query = KyeWaybill.query.filter_by(scope=scope)
+        q = request.args.get('q', '').strip()
+        if q:
+            query = query.filter(db.or_(*(field.icontains(q, autoescape=True) for field in (
+                KyeWaybill.waybill, KyeWaybill.sender, KyeWaybill.recipient, KyeWaybill.destination))))
+        pending = request.args.get('pending') == '1'
+        normalized = db.func.upper(db.func.trim(SalesShipment.waybill))
+        if pending and env == 'production':
+            query = query.filter(~_registered_bills().filter(normalized == KyeWaybill.waybill).exists())
+        page = query.order_by(KyeWaybill.pickup.desc(), KyeWaybill.id.desc()).paginate(
+            page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
+        linked = {}
+        bills = [r.waybill for r in page.items] if env == 'production' else []
+        for row in _registered_bills().filter(normalized.in_(bills)).options(
+                selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts)):
+            linked.setdefault(row.waybill.strip().upper(), []).append(row)
+        today = date.today()
+        response = app.make_response(render_template('kye_enterprise.html', pagination=page, linked=linked,
+            q=q, pending=pending, automatic=automatic, env=env, status=status, today=today,
+            start=today - timedelta(days=6), paused=runtime_status.external_operations_paused(),
+            can_write=current_user.role in ('admin', 'warehouse', 'sales'), show_price=price_dimension_enabled()))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.route('/sales/shipments/kye/enterprise/sync', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_enterprise_sync():
+        from pydantic import ValidationError
+        try:
+            period = SyncRange.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请核对寄件日期'), 400
+        result, error, code = kye_enterprise.sync_kye_waybills(period.start, period.end)
+        if error:
+            return jsonify(status='error', msg=error), code
+        return jsonify(status='success', data=result)
+
     @app.route('/sales/shipments/sources')
     @login_required
     @require_role('warehouse', 'sales')
@@ -238,6 +300,13 @@ def register_sales_shipment_routes(app):
             abort(403)
         row = SalesShipment.query.get_or_404(id) if id is not None else None
         notes = []
+        enterprise = None
+        if 'kye_id' in request.args:
+            enterprise = _enterprise_bill(request.args.get('kye_id', type=int))
+            if row or not enterprise or 'source_id' in request.args:
+                abort(400, '请重新选择企业运单')
+            if _registered_bills().filter(db.func.upper(db.func.trim(SalesShipment.waybill)) == enterprise.waybill).first():
+                abort(409, '该运单已登记，请回到发货信息查看原记录')
         if row:
             notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
                           contract_no=n.contract_no or '', project_name=n.project_name or '',
@@ -249,7 +318,8 @@ def register_sales_shipment_routes(app):
             notes = _source_rows([order])
         # Keep local carrier profiles separate across WMS accounts. Never send carrier cookies to WMS.
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
-        return render_template('sales_shipment_form.html', row=row, notes=notes, today=date.today(), profile=profile,
+        return render_template('sales_shipment_form.html', row=row, notes=notes, enterprise=enterprise,
+                               today=date.today(), profile=profile,
                                booking_enabled=bool(booking_environment()),
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
 
@@ -346,6 +416,11 @@ def register_sales_shipment_routes(app):
         if 'freight' in data.model_fields_set and not price_dimension_enabled():
             return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
         try:
+            if data.kye_id:
+                snapshot = _enterprise_bill(data.kye_id)
+                if (data.id or not snapshot or _carrier_name(data.carrier) != KYE_NAMES[0]
+                        or data.waybill.upper() != snapshot.waybill):
+                    return jsonify(status='error', msg='企业运单已变化，请重新选择'), 409
             if data.id:
                 row = db.session.get(SalesShipment, data.id)
                 if not row or row.version != data.version or row.request_key != data.key:

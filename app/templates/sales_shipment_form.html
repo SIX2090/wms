@@ -22,7 +22,13 @@
   <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
 <form id="shipmentForm" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
+      {% if enterprise %}data-kye-id="{{ enterprise.id }}" data-destination="{{ enterprise.destination }}" data-phone="{{ enterprise.phone }}"{% endif %}
       data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
+  {% if enterprise %}
+  <div class="alert alert-info py-2">跨越企业运单 · {{ enterprise.waybill }}　{{ enterprise.recipient }}　{{ enterprise.destination }}
+    <div class="small">已带入运单信息。请选择对应送货单，核对实际收件地址和电话后保存。合并发货时请逐行核对。</div>
+  </div>
+  {% endif %}
   {% if not row and notes and notes[0].linked %}
   <div class="alert alert-warning">该送货单已有发货记录。分批发货可继续登记，补运费或签回请<a href="{{ url_for('sales_shipment_list', source_id=notes[0].source_id) }}">编辑原记录</a>。</div>
   {% endif %}
@@ -46,10 +52,12 @@
   <div class="card mb-3">
     <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}">
       <strong class="me-auto">运输信息</strong>
+      {% if not enterprise %}
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="hll">货拉拉选单</button>
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="kye">跨越速运选单</button>
+      {% endif %}
     </div>
-    <div class="px-3 pt-2">
+    <div class="px-3 pt-2" {% if enterprise %}hidden{% endif %}>
       <button class="btn btn-sm btn-outline-primary" type="button" id="kyeHistory" data-url="{{ url_for('sales_shipment_history') }}">跨越历史运单</button>
     </div>
     {% if row and row.bookings and row.bookings[0].active %}
@@ -63,18 +71,18 @@
     {% endif %}
     <div id="platformTip" class="px-3 pt-2 text-secondary small" role="status" hidden></div>
     <div class="card-body row g-3">
-      <label class="col-sm-6 col-lg-3">发货日期<input class="form-control" name="shipped_on" type="date" required value="{{ row.shipped_on if row else today }}"></label>
-      <label class="col-sm-6 col-lg-3">物流公司 / 承运方式<input name="carrier" class="form-control" required list="carriers" maxlength="80" value="{{ row.carrier if row else '' }}" placeholder="选择或输入">
+      <label class="col-sm-6 col-lg-3">发货日期<input class="form-control" name="shipped_on" type="date" required value="{{ row.shipped_on if row else (enterprise.pickup.date() if enterprise else today) }}"></label>
+      <label class="col-sm-6 col-lg-3">物流公司 / 承运方式<input name="carrier" class="form-control" required list="carriers" maxlength="80" value="{{ row.carrier if row else ('跨越速运' if enterprise else '') }}" {% if enterprise %}readonly{% endif %} placeholder="选择或输入">
         <datalist id="carriers"><option>货拉拉</option><option>跨越速运</option><option>自送</option><option>客户自提</option></datalist>
       </label>
       <div class="col-sm-6 col-lg-3">
         <label for="shipmentWaybill">物流单号</label>
         <div class="input-group">
-          <input id="shipmentWaybill" name="waybill" class="form-control" maxlength="100" value="{{ row.waybill or '' if row else '' }}" placeholder="扫码或粘贴，允许后补">
+          <input id="shipmentWaybill" name="waybill" class="form-control" maxlength="100" value="{{ row.waybill or '' if row else (enterprise.waybill if enterprise else '') }}" {% if enterprise %}readonly{% endif %} placeholder="扫码或粘贴，允许后补">
           <button class="btn btn-primary" type="button" id="kyeLookup" data-url="{{ url_for('sales_shipment_kye') }}">跨越查单</button>
         </div>
       </div>
-      <label class="col-sm-6 col-lg-3">起点<input name="origin" class="form-control" required maxlength="200" value="{{ row.origin if row else (notes[0].origin if notes else '') }}" placeholder="实际发货地址"></label>
+      <label class="col-sm-6 col-lg-3">起点<input name="origin" class="form-control" required maxlength="200" value="{{ row.origin if row else (enterprise.origin if enterprise else (notes[0].origin if notes else '')) }}" placeholder="实际发货地址"></label>
       {% if show_price %}
       <label class="col-sm-6 col-lg-3">本次运费（元）<input name="freight" type="number" min="0" step="0.01" max="9999999999.99" class="form-control" placeholder="按实际账单补录" value="{{ row.freight if row and row.freight is not none else '' }}"><small class="text-muted">下单报价可能调整，收回单时请按最新账单核对。</small></label>
       {% endif %}
