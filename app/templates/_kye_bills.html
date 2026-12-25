@@ -1,0 +1,43 @@
+<dialog id="kyeBills" data-url="{{ url_for('sales_shipment_bills') }}" data-today="{{ today }}"
+        aria-labelledby="billTitle" class="border rounded shadow p-3" style="width:min(1220px,96vw);margin:auto">
+  <div class="d-flex align-items-center gap-2 mb-2">
+    <h3 class="h5 mb-0" id="billTitle">跨越企业账单</h3>
+    <strong class="text-warning-emphasis">仅含已出账的记录</strong>
+    <button type="button" class="btn-close ms-auto" aria-label="关闭" data-close-bills></button>
+  </div>
+  <p class="small mb-2">按报单时间查询，表内显示寄件时间。寄件手机可能与下单手机号不同。寄付表示寄件方付费，实际费用以最终对账单为准。</p>
+  <form class="d-flex gap-2 align-items-end flex-wrap mb-2" autocomplete="off">
+    <label>报单时间
+      <select class="form-select form-select-sm" id="billPeriod">
+        {% for days in [7,30,60,180] %}<option value="{{ days }}"{% if days == 30 %} selected{% endif %}>近 {{ days }} 天</option>{% endfor %}
+        <option value="year">近 1 年</option><option value="ytd">今年</option>
+      </select>
+    </label>
+    <label>寄件手机
+      <input id="billMobile" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{4}|1[0-9]{10}"
+             class="form-control form-control-sm" title="请输入完整手机号或后四位" placeholder="完整手机号或后四位">
+    </label>
+    <label>付款方式
+      <select id="billPay" class="form-select form-select-sm">
+        <option>寄付</option><option value="">全部</option><option>到付</option><option>第三方</option><option>待核实</option>
+      </select>
+    </label>
+    <button class="btn btn-primary btn-sm" type="submit">查询</button>
+    <span id="billRange" class="text-muted small"></span>
+  </form>
+  <div id="billStatus" class="mb-2" role="status" aria-live="polite"></div>
+  <div class="table-responsive" style="max-height:52vh" hidden>
+    <table class="table table-sm table-hover align-middle mb-0 text-nowrap" data-disable-auto-resize="true">
+      <thead class="table-light sticky-top"><tr>
+        <th>运单号</th><th>寄件时间</th><th>寄件人</th><th>寄件手机</th><th>收件人</th>
+        <th>付款方式</th><th>账单金额（元）</th><th>签收时间</th><th>发货地址</th><th>收货地址</th><th>收货电话</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <nav class="mt-2" aria-label="跨越账单分页" hidden>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-prev>上一页</button>
+    <span class="mx-2"></span>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-next>下一页</button>
+  </nav>
+</dialog>

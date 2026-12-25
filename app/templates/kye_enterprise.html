@@ -4,6 +4,7 @@
 {% block content %}
 <div class="page-header d-flex flex-wrap gap-2 align-items-center mb-3">
   <h2 class="h4 m-0 me-auto">跨越企业运单 {% if env == 'sandbox' %}<span class="badge text-bg-warning">沙盒</span>{% endif %}</h2>
+  {% if can_write and show_price %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-bills>跨越账单查单</button>{% endif %}
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
 <div class="card mb-3">
@@ -78,8 +79,10 @@
   {% endif %}
 </div>
 {% include '_shipment_receipts.html' %}
+{% if can_write and show_price %}{% include '_kye_bills.html' %}{% endif %}
 {% endblock %}
 {% block extra_js %}
+{% if can_write and show_price %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
 {% for script in ['shipment-receipts','kye-enterprise'] %}
 <script src="{{ url_for('static', filename='js/pages/' ~ script ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ script ~ '.js') }}"></script>
 {% endfor %}

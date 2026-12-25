@@ -59,6 +59,7 @@
     </div>
     <div class="px-3 pt-2" {% if enterprise %}hidden{% endif %}>
       <button class="btn btn-sm btn-outline-primary" type="button" id="kyeHistory" data-url="{{ url_for('sales_shipment_history') }}">跨越历史运单</button>
+      {% if show_price and not enterprise %}<button type="button" class="btn btn-sm btn-outline-primary" data-open-bills>跨越账单查单</button>{% endif %}
     </div>
     {% if row and row.bookings and row.bookings[0].active %}
     <div class="px-3 pt-2 small text-primary">
@@ -138,6 +139,7 @@
     <button type="button" class="btn btn-primary" id="applyPlatform">确认填入</button>
   </div>
 </dialog>
+{% if show_price and not enterprise %}{% include '_kye_bills.html' %}{% endif %}
 <dialog id="historyPicker" class="border rounded shadow p-3" style="width:min(800px,96vw)">
   <button class="btn-close float-end" id="closeHistory" aria-label="关闭" type="button"></button>
   <h5>跨越历史运单</h5>
@@ -173,5 +175,6 @@
 </dialog>
 {% endblock %}
 {% block extra_js %}
+{% if show_price and not enterprise %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}?v={{ static_asset_version('js/pages/sales-shipment.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

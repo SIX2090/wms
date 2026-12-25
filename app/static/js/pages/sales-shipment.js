@@ -370,6 +370,11 @@
     form.elements.signed.onchange = () => {
         if (form.elements.signed.value !== '1') form.elements.signed_at.value = '';
     };
+    byId('kyeBills')?.addEventListener('kye-bill-selected', event => {
+        const {waybill, origin, destination, phone, sandbox} = event.detail;
+        showOrder(names.kye, {waybill, origin, destination, phone, sandbox, tracking: [],
+            warnings: ['账单选单仅带入运单号和寄收信息。请另行核对发货日期、签收和实际运费。']}, true);
+    });
     const historyPicker = byId('historyPicker');
     let historyPage = 1;
     let historyVersion = 0;

@@ -40,6 +40,10 @@ class HistoryQuery(SyncRange):
     page: int = Field(1, gt=0, le=100000)
 
 
+class BillQuery(SyncRange):
+    mobile: str = Field('', pattern=r'^(?:[0-9]{4}|1[0-9]{10})?$')
+
+
 class ShipmentNoteInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     source_id: int | None = Field(None, gt=0, le=2147483647)
@@ -217,7 +221,7 @@ def register_sales_shipment_routes(app):
                 page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
         ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
-        return render_template('sales_shipments.html', pagination=page, live=live,
+        return render_template('sales_shipments.html', pagination=page, live=live, today=date.today(),
                                booking_env=booking_environment(), services=SERVICES,
                                show_price=show_price, can_write=current_user.role in ('admin', 'warehouse', 'sales'),
                                source_number=source.order_no if source_id else '',
@@ -350,6 +354,33 @@ def register_sales_shipment_routes(app):
             db.session.rollback()
             return jsonify(status='error', msg='记录发生变化或结果未能保存，请先核对跨越订单，勿重复预约'), 409
         return jsonify(status='success', data=dict(state=state))
+
+    @app.route('/sales/shipments/kye/bills', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_shipment_bills():
+        from pydantic import ValidationError
+        from services import kye_api
+        if not price_dimension_enabled():
+            return jsonify(status='error', msg='价格维度已关闭，不能查询账单'), 403
+        if runtime_status.external_operations_paused():
+            return jsonify(status='error', msg='当前已暂停外部接口'), 503
+        try:
+            query = BillQuery.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请核对报单日期，寄件手机可填完整手机号或后四位'), 400
+        if not query.start <= query.end <= date.today() or (query.end - query.start).days >= 7:
+            return jsonify(status='error', msg='单次请求限七天，截止日期不能晚于今天'), 400
+        try:
+            data = kye_api.query_kye_bills(query.start, query.end, query.mobile)
+        except kye_api.KyePermissionError as exc:
+            code = '10108' if '10108' in str(exc) else '10010'
+            return jsonify(status='error', msg=f'跨越账单查询被拒（{code}），请核对账单权限'), 502
+        except kye_api.KyeError as exc:
+            return jsonify(status='error', msg=str(exc)), 502
+        response = jsonify(status='success', data=data)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
 
     @app.route('/sales/shipments/kye/history', methods=['POST'])
     @login_required

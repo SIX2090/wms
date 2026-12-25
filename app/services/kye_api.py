@@ -152,15 +152,22 @@ def _freight(client, bill, order):
     if str(data.get('rowTotal')) != '1' or str(data.get('pageTotal')) != '1':
         raise KyeError('没有唯一的费用明细')
     row = _match(data.get('esWaybills'), bill)
+    amount = _receivable(row)
+    if not amount:
+        raise KyeError('未返回可核对的实收费用')
+    for key, value in _contact_fields(row).items():
+        order.setdefault(key, value)
+    return amount
+
+
+def _receivable(row):
     try:
         amount = Decimal(str(row.get('receivableAmount')))
         if amount.is_finite() and 0 <= amount < 10**10 and amount == amount.quantize(Decimal('0.01')):
-            for key, value in _contact_fields(row).items():
-                order.setdefault(key, value)
             return format(amount, '.2f')
     except InvalidOperation:
         pass
-    raise KyeError('未返回可核对的实收费用')
+    return ''
 
 
 def _contact_fields(base):
@@ -173,6 +180,63 @@ def _contact_fields(base):
     if re.fullmatch(r'[+0-9() -]{6,40}', phone) and sum(c.isdigit() for c in phone) >= 6:
         fields['phone'] = phone
     return fields
+
+
+def query_kye_bills(start, end, mobile):
+    """账单按报单时间查询。寄件时间可能在范围外，寄件手机不能当作下单账号。"""
+    from services import runtime_status
+    client = _Client()
+    if not client.flag:
+        raise KyeError('跨越账单需要配置平台标识')
+    size, page, total = 100, 1, None
+    rows, seen, unknown = [], set(), 0
+    while True:
+        if runtime_status.external_operations_paused():
+            raise KyeError('当前已暂停外部接口')
+        data = _object(client._call('open.api.standard.reconciliation', dict(
+            platformFlag=client.flag, beginTime=f'{start} 00:00:00', endTime=f'{end} 23:59:59',
+            page=page, pageSize=size)))
+        try:
+            count = int(data['rowTotal'])
+            batch = data['esWaybills']
+            pages = (count + size - 1) // size
+            # 官网单页示例只有 rowTotal 和 esWaybills。仅当首包已覆盖全集时允许省略分页信息。
+            complete = page == 1 and count <= size and len(batch) == count
+            if not complete and not {'page', 'pageSize', 'pageTotal'} <= data.keys():
+                raise ValueError
+            if (count < 0 or (total is not None and total != count) or
+                    int(data.get('page', page)) != page or int(data.get('pageSize', size)) != size or
+                    int(data.get('pageTotal', pages)) != pages or not isinstance(batch, list) or
+                    len(batch) != min(size, count - len(seen))):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise KyeError('账单分页有变化或数据不完整，请重新查询') from None
+        total = count
+        for item in batch:
+            row = _object(item)
+            bill = _text(row.get('waybillNumber')).upper()
+            if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or bill in seen:
+                raise KyeError('账单运单号无效或重复，请缩短查询范围后重试')
+            seen.add(bill)
+            phone = _text(row.get('sendMobile'))
+            if not re.fullmatch(r'1[0-9]{10}', phone):
+                unknown += 1
+                phone = ''
+            if mobile and not phone.endswith(mobile):
+                continue
+            signed_at = _date(row.get('operateEndTime'))
+            rows.append(dict(waybill=bill, pickup=_date(row.get('pickupTime')),
+                             sender=_text(row.get('sendPerson'))[:100], mobile=phone,
+                             recipient=_text(row.get('collectPerson'))[:100],
+                             pay={'10': '寄付', '20': '到付', '30': '第三方'}.get(
+                                 str(row.get('customerPayMode')), '待核实'),
+                             delivered_at=signed_at, amount=_receivable(row) if signed_at else '',
+                             **_contact_fields(row)))
+        if page >= pages:
+            break
+        page += 1
+    return dict(rows=rows, total=len(rows), page=1, page_size=max(1, len(rows)), total_pages=int(bool(rows)),
+                unknown_mobile=unknown, sandbox=client.env == 'sandbox')
 
 
 def query_kye_history(start, end, page, *, sync_client=None):
