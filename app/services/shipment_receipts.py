@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from flask import current_app
+from flask import current_app, url_for
 from itsdangerous import BadData, URLSafeTimedSerializer
 from PIL import Image
 import requests
@@ -18,6 +18,13 @@ from models import ShipmentReceipt
 
 LIMIT = 8 * 1024 * 1024
 BATCH_LIMIT = 24 * 1024 * 1024
+
+
+def active_receipt_files(row):
+    """查件和发货信息共用当前运单的归档文件，不包含换票前的附件。"""
+    return [dict(url=url_for('shipment_receipt_file', id=row.id, file_id=f.id),
+                 kind=f.kind, source=f.source, created=f.created_at.strftime('%Y-%m-%d %H:%M'))
+            for f in row.receipts if f.active]
 
 
 def _root():

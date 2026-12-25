@@ -20,6 +20,7 @@ from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentR
 from services import kye_enterprise, runtime_status
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
+from services.shipment_receipts import active_receipt_files
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
 
@@ -236,7 +237,6 @@ def _local_orders():
 
 def _track_records(bill):
     """按原运单查本地凭证。不同来源分列，不推测签收或改写登记。"""
-    from routes.shipment_receipts import _listing
     scope, env, _ = kye_enterprise._settings()
     snapshot = KyeWaybill.query.filter_by(scope=scope, waybill=bill).first() if scope else None
     enterprise = None
@@ -261,7 +261,7 @@ def _track_records(bill):
         item = dict(date=str(row.shipped_on), signed=row.signed, origin=row.origin,
                     signed_at=row.signed_at.isoformat(' ') if row.signed_at else '',
                     url=url_for('sales_shipment_form', id=row.id, mode='edit'),
-                    files=_listing(row)['files'],
+                    files=active_receipt_files(row),
                     notes=[dict(number=n.number, customer=n.customer, destination=n.destination,
                                 phone=n.phone, returned=str(n.returned_on or '')) for n in row.notes])
         if show_price and row.freight is not None:

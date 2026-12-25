@@ -11,7 +11,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from db import db
 from models import OperationLog, SalesShipment, ShipmentReceipt
 from services import kye_api, runtime_status
-from services.shipment_receipts import archive_receipts, preview_receipts, receipt_bytes
+from services.shipment_receipts import active_receipt_files, archive_receipts, preview_receipts, receipt_bytes
 from utils import require_role
 
 
@@ -37,9 +37,7 @@ def _private(data):
 def _listing(row):
     return dict(version=row.version, waybill=row.waybill, carrier=row.carrier,
                 notes=[dict(number=n.number, customer=n.customer) for n in row.notes],
-                files=[dict(url=url_for('shipment_receipt_file', id=row.id, file_id=f.id),
-                            kind=f.kind, source=f.source, created=f.created_at.strftime('%Y-%m-%d %H:%M'))
-                       for f in row.receipts if f.active],
+                files=active_receipt_files(row),
                 history=[dict(url=url_for('shipment_receipt_file', id=row.id, file_id=f.id, history=1),
                               carrier=f.carrier, waybill=f.waybill, kind=f.kind, source=f.source,
                               created=f.created_at.strftime('%Y-%m-%d %H:%M'))

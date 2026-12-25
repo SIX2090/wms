@@ -29,6 +29,17 @@ def trip(shipped, tmp_path, monkeypatch):
     return clients, doc, f"{URL}/{doc['id']}/receipts"
 
 
+def test_active_receipt_files(trip):
+    clients, doc, path = trip
+    client = clients('warehouse')
+    upload = client.post(path, json=dict(version=1, action='upload', files=[dict(content=picture())]))
+    assert upload.status_code == 200
+    files = client.get(path).json['data']['files']
+    assert len(files) == 1
+    result = client.post(URL+'/kye', json=dict(action='records', waybill=doc['waybill']))
+    assert result.json['data']['shipments'][0]['files'] == files
+
+
 def test_track_registered_receipts(trip, monkeypatch):
     from services import runtime_status
     clients, doc, path = trip

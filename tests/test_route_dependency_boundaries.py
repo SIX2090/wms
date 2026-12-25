@@ -30,6 +30,14 @@ def test_route_imports_without_main(module):
         assert 'routes.purchase_order' not in imports
 
 
+def test_sales_shipment_receipt_dependency():
+    path = Path(__file__).resolve().parents[1] / 'app' / 'routes' / 'sales_shipment.py'
+    imports = [alias.name for node in ast.walk(ast.parse(path.read_bytes()))
+               if isinstance(node, ast.ImportFrom) and node.module == 'routes.shipment_receipts'
+               for alias in node.names]
+    assert set(imports) <= {'register_shipment_receipts'}
+
+
 def test_project_work_order_contract_dependency():
     from services import project_bom, project_bom_supply
     assert project_bom_supply.project_work_order_contract is project_bom.project_work_order_contract
