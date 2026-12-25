@@ -304,7 +304,10 @@ def test_resolve_label_material_stocks():
     assert resolve_label_material_stocks([]) == {}
 
     with wms_app.app.app_context():
+        assert str(wms_app.db.engine.url) == 'sqlite:///:memory:'
         wms_app.db.create_all()
+        # 本场景只准备分仓流水。显式选择非库位模式，避免继承前一调拨测试的库位开关。
+        wms_app.set_system_setting('location_management_enabled', '0')
         admin = wms_app.User.query.filter_by(role='admin').first()
         if not admin:
             admin = wms_app.User(username='lbl_stk_admin', password_hash='x', role='admin')
