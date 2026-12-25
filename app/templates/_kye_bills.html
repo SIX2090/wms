@@ -1,9 +1,10 @@
-<dialog id="kyeBills" data-url="{{ url_for('sales_shipment_bills') }}" data-today="{{ today }}"
-        aria-labelledby="billTitle" class="border rounded shadow p-3" style="width:min(1220px,96vw);margin:auto">
+{% set tag = 'section' if inline_bills else 'dialog' %}
+<{{ tag }} id="kyeBills" data-url="{{ url_for('sales_shipment_bills') }}" data-today="{{ today }}"
+        aria-labelledby="billTitle" class="p-3"{% if not inline_bills %} style="width:min(1220px,96vw);margin:auto"{% endif %}>
   <div class="d-flex align-items-center gap-2 mb-2">
     <h3 class="h5 mb-0" id="billTitle">跨越企业账单</h3>
     <strong class="text-warning-emphasis">仅含已出账的记录</strong>
-    <button type="button" class="btn-close ms-auto" aria-label="关闭" data-close-bills></button>
+    {% if not inline_bills %}<button type="button" class="btn-close ms-auto" aria-label="关闭" data-close-bills></button>{% endif %}
   </div>
   <p class="small mb-2">按报单时间查询，表内显示寄件时间。寄件手机可能与下单手机号不同。寄付表示寄件方付费，实际费用以最终对账单为准。</p>
   <form class="d-flex gap-2 align-items-end flex-wrap mb-2" autocomplete="off">
@@ -40,4 +41,4 @@
     <span class="mx-2"></span>
     <button class="btn btn-outline-secondary btn-sm" type="button" data-next>下一页</button>
   </nav>
-</dialog>
+</{{ tag }}>

@@ -7,6 +7,10 @@
 <div class="page-header d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
   <h2 class="h4 mb-0">发货信息 <span class="small text-muted">共 {{ pagination.total }} 次</span></h2>
   <div class="d-flex gap-2 flex-wrap">
+    {% if can_write %}
+    <a class="btn btn-primary btn-sm" href="{{ url_for('sales_logistics_booking') }}">寄件</a>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_logistics_track') }}">查件</a>
+    {% endif %}
     {% if can_write and show_price %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-bills>跨越账单查单</button>{% endif %}
     <a href="{{ url_for('sales_shipment_enterprise') }}" class="btn btn-outline-primary btn-sm">跨越企业运单</a>
     {% if can_write %}
@@ -93,9 +97,7 @@
             {% endif %}
             {% if can_write and row.carrier in ('跨越', '跨越物流', '跨越速运') and not row.waybill and not row.signed and not days and not attached and not (booking and booking.active) %}
               {% if booking_env and notes %}
-                <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-book="{{ url_for('sales_shipment_order',id=row.id) }}"
-                        data-version="{{ row.version }}" data-env="{{ booking_env }}" data-count="{{ notes|length }}"
-                        data-summary="送货单　{{ notes|map(attribute='number')|join('、') or '手工登记' }} · {{ row.payment or '未选付款方式' }}&#10;寄自　{{ row.origin }}&#10;送至　{{ notes[0].customer }} · {{ notes[0].destination }} · {{ notes[0].phone or '未填电话' }}">{{ '沙盒下单' if booking_env == 'sandbox' else '跨越下单' }}</button>
+                <a class="btn btn-sm btn-outline-primary text-nowrap" href="{{ url_for('sales_logistics_booking', id=row.id) }}">{{ '沙盒下单' if booking_env == 'sandbox' else '跨越下单' }}</a>
               {% else %}<small>未启用跨越下单</small>{% endif %}
             {% endif %}
           </td>
@@ -146,7 +148,6 @@
   {% endfor %}
   {% include '_shipment_receipts.html' %}
   {% if can_write and show_price %}{% include '_kye_bills.html' %}{% endif %}
-  {% if can_write and booking_env %}{% include '_kye_booking.html' %}{% endif %}
   {% if pagination.pages > 1 %}
   <nav class="card-footer d-flex gap-3 justify-content-center" aria-label="发货信息分页">
     {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, pending_fee=filters.pending_fee, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
@@ -159,8 +160,5 @@
 
 {% block extra_js %}
 {% if can_write and show_price %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
-{% if can_write and booking_env %}
-<script src="{{ url_for('static', filename='js/pages/kye-booking.js') }}?v={{ static_asset_version('js/pages/kye-booking.js') }}"></script>
-{% endif %}
 <script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
 {% endblock %}

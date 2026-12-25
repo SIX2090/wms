@@ -3,13 +3,7 @@
     const byId = id => document.getElementById(id);
     const form = byId('shipmentForm');
     const rows = byId('noteRows');
-    const picker = byId('sourcePicker');
-    const search = byId('sourceSearch');
-    const available = byId('availableNotes');
-    const checked = new Map();
     const field = (line, key) => line.querySelector('[name="' + key + '"]');
-    let page = 1;
-    let sequence = 0;
 
     function appendNote(note) {
         const line = byId('manualLine').content.firstElementChild.cloneNode(true);
@@ -57,71 +51,14 @@
         } else date.value = value;
     });
 
-    function countSelection() {
-        byId('addNotes').textContent = '确认下推（' + checked.size + '）';
-        byId('addNotes').disabled = !checked.size;
-    }
 
-    async function loadNotes(number) {
-        const current = ++sequence;
-        const params = new URLSearchParams({q: search.elements.q.value, page: number,
-            unlinked: search.elements.unlinked.checked ? 1 : 0});
-        available.replaceChildren();
-        byId('noteCount').textContent = '查询中…';
-        byId('prevNotes').disabled = byId('nextNotes').disabled = true;
-        try {
-            const result = await WMS.api.getRaw(form.dataset.sources + '?' + params);
-            if (current !== sequence) return;
-            if (result.status !== 'success') throw new Error(result.msg);
-            page = result.page;
-            const selected = new Set(Array.from(rows.rows, r => Number(r.dataset.source)));
-            for (const note of result.data) {
-                const tr = available.insertRow();
-                const box = document.createElement('input');
-                box.type = 'checkbox';
-                box.className = 'form-check-input';
-                box.setAttribute('aria-label', note.number);
-                box.disabled = selected.has(note.source_id);
-                box.checked = box.disabled || checked.has(note.source_id);
-                box.onchange = () => {
-                    if (box.checked) checked.set(note.source_id, note);
-                    else checked.delete(note.source_id);
-                    countSelection();
-                };
-                tr.insertCell().append(box);
-                for (const value of [note.number, note.day, note.customer, note.contract_no, note.project_name, note.warehouse,
-                    note.linked ? '已登记，可分批' : '未登记']) tr.insertCell().textContent = value;
-                tr.onclick = e => { if (e.target !== box) box.click(); };
-            }
-            byId('prevNotes').disabled = page <= 1;
-            byId('nextNotes').disabled = page >= result.total_pages;
-            byId('noteCount').textContent = result.total ?
-                '第 ' + page + ' / ' + result.total_pages + ' 页，共 ' + result.total + ' 张' : '没有符合条件的送货单';
-        } catch (err) {
-            if (current === sequence) byId('noteCount').textContent = err.message || '查询失败，请重试';
-        }
-    }
-
-    byId('prevNotes').onclick = () => loadNotes(page - 1);
-    byId('nextNotes').onclick = () => loadNotes(page + 1);
-    search.onsubmit = event => { event.preventDefault(); loadNotes(1); };
-    search.elements.unlinked.onchange = () => loadNotes(1);
-    byId('pickNote').onclick = () => {
-        checked.clear();
-        countSelection();
-        picker.showModal();
-        loadNotes(1);
-    };
-    byId('closePicker').onclick = () => picker.close();
-    byId('addNotes').onclick = () => {
+    window.initShipmentSources(() => Array.from(rows.rows, r => Number(r.dataset.source)), notes => {
         for (const line of Array.from(rows.rows)) {
-            if (!line.dataset.source && !['number', 'customer', 'contract_no', 'project_name', 'destination', 'returned_on'].some(
+            if (!line.dataset.source && !['number', 'customer', 'contract_no', 'project_name', 'destination', 'phone', 'returned_on'].some(
                 key => field(line, key).value)) removeNote(line);
         }
-        checked.forEach(appendNote);
-        picker.close();
-    };
-    if (picker.hasAttribute('data-auto')) byId('pickNote').click();
+        notes.forEach(appendNote);
+    });
 
     // WebView2 sends only the chosen order back to the frame that opened it.
     const platforms = byId('shipmentPlatforms');
@@ -159,8 +96,7 @@
     }
 
     const lookup = byId('kyeLookup');
-    const receipts = byId('kyeReceipts');
-    const files = byId('kyeFiles');
+    const details = window.initKyeDetails(lookup);
     const bill = () => form.elements.waybill.value.trim().toUpperCase();
     const carrierKey = value => ['跨越', '跨越速运', '跨越物流'].includes(value.trim()) ? names.kye : value.trim();
     const originalCarrier = carrierKey(form.elements.carrier.defaultValue);
@@ -177,7 +113,6 @@
     }
     let importedBill = '';
     let lookupVersion = 0;
-    let receiptVersion = 0;
     function cancelLookup() {
         lookupVersion++;
         lookup.disabled = false;
@@ -229,56 +164,7 @@
         event.preventDefault();
         if (/^KY\d+$/.test(bill()) || form.elements.carrier.value.includes('跨越')) lookup.click();
     });
-    preview.addEventListener('close', () => {
-        receiptVersion++;
-        files.replaceChildren();
-        receipts.onclick = null;
-    });
-    function showKyeDetails(order) {
-        const messages = [...order.warnings];
-        if (order.sandbox) messages.unshift('沙盒测试，仅预览，不会填入发货单。');
-        if (order.freight) messages.push('当前账单金额可能调整。收回单时请再次查单，按跨越最新对账单确认实际运费。');
-        byId('kyeNotice').textContent = messages.join(' ');
-        byId('kyeNotice').hidden = !messages.length;
-        byId('kyeTimeline').hidden = !order.tracking.length;
-        byId('kyeTimeline').open = false;
-        byId('kyeEvents').replaceChildren(...order.tracking.map(step => {
-            const li = document.createElement('li');
-            li.textContent = step;
-            return li;
-        }));
-        receipts.disabled = false;
-        receipts.onclick = async () => {
-            const version = ++receiptVersion;
-            receipts.disabled = true;
-            files.textContent = '正在查询回单…';
-            try {
-                const result = await WMS.api.post(lookup.dataset.url,
-                    {waybill: order.waybill, action: 'receipt'}, {handlesErrors: true});
-                if (version !== receiptVersion) return;
-                if (result.waybill !== order.waybill || result.sandbox !== order.sandbox) {
-                    throw new Error('回单与当前查询不符，请重新查单。');
-                }
-                files.replaceChildren();
-                for (const {kind,value} of result.entries) {
-                    const link = document.createElement('a');
-                    link.href = value;
-                    link.rel = 'noopener noreferrer';
-                    link.target = '_blank';
-                    link.textContent = kind === 'electronic' ? '电子回单' : '回单照片';
-                    if (value.startsWith('data:image/')) link.download = order.waybill + '-' + files.children.length +
-                        (value.startsWith('data:image/png') ? '.png' : '.jpg');
-                    files.append(link);
-                }
-                files.append(result.entries.length ? '请在发货列表中查询并归档。' :
-                    result.skipped ? '未取得可识别的回单文件，请核实文件类型。' : '暂无照片');
-            } catch (err) {
-                if (version === receiptVersion) files.textContent = err.message || '未查询到回单。';
-            } finally {
-                if (version === receiptVersion) receipts.disabled = false;
-            }
-        };
-    }
+    preview.addEventListener('close', details.clear);
 
     function showOrder(carrier, order, fromApi = false) {
         const previous = form.elements.waybill.value.trim().toUpperCase();
@@ -287,7 +173,7 @@
             return;
         }
         byId('kyeDetails').hidden = !fromApi;
-        if (fromApi) showKyeDetails(order);
+        if (fromApi) details.show(order);
         byId('applyPlatform').hidden = fromApi && order.sandbox;
         const fields = byId('platformFields');
         fields.replaceChildren();

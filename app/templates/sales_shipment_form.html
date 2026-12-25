@@ -113,17 +113,7 @@
 <dialog id="platformPreview" class="border rounded shadow p-3" style="width:min(720px,96vw);margin:auto">
   <h3 class="h5" id="platformTitle"></h3>
   <p class="small text-secondary">仅填入勾选的字段。请核对原值与平台信息，未识别的内容可稍后手填。物流签收不会改变送货单回单。</p>
-  <div id="kyeDetails" hidden>
-    <div id="kyeNotice" class="alert alert-warning py-2 small" role="status"></div>
-    <details id="kyeTimeline" class="mb-2">
-      <summary>运输轨迹（最新在前）</summary>
-      <ol id="kyeEvents" class="small mt-2 overflow-auto" style="max-height:10rem"></ol>
-    </details>
-    <div class="d-flex gap-2 flex-wrap align-items-center mb-2">
-      <button id="kyeReceipts" class="btn btn-sm btn-outline-primary" type="button">查询跨越回单</button>
-      <span id="kyeFiles" class="d-flex flex-wrap gap-2 small" role="status"></span>
-    </div>
-  </div>
+  {% include '_kye_details.html' %}
   {% if show_price %}<label id="feeConfirmation" class="form-check mb-2" hidden>
     <input class="form-check-input" type="checkbox" id="confirmFreight"> 我已核实平台订单完成，并按最新账单确认实际运费，填入本次金额
   </label>{% endif %}
@@ -153,28 +143,11 @@
   <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="historyPrev" disabled>上一页</button>
   <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="historyNext" disabled>下一页</button>
 </dialog>
-<dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(1120px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
-  <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>
-  <form id="sourceSearch" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
-    <input type="search" class="form-control w-auto flex-grow-1" name="q" aria-label="搜索送货单" placeholder="送货单号、客户、合同编号、工程名称或仓库">
-    <label><input name="unlinked" type="checkbox" class="form-check-input"> 仅未登记</label>
-    <button class="btn btn-sm btn-outline-primary">查询</button>
-  </form>
-  <div class="table-responsive" style="max-height:48vh">
-    <table data-disable-auto-resize="true" class="table text-nowrap table-hover align-middle">
-      <thead class="table-light sticky-top"><tr><th>选择</th><th>送货单号</th><th>日期</th><th>客户</th><th>合同编号</th><th>工程名称</th><th>仓库</th><th>发货登记</th></tr></thead>
-      <tbody id="availableNotes"></tbody>
-    </table>
-  </div>
-  <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
-    <button id="prevNotes" class="btn btn-outline-secondary btn-sm">上一页</button>
-    <span id="noteCount" role="status"></span>
-    <button id="nextNotes" class="btn btn-outline-secondary btn-sm">下一页</button>
-    <button id="addNotes" class="btn btn-primary ms-auto">确认下推</button>
-  </div>
-</dialog>
+{% include '_shipment_sources.html' %}
 {% endblock %}
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/shipment-sources.js') }}?v={{ static_asset_version('js/pages/shipment-sources.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/kye-details.js') }}?v={{ static_asset_version('js/pages/kye-details.js') }}"></script>
 {% if show_price and not enterprise %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}?v={{ static_asset_version('js/pages/sales-shipment.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

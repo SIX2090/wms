@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from db import db
-from models import KyeBooking, OperationLog, OutOrder, SalesShipment
+from models import KyeBooking, KyeDispatch, OperationLog, OutOrder, SalesShipment
 from services import kye_api, runtime_status
 
 
@@ -61,18 +61,20 @@ def _payload(row, data, client, order_id):
         raise ValueError('请选择服务方式并确认预约上门')
     if datetime.fromisoformat(data.pickup) <= datetime.now():
         raise ValueError('请选择未来的货好时间')
-    if row.payment not in ('月结', '到付'):
+    payment = row.payment if row else data.payment
+    if payment not in ('月结', '到付'):
         raise ValueError('请先在发货信息中核对付款方式，选择月结或到付')
-    destinations = {(n.customer, n.destination, n.phone) for n in row.notes}
+    destinations = {(n.customer, n.destination, n.phone) for n in row.notes} if row else {
+        (data.customer, data.destination, data.phone)}
     if len(destinations) != 1:
         raise ValueError('一票只能送往同一客户、地址和电话，请分开发货')
     _, address, phone = destinations.pop()
-    item = dict(orderId=order_id, serviceMode=data.service, payMode=10 if row.payment == '月结' else 20,
-                preWaybillDelivery=_party(data.sender, row.origin, data.sender_phone),
+    item = dict(orderId=order_id, serviceMode=data.service, payMode=10 if payment == '月结' else 20,
+                preWaybillDelivery=_party(data.sender, row.origin if row else data.origin, data.sender_phone),
                 preWaybillPickup=_party(data.recipient, address, phone),
                 goodsType=data.goods, count=data.packages, receiptFlag=data.receipt,
                 dismantling=10, goodsTime=data.pickup.replace('T', ' '), pickupMode='20')
-    if row.payment == '月结':
+    if payment == '月结':
         item['paymentCustomer'] = client.customer
     if data.receipt != 20:
         item.update(receiptCount=data.receipt_count, receiptRequirements=list(dict.fromkeys(data.requirements)))
@@ -121,6 +123,44 @@ def _log(row, booking, user_id):
                                 operation_content=f'发货 #{row.id} 跨越 {booking.order_no} {booking.state}'))
 
 
+def _submit_order(client, payload):
+    item = payload['orderInfos'][0]
+    try:
+        result = client._call('open.api.openCommon.batchOrder', payload)
+    except kye_api.KyeError:
+        return '结果待核', None
+    return _outcome(result, item['orderId'])
+
+
+def book_dispatch(data, user_id, carriers):
+    client = kye_api._Client()
+    if not client.flag or client.env != data.environment:
+        raise ValueError('请核对跨越平台标识和下单环境')
+    order_id = uuid4().hex
+    payload = _payload(None, data, client, order_id)
+    details = payload['orderInfos'][0].copy()
+    details.pop('paymentCustomer', None)
+    parcel = KyeDispatch(order_no=order_id, request_key=data.key, customer=data.customer,
+                         state='结果待核', environment=client.env, operator_id=user_id, details=details)
+    db.session.add(parcel)
+    db.session.flush()
+    if SalesShipment.query.filter_by(request_key=data.key).first():
+        raise ValueError('已提交，请到物流查件核对')
+    db.session.add(OperationLog(user_id=user_id, target_type='kye_dispatch', target_id=parcel.id,
+                                operation_type='跨越下单', operation_content=f'独立寄件 {order_id}'))
+    db.session.commit()
+    state, bill = _submit_order(client, payload)
+    if state != '结果待核':
+        parcel.state, parcel.waybill = state, bill
+        db.session.flush()
+        if bill and SalesShipment.query.filter(SalesShipment.carrier.in_(carriers),
+                db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first():
+            db.session.rollback()
+            return parcel
+        db.session.commit()
+    return parcel
+
+
 def book_shipment(row, data, user_id, carriers):
     client = kye_api._Client()
     if not client.flag or client.env != data.environment:
@@ -142,11 +182,7 @@ def book_shipment(row, data, user_id, carriers):
     db.session.add(booking)
     _log(row, booking, user_id)
     db.session.commit()
-    try:
-        result = client._call('open.api.openCommon.batchOrder', payload)
-    except kye_api.KyeError:
-        return '结果待核'
-    state, bill = _outcome(result, order_id)
+    state, bill = _submit_order(client, payload)
     if state == '结果待核':
         return state
     # 网络调用期间不持有数据库锁。旧页提交和重复请求均由整单版本、唯一占位拦截。
@@ -158,8 +194,9 @@ def book_shipment(row, data, user_id, carriers):
     db.session.flush()
     if state == '已下单':
         duplicate = SalesShipment.query.filter(
-            SalesShipment.carrier.in_(carriers), db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first()
-        if duplicate or row.waybill:
+            SalesShipment.id != row.id, SalesShipment.carrier.in_(carriers),
+            db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first()
+        if duplicate or KyeDispatch.query.filter_by(waybill=bill).first():
             state = '结果待核'
         else:
             row.waybill = bill

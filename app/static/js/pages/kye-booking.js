@@ -1,60 +1,114 @@
 (() => {
     'use strict';
-    const dialog = document.getElementById('kyeBooking');
-    if (!dialog) return;
-    const form = dialog.querySelector('form');
-    const fields = form.elements;
-    const notice = form.querySelector('[role=alert]');
-    const send = form.querySelector('[type=submit]');
-    let source;
-    let busy = false;
-    function receiptOptions() {
-        const none = fields.receipt.value === '20';
-        fields.receipt_count.disabled = none;
-        form.querySelector('[data-requirements]').disabled = none;
-    }
-    fields.receipt.addEventListener('change', receiptOptions);
-    for (const button of document.querySelectorAll('button[data-book]')) {
-        button.addEventListener('click', () => {
-            if (busy) return;
-            source = button.dataset;
-            form.reset();
-            fields.receipt_count.value = source.count;
-            receiptOptions();
-            form.querySelector('[data-summary]').textContent = source.summary;
-            notice.textContent = '';
-            dialog.showModal();
-        });
-    }
-    for (const button of dialog.querySelectorAll('[data-close]')) {
-        button.addEventListener('click', () => { if (!busy) dialog.close(); });
-    }
-    dialog.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
-    form.addEventListener('input', e => {
-        if (e.target !== fields.confirm) fields.confirm.checked = false;
+    const form = document.getElementById('kyeBooking');
+    const f = form.elements;
+    const review = document.getElementById('reviewBooking');
+    const notice = review.querySelector('[role=alert]');
+    const send = review.querySelector('[data-send]');
+    const back = review.querySelector('[data-back]');
+    const confirm = document.getElementById('confirmBooking');
+    const existing = form.dataset.existing === '1';
+    let sources = [], pending, busy = false, dirty = false;
+    form.oninput = () => { dirty = true; };
+    window.addEventListener('beforeunload', event => {
+        if (dirty) { event.preventDefault(); event.returnValue = ''; }
     });
-    form.addEventListener('submit', async e => {
-        e.preventDefault();
-        if (busy || !source || !fields.confirm.checked) return;
+    if (!existing) {
+        const info = document.getElementById('sourceInfo');
+        const resetText = info.textContent;
+        const clear = document.getElementById('clearSource');
+        const split = document.getElementById('splitPanel');
+        const hint = document.getElementById('contactHint');
+        let manual;
+        window.initShipmentSources(() => [], notes => {
+            const first = notes[0];
+            if (!first.customer || notes.some(n => n.customer !== first.customer)) {
+                document.getElementById('noteCount').textContent = '请选择同一客户的送货单';
+                return false;
+            }
+            if (!sources.length) manual = [f.customer.value, f.origin.value, f.destination.value];
+            sources = notes.map(({source_id, number}) => ({source_id, number}));
+            f.customer.value = first.customer;
+            f.customer.readOnly = true;
+            f.origin.value = manual[1] || (notes.every(n => n.origin === first.origin) ? first.origin : '');
+            if (sources.length && manual[2] && first.destination && manual[2] !== first.destination) {
+                hint.textContent = '保留已填收货地址，请与客户档案核对。';
+            } else hint.textContent = '';
+            f.destination.value = manual[2] || first.destination || '';
+            f.receipt_count.value = notes.length;
+            if (first.contact_hint || first.destination) {
+                hint.textContent += '客户档案参考 · ' + [first.contact_hint, first.destination].filter(Boolean).join(' · ');
+            }
+            info.textContent = notes.map(n => n.number).join('、');
+            clear.hidden = false;
+            split.hidden = !notes.some(n => n.linked);
+            f.split.required = !split.hidden;
+            f.split.checked = false;
+            dirty = true;
+        });
+        clear.onclick = () => {
+            [f.customer.value, f.origin.value, f.destination.value] = manual;
+            f.customer.readOnly = false;
+            sources = [];
+            f.receipt_count.value = 1;
+            f.split.checked = f.split.required = false;
+            clear.hidden = split.hidden = true;
+            hint.textContent = '';
+            info.textContent = resetText;
+        };
+    }
+    f.receipt.onchange = () => {
+        f.receipt_count.disabled = form.querySelector('[data-requirements]').disabled = f.receipt.value === '20';
+    };
+    const choice = field => field.selectedOptions[0].textContent;
+    form.onsubmit = event => {
+        event.preventDefault();
+        if (busy || review.open) return;
         const input = new FormData(form);
-        const payload = Object.fromEntries(input);
-        for (const key of ['packages', 'service', 'receipt']) payload[key] = Number(payload[key]);
-        payload.receipt_count = Number(input.get('receipt_count') || 1);
-        payload.requirements = input.getAll('requirements');
-        payload.weight = payload.weight || null;
-        payload.volume = payload.volume || null;
-        payload.version = Number(source.version);
-        payload.environment = source.env;
-        payload.confirm = true;
-        busy = send.disabled = true;
+        const text = name => input.get(name).trim();
+        pending = {
+            version:Number(form.dataset.version), environment:form.dataset.env, confirm:true,
+            sender:text('sender'), sender_phone:text('sender_phone'), recipient:text('recipient'),
+            pickup:text('pickup'), goods:text('goods'), packages:Number(input.get('packages')),
+            service:Number(input.get('service')), weight:input.get('weight') || null,
+            volume:input.get('volume') || null, receipt:Number(input.get('receipt')),
+            receipt_count:Number(input.get('receipt_count') || 1), requirements:input.getAll('requirements')
+        };
+        if (!existing) Object.assign(pending, {
+            key:form.dataset.key, origin:text('origin'), destination:text('destination'), phone:text('phone'),
+            customer:text('customer'), payment:text('payment'), sources, split:f.split.checked
+        });
+        review.querySelector('[data-summary]').textContent = [
+            '寄件　' + pending.sender + '　' + pending.sender_phone + '　' + text('origin'),
+            '收件　' + pending.recipient + '　' + text('phone') + '　' + text('destination'),
+            '客户　' + (text('customer') || '未填'),
+            '货物　' + pending.goods + ' × ' + pending.packages + ' 件' +
+                (pending.weight ? '　' + pending.weight + ' kg' : '') + (pending.volume ? '　' + pending.volume + ' m³' : ''),
+            '取件　' + pending.pickup.replace('T',' ') + '　' + choice(f.service) + '　' + choice(f.payment),
+            '回单　' + choice(f.receipt) + (pending.receipt === 20 ? '' : ' × ' + pending.receipt_count + ' 张　' +
+                [...form.querySelectorAll('[name=requirements]:checked')].map(el => el.parentElement.textContent.trim()).join('、')),
+            existing ? '关联原发货记录' : sources.length ? '送货单　' + sources.map(n => n.number).join('、') :
+                '本次不关联送货单，只在查件中保存。'
+        ].join('\n');
+        confirm.checked = false;
+        send.disabled = true;
+        notice.textContent = '';
+        review.showModal();
+    };
+    review.oncancel = e => { if (busy) e.preventDefault(); };
+    back.onclick = () => review.close();
+    confirm.onchange = () => { send.disabled = busy || !confirm.checked; };
+    send.onclick = async () => {
+        if (!confirm.checked || !pending || busy) return;
+        busy = send.disabled = back.disabled = confirm.disabled = true;
         notice.textContent = '正在提交，请勿重复预约…';
         try {
-            await WMS.api.post(source.book, payload, {handlesErrors:true});
-            window.location.reload();
+            const result = await WMS.api.post(form.dataset.url, pending, {handlesErrors:true});
+            dirty = false;
+            window.location.assign(result.url);
         } catch (err) {
-            notice.textContent = err.message || '未取得结果，请刷新核对，勿重复预约。';
-            fields.confirm.checked = false;
-            busy = send.disabled = false;
+            notice.textContent = err.message || '请先到查件核对，勿重复预约。';
+            busy = back.disabled = confirm.disabled = confirm.checked = false;
         }
-    });
+    };
 })();

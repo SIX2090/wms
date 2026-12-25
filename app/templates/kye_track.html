@@ -1,0 +1,100 @@
+{% extends 'base.html' %}
+{% block title %}查件{% endblock %}
+{% block content %}
+<div class="page-header d-flex align-items-center gap-3 mb-3">
+  <h2 class="h4 mb-0">查件</h2><span class="text-muted">跨越速运</span>
+  <a class="btn btn-primary btn-sm ms-auto" href="{{ url_for('sales_logistics_booking') }}">寄件</a>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_shipment_list') }}">发货信息</a>
+</div>
+<section class="card p-3 mb-3">
+  <form id="trackWaybill" data-url="{{ url_for('sales_shipment_kye') }}" class="d-flex flex-wrap gap-2 align-items-center">
+    <label for="trackNumber" class="fw-bold">运单号</label>
+    <input id="trackNumber" name="waybill" class="form-control w-auto flex-grow-1" placeholder="输入完整跨越运单号" maxlength="32" required>
+    <button class="btn btn-primary" type="submit">查轨迹</button>
+    <button class="btn btn-outline-primary" type="button" id="trackReceipt">查回单</button>
+  </form>
+  <div id="trackStatus" class="text-break mt-2" role="status"></div>
+  {% include '_kye_details.html' %}
+</section>
+<div class="card" id="trackSources" data-sources="{{ url_for('sales_shipment_sources') }}">
+  <div class="nav nav-tabs flex-wrap" aria-label="运单来源">
+    <button class="nav-link active" data-panel="localOrders" type="button">本系统寄件</button>
+    <button class="nav-link" data-panel="historyOrders" type="button">跨越历史运单</button>
+    {% if show_price %}<button class="nav-link" data-panel="kyeBills" type="button">企业账单</button>{% endif %}
+    <a class="nav-link" href="{{ url_for('sales_shipment_enterprise') }}">企业运单同步</a>
+  </div>
+  <section class="p-3" id="localOrders">
+    <form method="get" class="d-flex align-items-center flex-wrap gap-2 mb-3">
+      <label for="localPeriod">下单时间</label>
+      <select id="localPeriod" name="period" class="form-select w-auto">
+        {% for code,label in [('7','近 7 天'),('30','近 30 天'),('60','近 60 天'),('180','近 180 天'),('year','近 1 年'),('ytd','今年'),('all','全部时间')] %}
+        <option value="{{ code }}" {% if period==code %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <input name="q" class="form-control w-auto flex-grow-1" aria-label="查询本系统寄件" value="{{ q }}" placeholder="运单号、客户订单号或寄件手机后四位">
+      <button class="btn btn-outline-primary" type="submit">查询</button>
+      <a href="{{ url_for('sales_logistics_track',period='all') }}">全部寄件</a>
+      <span>共 {{ pagination.total }} 票</span>
+    </form>
+    <div class="table-responsive">
+      <table class="table table-hover text-nowrap align-middle" data-disable-auto-resize="true">
+        <thead><tr><th>下单时间</th><th>预约状态</th><th>运单号</th><th>送货单</th><th>回单要求</th><th>回单照片</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>寄件人</th><th>收件人</th><th>货物</th><th>件数</th><th>客户订单号</th></tr></thead>
+        <tbody>
+        {% for order in pagination.items %}
+          {% set item = order.details %}{% set sender = item.preWaybillDelivery %}{% set recipient = item.preWaybillPickup %}
+          <tr>
+            <td>{{ order.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            <td>{{ '沙盒 · ' if order.environment=='sandbox' }}{{ order.state }}
+              {% if order.state in ['结果待核','待确认'] %}<div class="small text-danger">请先核实，勿重复下单</div>{% endif %}</td>
+            <td>{% if order.waybill and order.state in ['已下单','人工核实'] %}<button type="button" class="btn btn-link p-0" data-track="{{ order.waybill }}">{{ order.waybill }}</button>{% else %}{{ order.waybill or '—' }}{% endif %}</td>
+            <td>{% if order.shipment_id %}<a href="{{ url_for('sales_shipment_list', q=order.order_no) }}">发货信息</a>
+            {% elif order.state=='已下单' %}<button type="button" class="btn btn-outline-primary btn-sm" data-bind="{{ url_for('sales_logistics_bind', id=order.record_id) }}" data-order="{{ order.order_no }}" data-bill="{{ order.waybill }}" data-recipient="{{ recipient.person }} · {{ recipient.address }}">绑定送货单</button>
+            {% else %}未绑定{% endif %}</td>
+            <td>{{ {10:'原件及照片',30:'照片',20:'无需回单'}.get(item.receiptFlag,'—') }}</td>
+            <td>{% if order.waybill and order.state in ['已下单','人工核实'] %}<button class="btn btn-link p-0" type="button" data-receipt="{{ order.waybill }}">查回单</button>{% else %}—{% endif %}</td>
+            <td>{{ sender.address }}</td><td>{{ recipient.address }}</td><td>{{ recipient.mobile or recipient.phone }}</td>
+            <td>{{ sender.person }} · {{ sender.mobile or sender.phone }}</td><td>{{ recipient.person }}</td><td>{{ item.goodsType }}</td><td>{{ item.count }}</td><td>{{ order.order_no }}</td>
+          </tr>
+        {% else %}<tr><td colspan="14" class="text-muted text-center py-4">暂无符合条件的系统寄件</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if pagination.has_prev %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,page=pagination.prev_num) }}">上一页</a>{% endif %}
+    {% if pagination.has_next %}<a href="{{ url_for('sales_logistics_track',q=q,period=period,page=pagination.next_num) }}">下一页</a>{% endif %}
+  </section>
+  <section id="historyOrders" class="p-3" hidden>
+    <form class="d-flex flex-wrap align-items-end gap-2 mb-2" data-url="{{ url_for('sales_shipment_history') }}" data-today="{{ today }}">
+      <label>寄件时间<select class="form-select" name="period">
+        {% for days in [7,30,60,180] %}<option value="{{ days }}" {% if days==30 %}selected{% endif %}>近 {{ days }} 天</option>{% endfor %}
+        <option value="year">近 1 年</option><option value="ytd">今年</option>
+      </select></label>
+      <button class="btn btn-primary" type="submit">查询</button>
+      <span class="text-muted" data-range></span>
+    </form>
+    <div role="status" class="my-2"></div>
+    <div class="table-responsive" hidden>
+      <table class="table text-nowrap align-middle" data-disable-auto-resize="true">
+        <thead><tr><th>寄件时间</th><th>运单号</th><th>回单照片</th><th>发货地址</th><th>收货地址</th><th>收件电话</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <nav hidden><button type="button" data-prev class="btn btn-sm btn-outline-secondary">上一页</button> <span></span> <button type="button" data-next class="btn btn-sm btn-outline-secondary">下一页</button></nav>
+  </section>
+  {% if show_price %}{% include '_kye_bills.html' %}{% endif %}
+</div>
+<button id="pickNote" type="button" hidden>选单</button>
+{% include '_shipment_sources.html' %}
+<dialog id="bindReview" class="border rounded shadow p-3" style="width:min(540px,94vw);margin:auto">
+  <h3 class="h5">绑定送货单</h3>
+  <p class="text-break" style="white-space:pre-line"></p>
+  <p>确认后加入发货信息，不会再次预约司机。</p>
+  <div role="alert" class="text-danger"></div>
+  <button type="button" class="btn btn-light" data-back>返回</button>
+  <button type="button" class="btn btn-primary" data-commit>确认绑定</button>
+</dialog>
+{% endblock %}
+{% block extra_js %}
+{% for name in ['shipment-sources','kye-details','kye-track','kye-bills'] %}
+<script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
+{% endfor %}
+{% endblock %}

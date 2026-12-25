@@ -50,6 +50,7 @@ __all__ = [
     'ShipmentNote',
     'ShipmentReceipt',
     'KyeBooking',
+    'KyeDispatch',
     'KyeWaybill',
     'KyeSyncStatus',
     'SubcontractIssue',
@@ -1470,6 +1471,22 @@ class KyeBooking(db.Model):
     details = db.Column(db.JSON, nullable=False)
     operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+
+class KyeDispatch(db.Model):
+    """没有送货单的预约。绑定时保留原始请求，同一票只转入一次发货台账。"""
+    __tablename__ = 'kye_dispatch'
+    id = db.Column(db.Integer, primary_key=True)
+    request_key = db.Column(db.String(32), nullable=False, unique=True)
+    order_no = db.Column(db.String(32), nullable=False, unique=True)
+    customer = db.Column(db.String(100), nullable=False)
+    state = db.Column(db.String(20), nullable=False)
+    environment = db.Column(db.String(12), nullable=False)
+    waybill = db.Column(db.String(32), unique=True)
+    details = db.Column(db.JSON, nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    shipment_id = db.Column(db.Integer, db.ForeignKey('sales_shipment.id'), unique=True)
 
 
 class KyeWaybill(db.Model):

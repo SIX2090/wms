@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% block title %}寄件{% endblock %}
+{% block content %}
+{% set note = row.notes[0] if row else none %}
+<div class="page-header d-flex align-items-center gap-3 mb-3">
+  <h2 class="h4 mb-0">寄件</h2><span class="text-muted">跨越速运 · 预约上门</span>
+  {% if booking_env == 'sandbox' %}<span class="badge bg-warning text-dark">沙盒测试</span>{% endif %}
+  <a class="btn btn-outline-primary btn-sm ms-auto" href="{{ url_for('sales_logistics_track') }}">查件</a>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_shipment_form', id=row.id) if row else url_for('sales_shipment_list') }}">发货信息</a>
+</div>
+{% if not booking_env or problem %}<div class="alert alert-warning">{{ problem or '当前未启用跨越下单，暂时不能预约。' }}</div>{% endif %}
+<form id="kyeBooking" autocomplete="off" data-key="{{ key }}" data-env="{{ booking_env }}" data-version="{{ row.version if row else 1 }}"
+      data-sources="{{ url_for('sales_shipment_sources') }}" data-existing="{{ 1 if row else 0 }}"
+      data-url="{{ url_for('sales_shipment_order',id=row.id) if row else url_for('sales_shipment_order') }}">
+  <div class="card p-3 mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <strong>送货单</strong>
+      {% if row %}
+      <span>{{ row.notes|map(attribute='number')|join('、') or '已登记的发货信息' }}</span>
+      {% else %}
+      <button class="btn btn-outline-primary btn-sm" type="button" id="pickNote">选择送货单</button>
+      <span class="text-muted" id="sourceInfo">可直接寄件，之后在查件页绑定送货单。</span>
+      <button class="btn btn-link btn-sm" type="button" id="clearSource" hidden>取消关联</button>
+      <label id="splitPanel" class="text-danger" hidden><input type="checkbox" name="split"> 已核对原记录，确认分批寄件</label>
+      {% endif %}
+    </div>
+  </div>
+  <div class="row g-3 mb-3">
+  {% for send in [true, false] %}
+    <div class="col-12 col-lg-6">
+      <section class="card h-100 p-3">
+        <h3 class="h6 mb-3"><span class="badge {{ 'bg-primary' if send else 'bg-success' }} me-2">{{ '寄' if send else '收' }}</span>{{ '上门取件' if send else '送达信息' }}</h3>
+        <div class="row g-3">
+          <label class="col-sm-5">{{ '寄件人' if send else '收件人' }}<input name="{{ 'sender' if send else 'recipient' }}" required maxlength="50" class="form-control" placeholder="联系人姓名"></label>
+          <label class="col-sm-7">{{ '寄件电话' if send else '收件电话' }}<input name="{{ 'sender_phone' if send else 'phone' }}" type="tel" required maxlength="40" minlength="6" class="form-control" placeholder="手机或带区号的座机" value="{{ note.phone or '' if row and not send else '' }}" {% if row and not send %}readonly{% endif %}></label>
+          <label class="col-12">{{ '取货地址' if send else '收货地址' }}<textarea class="form-control" rows="2" required maxlength="200" name="{{ 'origin' if send else 'destination' }}" placeholder="省、市、区县、街道、门牌号及公司名称" {% if row %}readonly{% endif %}>{{ (row.origin if send else note.destination) if row else '' }}</textarea></label>
+          {% if send %}<label class="col-12">货好时间<input type="datetime-local" name="pickup" class="form-control" required></label>
+          {% else %}<label class="col-12">客户名称<input class="form-control" name="customer" maxlength="100" placeholder="选填，选择送货单后自动带入" value="{{ note.customer if row else '' }}" {% if row %}readonly{% endif %}></label>
+          <small id="contactHint" class="text-secondary"></small>{% endif %}
+        </div>
+      </section>
+    </div>
+  {% endfor %}
+  </div>
+  <section class="card p-3 mb-3">
+    <h3 class="h6 mb-3">货物与服务</h3>
+    <div class="row g-3">
+      <label class="col-6 col-lg-3">货物名称<input name="goods" class="form-control" required maxlength="64"></label>
+      <label class="col-6 col-lg-1">件数<input name="packages" type="number" min="1" max="3000" class="form-control" required></label>
+      <label class="col-6 col-lg-2">重量（kg）<input name="weight" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
+      <label class="col-6 col-lg-2">体积（m³）<input name="volume" type="number" step="0.01" min="0.01" class="form-control" placeholder="选填"></label>
+      <label class="col-6 col-lg-2">服务方式<select name="service" class="form-select" required><option value="">请选择</option>{% for code,name in services.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></label>
+      <label class="col-6 col-lg-2">付款方式<select name="payment" class="form-select" required {% if row %}disabled{% endif %}><option value="">请选择</option>{% for value in ['月结','到付'] %}<option {% if row and row.payment==value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+      <label class="col-md-5">回单方式<select name="receipt" class="form-select">
+        <option value="10">回单原件（寄回纸质原件并上传照片）</option><option value="30">只上传回单照片</option><option value="20">无需回单</option>
+      </select></label>
+      <label class="col-4 col-md-2">回单张数<input name="receipt_count" type="number" min="1" max="200" class="form-control" value="{{ row.notes|length if row else 1 }}" required></label>
+      <fieldset class="col-8 col-md-5 d-flex align-items-end gap-3 pb-2" data-requirements>
+        {% for code, name in [('10','签字'),('20','盖章'),('30','签日期')] %}<label><input type="checkbox" name="requirements" value="{{ code }}"> {{ name }}</label>{% endfor %}
+      </fieldset>
+    </div>
+  </section>
+  <div class="d-flex align-items-center gap-3 flex-wrap justify-content-end mb-3">
+    <span class="text-muted small">运费按跨越实际结算，系统内暂不支持取消预约。</span>
+    <button class="btn btn-primary" type="submit" {% if not booking_env or problem %}disabled{% endif %}>核对寄件信息</button>
+  </div>
+</form>
+{% if not row %}{% include '_shipment_sources.html' %}{% endif %}
+<dialog id="reviewBooking" class="border rounded shadow p-4" style="width:min(620px,94vw);margin:auto">
+  <h3 class="h5">确认寄件</h3>
+  <div class="my-3 text-break lh-lg" style="white-space:pre-line" data-summary></div>
+  <label class="alert {{ 'alert-warning' if booking_env == 'production' else 'alert-info' }}">
+    <input type="checkbox" id="confirmBooking">
+    {{ '已核对寄收信息、付款及回单要求，确认真实叫车，可能产生费用。' if booking_env == 'production' else '确认发送至跨越沙盒，仅使用测试资料，不会真实叫车。' }}
+  </label>
+  <div role="alert" class="text-danger mb-2"></div>
+  <div class="d-flex justify-content-end gap-2">
+    <a href="{{ url_for('sales_logistics_track') }}" class="btn btn-link">查件</a>
+    <button class="btn btn-light" type="button" data-back>返回修改</button>
+    <button class="btn btn-primary" type="button" disabled data-send>{{ '确认下单并预约取货' if booking_env == 'production' else '提交沙盒预约' }}</button>
+  </div>
+</dialog>
+{% endblock %}
+{% block extra_js %}
+{% for name in ['shipment-sources','kye-booking'] %}
+<script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
+{% endfor %}
+{% endblock %}

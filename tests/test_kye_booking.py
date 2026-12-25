@@ -2,7 +2,167 @@
 from datetime import datetime, timedelta
 
 import pytest
+from uuid import uuid4
+from bs4 import BeautifulSoup
 from tests.test_sales_shipments import URL, shipped, menu_documents, w  # noqa: F401
+
+SEND = URL + '/kye/booking'
+TRACK = URL + '/kye/track'
+DIRECT = URL + '/kye/order'
+
+
+def direct_request(booking):
+    _, _, _, form, data, _, _ = booking
+    note = data['notes'][0]
+    return dict(form, key=uuid4().hex, origin=data['origin'], payment='月结',
+                destination=note['destination'], phone=note['phone'], customer='合成收货公司', sources=[])
+
+
+def test_sales_logistics_booking(booking):
+    c, clients, _, _, _, key, calls = booking
+    for path in [SEND, TRACK, f'{URL}/{key}/kye/booking']:
+        assert clients('finance').get(path).status_code in (302, 403)
+    page = BeautifulSoup(c.get(URL).data, 'html.parser')
+    for path in [SEND, TRACK]:
+        assert page.select_one(f'a.flyout-link[href="{path}"]')
+    assert page.select_one(f'a[href="{URL}/{key}/kye/booking"]')
+    form = BeautifulSoup(c.get(SEND).data, 'html.parser')
+    for field in ('sender', 'sender_phone', 'origin', 'recipient', 'phone', 'destination', 'goods', 'packages'):
+        assert form.select_one(f'#kyeBooking [name="{field}"][required]')
+    assert not form.select_one('#billPeriod')
+    assert '选择送货单' in form.get_text()
+    existing = BeautifulSoup(c.get(f'{URL}/{key}/kye/booking').data, 'html.parser')
+    assert existing.select_one('[name="phone"][readonly]')['value'] == '13800000001'
+    assert not calls
+
+
+def test_sales_logistics_track(booking):
+    c, _, _, _, _, _, calls = booking
+    track = BeautifulSoup(c.get(TRACK).data, 'html.parser')
+    assert track.select_one('#billPeriod [selected]')['value'] == '30'
+    assert track.select_one('#kyeReceipts') and not track.select_one('#kyeBooking')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert 'billPeriod' not in c.get(TRACK).text
+    assert 'kyeReceipts' in c.get(TRACK).text
+    assert not calls
+
+
+def test_sales_logistics_bind(booking):
+    from models import KyeDispatch
+    c, clients, _, _, original, _, calls = booking
+    data = direct_request(booking)
+    assert clients('finance').post(DIRECT, json=data).status_code in (302, 403)
+    for diff in [dict(confirm=False), dict(phone='****'), dict(environment='production'),
+                 dict(waybill='KY123456'), dict(destination=''), dict(payment='现金'), dict(version=2)]:
+        assert c.post(DIRECT, json=dict(data, **diff)).status_code in (400, 403)
+    assert not calls
+    with w.app.app_context():
+        assert not w.SalesShipment.query.filter_by(request_key=data['key']).first()
+        assert not KyeDispatch.query.count()
+    result = c.post(DIRECT, json=data)
+    assert result.status_code == 200
+    assert result.json['data']['state'] == '已下单'
+    assert result.json['data']['waybill'] == 'KY1234567890'
+    assert c.post(DIRECT, json=data).status_code == 409
+    assert len(calls) == 1
+    item = calls[0]['orderInfos'][0]
+    assert item['preWaybillPickup']['person'] == data['recipient']
+    assert item['preWaybillDelivery']['person'] == data['sender']
+    assert item['preWaybillPickup']['mobile'] == data['phone']
+    with w.app.app_context():
+        assert not w.SalesShipment.query.filter_by(request_key=data['key']).first()
+        parcel = KyeDispatch.query.one()
+        assert parcel.waybill == 'KY1234567890' and not parcel.shipment_id
+        assert 'paymentCustomer' not in parcel.details
+        bind = f'{URL}/kye/dispatch/{parcel.id}/bind'
+    assert 'KY1234567890' not in c.get(URL).text
+    assert 'KY1234567890' in c.get(TRACK).text
+    assert 'KY1234567890' in c.get(TRACK + '?q=0002&period=30').text
+    assert 'KY1234567890' not in c.get(TRACK + '?q=0001&period=year').text
+    assert c.post(URL + '/save', json=dict(original, key=uuid4().hex, waybill='KY1234567890')).status_code == 409
+    note = original['notes'][0]
+    payload = dict(order_no=item['orderId'], customer=note['customer'], split=True,
+                   sources=[{k:note[k] for k in ('source_id','number')}])
+    assert clients('finance').post(bind, json=payload).status_code in (302, 403)
+    for diff in [dict(sources=[]), dict(customer='伪造'), dict(split=False)]:
+        assert c.post(bind, json=dict(payload, **diff)).status_code == 400
+    result = c.post(bind, json=payload)
+    assert result.status_code == 200
+    assert c.post(bind, json=payload).status_code == 409 and len(calls) == 1
+    with w.app.app_context():
+        row = w.SalesShipment.query.filter_by(request_key=data['key']).one()
+        assert row.waybill == 'KY1234567890' and row.freight is None and not row.signed
+        assert row.notes[0].customer == note['customer'] and row.notes[0].source_id == note['source_id']
+        assert row.bookings[0].order_no == item['orderId']
+        assert KyeDispatch.query.one().shipment_id == row.id
+    assert 'KY1234567890' in c.get(result.json['data']['url']).text
+    rows = BeautifulSoup(c.get(TRACK).data, 'html.parser').select('#localOrders tbody tr')
+    assert len(rows) == 1 and item['orderId'] in rows[0].text and not rows[0].select_one('[data-bind]')
+
+
+def test_create_booking_shipment(booking, monkeypatch):
+    from services import kye_api
+    c, _, _, _, original, _, calls = booking
+    data = direct_request(booking)
+    note = original['notes'][0]
+    source = {k:note[k] for k in ('source_id', 'number')}
+    data.update(customer=note['customer'], sources=[source])
+    assert c.post(DIRECT, json=dict(data, customer='错误客户')).status_code == 400
+    assert c.post(DIRECT, json=dict(data, sources=[source, source])).status_code == 400
+    assert c.post(DIRECT, json=dict(data, sources=[dict(source, number='错误单号')])).status_code == 400
+    assert c.post(DIRECT, json=data).status_code == 400
+    assert not calls
+
+    def timeout(self, method, payload):
+        calls.append(payload)
+        raise kye_api.KyeTimeout('timeout')
+
+    monkeypatch.setattr(kye_api._Client, '_call', timeout)
+    data['split'] = True
+    assert c.post(DIRECT, json=data).json['data']['state'] == '结果待核'
+    assert c.post(DIRECT, json=data).status_code == 409 and len(calls) == 1
+    with w.app.app_context():
+        row = w.SalesShipment.query.filter_by(request_key=data['key']).one()
+        assert row.notes[0].source_id == note['source_id'] and row.bookings[0].active
+        assert not row.waybill
+
+
+def test_book_dispatch(booking, monkeypatch):
+    from models import KyeDispatch
+    from services import kye_api
+    c, _, _, _, _, _, calls = booking
+    data = direct_request(booking)
+    def timeout(self, method, payload):
+        calls.append(payload)
+        raise kye_api.KyeTimeout('timeout')
+    monkeypatch.setattr(kye_api._Client, '_call', timeout)
+    assert c.post(DIRECT, json=data).json['data']['state'] == '结果待核'
+    assert c.post(DIRECT, json=data).status_code == 409 and len(calls) == 1
+    with w.app.app_context():
+        parcel = KyeDispatch.query.one()
+        assert not parcel.shipment_id and not parcel.waybill
+        assert not w.SalesShipment.query.filter_by(request_key=data['key']).first()
+        number = parcel.order_no
+    assert number in c.get(TRACK).text and number not in c.get(URL).text
+
+
+def test_submit_order(booking):
+    c, _, _, _, original, _, calls = booking
+    data = direct_request(booking)
+    note = original['notes'][0]
+    data.update(customer=note['customer'], sources=[{k:note[k] for k in ('source_id', 'number')}],
+                split=True, payment='到付')
+    result = c.post(DIRECT, json=data)
+    assert result.status_code == 200 and result.json['data']['state'] == '已下单'
+    assert c.post(DIRECT, json=data).status_code == 409
+    assert len(calls) == 1 and 'paymentCustomer' not in calls[0]['orderInfos'][0]
+    assert 'KY1234567890' in c.get(URL).text
+    with w.app.app_context():
+        row = w.SalesShipment.query.filter_by(request_key=data['key']).one()
+        assert row.notes[0].number == note['number'] and row.payment == '到付'
+        assert row.bookings[0].waybill == row.waybill
 
 
 @pytest.fixture

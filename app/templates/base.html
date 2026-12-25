@@ -508,6 +508,10 @@
                             {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance'] %}
                             <a class="flyout-link" href="/sales/shipments"><i class="bi bi-truck"></i> 发货信息</a>
                             {% endif %}
+                            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+                            <a class="flyout-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 寄件</a>
+                            <a class="flyout-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 查件</a>
+                            {% endif %}
                             {% if current_user.role in ['admin', 'warehouse'] %}
                             <a class="flyout-link" href="{{ url_for('sales_return_new') }}"><i class="bi bi-box-arrow-in-down"></i> 新建销售退货</a>
                             <a class="flyout-link" href="/after_sale_out/add"><i class="bi bi-arrow-return-left"></i> 售后出库</a>
@@ -813,6 +817,10 @@
             </li>
             {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance'] %}
             <li class="nav-item"><a class="nav-link" href="/sales/shipments"><i class="bi bi-truck"></i> 发货信息</a></li>
+            {% endif %}
+            {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
+            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 寄件</a></li>
+            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 查件</a></li>
             {% endif %}
             <li class="nav-item">
                 <a class="nav-link" href="/after_sale_out/add">

@@ -1,0 +1,20 @@
+<dialog id="sourcePicker" class="border rounded shadow p-3" style="width:min(1120px,96vw)" {% if request.args.get('pick') == '1' %}data-auto{% endif %}>
+  <div class="d-flex justify-content-between mb-3"><strong>选择已完成的送货单</strong><button class="btn-close" aria-label="关闭" type="button" id="closePicker"></button></div>
+  <form id="sourceSearch" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+    <input type="search" class="form-control w-auto flex-grow-1" name="q" aria-label="搜索送货单" placeholder="送货单号、客户、合同编号、工程名称或仓库">
+    <label><input name="unlinked" type="checkbox" class="form-check-input"> 仅未登记</label>
+    <button class="btn btn-sm btn-outline-primary">查询</button>
+  </form>
+  <div class="table-responsive" style="max-height:48vh">
+    <table data-disable-auto-resize="true" class="table text-nowrap table-hover align-middle">
+      <thead class="table-light sticky-top"><tr><th>选择</th><th>送货单号</th><th>日期</th><th>客户</th><th>合同编号</th><th>工程名称</th><th>仓库</th><th>发货登记</th></tr></thead>
+      <tbody id="availableNotes"></tbody>
+    </table>
+  </div>
+  <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
+    <button id="prevNotes" class="btn btn-outline-secondary btn-sm">上一页</button>
+    <span id="noteCount" role="status"></span>
+    <button id="nextNotes" class="btn btn-outline-secondary btn-sm">下一页</button>
+    <button id="addNotes" class="btn btn-primary ms-auto">确认下推</button>
+  </div>
+</dialog>
