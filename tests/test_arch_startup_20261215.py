@@ -30,9 +30,15 @@ def _ops():
     tree = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
     for n in tree.body:
         if isinstance(n, ast.FunctionDef) and n.name in (
-                '_set_sqlite_pragma', '_register_sqlite_pragma_listener', '_startup_backup_interval_seconds',
+                '_set_sqlite_pragma', '_register_sqlite_pragma_listener',
                 '_remove_backup_with_sidecars', 'backup_sqlite_on_startup', '_resolve_sqlite_db_path'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
+    assert any(
+        isinstance(n, ast.ImportFrom) and n.module == 'sqlite_startup'
+        and any(alias.name == '_startup_backup_interval_seconds' and not alias.asname for alias in n.names)
+        for n in tree.body
+    )
+    ns['_startup_backup_interval_seconds'] = _load('sqlite_startup')._startup_backup_interval_seconds
     # Exercise the real backup dispatch, without executing the server or DDL.
     main = next(n for n in tree.body if isinstance(n, ast.If)
                 and ast.unparse(n.test) == "__name__ == '__main__'"

@@ -244,3 +244,21 @@ def _out_order_detail_payload(order):
         for item in order.items
     ]
     return payload
+
+
+MOBILE_API_PAGE_SIZE_MAX = 100
+MOBILE_API_PAGE_SIZE_DEFAULT = 20
+
+def _mobile_paginate(query, page, page_size):
+    """Return paginated results for mobile API."""
+    page = max(1, page or 1)
+    page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT), MOBILE_API_PAGE_SIZE_MAX)
+    total = query.count()
+    items = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {
+        'items': items,
+        'total': total,
+        'page': page,
+        'page_size': page_size,
+        'total_pages': max(1, (total + page_size - 1) // page_size) if total > 0 else 0,
+    }

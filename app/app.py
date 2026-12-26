@@ -294,6 +294,7 @@ def _resolve_sqlite_db_path(uri=None, instance_path=None):
         return None
 
 
+from sqlite_startup import _sqlite_table_has_print_job, _startup_backup_interval_seconds
 from legacy_stock_tables import (
     _next_opening_stock_doc_no,
     _create_opening_stock_doc_table,
@@ -498,23 +499,6 @@ def ensure_print_job_columns(db_path: str | None = None):
                 conn.close()
             except Exception:
                 pass
-
-
-def _sqlite_table_has_print_job(db_path: str) -> bool:
-    """返回 sqlite 库里是否存在 print_job 表（避免全新空库时无谓 PRAGMA）。"""
-    import sqlite3
-    try:
-        conn = sqlite3.connect(db_path, timeout=30)
-        try:
-            row = conn.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name='print_job'"
-            ).fetchone()
-            return row is not None
-        finally:
-            conn.close()
-    except Exception:  # noqa: BLE001 - 读不到判为无表，交给后续迁移兜底
-        return False
 
 
 def ensure_excel_print_template_table(db_path: str | None = None):
@@ -1091,53 +1075,6 @@ def ensure_material_status_column(db_path: str | None = None):
 
 
 # -------------------------------------------- 一个物料只允许一个物料编号（DB 级）
-# 「一物两码」的数据库级硬保证：在 material 上建**表达式唯一索引**，判重键与
-# 应用层 find_material_by_name_spec_brand() 同源（去空格 + 不分大小写 + 品牌）。
-# 必须与 _material_dedupe_expr() 生成的 SQL 逐字一致 —— 否则应用层认为重复的
-# 两条在数据库层却不算重复，判据又分叉了（这个根因本期已修 5 处，别再造第 6 处）。
-MATERIAL_DEDUPE_KEY_SQL = (
-    "lower(replace(replace(replace(trim(coalesce({col},'')), ' ', ''), '\t', ''), '\u3000', ''))"
-)
-
-MATERIAL_DEDUPE_UNIQUE_INDEX_DDL = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS uq_material_dedupe_key ON material ("
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='name') + ", "
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='spec') + ", "
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='brand') + ")"
-)
-
-MATERIAL_DEDUPE_CONFLICT_SQL = (
-    "SELECT {kn} AS k_name, {ks} AS k_spec, {kb} AS k_brand, "
-    "COUNT(*) AS cnt, GROUP_CONCAT(code, ',') AS codes, "
-    "GROUP_CONCAT(id, ',') AS ids "
-    "FROM material WHERE {kn} <> '' "
-    "GROUP BY {kn}, {ks}, {kb} HAVING COUNT(*) > 1 LIMIT {limit}"
-).format(kn=MATERIAL_DEDUPE_KEY_SQL.format(col='name'),
-         ks=MATERIAL_DEDUPE_KEY_SQL.format(col='spec'),
-         kb=MATERIAL_DEDUPE_KEY_SQL.format(col='brand'),
-         limit='{limit}')
-
-
-def find_material_dedupe_conflicts(limit=50):
-    """列出存量库里仍然「一物多码」的分组（只读）。
-
-    唯一索引建不建得成就看这个：有冲突就建不上，必须先合并。
-    """
-    rows = db.session.execute(
-        db.text(MATERIAL_DEDUPE_CONFLICT_SQL.format(limit=int(limit)))
-    ).fetchall()
-    out = []
-    for r in rows:
-        rec = r._mapping if hasattr(r, '_mapping') else r
-        out.append({
-            'name': rec['k_name'], 'spec': rec['k_spec'], 'brand': rec['k_brand'],
-            'count': rec['cnt'],
-            'codes': [c for c in (rec['codes'] or '').split(',') if c],
-            'ids': [int(x) for x in (rec['ids'] or '').split(',') if x],
-        })
-    return out
-
-
 def ensure_material_dedupe_unique_index(db_path: str | None = None):
     """建「一个物料只允许一个物料编号」的数据库级唯一索引。
 
@@ -1900,13 +1837,6 @@ guarded_drop_all._wms_original_drop_all = _original_drop_all
 # 在 db.init_app 之后导入 AI 模型,确保 db 已初始化
 from ai.models import AIConversation, AIMessage, AIFeedback, AIConfirmation
 
-def _startup_backup_interval_seconds():
-    try:
-        return max(0, int(os.environ.get('WMS_STARTUP_BACKUP_MIN_INTERVAL_SECONDS', '600')))
-    except (TypeError, ValueError):
-        return 600
-
-
 def _remove_backup_with_sidecars(path):
     """删除备份文件及其 -wal/-shm/-journal 旁文件（只删 .db 会留下孤儿 sidecar）。"""
     for candidate in (path, Path(str(path) + '-wal'), Path(str(path) + '-shm'),
@@ -2316,21 +2246,6 @@ def purchase_return_requires_order():
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
-
-
-def _other_order_navigation(mode, current_id=None):
-    """Bounded same-type navigation; IDs need not be contiguous."""
-    model = OutOrder if mode == 'out' else InOrder
-    kind = '其他出库' if mode == 'out' else '其他入库'
-    query = model.query.filter_by(business_type=kind)
-    first = query.order_by(model.id.asc()).first()
-    last = query.order_by(model.id.desc()).first()
-    previous = query.filter(model.id < current_id).order_by(model.id.desc()).first() if current_id else None
-    following = query.filter(model.id > current_id).order_by(model.id.asc()).first() if current_id else None
-    endpoint = 'out_order_detail' if mode == 'out' else 'in_order_detail'
-    return {key: url_for(endpoint, id=row.id, embedded=request.args.get('embedded') or None)
-            if row and row.id != current_id else None
-            for key, row in [('first', first), ('prev', previous), ('next', following), ('last', last)]}
 
 
 @app.context_processor
@@ -2861,12 +2776,17 @@ from services.stock_primitives import (
     update_location_inventory,
 )
 from services.document_detail import (
+    _other_order_navigation,
     _purchase_returned_quantity_by_source_item,
     _release_document_push_lines,
     _sales_returned_quantity_by_source_item,
     find_pending_sales_outbound_by_source_line,
 )
 from services.material_lookup import (
+    MATERIAL_DEDUPE_KEY_SQL,
+    MATERIAL_DEDUPE_UNIQUE_INDEX_DDL,
+    MATERIAL_DEDUPE_CONFLICT_SQL,
+    find_material_dedupe_conflicts,
     _material_dedupe_expr,
     _material_dedupe_key,
     find_material_by_name_spec_brand,
@@ -3698,6 +3618,9 @@ register_outbound_qr_confirm_routes(app, bindings=_native_bindings)
 
 
 from services.mobile_payloads import (
+    MOBILE_API_PAGE_SIZE_MAX,
+    MOBILE_API_PAGE_SIZE_DEFAULT,
+    _mobile_paginate,
     _in_order_detail_payload, _in_order_payload, _out_order_detail_payload, _out_order_payload,
     api_json_success, api_material_payload, build_material_locations_map, parse_api_lines,
 )
@@ -3730,27 +3653,6 @@ ANDROID_APK_PATHS = (
 )
 
 # ==================== 移动端仓库管理 API ====================
-
-MOBILE_API_PAGE_SIZE_MAX = 100
-MOBILE_API_PAGE_SIZE_DEFAULT = 20
-
-def _mobile_paginate(query, page, page_size):
-    """Return paginated results for mobile API."""
-    page = max(1, page or 1)
-    page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT), MOBILE_API_PAGE_SIZE_MAX)
-    total = query.count()
-    items = query.offset((page - 1) * page_size).limit(page_size).all()
-    return {
-        'items': items,
-        'total': total,
-        'page': page,
-        'page_size': page_size,
-        'total_pages': max(1, (total + page_size - 1) // page_size) if total > 0 else 0,
-    }
-
-
-
-
 
 # ---------- Dashboard ----------
 
