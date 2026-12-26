@@ -1463,6 +1463,7 @@
 | BUG-2026-12-26-009 | bugs | entries-2026-12.md |
 | BUG-2026-12-26-010 | bugs | entries-2026-12.md |
 | BUG-2026-12-26-011 | bugs | entries-2026-12.md |
+| BUG-2026-12-26-015 | bugs | entries-2026-12.md |
 | BUG-2026-12-26-012 | bugs | entries-2026-12.md |
 | BUG-2026-12-26-013 | bugs | entries-2026-12.md |
 | BUG-2026-12-26-014 | bugs | entries-2026-12.md |
