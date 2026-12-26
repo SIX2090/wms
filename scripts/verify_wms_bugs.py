@@ -1016,6 +1016,11 @@ def main() -> int:
     ))
 
     chat_stream_handler_body = function_body(app_py, '_ai_handle_chat_stream_request')
+    stream_imports = {
+        alias.name for node in ast.parse(app_py).body
+        if isinstance(node, ast.ImportFrom) and node.module == 'ai.streaming' and not node.level
+        for alias in node.names if (alias.asname or alias.name) == alias.name
+    }
     checks.append((
         'AI-CHAT-STREAM-ROUTE-SHELL-001',
         "def api_ai_chat_stream" not in app_py
@@ -1025,7 +1030,8 @@ def main() -> int:
         and "return chat_stream_request(payload or {})" in ai_handlers_py
         and "current_app.extensions['wms_assistant'].stream(payload)" in ai_legacy_py
         and "stream=lambda payload: _ai_handle_chat_stream_request(payload)" in app_py
-        and "from ai.streaming import sse_event, stream_response_payload" in app_py
+        and {'sse_event', 'stream_response_payload', '_ai_stream_messages'} <= stream_imports
+        and "_ai_stream_messages(base_prompt, question_turns, chat_message)" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, cards, actions)" in chat_stream_handler_body
         and "yield f'data: {json.dumps({\"type\"" not in chat_stream_handler_body
