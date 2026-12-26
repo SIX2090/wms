@@ -73,3 +73,22 @@ def legacy_warehouse_location_owners():
     return (select(claims.c.value, func.min(claims.c.warehouse_id).label('warehouse_id'))
             .where(claims.c.value != '').group_by(claims.c.value)
             .having(func.min(claims.c.warehouse_id) == func.max(claims.c.warehouse_id)))
+
+
+def _find_or_create_warehouse(name):
+    from db import db
+    from models.master_data import Warehouse
+    name = (name or '').strip()
+    if not name:
+        return None
+    warehouse = resolve_warehouse_text(name, strict=True)
+    if not warehouse:
+        seq = Warehouse.query.count() + 1
+        code = f'WH{seq:03d}'
+        while resolve_warehouse_text(code, strict=True):
+            seq += 1
+            code = f'WH{seq:03d}'
+        warehouse = Warehouse(code=code, name=name, status='active')
+        db.session.add(warehouse)
+        db.session.flush()
+    return warehouse
