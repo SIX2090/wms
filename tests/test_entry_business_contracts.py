@@ -109,3 +109,22 @@ def test_document_draft_capability():
         'in_order': 'purchase_receive_draft', 'out_order': 'out_order_draft',
         'sales_out_order': 'sales_out_draft', 'adjustment': 'adjustment_draft'}
     assert _document_draft_capability('unknown') is None
+
+
+def test_materials_sharing_name(query_case):
+    """AI-C09 流水同名展示保留全部规格且不模糊匹配。"""
+    assert {m.code for m in w._materials_sharing_name('轴承')} == {'A001', 'A004'}
+    assert w._materials_sharing_name('轴') == []
+    assert w._materials_sharing_name(' 轴承') == []
+
+
+def test_ai_replenishment_out_qty_by_material(query_case):
+    """AI-C12 净领用按仓计算，收货不计入消耗。"""
+    from services.warehouse_stock_service import apply_stock_delta
+    _, user, first, second, material = query_case[:5]
+    with w.app.test_request_context('/'):
+        login_user(user)
+        assert apply_stock_delta(material, -2, transaction_type='out', reference_type='out_order', warehouse=first)[0]
+        w.db.session.commit()
+        assert w._ai_replenishment_out_qty_by_material(30, first)[material.id] == 2
+        assert w._ai_replenishment_out_qty_by_material(30, second).get(material.id, 0) == 0
