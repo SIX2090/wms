@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import os
 import json
+import math
 import platform
 import statistics
 import sys
@@ -134,17 +135,46 @@ def regression_alerts(baseline_eps, current_eps, rel_pct=ALERT_REL_PCT, abs_ms=A
     return alerts
 
 
+def _measurement_problem(report):
+    """校验 CI 和离线归档共用的实测口径，避免两个残缺报告互相匹配。"""
+    if report.get('measurement_profile') != MEASUREMENT_PROFILE:
+        return 'unsupported measurement profile'
+    config = report.get('config')
+    if not isinstance(config, dict) or not report.get('platform') or not report.get('python'):
+        return 'incomplete environment'
+    seconds = config.get('seconds')
+    concurrency = config.get('concurrency')
+    if (type(seconds) not in (int, float) or not 0 < seconds <= 30
+            or type(concurrency) is not int or not 1 <= concurrency <= 4
+            or config.get('seed_materials') != SEED_MATERIALS
+            or config.get('database') != 'synthetic sqlite memory'
+            or config.get('transport') != 'owned waitress HTTP'):
+        return 'invalid measurement config'
+    rows = report.get('endpoints')
+    if not isinstance(rows, dict) or set(rows) != {spec['key'] for spec in ENDPOINTS}:
+        return 'different measured targets'
+    for spec in ENDPOINTS:
+        row = rows[spec['key']]
+        if (not isinstance(row, dict) or row.get('path') != spec['path']
+                or type(row.get('count')) is not int or row['count'] <= 0
+                or type(row.get('errors')) is not int or row['errors'] != 0
+                or type(row.get('p95_ms')) not in (float, int)
+                or not math.isfinite(row['p95_ms']) or row['p95_ms'] <= 0):
+            return 'invalid samples: ' + spec['key']
+    return None
+
+
 def compare_measurement_profiles(baseline, current):
     """Never turn changed storage/transport conditions into a performance PASS."""
     base_profile = baseline.get('measurement_profile', LEGACY_PROFILE)
     current_profile = current.get('measurement_profile', LEGACY_PROFILE)
-    if base_profile != current_profile:
+    reason = _measurement_problem(baseline) or _measurement_problem(current)
+    if not reason and any(baseline[k] != current[k] for k in ('platform', 'python', 'config')):
+        reason = 'different environment or workload'
+    if reason:
         return dict(status='incomparable', baseline_profile=base_profile,
-                    current_profile=current_profile, alerts=[])
-    baseline_endpoints, current_endpoints = baseline.get('endpoints', {}), current.get('endpoints', {})
-    if not set(baseline_endpoints).intersection(current_endpoints):
-        return dict(status='incomparable', baseline_profile=base_profile,
-                    current_profile=current_profile, reason='no shared measured targets', alerts=[])
+                    current_profile=current_profile, reason=reason, alerts=[])
+    baseline_endpoints, current_endpoints = baseline['endpoints'], current['endpoints']
     alerts = regression_alerts(baseline_endpoints, current_endpoints)
     return dict(status='regression' if alerts else 'no_regression',
                 baseline_profile=base_profile, current_profile=current_profile, alerts=alerts)
@@ -361,7 +391,7 @@ def main():
     comparison = payload['comparison']
     if comparison['status'] == 'incomparable':
         print('::warning::性能口径不可比：' + str(comparison['baseline_profile']) + ' -> '
-              + str(comparison['current_profile']) + '；未作性能通过或回归判定。', flush=True)
+              + str(comparison['current_profile']) + '（' + comparison['reason'] + '）；未作性能通过或回归判定。', flush=True)
         return 2 if args.strict else 0
     alerts = comparison['alerts']
     print(f"\n与基线（{baseline.get('generated_at')} @{baseline.get('git_sha')}）对比：", flush=True)

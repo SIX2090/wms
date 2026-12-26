@@ -47,3 +47,33 @@ class TestArchivedPerformance(unittest.TestCase):
         del self.target['endpoints']['dashboard']
         with self.assertRaises(ValueError):
             self.compare()
+
+    def test_compare_measurement_profiles(self):
+        for field, value in [('concurrency', 1), ('database', 'file'), ('seconds', 10),
+                             ('seed_materials', 301), ('transport', 'test client')]:
+            target = deepcopy(self.target)
+            target['config'][field] = value
+            with self.subTest(field=field):
+                result = perf.compare_measurement_profiles(self.base, target)
+                self.assertEqual(result['status'], 'incomparable')
+                self.assertFalse(result['alerts'])
+        for field, value in [('errors', 1), ('count', 0), ('count', True),
+                             ('p95_ms', float('nan')), ('path', '/wrong')]:
+            target = deepcopy(self.target)
+            target['endpoints']['dashboard'][field] = value
+            with self.subTest(field=field):
+                self.assertEqual(perf.compare_measurement_profiles(self.base, target)['status'],
+                                 'incomparable')
+        del self.target['endpoints']['dashboard']
+        self.assertEqual(perf.compare_measurement_profiles(self.base, self.target)['status'],
+                         'incomparable')
+
+    def test_invalid_matching_configs_are_not_a_baseline(self):
+        for field, value in [('database', 'file'), ('concurrency', True), ('seconds', -2)]:
+            original = self.base['config'][field]
+            for report in (self.base, self.target):
+                report['config'][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.compare()
+            for report in (self.base, self.target):
+                report['config'][field] = original

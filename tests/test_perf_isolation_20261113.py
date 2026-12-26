@@ -133,9 +133,15 @@ else:raise AssertionError('unowned performance run did not refuse')
 
     def test_mismatched_profiles_are_incomparable_and_matching_profiles_keep_regression(self):
         module = load('perf_baseline')
-        old = {'endpoints': {'stock': {'p95_ms': 100, 'label': '库存'}}}
-        current = {'measurement_profile': module.MEASUREMENT_PROFILE,
-                   'endpoints': {'stock': {'p95_ms': 200, 'label': '库存'}}}
+        from copy import deepcopy
+        old = dict(platform='Linux', python='3.11', config=dict(
+            seconds=2, concurrency=2, seed_materials=300,
+            database='synthetic sqlite memory', transport='owned waitress HTTP'),
+            endpoints={e['key']: dict(path=e['path'], count=10, errors=0, p95_ms=100)
+                       for e in module.ENDPOINTS})
+        current = deepcopy(old)
+        current['measurement_profile'] = module.MEASUREMENT_PROFILE
+        current['endpoints']['stock_query']['p95_ms'] = 200
         result = module.compare_measurement_profiles(old, current)
         self.assertEqual(result['status'], 'incomparable')
         self.assertEqual(result['alerts'], [])
@@ -143,7 +149,7 @@ else:raise AssertionError('unowned performance run did not refuse')
         result = module.compare_measurement_profiles(old, current)
         self.assertEqual(result['status'], 'regression')
         self.assertEqual(result['alerts'][0]['delta_pct'], 100)
-        current['endpoints']['stock']['p95_ms'] = 110
+        current['endpoints']['stock_query']['p95_ms'] = 110
         self.assertEqual(module.compare_measurement_profiles(old, current)['status'], 'no_regression')
         self.assertEqual(module.compare_measurement_profiles(dict(old, endpoints={}), current)['status'], 'incomparable')
 
