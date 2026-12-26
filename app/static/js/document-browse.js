@@ -543,7 +543,7 @@
             const warehouse = params.get('nav_wh') || sourceList()?.searchParams.get(whParam);
             if (warehouse) url.searchParams.set(whParam,warehouse);
             create.hidden = false;
-            create.onclick = () => move(url.pathname + url.search);
+            create.onclick = () => move(url.pathname + url.search,'follow');
         }
         if (globalBar && current && !editing && localEdit) globalBar.hidden = true;
         page.querySelector('#wmsDocumentName').title = title;

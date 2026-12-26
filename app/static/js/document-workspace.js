@@ -68,10 +68,29 @@
 
     const trail = [];
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
+    // Remember coordinates, never field values or a copy of the sheet.
+    let lastCell;
+    function trackCell(event) {
+        const cell = event.target.closest?.('tbody td');
+        if (cell && cell.closest('#wmsLookupBody,#wmsDocumentBody')) lastCell = event.target;
+    }
+    document.addEventListener('focusin',trackCell,true);
+    document.addEventListener('pointerdown',trackCell,true);
+    const focusable = 'input:not([type=hidden]),select,textarea,button,a[href],[contenteditable]';
+    function cellPosition(scope) {
+        if (!lastCell || !scope.contains(lastCell)) return;
+        const cell = lastCell.closest('td');
+        if (!cell) return;
+        const row = cell.parentElement;
+        return {table:[...scope.querySelectorAll('table')].indexOf(row.closest('table')),
+            row:row.rowIndex, column:cell.cellIndex,
+            control:[...cell.querySelectorAll(focusable)].indexOf(lastCell.closest(focusable))};
+    }
     function snapshot() {
         const scope = document.getElementById('wmsLookupBody') || document.getElementById('wmsDocumentBody');
         return {url:location.pathname + location.search + location.hash, x:window.scrollX, y:window.scrollY,
-            focus:document.activeElement?.closest?.('a[href]')?.href,
+            cell:cellPosition(scope),
+            focus:document.activeElement?.closest?.('tbody a[href]')?.href,
             expanded:[...scope.querySelectorAll('details[open],.collapse.show')].map(el=>el.id).filter(Boolean),
             offsets:[...scope.querySelectorAll('.table-responsive,.table-responsive-wrapper,.card-body')].map(el=>[el.scrollLeft,el.scrollTop]),
             outer:document.querySelector('.main-content,.embedded-content')?.scrollTop};
@@ -86,8 +105,14 @@
             }
         }
         const link = [...scope.querySelectorAll('a[href]')].find(el=>el.href === point.focus);
-        link?.closest('tr')?.classList.add('table-active');
-        link?.focus({preventScroll:true});
+        const pos = point.cell;
+        const cell = pos && scope.querySelectorAll('table')[pos.table]?.rows[pos.row]?.cells[pos.column];
+        const target = link || cell?.querySelectorAll(focusable)[pos?.control] || cell;
+        if (target) {
+            target.closest('tr')?.classList.add('table-active');
+            if (target === cell) target.tabIndex = -1;
+            target.focus({preventScroll:true});
+        }
         scope.querySelectorAll('.table-responsive,.table-responsive-wrapper,.card-body').forEach((el,i)=>{
             if (point.offsets[i]) el.scrollTo(...point.offsets[i]);
         });
@@ -100,10 +125,27 @@
     // endpoint. A saved detail or a copied nav_new URL has no such capability.
     let blankOrigin = null;
     let loading = false;
+    function sheetIdentity() {
+        const page = active();
+        return page && [page.dataset.sheetOwner,page.dataset.role,location.pathname + location.search].join('|');
+    }
+    function rememberTrail() {
+        const points = trail.filter(point => match(point.url)).map(point =>
+            ({...point,focus:match(point.focus) ? point.focus : undefined}));
+        history.replaceState({...history.state,wmsSheets:{identity:sheetIdentity(),points}},'');
+    }
+    const saved = window.history?.state?.wmsSheets;
+    if (saved && saved.identity === sheetIdentity() && Array.isArray(saved.points)) {
+        for (const point of saved.points.slice(-32)) {
+            if (match(point?.url) && Array.isArray(point.expanded) && Array.isArray(point.offsets)) trail.push(point);
+        }
+    }
     async function turn(url, key, beforeCommit, how) {
         if (loading) return;
         loading = true;
         const point = snapshot();
+        const previousTrail = trail.slice();
+        const previousOrigin = blankOrigin;
         const previous = trail.at(-1);
         const origin = how === 'browse' ? window.WmsDocumentBrowse?.browseOrigin() : null;
         try {
@@ -117,12 +159,18 @@
                 }
                 else if (how === 'menu') {
                     trail.length = 0;
-                    window.WmsDocumentReturn?.clearSource?.();
                 }
             });
+            lastCell = null;
+            if (how === 'menu') window.WmsDocumentReturn?.clearSource?.();
+            rememberTrail();
             const lookup = document.getElementById('wmsLookupPage');
             if (lookup) lookup.hidden = !trail.length;
             if (how === 'back' && previous) restore(previous);
+        } catch (error) {
+            trail.splice(0,trail.length,...previousTrail);
+            blankOrigin = previousOrigin;
+            throw error;
         } finally { loading = false; }
     }
 
