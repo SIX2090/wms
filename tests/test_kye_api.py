@@ -288,3 +288,101 @@ def test_query_kye_tracking(carrier):
     assert '退回' in str(data['warnings']) and not {'signed', 'signed_at', 'freight'}.intersection(data)
     replies[ROUTE]['data']['esWaybill'][0]['waybillNumber'] = 'KY7654321'
     assert not api.query_kye_tracking(BILL)['tracking']
+
+
+@pytest.mark.parametrize('kind,reason', [
+    ('empty', '暂无账单'), ('multiple', '多条'), ('ambiguous', '不完整'),
+    ('wrong', '单号不匹配'), ('timeout', '超时'), ('skew', '签收时间不一致'),
+    ('returned', '退回'), ('bad_date', '时间格式'), ('missing', '实收费用'),
+    ('denied', '10107'),
+])
+def test_bill_status_messages(carrier, kind, reason):
+    api, calls, replies = carrier
+    invoice = replies[FEE]['data']
+    row = invoice['esWaybills'][0]
+    if kind == 'empty':
+        invoice.update(rowTotal=0, pageTotal=0, esWaybills=[])
+    elif kind == 'multiple':
+        invoice.update(rowTotal=2, esWaybills=[row, row.copy()])
+    elif kind == 'ambiguous':
+        invoice.update(rowTotal=0)
+    elif kind == 'wrong':
+        row.update(waybillNumber='KY999999999')
+    elif kind == 'timeout':
+        replies[FEE] = requests.Timeout('sensitive')
+    elif kind == 'skew':
+        row.update(operateEndTime='2026-12-12 11:11:13')
+    elif kind == 'returned':
+        row.update(returnFlag=10)
+    elif kind == 'bad_date':
+        row.update(operateEndTime='not-a-time')
+    elif kind == 'missing':
+        del row['receivableAmount']
+    else:
+        replies[FEE] = dict(code=10107, message='sensitive')
+    result = api.query_kye_shipment(BILL, show_price=True)
+    assert result['tracking'] and not result.get('freight')
+    assert reason in ''.join(result['warnings']) and 'sensitive' not in str(result)
+    try:
+        checked = api.query_kye_bill(BILL)
+    except api.KyeError as error:
+        assert reason in str(error) and 'sensitive' not in str(error)
+    else:
+        assert not checked['amount'] and reason in checked['fee_notice']
+    assert calls.count(FEE) == 2
+
+
+@pytest.mark.parametrize('case', ['match', 'missing_time', 'zero', 'route_conflict', 'return', 'partial'])
+def test_checked_bill(carrier, case):
+    api, calls, replies = carrier
+    invoice = replies[FEE]['data']
+    row = invoice['esWaybills'][0]
+    if case != 'missing_time':
+        row.update(operateEndTime='2026-12-12 11:11:12')
+    if case == 'zero':
+        row.update(receivableAmount=0)
+    if case == 'return':
+        replies[BASE]['data']['esWaybills'][0]['returnFlag'] = 10
+    if case == 'route_conflict':
+        replies[BASE]['data']['esWaybills'][0]['operateEndTime'] = '2026-12-12 11:11:11'
+    if case == 'partial':
+        del invoice['pageTotal']
+    lookup = api.query_kye_shipment(BILL, show_price=True)
+    checked = api.query_kye_bill(BILL)
+    if case in ('return', 'route_conflict'):
+        assert not checked['amount'] and not lookup.get('freight')
+        assert ('退回' if case == 'return' else '签收时间不一致') in checked['fee_notice']
+    elif case == 'partial':
+        assert checked['preview_only'] and checked['amount'] == lookup['preview_amount'] == '106.75'
+        assert 'freight' not in lookup
+    else:
+        assert checked['amount'] == lookup['freight'] == ('0.00' if case == 'zero' else '106.75')
+        if case == 'missing_time':
+            assert '运输签收' in checked['fee_notice'] and not checked['delivered_at']
+
+
+def test_bill_keeps_transport_failure_reason(carrier):
+    api, _, replies = carrier
+    replies[BASE] = requests.Timeout('sensitive')
+    row = replies[FEE]['data']['esWaybills'][0]
+    for stamp in ('', '2026-12-12 11:11:12'):
+        row.update(operateEndTime=stamp)
+        checked = api.query_kye_bill(BILL)
+        assert '超时' in checked['fee_notice'] and 'sensitive' not in str(checked)
+        assert checked['amount'] == ('106.75' if stamp else '')
+
+
+def test_empty_history_first_page(carrier, monkeypatch):
+    from datetime import date
+    api, _, _ = carrier
+    day = date(2026, 12, 12)
+    data = dict(page=1, pageSize=20, rowTotal=0, esWaybills=[])
+    monkeypatch.setattr(api._Client, '_call', lambda *args: data)
+    for pages in (0, 1):
+        data.update(pageTotal=pages)
+        result = api.query_kye_history(day, day, 1)
+        assert result['total_pages'] == result['total'] == 0 and result['rows'] == []
+    for changes in (dict(pageTotal=2), dict(pageTotal=1, esWaybills=[{}])):
+        data.update(changes)
+        with pytest.raises(api.KyeError):
+            api.query_kye_history(day, day, 1)

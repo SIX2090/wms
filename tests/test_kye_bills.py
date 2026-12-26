@@ -60,6 +60,43 @@ def test_query_kye_bill(ledger):
     assert len(calls) == 3
 
 
+def test_bill_amount(ledger, monkeypatch):
+    from services import kye_api
+    clients, rows, _ = ledger
+    c = clients('warehouse')
+    row = rows[0]
+    seen = []
+
+    def read(client, method, payload):
+        seen.append(method.split('.')[-1])
+        if method.endswith('reconciliation'):
+            return dict(rowTotal=1, pageTotal=1, esWaybills=[row])
+        if method.endswith('queryWaybillInfo'):
+            return dict(rowTotal=1, pageTotal=1, esWaybills=[dict(
+                waybillNumber=row['waybillNumber'], operateEndTime='2025-01-03 10:00:00')])
+        assert method.endswith('queryPublicRoute')
+        return dict(esWaybill=[dict(waybillNumber=row['waybillNumber'], exteriorRouteList=[])])
+
+    monkeypatch.setattr(kye_api._Client, '_call', read)
+    body = dict(waybill=row['waybillNumber'], action='checked_bill')
+    assert 'recentSenderBills' in c.get(URL+'/kye/track').text
+    assert c.post(URL+'/kye', json=body).json['data']['amount'] == '18.60'
+    assert seen.count('reconciliation') == 1
+    row['operateEndTime'] = '2025-01-03 10:00:01'
+    conflict = c.post(URL+'/kye', json=body).json['data']
+    assert not conflict['amount'] and '签收时间不一致' in conflict['fee_notice']
+    assert '18.60' not in str(conflict)
+    row['operateEndTime'] = ''
+    assert c.post(URL+'/kye', json=body).json['data']['amount'] == '18.60'
+    seen.clear()
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert 'recentSenderBills' not in c.get(URL+'/kye/track').text
+    assert c.post(URL+'/kye', json=body).status_code == 403
+    assert not seen
+
+
 def test_sales_shipment_bills(ledger):
     clients, rows, calls = ledger
     c = clients('sales')
@@ -138,12 +175,53 @@ def test_bill_single_page_example_and_incomplete_pages(ledger, monkeypatch):
     assert c.post(BILLS, json=ARGS).json['data']['total'] == 1
     data.update(rowTotal=0, esWaybills=[])
     assert c.post(BILLS, json=ARGS).json['data']['total'] == 0
+    for total, status in [(0, 200), (1, 200), (2, 502)]:
+        data.update(pageTotal=total)
+        assert c.post(BILLS, json=ARGS).status_code == status
+    del data['pageTotal']
     data.update(rowTotal=101, esWaybills=rows[:100])
     assert c.post(BILLS, json=ARGS).status_code == 502
     data.update(rowTotal=1, esWaybills=rows[:1], page=2, pageTotal=1, pageSize=100)
     assert c.post(BILLS, json=ARGS).status_code == 502
     data.update(page=1, rowTotal=2)
     assert c.post(BILLS, json=ARGS).status_code == 502
+
+
+def test_track_latest_amount_only():
+    """同一运单交叉查账、查轨迹时，旧账单或慢响应不应与新警告并列。"""
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const src = require('node:fs').readFileSync('app/static/js/pages/kye-track.js','utf8');
+const start = src.indexOf('async function query(');
+assert.ok(start > 0);
+const requests = new Map(), form={dataset:{}}, status={}, records={}, bill={}, paper={};
+const els={kyeNotice:{},kyeTimeline:{},kyeDetails:{}};
+const byId=id=>els[id], details={show:order=>{els.kyeNotice.textContent=order.warnings.join(' ');}};
+const WMS={api:{}}, waybill='KY123456789';
+const query=eval('('+src.slice(start,src.indexOf('function lookup(',start)).trim()+')');
+(async()=>{
+    for (const [first,next] of [['bill','lookup'],['lookup','bill']]) {
+        const late={waybill,freight:'85.00',amount:'85.00',tracking:[],warnings:['预览 85.00']};
+        WMS.api.post=async()=>late;
+        await query(waybill,first);
+        const original=first==='bill'?bill:status;
+        assert.match(original.textContent,/85.00/);
+        WMS.api.post=async()=>{throw Error('超时');};
+        await query(waybill,next);
+        assert.doesNotMatch(original.textContent,/85.00/);
+        assert.ok(els.kyeNotice.hidden || !els.kyeNotice.textContent.includes('85.00'));
+        let finish;
+        WMS.api.post=()=>new Promise(resolve=>{finish=resolve;});
+        const pending=query(waybill,first);
+        WMS.api.post=async()=>({waybill,tracking:[],warnings:['退回'],fee_notice:'退回'});
+        await query(waybill,next);
+        finish(late);
+        await pending;
+        assert.equal(original.textContent,'');
+        assert.match((next==='bill'?bill:els.kyeNotice).textContent,/退回/);
+    }
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_bill_incomplete_and_permission(ledger, monkeypatch):

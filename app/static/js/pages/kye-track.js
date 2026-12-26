@@ -95,15 +95,24 @@
     }
 
     async function query(waybill, action) {
+        // 两个入口都会显示本票费用。新查询使另一入口的旧金额和迟到响应同时失效。
+        if (action === 'lookup' || action === 'bill') {
+            requests.delete(action === 'lookup' ? 'bill' : 'lookup');
+            status.textContent = '';
+            if (bill) bill.textContent = '';
+            byId('kyeNotice').textContent = '';
+            byId('kyeNotice').hidden = true;
+        }
         const ticket = {};
         requests.set(action, ticket);
         const target = {records, paper, bill, lookup:status}[action];
         target.hidden = false;
         target.textContent = '正在查询 ' + waybill + '…';
         if (action === 'paper') byId('paperEvents').replaceChildren();
-        if (action === 'lookup') byId('kyeTimeline').hidden = byId('kyeNotice').hidden = true;
+        if (action === 'lookup') byId('kyeTimeline').hidden = true;
         try {
-            const result = await WMS.api.post(form.dataset.url, {waybill, action}, {handlesErrors:true});
+            const result = await WMS.api.post(form.dataset.url,
+                {waybill, action:action === 'bill' ? 'checked_bill' : action}, {handlesErrors:true});
             if (requests.get(action) !== ticket) return;
             if (result.waybill !== waybill) throw new Error('返回单号不一致，请核对');
             if (action === 'records') {
@@ -112,7 +121,7 @@
                 bill.textContent = [result.sandbox ? '沙盒账单' : '跨越账单', result.waybill, result.pickup,
                     result.sender, result.mobile, result.origin, '→', result.recipient, result.phone, result.destination,
                     result.pay, result.delivered_at && '签收 ' + result.delivered_at,
-                    result.preview_only ? '缺少总页数，仅供参考，不能自动填入' : '',
+                    result.fee_notice, result.preview_only ? '缺少总页数，仅供参考，不能自动填入' : '',
                     result.amount ? '账单金额 ' + result.amount + ' 元，收回单时请复核。' : '金额待核实'].filter(Boolean).join('　');
             } else if (action === 'paper') {
                 paper.textContent = [result.sandbox ? '沙盒预览' : '', '原运单 ' + waybill,

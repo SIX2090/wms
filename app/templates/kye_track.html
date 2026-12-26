@@ -32,7 +32,13 @@
     <a class="nav-link" href="{{ url_for('sales_shipment_enterprise') }}">企业运单同步</a>
   </div>
   <section class="p-3" id="localOrders">
-    <p class="small text-muted">仅展示当前跨越应用、企业和环境的预约。旧记录缺少归属时请按原始凭证核对，勿重复下单。</p>
+    {% if show_price %}
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+      <button type="button" class="btn btn-outline-primary btn-sm" id="recentSenderBills">查近 30 天寄付账单</button>
+      <span class="small text-muted">手机、网页寄件也可查。仅含已出账的寄付记录，按报单时间统计。</span>
+    </div>
+    {% endif %}
+    <p class="small text-muted">下表仅列本系统预约。旧记录缺少归属时请按原始凭证核对，勿重复下单。</p>
     <form method="get" class="d-flex align-items-center flex-wrap gap-2 mb-3">
       <label for="localPeriod">下单时间</label>
       <select id="localPeriod" name="period" class="form-select w-auto">

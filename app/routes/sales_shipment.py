@@ -757,6 +757,25 @@ def register_sales_shipment_routes(app):
             db.session.rollback()
             return jsonify(status='error', msg='记录已变化，请刷新物流查件核对绑定结果'), 409
 
+    @app.route('/sales/shipments/kye/order-result', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def sales_logistics_result():
+        from pydantic import ValidationError
+        try:
+            data = kye_booking.BookingResult.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请核对原预约请求'), 400
+        order = kye_booking.booking_result(data.key, current_user.id)
+        if not order:
+            return jsonify(status='error', msg='未取得本次预约回执，请先在查件核对，勿重复预约'), 404
+        response = jsonify(status='success', data=dict(
+            state=order.state, order_no=order.order_no,
+            waybill=order.waybill if order.state in kye_booking.EFFECTIVE else None,
+            url=url_for('sales_logistics_track', q=order.order_no, period='all')))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @app.route('/sales/shipments/kye/order', methods=['POST'])
     @app.route('/sales/shipments/<int:id>/kye/order', methods=['POST'])
     @login_required
@@ -880,10 +899,11 @@ def register_sales_shipment_routes(app):
         if kye_booking._blocked_bill(bill):
             return jsonify(status='error', msg='该单归属或单号待核，不能使用当前跨越账号查询'), 409
         try:
-            if query.action == 'bill':
+            if query.action in ('bill', 'checked_bill'):
                 if not price_dimension_enabled():
                     return jsonify(status='error', msg='价格维度已关闭，不能查询账单'), 403
-                result = kye_api.query_kye_bill(bill)
+                # 旧版仅请求一份独立账单。新版查件按钮同时校对运输签收证据。
+                result = kye_api.query_kye_bill(bill, verify_delivery=query.action == 'checked_bill')
             elif query.action == 'paper':
                 result = kye_api.query_kye_paper(bill)
             elif query.action == 'receipt':

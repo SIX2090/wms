@@ -27,7 +27,7 @@ _cached = None
 class KyeQuery(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     waybill: str = Field(pattern=r'^(?:[Kk][Yy])?[0-9]{6,30}$')
-    action: Literal['lookup', 'receipt', 'paper', 'records', 'bill'] = 'lookup'
+    action: Literal['lookup', 'receipt', 'paper', 'records', 'bill', 'checked_bill'] = 'lookup'
     shipment_id: int | None = Field(None, gt=0, le=2147483647)
 
 
@@ -155,29 +155,59 @@ def _date(value):
 def _bill_row(client, bill):
     data = _object(client._call('open.api.standard.reconciliation', dict(
         platformFlag=client.flag, waybillNumber=bill, page=1, pageSize=100)))
-    # 单号精确查询必须只有一条，拒绝从多页或多笔账单猜测本次费用。
-    if (str(data.get('rowTotal')) != '1' or str(data.get('pageTotal', 1)) != '1'
-            or str(data.get('page', 1)) != '1' or str(data.get('pageSize', 100)) != '100'):
-        raise KyeError('没有唯一的费用明细')
-    row = _match(data.get('esWaybills'), bill)
-    return row, 'pageTotal' in data
+    rows = data.get('esWaybills')
+    count = str(data.get('rowTotal'))
+    if (not isinstance(rows, list) or str(data.get('page', 1)) != '1'
+            or str(data.get('pageSize', 100)) != '100'):
+        raise KyeError('账单分页或明细不完整，请重新查询')
+    if count == '0' and not rows and str(data.get('pageTotal', 0)) in ('0', '1'):
+        raise KyeError('该单暂无账单记录，请确认已出账后再查')
+    if len(rows) > 1 or re.fullmatch(r'[2-9]|[1-9][0-9]+', count):
+        raise KyeError('该运单对应多条费用明细，请到企业账单核对，不能自动选取')
+    if count != '1' or len(rows) != 1 or str(data.get('pageTotal', 1)) != '1':
+        raise KyeError('账单返回数据不完整，请重新查询')
+    if _text(_object(rows[0]).get('waybillNumber')).upper() != bill:
+        raise KyeError('账单返回单号不匹配，已停止取费，请核对运单号')
+    return rows[0], 'pageTotal' in data
+
+
+def _bill_amount(row, order=None):
+    """同一票按可核实的签收证据取费。列表只使用账单，单票也检查运输结果。"""
+    order = order or {}
+    if order.get('delivery_issue'):
+        return '', order['delivery_issue']
+    if _returned(row):
+        return '', '账单有退回记录，请核对跨越原单'
+    stamp = _date(row.get('operateEndTime'))
+    if not stamp and row.get('operateEndTime') not in (None, ''):
+        return '', '账单签收时间格式异常，请核对跨越原单'
+    if stamp and order.get('signed_at') and stamp != order['signed_at']:
+        return '', '账单与运输签收时间不一致，请核对跨越原单'
+    if not stamp and not (order.get('signed') or order.get('manually_confirmed')):
+        return '', '账单尚无签收时间，请在签收后复查'
+    amount = _receivable(row)
+    if not amount:
+        return '', '账单未返回有效实收费用，请核对跨越对账单'
+    if not stamp:
+        if not order.get('signed'):
+            return amount, '账单缺少签收时间，已采用本票人工签收记录，请核实。'
+        return amount, '账单缺少签收时间，已按运输签收记录核对。'
+    if order and not order.get('signed'):
+        return amount, '仅依据账单签收时间展示，请另行核对运输状态。'
+    return amount, ''
 
 
 def _freight(client, bill, order):
     row, complete = _bill_row(client, bill)
-    stamp = _date(row.get('operateEndTime'))
-    if _returned(row) or (stamp and order.get('signed_at') and stamp != order['signed_at']):
-        raise KyeError('账单签收信息不一致')
+    amount, notice = _bill_amount(row, order)
+    if notice:
+        order['warnings'].append(notice)
+    if not amount:
+        return
     if not complete:
-        amount = _bill_fields(row, bill)['amount']
-        if not amount:
-            raise KyeError('账单资料未齐')
         order['preview_amount'] = amount
         order['warnings'].append('账单预览 ' + amount + ' 元，缺少总页数，仅供参考，不能自动填入。')
         return
-    amount = _receivable(row)
-    if not amount:
-        raise KyeError('未返回可核对的实收费用')
     for key, value in _contact_fields(row).items():
         order.setdefault(key, value)
     order['freight'] = amount
@@ -205,22 +235,34 @@ def _contact_fields(base):
     return fields
 
 
-def _bill_fields(row, bill):
+def _bill_fields(row, bill, order=None):
     signed_at = _date(row.get('operateEndTime'))
+    amount, notice = _bill_amount(row, order)
     mobile = _text(row.get('sendMobile'))
     return dict(waybill=bill, pickup=_date(row.get('pickupTime')),
                 sender=_text(row.get('sendPerson'))[:100], mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
                 recipient=_text(row.get('collectPerson'))[:100],
                 pay={'10': '寄付', '20': '到付', '30': '第三方'}.get(str(row.get('customerPayMode')), '待核实'),
-                delivered_at=signed_at, amount=_receivable(row) if signed_at and not _returned(row) else '', **_contact_fields(row))
+                delivered_at=signed_at, amount=amount, fee_notice=notice, **_contact_fields(row))
 
 
-def query_kye_bill(bill):
+def query_kye_bill(bill, *, verify_delivery=True):
     client = _Client()
     if not client.flag:
         raise KyeError('跨越账单需要配置平台标识')
     row, complete = _bill_row(client, bill)
-    return dict(_bill_fields(row, bill), sandbox=client.env == 'sandbox', preview_only=not complete)
+    order, transport_notice = None, ''
+    if verify_delivery:
+        try:
+            order = query_kye_shipment(bill, show_price=False)
+        except KyeError as exc:
+            # 精确账单独立可查，运输查询异常绝不能用来推断签收或填入费用。
+            order = dict(delivery_unavailable=True)
+            transport_notice = '运输核对失败，' + str(exc)
+    result = _bill_fields(row, bill, order)
+    if transport_notice:
+        result['fee_notice'] = transport_notice + '。' + result['fee_notice']
+    return dict(result, sandbox=client.env == 'sandbox', preview_only=not complete)
 
 
 def query_kye_bills(start, end, mobile):
@@ -241,13 +283,15 @@ def query_kye_bills(start, end, mobile):
             count = int(data['rowTotal'])
             batch = data['esWaybills']
             pages = (count + size - 1) // size
+            # 空结果的第一页可能按一页空表返回，不能因此丢弃其他日期段。
+            allowed_pages = (0, 1) if count == 0 and page == 1 else (pages,)
             # 官网单页示例只有 rowTotal 和 esWaybills。仅当首包已覆盖全集时允许省略分页信息。
             complete = page == 1 and count <= size and len(batch) == count
             if not complete and not {'page', 'pageSize', 'pageTotal'} <= data.keys():
                 raise ValueError
             if (count < 0 or (total is not None and total != count) or
                     int(data.get('page', page)) != page or int(data.get('pageSize', size)) != size or
-                    int(data.get('pageTotal', pages)) != pages or not isinstance(batch, list) or
+                    int(data.get('pageTotal', pages)) not in allowed_pages or not isinstance(batch, list) or
                     len(batch) != min(size, count - len(seen))):
                 raise ValueError
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -283,6 +327,8 @@ def query_kye_history(start, end, page, *, sync_client=None):
         beginTime=f'{start} 00:00:00', endTime=f'{end} 23:59:59', page=page, pageSize=size)))
     try:
         total, pages = int(data['rowTotal']), int(data['pageTotal'])
+        if total == 0 and page == 1 and pages == 1:
+            pages = 0
         if (int(data['page']) != page or int(data['pageSize']) != size or total < 0
                 or pages != (total + size - 1) // size or not isinstance(data['esWaybills'], list)
                 or len(data['esWaybills']) != max(0, min(size, total - (page - 1) * size))):
@@ -329,7 +375,8 @@ def _tracking_only(client, bill, reason):
                  tracking=[], sandbox=client.env == 'sandbox')
     if client.flag:
         if _read_route(client, bill, order, set()):
-            order['warnings'].append('该单有退回记录，请到跨越核实后手工登记。')
+            order['delivery_issue'] = '该单有退回记录，请到跨越核实后手工登记。'
+            order['warnings'].append(order['delivery_issue'])
         order.pop('signed', None)
     else:
         order['warnings'].append('未配置 platformFlag，暂不能查询轨迹。')
@@ -365,7 +412,8 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
         warnings.append('未配置 platformFlag，暂不能查询轨迹' + ('及费用。' if show_price else '。'))
     if returned or len(stamps) > 1:
         order.pop('signed', None)
-        warnings.append(('该单有退回记录' if returned else '签收时间不一致') + '，请到跨越核实后手工登记。')
+        order['delivery_issue'] = ('该单有退回记录' if returned else '签收时间不一致') + '，请到跨越核实后手工登记。'
+        warnings.append(order['delivery_issue'])
         return order
     if stamps:
         order.update(signed='1', signed_at=stamps.pop())
@@ -373,12 +421,14 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
         if not (order.get('signed') or confirmed):
             warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
         else:
+            if confirmed and not order.get('signed'):
+                order['manually_confirmed'] = True
             try:
                 _freight(client, bill, order)
-            except KyePermissionError as exc:
+            except KyeTimeout:
+                warnings.append('账单查询超时，请稍后单独查本票账单。')
+            except KyeError as exc:
                 warnings.append(str(exc))
-            except KyeError:
-                warnings.append('未获取到唯一有效的实收费用，请核对账单及接口授权。')
     return order
 
 
