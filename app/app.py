@@ -172,13 +172,9 @@ from routes.native_api import register_native_api_routes
 # FIX-2026-10-10：_ai_stock_query_response / _ai_llm_parse_stock_intent 调用
 # _voice_llm_chat，但该函数定义在 routes/native_api.py，app.py 此前未导入，
 # 运行时 NameError → 查库存 500。94aa806 起 LLM 注入链路一直是坏的。
-from routes.native_api import _voice_llm_chat as _wms_voice_llm_chat
+from routes.native_api import _voice_llm_chat
 
 
-def _voice_llm_chat(prompt, force_model=None):
-    """app 层薄包装：转发到 routes/native_api.py 的实现（该函数懒导入 app 层
-    LLM 配置，不能在模块顶层直接反向 import 以避免循环依赖问题扩大）。"""
-    return _wms_voice_llm_chat(prompt, force_model=force_model)
 # 导出（export）域路由注册函数（register-on-app 模式，endpoint 名不变）。
 from routes.export import register_export_routes
 # 批量导入（batch_import）域路由注册函数（register-on-app 模式，endpoint 名不变）。
@@ -4635,32 +4631,9 @@ configure_ai_draft_idempotency_service(
     tool_call_model=AIToolCall,
 )
 
-def _ai_draft_idempotency():
-    return get_ai_draft_idempotency_service()
+_ai_draft_idempotency = get_ai_draft_idempotency_service
 
-def _ai_draft_business_key_from_items(items, extra=None):
-    """由解析后的物料明细构造幂等业务关键字段。
-
-    items 为 (material, quantity) 或 (material_id, quantity) 元组列表；
-    extra 用于附加仓库、订单等非明细业务字段。
-    """
-    normalized = []
-    for entry in items or []:
-        if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-            material = entry[0]
-            quantity = entry[1]
-            material_id = getattr(material, 'id', None) or material
-            try:
-                qty = round(float(quantity or 0), 6)
-            except (TypeError, ValueError):
-                qty = 0
-            normalized.append((int(material_id or 0), qty))
-    normalized.sort(key=lambda row: (row[0], row[1]))
-    business = {'items': normalized}
-    if extra:
-        for key in sorted(extra):
-            business[key] = extra[key]
-    return business
+from ai.documents.draft_keys import _ai_draft_business_key_from_items, _ai_draft_identity_extra
 _ai_fail_idempotent_request = _ai_idempotency.fail_request
 
 # 助手、视觉识别和物料候选工具仍通过原有名称调用。
@@ -5315,34 +5288,6 @@ from ai.documents.warehouse_match import _ai_default_warehouse, _ai_resolve_draf
 
 
 from ai.contracts import _ai_extract_external_message_id, _ai_normalize_source_text
-
-
-def _ai_draft_identity_extra(*, extra=None, external_message_id=None, document_job_id=None,
-                             confirmation_token=None, request_id=None):
-    """按“同一次到货业务”构造幂等身份键（AUD-006）。
-
-    优先级：原消息 ID > document_job_id > confirmation_token > 显式 request_id。
-    有可靠身份标识时，同一通知双击/断网重试/隔天补传恒复用同一槽位，而两次独立到货各占独立槽位。
-    """
-    merged = dict(extra or {})
-    ext_id = str(external_message_id or '').strip()
-    if ext_id:
-        merged['external_message_id'] = ext_id[:120]
-        return merged
-    if document_job_id not in (None, ''):
-        try:
-            merged['document_job_id'] = int(document_job_id)
-            return merged
-        except (TypeError, ValueError):
-            pass
-    tok = str(confirmation_token or '').strip()
-    if tok:
-        merged['confirmation_token'] = tok[:64]
-        return merged
-    req_id = str(request_id or '').strip()
-    if req_id:
-        merged['request_id'] = req_id[:120]
-    return merged
 
 
 def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, response):
@@ -7623,94 +7568,13 @@ def _ai_mark_document_job_draft_created(job_id, doc_type, draft):
         generated_document_no=generated_no,
     )
 
-def _ai_context_purchase_order_id(context=None):
-    page_url = (context or {}).get('page_url') or ''
-    po_match = re.search(r'/purchase_order/(\d+)(?:\D|$)', page_url)
-    if not po_match:
-        return None
-    try:
-        return int(po_match.group(1))
-    except ValueError:
-        return None
+from ai.documents.confirmation_payloads import (
+    AI_MATCH_TYPE_LABELS,
+    _ai_context_purchase_order_id,
+    _ai_confirmation_payload,
+    _ai_document_job_confirmation_payload,
+)
 
-AI_MATCH_TYPE_LABELS = {
-    'exact_code': '精确编码',
-    'exact_name': '精确名称',
-    'learned_alias': '别名匹配',
-    'single_fuzzy': '模糊匹配',
-    'multiple': '多个候选',
-    'none': '未找到',
-}
-
-def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
-    doc_type = str((extracted or {}).get('document_type') or '').strip().lower()
-    if doc_type == 'sales_out':
-        doc_type = 'sales_out_order'
-    rows = []
-    po_id = _ai_context_purchase_order_id(context)
-    matched, unmatched = _ai_match_extracted_items((extracted or {}).get('items') or [], purchase_order_id=po_id)
-    for row in matched:
-        material = row['material']
-        item = row.get('item') or {}
-        match_type = row.get('match_type') or ''
-        rows.append({
-            'raw': row.get('raw') or material.code or material.name or '',
-            'code': material.code or '',
-            'name': material.name or '',
-            'spec': item.get('spec') or row.get('spec') or material.spec or '',
-            'unit': item.get('unit') or (material.unit.name if material.unit else ''),
-            'raw_text': item.get('raw_text') or row.get('raw') or '',
-            'batch_no': item.get('batch_no') or '',
-            'barcode': item.get('barcode') or '',
-            'box_count': item.get('box_count') or '',
-            'pcs_per_box': item.get('pcs_per_box') or '',
-            'confidence': item.get('confidence') or '',
-            'remark': item.get('remark') or '',
-            'quantity': row.get('quantity') or 0,
-            'material_id': material.id,
-            'match_status': 'matched',
-            'match_type': match_type,
-            'match_type_label': AI_MATCH_TYPE_LABELS.get(match_type, match_type),
-        })
-    for row in unmatched:
-        item = row.get('item') or {}
-        rows.append({
-            'raw': row.get('title') or '',
-            'code': item.get('code') or row.get('title') or '',
-            'name': item.get('name') or '',
-            'spec': item.get('spec') or row.get('spec') or '',
-            'unit': item.get('unit') or '',
-            'raw_text': item.get('raw_text') or row.get('title') or '',
-            'batch_no': item.get('batch_no') or '',
-            'barcode': item.get('barcode') or '',
-            'box_count': item.get('box_count') or '',
-            'pcs_per_box': item.get('pcs_per_box') or '',
-            'confidence': item.get('confidence') or '',
-            'remark': item.get('remark') or '',
-            'quantity': row.get('quantity') or 0,
-            'material_id': None,
-            'match_status': 'unmatched',
-            'reason': row.get('meta') or '',
-        })
-    source_purchase_order_id = _ai_context_purchase_order_id(context)
-    source_purchase_order_no = ''
-    if source_purchase_order_id:
-        source_po = db.session.get(PurchaseOrder, source_purchase_order_id)
-        source_purchase_order_no = source_po.order_no if source_po else ''
-    return {
-        'document_type': doc_type,
-        'source_text': (extracted or {}).get('source_text') or '',
-        'customer': (extracted or {}).get('customer') or '',
-        'adjustment_type': (extracted or {}).get('adjustment_type') or '',
-        'source_purchase_order_id': source_purchase_order_id,
-        'supplier': (extracted or {}).get('supplier') or '',
-        'date': (extracted or {}).get('date') or '',
-        'order_no': (extracted or {}).get('order_no') or '',
-        'source_purchase_order_no': source_purchase_order_no,
-        'document_job_id': document_job_id,
-        'external_message_id': _ai_extract_external_message_id(context) or (extracted or {}).get('external_message_id') or '',
-        'rows': rows,
-    }
 
 from ai.documents.material_suggestions import _ai_prepare_new_material_suggestions
 
@@ -7733,43 +7597,6 @@ def _ai_confirmation_action(extracted, context=None, document_job_id=None):
         'label': '确认识别结果',
         'url': url_for('ai_document_confirm', token=token),
         'payload': payload,
-    }
-
-def _ai_document_job_confirmation_payload(job):
-    rows = []
-    for item in sorted(job.items or [], key=lambda row: (row.line_no or 0, row.id or 0)):
-        match_type = item.match_reason or ''
-        rows.append({
-            'raw': item.raw_text or item.code or item.name or '',
-            'code': item.code or '',
-            'name': item.name or '',
-            'spec': item.spec or '',
-            'unit': item.unit or (item.material.unit.name if item.material and item.material.unit else ''),
-            'raw_text': item.raw_text or '',
-            'batch_no': '',
-            'barcode': '',
-            'box_count': '',
-            'pcs_per_box': '',
-            'confidence': item.confidence if item.confidence is not None else '',
-            'remark': item.match_reason or '',
-            'quantity': item.quantity or 0,
-            'material_id': item.material_id,
-            'match_status': item.match_status or 'unmatched',
-            'reason': item.match_reason or '',
-            'match_type': match_type,
-            'match_type_label': AI_MATCH_TYPE_LABELS.get(match_type, match_type) if match_type else '',
-        })
-    return {
-        'document_type': job.document_type,
-        'source_text': job.source_text_summary or '',
-        'customer': job.customer or '',
-        'supplier': job.supplier or '',
-        'order_no': job.order_no or '',
-        'adjustment_type': '',
-        'source_purchase_order_id': job.source_purchase_order_id,
-        'source_purchase_order_no': job.source_purchase_order.order_no if job.source_purchase_order else '',
-        'document_job_id': job.id,
-        'rows': rows,
     }
 
 def _ai_save_field_confirmations_from_form(document_job_id, payload, form):
@@ -9496,125 +9323,12 @@ def _ai_create_purchase_request_draft_response(message, context=None, force=Fals
         ],
     )
 
-def _ai_warehouse_txn_filter(query, warehouse):
-    """为 StockTransaction 查询附加可选仓库过滤条件（兼容 warehouse_id 与旧文本 location）。"""
-    if warehouse is None:
-        return query
-    wh_tokens = [tok for tok in {warehouse.name, warehouse.code} if tok]
-    clauses = [StockTransaction.warehouse_id == warehouse.id]
-    if wh_tokens:
-        clauses.append(db.and_(StockTransaction.warehouse_id.is_(None), StockTransaction.location.in_(wh_tokens)))
-    return query.filter(db.or_(*clauses))
-
-
-def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
-    """按真实业务消耗口径聚合净出库量（排除调拨出、盘亏、采购退货与入库冲回，并净扣反提交冲回）。"""
-    from services.stock_consumption import REAL_CONSUMPTION_TXN_TYPES
-
-    offset_days = max(int(offset_days or 0), 0)
-    days = max(int(days or 30), 1)
-    end_cutoff = datetime.now() - timedelta(days=offset_days)
-    start_cutoff = end_cutoff - timedelta(days=days)
-    real_out_types = set(REAL_CONSUMPTION_TXN_TYPES)
-    reversal_types = {
-        'revert_out',
-        'revert_requisition',
-        'revert_subcontract_issue',
-        'revert_after_sale_out',
-    }
-
-    query = db.session.query(
-        StockTransaction.material_id,
-        StockTransaction.transaction_type,
-        StockTransaction.quantity,
-        StockTransaction.reference_type,
-        StockTransaction.reference_id,
-    ).filter(
-        StockTransaction.created_at >= start_cutoff,
-        StockTransaction.created_at < end_cutoff,
-        StockTransaction.transaction_type.in_(list(real_out_types | reversal_types)),
-    )
-    query = _ai_warehouse_txn_filter(query, warehouse)
-    txn_rows = query.all()
-    if not txn_rows:
-        return {}
-
-    out_order_ids = {
-        ref_id for _, _, _, ref_type, ref_id in txn_rows
-        if ref_type == 'out_order' and ref_id is not None
-    }
-    purchase_return_ids = set()
-    if out_order_ids:
-        ret_rows = db.session.query(OutOrder.id).filter(
-            OutOrder.id.in_(list(out_order_ids)),
-            OutOrder.business_type == '采购退货出库',
-        ).all()
-        purchase_return_ids = {row[0] for row in ret_rows}
-
-    buckets = {}
-    for mid, txn_type, qty, ref_type, ref_id in txn_rows:
-        if not mid:
-            continue
-        if ref_type == 'out_order' and ref_id in purchase_return_ids:
-            continue
-        amount = abs(float(qty or 0))
-        if amount <= STOCK_COMPARE_EPSILON:
-            continue
-        has_ref = bool(ref_type) and ref_id is not None
-        key = (mid, str(ref_type), ref_id) if has_ref else (mid, None, None)
-        if txn_type in real_out_types:
-            buckets[key] = buckets.get(key, 0.0) + amount
-        elif txn_type in reversal_types and has_ref:
-            buckets[key] = buckets.get(key, 0.0) - amount
-
-    totals = {}
-    for (mid, _ref_type, _ref_id), net_qty in buckets.items():
-        if net_qty > STOCK_COMPARE_EPSILON:
-            totals[mid] = totals.get(mid, 0.0) + net_qty
-    return {mid: round_to_2_decimals(val) for mid, val in totals.items()}
-
-
-def _ai_recent_inbound_material_ids(days=90, warehouse=None):
-    """返回近 N 天内存在真实正向入库流水的物料 ID 集合（防止刚入库的新货当天误判呆滞）。"""
-    cutoff = datetime.now() - timedelta(days=max(int(days or 90), 1))
-    query = db.session.query(StockTransaction.material_id).filter(
-        StockTransaction.created_at >= cutoff,
-        StockTransaction.quantity > 0,
-        StockTransaction.transaction_type.in_(('in', 'subcontract_receive', 'opening', 'opening_stock', 'material_initial')),
-    )
-    query = _ai_warehouse_txn_filter(query, warehouse)
-    return {row[0] for row in query.distinct().all() if row[0]}
-
-
-def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
-    """返回 {material_id: 已确认未发完销售占用量}（选单仓时复用 get_committed_quantities，全仓时全量汇总）。"""
-    if not material_ids:
-        return {}
-    if warehouse is not None:
-        committed = get_committed_quantities(warehouse.id)
-        id_set = set(material_ids)
-        return {mid: qty for mid, qty in committed.items() if mid in id_set}
-    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
-    rows = (
-        db.session.query(
-            SalesOrderItem.material_id,
-            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
-        )
-        .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
-        .filter(
-            SalesOrderItem.material_id.in_(list(material_ids)),
-            SalesOrder.status == 'confirmed',
-            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
-        )
-        .group_by(SalesOrderItem.material_id)
-        .all()
-    )
-    result = {}
-    for mid, total in rows:
-        qty = round_to_2_decimals(float(total or 0))
-        if qty > STOCK_COMPARE_EPSILON:
-            result[mid] = qty
-    return result
+from ai.analysis.consumption import (
+    _ai_warehouse_txn_filter,
+    _ai_net_consumption_by_material,
+    _ai_recent_inbound_material_ids,
+    _ai_sales_committed_qty_by_material,
+)
 
 
 def _ai_pending_request_qty_by_material(material_ids):
@@ -9652,9 +9366,7 @@ def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=F
     )
 
 
-def _ai_smart_replenishment_out_qty_by_material(days=30, offset_days=0, warehouse=None):
-    """Return net consumption qty per material for a period ending `offset_days` ago."""
-    return _ai_net_consumption_by_material(days=days, offset_days=offset_days, warehouse=warehouse)
+_ai_smart_replenishment_out_qty_by_material = _ai_net_consumption_by_material
 
 # AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度复核阈值。
 # 置信度 < 该阈值 → needs_review=True（前端标黄"待复核"）。
@@ -11645,10 +11357,7 @@ def _ai_test_llm_vision(overrides=None):
         app.logger.warning('AI vision test unavailable (%s)', type(exc).__name__)
         return None, '图片识别服务请求失败，请核对配置或服务状态'
 
-def _ai_llm_error_message(response):
-    """Never echo provider messages, credentials, or submitted business text."""
-    from ai.model_errors import public_failure
-    return public_failure(response)
+from ai.model_errors import public_failure as _ai_llm_error_message
 
 
 def _ai_execute_intent(message, intent_payload, context=None):

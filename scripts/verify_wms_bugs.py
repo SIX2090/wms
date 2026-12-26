@@ -280,6 +280,13 @@ def main() -> int:
     message_extraction = read_text("app/ai/documents/message_extraction.py")
     opening_lines = read_text("app/services/opening_lines.py")
     job_routes = read_text("app/routes/ai_document_jobs.py")
+    confirmation_payloads = read_text("app/ai/documents/confirmation_payloads.py")
+    payload_functions = {n.name for n in ast.parse(confirmation_payloads).body if isinstance(n, ast.FunctionDef)}
+    payload_imports = {
+        a.name for n in ast.parse(app_py).body
+        if isinstance(n, ast.ImportFrom) and n.module == "ai.documents.confirmation_payloads"
+        for a in n.names if (a.asname or a.name) == a.name
+    }
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
     confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
@@ -1194,7 +1201,11 @@ def main() -> int:
         and "def _ai_record_document_attempt" in app_py
         and "def _ai_update_document_job" in app_py
         and "def _ai_mark_document_job_draft_created" in app_py
-        and "def _ai_document_job_confirmation_payload" in app_py
+        and "def _ai_document_job_confirmation_payload" in confirmation_payloads
+        and {"_ai_document_job_confirmation_payload", "_ai_confirmation_payload", "_ai_context_purchase_order_id"}
+        <= payload_functions & payload_imports
+        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload" in app_py
+        and "_ai_document_job_confirmation_payload(job)" in job_routes
         and "_ai_record_document_job(" in function_body(app_py, '_ai_create_draft_from_extracted')
         and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')
         and 'ai_document_jobs.html' in job_routes

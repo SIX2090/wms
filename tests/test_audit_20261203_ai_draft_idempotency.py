@@ -41,8 +41,16 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
     app_src = APP_PY.read_text(encoding='utf-8')
     tree = ast.parse(app_src)
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    key_name = '_ai_draft_identity_extra'
+    keys = ast.parse((APP_DIR / 'ai/documents/draft_keys.py').read_bytes())
+    assert [n.name for n in keys.body if isinstance(n, ast.FunctionDef) and n.name == key_name] == [key_name]
+    assert key_name not in funcs
+    assert any(
+        isinstance(n, ast.ImportFrom) and n.module == 'ai.documents.draft_keys'
+        and any(a.name == key_name and (a.asname or a.name) == key_name for a in n.names)
+        for n in tree.body
+    )
     for name in (
-        '_ai_draft_identity_extra',
         '_ai_commit_draft_with_idempotency',
         '_ai_find_completed_draft_by_external_message_id',
         '_ai_find_same_content_draft',
