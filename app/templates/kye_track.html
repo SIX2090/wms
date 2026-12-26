@@ -84,8 +84,11 @@
               {% if recoverable(order) %}
                 <div class="small text-danger">请先核实，勿重复下单</div>
                 <button type="button" class="btn btn-sm btn-outline-danger" data-verify="{{ url_for('sales_logistics_verify',kind='booking' if order.shipment_id else 'dispatch',id=order.record_id) }}"
+                  {% if order.waybill or show_price %}data-proof="{{ url_for('sales_logistics_proof',kind='booking' if order.shipment_id else 'dispatch',id=order.record_id) }}"{% endif %}
                   data-order="{{ order.order_no }}" data-state="{{ order.state }}" data-bill="{{ order.waybill or '' }}"
                   data-info="{{ order.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ operators.get(order.operator_id,'原操作员') }}">核实结果</button>
+              {% elif order.state == '下单失败' and item.get('_not_sent') == 'token' %}
+                <div class="small text-danger text-wrap">授权未成功，预约未发给跨越。请核对配置后重新寄件。</div>
               {% elif order.state == '发送中' %}<div>请稍后刷新，勿重下</div>
               {% elif order.state == '单号冲突' %}<div class="text-danger">平台返回 {{ item.get('_response', {}).get('bill') or '待核' }}，请核对双方记录</div>{% endif %}</td>
             <td>{% if order.waybill and order.state in ['已下单','人工核实'] %}<button type="button" class="btn btn-link p-0" data-track="{{ order.waybill }}">{{ order.waybill }}</button>{% else %}{{ order.waybill or '—' }}{% endif %}</td>
@@ -150,10 +153,15 @@
 <dialog id="verifyBooking" class="border rounded shadow p-3" style="width:min(510px,94vw);margin:auto">
   <h3 class="h5">核实跨越预约</h3>
   <p class="text-break" style="white-space:pre-line"></p>
+  <div class="border rounded bg-light p-2 mb-2">
+    <div role="status" class="fw-semibold text-break" data-proof-status></div>
+    <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-proof-retry hidden>重新查询跨越凭证</button>
+  </div>
   <div id="verifyWarning" class="text-danger mb-2">超时、无记录、查询被拒或调价未决不能认定失败。此处只登记核实结果，不派车、不确认调价。</div>
   <form class="d-grid gap-2" method="dialog" aria-describedby="verifyWarning">
     <label>核实依据<select name="evidence" class="form-select" required>
-      <option value="">请选择外部凭证</option><option value="carrier">跨越平台原订单详情</option><option value="service">跨越客服明确答复</option>
+      <option value="">请选择核实依据</option><option value="online" hidden disabled>跨越在线运输凭证</option>
+      <option value="carrier">跨越平台原订单详情</option><option value="service">跨越客服明确答复</option>
     </select></label>
     <label>处理结果<select name="outcome" class="form-select" required>
       <option value="">未确定，请暂不处理</option><option value="effective">原订单已生效</option><option value="rejected">已明确失败且无有效预约</option>
