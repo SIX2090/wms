@@ -220,6 +220,13 @@ def _shift_month_start(month_start, offset):
     return date(year, month, 1)
 
 
+def _iter_month_starts(start_month, end_month):
+    current = start_month
+    while current <= end_month:
+        yield current
+        current = _shift_month_start(current, 1)
+
+
 def _month_end(value):
     return _shift_month_start(_month_start(value), 1) - timedelta(days=1)
 

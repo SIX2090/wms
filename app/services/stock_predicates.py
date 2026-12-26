@@ -6,6 +6,7 @@ from sqlalchemy import false
 from core.settings import inventory_alert_enabled
 from db import db
 from models import Material, StockTransaction
+from services.report_filters import _safe_float
 from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES
 from services.stock_primitives import resolve_request_warehouse
 
@@ -42,6 +43,16 @@ _OUTBOUND_TXN_TYPES = ('out', 'transfer_out', 'adjustment_out', 'after_sale_out'
 
 
 _OPENING_TXN_TYPES = ('opening', 'opening_stock')
+
+
+def _is_inbound_transaction(transaction_type, quantity):
+    if transaction_type in _OPENING_TXN_TYPES:
+        return None
+    if transaction_type in _INBOUND_TXN_TYPES:
+        return True
+    if transaction_type in _OUTBOUND_TXN_TYPES:
+        return False
+    return _safe_float(quantity) >= 0
 
 
 def _outbound_txn_condition():

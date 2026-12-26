@@ -2286,13 +2286,7 @@ register_unit_supplier_import_routes(app)
 
 
 # no-test:reason=共享文件大小格式化辅助函数（纯展示逻辑），由 backup/wechat_share 路由测试间接覆盖
-def format_file_size(size):
-    """格式化文件大小"""
-    for unit in ['B', 'KB', 'MB', 'GB']:
-        if size < 1024:
-            return f"{size:.2f} {unit}"
-        size /= 1024
-    return f"{size:.2f} TB"
+from utils import format_file_size
 
 
 MAX_LOGIN_FAILURES = 5
@@ -16787,28 +16781,12 @@ def _build_ledger_report(filters):
 
 from services.warehouse_monthly_report import _month_start
 
-from services.warehouse_monthly_report import _month_end
+# 保留原模块级名称，兼容按月迭代和历史流水方向判断入口。
+from services.stock_predicates import _is_inbound_transaction
+from services.warehouse_monthly_report import (
+    WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES, _iter_month_starts, _month_end, _monthly_txn_price_map,
+)
 
-def _iter_month_starts(start_month, end_month):
-    current = start_month
-    while current <= end_month:
-        yield current
-        current = _shift_month_start(current, 1)
-
-def _is_inbound_transaction(transaction_type, quantity):
-    if transaction_type in ('opening', 'opening_stock'):
-        return None
-    if transaction_type in ('in', 'transfer_in', 'adjustment_in', 'check_in'):
-        return True
-    if transaction_type in ('out', 'transfer_out', 'adjustment_out', 'after_sale_out', 'check_out'):
-        return False
-    return _safe_float(quantity) >= 0
-
-
-from services.warehouse_monthly_report import WAREHOUSE_MONTHLY_PRICED_REFERENCE_TYPES
-
-
-from services.warehouse_monthly_report import _monthly_txn_price_map
 
 def _build_warehouse_monthly_report(filters):
     from services.warehouse_monthly_report import build_warehouse_monthly_report

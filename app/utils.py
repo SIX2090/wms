@@ -24,6 +24,15 @@ from db import db
 
 
 # ==================== 数值处理 ====================
+def format_file_size(size):
+    """格式化文件大小"""
+    for unit in ['B', 'KB', 'MB', 'GB']:
+        if size < 1024:
+            return f"{size:.2f} {unit}"
+        size /= 1024
+    return f"{size:.2f} TB"
+
+
 def format_quantity(value, min_decimals=0):
     """Read-only quantity display: up to four decimals, optional minimum precision.
 

@@ -167,3 +167,30 @@ def test_document_setting_entrypoints(monkeypatch):
         number, error = wms.resolve_document_batch_no(' N ', previous='O')
         assert (number, error) == (('N', None) if enabled else
                                    (None, '批次管理已停用，请清空批次号或先在系统设置中启用'))
+
+
+def test_format_file_size():
+    from utils import format_file_size
+    assert wms.format_file_size is format_file_size
+    assert [format_file_size(v) for v in (0, 1023, 1024, 1536, 1024**4)] == [
+        '0.00 B', '1023.00 B', '1.00 KB', '1.50 KB', '1.00 TB']
+
+
+def test_iter_month_starts():
+    import inspect
+    start, end = date(2025, 12, 1), date(2026, 2, 1)
+    months = wms._iter_month_starts(start, end)
+    assert inspect.isgenerator(months)
+    assert list(months) == [start, date(2026, 1, 1), end]
+    assert list(wms._iter_month_starts(end, start)) == []
+
+
+def test_is_inbound_transaction():
+    classify = wms._is_inbound_transaction
+    assert classify('opening', -1) is classify('opening_stock', 1) is None
+    for kind in ('in', 'transfer_in', 'adjustment_in', 'check_in'):
+        assert classify(kind, -1) is True
+    for kind in ('out', 'transfer_out', 'adjustment_out', 'after_sale_out', 'check_out'):
+        assert classify(kind, 1) is False
+    assert classify(None, '-1') is False
+    assert classify('unknown', None) is True
