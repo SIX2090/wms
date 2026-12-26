@@ -283,8 +283,8 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-document.addEventListener('DOMContentLoaded', function () {
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
+(window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function () {
     const link = document.getElementById('salesListExport');
     const form = document.getElementById('salesListFilters');
     const wh = document.getElementById('salesListWarehouse');
@@ -302,7 +302,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 
-document.addEventListener('DOMContentLoaded', function() {
+(window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     // SM-P6-03-2: 可调整列宽表格
     if (typeof setupResizableTable === 'function') {
         setupResizableTable({

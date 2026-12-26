@@ -140,7 +140,7 @@
         }
     }
 
-    document.addEventListener('keydown', function (event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('keydown', function (event) {
         if (!activeDialog || !activeDialog.isConnected) return;
         const dialog = activeDialog;
         if (event.key === 'Escape') {
@@ -158,23 +158,23 @@
             }
         }
     }, true);
-    document.addEventListener('focusin', function (event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('focusin', function (event) {
         if (activeDialog && activeDialog.isConnected && !activeDialog.contains(event.target)) {
             const first = dialogControls(activeDialog)[0];
             if (first) first.focus();
         } else if (!activeDialog && event.target !== document.body) lastOutsideFocus = event.target;
     });
-    document.addEventListener('show.bs.modal', function (event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('show.bs.modal', function (event) {
         dialogOpeners.set(event.target, event.relatedTarget || document.activeElement);
     });
-    document.addEventListener('shown.bs.modal', function (event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('shown.bs.modal', function (event) {
         refresh();
         const input = dialogControls(event.target).find(function (item) {
             return item.matches('input:not([readonly]),select,textarea:not([readonly])');
         });
         if (input) input.focus();
     });
-    document.addEventListener('hidden.bs.modal', function (event) { returnFocus(event.target); });
+    (window.WmsSheet?.events(document) || document).addEventListener('hidden.bs.modal', function (event) { returnFocus(event.target); });
 
     window.WmsFormAccessibility = {openPasteDialog: openPasteDialog};
     function initialize() {
@@ -184,6 +184,6 @@
             attributes: true, attributeFilter: ['class', 'hidden']
         });
     }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize);
+    if (document.readyState === 'loading') (window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', initialize);
     else initialize();
 })();

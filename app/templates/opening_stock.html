@@ -298,6 +298,7 @@
 }</script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 const openingConfig = JSON.parse(document.getElementById('openingConfigData').textContent);
+{
 // ARCH-OS-DOC-01：当前正在编辑的单据上下文（由后端注入）。
 // null/undefined 表示"新建"（保存时后端取号建单）；有 id 表示编辑已存在的某张单。
 window.__OPENING_DOC__ = openingConfig.doc;
@@ -315,6 +316,19 @@ const GRID_COLSPAN = LOCATION_ENABLED ? 12 : 11;
 const existingRows = openingConfig.rows.map(row => ({
     ...row, warehouse_name: row.warehouse_name || '', spec: row.spec || '', unit: row.unit || ''
 }));
+// 首次进入和同页翻单都显式交给外部控制器，离开期初单时释放本次数据。
+const bindings = {warehouseCodeById, warehouseOptions, LOCATION_ENABLED, GRID_COLSPAN, existingRows};
+Object.assign(window, bindings);
+window.WmsSheet?.signal.addEventListener('abort', () => {
+    delete window.warehouseCodeById;
+    delete window.warehouseOptions;
+    delete window.LOCATION_ENABLED;
+    delete window.GRID_COLSPAN;
+    delete window.existingRows;
+    delete window.__OPENING_DOC__;
+    delete window.openingShowPrices;
+}, {once:true});
+}
 
 
 </script>

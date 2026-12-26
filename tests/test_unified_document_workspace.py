@@ -87,6 +87,41 @@ def test_edit_draft_keeps_id_stock_and_version_guard(query_case):
     assert draft.remark == '原单编辑测试' and material.stock == stock
 
 
+def test_document_lookup_turns_use_the_existing_workspace(query_case):
+    from models import Contract
+    client, user = query_case[:2]
+    contract = Contract(contract_no='ONE-CONTRACT', project_name='合成单页验证')
+    w.db.session.add(contract)
+    w.db.session.commit()
+    headers = {'X-WMS-Sheet': 'a7be9322d551', 'Accept': 'text/html'}
+    for path in (
+        '/transfer', '/check', '/adjustment', '/opening_stock/list', '/requisition', '/bom',
+        '/in_order?type=purchase_in', '/in_order?type=product', '/sales/returns/new?review=1',
+        '/out_order?type=requisition', '/out_order?type=purchase_return', '/out_order?type=sale',
+        '/other_in_order', '/other_out_order', '/after_sale_out', '/purchase_order', '/purchase_request',
+        '/sales', '/sales/quotes', '/sales/shipments', '/sales/outbound', '/sales/outbound_selection',
+        '/sales/shipments/kye/booking', '/sales/shipments/kye/track', '/work_order', '/mrp',
+        '/subcontract', '/subcontract_issue', '/subcontract_receive', '/subcontract/issue', '/subcontract/receive',
+        f'/contract/{contract.id}/project-bom', f'/contract/{contract.id}/project-bom/workbench',
+    ):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200, path
+        doc = BeautifulSoup(response.data, 'html.parser')
+        assert not doc.select('#tabWorkspace, #wmsDocumentPage, #wmsDocumentBody, iframe'), path
+        assert len(doc.select('#wmsLookupBody')) == 1, path
+        assert doc.select_one('#wmsLookupPage')['data-sheet-owner'] == str(user.id)
+        assert doc.select_one('#wmsLookupPage')['data-sheet-token'] == headers['X-WMS-Sheet']
+        if path.startswith('/in_order'):
+            assert doc.select_one('#wmsLookupBody #receiptPreview #receiptSheets')
+        for script in doc.select('script'):
+            marker = script.previous_sibling
+            if script.get('type') == 'application/json':
+                assert marker != 'controller:' + headers['X-WMS-Sheet'], path
+            if script.find_parent(id='wmsLookupBody') or script.find_previous(id='sheetModules') and not script.find_previous(id='sheetModulesEnd'):
+                if script.get('type') != 'application/json':
+                    assert isinstance(marker, Comment) and marker == 'controller:' + headers['X-WMS-Sheet'], path
+
+
 def test_sheet_turn_returns_only_current_authorized_controls(query_case):
     client, user = query_case[:2]
     out = outbound(query_case, 'SHEET-DRAFT', '领料单', state='pending')

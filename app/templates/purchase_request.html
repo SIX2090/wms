@@ -229,7 +229,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 
 
 

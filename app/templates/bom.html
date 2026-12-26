@@ -188,7 +188,7 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 async function performBomAction(button) {
   const action = button.dataset.bomAction;
   const titles = {delete:'删除此BOM', calculate_cost:'按当前物料单价重算成本', create_requisition:'生成领料草稿'};

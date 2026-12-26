@@ -194,7 +194,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 initCheckAll('adjustmentTable');
 
 // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07 / R6）

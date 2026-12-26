@@ -37,14 +37,14 @@
         });
     }
 
-    document.addEventListener('scroll', function () {
+    (window.WmsSheet?.events(document) || document).addEventListener('scroll', function () {
         if (!pending) {
             pending = true;
             requestAnimationFrame(save);
         }
     }, true);
-    window.addEventListener('pagehide', save);
-    window.addEventListener('pageshow', function (event) {
+    (window.WmsSheet?.events(window) || window).addEventListener('pagehide', save);
+    (window.WmsSheet?.events(window) || window).addEventListener('pageshow', function (event) {
         if (event.persisted) restore();
     });
     const navigation = performance.getEntriesByType('navigation')[0];

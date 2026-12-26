@@ -10,7 +10,8 @@
     const existing = form.dataset.existing === '1';
     let sources = [], pending, busy = false, dirty = false;
     form.oninput = () => { dirty = true; };
-    window.addEventListener('beforeunload', event => {
+    window.WmsLookupGuard = {dirty:()=>dirty, busy:()=>busy};
+    (window.WmsSheet?.events(window) || window).addEventListener('beforeunload', event => {
         if (dirty) { event.preventDefault(); event.returnValue = ''; }
     });
     if (!existing) {
@@ -123,6 +124,8 @@
                 return;
             }
             dirty = false;
+            busy = false;
+            if (window.WmsWorkspace?.open(result.url,'replace')) return;
             window.location.assign(result.url);
         } catch (err) {
             notice.textContent = err.message || '请先到查件核对，勿重复预约。';

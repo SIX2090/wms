@@ -278,7 +278,7 @@
 
 {% endblock %}
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 let selectable = new Map();
 let selectableQueryVersion = 0;
 const showSelectionPrice = document.getElementById('itemsBody').dataset.showPrice === '1';
@@ -501,7 +501,7 @@ async function createSelectedOutbound() {
 document.getElementById('searchFilter').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') loadSelectable();
 });
-window.addEventListener?.('wms:refresh-selection', function() {
+(window.WmsSheet?.events(window) || window).addEventListener?.('wms:refresh-selection', function() {
     if (!createSelectedOutbound.pending && !document.querySelector('.select-row:checked')) loadSelectable();
 });
 window.submitForm = function() { createSelectedOutbound(); };

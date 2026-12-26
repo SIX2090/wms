@@ -159,6 +159,6 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if can_write and show_price %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
-<script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
+{% if can_write and show_price %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
 {% endblock %}

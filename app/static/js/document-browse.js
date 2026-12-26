@@ -28,7 +28,7 @@
         // Keep the original href/target for explicit new tabs and linked documents.
         const list = path === '/opening_stock/list' ? 'opening_stock' : path.slice(1);
         const family = routes[list] || list;
-        if (extra[family] === path || WMS_ACTION_MODULES[family]?.navigator) {
+        if (!window.WmsWorkspace && (extra[family] === path || WMS_ACTION_MODULES[family]?.navigator)) {
             document.addEventListener?.('click', event => {
                 if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
                     event.shiftKey || event.altKey) return;
@@ -49,7 +49,9 @@
                 const url = path.replace('/subcontract/', '/subcontract_') + '?mode=new';
                 entry.removeAttribute('data-bs-toggle');
                 entry.removeAttribute('data-bs-target');
-                entry.addEventListener('click', () => location.assign(navigationUrl(url)));
+                entry.addEventListener('click', () => {
+                    if (!window.WmsWorkspace?.open(url)) location.assign(navigationUrl(url));
+                });
             }
         }
         return;
@@ -94,7 +96,8 @@
     function sourceList() {
         if (!current || params.get('nav_new')) return null;
         const trail = history.state?.wmsReturn?.trail || [];
-        return listAddress(params.get('from_list')) || listAddress(trail[trail.length - 1]) ||
+        return listAddress(params.get('from_list')) || listAddress(window.WmsWorkspace?.source?.()) ||
+            listAddress(trail[trail.length - 1]) ||
             listAddress(document.referrer);
     }
     function business() {
@@ -102,6 +105,14 @@
         if (match[1] === 'other_in_order') return '其他入库';
         if (match[1] === 'other_out_order') return '其他出库';
         return getDocumentBusinessType(mod);
+    }
+    function lookup() {
+        const source = sourceList();
+        if (source) return source.pathname + source.search;
+        if (!movement) return root;
+        const type = {'采购入库':'purchase_in','产品入库':'product','销售退货入库':'sales_return',
+            '其他入库':'other_in','领料单':'requisition','其他出库':'other_out','销售出库':'sale','采购退货出库':'purchase_return'};
+        return root + '?type=' + (type[business()] || (key === 'in_order' ? 'purchase_in' : 'requisition'));
     }
     function query(search, page) {
         const source = sourceList();
@@ -228,7 +239,7 @@
         const target = preserveEmbeddedUrl(url);
         return window.WmsMobileUrl?.(target) || target;
     }
-    async function switchSheet(url, abandon = false, savedRecord = false) {
+    async function switchSheet(url, abandon = false, savedRecord = false, how = 'replace') {
         if (turning) return;
         const target = navigationUrl(url);
         const body = document.getElementById?.('wmsDocumentBody');
@@ -245,10 +256,14 @@
         ++generation;
         let committed = false;
         try {
-            await WmsSheet.turn(target,key,() => {
+            const workspace = window.WmsWorkspace;
+            const next = workspace?.match(target);
+            const commit = () => {
                 if (abandon) discard();
                 committed = true;
-            });
+            };
+            if (next) await workspace.turn(target,next,commit,how);
+            else await WmsSheet.turn(target,key,commit);
         } catch (error) {
             if (committed || savedRecord) {
                 // Never leave a half-mounted form or an already saved draft available for resubmission.
@@ -264,9 +279,9 @@
             turning = false;
         }
     }
-    function move(url) {
+    function move(url,how) {
         if (window.WmsSheet?.writing) return showToast('请等待当前操作完成','warning');
-        if (!turning) confirmLeave(abandon => switchSheet(url,abandon));
+        if (!turning) confirmLeave(abandon => switchSheet(url,abandon,false,how));
     }
     function creationPath() {
         if (legacyForm || ['inventory_check','production_requisition'].includes(match[1])) return mod.addUrl;
@@ -663,6 +678,7 @@
         discard();
         if (target.pathname !== root && !target.pathname.startsWith(root + '/') &&
             !['/other_in_order/add','/other_out_order/add','/sales/returns/new'].includes(target.pathname)) {
+            if (window.WmsWorkspace?.match(target.href)) return switchSheet(target.pathname + target.search,false,true,'follow');
             leaving = true;
             location.assign(navigationUrl(target.pathname + target.search));
             return;
@@ -698,7 +714,7 @@
     function newOther() {
         if (movement) move('/other_' + key + '/add');
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard};
+    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

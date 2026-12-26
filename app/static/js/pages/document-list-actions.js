@@ -42,7 +42,7 @@
         "after-sale-out-deleteOrder": function(node) { var id = orderId(node); if (id) deleteOrder(id); },
         "after-sale-out-revertOrder": function(node) { var id = orderId(node); if (id) revertOrder(id); }
     };
-    document.addEventListener('click', function(event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('click', function(event) {
         if (!event.target.closest) return;
         var node = event.target.closest('[data-document-list-action]');
         if (!node || node.disabled) return;
@@ -51,14 +51,14 @@
         event.preventDefault();
         actions[name](node);
     });
-    document.addEventListener('change', function(event) {
+    (window.WmsSheet?.events(document) || document).addEventListener('change', function(event) {
         var node = event.target;
         var action = node.getAttribute && node.getAttribute('data-document-list-change');
         if (action === 'page-size') changePerPage(node.value);
         else if (action === 'import' && node.form) submitDocumentImport(node.form.id, node.id);
         else if (action === 'select-all') toggleAll();
     });
-    document.addEventListener('DOMContentLoaded', function() {
+    (window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
         // flatpickr hides the original date input; point its label at the usable one.
         document.querySelectorAll('input[id]').forEach(function(input) {
             var visible = input._flatpickr && input._flatpickr.altInput;

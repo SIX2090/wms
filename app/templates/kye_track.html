@@ -126,6 +126,6 @@
 {% endblock %}
 {% block extra_js %}
 {% for name in ['shipment-sources','kye-details','kye-track','kye-bills'] %}
-<script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
 {% endfor %}
 {% endblock %}

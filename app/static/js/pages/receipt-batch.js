@@ -10,7 +10,7 @@
     const dialog = byId('receiptPreview');
     const print = byId('receiptPrint');
     const retry = byId('receiptRetry');
-    const frame = byId('receiptSheets');
+    let frame;
     const picked = new Set();
     try {
         JSON.parse(sessionStorage.getItem(key) || '[]').forEach(id => picked.add(String(id)));
@@ -69,7 +69,7 @@
         retry.disabled = !failed.length;
         print.disabled = !!failed.length;
     }
-    dialog.onclose = () => { ++generation; };
+    dialog.onclose = () => { ++generation; frame?.remove(); };
     byId('receiptClose').onclick = () => dialog.close();
     retry.onclick = loadFailed;
     print.onclick = () => {
@@ -88,6 +88,10 @@
             }
             total = ids.length;
             pending = data.documents;
+            frame = document.createElement('iframe');
+            frame.title = '入库单批量预览';
+            frame.style.cssText = 'width:100%;height:68vh';
+            byId('receiptSheets').replaceChildren(frame);
             dialog.showModal();
             print.textContent = '打印全部';
             byId('receiptProgress').textContent = '正在准备 ' + total + ' 张预览';

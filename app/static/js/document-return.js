@@ -30,7 +30,7 @@
     ]);
     function businessPage(path) {
         const module = path.slice(1).replace(/\/(?:add|new|list|\d+(?:\/(?:edit|push|amend|equipment))?)$/, '');
-        return modules.has(module) || entries.has(path) || /^\/report\/view\/[a-z_]+$/.test(path) ||
+        return modules.has(module) || entries.has(path) || window.WmsWorkspace?.match(path) || /^\/report\/view\/[a-z_]+$/.test(path) ||
             /^\/contract\/\d+\/project-bom(?:\/workbench)?$/.test(path);
     }
 
@@ -60,10 +60,8 @@
             tabs.open(url, title);
             const dest = tabs.getActiveFrame();
             if (!origin || !detail || !source || sourceFrame?.contentWindow !== sourceWindow ||
-                !dest || dest === sourceFrame || address(tabs.getActiveContext()?.url) !== detail ||
-                sourceFrame.wmsReturnSource?.url === detail) return;
-            if (dest.wmsReturn?.url === detail) dest.wmsReturn.trail = [origin];
-            dest.wmsReturnSource = {
+                !dest || dest === sourceFrame || sourceFrame.wmsReturnSource?.url === detail) return;
+            const caller = {
                 detail, url: origin,
                 activate() {
                     if (!sourceFrame.isConnected || sourceFrame.contentWindow !== sourceWindow ||
@@ -72,6 +70,17 @@
                     return true;
                 }
             };
+            function attach() {
+                if (address(dest.wmsReturn?.url) === detail) dest.wmsReturn.trail = [origin];
+                dest.wmsReturnSource = caller;
+            }
+            if (address(tabs.getActiveContext()?.url) === detail) attach();
+            else if (window.WmsWorkspace?.match(detail)) {
+                // The existing tab still shows the previous address until the turn commits.
+                dest.addEventListener('wms:sheet-changed', () => {
+                    if (address(dest.contentWindow.location.href) === detail) attach();
+                }, {once:true});
+            }
         };
     }
 
@@ -172,10 +181,15 @@
 
     // First/previous/next/last and document search replace the current detail.
     window.WmsDocumentReturn = {
+        hasSource: () => !!target(),
+        clearSource() {
+            if (frame) frame.wmsReturnSource = null;
+            state.trail = trail = [];
+        },
         changed() {
             const next = address(location.href);
             if (!next) return;
-            if (originTab?.detail === current) originTab.detail = next;
+            if (frame?.wmsReturnSource?.detail === current) frame.wmsReturnSource.detail = next;
             current = state.url = next;
             history.replaceState({...history.state,wmsReturn:state}, '');
         },

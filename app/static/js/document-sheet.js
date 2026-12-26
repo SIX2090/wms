@@ -76,15 +76,18 @@
     // Only start controllers explicitly marked by a matching server response.
     // Never evaluate user-entered HTML, scripts in a table cell, or a login page.
     function controller(node, token) {
+        if (node.type === 'application/json') return false;
         const mark = node.previousSibling;
         return mark?.nodeType === Node.COMMENT_NODE && mark.data === 'controller:' + token;
     }
-    function library(src) {
+    function library(src,source) {
         const url = new URL(src,location.href);
         if (url.origin !== location.origin || !/^\/static\/(js|cdn)\//.test(url.pathname)) throw Error('无效的单据组件');
-        if (modules.has(url.pathname) && !reload.test(url.pathname)) return;
+        const listController = /\/(?:pages\/(?:document-list-scroll|document-form-accessibility|receipt-batch|in-order-list|out-order-list|after-sale-out-list|document-list-actions|kye-[a-z-]+|shipment-receipts|project-bom|project-bom-workbench)|requisition-bom)\.js$/;
+        if (modules.has(url.pathname) && !reload.test(url.pathname) && !listController.test(url.pathname)) return;
         return new Promise((resolve,reject) => {
             const script = document.createElement('script');
+            Object.assign(script.dataset,source.dataset);
             script.src = url.href;
             script.onload = () => { modules.add(url.pathname); script.remove(); resolve(); };
             script.onerror = () => { script.remove(); reject(Error('单据组件加载失败，请刷新重试')); };
@@ -94,7 +97,7 @@
     async function start(scripts) {
         for (const script of scripts) {
             if (script.src) {
-                await library(script.getAttribute('src'));
+                await library(script.getAttribute('src'),script);
             } else {
                 const node = document.createElement('script');
                 // A fresh lexical scope for each set of page constants.
@@ -145,12 +148,18 @@
         const response = await WMS.api.getResponse(url.pathname + url.search,{
             cache:'no-store', headers:{'X-WMS-Sheet':token,Accept:'text/html'}
         });
-        if (response.redirected || !response.headers.get('content-type')?.includes('text/html')) {
+        const received = response.url && new URL(response.url);
+        if (response.ok === false || response.redirected ||
+            (received && (received.origin !== url.origin || received.pathname !== url.pathname || received.search !== url.search)) ||
+            !response.headers.get('content-type')?.includes('text/html')) {
             throw Error('单据状态或登录信息已变化，请刷新后重试');
         }
         const doc = new DOMParser().parseFromString(await response.text(),'text/html');
-        const page = get('wmsDocumentPage'), incoming = get('wmsDocumentPage',doc);
-        const body = get('wmsDocumentBody'), fresh = get('wmsDocumentBody',doc);
+        const page = get('wmsDocumentPage') || get('wmsLookupPage');
+        const incoming = get('wmsDocumentPage',doc) || get('wmsLookupPage',doc);
+        const body = get('wmsDocumentBody') || get('wmsLookupBody');
+        const fresh = get('wmsDocumentBody',doc) || get('wmsLookupBody',doc);
+        const lookup = incoming?.id === 'wmsLookupPage';
         if (!fresh || !incoming || incoming.dataset.sheetToken !== token || !incoming.dataset.sheetOwner ||
             incoming.dataset.sheetOwner !== page.dataset.sheetOwner || incoming.dataset.role !== page.dataset.role ||
             !get('sheetModulesEnd',doc)) throw Error('无法载入当前账号的单据，请重新登录或刷新');
@@ -165,10 +174,16 @@
         if (!nextRevision) throw Error('缺少单据版本，已保留原单');
         const current = document.querySelector(revision);
         document.querySelectorAll('script[src]').forEach(s=>modules.add(new URL(s.src).pathname));
-        prepare(fresh, key, incoming);
+        if (!lookup) prepare(fresh, key, incoming);
         fresh.dataset.sheet = key;
+        const kind = (header,section) => header.dataset.kind || section.querySelector('[name="business_type"]')?.value || '';
+        const same = !lookup && (!body.dataset.sheet || body.dataset.sheet === key) &&
+            (!['in_order','out_order'].includes(key) || kind(page,body) === kind(incoming,fresh)) &&
+            page.id !== 'wmsLookupPage';
         beforeCommit();
         unload(body);
+        window.WmsDocumentBrowse = null;
+        window.WmsLookupGuard = null;
         attributes(current,nextRevision);
         get('wmsDocumentMenu')?.remove();
         const menu = get('wmsDocumentMenu',doc);
@@ -177,10 +192,12 @@
         for (const node of extras) if (node.matches('script[type="application/json"]')) get('sheetModulesEnd').before(node);
         for (const node of scripts) node.remove();
         document.body.className = doc.body.className;
+        document.body.toggleAttribute?.('data-wms-field-settings-adapter-only',
+            doc.body.hasAttribute?.('data-wms-field-settings-adapter-only'));
         document.documentElement.dataset.batchManagement = doc.documentElement.dataset.batchManagement;
         const bar = page.querySelector('.wms-turn-bar');
         const position = get('wmsTurnPosition');
-        if (bar && position) {
+        if (same && bar && position) {
             position.dataset.rebind = '1';
             position.textContent = '正在载入';
             incoming.querySelector('.wms-turn-bar').replaceWith(bar);
@@ -189,13 +206,14 @@
         attributes(page,incoming);
         page.replaceChildren(...incoming.childNodes);
         page.inert = true;
-        for (const selector of ['[data-sheet-fields]','[data-sheet-lines]','[data-sheet-form]']) {
+        if (same) for (const selector of ['[data-sheet-fields]','[data-sheet-lines]','[data-sheet-form]']) {
             retain(body.querySelector(selector),fresh.querySelector(selector));
         }
         attributes(body,fresh);
         body.replaceChildren(...fresh.childNodes);
         body.inert = true;
         history.replaceState(history.state,'',url.pathname + url.search);
+        if (doc.title) document.title = doc.title;
         window.WmsDocumentReturn?.changed?.();
         ready = [];
         try {
@@ -211,12 +229,14 @@
             window.initFlatpickrDates?.(body);
             window.WmsFieldSettings?.refresh();
             window.WmsFillDown?.refresh?.();
-            window.WmsMountDocument();
+            if (!lookup || key.startsWith('subcontract')) window.WmsMountDocument();
+            document.dispatchEvent?.(new Event('wms:sheet-changed'));
             window.frameElement?.dispatchEvent(new Event('wms:sheet-changed'));
             body.scrollTop = 0;
             window.scrollTo(0,0);
         } finally {
             ready = null;
+            body.inert = page.inert = false;
         }
         return true;
     }

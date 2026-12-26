@@ -1,0 +1,174 @@
+/* The outer shell owns one document tab. The tab owns one live sheet or lookup. */
+(function () {
+    'use strict';
+    const regular = /^\/(adjustment|after_sale_out|bom|check|in_order|opening_stock|out_order|purchase_order|purchase_request|requisition|sales|transfer|work_order)(?:\/(add|\d+)(\/edit)?)?$/;
+    const aliases = {inventory_check:'check', production_requisition:'requisition',
+        other_in_order:'in_order', other_out_order:'out_order', 'sales/returns':'in_order',
+        'sales/quotes':'sales_quote', 'sales/shipments':'sales_shipment',
+        'subcontract/issue':'subcontract_issue', 'subcontract/receive':'subcontract_receive'};
+    function match(raw) {
+        if (!raw) return null;
+        let url;
+        try { url = new URL(raw, location.origin); } catch (_) { return null; }
+        if (url.origin !== location.origin || url.username || url.password ||
+            [...url.searchParams.keys()].some(k => /token|signature|password|secret|^sig$|^export$|^download$/i.test(k))) return null;
+        const path = url.pathname;
+        const parts = regular.exec(path);
+        if (parts) {
+            if (parts[3] && (parts[2] === 'add' || !['sales','after_sale_out','purchase_order','purchase_request'].includes(parts[1]))) return null;
+            return parts[1];
+        }
+        if (path === '/opening_stock/list') return 'opening_stock';
+        if (path === '/sales/returns/new') return 'in_order';
+        if (path === '/sales/outbound' || path === '/sales/outbound_selection') return 'out_order';
+        if (/^\/sales\/shipments\/(?:\d+\/)?kye\/booking$/.test(path) || path === '/sales/shipments/kye/track') return 'sales_shipment';
+        if (/^\/contract\/\d+\/project-bom(?:\/workbench)?$/.test(path)) return 'project_bom';
+        const other = /^\/(inventory_check|production_requisition|other_in_order|other_out_order)(?:\/add)?$/.exec(path) ||
+            /^\/(sales\/quotes|sales\/shipments)(?:\/(?:new|\d+))?$/.exec(path) ||
+            /^\/(mrp|subcontract(?:[_/](?:issue|receive))?)(?:\/\d+)?$/.exec(path);
+        return other ? aliases[other[1]] || other[1] : null;
+    }
+
+    function menuUrl(raw) {
+        const url = new URL(raw, location.origin);
+        if (url.pathname === '/sales/returns/new') return '/in_order?type=sales_return';
+        if (url.pathname === '/out_order/add' && !url.search) return '/out_order?type=requisition';
+        if (url.pathname === '/in_order/add' && !url.search) return '/in_order?type=purchase_in';
+        return url.pathname.replace(/\/add$/, '') + url.search;
+    }
+
+    const trail = [];
+    const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
+    function snapshot() {
+        const scope = document.getElementById('wmsLookupBody') || document.getElementById('wmsDocumentBody');
+        return {url:location.pathname + location.search + location.hash, x:window.scrollX, y:window.scrollY,
+            focus:document.activeElement?.closest?.('a[href]')?.href,
+            expanded:[...scope.querySelectorAll('details[open],.collapse.show')].map(el=>el.id).filter(Boolean),
+            offsets:[...scope.querySelectorAll('.table-responsive,.table-responsive-wrapper,.card-body')].map(el=>[el.scrollLeft,el.scrollTop]),
+            outer:document.querySelector('.main-content,.embedded-content')?.scrollTop};
+    }
+    function restore(point) {
+        const scope = document.getElementById('wmsLookupBody') || document.getElementById('wmsDocumentBody');
+        for (const id of point.expanded) {
+            const el = document.getElementById(id);
+            if (el && scope.contains(el)) {
+                if (el.tagName === 'DETAILS') el.open = true;
+                else window.bootstrap?.Collapse.getOrCreateInstance(el,{toggle:false}).show();
+            }
+        }
+        const link = [...scope.querySelectorAll('a[href]')].find(el=>el.href === point.focus);
+        link?.closest('tr')?.classList.add('table-active');
+        link?.focus({preventScroll:true});
+        scope.querySelectorAll('.table-responsive,.table-responsive-wrapper,.card-body').forEach((el,i)=>{
+            if (point.offsets[i]) el.scrollTo(...point.offsets[i]);
+        });
+        const outer = document.querySelector('.main-content,.embedded-content');
+        if (outer) outer.scrollTop = point.outer || 0;
+        window.scrollTo(point.x,point.y);
+    }
+
+    let loading = false;
+    async function turn(url, key, beforeCommit, how) {
+        if (loading) return;
+        loading = true;
+        const point = snapshot();
+        const previous = trail.at(-1);
+        try {
+            await window.WmsSheet.turn(url,key,()=>{
+                beforeCommit();
+                if (how === 'back') trail.pop();
+                else if (how === 'follow' && point.url !== url) {
+                    trail.push(point);
+                    if (trail.length > 32) trail.shift();
+                }
+                else if (how === 'menu') {
+                    trail.length = 0;
+                    window.WmsDocumentReturn?.clearSource?.();
+                }
+            });
+            const lookup = document.getElementById('wmsLookupPage');
+            if (lookup) lookup.hidden = !trail.length;
+            if (how === 'back' && previous) restore(previous);
+        } finally { loading = false; }
+    }
+
+    function open(raw, how='follow') {
+        const dest = how === 'back' && trail.length ? trail.at(-1).url : raw;
+        const key = match(dest);
+        if (!key || !active() || !window.WmsSheet) return false;
+        if (loading || window.WmsSheet.writing || window.WmsDocumentBrowse?.isBusy?.()) {
+            showToast('请等待当前操作完成','warning');
+            return true;
+        }
+        const url = new URL(dest,location.origin);
+        if (url.pathname === '/in_order/add' && ['sales_return','return'].includes(url.searchParams.get('type'))) {
+            url.pathname = '/sales/returns/new';
+            url.searchParams.delete('type');
+        }
+        const target = url.pathname + url.search + url.hash;
+        if (window.WmsDocumentBrowse?.navigate) {
+            window.WmsDocumentBrowse.navigate(target,how);
+            return true;
+        }
+        const run = async () => {
+            const page = active();
+            page.inert = true;
+            try { await turn(preserveEmbeddedUrl(target),key,()=>{},how); }
+            catch (error) { showToast(error.message || '无法打开单据','danger'); }
+            finally { page.inert = false; }
+        };
+        if (window.WmsLookupGuard?.busy()) showToast('请等待当前操作完成','warning');
+        else if (window.WmsLookupGuard?.dirty()) {
+            showConfirm('有未保存的修改，确认放弃后离开？',{title:'切换单据',okText:'放弃修改'}).then(ok=>{if(ok) run();});
+        } else run();
+        return true;
+    }
+
+    window.WmsWorkspace = {match,menuUrl,open,turn,source:()=>trail.at(-1)?.url};
+    // Some older success callbacks assign a URL directly, and filters can
+    // submit via form.submit(). Keep these same-origin reads in the workspace.
+    window.navigation?.addEventListener('navigate',event=>{
+        if (!active() || !event.cancelable || !event.canIntercept || event.hashChange || event.destination.sameDocument ||
+            event.downloadRequest != null || event.formData || event.navigationType === 'traverse' ||
+            (event.navigationType === 'reload' && event.userInitiated) || loading ||
+            window.WmsDocumentBrowse?.isBusy?.() || window.WmsSheet?.writing) return;
+        const url = new URL(event.destination.url);
+        if (!match(url.href)) return;
+        if (open(url.href, url.pathname === location.pathname ? 'replace' : 'follow')) event.preventDefault();
+    });
+    document.addEventListener('click',event=>{
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.target.closest?.('[data-lookup-back]')) {
+            open(null,'back');
+            return;
+        }
+        const link = event.target.closest?.('a[href]');
+        if (!link || link.hasAttribute('download') || link.hasAttribute('data-bs-toggle') ||
+            link.getAttribute('href').startsWith('#') || link.closest('#appSidebar,.sidebar')) return;
+        const back = link.hasAttribute('data-wms-back');
+        if (back && !trail.length && window.WmsDocumentReturn?.hasSource?.()) return;
+        const url = new URL(link.href,location.origin);
+        if (link.hasAttribute('data-sheet-edit')) url.searchParams.set('mode','edit');
+        if (!active() && !back && match(url.href) && window.frameElement && window.parent.WmsTabs?.openFrom) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            window.parent.WmsTabs.openFrom(url.pathname + url.search + url.hash,link.textContent.trim(),window);
+            return;
+        }
+        const how = back ? 'back' : link.closest('.pagination') ||
+            (document.getElementById('wmsLookupPage') && url.pathname === location.pathname &&
+            url.searchParams.get('mode') !== 'new') ? 'replace' : 'follow';
+        if (open(url.href,how)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    },true);
+    document.addEventListener('submit',event=>{
+        const form = event.target;
+        if (event.defaultPrevented || form.method !== 'get' || !form.closest('#wmsLookupBody,#wmsDocumentBody') ||
+            !form.hasAttribute('method') || form.target === '_blank' || !match(form.action)) return;
+        const target = new URL(form.action);
+        target.search = new URLSearchParams(new FormData(form,event.submitter));
+        if (open(target.href,'replace')) event.preventDefault();
+    });
+})();

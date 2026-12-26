@@ -1,5 +1,5 @@
 // Page code for the migrated in_order list.
-document.addEventListener('DOMContentLoaded', function() {
+(window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     initCheckAll('inOrderTable');
     setupResizableTable({
         tableSelector: '.table-responsive-wrapper table',
@@ -109,7 +109,7 @@ document.addEventListener('DOMContentLoaded', function() {
             search(false);
         });
         input.addEventListener('blur', hideDropdown);
-        document.addEventListener('click', function(ev) {
+        (window.WmsSheet?.events(document) || document).addEventListener('click', function(ev) {
             if (ev.target !== input && !dropdown.contains(ev.target)) hideDropdown();
         });
         input.addEventListener('keydown', function(ev) {

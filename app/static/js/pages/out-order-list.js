@@ -1,5 +1,5 @@
 // Page code for the migrated out_order list.
-document.addEventListener('DOMContentLoaded', function() {
+(window.WmsSheet?.events(document) || document).addEventListener('DOMContentLoaded', function() {
     initCheckAll('outOrderTable');
     setupResizableTable({
         tableSelector: '.table-responsive-wrapper table',

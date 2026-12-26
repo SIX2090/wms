@@ -288,7 +288,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 async function submitImportForm() {
     if (submitImportForm.pending) return;
     const form = document.getElementById('importForm');

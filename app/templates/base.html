@@ -1,7 +1,15 @@
 {% set h5_app = current_user.is_authenticated and request.args.get('embedded') != '1' and (request.endpoint in ('mobile_home', 'mobile_profile', 'mobile_scan', 'mobile_material_detail', 'mobile_connect') or request.args.get('mobile') == '1') -%}
 {% set system_name = 'WMS' if h5_app else '制造业务管理系统' -%}
 {% set inline_shell_actions = not (strict_material_scripts|default(false) or (request.endpoint == 'add_material' and request.args.get('embedded') == '1')) -%}
-{% set sheet_token = request.headers.get('X-WMS-Sheet', '') if document_layout is defined and request is defined and request.headers is defined else '' %}
+{% set lookup = document_layout is not defined and request.endpoint in (
+    'transfer_list','check_list','adjustment_list','requisition_list','bom_list','opening_stock_list',
+    'in_order_list','out_order_list','after_sale_out_list','purchase_order_list','purchase_request_list',
+    'sales_order_list','sales_quote_list','sales_shipment_list','sales_return_new','work_order_list',
+    'mrp_workbench','subcontract_list','subcontract_issue_list','subcontract_receive_list',
+    'sales_outbound_list','sales_outbound_selection_page','sales_logistics_booking','sales_logistics_track',
+    'project_bom_page','project_bom_workbench') %}
+{% set workspace = document_layout is defined or lookup %}
+{% set sheet_token = request.headers.get('X-WMS-Sheet', '') if workspace and request.headers is defined else '' %}
 <!DOCTYPE html>
 <html lang="zh-CN" data-batch-management="{{ 'on' if batch_management_enabled else 'off' }}">
 <head>
@@ -364,7 +372,7 @@
     <meta name="wms-preference-actor" content="{{ current_user.id }}" data-role="{{ current_user.role }}">
     <script defer src="{{ url_for('static', filename='js/document-list-presets.js') }}?v={{ static_asset_version('js/document-list-presets.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% endif %}
-    {% if document_layout is defined %}
+    {% if workspace %}
     <script src="{{ url_for('static', filename='js/document-sheet.js') }}?v={{ static_asset_version('js/document-sheet.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <script src="{{ url_for('static', filename='js/document-toolbar.js') }}?v={{ static_asset_version('js/document-toolbar.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/document-sheet.css') }}?v={{ static_asset_version('css/document-sheet.css') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}">
@@ -372,7 +380,7 @@
     <meta id="sheetStyles">
     {% endif %}
     {% block extra_css %}{% endblock %}
-    {% if document_layout is defined %}<meta id="sheetStylesEnd">{% endif %}
+    {% if workspace %}<meta id="sheetStylesEnd">{% endif %}
     {% if not sheet_token %}
     <!-- BUG-2026-07-31-001: 定时刷新 CSRF token（每 25 分钟，寿命 8 小时），避免长会话过期 -->
     <script>
@@ -424,7 +432,7 @@
     {% endif %}
 </head>
 {% if not h5_app %}
-<body class="{% block body_class %}{% endblock %}{% if request.args.get('embedded') == '1' %} embedded-page{% endif %}">
+<body class="{% block body_class %}{% endblock %}{% if request.args.get('embedded') == '1' %} embedded-page{% endif %}"{% block body_attributes %}{% endblock %}>
 {% else %}
 <body class="{{ self.body_class() }} mobile-app-page">
 {% endif %}
@@ -1016,9 +1024,15 @@
             {% if document_layout is defined %}
             {% include '_document_page.html' %}
             <section id="wmsDocumentBody" aria-labelledby="wmsDocumentName">
+            {% elif lookup %}
+            <div id="wmsLookupPage" data-sheet-owner="{{ current_user.id }}" data-role="{{ current_user.role }}"
+                 data-sheet-token="{{ sheet_token }}" class="no-print mb-2" hidden>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-lookup-back>返回来源</button>
+            </div>
+            <section id="wmsLookupBody" aria-label="{{ self.title()|striptags }}">
             {% endif %}
             {% block content %}{% endblock %}
-            {% if document_layout is defined %}</section>{% endif %}
+            {% if workspace %}</section>{% endif %}
     {% if not sheet_token %}
         </div>
     </div>
@@ -1166,6 +1180,7 @@
     <script src="{{ url_for('static', filename='js/dropdown-position.js') }}?v={{ static_asset_version('js/dropdown-position.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <script src="{{ url_for('static', filename='js/money.js') }}?v={{ static_asset_version('js/money.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <!-- 主应用 JS -->
+    <script src="{{ url_for('static', filename='js/document-workspace.js') }}?v={{ static_asset_version('js/document-workspace.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <script src="{{ url_for('static', filename='js/app.js') }}?v={{ static_asset_version('js/app.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <script src="{{ url_for('static', filename='js/field-settings.js') }}?v={{ static_asset_version('js/field-settings.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     <script src="{{ url_for('static', filename='js/document-return.js') }}?v={{ static_asset_version('js/document-return.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
@@ -1201,9 +1216,9 @@
     {% if uses_date_picker|default(false) %}
     <script src="{{ url_for('static', filename='cdn/flatpickr.min.js') }}"></script>
     {% endif %}
-    {% if document_layout is defined %}<template id="sheetModules"></template>{% endif %}
+    {% if workspace %}<template id="sheetModules"></template>{% endif %}
     {% block extra_js %}{% endblock %}
-    {% if document_layout is defined %}<template id="sheetModulesEnd"></template>{% endif %}
+    {% if workspace %}<template id="sheetModulesEnd"></template>{% endif %}
     {% if uses_date_picker|default(false) %}
     <script src="{{ url_for('static', filename='js/pages/flatpickr-dates.js') }}?v={{ static_asset_version('js/pages/flatpickr-dates.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
     {% endif %}

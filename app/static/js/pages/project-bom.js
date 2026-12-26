@@ -17,6 +17,14 @@
     let previewNumber = 0;
     let pending = null;
     let requestKey = null;
+    let modified = false;
+    page.addEventListener('input', () => { modified = true; });
+    window.WmsLookupGuard = {dirty:()=>modified || !!pending, busy:()=>save.disabled && !!pending};
+    (window.WmsSheet?.events(window) || window).addEventListener('beforeunload', event => {
+        if (!modified && !pending) return;
+        event.preventDefault();
+        event.returnValue = true;
+    });
 
     function invalidate() {
         previewNumber++;
@@ -384,6 +392,8 @@
             if (result.status !== 'success') throw new Error(result.msg);
             const next = new URL(location.href);
             next.searchParams.delete('version');
+            modified = false;
+            pending = null;
             location.href = next.href;
         } catch (error) {
             status.textContent = error.message || '保存失败，请重试';

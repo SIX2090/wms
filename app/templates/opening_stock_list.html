@@ -135,7 +135,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 // BUG-2026-09-15-008：一键删除全部「已建账/已导入」期初库存（物理删除 + 库存回冲）。
 // G-16（2026-11-11）：原保护是"连点两次 confirm"，误触成本极低；改为必须手输
 // 确认短语（服务端强制校验，前端只是同款提示）。点击可以连点，手输不能。

@@ -402,7 +402,9 @@ function enableMultiOpenMenus() {
             }
             if (window.WmsTabs && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 event.preventDefault();
-                window.WmsTabs.open(href, link.textContent.trim());
+                const workspace = window.WmsWorkspace;
+                const dest = workspace?.match(href) && !/新增|新建/.test(link.textContent) ? workspace.menuUrl(href) : href;
+                window.WmsTabs.open(dest, link.textContent.trim());
                 return;
             }
             if (event.ctrlKey || event.metaKey) {
@@ -521,7 +523,7 @@ window.WmsTabs = (function() {
         const activeTab = tabs.get(key);
         activeTab.openedBefore = true;
         activeTab.button.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
-        if (returning && !tabIsDirty(activeTab)) {
+        if (returning && !tabIsDirty(activeTab) && !window.WmsWorkspace?.match(activeTab.url)) {
             const win = activeTab.frame.contentWindow;
             const doc = activeTab.frame.contentDocument;
             const lists = ['/', '/work_order', '/sales', '/purchase_order', '/purchase_request',
@@ -566,6 +568,7 @@ window.WmsTabs = (function() {
     function tabIsDirty(tab) {
         try {
             const win = tab.frame.contentWindow;
+            if (win.WmsLookupGuard) return win.WmsLookupGuard.busy() || win.WmsLookupGuard.dirty();
             const pageState = win.WmsDocumentBrowse?.hasUnsavedChanges?.() ??
                 win.WmsPageHasUnsavedChanges?.();
             if (typeof pageState === 'boolean') return pageState;
@@ -579,7 +582,10 @@ window.WmsTabs = (function() {
         const openKeys = keys.filter(function(key) { return tabs.has(key); });
         const openTabs = openKeys.map(key => tabs.get(key));
         if (openTabs.some(tab => {
-            try { return tab.frame.contentWindow.WmsDocumentBrowse?.isBusy?.(); } catch (_) { return false; }
+            try {
+                const win = tab.frame.contentWindow;
+                return win.WmsDocumentBrowse?.isBusy?.() || win.WmsLookupGuard?.busy() || win.WmsSheet?.writing;
+            } catch (_) { return false; }
         })) {
             showToast('请等待当前操作完成后再关闭页面。','warning');
             return;
@@ -629,6 +635,18 @@ window.WmsTabs = (function() {
         }
 
         const normalizedUrl = normalizeUrl(url);
+        const workspace = window.WmsWorkspace;
+        if (workspace?.match(url)) {
+            const sheet = Array.from(tabs.values()).find(tab => workspace.match(tab.url));
+            if (sheet) {
+                activate(sheet.key);
+                if (sheet.url === normalizedUrl) return;
+                const child = sheet.frame.contentWindow?.WmsWorkspace;
+                if (child) child.open(normalizedUrl,'menu');
+                else sheet.pendingUrl = normalizedUrl;
+                return;
+            }
+        }
         const existingTab = Array.from(tabs.values()).find(tab => tab.url === normalizedUrl);
         if (existingTab) {
             activate(existingTab.key);
@@ -707,6 +725,11 @@ window.WmsTabs = (function() {
                 const tab = tabs.get(key);
                 const frameTitle = frame.contentDocument && frame.contentDocument.title;
                 if (!tab) return;
+                if (tab.pendingUrl && frame.contentWindow?.WmsWorkspace) {
+                    const pendingUrl = tab.pendingUrl;
+                    delete tab.pendingUrl;
+                    frame.contentWindow.WmsWorkspace.open(pendingUrl,'menu');
+                }
                 tab.dirty = false;
                 if (frameTitle) {
                     tab.title = frameTitle.replace(/\s+/g, ' ').trim();
@@ -765,11 +788,15 @@ window.WmsTabs = (function() {
         try { restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null'); } catch (error) { restored = null; }
         if (restored && restored.owner !== document.getElementById('tabBar').dataset?.tabOwner) restored = null;
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
-        for (const {url, title} of savedTabs.slice(0, MAX_TABS)) {
-            if (url && title && new URL(url, window.location.origin).pathname !== '/contract/progress') open(url, title);
-        }
         const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
         const priorActive = restored?.activeUrl || savedTabs.find(tab => tab.key === restored?.activeKey)?.url;
+        const isSheet = url => !!window.WmsWorkspace?.match(url);
+        const preferred = reload && isSheet(priorActive) ? priorActive :
+            isSheet(currentUrl) ? currentUrl : savedTabs.find(tab=>isSheet(tab.url))?.url;
+        for (const {url, title} of savedTabs.slice(0, MAX_TABS)) {
+            if (isSheet(url) && url !== preferred) continue;
+            if (url && title && new URL(url, window.location.origin).pathname !== '/contract/progress') open(url, title);
+        }
         const active = priorActive && Array.from(tabs.values()).find(tab => tab.url === normalizeUrl(priorActive));
         if (reload && active) activate(active.key);
         else open(currentUrl, currentTitle);
@@ -1738,6 +1765,7 @@ function isWmsListPage(module) {
 
 function openUrl(url, target) {
     if (!url) return false;
+    if (window.WmsWorkspace?.open(url)) return true;
     if (target === '_blank') window.open(url, '_blank');
     else window.location.href = url;
     return true;
@@ -2336,6 +2364,18 @@ function showDocumentSearchModal(module) {
     var results = document.getElementById('cbDocumentSearchResults');
     var modal = new bootstrap.Modal(modalEl);
     var latestRows = [];
+    if (window.WmsWorkspace && window.WmsDocumentBrowse?.lookup) {
+        const expand = document.createElement('button');
+        expand.className = 'btn btn-outline-primary btn-sm ms-auto';
+        expand.type = 'button';
+        expand.textContent = '展开查找与批量操作';
+        expand.onclick = function() {
+            const url = window.WmsDocumentBrowse.lookup();
+            modalEl.addEventListener('hidden.bs.modal', () => window.WmsWorkspace.open(url), {once:true});
+            modal.hide();
+        };
+        modalEl.querySelector('.modal-header .btn-close').before(expand);
+    }
     var timer = null;
     var alive = true;
     var queryGeneration = 0;

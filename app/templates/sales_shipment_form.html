@@ -146,8 +146,8 @@
 {% include '_shipment_sources.html' %}
 {% endblock %}
 {% block extra_js %}
-<script src="{{ url_for('static', filename='js/pages/shipment-sources.js') }}?v={{ static_asset_version('js/pages/shipment-sources.js') }}"></script>
-<script src="{{ url_for('static', filename='js/pages/kye-details.js') }}?v={{ static_asset_version('js/pages/kye-details.js') }}"></script>
-{% if show_price and not enterprise %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/shipment-sources.js') }}?v={{ static_asset_version('js/pages/shipment-sources.js') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/kye-details.js') }}?v={{ static_asset_version('js/pages/kye-details.js') }}"></script>
+{% if show_price and not enterprise %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/sales-shipment.js') }}?v={{ static_asset_version('js/pages/sales-shipment.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

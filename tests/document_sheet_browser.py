@@ -68,6 +68,20 @@ async () => {
         document.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true}));
     }
     check(commits === 4 && actions.join(',') === '2,3,2,1', '旧表单监听器仍在执行');
+    reply = token => frame(7, token);
+    await WmsSheet.turn('/in_order/7','in_order',()=>{});
+    check(nodes[0] === document.querySelector('#wmsDocumentPage'), '跨单种丢失工作区');
+    check(nodes[2] !== document.querySelector('form'), '跨单种复用了上一种表单');
+    reply = token => frame(8, token)
+        .replace('wmsDocumentPage','wmsLookupPage').replace('wmsDocumentBody','wmsLookupBody');
+    await WmsSheet.turn('/in_order','in_order',()=>{});
+    check(nodes[0] === document.querySelector('#wmsLookupPage'), '查找未复用工作区');
+    check(!document.querySelector('#wmsDocumentBody'), '查找区留有上一张单据');
+    reply = token => frame(9, token);
+    await WmsSheet.turn('/out_order/9','out_order',()=>{});
+    check(nodes[0] === document.querySelector('#wmsDocumentPage'), '查找后丢失工作区');
+    document.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true}));
+    check(actions.join(',') === '2,3,2,1,9', '跨单种回调未正确清理');
 }
 """
 

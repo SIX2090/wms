@@ -92,3 +92,51 @@ async function checkEditedTabs() {
  assert.equal(nodes.tabFrameWrap.children.length,0);
 }
 checkEditedTabs().catch(error=>{console.error(error);process.exitCode=1;});
+
+// A live document workspace must be reused even for unrelated document URLs.
+// Keep the independent non-document tab capacity checks above.
+function checkDocumentWorkspace(){
+ const storage={};
+ function runtime(){
+   const env=makeRuntime(storage);
+   const file=require('path').join(__dirname,'..','app','static','js','document-workspace.js');
+   env.ctx.location=env.ctx.window.location;
+   env.ctx.document.addEventListener=()=>{};
+   if(fs.existsSync(file))vm.runInNewContext(fs.readFileSync(file,'utf8'),env.ctx);
+   return env;
+ }
+ const {tabs,nodes,ctx}=runtime();
+ tabs.open('/transfer','调拨');
+ const frame=tabs.getActiveFrame(), turns=[];
+ frame.contentWindow={WmsWorkspace:{open:url=>turns.push(url)}};
+ for(const url of ['/check','/in_order?type=product','/sales/quotes/new','/subcontract/issue/4?full=1',
+                   '/purchase_request/3/edit','/work_order/2','/mrp/1','/sales/shipments/3/kye/booking']){
+   tabs.open(url,'单据');
+   assert.equal(nodes.tabFrameWrap.children.length,1,url);
+   assert.strictEqual(tabs.getActiveFrame(),frame);
+   assert.equal(turns.at(-1),url);
+ }
+ for(const url of ['/report','/material/add','/sales/report','/transfer/1/print','/in_order/export',
+                   '/work_order/1/items','/api/transfer','/sales/quotes/1/export','https://other.invalid/check'])
+   assert(!ctx.window.WmsWorkspace.match(url),url);
+ tabs.open('/report','报表');
+ assert.equal(nodes.tabFrameWrap.children.length,2);
+ const report=tabs.getActiveFrame();
+ report.contentWindow={location:{href:'https://wms.fixture/report?embedded=1'}};
+ report.isConnected=true;
+ ctx.WMS_ACTION_MODULES={transfer:{listUrl:'/transfer'}};
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-return.js'),'utf8'),ctx);
+ tabs.openFrom('/transfer/3','调拨',report.contentWindow);
+ assert.strictEqual(tabs.getActiveFrame(),frame);
+ frame.contentWindow.location={href:'https://wms.fixture/transfer/3?embedded=1'};
+ frame.listeners['wms:sheet-changed']();
+ assert.equal(frame.wmsReturnSource.url,'/report');
+ assert(frame.wmsReturnSource.activate());
+ assert.strictEqual(tabs.getActiveFrame(),report);
+ storage.wms_open_tabs=JSON.stringify({tabs:['/transfer','/check','/supplier','/in_order/add'].map(url=>({url,title:url}))});
+ const restored=runtime();
+ restored.tabs.restore();
+ assert.equal(restored.nodes.tabFrameWrap.children.length,2);
+ assert.equal(restored.tabs.getActiveFrame().src,'/purchase_request/add?embedded=1');
+}
+checkDocumentWorkspace();

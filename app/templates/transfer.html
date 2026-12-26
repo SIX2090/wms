@@ -156,7 +156,7 @@
     </div>
 </div>
 
-<script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 $(document).ready(function() {
     // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07 / R6）
 
@@ -327,6 +327,6 @@ async function submitDocumentImport(formId, fileId) {
 {% endblock %}
 
 {% block extra_js %}
-<script defer data-user-id="{{ current_user.get_id() }}" src="{{ url_for('static', filename='js/pages/document-list-scroll.js') }}?v={{ static_asset_version('js/pages/document-list-scroll.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
-<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer data-user-id="{{ current_user.get_id() }}" src="{{ url_for('static', filename='js/pages/document-list-scroll.js') }}?v={{ static_asset_version('js/pages/document-list-scroll.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

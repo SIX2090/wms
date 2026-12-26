@@ -220,10 +220,10 @@
   dlg.addEventListener('cancel', (event) => {
     if (dlg.inert) event.preventDefault();
   });
-  window.addEventListener('online', () => {
+  (window.WmsSheet?.events(window) || window).addEventListener('online', () => {
     if (dirty && !conflict && !init.stale) save(true);
   });
-  window.addEventListener('beforeunload', (e) => {
+  (window.WmsSheet?.events(window) || window).addEventListener('beforeunload', (e) => {
     if (edit || dirty || publishing || inFlight || (dlg.open && $('#dupChoice'))) {
       e.preventDefault();
       e.returnValue = '';
@@ -2888,7 +2888,7 @@
   let drag = null,
     resizing = null,
     mouseShift = false;
-  document.addEventListener('pointerdown', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('pointerdown', (e) => {
     if (!pop.contains(e.target)) pop.hidden = true;
     if (edit && !edit.input.contains(e.target) && !suggest.contains(e.target)) {
       const btn = e.target.closest('[data-a]'),
@@ -2960,7 +2960,7 @@
     selectRows(s);
     grid.focus({ preventScroll: true });
   }
-  document.addEventListener('pointermove', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('pointermove', (e) => {
     if (resizing) {
       colWidths[resizing.k] = Math.max(58, resizing.w + e.clientX - resizing.start);
       let c = $$('#data col')[columns.indexOf(resizing.k)];
@@ -2976,7 +2976,7 @@
     extent = { id: td.parentNode.dataset.id, k: td.dataset.k };
     highlight();
   });
-  document.addEventListener('pointerup', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('pointerup', (e) => {
     if (resizing) {
       let s = resizing;
       resizing = null;
@@ -3016,7 +3016,7 @@
     pop.hidden = true;
     if (edit?.k === 'code') picker?.hide();
   };
-  document.addEventListener('click', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('click', (e) => {
     let a = e.target.closest('[data-a]');
     if (a) {
       attempt(() => action(a.dataset.a, a, e));
@@ -3027,7 +3027,7 @@
       viewGroup(d.code);
     }
   });
-  document.addEventListener('change', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('change', (e) => {
     let t = e.target;
     if (['warehouse', 'due'].includes(t.id)) {
       warehouse = $('#warehouse').value;
@@ -3050,7 +3050,7 @@
       layout();
     }
   });
-  document.addEventListener('input', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('input', (e) => {
     if (e.target.id === 'find') {
       search = e.target.value;
       hit = -1;
@@ -3059,7 +3059,7 @@
       if (hits.length && !searchAll) locate(1);
     }
   });
-  document.addEventListener('keydown', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
     let k = e.key.toLowerCase(),
       ctrl = e.ctrlKey || e.metaKey;
@@ -3136,7 +3136,7 @@
     e.preventDefault();
     closeModal();
   };
-  document.addEventListener('paste', (e) => {
+  (window.WmsSheet?.events(document) || document).addEventListener('paste', (e) => {
     if (dlg.open || tab || !cur || (!edit && e.target.closest('input,textarea,select'))) return;
     let text = e.clipboardData.getData('text/plain');
     if (edit && !/[\n\t]/.test(text)) return;
@@ -3145,15 +3145,25 @@
     attempt(() => applyBlock(parseRows(text)));
   });
   for (let type of ['copy', 'cut'])
-    document.addEventListener(type, (e) => {
+    (window.WmsSheet?.events(document) || document).addEventListener(type, (e) => {
       if (dlg.open || edit || !cur || e.target.closest('input,textarea,select') || tab === 6) return;
       e.preventDefault();
       e.clipboardData.setData('text/plain', copyData());
       if (type === 'cut' && !tab) attempt(() => applyBlock(null, true, '', true));
     });
-  window.onresize = () => {
-    if (!edit && !dlg.open) paint();
+  window.WmsLookupGuard = {
+    busy: () => !!(inFlight || publishing),
+    dirty: () => !!(dirty || edit || (dlg.open && $('#dupChoice'))),
   };
+  window.WmsSheet?.signal.addEventListener('abort', () => {
+    clearTimeout(saveTimer);
+    clearTimeout(toast.timer);
+    $('#printStyle')?.remove();
+    $('#cablist')?.remove();
+  }, {once:true});
+  (window.WmsSheet?.events(window) || window).addEventListener('resize', () => {
+    if (!edit && !dlg.open) paint();
+  });
   document.body.insertAdjacentHTML('beforeend', '<datalist id="cablist">' + options(cabinets) + '</datalist>');
   const saved = init.draft?.cursor;
   if (saved && row(saved.id) && mainKeys.includes(saved.k)) {
