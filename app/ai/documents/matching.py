@@ -242,3 +242,10 @@ def _ai_draft_message_from_matches(matched):
         qty_text = str(int(qty)) if float(qty).is_integer() else str(qty)
         parts.append(f'{material.code or material.name} {qty_text}')
     return ' '.join(parts)
+
+
+def _ai_confirmation_key_items(matched):
+    return sorted(
+        ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
+        key=lambda entry: (entry[0], entry[1]),
+    )

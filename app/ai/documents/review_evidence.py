@@ -58,3 +58,20 @@ def _ai_vision_low_confidence_items(items, threshold=0.75):
             label = str(_ai_item_value(item, 'raw_text') or _ai_item_value(item, 'code') or _ai_item_value(item, 'name') or '').strip()
             low_items.append({'label': label[:80] or '未命名行', 'confidence': confidence})
     return low_items
+
+
+def _ai_confirmation_actions(confirm_action, same_content_draft):
+    extra_actions = []
+    same_hint = ''
+    if same_content_draft:
+        extra_actions.append({
+            'label': f'查看原草稿（{same_content_draft["order_no"]}）',
+            'url': same_content_draft['url'],
+        })
+        confirm_action['label'] = '确认并作为新到货建稿'
+        same_hint = (
+            f'\n注意：此前已有相同内容草稿 {same_content_draft["order_no"]}。'
+            '如属同一条通知补传，请点击“查看原草稿”；如确为新的独立到货，请打开确认页勾选确认后建新稿。'
+        )
+    actions = extra_actions + [confirm_action]
+    return actions, same_hint

@@ -3,7 +3,8 @@ import re
 
 from sqlalchemy.orm import joinedload
 
-from ai.material_terms import _ai_extract_material_candidates, _ai_spec_matches
+from ai.material_terms import _ai_extract_material_candidates, _ai_guess_keyword, _ai_spec_matches
+from services.stock_primitives import get_active_warehouses
 from db import db
 from models import Material
 
@@ -259,3 +260,46 @@ def _ai_find_materials_from_message(message, limit=8):
             if len(found) >= limit:
                 return found
     return found
+
+
+def _ai_intent_material_params(message, intent, intent_payload):
+    params = intent_payload.get('params') or {}
+    keyword = str(params.get('keyword') or '').strip() or _ai_guess_keyword(message)
+    # 如果 keyword 找不到物料，尝试从消息中提取更完整的候选词（如 60×10）
+    if keyword and not _ai_material_query(keyword, limit=1):
+        candidates = _ai_extract_material_candidates(message)
+        for candidate in candidates:
+            if _ai_material_query(candidate, limit=1):
+                keyword = candidate
+                break
+    # 处理 × 和 * 的规格匹配
+    if '×' in keyword:
+        alt_keyword = keyword.replace('×', '*')
+        if _ai_material_query(alt_keyword, limit=1):
+            keyword = alt_keyword
+    # BUG-2026-10-07-006：LLM 未填 warehouse 时，用规则从消息里识别仓库。
+    # 策略：遍历 active 仓库，消息里包含仓库名/编码（可加「仓/仓库」后缀）即识别。
+    if not str(params.get('warehouse') or '').strip() and intent in {'query_material', 'stock_transactions', 'stock_alerts'}:
+        msg_compact = (message or '').replace(' ', '')
+        matched_wh = None
+        matched_alias = ''
+        for wh in get_active_warehouses():
+            aliases = [wh.name, wh.code]
+            # 也接受「X仓」「X仓库」「X库房」的扩展形式
+            aliases.extend([f'{wh.name}仓', f'{wh.name}仓库', f'{wh.name}库房'])
+            for alias in aliases:
+                if alias and len(alias) >= 2 and alias in msg_compact:
+                    # 取最长匹配（避免「铜排仓」优先于「铜排」）
+                    if not matched_wh or len(alias) > len(matched_alias):
+                        matched_wh = wh
+                        matched_alias = alias
+        if matched_wh:
+            params['warehouse'] = matched_wh.name
+            # 把消息里匹配到的仓库部分剔除，看剩下还有没有其他物料关键词
+            cleaned = msg_compact.replace(matched_alias, ' ', 1)
+            cleaned_kw = _ai_guess_keyword(cleaned)
+            if not cleaned_kw or not _ai_material_query(cleaned_kw, limit=1):
+                keyword = ''
+            else:
+                keyword = cleaned_kw
+    return params, keyword

@@ -93,7 +93,7 @@ from ai.inventory_intents import (
 from ai.orchestrator import dispatch_registered_tool
 from ai.prompts import get_prompt_spec
 from ai.routes import ai_bp
-from ai.streaming import sse_event, stream_response_payload
+from ai.streaming import _ai_stream_messages, sse_event, stream_response_payload
 # 业务域 Blueprint（试点：单位域）。模块内部对 app 级依赖采用延迟导入，避免循环依赖。
 from routes.unit import unit_bp
 # 供应商域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -5621,7 +5621,7 @@ from ai.material_terms import (
 )
 
 
-from ai.material_lookup import _ai_find_materials_from_message
+from ai.material_lookup import _ai_find_materials_from_message, _ai_intent_material_params
 
 def _ai_context_value(context, key):
     if isinstance(context, dict):
@@ -7325,6 +7325,7 @@ def _ai_llm_headers(overrides=None):
     }
 
 from ai.documents.vision_parsing import (
+    _is_valid_document_extract,
     _ai_extract_json_object,
     _ai_material_alias_key,
     _ai_vision_extracted_fallback_reply,
@@ -7847,7 +7848,9 @@ def _ai_vision_try_create_draft(extracted, message):
 
 from ai.documents.constants import AI_DOC_TYPE_LABELS
 
+from ai.documents.review_evidence import _ai_confirmation_actions
 from ai.documents.matching import (
+    _ai_confirmation_key_items,
     _ai_learn_material_alias,
     _ai_material_match_one,
     _ai_match_extracted_items,
@@ -8648,10 +8651,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
         return None, '没有可生成草稿的有效物料行'
     draft_message = _ai_draft_message_from_matches(matched)
     if doc_type == 'purchase_request':
-        business_items = sorted(
-            ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
-            key=lambda entry: (entry[0], entry[1]),
-        )
+        business_items = _ai_confirmation_key_items(matched)
         business_key = _ai_draft_identity_extra(
             extra={'items': business_items},
             external_message_id=external_message_id,
@@ -8762,10 +8762,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                 return None, _ai_warehouse_error()
             if location_management_enabled():
                 return None, '库位管理已启用，AI 确认草稿暂不支持自动分配库位，请在电脑端入库页指定库位后保存'
-            business_items = sorted(
-                ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
-                key=lambda entry: (entry[0], entry[1]),
-            )
+            business_items = _ai_confirmation_key_items(matched)
             business_key = _ai_draft_identity_extra(
                 extra={
                     'inbound_business_type': inbound_business_type or 'other_in',
@@ -9402,19 +9399,7 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
             exclude_document_job_id=document_job_id,
         )
     confirm_action = _ai_confirmation_action(extracted, context, document_job_id)
-    extra_actions = []
-    same_hint = ''
-    if same_content_draft:
-        extra_actions.append({
-            'label': f'查看原草稿（{same_content_draft["order_no"]}）',
-            'url': same_content_draft['url'],
-        })
-        confirm_action['label'] = '确认并作为新到货建稿'
-        same_hint = (
-            f'\n注意：此前已有相同内容草稿 {same_content_draft["order_no"]}。'
-            '如属同一条通知补传，请点击“查看原草稿”；如确为新的独立到货，请打开确认页勾选确认后建新稿。'
-        )
-    actions = extra_actions + [confirm_action]
+    actions, same_hint = _ai_confirmation_actions(confirm_action, same_content_draft)
     if not matched:
         return _ai_json_response(
             '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。' + same_hint,
@@ -13239,45 +13224,7 @@ def _ai_execute_intent(message, intent_payload, context=None):
     identity = _ai_identity_response(message, intent)
     if identity is not None:
         return identity
-    params = intent_payload.get('params') or {}
-    keyword = str(params.get('keyword') or '').strip() or _ai_guess_keyword(message)
-    # 如果 keyword 找不到物料，尝试从消息中提取更完整的候选词（如 60×10）
-    if keyword and not _ai_material_query(keyword, limit=1):
-        candidates = _ai_extract_material_candidates(message)
-        for candidate in candidates:
-            if _ai_material_query(candidate, limit=1):
-                keyword = candidate
-                break
-    # 处理 × 和 * 的规格匹配
-    if '×' in keyword:
-        alt_keyword = keyword.replace('×', '*')
-        if _ai_material_query(alt_keyword, limit=1):
-            keyword = alt_keyword
-    # BUG-2026-10-07-006：LLM 未填 warehouse 时，用规则从消息里识别仓库。
-    # 策略：遍历 active 仓库，消息里包含仓库名/编码（可加「仓/仓库」后缀）即识别。
-    if not str(params.get('warehouse') or '').strip() and intent in {'query_material', 'stock_transactions', 'stock_alerts'}:
-        msg_compact = (message or '').replace(' ', '')
-        matched_wh = None
-        matched_alias = ''
-        for wh in get_active_warehouses():
-            aliases = [wh.name, wh.code]
-            # 也接受「X仓」「X仓库」「X库房」的扩展形式
-            aliases.extend([f'{wh.name}仓', f'{wh.name}仓库', f'{wh.name}库房'])
-            for alias in aliases:
-                if alias and len(alias) >= 2 and alias in msg_compact:
-                    # 取最长匹配（避免「铜排仓」优先于「铜排」）
-                    if not matched_wh or len(alias) > len(matched_alias):
-                        matched_wh = wh
-                        matched_alias = alias
-        if matched_wh:
-            params['warehouse'] = matched_wh.name
-            # 把消息里匹配到的仓库部分剔除，看剩下还有没有其他物料关键词
-            cleaned = msg_compact.replace(matched_alias, ' ', 1)
-            cleaned_kw = _ai_guess_keyword(cleaned)
-            if not cleaned_kw or not _ai_material_query(cleaned_kw, limit=1):
-                keyword = ''
-            else:
-                keyword = cleaned_kw
+    params, keyword = _ai_intent_material_params(message, intent, intent_payload)
     context = context or {}
 
     supplier_profile_response = _ai_supplier_profile_response(message, context)
@@ -13679,23 +13626,6 @@ def _ai_handle_warehouse_assistant_request(payload):
                     return _ai_json_response(public_ocr_error_message(doc_vision_error))
             # 判断提取结果是否有效单据：至少要有实际业务字段（物料/供应商/单号/数量等）
             # 避免把普通产品照片误判为 label 类型单据
-            def _is_valid_document_extract(doc):
-                if not doc or not isinstance(doc, dict):
-                    return False
-                doc_type = str(doc.get('document_type') or '').strip().lower()
-                # label/other 类型且没有实际业务字段 → 不是有效单据
-                if doc_type in ('label', 'other', ''):
-                    has_business_fields = any([
-                        doc.get('supplier'), doc.get('order_no'), doc.get('items'),
-                        doc.get('materials'), doc.get('warehouse'), doc.get('quantity'),
-                    ])
-                    if not has_business_fields:
-                        return False
-                # items 为空或只有空对象 → 不是有效单据
-                items = doc.get('items') or []
-                if not items:
-                    return False
-                return True
             if extracted_doc and _is_valid_document_extract(extracted_doc):
                 structured_response = _ai_create_draft_from_extracted(extracted_doc, source='vision', context=context)
                 if structured_response:
@@ -14059,21 +13989,10 @@ def _ai_handle_chat_stream_request(payload):
         return jsonify({'status': 'error', 'msg': 'AI大模型未配置，请到系统设置配置接口地址、模型和API Key'}), 503
 
     # 构建多轮上下文：系统提示 + 历史 + 当前问题
-    system_prompt = (
-        # BUG-2026-08-12-003：统一提示词红线作为基础约束，再拼接页面上下文
-        get_prompt_spec().system_prompt +
-        '你是仓库管理系统里的AI业务顾问，不是通用闲聊机器人。'
-        '系统模块包括：物料档案、仓库/库位、供应商/客户、采购申请、采购订单、采购入库、领料/出库、盘点、调拨、调整、BOM、委外、库存查询、库存预警、报表、手机扫码。'
-        '回答仓库相关问题时，先判断具体业务场景，再给可执行步骤；尽量引用系统里的页面入口名称，例如库存查询、物料档案、采购申请、采购订单、入库列表、领料列表、盘点列表、库存调整、待处理中心。'
-        '涉及真实库存、单据、金额、客户、供应商、审核状态等系统数据时，不要编造；应建议用户到系统查询，或说明需要通过后台工具查询真实数据。'
-        '不要泛泛回答“先维护基础资料、再做采购申请”，除非用户明确问基础资料或系统总体使用流程。'
-        '如果用户问异常处理，要先给排查顺序，再给按原因处理的分支；如果用户问操作流程，要指出保存/完成/审核哪个步骤才影响库存。'
-        '回答要简洁直接，像仓库主管给操作建议，优先控制在 200 字以内。支持 Markdown 格式输出，可以使用列表、表格、加粗等。'
-    )
-    messages = [{'role': 'system', 'content': system_prompt}]
-    messages.extend(request.environ.get('wms.ai.question_turns', []))
+    base_prompt = get_prompt_spec().system_prompt
+    question_turns = request.environ.get('wms.ai.question_turns', [])
     chat_message = _ai_strip_general_chat_marker(message)
-    messages.append({'role': 'user', 'content': chat_message})
+    messages = _ai_stream_messages(base_prompt, question_turns, chat_message)
 
     payload_body = {
         'model': _ai_llm_model(purpose='text'),
