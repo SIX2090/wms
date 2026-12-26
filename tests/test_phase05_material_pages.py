@@ -60,7 +60,9 @@ def page_client(monkeypatch):
         w.db.session.remove(); w.db.drop_all()
 
 
-PAGES = ['/material', '/material/add', '/category', '/unit',
+PAGES = ['/in_order/add?type=product', '/in_order/add', '/other_in_order/add',
+         '/out_order/add', '/other_out_order/add', '/out_order/add?type=purchase_return',
+         '/material', '/material/add', '/category', '/unit',
          '/mobile/material?code=P5-M&warehouse=P5-W', '/material_archive/{id}/print?autoprint=1&copies=2']
 
 
@@ -72,6 +74,8 @@ def test_material_page_uses_strict_scripts():
         with w.app.test_request_context(url.format(id=1), method='POST'):
             assert not material_page_uses_strict_scripts()
     with w.app.test_request_context('/in_order/add?type=product&embedded=1'):
+        assert material_page_uses_strict_scripts()
+    with w.app.test_request_context('/transfer/add?embedded=1'):
         assert not material_page_uses_strict_scripts()
 
 

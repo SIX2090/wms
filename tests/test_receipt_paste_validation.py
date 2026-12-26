@@ -113,7 +113,7 @@ def test_stocktake_paste_scans_available_rows_once():
 def test_bulk_quantity_preserves_valid_decimals_and_rejects_rounding_to_zero(page,value,expected):
     node=shutil.which('node')
     if not node: pytest.skip('Node.js required')
-    path = 'app/static/js/pages/in-order-add.js' if page == 'in' else 'app/templates/out_order_add.html'
+    path = 'app/static/js/pages/in-order-add.js' if page == 'in' else 'app/static/js/pages/out-order-add.js'
     source = (ROOT / path).read_text(encoding='utf-8')
     function='function applyBatchUpdate()'+source.split('function applyBatchUpdate()',1)[1].split('\n}',1)[0]+'\n}'
     script=r'''

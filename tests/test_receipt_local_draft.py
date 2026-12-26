@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = r"""
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
-const source = readFileSync('app/templates/in_order_add.html', 'utf8');
+const source = readFileSync('app/static/js/pages/in-order-draft.js', 'utf8');
 const code = readFileSync('app/static/js/pages/in-order-add.js', 'utf8');
 const adapter = code.slice(code.indexOf('function captureReceiptRowMeta('),
                            code.indexOf(';(globalThis.WmsSheet', code.indexOf('function restoreReceiptRowMeta(')));

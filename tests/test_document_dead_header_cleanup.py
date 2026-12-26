@@ -12,7 +12,8 @@ PAGES = ['in_order_add', 'out_order_add', 'purchase_order_add', 'sales_order_add
 
 @pytest.mark.parametrize('page', PAGES)
 def test_orphaned_header_removed_but_line_contract_fields_remain(page):
-    source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    source = page_source(ROOT / f'app/templates/{page}.html')
     assert 'line-contract-no' in source and 'line-project-name' in source
     assert 'data-column-key="contract_no"' in source
     assert "getElementById('contractSearch')" not in source
@@ -23,7 +24,8 @@ def test_outbound_employee_search_and_selection_still_run():
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js required')
-    source = (ROOT / 'app/templates/out_order_add.html').read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    source = page_source(ROOT / 'app/templates/out_order_add.html')
     position = source.index("getElementById('pickerInput')")
     start = source.rindex('(function()', 0, position)
     end = source.index('\n})();', position) + len('\n})();')

@@ -65,7 +65,8 @@ def test_order_entry_continue_keeps_business(menu_documents, kind, business, add
         return_add = in_order_add_data(entry.text)['returnAddUrl']
     else:
         from tests.template_config import read_config
-        assert 'const returnAddUrl = outAddConfig.returnAddUrl;' in entry.text
+        from tests.frontend_page_source import page_html_source
+        assert 'const returnAddUrl = outAddConfig.returnAddUrl;' in page_html_source(entry.text)
         return_add = read_config(entry.text, 'outAddConfigData')['returnAddUrl']
     assert_destination(return_add, add_url)
     assert business in soup(client.get(return_add)).title.text

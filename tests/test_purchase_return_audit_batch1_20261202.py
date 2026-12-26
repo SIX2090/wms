@@ -805,8 +805,9 @@ def test_d05_return_page_uses_suppliers_and_prefills_source_warehouse(env):
     html = resp.get_data(as_text=True)
     assert 'id="supplierId"' in html
     assert 'id="sourceInOrderPanel"' in html
-    assert "/api/suppliers" in html
-    assert 'const suppliers = outAddConfig.suppliers;' in html
+    from tests.frontend_page_source import page_html_source
+    assert "/api/suppliers" in page_html_source(html)
+    assert 'const suppliers = outAddConfig.suppliers;' in page_html_source(html)
     supplier_names = {item["name"] for item in read_config(html, 'outAddConfigData')['suppliers']}
     assert {env.sup_a_name, env.sup_b_name} <= supplier_names
     assert env.cust_x_name not in supplier_names

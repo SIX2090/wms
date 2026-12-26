@@ -225,7 +225,8 @@ assert.ok(ctx.salesOrderDraftGuard);
 def test_bulk_mutating_microtask_order_and_first_row_purpose_preserved():
     """验证批量粘贴微任务释放 _wmsBulkMutating 严格排在 appendChild 之后，且入库快速路径保留首行用途回填。"""
     in_js = (JS_DIR / 'pages' / 'in-order-add.js').read_text(encoding='utf-8')
-    out_tpl = (TPL_DIR / 'out_order_add.html').read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    out_tpl = page_source(TPL_DIR / 'out_order_add.html')
 
     for name, src in [('in-order-add.js', in_js), ('out_order_add.html', out_tpl)]:
         pos_true = src.find('table._wmsBulkMutating = true;')

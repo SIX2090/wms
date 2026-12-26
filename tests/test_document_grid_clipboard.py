@@ -22,12 +22,13 @@ def test_document_grid_clipboard_node_runtime():
 
 @pytest.mark.parametrize('template,script_target', [
     ('in_order_add.html', 'app/static/js/pages/in-order-add.js'),
-    ('out_order_add.html', 'app/templates/out_order_add.html'),
+    ('out_order_add.html', 'app/static/js/pages/out-order-add.js'),
     ('document_table_form.html', 'app/templates/document_table_form.html'),
     ('adjustment_add.html', 'app/templates/adjustment_add.html'),
 ])
 def test_batch1_templates_attach_unified_grid_without_breaking_legacy(template, script_target):
-    tpl_src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    tpl_src = page_source(ROOT / 'app/templates' / template)
     assert "filename='css/document-grid-clipboard.css'" in tpl_src
     assert "filename='js/document-grid-clipboard.js'" in tpl_src
     # 保留既有兜底粘贴导入弹窗
@@ -57,7 +58,8 @@ def test_legacy_paste_scripts_yield_when_unified_grid_active():
     ('subcontract_receive.html', 'app/templates/subcontract_receive.html', ('registerDetailRowActions(', 'insertItemRowBefore', 'copyItemRow', 'rowActions:')),
 ])
 def test_batch2_templates_attach_unified_grid_without_breaking_legacy(template, script_target, legacy_markers):
-    tpl_src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    tpl_src = page_source(ROOT / 'app/templates' / template)
     assert "filename='css/document-grid-clipboard.css'" in tpl_src
     assert "filename='js/document-grid-clipboard.js'" in tpl_src
     js_src = (ROOT / script_target).read_text(encoding='utf-8')
@@ -86,7 +88,8 @@ def test_opening_stock_preserves_paste_modal_and_saved_line_protection():
     ('opening_stock_read.html', 'openingStockReadTable'),
 ])
 def test_batch3_detail_templates_attach_readonly_grid(template, table_id):
-    tpl_src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    tpl_src = page_source(ROOT / 'app/templates' / template)
     assert "filename='css/document-grid-clipboard.css'" in tpl_src
     assert "filename='js/document-grid-clipboard.js'" in tpl_src
     assert f"attachReadonly('{table_id}')" in tpl_src
@@ -117,7 +120,7 @@ def test_audit_fixes_page_hooks_and_guards():
         ('app/templates/purchase_order_add.html', ('captureRowMeta:', 'restoreRowMeta:', '_purchaseSnapshot')),
         ('app/templates/purchase_request_add.html', ('captureRowMeta:', 'restoreRowMeta:', '_requestOriginal', 'supplierId')),
         ('app/static/js/pages/after-sale-out-add.js', ('captureRowMeta:', 'restoreRowMeta:', '_afterSaleOriginal')),
-        ('app/templates/out_order_add.html', ('captureRowMeta:', 'restoreRowMeta:', 'salesSourceId', 'sourceInItemId')),
+        ('app/static/js/pages/out-order-add.js', ('captureRowMeta:', 'restoreRowMeta:', 'salesSourceId', 'sourceInItemId')),
         ('app/static/js/pages/in-order-add.js', ('captureRowMeta:', 'restoreRowMeta:', 'sourcePurchaseOrderItemId', 'allowSeries: true')),
         ('app/templates/document_table_form.html', ('captureRowMeta:', 'restoreRowMeta:', 'checkLineId', '_bomOriginal')),
         ('app/templates/subcontract_issue.html', ('captureRowMeta:', 'restoreRowMeta:', 'hide.bs.modal', 'clearSelection')),
@@ -169,7 +172,7 @@ def test_wps_context_menu_and_redundant_action_column_removed():
     for rel in (
         'app/templates/in_order_add.html',
         'app/static/js/pages/in-order-add.js',
-        'app/templates/out_order_add.html',
+        'app/static/js/pages/out-order-add.js',
         'app/templates/document_table_form.html',
         'app/templates/adjustment_add.html',
         'app/static/js/pages/after-sale-out-add.js',

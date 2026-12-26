@@ -24,6 +24,7 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from tests.frontend_page_source import page_source
 from types import SimpleNamespace
 
 import jinja2
@@ -102,7 +103,7 @@ def test_p0_1_rbac_on_list_document_print_and_ai_anomaly_ast():
 
 def test_p0_2_form_prefill_purpose_remark_and_legacy_customer_preserved():
     """P0-2: out_order_add renders prefill.remark & purpose; add_out_order persists purpose; detail preserves legacy customer."""
-    add_html = OUT_ADD_HTML.read_text(encoding="utf-8")
+    add_html = page_source(OUT_ADD_HTML)
     assert 'name="remark" rows="2">{{ prefill.remark if prefill and prefill.remark else \'\' }}</textarea>' in add_html
     assert 'name="purpose"' in add_html
     assert "prefill.purpose" in add_html

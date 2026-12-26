@@ -39,11 +39,11 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         await rows.first().waitFor({state:'visible'});
         const before = await rows.count();
         assert.ok(before > 0, target + ' missing initial rows');
+        assert.equal(await page.evaluate(() => window.sheetSourceDocument === document), true, target);
         if (target === '/after_sale_out/add') {
-            assert.equal(await page.evaluate(() => window.sheetSourceDocument === document), true, target);
             await page.locator('[data-aso-add]').click();
         } else {
-            await page.locator('button[onclick="addNewRow()"],button[onclick="addRowAfterCurrent()"]').first().click();
+            await page.locator('button[data-order-click="insert"]').first().click();
         }
         assert.deepEqual(await page.evaluate(() => window.scriptBlocks), [], target);
         if (target === '/after_sale_out/add') assert.equal(await rows.count(), before + 1);
@@ -63,7 +63,10 @@ module.exports = async function verifyScriptPolicy(page, origin) {
     await page.goto(origin + embedded(source));
     await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
     const remark = page.locator('textarea[name=remark]:visible').first();
+    // The shell is visible but inert while external controllers are mounting.
+    await page.locator('#wmsDocumentBody:not([inert]) textarea[name=remark]:visible').first().waitFor();
     await remark.fill('待确认');
+    assert.equal(await remark.inputValue(), '待确认');
     await page.waitForFunction(() => !!window.WmsDocumentBrowse);
     assert.equal(await page.evaluate(() => WmsDocumentBrowse.hasUnsavedChanges()), true);
     await page.waitForLoadState('load');
@@ -89,9 +92,13 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         await pending;
         await route.fulfill({path:require('node:path').join(__dirname, '../app/static/js/document-browse.js')});
     };
+    await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
+    await page.waitForFunction(() => !!window.WmsDocumentBrowse);
+    assert.equal(await page.evaluate(() => WmsWorkspace.source()), embedded(source));
     await page.route(script, hold, {times:1});
     try {
-        await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click({noWaitAfter:true});
+        // A manual refresh still exposes the early Back link before document-browse loads.
+        await page.reload({waitUntil:'commit'});
         await remark.fill('提前输入');
         assert.equal(await page.evaluate(() => !!window.WmsDocumentBrowse), false);
         await back.click({noWaitAfter:true});

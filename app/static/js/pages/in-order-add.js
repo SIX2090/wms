@@ -840,10 +840,11 @@ function showInOrderValidation(errors) {
     list.innerHTML = errors.map((error, index) => {
         const rowIndex = error.rowIndex === undefined ? '' : String(error.rowIndex);
         const selector = error.selector || '';
-        return '<li><a href="javascript:void(0)" data-error-index="' + index + '" data-row-index="' + escapeAttr(rowIndex) + '" data-selector="' + escapeAttr(selector) + '">' + escapeHtml(error.message) + '</a></li>';
+        return '<li><a href="#materialTableBody" data-error-index="' + index + '" data-row-index="' + escapeAttr(rowIndex) + '" data-selector="' + escapeAttr(selector) + '">' + escapeHtml(error.message) + '</a></li>';
     }).join('');
     list.querySelectorAll('a[data-row-index]').forEach(link => {
-        link.addEventListener('click', function() {
+        link.addEventListener('click', function(event) {
+            event.preventDefault();
             const idx = parseInt(this.dataset.rowIndex, 10);
             if (Number.isInteger(idx)) focusValidationTarget(idx, this.dataset.selector);
         });
@@ -1014,7 +1015,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
 
     inOrderSubmitting = true;
-    const submitButtons = Array.from(document.querySelectorAll('button[onclick*="submitForm"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"], [data-wms-save-complete="other"], [data-wms-save-and-new="other"]'));
+    const submitButtons = Array.from(document.querySelectorAll('button[data-order-click^="submit"], [data-wms-save-complete-proxy], .other-order-toolbar [data-action="save"], .other-order-toolbar [data-action="save-and-new"], [data-wms-save-complete="other"], [data-wms-save-and-new="other"]'));
     const restoreButtons = documentButtonsBusy(submitButtons, '保存中…');
     if (confirmedDuplicates) data.confirmed_duplicate_order_nos = confirmedDuplicates;
     let savedOrderId = null;
@@ -1654,7 +1655,7 @@ function refreshMaterials(options) {
     const seq = ++materialRefreshSeq;
     const warehouseContext = WMS.materialCache.warehouseFromForm();
     const silent = !!(options && options.silent);
-    const btn = document.querySelector('button[onclick="refreshMaterials()"]');
+    const btn = document.querySelector('button[data-order-click="refresh"]');
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i> 刷新中...';
@@ -1731,8 +1732,8 @@ function showPasteModal() {
             <p style="color:#999;font-size:12px;margin:0 0 12px 0;">有效期兼容 2026-09-01、2026/9/1、2026.9.1、2026年9月1日，以及带时间的「2026/9/1 0:00」。</p>
             <textarea id="pasteArea" style="flex:1;min-height:200px;border:1px solid #d9d9d9;border-radius:4px;padding:12px;font-size:13px;font-family:monospace;resize:vertical;"></textarea>
             <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
-                <button type="button" class="btn btn-secondary" onclick="document.getElementById('pasteModal').remove()">取消</button>
-                <button type="button" class="btn btn-primary" onclick="parsePastedData()">确认导入</button>
+                <button type="button" class="btn btn-secondary" data-order-click="cancel-paste">取消</button>
+                <button type="button" class="btn btn-primary" data-order-click="import">确认导入</button>
             </div>
         </div>
     `;
@@ -1752,7 +1753,7 @@ function showPasteModal() {
 globalThis.parsePastedData = parsePastedData;
 async function parsePastedData() {
     const pasteArea = document.getElementById('pasteArea');
-    const button = document.querySelector('#pasteModal button[onclick="parsePastedData()"]');
+    const button = document.querySelector('#pasteModal button[data-order-click="import"]');
     if (!pasteArea || button?.disabled) return;
     const text = pasteArea.value.trim();
     if (!text) { showToast('请输入数据', 'warning'); return; }
@@ -2089,7 +2090,7 @@ function setHeaderSupplier(supplierId, supplierName) {
 }
 
 function applyPurchaseOrderSelectionToForm() {
-    const confirmBtn = document.querySelector('#purchaseOrderSelectModal button[onclick*="applyPurchaseOrderSelectionToForm"]');
+    const confirmBtn = document.querySelector('#purchaseOrderSelectModal button[data-order-click="purchase-apply"]');
     if (confirmBtn?.disabled) return;
     const checkedRows = Array.from(document.querySelectorAll('#purchaseOrderSelectBody .po-select-row:checked'));
     if (!checkedRows.length) {
@@ -2244,18 +2245,18 @@ function showPurchaseOrderSelectModal() {
                     <h5 style="margin:0;font-size:16px;font-weight:600;color:#111827;">选采购单生成入库单</h5>
                     <div style="margin-top:4px;font-size:12px;color:#6b7280;">仅列出还能建入库单的明细。草稿占用可点单号查看。</div>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('purchaseOrderSelectModal').remove()">关闭</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-order-click="cancel-purchase">关闭</button>
             </div>
             <div style="padding:12px 16px;border-bottom:1px solid #e5e7eb;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <input id="purchaseOrderSelectSearch" class="form-control" style="width:320px;" placeholder="采购单号 / 供应商 / 物料">
-                <button type="button" class="btn btn-outline-primary" onclick="loadPurchaseOrderSelectable()">查询</button>
+                <button type="button" class="btn btn-outline-primary" data-order-click="purchase-query">查询</button>
                 <span id="purchaseOrderSelectHint" style="font-size:12px;color:#6b7280;"></span>
             </div>
             <div style="padding:0 16px;overflow:auto;flex:1;">
                 <table class="table table-sm table-hover" style="font-size:12px;margin:0;">
                     <thead style="position:sticky;top:0;background:#fafafa;z-index:1;">
                         <tr>
-                            <th style="width:38px;"><input type="checkbox" id="purchaseOrderSelectAll" onchange="togglePurchaseOrderSelection(this.checked)"></th>
+                            <th style="width:38px;"><input type="checkbox" id="purchaseOrderSelectAll" data-order-choose-all></th>
                             <th style="width:130px;">采购单号</th>
                             <th style="width:150px;">供应商</th>
                             <th style="width:110px;">预计到货</th>
@@ -2280,8 +2281,8 @@ function showPurchaseOrderSelectModal() {
             <div style="padding:12px 16px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;gap:12px;">
                 <div id="purchaseOrderSelectSummary" style="font-size:13px;color:#374151;">已选 0 行</div>
                 <div style="display:flex;gap:8px;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('purchaseOrderSelectModal').remove()">取消</button>
-                    <button type="button" class="btn btn-primary" onclick="applyPurchaseOrderSelectionToForm()">带入当前单据</button>
+                    <button type="button" class="btn btn-secondary" data-order-click="cancel-purchase">取消</button>
+                    <button type="button" class="btn btn-primary" data-order-click="purchase-apply">带入当前单据</button>
                 </div>
             </div>
         </div>
@@ -2381,7 +2382,7 @@ function renderPurchaseOrderSelectableRows(items) {
         const orderNoCell = `<a href="#" data-order-select="${escapeAttr(item.purchase_order_no)}" style="color:#1890ff;text-decoration:none;" title="点击勾选整张采购单">${escapeHtml(item.purchase_order_no)}</a>`;
         return `
             <tr data-order-no="${escapeHtml(item.purchase_order_no)}" data-supplier-id="${escapeHtml(String(item.supplier_id || ''))}">
-                <td><input type="checkbox" class="po-select-row" onchange="updatePurchaseOrderSelectionSummary()" data-item-id="${item.purchase_order_item_id}"></td>
+                <td><input type="checkbox" class="po-select-row" data-order-choose-line data-item-id="${item.purchase_order_item_id}"></td>
                 <td>${orderNoCell}</td>
                 <td>${escapeHtml(item.supplier_name)}</td>
                 <td style="${overdueStyle}">${escapeHtml(expectedDate)}</td>
@@ -2394,7 +2395,7 @@ function renderPurchaseOrderSelectableRows(items) {
                 <td class="text-end">${formatPurchaseQty(item.unreceived_quantity)}</td>
                 <td class="text-end">${formatPurchaseQty(item.draft_quantity)}${draftLinks}</td>
                 <td class="text-end">${remain}</td>
-                <td><input type="number" class="form-control form-control-sm po-select-qty" min="0.01" step="0.01" max="${remain}" value="${remain}" oninput="updatePurchaseOrderSelectionSummary()"></td>
+                <td><input type="number" class="form-control form-control-sm po-select-qty" min="0.01" step="0.01" max="${remain}" value="${remain}" data-order-choose-qty></td>
                 ${receiptPage.pricesVisible === false ? '' : `<td class="text-end">${formatPurchaseQty(item.price)}</td>`}
             </tr>
         `;
@@ -2594,8 +2595,8 @@ function batchUpdateField() {
             </div>
             <div id="batchUpdatePreview" style="font-size:13px;color:#666;background:#f7f7f7;border-radius:4px;padding:10px;margin-bottom:16px;"></div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
-                <button type="button" class="btn btn-secondary" onclick="document.getElementById('batchUpdateModal').remove()">取消</button>
-                <button type="button" class="btn btn-primary" onclick="applyBatchUpdate()">应用</button>
+                <button type="button" class="btn btn-secondary" data-order-click="cancel-batch">取消</button>
+                <button type="button" class="btn btn-primary" data-order-click="apply-batch">应用</button>
             </div>
         </div>
     `;
@@ -2760,4 +2761,35 @@ function applyBatchUpdate() {
     document.getElementById('batchUpdateModal').remove();
     showToast('已修改 ' + count + ' 行', 'success');
 }
+
+// 按当前工作区绑定操作，动态选择框仅接受列出的动作。
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('click', event => {
+    const button = event.target.closest('button[data-order-click]');
+    if (!button || button.disabled) return;
+    switch (button.dataset.orderClick) {
+        case 'insert': return addRowAfterCurrent();
+        case 'submit-complete': return submitForm(false, true);
+        case 'submit-new': return submitForm(true, true);
+        case 'paste': return showPasteModal();
+        case 'import': return parsePastedData();
+        case 'refresh': return refreshMaterials();
+        case 'copy': return copyPreviousRow();
+        case 'batch': return batchUpdateField();
+        case 'apply-batch': return applyBatchUpdate();
+        case 'purchase': return showPurchaseOrderSelectModal();
+        case 'purchase-query': return loadPurchaseOrderSelectable();
+        case 'purchase-apply': return applyPurchaseOrderSelectionToForm();
+        case 'cancel-batch': return document.getElementById('batchUpdateModal').remove();
+        case 'cancel-paste': return document.getElementById('pasteModal').remove();
+        case 'cancel-purchase': return document.getElementById('purchaseOrderSelectModal').remove();
+    }
+});
+
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('change', event => {
+    if (event.target.matches('[data-order-choose-all]')) togglePurchaseOrderSelection(event.target.checked);
+    if (event.target.matches('[data-order-choose-line]')) updatePurchaseOrderSelectionSummary();
+});
+;(globalThis.WmsSheet?.events(document) || document).addEventListener('input', event => {
+    if (event.target.matches('[data-order-choose-qty]')) updatePurchaseOrderSelectionSummary();
+});
 }

@@ -141,7 +141,7 @@ def test_p1_ui_2_3_4_5_css_layout_and_sticky_totals():
     css = CUSTOM_CSS.read_text(encoding="utf-8")
     base = BASE_HTML.read_text(encoding="utf-8")
     in_add = page_source(IN_ADD_HTML)
-    out_add = OUT_ADD_HTML.read_text(encoding="utf-8")
+    out_add = page_source(OUT_ADD_HTML)
 
     # P1-UI-3: readonly grid cells transparent, not white
     m_ro = re.search(r"body #materialTable tbody td input\.form-control\[readonly\]\s*\{([^}]+)\}", css)
@@ -176,8 +176,8 @@ def test_p1_ui_6_7_auto_draft_supplier_reset_and_csv_export_node_vm():
     assert "hiddenInput.value = '';" in html
 
     draft_start = html.index("// ==================== 草稿自动保存 ====================")
-    draft_end = html.index("</script>", draft_start)
-    draft_js = html[draft_start:draft_end]
+    draft_js = (ROOT / 'app/static/js/pages/in-order-draft.js').read_text(encoding='utf-8')
+    assert html[draft_start:].startswith(draft_js)
     export_js = _extract_js_function(html, "function exportDetailRows()")
     selection_js = _extract_js_function(
         APP_JS.read_text(encoding="utf-8"), "function setReceiptSelection("

@@ -33,6 +33,7 @@ import subprocess
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from tests.frontend_page_source import page_source
 from types import SimpleNamespace
 
 import jinja2
@@ -277,7 +278,7 @@ assert.equal(thA.dataset.dragMoved, '');
 
 def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
     """P1-4: out_order_add row builder/edit/price/fixed business type, backend logs/guards/excel merge, auto-push contract, print/template."""
-    add_html = OUT_ADD_HTML.read_text(encoding="utf-8")
+    add_html = page_source(OUT_ADD_HTML)
     assert "function _initOutOrderRow(row, rowIndex)" in add_html
     assert "_initOutOrderRow(newRow, currentRow.rowIndex)" in add_html
     assert "console.log(message)" not in add_html

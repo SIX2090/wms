@@ -34,7 +34,8 @@ def test_purchase_toolbar_single_action():
     assert save_button.get_text(strip=True) == '确认入库'
     assert save_button['data-wms-save-complete-label'] == '确认入库'
     assert BeautifulSoup(rendered, 'html.parser').select_one('button[data-wms-save-new]').get_text(strip=True) == '确认入库并新增'
-    assert 'onclick="submitForm(false, true)"' in rendered
+    assert 'data-order-click="submit-complete"' in rendered
+    assert "case 'submit-complete': return submitForm(false, true);" in page_source(SOURCE)
     assert 'onclick="submitForm(false, false)"' not in rendered
     assert 'onclick="submitForm(true, false)"' not in rendered
     assert 'data-wms-save-complete="1"' in rendered
@@ -52,8 +53,10 @@ def test_purchase_toolbar_single_action():
 @pytest.mark.parametrize('kind', ['产品入库', '销售退货入库'])
 def test_other_receipts_post_both_save_actions(kind):
     rendered = _header(SOURCE.name, is_other_in=False, business_type=kind)
-    assert 'onclick="submitForm(false, true)"' in rendered
-    assert 'onclick="submitForm(true, true)"' in rendered
+    assert 'data-order-click="submit-complete"' in rendered
+    assert "case 'submit-complete': return submitForm(false, true);" in page_source(SOURCE)
+    assert 'data-order-click="submit-new"' in rendered
+    assert "case 'submit-new': return submitForm(true, true);" in page_source(SOURCE)
 
 
 @pytest.mark.parametrize('scenario', [

@@ -16,7 +16,7 @@ def page_html_source(source):
         tag = match.group(0)
         filename = re.search(r"filename\s*=\s*['\"]([^'\"]+\.js)['\"]", tag)
         if not filename:
-            filename = re.search(r"/static/(js/pages/(?:opening-stock|print-template-editor|in-order-add)\.js)", tag)
+            filename = re.search(r"/static/(js/pages/(?:opening-stock|print-template-editor|in-order-add|in-order-draft|in-order-product|out-order-add|out-order-recipient|after-sale-out-add)\.js)", tag)
         if not filename or not filename.group(1).startswith("js/pages/"):
             return tag
         target = (static / filename.group(1)).resolve()

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const inbound = process.argv[3] === 'in';
-const path = inbound ? '/app/static/js/pages/in-order-add.js' : '/app/templates/out_order_add.html';
+const path = inbound ? '/app/static/js/pages/in-order-add.js' : '/app/static/js/pages/out-order-add.js';
 const src = fs.readFileSync(process.argv[2] + path, 'utf8');
 const factory = src.indexOf(inbound ? 'function populateMaterialRow(' : 'function _initOutOrderRow(');
 const add = src.indexOf('function addNewRow(', factory);

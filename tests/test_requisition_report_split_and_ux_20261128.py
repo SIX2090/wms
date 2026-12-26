@@ -25,6 +25,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+from tests.frontend_page_source import page_source
 from types import SimpleNamespace
 
 import jinja2
@@ -228,7 +229,7 @@ def test_a3_out_order_add_price_hide_enter_skip_and_header_contract_vm():
     if not node:
         pytest.skip("Node.js required")
 
-    src = OUT_ADD_HTML.read_text(encoding="utf-8")
+    src = page_source(OUT_ADD_HTML)
     mode = next(line for line in src.splitlines() if line.startswith("const salesQuantityOnly ="))
     fns = "\n".join(
         _extract_js_function(src, name)

@@ -90,7 +90,7 @@ def test_all_stock_entry_paths_offer_a_return_after_save():
     toolbar = source('templates/_other_order_toolbar.html')
     assert 'data-wms-back' in toolbar and '返回列表' in toolbar
     assert toolbar.count('data-action="save-and-new"') == 1
-    for name in ('static/js/pages/in-order-add.js', 'templates/out_order_add.html'):
+    for name in ('static/js/pages/in-order-add.js', 'static/js/pages/out-order-add.js'):
         script = source(name)
         assert re.search(r"if \(action === 'save-and-new'\) \{\s*submitForm\(true, true\)", script)
         assert '.other-order-toolbar [data-action="save-and-new"]' in script
@@ -138,7 +138,7 @@ def test_request_actions_wait_for_initial_items():
 
 
 def test_stock_after_sales_shows_the_actual_warehouse_balance():
-    for file in ['static/js/pages/in-order-add.js', 'templates/out_order_add.html',
+    for file in ['static/js/pages/in-order-add.js', 'static/js/pages/out-order-add.js',
                  'templates/in_order_detail.html', 'templates/out_order_detail.html',
                  'templates/sales_order_add.html', 'templates/sales_order_edit.html']:
         body = source(file)

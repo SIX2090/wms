@@ -44,13 +44,19 @@ const ctx={document,Headers,FormData,URL,URLSearchParams,location:{origin:'http:
 vm.runInContext('const isSaleOrder='+JSON.stringify(p.kind==='sale')+',isOtherOut='+JSON.stringify(p.kind==='other')+',isPurchaseReturn='+JSON.stringify(p.kind==='return')+',purchaseReturnRequiresOrder=false,returnAddUrl='+JSON.stringify(p.returnAddUrl)+';const priceDimensionEnabled='+JSON.stringify(!p.quantityOnly)+';let outOrderSubmitting=false;',ctx);
 vm.runInContext(p.quantityMode,ctx);
 vm.runInContext(p.helpers,ctx);vm.runInContext(p.toolbar,ctx);vm.runInContext(p.submit,ctx);
-for(const button of buttons)button.clickHandler=()=>vm.runInContext(button.attrs.onclick,ctx);
+let handleClick;
+document.addEventListener=(type,fn)=>{assert.equal(type,'click');handleClick=fn;};
+vm.runInContext(p.bind,ctx);
+for(const button of buttons){
+ button.dataset={orderClick:button.attrs['data-order-click']};
+ button.clickHandler=()=>handleClick({target:{closest:selector=>selector==='button[data-order-click]'?button:null}});
+}
 ctx.showDocumentCompletionIssue=(url,result)=>issues.push({url,result});
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));};
 function response(stage){const outcome=p.scenario;const status=outcome==='complete_http'&&stage==='complete'?500:200;const body=stage==='save'?{status:outcome==='save_error'?'error':'success',id:7,order_no:'OUT-7',msg:'fixture refusal'}:{status:outcome==='complete_error'?'error':outcome==='warning'?'warning':'success',msg:'fixture refusal'};return{ok:status===200,status,json:()=>Promise.resolve(body)};}
 (async()=>{
  let click;
- if(p.nextEntry){const control=buttons.find(n=>n.attrs.onclick==='submitForm(true, true)');assert(control,'form exposes save and add');click=()=>control.click();}
+ if(p.nextEntry){const control=buttons.find(n=>n.attrs['data-order-click']==='submit-new');assert(control,'form exposes save and add');click=()=>control.click();}
  else if(p.embedded){ctx.insertGlobalActionBar();const proxy=bar.children.find(n=>n.attrs['data-wms-save-complete-proxy']==='1');assert(proxy,'production toolbar has a primary proxy');assert.equal(proxy.title,'完成领料');click=()=>proxy.click();}
  else if(p.kind==='normal'){assert(primary);click=()=>primary.click();}
  else if(p.kind==='other')click=()=>ctx.handleOtherOrderToolbar('save');
@@ -77,7 +83,8 @@ function response(stage){const outcome=p.scenario;const status=outcome==='comple
 
 
 def run(scenario='success',embedded=False,kind='normal',submit_override=None,next_entry=False,quantity_only=False):
-    source=(ROOT/'app/templates/out_order_add.html').read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    source=page_source(ROOT/'app/templates/out_order_add.html')
     declarations, content=source.split('{% block content %}',1)
     permission=next(line for line in declarations.splitlines() if line.startswith('{% set can_create_out '))
     header=permission+'\n'+content.split('<div class="card">',1)[0]
@@ -85,13 +92,15 @@ def run(scenario='success',embedded=False,kind='normal',submit_override=None,nex
     env.globals['url_for']=lambda endpoint: {'sales_outbound_selection_page': '/sales/outbound_selection'}[endpoint]
     html=env.get_template('header').render(current_user=SimpleNamespace(role='warehouse'),
         is_other_out=kind=='other',is_sale_order=kind=='sale',is_purchase_return=kind=='return')
-    buttons=[attrs for tag,attrs in Nodes(html).nodes if tag=='button' and attrs.get('onclick','').startswith('submitForm(')]
+    buttons=[attrs for tag,attrs in Nodes(html).nodes if tag=='button' and attrs.get('data-order-click','').startswith('submit')]
     shared=(ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
     config=shared[shared.index('const WMS_ACTION_MODULES = {'):shared.index('\n};',shared.index('const WMS_ACTION_MODULES = {'))+3]
     helpers=config+'\n'+'\n'.join(function(shared,name) for name in ['getWmsActionModule','isFormPage','withEmbeddedParam','preserveEmbeddedUrl','escapeHtml','insertGlobalActionBar'])
     helpers += '\n' + (ROOT / 'app/static/js/document-save-feedback.js').read_text(encoding='utf-8')
     return_add_url = {'sale': '/out_order/add?type=sale', 'return': '/out_order/add?type=purchase_return'}.get(kind, '/out_order/add')
     payload=dict(toolbar=function(source,'handleOtherOrderToolbar'),scenario=scenario,embedded=embedded,kind=kind,buttons=buttons,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'),helpers=helpers,submit=(ROOT / 'app/static/js/decimal-input.js').read_text(encoding='utf-8')+'\n'+(submit_override or function(source,'submitForm')),nextEntry=next_entry,returnAddUrl=return_add_url)
+    start=source.index(";(globalThis.WmsSheet?.events(document) || document).addEventListener('click', event => {", source.index('// 按当前工作区绑定操作'))
+    payload['bind']=source[start:source.index('\n});',start)+4]
     payload.update(quantityOnly=quantity_only, quantityMode=next(
         line for line in source.splitlines() if line.startswith('const salesQuantityOnly =')
     ))
@@ -154,7 +163,8 @@ def test_fresh_get_has_today_new_number_no_old_id_or_details(monkeypatch):
             assert fields['date']['value']==date.today().isoformat()
             assert fields['order_no']['value'] and fields['order_no']['value']!='OUT-OLD-FIXTURE'
             assert read_config(html, 'outAddConfigData')['editItems'] == []
-            assert 'const editItems = outAddConfig.editItems;' in html
+            from tests.frontend_page_source import page_html_source
+            assert 'const editItems = outAddConfig.editItems;' in page_html_source(html)
             assert wms.OutOrder.query.count()==1
         finally:
             wms.db.session.remove();wms.db.drop_all()

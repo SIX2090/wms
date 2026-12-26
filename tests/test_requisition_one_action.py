@@ -63,7 +63,9 @@ def test_normal_requisition_single_button():
     )
     actions = BeautifulSoup(continuous, 'html.parser')
     assert len(actions.select('button[data-wms-save-complete]')) == 1
-    assert actions.select_one('button[data-wms-save-new]')['onclick'] == 'submitForm(true, true)'
+    assert actions.select_one('button[data-wms-save-new]')['data-order-click'] == 'submit-new'
+    from tests.frontend_page_source import page_source
+    assert "case 'submit-new': return submitForm(true, true);" in page_source(SOURCE)
     assert actions.select_one('button[data-wms-save-new]').get_text(strip=True) == '完成领料并新增'
 
 
@@ -72,7 +74,8 @@ def test_normal_requisition_single_button():
     'complete_network', 'double_click', 'invalid',
 ])
 def test_submit_form_one_action(scenario):
-    source = SOURCE.read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    source = page_source(SOURCE)
     submit = 'function submitForm(' + source.split('function submitForm(', 1)[1].split("\n;(globalThis.WmsSheet?.events(document) || document).addEventListener('click'", 1)[0]
     harness = r'''
 const assert = require('assert');

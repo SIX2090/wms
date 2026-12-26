@@ -44,7 +44,8 @@ def test_static_asset_url():
 
 def test_in_order_and_opening_stock_draft_integration():
     """高频主单据 in_order_add 与 opening_stock 均已接入统一草稿协议与防丢闭环。"""
-    in_add_html = (APP_DIR / 'templates' / 'in_order_add.html').read_text(encoding='utf-8')
+    from tests.frontend_page_source import page_source
+    in_add_html = page_source(APP_DIR / 'templates' / 'in_order_add.html')
     opening_js = (APP_DIR / 'static' / 'js' / 'pages' / 'opening-stock.js').read_text(encoding='utf-8')
 
     # in_order_add 保留既有 WmsDraft/clearDraft 兼容，同时加载并接入全站 DocumentDraft 恢复横幅

@@ -50,7 +50,8 @@ TPL = ROOT / "app" / "templates" / "in_order_add.html"
 
 
 def _read_tpl() -> str:
-    return TPL.read_text(encoding="utf-8")
+    from tests.frontend_page_source import page_source
+    return page_source(TPL)
 
 
 def _run_js(harness_body: str) -> dict:

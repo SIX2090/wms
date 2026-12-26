@@ -72,7 +72,8 @@ def test_unmigrated_pages_keep_original_policy(material_client, url):
 @pytest.mark.parametrize(('url', 'inline_actions'), [
     ('/material/add?embedded=1', False), ('/material/add?embedded=0', False),
     ('/material/add', False), ('/material?embedded=1', False),
-    ('/in_order/add?type=product&embedded=1', True), ('/in_order/add?type=product', True),
+    ('/in_order/add?type=product&embedded=1', False), ('/in_order/add?type=product', False),
+    ('/transfer/add', True),
 ])
 def test_shell_inline_handler_scope_matches_migrated_pages(material_client, url, inline_actions):
     response = material_client.get(url)

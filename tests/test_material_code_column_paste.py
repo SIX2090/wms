@@ -30,7 +30,8 @@ def test_material_code_column_paste(scenario):
     ('document_table_form.html', 'docTableBody', "docType === 'requisition'"),
 ])
 def test_material_code_paste_pages_bind_shared_handler(template, body, guard):
-    source = (ROOT / 'app/templates' / template).read_text(encoding='utf8')
+    from tests.frontend_page_source import page_source
+    source = page_source(ROOT / 'app/templates' / template)
     assert "filename='js/material-code-paste.js'" in source
     assert 'WMS.bindMaterialCodePaste({' in source
     assert "bodyId: '" + body + "'" in source

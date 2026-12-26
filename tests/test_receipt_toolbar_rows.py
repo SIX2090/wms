@@ -72,7 +72,8 @@ def test_add_button_focuses_available_row_without_unnecessary_append(page):
     if not node:
         pytest.skip('Node.js required')
     source = page_source(ROOT / f'app/templates/{page}_order_add.html')
-    assert 'onclick="addRowAfterCurrent()"' in source
+    assert 'data-order-click="insert"' in source
+    assert "case 'insert': return addRowAfterCurrent();" in source
     function = 'function addRowAfterCurrent' + source.split('function addRowAfterCurrent', 1)[1].split('function insertRowBefore', 1)[0]
     script = r'''
 const assert=require('node:assert/strict'); let focused=false,appended=0;

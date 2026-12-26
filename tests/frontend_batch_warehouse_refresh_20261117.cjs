@@ -1,6 +1,6 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 for (const name of ['in_order_add.html', 'out_order_add.html']) {
-    const pathToScript = name === 'in_order_add.html' ? '../app/static/js/pages/in-order-add.js' : '../app/templates/' + name;
+    const pathToScript = name === 'in_order_add.html' ? '../app/static/js/pages/in-order-add.js' : '../app/static/js/pages/out-order-add.js';
     const source = fs.readFileSync(path.join(__dirname, pathToScript), 'utf8');
     const start = source.indexOf('function applyBatchUpdate()');
     const select = {value: '1', dispatchEvent(event) { assert.equal(event.type, 'change'); assert.equal(this.value, '2'); this.refreshed = true; }};

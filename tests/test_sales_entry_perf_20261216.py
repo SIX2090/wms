@@ -273,7 +273,8 @@ def test_sales_selection_availability_and_add_pages_scoped_queries(sales_selecti
     sale_html = sale_add.get_data(as_text=True)
     assert 'C-PG' in sale_html
     assert read_config(sale_html, 'outAddConfigData')['suppliers'] == []
-    assert 'const suppliers = outAddConfig.suppliers;' in sale_html
+    from tests.frontend_page_source import page_html_source
+    assert 'const suppliers = outAddConfig.suppliers;' in page_html_source(sale_html)
     assert 'S-PG' not in sale_html
 
     in_add = client.get('/in_order/add')

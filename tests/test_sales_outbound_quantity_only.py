@@ -40,7 +40,8 @@ def sale_draft(menu_documents):
 def page_variable(response, name):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert f'const {name} = outAddConfig.{name};' in html
+    from tests.frontend_page_source import page_html_source
+    assert f'const {name} = outAddConfig.{name};' in page_html_source(html)
     return read_config(html, 'outAddConfigData')[name]
 
 

@@ -75,7 +75,8 @@ def test_visible_values_on_import_export_and_report_print():
 
 
 def test_after_sale_does_not_silently_drop_partial_lines():
-    collect = text('after_sale_out_add').split('function collectAfterSaleOutRows()', 1)[1].split('return { items:', 1)[0]
+    from tests.frontend_page_source import page_source
+    collect = page_source(TEMPLATES / 'after_sale_out_add.html').split('function collectAfterSaleOutRows()', 1)[1].split('return { items:', 1)[0]
     assert '请填写物料编码' in collect
 
 

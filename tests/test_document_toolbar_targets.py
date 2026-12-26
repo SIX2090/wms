@@ -56,7 +56,7 @@ def test_other_stock_toolbar_nodes_have_one_create_and_two_busy_targets_even_aft
     source = (TEMPLATES / '_other_order_toolbar.html').read_text(encoding='utf-8')
     html = BeautifulSoup(source, 'html.parser')
     assert [b['data-action'] for b in html.select('[data-doc-native-create]')] == ['new']
-    for path in [SCRIPTS / 'pages/in-order-add.js', TEMPLATES / 'out_order_add.html']:
+    for path in [SCRIPTS / 'pages/in-order-add.js', SCRIPTS / 'pages/out-order-add.js']:
         js = path.read_text(encoding='utf-8')
         selector = re.search(r"""querySelectorAll\('([^']*\.other-order-toolbar \[data-action="save"[^']*)'\)""", js)
         assert selector

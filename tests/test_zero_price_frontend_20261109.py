@@ -15,7 +15,7 @@ TARGETS = {
     'opening': ('app/static/js/pages/opening-stock.js', 'selectMaterial'),
     'request': ('app/templates/purchase_request_add.html', 'fillRowData'),
     'in_add': ('app/static/js/pages/in-order-add.js', 'fillMaterialFields'),
-    'out_add': ('app/templates/out_order_add.html', 'fillMaterialFields'),
+    'out_add': ('app/static/js/pages/out-order-add.js', 'fillMaterialFields'),
     'in_detail': ('app/templates/in_order_detail.html', 'fillAddMaterialInfo'),
     'out_modal': ('app/templates/out_order_detail.html', 'fillAddMaterialInfo'),
     'out_inline': ('app/templates/out_order_detail.html', 'fillInlineMaterialInfo'),
