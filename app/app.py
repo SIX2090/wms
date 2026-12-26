@@ -6768,12 +6768,15 @@ def _ai_call_llm_chat(message):
     started_perf = perf_counter()
 
     def _record_llm_run(status_text, err_text=None):
+        import hashlib
         if not has_request_context():
             return
         if status_text == 'failed':
             request.environ['wms.ai.chat_failed'] = True
         try:
-            uid = getattr(current_user, 'id', None) if getattr(current_user, 'is_authenticated', False) else None
+            g.pop('ai_history_run_id', None)
+            with db.session.no_autoflush:
+                uid = current_user.id if current_user.is_authenticated else None
             if not uid:
                 return
             ep = (request.endpoint or 'llm_chat')[:80]
@@ -6793,15 +6796,9 @@ def _ai_call_llm_chat(message):
                 started_at=started_at,
                 completed_at=datetime.now(),
             )
-            db.session.add(run_row)
-            db.session.commit()
-            g.ai_history_run_id = run_row.id
+            g.ai_history_run_id = _ai_idempotency.record_chat_run(run_row)
         except Exception as rec_exc:  # noqa: BLE001
-            try:
-                db.session.rollback()
-            except Exception:  # noqa: BLE001
-                pass
-            app.logger.debug('AI LLM run telemetry skipped: %s', rec_exc)
+            app.logger.warning('AI LLM run telemetry skipped: %s', type(rec_exc).__name__)
 
     try:
         from ai.model_errors import post_text

@@ -11,6 +11,7 @@ from typing import Callable
 from flask import Response, current_app, g, jsonify, request, stream_with_context
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ai.legacy import report_prices_visible
 from ai.prompts import CURRENT_PROMPT_VERSION
@@ -101,6 +102,36 @@ class AIIdempotencyService:
             status=record.response_status or 200,
             content_type=record.response_content_type or 'application/json; charset=utf-8',
         )
+
+    # AI-C15-FIX-RUN / BUG-2026-12-26-015
+    def record_chat_run(self, run) -> int:
+        """普通模型每个请求记一次，幂等请求沿用外层记录和结束状态。"""
+        uid = run.user_id
+        outer = request.environ.get('wms.ai.request_run')
+        if outer and outer[0] == uid:
+            return outer[1]
+
+        # 同一连接避免 SQLite 争抢写锁或内存库复用时误提交。独立 Session
+        # 只刷新本条记录。SQLite 普通 SELECT 没有开启真实事务时，释放最外层
+        # 保存点即持久化。已有真实事务时，最终提交和回滚仍归调用方。
+        ids = request.environ.setdefault('wms.ai.chat_runs', {})
+        connection = self.db.session.connection()
+        with Session(bind=connection, join_transaction_mode='create_savepoint') as writer, writer.begin():
+            prior_id, started = ids.get(uid, (None, None))
+            saved = writer.get(self.run_model, prior_id) if prior_id else None
+            # 调用方可能已回滚，SQLite 允许下一条记录重用原主键。
+            if saved is None or saved.user_id != uid or saved.started_at != started:
+                writer.add(run)
+                writer.flush()
+                run_id, started = run.id, run.started_at
+            else:
+                if run.status == 'failed':
+                    saved.status, saved.error_message = 'failed', run.error_message
+                saved.completed_at = run.completed_at
+                saved.duration_ms = max(0, int((saved.completed_at - saved.started_at).total_seconds() * 1000))
+                run_id = saved.id
+        ids[uid] = (run_id, started)
+        return run_id
 
     def finish_run(self, run_id: int, status: str, error_message: str = '') -> None:
         run = self.db.session.get(self.run_model, run_id)
@@ -228,6 +259,8 @@ class AIIdempotencyService:
 
             record_id = record.id
             g.ai_run_id = run.id
+            request.environ['wms.ai.request_run'] = (run.user_id, run.id)
+            g.pop('ai_history_run_id', None)
             try:
                 response = current_app.make_response(view_function(*args, **kwargs))
                 _add_reply_metadata(response)
