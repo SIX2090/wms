@@ -225,6 +225,16 @@ def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
     )
     db_file = tmp_path / 'stub.sqlite'
 
+    # 嵌入式 Python 的 ._pth 不会把脚本目录加入搜索路径。首次启动与更新后
+    # 接力的子进程都只从这个临时目录优先加载测试模块，保留真实 run_server。
+    launcher = tmp_path / 'start_fixture.py'
+    launcher.write_text(
+        'import runpy, sys\n'
+        f'sys.path.insert(0, {str(tmp_path)!r})\n'
+        'runpy.run_module("run_server", run_name="__main__")\n',
+        encoding='utf-8',
+    )
+
     def run_stub(on: str, mode: str, skip: str = '0'):
         code_ver.write_text('v1', encoding='utf-8')
         marker.unlink(missing_ok=True)
@@ -235,7 +245,7 @@ def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
             'DATABASE_URL': 'sqlite:///' + db_file.as_posix(),
             'STUB_ON': on, 'STUB_MODE': mode, 'WMS_SKIP_AUTO_UPDATE': skip,
         }
-        r = subprocess.run([sys.executable, '-B', str(tmp_path / 'run_server.py')], cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
+        r = subprocess.run([sys.executable, '-B', str(launcher)], cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
         assert r.returncode == 0, r.stdout + r.stderr
         calls = len(calls_file.read_text(encoding='utf-8').splitlines()) if calls_file.exists() else 0
         return json.loads(marker.read_text(encoding='utf-8')), calls, r.stdout
