@@ -135,3 +135,23 @@ def test_material_lookup_by_intent(dashboard_rows):
     rows = wms._ai_query_materials_by_intent({'name': '铜排', 'spec': '6×10'})
     assert [row.code for row in rows] == ['BAR-1']
     assert [row.code for row in wms._ai_material_query('bar-2')] == ['BAR-2']
+
+
+def test_stock_reply(dashboard_rows):
+    from ai.inventory_replies import stock_reply
+    m = wms.Material.query.filter_by(code='QA19-M').one()
+    calls = []
+    text = stock_reply('查询库存', [m], dashboard_rows[0], {m.id: 12},
+                       build_prompt=wms._build_stock_query_llm_prompt, complete=calls.append)
+    assert len(calls) == 1 and 'QA19-M' in calls[0]
+    assert '当前库存：12' in text
+
+
+def test_movement_reply(dashboard_rows):
+    from ai.inventory_replies import movement_reply
+    m = wms.Material.query.filter_by(code='QA19-M').one()
+    args = ('查流水', m, [m.id], dashboard_rows[0], m.name, date(1900, 1, 1), date(1901, 1, 1), '上期')
+    calls = []
+    assert '没有出入库记录' in movement_reply(*args, complete=calls.append)
+    assert len(calls) == 1 and '无流水记录' in calls[0]
+    assert movement_reply(*args, complete=lambda prompt: '  已核对  ') == '已核对'
