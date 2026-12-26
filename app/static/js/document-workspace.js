@@ -72,17 +72,24 @@
     const trail = [];
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
     // Remember coordinates, never field values or a copy of the sheet.
-    let lastCell, lastField;
+    let lastCell, lastField, restoringFocus = false;
     function refocus() {
-        // Focusing other editors can re-run supplier or warehouse lookups.
-        if (window.WmsDocumentBrowse?.key !== 'opening_stock') return;
-        if (lastField?.isConnected && lastField.closest('#wmsDocumentBody')) {
-            lastField.focus({preventScroll:true});
-        } else window.focus();
+        // Only a same-kind menu in the foreground reaches this point. Do not
+        // refocus lookup controls: their focus handlers issue new requests.
+        if (lastField?.isConnected && lastField.closest('#wmsDocumentBody:not([inert])') &&
+                !lastField.disabled && !lastField.readOnly && lastField.getClientRects().length) {
+            restoringFocus = true;
+            try { lastField.focus({preventScroll:true}); }
+            finally { restoringFocus = false; }
+        } else if (window.WmsDocumentBrowse?.key === 'opening_stock') window.focus();
     }
     function trackCell(event) {
-        if (event.type === 'focusin' && window.WmsDocumentBrowse?.key === 'opening_stock')
-            lastField = event.target.matches?.('input,textarea,select,[contenteditable=true]') ? event.target : null;
+        if (event.type === 'focusin') {
+            const selector = window.WmsDocumentBrowse?.key === 'opening_stock'
+                ? 'input,textarea,select,[contenteditable=true]'
+                : 'tbody td[data-column-key="quantity"] input[type="number"],tbody input.material-qty';
+            lastField = event.target.matches?.(selector) ? event.target : null;
+        }
         const cell = event.target.closest?.('tbody td');
         if (cell && cell.closest('#wmsLookupBody,#wmsDocumentBody')) lastCell = event.target;
     }
@@ -235,7 +242,7 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,menuUrl,keepsMenu,refocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }

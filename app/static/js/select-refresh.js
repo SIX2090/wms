@@ -112,6 +112,9 @@
         });
         if (!active.length) return;
         global.addEventListener('focus', function() {
+            // Re-entering the active sheet moves focus back from the sidebar
+            // synchronously. No external data source has been visited.
+            if (global.WmsWorkspace?.isRestoringFocus?.()) return;
             active.forEach(function(entry) { entry.reload(false); });
         });
         if (typeof global.BroadcastChannel === 'function') {
