@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ os.environ['SECRET_KEY'] = 'verify-ai-high-risk-boundaries-secret'
 sys.path.insert(0, str(APP_DIR))
 
 import app as wms_app
+from ai.documents.review_evidence import _recognition_review_response
 from ai.orchestrator import dispatch_registered_tool
 from ai.policies import (
     AI_AUTONOMOUS_RISK_LEVELS,
@@ -196,13 +198,17 @@ def main() -> int:
             if wms_app.OutOrder.query.filter_by(operator_id=user_id).count() != confirmed_count:
                 failures.append('confirmation token replay created a duplicate draft')
 
-    app_py = (APP_DIR / 'app.py').read_text(encoding='utf-8')
-    create_body_start = app_py.index('def _ai_create_draft_from_extracted')
-    create_body_end = app_py.index('\ndef _ai_try_text_document_response', create_body_start)
-    create_body = app_py[create_body_start:create_body_end]
-    if 'AI 不会直接创建业务草稿' not in create_body:
+    # AI-R08-F01. Check the actual bound helper and call site, including the
+    # all-matched path. A copy of the text elsewhere cannot satisfy the guard.
+    create_body = inspect.getsource(wms_app._ai_create_draft_from_extracted)
+    if ('confirm_action = _ai_confirmation_action(' not in create_body
+            or 'return _recognition_review_response(' not in create_body
+            or wms_app._recognition_review_response is not _recognition_review_response):
+        failures.append('document extraction does not delegate to the bound confirmation response')
+    review_body = inspect.getsource(_recognition_review_response)
+    if 'AI 不会直接创建业务草稿' not in review_body:
         failures.append('document extraction does not require confirmation before draft creation')
-    if 'manual_confirmation=True' not in app_py[app_py.index('def _ai_create_confirmed_document_draft'):]:
+    if 'manual_confirmation=True' not in inspect.getsource(wms_app._ai_create_confirmed_document_draft):
         failures.append('confirmed draft route does not mark manual confirmation')
 
     if failures:
