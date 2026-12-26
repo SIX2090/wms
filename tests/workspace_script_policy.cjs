@@ -59,4 +59,31 @@ module.exports = async function verifyScriptPolicy(page, origin) {
     assert.equal(await page.evaluate(() => WmsWorkspace.source()), undefined);
     assert.equal(await page.locator('script[src*="/js/pages/material-shell-actions.js"]').count(), 1);
     assert.deepEqual(await page.evaluate(() => window.scriptBlocks), []);
+
+    // Keep the real controller pending until the user has typed and tried to go back.
+    await page.waitForLoadState('load');
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const script = origin + '/static/js/document-browse.js*';
+    const hold = async route => {
+        await pending;
+        await route.fulfill({path:require('node:path').join(__dirname, '../app/static/js/document-browse.js')});
+    };
+    await page.route(script, hold, {times:1});
+    try {
+        await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click({noWaitAfter:true});
+        await remark.fill('提前输入');
+        assert.equal(await page.evaluate(() => !!window.WmsDocumentBrowse), false);
+        await back.click({noWaitAfter:true});
+        await back.click({noWaitAfter:true});
+    } finally {
+        release();
+    }
+    const stay = page.locator('dialog.wms-turn-dialog button[value=stay]');
+    await stay.click();
+    assert.equal(await remark.inputValue(), '提前输入');
+    await back.click();
+    await page.locator('dialog.wms-turn-dialog button[value=discard]').click();
+    await page.locator('#inOrderTable').waitFor();
+    assert.equal(page.url(), origin + embedded(source));
 };

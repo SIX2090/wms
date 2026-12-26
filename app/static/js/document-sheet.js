@@ -29,6 +29,24 @@
         };
         listen(document, 'input', remember, true);
         listen(document, 'change', remember, true);
+        // The Back link is usable before document-browse can ask about edits.
+        // Coalesce early clicks and let the mounted controller own confirmation.
+        let pendingBack = null;
+        const deferBack = event => {
+            if (!earlyEdits.size || window.WmsDocumentBrowse || event.defaultPrevented ||
+                event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            const link = event.target.closest?.('a[data-wms-back]');
+            if (!link) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            pendingBack = link;
+        };
+        listen(document, 'click', deferBack, true);
+        listen(document, 'DOMContentLoaded', () => {
+            document.removeEventListener('click', deferBack, true);
+            if (pendingBack?.isConnected && window.WmsDocumentBrowse?.hasUnsavedChanges()) pendingBack.click();
+            pendingBack = null;
+        }, {once:true});
         listen(window, 'load', () => {
             document.removeEventListener('input', remember, true);
             document.removeEventListener('change', remember, true);
