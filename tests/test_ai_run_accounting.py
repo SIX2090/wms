@@ -192,3 +192,55 @@ def test_recording_does_not_autoflush_pending_business_objects(query_case, provi
         w.db.session.rollback()
         assert user.username != 'NOT-FLUSHED'
         assert w.AIRun.query.count() == 1
+
+
+@pytest.mark.parametrize('path', [
+    '/api/ai/inventory_health', '/api/ai/replenishment_suggestions',
+    '/api/ai/supplier_evaluation', '/api/ai/recommend_location', '/api/ai/demand_forecast',
+    '/in_order', '/out_order',
+])
+def test_independent_business_calls_record_once(query_case, provider, path):
+    """AI-C15-FIX-RUN. Two duplicate warnings make two model calls in one request."""
+    from datetime import date
+    from services.warehouse_stock_service import apply_stock_delta
+
+    client, user, warehouse, _, material, other, supplier, _ = query_case
+    uid = user.id
+    payload = {'warehouse_id': warehouse.id}
+    expected = 1
+    if path in ('/in_order', '/out_order'):
+        inbound = path == '/in_order'
+        model, line = (w.InOrder, w.InOrderItem) if inbound else (w.OutOrder, w.OutOrderItem)
+        counterparty = {'supplier_id': supplier.id} if inbound else {'customer': '合成客户'}
+        for index in range(3):
+            order = model(order_no=f'RUN-{index}', status='pending', date=date.today(),
+                          warehouse=warehouse.name, **counterparty)
+            w.db.session.add(order)
+            w.db.session.flush()
+            w.db.session.add(line(material_id=other.id, quantity=3, price=2, amount=6,
+                                  **{path[1:] + '_id': order.id}))
+        path += f'/{order.id}/check_anomalies'
+        expected = 2
+    elif path == '/api/ai/recommend_location':
+        payload['material_id'] = material.id
+    elif path == '/api/ai/supplier_evaluation':
+        payload = {}
+    elif path in ('/api/ai/demand_forecast', '/api/ai/replenishment_suggestions'):
+        other.min_stock = 10
+        other.safety_stock = 15
+        with w.app.test_request_context('/'):
+            login_user(user)
+            ok, error = apply_stock_delta(other, -3, transaction_type='out',
+                                          reference_type='qa_query', warehouse=warehouse)
+            assert ok, error
+    w.db.session.commit()
+    result = client.post(path, json=payload)
+    assert result.status_code == 200, result.text
+    assert provider.call_count == expected, result.json
+    assert '按频次分区' in str(result.json)
+    if expected == 2:
+        assert [a['ai_suggestion'] for a in result.json['anomalies']] == ['按频次分区'] * 2
+    w.db.session.remove()
+    run = w.AIRun.query.one()
+    assert run.user_id == uid and run.status == 'completed' and run.completed_at
+    assert not AIMessage.query.count()

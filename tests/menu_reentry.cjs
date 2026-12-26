@@ -170,6 +170,11 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 assert.ok(await qty.evaluate(input=>input.closest('td').classList.contains('doc-grid-cell-selected')));
                 await shot('typed-start');
                 await repeat('typed',opening,{focus:true});
+                // Keyboard events go to the browser's current focus. A locator action would refocus it.
+                await page.keyboard.press('End');
+                await page.keyboard.type('7');
+                assert.equal(await qty.inputValue(),'137');
+                await page.keyboard.press('Backspace');
                 await repeat('tab',opening,{otherTab:true,focus:true});
                 assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
                 assert.equal(Number(await qty.inputValue()),13);
@@ -298,6 +303,22 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await ready(path);
                 await repeat(path,href);
             });
+            for (const [href] of entries.filter(([url])=>/^\/(?:other_)?(?:in|out)_order\/add|^\/after_sale_out\/add/.test(url))) {
+                await run('quantity '+href,async()=>{
+                    await start();
+                    await menu(page,href);
+                    await ready(href);
+                    const qty=frame.locator('#materialTableBody .material-qty:visible').first();
+                    await qty.click();
+                    await qty.fill('12');
+                    await repeat('quantity '+href,href,{focus:true});
+                    const offset=requests.length;
+                    await page.keyboard.type('3');
+                    assert.equal(await qty.inputValue(),'123');
+                    assert.deepEqual(requests.slice(offset),[]);
+                    report('continued',href);
+                });
+            }
             for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
                 await start();
                 readingSubcontract = true;
