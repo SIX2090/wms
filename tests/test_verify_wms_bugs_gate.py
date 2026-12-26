@@ -182,7 +182,7 @@ class TestFixDidNotWeakenTheGate:
         probes = {
             "AI-DOCUMENT-JOB-MODELS-001": [
                 '''"@app.route('/ai/document_jobs')" in job_routes''',
-                '''"def _ai_record_document_job" in app_py''',
+                '''"def _ai_record_document_job" in function_body(read_text("app/ai/documents/recognition_jobs.py"), "_ai_record_document_job")''',
             ],
             "AI-CONTROLLED-AGENTS-001": [
                 '''"@app.route('/ai/agent_tasks')" in agent_routes''',

@@ -50,7 +50,9 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
         and any(a.name == key_name and (a.asname or a.name) == key_name for a in n.names)
         for n in tree.body
     )
-    assert '_ai_commit_draft_with_idempotency' in funcs
+    commit_tree = ast.parse((APP_DIR / 'ai/documents/draft_commit.py').read_bytes())
+    assert '_ai_commit_draft_with_idempotency' in {n.name for n in commit_tree.body if isinstance(n, ast.FunctionDef)}
+    assert 'from ai.documents.draft_commit import _ai_commit_draft_with_idempotency' in app_src
     references = ast.parse((APP_DIR / 'ai/documents/draft_references.py').read_bytes())
     for name in (
         '_ai_find_completed_draft_by_external_message_id',
@@ -64,7 +66,10 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
             for n in tree.body
         ), f'缺少函数 {name}'
 
-    in_draft_src = ast.get_source_segment(app_src, funcs['_ai_create_in_order_draft']) or ''
+    receipt_src = (APP_DIR / 'ai/documents/receipt_issue_drafts.py').read_text(encoding='utf-8')
+    in_draft, = [n for n in ast.walk(ast.parse(receipt_src))
+                 if isinstance(n, ast.FunctionDef) and n.name == '_ai_create_in_order_draft']
+    in_draft_src = ast.get_source_segment(receipt_src, in_draft) or ''
     assert '_ai_draft_identity_extra(' in in_draft_src
     assert '_ai_commit_draft_with_idempotency(' in in_draft_src
 

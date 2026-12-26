@@ -77,7 +77,10 @@ def test_explicit_wins_and_missing_everything_returns_none(shops, monkeypatch):
 
 
 def test_draft_sources_write_warehouse_and_use_warehouse_stock():
-    source = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+    source = '\n'.join((APP_DIR / path).read_text(encoding='utf-8') for path in (
+        'app.py', 'ai/documents/receipt_issue_drafts.py',
+        'ai/documents/stock_drafts.py', 'ai/documents/confirmed_draft.py',
+    ))
     assert source.count('warehouse=warehouse.name,') >= 4
     assert 'from_warehouse=from_warehouse.name,' in source
     assert 'to_warehouse=to_warehouse.name,' in source

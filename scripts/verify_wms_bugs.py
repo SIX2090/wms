@@ -562,13 +562,13 @@ def main() -> int:
         'AI_CAPABILITY_ROLES' in app_py
         and 'from ai.read_answers import can_query as _ai_capability_allowed' in admin_answers
         and "app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)" in app_py
-        and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(app_py, '_ai_create_out_order_draft')
-        and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(app_py, '_ai_create_in_order_draft')
+        and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_out_order_draft')
+        and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_in_order_draft')
         and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(app_py, '_ai_create_purchase_request_draft_response')
         and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(app_py, '_ai_purchase_order_receive_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_user_permission_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_operation_audit_response')
-        and '_ai_capability_allowed(capability)' in function_body(app_py, '_ai_create_draft_from_extracted')
+        and '_ai_capability_allowed(capability)' in function_body(read_text('app/ai/documents/extracted_draft.py'), '_ai_create_draft_from_extracted')
         and '_ai_capability_allowed(capability)' in function_body(app_py, '_ai_document_confirm_allowed'),
         'AI 草稿、敏感分析和文档确认必须通过统一能力权限矩阵校验',
     ))
@@ -1207,8 +1207,8 @@ def main() -> int:
         and "@app.route('/ai/document_jobs/<int:id>/confirm', methods=['POST'])" in job_routes
         and "@app.route('/ai/document_jobs/<int:id>/retry', methods=['POST'])" in job_routes
         and "@app.route('/ai/document_jobs/<int:id>/feedback', methods=['POST'])" in job_routes
-        and "def _ai_record_document_job" in app_py
-        and "def _ai_record_document_attempt" in app_py
+        and "def _ai_record_document_job" in function_body(read_text("app/ai/documents/recognition_jobs.py"), "_ai_record_document_job")
+        and "def _ai_record_document_attempt" in function_body(read_text("app/ai/documents/recognition_jobs.py"), "_ai_record_document_attempt")
         and ('ai.documents.field_confirmations', '_ai_update_document_job') in entry_imports
         and 'def _ai_update_document_job' in function_body(
             read_text('app/ai/documents/field_confirmations.py'), '_ai_update_document_job')
@@ -1219,7 +1219,7 @@ def main() -> int:
         <= payload_functions & payload_imports
         and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload" in app_py
         and "_ai_document_job_confirmation_payload(job)" in job_routes
-        and "_ai_record_document_job(" in function_body(app_py, '_ai_create_draft_from_extracted')
+        and "_ai_record_document_job(" in function_body(read_text('app/ai/documents/extracted_draft.py'), '_ai_create_draft_from_extracted')
         and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')
         and 'ai_document_jobs.html' in job_routes
         and 'ai_document_job_detail.html' in job_routes,
