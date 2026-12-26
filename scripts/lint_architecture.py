@@ -12,6 +12,7 @@
 7. arch_sheet_bare_nav_timeout：单据翻单页禁止未托管的裸导航 setTimeout（硬门禁 = 0）
 8. arch_sqlite_pragma_order：app/app.py 与 app/legacy_migrate.py 中 busy_timeout 必须先于 journal_mode=WAL（硬门禁 = 0）
 9. arch_schema_upgrade_models：app/schema_upgrade.py 的 load_schema_models() 必须完整覆盖业务+AI 4 表+document_evidence 模型集合（硬门禁 = 0）
+10. arch_python_size：app 下超过 1000 行的 Python 模块及超过 400 行的函数按路径和限定名独立限长
 """
 from __future__ import annotations
 
@@ -219,8 +220,40 @@ def _check_upgrade_schema_models() -> List[str]:
     return hits
 
 
+def _check_python_size(limits: Dict[str, int]) -> List[str]:
+    """Only historical definitions may exceed the default, up to their own recorded size."""
+    failures = []
+
+    def check(name, length, threshold):
+        limit = limits.get(name, threshold)
+        if length > limit:
+            failures.append(f"{name} ({length} > {limit})")
+
+    def visit(node, parent):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = parent + node.name
+            if not isinstance(node, ast.ClassDef):
+                check(name, node.end_lineno - node.lineno + 1, 400)
+            parent = name + "."
+        for child in ast.iter_child_nodes(node):
+            if hasattr(child, "end_lineno") and child.end_lineno - child.lineno < 400:
+                continue
+            visit(child, parent)
+
+    for path in sorted(APP_DIR.rglob("*.py")):
+        source = path.read_text(encoding="utf-8-sig")
+        lines = len(source.splitlines())
+        if lines <= 400:
+            continue
+        key = path.relative_to(ROOT).as_posix()
+        check(key, lines, 1000)
+        visit(ast.parse(source, filename=key), key + ":")
+    return failures
+
+
 def run_all_checks() -> Dict[str, List[str]]:
     svc_to_route, route_to_app, route_to_route_biz, ai_to_route, models_to_svc = _check_dependency_direction()
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     return {
         "arch_services_to_routes": svc_to_route,
         "arch_routes_to_app": route_to_app,
@@ -231,6 +264,7 @@ def run_all_checks() -> Dict[str, List[str]]:
         "arch_sheet_bare_nav_timeout": _check_sheet_bare_nav_timeouts(),
         "arch_sqlite_pragma_order": _check_sqlite_pragma_order(),
         "arch_schema_upgrade_models": _check_upgrade_schema_models(),
+        "arch_python_size": _check_python_size(baseline.get("python_size_limits", {})),
     }
 
 
