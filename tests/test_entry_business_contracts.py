@@ -64,3 +64,20 @@ def test_ai_save_field_confirmations_from_form(query_case):
         row = w.AIDocumentFieldConfirmation.query.filter_by(field_name='supplier').one()
         assert row.original_value == '合成原名' and row.confirmed_value == '合成修订'
         assert not w.StockTransaction.query.filter_by(transaction_type='out').count()
+
+
+def test_ai_create_purchase_request_draft_response(query_case, monkeypatch):
+    """AI-C10 补货建议只能进入人工核对，不能直接写采购申请。"""
+    with w.app.test_request_context('/'):
+        login_user(query_case[1])
+        w.set_system_setting('inventory_alert_enabled', '1')
+        w.db.session.commit()
+        item = query_case[5]
+        monkeypatch.setattr(w, '_ai_purchase_replenishment_candidates',
+                            lambda limit: ([{'material': item, 'suggested_qty': 7}], []))
+        before = w.StockTransaction.query.count()
+        result = w._ai_create_purchase_request_draft_response('低库存补货', force=True).get_json()
+        assert '确认页' in result['reply'] and result['actions']
+        assert w.AIDocumentJob.query.one().user_id == query_case[1].id
+        assert w.PurchaseRequest.query.count() == 0
+        assert w.StockTransaction.query.count() == before
