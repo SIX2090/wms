@@ -4359,6 +4359,8 @@ from services.material_merge_preview import (  # noqa: E402
     MATERIAL_MERGE_QUANTITY_TABLES,
     MATERIAL_MERGE_REF_TABLES,
     _material_merge_check_pair,
+    _check_shared_inventory_documents,
+    _merged_opening_values,
     material_merge_preview,
 )
 
@@ -4388,37 +4390,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
 
     target, source = _material_merge_check_pair(target_id, source_id, identity_confirmed)
     # 防止同张盘点单或待审调整单内主/副物料并存导致合并后账面失真或调整校验死锁
-    shared_checks = (
-        db.session.query(InventoryCheck.check_no)
-        .join(InventoryCheckItem, InventoryCheckItem.inventory_check_id == InventoryCheck.id)
-        .filter(InventoryCheckItem.material_id.in_((target.id, source.id)))
-        .group_by(InventoryCheck.id, InventoryCheck.check_no)
-        .having(db.func.count(db.distinct(InventoryCheckItem.material_id)) > 1)
-        .limit(5)
-        .all()
-    )
-    if shared_checks:
-        nos = '、'.join(row[0] for row in shared_checks if row[0])
-        raise ValueError(
-            f'两个物料同时存在于同一张盘点单（{nos}），直接合并会导致盘点账面与差异失真；请先处理相关盘点单后再合并'
-        )
-    shared_adjustments = (
-        db.session.query(AdjustmentOrder.adjustment_no)
-        .join(AdjustmentOrderItem, AdjustmentOrderItem.adjustment_order_id == AdjustmentOrder.id)
-        .filter(
-            AdjustmentOrder.status == 'pending',
-            AdjustmentOrderItem.material_id.in_((target.id, source.id)),
-        )
-        .group_by(AdjustmentOrder.id, AdjustmentOrder.adjustment_no)
-        .having(db.func.count(db.distinct(AdjustmentOrderItem.material_id)) > 1)
-        .limit(5)
-        .all()
-    )
-    if shared_adjustments:
-        nos = '、'.join(row[0] for row in shared_adjustments if row[0])
-        raise ValueError(
-            f'两个物料同时存在于同一张待审库存调整单（{nos}），直接合并会导致调整校验失败；请先完成或撤回相关草稿后再合并'
-        )
+    _check_shared_inventory_documents(target, source)
     stats = {'tables': {}, 'stock_before': float(target.stock or 0),
              'stock_source': float(source.stock or 0), 'alias': None}
 
@@ -4526,13 +4498,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
             if dup is not None:
                 # AUD-001：保持 4 位十进制精度，防止截断历史 4 位期初量导致后续回冲校验失败；
                 # 并在删除源期初行前将对应 opening_stock 流水 reference_id 原子改指到目标行 dup.id。
-                from decimal import Decimal, ROUND_HALF_UP
-                new_qty = float((
-                    Decimal(str(dup.quantity or 0)) + Decimal(str(row.quantity or 0))
-                ).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
-                new_amt = round_to_2_decimals((dup.amount or 0) + (row.amount or 0))
-                new_price = (round_to_2_decimals(new_amt / new_qty) if new_qty > 0
-                             else round_to_2_decimals(dup.price or row.price or 0))
+                new_qty, new_amt, new_price = _merged_opening_values(dup, row)
                 db.session.execute(
                     os_tbl.update().where(os_tbl.c.id == dup.id).values(
                         quantity=new_qty,
