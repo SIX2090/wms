@@ -18,14 +18,31 @@ def plan_schema_upgrade(connection, metadata):
     """Return reviewable DDL; reject changes requiring data/constraint decisions."""
     compiler = dialect()
     quote = compiler.identifier_preparer.quote_identifier
-    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    index_owners = dict(connection.execute("SELECT name, tbl_name FROM sqlite_master WHERE type='index'"))
+    # SQLite shares names across tables, views and indexes, folding ASCII only.
+    objects = connection.execute(
+        "SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table','view','index')"
+    ).fetchall()
+    tables = {name for kind, name, _ in objects if kind == 'table'}
+    fold = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+    owners = {name.translate(fold): owner for _, name, owner in objects}
     statements, blocked = [], []
+
+    def reserve_schema_name(name, owner, kind):
+        key = name.translate(fold)
+        if key in owners:
+            blocked.append(f'{kind}名冲突: {name} 已由 {owners[key]} 占用')
+            return False
+        owners[key] = owner
+        return True
+
     for table in metadata.sorted_tables:
         if table.name not in tables:
+            if not reserve_schema_name(table.name, table.name, '表'):
+                continue
             statements.append(str(CreateTable(table).compile(dialect=compiler)))
-            statements.extend(str(CreateIndex(index).compile(dialect=compiler))
-                              for index in sorted(table.indexes, key=lambda i: i.name))
+            for index in sorted(table.indexes, key=lambda i: i.name):
+                if reserve_schema_name(index.name, table.name, '索引'):
+                    statements.append(str(CreateIndex(index).compile(dialect=compiler)))
             continue
         columns = {row[1] for row in connection.execute('PRAGMA table_info(' + quote(table.name) + ')')}
         for column in table.columns:
@@ -59,13 +76,13 @@ def plan_schema_upgrade(connection, metadata):
             if isinstance(constraint, UniqueConstraint) and any(c.name not in columns for c in constraint.columns):
                 names = [c.name for c in constraint.columns]
                 index_name = constraint.name or ('ux_upgrade_' + table.name + '_' + '_'.join(names))
+                if not reserve_schema_name(index_name, table.name, '索引'):
+                    continue
                 statements.append('CREATE UNIQUE INDEX ' + quote(index_name) + ' ON ' + quote(table.name) + ' (' + ', '.join(quote(n) for n in names) + ')')
         missing_indexes, conflicts = compare_model_indexes(table, read_sqlite_indexes(connection, table.name))
         blocked.extend(conflicts)
         for index in missing_indexes:
-            if index.name in index_owners:
-                blocked.append(f'索引名冲突: {index.name} 已属于表 {index_owners[index.name]}')
-            else:
+            if reserve_schema_name(index.name, table.name, '索引'):
                 statements.append(str(CreateIndex(index).compile(dialect=compiler)))
     return {'statements': statements, 'blocked': blocked}
 
