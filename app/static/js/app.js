@@ -404,8 +404,9 @@ function enableMultiOpenMenus() {
                 event.preventDefault();
                 const workspace = window.WmsWorkspace;
                 const menu = workspace?.match(href) && !link.hasAttribute('data-document-new');
-                window.WmsTabs.open(menu ? workspace.menuUrl(href) : href,
-                    link.textContent.trim(), menu ? 'menu' : undefined);
+                const title = link.textContent.trim();
+                if (menu) window.WmsTabs.open(workspace.menuUrl(href), title, 'menu');
+                else window.WmsTabs.open(href, title);
                 return;
             }
             if (event.ctrlKey || event.metaKey) {
