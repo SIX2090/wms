@@ -64,6 +64,7 @@
             row.append(a);
             return a;
         };
+        if (data.restricted) line('原预约单号或企业归属待核，已禁止跨账号查询。');
         for (const item of data.shipments) {
             const signed = item.notes.filter(n => n.returned).length;
             const head = line('发货登记', item.date, item.signed ? '已签收' : '未登记签收', item.signed_at,
@@ -83,7 +84,7 @@
         }
         for (const item of data.orders) {
             line(item.sandbox ? '本系统寄件（沙盒）' : '本系统寄件', item.created, item.state,
-                item.goods, item.count && item.count + ' 件', item.order_no,
+                item.customer && '原客户 ' + item.customer, item.goods, item.count && item.count + ' 件', item.order_no,
                 item.insurance_value && '保价申报 ' + item.insurance_value + ' 元');
             line(item.sender, item.origin, '→', item.recipient, item.destination, item.phone);
         }
@@ -111,6 +112,7 @@
                 bill.textContent = [result.sandbox ? '沙盒账单' : '跨越账单', result.waybill, result.pickup,
                     result.sender, result.mobile, result.origin, '→', result.recipient, result.phone, result.destination,
                     result.pay, result.delivered_at && '签收 ' + result.delivered_at,
+                    result.preview_only ? '缺少总页数，仅供参考，不能自动填入' : '',
                     result.amount ? '账单金额 ' + result.amount + ' 元，收回单时请复核。' : '金额待核实'].filter(Boolean).join('　');
             } else if (action === 'paper') {
                 paper.textContent = [result.sandbox ? '沙盒预览' : '', '原运单 ' + waybill,
@@ -165,6 +167,47 @@
         lookup(link.dataset.paper ? 'paper' : link.dataset.receipt ? 'receipt' : 'lookup');
     });
 
+    const verify = byId('verifyBooking');
+    const check = verify.querySelector('form'), v = check.elements;
+    const save = check.querySelector('[type=submit]');
+    const resultError = check.querySelector('[role=alert]');
+    let selected;
+    for (const button of document.querySelectorAll('[data-verify]')) {
+        button.onclick = () => {
+            selected = button.dataset;
+            check.reset();
+            resultError.textContent = '';
+            verify.querySelector('p').textContent = [selected.info, selected.state,
+                '客户订单号 ' + selected.order, '候选运单 ' + (selected.bill || '未返回')].join('\n');
+            v.outcome.onchange();
+            verify.showModal();
+        };
+    }
+    v.outcome.onchange = () => {
+        v.waybill.required = v.outcome.value === 'effective';
+        v.waybill.disabled = !v.waybill.required;
+        v.waybill.readOnly = !!selected.bill;
+        v.waybill.value = v.waybill.required ? selected.bill : '';
+        v.confirm.checked = false;
+    };
+    v.waybill.oninput = v.evidence.onchange = () => { v.confirm.checked = false; };
+    verify.querySelector('[data-back]').onclick = () => { if (!save.disabled) verify.close(); };
+    verify.oncancel = event => { if (save.disabled) event.preventDefault(); };
+    check.onsubmit = async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        try {
+            await WMS.api.post(selected.verify, {order_no:selected.order, state:selected.state,
+                outcome:v.outcome.value, evidence:v.evidence.value, waybill:v.waybill.value,
+                confirm:v.confirm.checked}, {handlesErrors:true});
+            window.location.reload();
+        } catch (err) {
+            resultError.textContent = err.message || '请刷新核实状态';
+            save.disabled = false;
+        }
+    };
+
     const review = byId('bindReview');
     const submit = review.querySelector('[data-commit]');
     const back = review.querySelector('[data-back]');
@@ -184,22 +227,41 @@
         }
         pending = {customer, order_no:source.order, split:notes.some(n => n.linked),
             sources:notes.map(({number,source_id}) => ({number, source_id}))};
-        review.querySelector('p').textContent = [source.bill, source.recipient, customer,
-            notes.map(n => n.number).join('、'), pending.split ? '已登记过送货单，请确认本次为分批发货。' : ''].join('\n');
+        const reviewed = review.querySelector('[data-reviewed]');
+        reviewed.checked = false;
+        reviewed.disabled = submit.disabled = true;
+        reviewed.onchange = () => { submit.disabled = !reviewed.checked || !pending.review; };
         error.textContent = '';
+        const text = review.querySelector('p');
+        text.textContent = '正在核对送货单…';
         review.showModal();
+        const request = pending;
+        WMS.api.post(source.bind, {...request, preview:true}, {handlesErrors:true}).then(result => {
+            if (request !== pending || !review.open) return;
+            pending.review = result.review;
+            text.textContent = [source.bill, '原寄件客户　' + (source.customer || '未填写'),
+                '实际收件　' + source.recipient, '送货单客户　' + customer,
+                source.customer !== customer && '⚠ 客户不同或原客户未填，请核实是否代发。',
+                ...result.targets.map(n => [n.number, n.contact_hint, n.destination].filter(Boolean).join(' · ')),
+                pending.split && '已有登记，请确认本次为分批发货。'].filter(Boolean).join('\n');
+            reviewed.disabled = false;
+        }).catch(err => {
+            if (request === pending) text.textContent = err.message || '请重新选择送货单';
+        });
     });
-    review.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+    review.oncancel = event => { if (back.disabled) event.preventDefault(); };
     back.onclick = () => review.close();
     submit.onclick = async () => {
         if (submit.disabled) return;
         submit.disabled = back.disabled = true;
         try {
-            const result = await WMS.api.post(source.bind, pending, {handlesErrors:true});
+            const result = await WMS.api.post(source.bind, {...pending, confirmed:review.querySelector('[data-reviewed]').checked}, {handlesErrors:true});
             window.location.assign(result.url);
         } catch (err) {
             error.textContent = err.message || '请刷新后核对绑定状态';
-            submit.disabled = back.disabled = false;
+            back.disabled = false;
+            review.querySelector('[data-reviewed]').disabled = true;
+            submit.disabled = true;
         }
     };
 })();

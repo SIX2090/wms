@@ -83,7 +83,7 @@
             {% set booking = row.bookings|first %}
             {% if booking %}
               <details>
-                <summary class="small {{ 'text-success' if booking.state == '已下单' else 'text-danger' }}">{{ '沙盒 · ' if booking.environment == 'sandbox' }}{{ booking.state }}</summary>
+                <summary class="small {{ 'text-success' if booking.state in ('已下单','人工核实') else 'text-danger' }}">{{ '沙盒 · ' if booking.environment == 'sandbox' }}{{ booking.state }}</summary>
                 {% for attempt in row.bookings %}
                   <div class="small border-top py-1">
                     {{ attempt.created_at.strftime('%m-%d %H:%M') }} · {{ attempt.state }}<br>客户订单号 {{ attempt.order_no }}<br>
@@ -93,7 +93,10 @@
                   </div>
                 {% endfor %}
               </details>
-              {% if booking.state in ('结果待核','待确认') %}<small>请先在跨越核实，生效后编辑补录单号，勿重复下单</small>{% endif %}
+              {% if booking.state in ('发送中','结果待核','待确认','单号冲突') %}
+                <small>请先核实，勿重复下单</small>
+                {% if can_write %}<a href="{{ url_for('sales_logistics_track', q=booking.order_no, period='all') }}">查件核实</a>{% endif %}
+              {% endif %}
             {% endif %}
             {% if can_write and row.carrier in ('跨越', '跨越物流', '跨越速运') and not row.waybill and not row.signed and not days and not attached and not (booking and booking.active) %}
               {% if booking_env and notes %}

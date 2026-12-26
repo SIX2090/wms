@@ -61,6 +61,12 @@ def register_shipment_receipts(app):
             data = ReceiptRequest.model_validate(request.get_json(silent=True))
             if data.version != row.version:
                 return jsonify(status='error', msg='发货信息已改变，请刷新后重新核对'), 409
+            from services import kye_booking
+            if (row.carrier in ('跨越', '跨越速运', '跨越物流') and
+                    (any(b.state == '单号冲突' or (b.active and b.state not in kye_booking.EFFECTIVE)
+                          for b in row.bookings)
+                     or (row.waybill and kye_booking._blocked_bill(row.waybill.upper())))):
+                return jsonify(status='error', msg='预约或账号归属待核，暂不能查询或归档'), 409
             if data.action == 'query':
                 if row.carrier not in ('跨越', '跨越速运', '跨越物流') or not row.waybill or data.files:
                     raise ValueError('请先保存跨越物流公司和运单号')

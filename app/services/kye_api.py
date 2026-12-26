@@ -44,7 +44,9 @@ class KyeTimeout(KyeError):
 
 
 class KyePermissionError(KyeError):
-    pass
+    @property
+    def business_code(self):
+        return next((code for code in ('10010', '10107', '10108') if code in str(self)), '待核')
 
 
 def _post(path, headers, body, limit):
@@ -114,13 +116,18 @@ class _Client:
             result = _post(_PATHS[self.env][1], dict(appkey=self.key, token=token, method=method,
                            timestamp=stamp, format='json', sign=sign), body, limit)
             status = str(result.get('code'))
-            if status in {'6000', '6001', '6002', '6003'} and attempt == 0:
+            if (status in {'6000', '6001', '6002', '6003'} and attempt == 0
+                    and method != 'open.api.openCommon.batchOrder'):
                 expired = token
                 continue
             if status == code and result.get('success') is not False:
                 return result.get('data')
-            if status in {'10108', '10010'}:
-                raise KyePermissionError(f'查询未成功（{status}），请核对应用授权和运单所属渠道')
+            if status in {'10108', '10010', '10107'}:
+                version = {'queryWaybillPicture': '1.1', 'queryPublicRoute': '1.2',
+                           'reconciliation': '1.1'}.get(method.split('.')[-1], '1.0')
+                if status == '10107':
+                    raise KyePermissionError(f'{method} V{version} 请求未成功（10107），请核对接口权限和订阅状态')
+                raise KyePermissionError(f'{method} V{version} 查询未成功（{status}），请核对应用授权和运单所属渠道')
             raise KyeError('跨越未接受请求，请核对客户编码、运单号和接口订阅状态')
 
 
@@ -145,24 +152,35 @@ def _date(value):
         return ''
 
 
-def _bill_row(client, bill, *, preview=False):
+def _bill_row(client, bill):
     data = _object(client._call('open.api.standard.reconciliation', dict(
         platformFlag=client.flag, waybillNumber=bill, page=1, pageSize=100)))
     # 单号精确查询必须只有一条，拒绝从多页或多笔账单猜测本次费用。
-    if (str(data.get('rowTotal')) != '1' or str(data.get('pageTotal', 1 if preview else None)) != '1'
+    if (str(data.get('rowTotal')) != '1' or str(data.get('pageTotal', 1)) != '1'
             or str(data.get('page', 1)) != '1' or str(data.get('pageSize', 100)) != '100'):
         raise KyeError('没有唯一的费用明细')
-    return _match(data.get('esWaybills'), bill)
+    row = _match(data.get('esWaybills'), bill)
+    return row, 'pageTotal' in data
 
 
 def _freight(client, bill, order):
-    row = _bill_row(client, bill)
+    row, complete = _bill_row(client, bill)
+    stamp = _date(row.get('operateEndTime'))
+    if _returned(row) or (stamp and order.get('signed_at') and stamp != order['signed_at']):
+        raise KyeError('账单签收信息不一致')
+    if not complete:
+        amount = _bill_fields(row, bill)['amount']
+        if not amount:
+            raise KyeError('账单资料未齐')
+        order['preview_amount'] = amount
+        order['warnings'].append('账单预览 ' + amount + ' 元，缺少总页数，仅供参考，不能自动填入。')
+        return
     amount = _receivable(row)
     if not amount:
         raise KyeError('未返回可核对的实收费用')
     for key, value in _contact_fields(row).items():
         order.setdefault(key, value)
-    return amount
+    order['freight'] = amount
 
 
 def _receivable(row):
@@ -194,14 +212,15 @@ def _bill_fields(row, bill):
                 sender=_text(row.get('sendPerson'))[:100], mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
                 recipient=_text(row.get('collectPerson'))[:100],
                 pay={'10': '寄付', '20': '到付', '30': '第三方'}.get(str(row.get('customerPayMode')), '待核实'),
-                delivered_at=signed_at, amount=_receivable(row) if signed_at else '', **_contact_fields(row))
+                delivered_at=signed_at, amount=_receivable(row) if signed_at and not _returned(row) else '', **_contact_fields(row))
 
 
 def query_kye_bill(bill):
     client = _Client()
     if not client.flag:
         raise KyeError('跨越账单需要配置平台标识')
-    return dict(_bill_fields(_bill_row(client, bill, preview=True), bill), sandbox=client.env == 'sandbox')
+    row, complete = _bill_row(client, bill)
+    return dict(_bill_fields(row, bill), sandbox=client.env == 'sandbox', preview_only=not complete)
 
 
 def query_kye_bills(start, end, mobile):
@@ -355,7 +374,9 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
             warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
         else:
             try:
-                order['freight'] = _freight(client, bill, order)
+                _freight(client, bill, order)
+            except KyePermissionError as exc:
+                warnings.append(str(exc))
             except KyeError:
                 warnings.append('未获取到唯一有效的实收费用，请核对账单及接口授权。')
     return order

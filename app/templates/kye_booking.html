@@ -11,7 +11,7 @@
 </div>
 {% if not booking_env or problem %}<div class="alert alert-warning">{{ problem or '当前未启用跨越下单，暂时不能预约。' }}</div>{% endif %}
 {% if repeat %}<div class="alert alert-info">再来一单 · 已带入寄收双方、货物和服务选项。请重新核对地址、取货人和件数，选择货好时间。原送货单、订单号和确认状态不会复制。</div>{% endif %}
-<form id="kyeBooking" autocomplete="off" data-key="{{ key }}" data-env="{{ booking_env }}" data-version="{{ row.version if row else 1 }}"
+<form id="kyeBooking" autocomplete="off" data-key="{{ key }}" data-account="{{ account }}" data-env="{{ booking_env }}" data-version="{{ row.version if row else 1 }}"
       data-addresses="{{ url_for('sales_logistics_addresses') }}"
       data-sources="{{ url_for('sales_shipment_sources') }}" data-existing="{{ 1 if row else 0 }}"
       data-url="{{ url_for('sales_shipment_order',id=row.id) if row else url_for('sales_shipment_order') }}">
@@ -165,7 +165,8 @@
     <div class="row g-2">
       <label class="col-5">姓名<input class="form-control" name="person" maxlength="50" required></label>
       <label class="col-7">电话<input class="form-control" name="tel" type="tel" maxlength="40" required></label>
-      <label class="col-12">详细地址（含公司）<textarea name="address" rows="2" class="form-control" maxlength="200" required></textarea></label>
+      <label class="col-12">公司名称<input class="form-control" name="company" maxlength="100" placeholder="选填，填入时附在详细地址后"></label>
+      <label class="col-12">详细地址<textarea name="address" rows="2" class="form-control" maxlength="200" required></textarea></label>
     </div>
     <div class="mt-3 d-flex justify-content-end gap-2">
       <button type="button" class="btn btn-light" data-close>取消</button>

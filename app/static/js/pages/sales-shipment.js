@@ -453,7 +453,9 @@
                 '更换后会清除这条记录的原物流签收和实际运费。新票请保存后再核对，需保留原账请另行新增。确认更换？';
             const attachments = Number(form.dataset.attachments) ?
                 '原有 ' + form.dataset.attachments + ' 份附件将转入历史回单。' : '';
-            data.confirm_change = window.confirm(attachments + warning);
+            const proof = form.dataset.pendingOrder ?
+                '请确认已从跨越核实客户订单号 ' + form.dataset.pendingOrder + ' 已生效，且单号与本票完全一致。未确定时请取消。\n' : '';
+            data.confirm_change = window.confirm(proof + attachments + warning);
             if (!data.confirm_change) return;
         }
         if (form.elements.freight) data.freight = form.elements.freight.value || null;
