@@ -96,15 +96,20 @@
         window.scrollTo(point.x,point.y);
     }
 
+    // Only a live turn from an authorised creation form establishes a blank
+    // endpoint. A saved detail or a copied nav_new URL has no such capability.
+    let blankOrigin = null;
     let loading = false;
     async function turn(url, key, beforeCommit, how) {
         if (loading) return;
         loading = true;
         const point = snapshot();
         const previous = trail.at(-1);
+        const origin = how === 'browse' ? window.WmsDocumentBrowse?.browseOrigin() : null;
         try {
             await window.WmsSheet.turn(url,key,()=>{
                 beforeCommit();
+                blankOrigin = origin;
                 if (how === 'back') trail.pop();
                 else if (how === 'follow' && point.url !== url) {
                     trail.push(point);
@@ -153,7 +158,7 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,menuUrl,keepsMenu,open,turn,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,menuUrl,keepsMenu,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }

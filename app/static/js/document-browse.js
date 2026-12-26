@@ -323,7 +323,30 @@
         }
         const keyword = search === undefined ? params.get('nav_q') : search;
         if (keyword) target.searchParams.set('nav_q',keyword);
-        move(target.pathname + target.search);
+        move(target.pathname + target.search, !row && search === undefined ? 'browse' : 'replace');
+    }
+    function browseOrigin() {
+        const workspace = window.WmsWorkspace;
+        const page = document.getElementById('wmsDocumentPage');
+        if (!page || !workspace || params.has('nav_q') || params.has('from_list')) return null;
+        const kind = movement ? business() : '';
+        const warehouse = scopeWarehouse() || '';
+        if (!current) {
+            if (workspace.source() || [...params.keys()].some(name =>
+                !['mobile','embedded','type','mode','full',whParam].includes(name)) ||
+                (params.has('mode') && params.get('mode') !== 'new')) return null;
+            return {key, kind, warehouse, path:creationPath(), type:params.get('type') || ''};
+        }
+        const origin = workspace.blankOrigin();
+        const create = page.querySelector('[data-doc-create]');
+        return origin && create && !create.hidden && origin.key === key && origin.kind === kind &&
+            origin.warehouse === warehouse && origin.path === params.get('nav_new') &&
+            origin.type === (params.get('nav_type') || '') ? origin : null;
+    }
+    function returnBlank(data) {
+        if (!current || !data.total || data.position !== data.total || data.next_id ||
+            String(data.last_id) !== current || String(data.current_id) !== current) return '';
+        return browseOrigin() ? blankAddress() : '';
     }
     function destination(data, which) {
         if (current && !data.current_id) return null;
@@ -342,13 +365,17 @@
             const data = await WMS.api.getRaw(requestUrl, {headers:{Accept:'application/json'}});
             if (ticket !== generation || query() !== requestUrl) return;
             if (data.status !== 'success') throw new Error(data.msg || '查询失败');
-            for (const [name,btn] of Object.entries(controls)) btn.disabled = !destination(data,name);
+            const blank = returnBlank(data);
+            for (const [name,btn] of Object.entries(controls)) {
+                btn.disabled = !destination(data,name) && !(name === 'next' && blank);
+            }
             label.textContent = current ? (data.position ? '第 ' + data.position + ' / ' + data.total + ' 张' :
                 '已不在当前范围，请返回列表') : (data.total ? '共 ' + data.total + ' 张' : '暂无单据');
             if (params.get('nav_q')) label.textContent += ' · ' + params.get('nav_q');
             if (!which) return;
             const id = destination(data, which);
             if (id) open(id);
+            else if (which === 'next' && blank) move(blank);
             else showToast(label.textContent, 'info');
         } catch (error) {
             if (ticket !== generation) return;
@@ -717,7 +744,7 @@
     function newOther() {
         if (movement) move('/other_' + key + '/add');
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup};
+    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup, browseOrigin};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});
