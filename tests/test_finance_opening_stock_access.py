@@ -81,6 +81,9 @@ def test_finance_opening_stock_reads_and_navigation(print_case):
 
 def test_opening_stock_lines_query(print_case):
     from routes.opening_stock import opening_stock_lines_query
+    from services import opening_lines
+
+    assert opening_stock_lines_query is opening_lines.opening_stock_lines_query
 
     with w.app.app_context():
         for search in ('PRINT-M', '打印物料', '样例规格'):

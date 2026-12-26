@@ -32,7 +32,7 @@ from services.opening_lines import (
     _opening_stock_payload_from_request, _opening_stock_preserve_validated_line,
     _opening_stock_progress_cells, _opening_stock_progress_matrix,
     _opening_stock_progress_unbuilt_clause, _opening_stock_reverse_all_lines,
-    _opening_stock_saved_number, _reverse_opening_stock_line,
+    _opening_stock_saved_number, _reverse_opening_stock_line, opening_stock_lines_query,
 )
 from services.opening_stock_legacy import _opening_stock_compat_doc, _parse_opening_stock_date
 from services.order_numbering import generate_order_no
@@ -61,25 +61,6 @@ def _opening_stock_deleted_lines_audit(lines):
                    'warehouse_id': line.warehouse_id, 'quantity': line.quantity}
                   for line in lines[:OPENING_STOCK_AUDIT_SAMPLE_SIZE]],
     }
-
-
-def opening_stock_lines_query(warehouse_id, keyword):
-    """电脑与手机共用按仓库、物料筛选的期初明细，包含未归单的历史行。"""
-    query = OpeningStock.query.options(
-        joinedload(OpeningStock.material).joinedload(Material.unit),
-        joinedload(OpeningStock.warehouse),
-    ).filter(OpeningStock.warehouse_id == warehouse_id)
-    if keyword:
-        like = f'%{keyword}%'
-        query = query.join(Material, OpeningStock.material_id == Material.id).filter(
-            db.or_(
-                Material.code.like(like),
-                Material.name.like(like),
-                Material.spec.like(like),
-            )
-        )
-
-    return query.order_by(OpeningStock.created_at.desc(), OpeningStock.id.desc())
 
 
 # no-test:reason=路由注册辅助函数，能力由 opening_stock_* 各路由测试覆盖

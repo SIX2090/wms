@@ -29,6 +29,7 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
+from services.mobile_paging import mobile_page_bounds, mobile_page_count
 from services.native_api_bindings import NATIVE_API_BINDINGS_KEY, NativeApiBindings, native_api_bindings
 
 from utils import round_money_product
@@ -2471,12 +2472,11 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             elif sort == 'code_desc':
                 filtered.sort(key=lambda m: m.code or '', reverse=True)
             total = len(filtered)
-            page = max(1, page or 1)
-            # 上限与 _mobile_paginate 同一常量，避免两条路径的护栏分叉
-            page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT),
-                            MOBILE_API_PAGE_SIZE_MAX)
+            page, page_size = mobile_page_bounds(
+                page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+            )
             materials = filtered[(page - 1) * page_size: page * page_size]
-            total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
+            total_pages = mobile_page_count(total, page_size)
         else:
             result = _mobile_paginate(query, page, page_size)
             materials = result['items']
@@ -2589,8 +2589,9 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
 
         page = request.args.get('page', 1, type=int)
         page_size = request.args.get('page_size', MOBILE_API_PAGE_SIZE_DEFAULT, type=int)
-        page = max(1, page or 1)
-        page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT), MOBILE_API_PAGE_SIZE_MAX)
+        page, page_size = mobile_page_bounds(
+            page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+        )
 
         # 仓库级数量汇总；预警判定针对解析仓库，不读全局 Material.stock
         # AI-CI-GREEN-005-F04：两级判定（low/danger），与 PC 同口径。此前只比
@@ -2653,7 +2654,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             'total': total,
             'page': page,
             'page_size': page_size,
-            'total_pages': max(1, (total + page_size - 1) // page_size) if total > 0 else 0,
+            'total_pages': mobile_page_count(total, page_size),
         })
 
     @app.route('/api/mobile/in_order/list')
@@ -3268,11 +3269,11 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             rows.sort(key=lambda row: row[0].code or '')
 
         total = len(rows)
-        page = max(1, page or 1)
-        page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT),
-                        MOBILE_API_PAGE_SIZE_MAX)
+        page, page_size = mobile_page_bounds(
+            page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+        )
         page_rows = rows[(page - 1) * page_size: page * page_size]
-        total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
+        total_pages = mobile_page_count(total, page_size)
 
         return api_json_success({
             'date': query_date.isoformat(),
@@ -3481,12 +3482,12 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         total = len(matched_entries)
 
         # 分页（Python 切片，全集已加载；页码/页大小按 R1 规范钳制）
-        page = max(1, page or 1)
-        page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT),
-                        MOBILE_API_PAGE_SIZE_MAX)
+        page, page_size = mobile_page_bounds(
+            page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+        )
         page_entries = matched_entries[(page - 1) * page_size: page * page_size]
         page_rows = [e[0] for e in page_entries]
-        total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
+        total_pages = mobile_page_count(total, page_size)
 
         from services.report_catalog import TRANSACTION_TYPE_LABELS
         out_order_labels = _ledger_out_order_labels(page_rows)
@@ -3686,11 +3687,11 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             txn_rows.append(row)
 
         total = len(txn_rows)
-        page = max(1, page or 1)
-        page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT),
-                        MOBILE_API_PAGE_SIZE_MAX)
+        page, page_size = mobile_page_bounds(
+            page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+        )
         page_rows = txn_rows[(page - 1) * page_size: page * page_size]
-        total_pages = max(1, (total + page_size - 1) // page_size) if total > 0 else 0
+        total_pages = mobile_page_count(total, page_size)
 
         from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
@@ -3926,7 +3927,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         数量合计），二者基于**过滤前**的仓库全集计算，与分页彻底解耦（R1），
         供 App 顶部展示"本仓已建账 N 项 / 合计 Q"。
         """
-        from routes.opening_stock import opening_stock_lines_query
+        from services.opening_lines import opening_stock_lines_query
         from flask_login import current_user
         from services.document_edit_guard import opening_line_revision
         from models import OpeningStock

@@ -751,7 +751,7 @@ def register_out_order_routes(app):
         from flask_login import current_user
         delivery_reference = None
         if order.business_type == '销售出库' and current_user.role in ('admin', 'sales', 'warehouse'):
-            from routes.sales_shipment import _delivery_customer_references
+            from services.sales_dispatch import _delivery_customer_references
             delivery_reference = _delivery_customer_references([order]).get(order.id)
         return render_template('out_order_detail.html', order=order,
                                delivery_reference=delivery_reference, confirm_info=confirm_info,

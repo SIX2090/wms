@@ -3817,6 +3817,7 @@ register_user_auth_routes(
 # endpoint 名与 app.py 原实现一致。依赖 api_role_required / mobile_api_idempotent /
 # web_or_api_required 装饰器，须在其定义之后注册。
 from routes.outbound_qr_confirm import register_outbound_qr_confirm_routes
+from services import mobile_paging
 from services.native_api_bindings import NativeApiBindings
 from services.outbound_qr_confirm import register_outbound_qr_system_settings
 
@@ -3903,18 +3904,9 @@ MOBILE_API_PAGE_SIZE_MAX = 100
 MOBILE_API_PAGE_SIZE_DEFAULT = 20
 
 def _mobile_paginate(query, page, page_size):
-    """Return paginated results for mobile API."""
-    page = max(1, page or 1)
-    page_size = min(max(1, page_size or MOBILE_API_PAGE_SIZE_DEFAULT), MOBILE_API_PAGE_SIZE_MAX)
-    total = query.count()
-    items = query.offset((page - 1) * page_size).limit(page_size).all()
-    return {
-        'items': items,
-        'total': total,
-        'page': page,
-        'page_size': page_size,
-        'total_pages': max(1, (total + page_size - 1) // page_size) if total > 0 else 0,
-    }
+    return mobile_paging.mobile_query_page(
+        query, page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+    )
 
 
 

@@ -17,11 +17,12 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from core.settings import price_dimension_enabled
 from db import db
-from models import Customer, KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote, User
+from models import KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote, User
 from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
 from services import kye_booking, kye_enterprise, runtime_status
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
+from services.sales_dispatch import _delivery_customer_references
 from services.shipment_receipts import active_receipt_files
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
@@ -141,31 +142,6 @@ def _shipment_terms(order):
     if len(pairs) == 1:
         return pairs[0]
     return tuple('、'.join(value or '—' for value in column) for column in zip(*pairs))
-
-
-def _delivery_customer_references(orders):
-    # 同名客户按销售来源核对；无来源只认唯一同名档案，避免取错联系方式。
-    customers = {}
-    for customer in Customer.query.filter(Customer.name.in_({o.customer for o in orders if o.customer})):
-        customers.setdefault(customer.name, {})[customer.id] = customer
-    references = {}
-    for order in orders:
-        candidates = customers.get(order.customer, {})
-        if not candidates:
-            continue
-        sources = [order.source_sales_order] if order.source_sales_order else []
-        sources.extend(item.source_sales_order_item.sales_order for item in order.items
-                       if item.source_sales_order_item and item.source_sales_order_item.sales_order)
-        customer_ids = {source.customer_id for source in sources} or set(candidates)
-        if len(customer_ids) != 1:
-            continue
-        customer = candidates.get(next(iter(customer_ids)))
-        if customer:
-            references[order.id] = {
-                'destination': customer.address or '',
-                'contact_hint': ' · '.join(v for v in (customer.contact, customer.phone) if v),
-            }
-    return references
 
 
 def _source_rows(orders):
