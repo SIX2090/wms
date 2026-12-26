@@ -141,3 +141,42 @@ def _ai_handle_draft_check_request(payload):
     payload = payload or {}
     context = {'page_url': (payload.get('page_url') or '').strip()}
     return _ai_draft_check_response('检查当前草稿', context)
+
+
+def _adjustment_kind(message, adjustment_type_override):
+    text = (message or '')
+    if adjustment_type_override in ('loss', 'surplus'):
+        adjustment_type = adjustment_type_override
+        type_label = '盘盈' if adjustment_type == 'surplus' else '盘亏/报废'
+    else:
+        loss_keywords = ('报废', '损坏', '盘亏', '损耗', '丢失', '少了', '坏')
+        surplus_keywords = ('盘盈', '多出', '溢余', '多了')
+        if any(k in text for k in loss_keywords):
+            adjustment_type = 'loss'
+            type_label = '盘亏/报废'
+        elif any(k in text for k in surplus_keywords):
+            adjustment_type = 'surplus'
+            type_label = '盘盈'
+        else:
+            # 默认按盘亏处理（调整单最常见场景是处理差异/报废）
+            adjustment_type = 'loss'
+            type_label = '盘亏（默认）'
+    return adjustment_type, type_label
+
+
+def _draft_intent_response(intent, draft, error):
+    if error:
+        return _ai_json_response(error)
+    if intent == 'create_out_order_draft':
+        reply = f'已生成领料单草稿 {draft["order_no"]}，请打开检查后再提交。'
+    elif intent == 'create_in_order_draft':
+        reply = f'已生成入库单草稿 {draft["order_no"]}，请打开检查后再提交。'
+    elif intent == 'create_transfer_draft':
+        reply = f'已生成调拨单草稿 {draft["order_no"]}（{draft["from_location"]} → {draft["to_location"]}），请打开检查后再提交。'
+    elif intent == 'create_check_draft':
+        reply = f'已生成盘点单草稿 {draft["order_no"]}，系统库存已自动填入，请盘点后录入实际数量。'
+    elif intent == 'create_adjustment_draft':
+        reply = f'已生成调整单草稿 {draft["order_no"]}（{draft["adjustment_type"]}），请打开检查后再提交。'
+    else:
+        raise ValueError(intent)
+    return _ai_json_response(reply, draft['items'], [{'label': '打开草稿', 'url': draft['url']}])

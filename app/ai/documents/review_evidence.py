@@ -3,6 +3,8 @@
 任务字段和视觉提示各自保留原有阈值，调用方负责确认和写入。
 """
 from ai.documents.ocr_fields import _ai_item_value, _ai_ocr_confidence
+from ai.documents.matching import _ai_match_cards
+from ai.reply_cards import _ai_json_response
 
 
 def _ai_document_summary_text(extracted):
@@ -75,3 +77,37 @@ def _ai_confirmation_actions(confirm_action, same_content_draft):
         )
     actions = extra_actions + [confirm_action]
     return actions, same_hint
+
+
+def _recognition_review_response(extracted, source, matched, unmatched, confirm_action, same_content_draft):
+    actions, same_hint = _ai_confirmation_actions(confirm_action, same_content_draft)
+    if not matched:
+        return _ai_json_response(
+            '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。' + same_hint,
+            _ai_match_cards(matched, unmatched),
+            actions,
+        )
+    if unmatched:
+        return _ai_json_response(
+            f'已识别 {len(matched)} 条匹配物料、{len(unmatched)} 条未匹配物料。为避免生成缺行草稿，请先打开确认页处理未匹配项。' + same_hint,
+            _ai_match_cards(matched, unmatched),
+            actions,
+        )
+    low_confidence_items = _ai_vision_low_confidence_items(extracted.get('items') or []) if source == 'vision' else []
+    if low_confidence_items:
+        cards = _ai_match_cards(matched, unmatched)
+        for item in low_confidence_items[:5]:
+            cards.insert(0, {
+                'title': f'低置信度识别 {item["label"]}',
+                'meta': f'模型置信度 {item["confidence"]}，建议人工核对原始图片和数量。',
+            })
+        return _ai_json_response(
+            f'已识别 {len(matched)} 条物料，但有 {len(low_confidence_items)} 条 OCR 置信度偏低。为避免错收，请先打开确认页核对后再生成草稿。' + same_hint,
+            cards,
+            actions,
+        )
+    return _ai_json_response(
+        f'已识别 {len(matched)} 条物料。AI 不会直接创建业务草稿，请先打开确认页核对单据类型、物料和数量，再由当前登录人员明确点击“生成草稿”。' + same_hint,
+        _ai_match_cards(matched, unmatched),
+        actions,
+    )

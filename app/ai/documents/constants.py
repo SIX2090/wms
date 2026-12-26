@@ -18,3 +18,15 @@ AI_DOC_TYPE_LABELS = {
     'check': '盘点单',
     'purchase_request': '采购申请',
 }
+
+
+def _document_draft_capability(doc_type):
+    return {
+        'in_order': 'purchase_receive_draft',
+        'out_order': 'out_order_draft',
+        'sales_out_order': 'sales_out_draft',
+        'transfer': 'transfer_draft',
+        'check': 'check_draft',
+        'adjustment': 'adjustment_draft',
+        'purchase_request': 'purchase_request_draft',
+    }.get(doc_type)

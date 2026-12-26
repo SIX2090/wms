@@ -105,3 +105,15 @@ def _is_valid_document_extract(doc):
     if not items:
         return False
     return True
+
+
+def _vision_document_reply(body, extracted_doc):
+    reply_text = str(body.get('reply') or '')
+    if extracted_doc.get('supplier') or extracted_doc.get('order_no'):
+        header_bits = []
+        if extracted_doc.get('supplier'):
+            header_bits.append(f'供应商：{extracted_doc.get("supplier")}')
+        if extracted_doc.get('order_no'):
+            header_bits.append(f'单号：{extracted_doc.get("order_no")}')
+        reply_text = '图片识别到' + '，'.join(header_bits) + '。\n' + reply_text
+    return reply_text

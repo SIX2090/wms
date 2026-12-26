@@ -81,3 +81,31 @@ def test_ai_create_purchase_request_draft_response(query_case, monkeypatch):
         assert w.AIDocumentJob.query.one().user_id == query_case[1].id
         assert w.PurchaseRequest.query.count() == 0
         assert w.StockTransaction.query.count() == before
+
+
+def test_draft_intent_response(query_case, monkeypatch):
+    from unittest.mock import Mock
+    draft = dict(order_no='D-01', url='/test', items=[{'title': 'A001'}],
+                 from_location='甲', to_location='乙', adjustment_type='盘盈')
+    with w.app.test_request_context('/'):
+        login_user(query_case[1])
+        for kind, label in [('out_order', '领料单'), ('in_order', '入库单'), ('transfer', '甲 → 乙'),
+                            ('check', '系统库存已自动填入'), ('adjustment', '盘盈')]:
+            intent = f'create_{kind}_draft'
+            handler = Mock(return_value=(draft, None))
+            monkeypatch.setattr(w, '_ai_' + intent, handler)
+            result = w._ai_execute_intent('A001 1', {'intent': intent}).get_json()
+            handler.assert_called_once_with('A001 1')
+            assert label in result['reply'] and 'D-01' in result['reply']
+            assert result['cards'] == draft['items'] and result['actions'][0]['url'] == '/test'
+            handler.return_value = (None, '需人工确认')
+            assert w._ai_execute_intent('A001 1', {'intent': intent}).get_json()['reply'] == '需人工确认'
+
+
+def test_document_draft_capability():
+    from ai.documents.constants import AI_DOC_TYPE_LABELS, _document_draft_capability
+    assert {k: _document_draft_capability(k) for k in AI_DOC_TYPE_LABELS} == {
+        'purchase_request': 'purchase_request_draft', 'transfer': 'transfer_draft', 'check': 'check_draft',
+        'in_order': 'purchase_receive_draft', 'out_order': 'out_order_draft',
+        'sales_out_order': 'sales_out_draft', 'adjustment': 'adjustment_draft'}
+    assert _document_draft_capability('unknown') is None

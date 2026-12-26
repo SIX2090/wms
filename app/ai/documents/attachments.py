@@ -169,3 +169,8 @@ def _ai_parse_pdf_bytes(file_bytes, name):
     except Exception as e:
         _logger.warning(f'解析 PDF {name} 失败: {e}')
         return ''
+
+
+def _attachment_question(message, files):
+    file_context = '\n\n'.join([f'# 文件「{f["name"]}」内容：\n{f["text"]}' for f in files])
+    return f'{file_context}\n\n# 用户问题：\n{message}'

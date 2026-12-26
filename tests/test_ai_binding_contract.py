@@ -118,7 +118,7 @@ def test_business_modules_do_not_reimport_entry():
 
 # 迁出时删去对应名称。单看函数数量无法拦截“迁走一项又塞入一项”。
 MAX_ENTRY_FUNCTIONS = 255
-MAX_ENTRY_LINES = 13016
+MAX_ENTRY_LINES = 12797
 _ENTRY_NAMES = frozenset("""
 _ai_admin_insights_response _ai_agent_patrol_response _ai_alias_management_response
 _ai_analyze_out_order_anomalies _ai_append_history _ai_basic_conversation_response

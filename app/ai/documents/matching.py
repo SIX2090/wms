@@ -11,6 +11,7 @@ from services.document_line_values import _clean_int
 from services.material_lookup import find_material_by_name_spec_brand
 from sqlalchemy.orm import joinedload
 from utils import normalize_stock_quantity
+from utils import parse_float_value, round_to_2_decimals
 
 
 def _ai_learn_material_alias(alias, material_id, source='confirm'):
@@ -302,3 +303,28 @@ def _ai_confirmation_material_candidates(payload, limit=300):
             if len(candidates) >= limit:
                 break
     return candidates
+
+
+def _confirmed_material_rows(rows):
+    matched = []
+    from services.device_quantities import device_line_error
+    for index, row in enumerate(rows or [], 1):
+        material_id = _clean_int(row.get('material_id'))
+        if not material_id:
+            continue
+        material = Material.query.options(joinedload(Material.unit)).get(material_id)
+        if not material:
+            continue
+        if getattr(material, 'status', None) == 'inactive':
+            return None, f'物料已停用，无法生成草稿：{material.code} {material.name}'
+        error = device_line_error(material, row.get('quantity'), index, document='识别草稿')
+        if error:
+            return None, error
+        quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
+        if quantity <= 0:
+            continue
+        _ai_learn_material_alias(row.get('raw') or '', material.id, source='ai_confirm')
+        matched.append({'material': material, 'quantity': quantity, 'raw': material.code or material.name})
+    if not matched:
+        return None, '没有可生成草稿的有效物料行'
+    return matched, None

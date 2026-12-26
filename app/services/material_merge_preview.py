@@ -259,3 +259,39 @@ def _merged_opening_values(dup, row):
     new_price = (round_to_2_decimals(new_amt / new_qty) if new_qty > 0
                  else round_to_2_decimals(dup.price or row.price or 0))
     return new_qty, new_amt, new_price
+
+
+def _prepare_material_merge(target_id, source_id, identity_confirmed, verify_ledgers):
+    target, source = _material_merge_check_pair(target_id, source_id, identity_confirmed)
+    # 防止同张盘点单或待审调整单内主/副物料并存导致合并后账面失真或调整校验死锁
+    _check_shared_inventory_documents(target, source)
+    stats = {'tables': {}, 'stock_before': float(target.stock or 0),
+             'stock_source': float(source.stock or 0), 'alias': None}
+
+    # 先记下合并前两边的三账状态：存量库可能有本来就对不上的历史行，那不是
+    # 本次合并造成的，不能拿它卡住合并（否则重复编号永远清不掉），只记录。
+    ok_before_target, _ = verify_ledgers(target.id)
+    ok_before_source, _ = verify_ledgers(source.id)
+    return target, source, stats, ok_before_target, ok_before_source
+
+
+def _merge_reference_values(name, tbl, target):
+    update_values = {'material_id': target.id}
+    if name == 'purchase_request_item':
+        if 'material_code' in tbl.c:
+            update_values['material_code'] = target.code
+        if 'material_name' in tbl.c:
+            update_values['material_name'] = target.name
+        if 'spec' in tbl.c:
+            update_values['spec'] = target.spec
+    return update_values
+
+
+def _merge_result(stats, ok, detail, ok_before_target, ok_before_source, source_code, source_id_val):
+    stats['ledger_ok'] = ok
+    stats['ledger_detail'] = detail
+    stats['ledger_before'] = {'target': ok_before_target, 'source': ok_before_source}
+    stats['ledger_regressed'] = (not ok) and ok_before_target and ok_before_source
+    stats['source_code'] = source_code
+    stats['source_id'] = source_id_val
+    return stats

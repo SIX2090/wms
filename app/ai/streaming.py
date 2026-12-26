@@ -36,3 +36,34 @@ def _ai_stream_messages(base_prompt, question_turns, chat_message):
     messages.extend(question_turns)
     messages.append({'role': 'user', 'content': chat_message})
     return messages
+
+
+def _stream_model_tokens(resp, full_reply, note_usage, limit_note):
+    """Yield inside the caller's response context. None means an error was already sent."""
+    finished = False
+    for line in resp.iter_lines(decode_unicode=True):
+        if not line:
+            continue
+        if line.startswith('data: '):
+            chunk = line[6:]
+            if chunk.strip() == '[DONE]':
+                finished = True
+                break
+            try:
+                data = json.loads(chunk)
+                if data.get('usage'):
+                    note_usage(data)
+                choice = (data.get('choices') or [{}])[0]
+                if data.get('error'):
+                    yield sse_event('error', '模型返回错误，回答未完成，请稍后重试。')
+                    return
+                finished = finished or bool(choice.get('finish_reason'))
+                delta = (choice.get('delta') or {}).get('content') or ''
+                if choice.get('finish_reason') == 'length':
+                    delta += limit_note
+                if delta:
+                    full_reply.append(delta)
+                    yield sse_event('token', delta)
+            except (ValueError, IndexError):
+                continue
+    return finished

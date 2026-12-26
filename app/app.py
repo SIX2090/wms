@@ -4124,6 +4124,9 @@ from services.material_merge_preview import (  # noqa: E402
     material_merge_preview,
 )
 
+from services.material_merge_preview import _prepare_material_merge, _merge_reference_values, _merge_result
+
+
 def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_confirmed=False):
     """把 source 物料合并进 target 物料 —— **一个物料只保留一个物料编号**。
 
@@ -4132,7 +4135,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
 
     步骤：
       1. MATERIAL-MERGE-HUMAN-001：属性差异须人工确认，系统不判断是否同物料
-      2. MATERIAL_MERGE_REF_TABLES 全部改指（21 张明细/流水表）
+      2. MATERIAL_MERGE_REF_TABLES 全部改指（通用明细/流水表）
       3. location_inventory 按（仓库 + 库位）合并数量，不留同键两行
       4. 库存累加：① 总账 = target.stock + source.stock
       5. 被并掉的编码转存为物料别名 —— 现场常有人拿旧编码扫码/搜索
@@ -4148,16 +4151,8 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
     from services.warehouse_stock_service import verify_material_three_ledgers
     from utils import sync_material_primary_image
 
-    target, source = _material_merge_check_pair(target_id, source_id, identity_confirmed)
-    # 防止同张盘点单或待审调整单内主/副物料并存导致合并后账面失真或调整校验死锁
-    _check_shared_inventory_documents(target, source)
-    stats = {'tables': {}, 'stock_before': float(target.stock or 0),
-             'stock_source': float(source.stock or 0), 'alias': None}
-
-    # 先记下合并前两边的三账状态：存量库可能有本来就对不上的历史行，那不是
-    # 本次合并造成的，不能拿它卡住合并（否则重复编号永远清不掉），只记录。
-    ok_before_target, _ = verify_material_three_ledgers(target.id)
-    ok_before_source, _ = verify_material_three_ledgers(source.id)
+    target, source, stats, ok_before_target, ok_before_source = _prepare_material_merge(
+        target_id, source_id, identity_confirmed, verify_material_three_ledgers)
 
     prev_target_image = target.image
     prev_source_image = source.image
@@ -4167,14 +4162,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
         tbl = db.metadata.tables.get(name)
         if tbl is None or 'material_id' not in tbl.c:
             continue
-        update_values = {'material_id': target.id}
-        if name == 'purchase_request_item':
-            if 'material_code' in tbl.c:
-                update_values['material_code'] = target.code
-            if 'material_name' in tbl.c:
-                update_values['material_name'] = target.name
-            if 'spec' in tbl.c:
-                update_values['spec'] = target.spec
+        update_values = _merge_reference_values(name, tbl, target)
         res = db.session.execute(
             tbl.update().where(tbl.c.material_id == source.id).values(**update_values))
         if res.rowcount:
@@ -4313,13 +4301,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
     # 7) 三账复检。只有「合并前两边都对、合并后不对」才算合并把账搞歪了 ——
     #    那必须报错。若合并前就已经对不上，只是如实记录，不阻断。
     ok, detail = verify_material_three_ledgers(target.id)
-    stats['ledger_ok'] = ok
-    stats['ledger_detail'] = detail
-    stats['ledger_before'] = {'target': ok_before_target, 'source': ok_before_source}
-    stats['ledger_regressed'] = (not ok) and ok_before_target and ok_before_source
-    stats['source_code'] = source_code
-    stats['source_id'] = source_id_val
-    return stats
+    return _merge_result(stats, ok, detail, ok_before_target, ok_before_source, source_code, source_id_val)
 
 
 
@@ -5139,6 +5121,9 @@ def _ai_create_check_draft(message, manual_confirmation=False, confirmation_toke
         log_operation('AI生成盘点单草稿', f'盘点单：{order.check_no}', 'check', order.id)
     return committed_resp, None
 
+from ai.documents.draft_review import _adjustment_kind
+
+
 def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, adjustment_type_override=None):
     """AI 助手生成库存调整单草稿。
     示例：报废 M001 5  /  盘亏 A002 3  /  盘盈 B001 10
@@ -5156,24 +5141,7 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
         app.logger.warning(f'文档任务 {document_job_id} 门禁校验失败: {gate_reasons}')
         return None, error_msg
 
-    text = (message or '')
-    if adjustment_type_override in ('loss', 'surplus'):
-        adjustment_type = adjustment_type_override
-        type_label = '盘盈' if adjustment_type == 'surplus' else '盘亏/报废'
-    else:
-        loss_keywords = ('报废', '损坏', '盘亏', '损耗', '丢失', '少了', '坏')
-        surplus_keywords = ('盘盈', '多出', '溢余', '多了')
-        if any(k in text for k in loss_keywords):
-            adjustment_type = 'loss'
-            type_label = '盘亏/报废'
-        elif any(k in text for k in surplus_keywords):
-            adjustment_type = 'surplus'
-            type_label = '盘盈'
-        else:
-            # 默认按盘亏处理（调整单最常见场景是处理差异/报废）
-            adjustment_type = 'loss'
-            type_label = '盘亏（默认）'
-
+    adjustment_type, type_label = _adjustment_kind(message, adjustment_type_override)
     warehouse = _ai_resolve_draft_warehouse(message)
     if warehouse is None:
         return None, _ai_warehouse_error()
@@ -6697,6 +6665,9 @@ from ai.documents.field_confirmations import (
 
 # AI_TASK: AI-R08-F02 确认台人工确认后生成入库/出库等单据草稿；
 # inbound_business_type 承载确认台入库类型选择（其他入库/采购入库等）
+from ai.documents.matching import _confirmed_material_rows
+
+
 def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustment_type='', customer='', source_purchase_order_id=None, confirmation_token=None, document_job_id=None, inbound_business_type='other_in', external_message_id=None, header=None):
     doc_type = (doc_type or '').strip()
     if doc_type == 'sales_out':
@@ -6710,27 +6681,9 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
         app.logger.warning(f'文档任务 {document_job_id} 门禁校验失败: {gate_reasons}')
         return None, error_msg
 
-    matched = []
-    from services.device_quantities import device_line_error
-    for index, row in enumerate(rows or [], 1):
-        material_id = _clean_int(row.get('material_id'))
-        if not material_id:
-            continue
-        material = Material.query.options(joinedload(Material.unit)).get(material_id)
-        if not material:
-            continue
-        if getattr(material, 'status', None) == 'inactive':
-            return None, f'物料已停用，无法生成草稿：{material.code} {material.name}'
-        error = device_line_error(material, row.get('quantity'), index, document='识别草稿')
-        if error:
-            return None, error
-        quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
-        if quantity <= 0:
-            continue
-        _ai_learn_material_alias(row.get('raw') or '', material.id, source='ai_confirm')
-        matched.append({'material': material, 'quantity': quantity, 'raw': material.code or material.name})
-    if not matched:
-        return None, '没有可生成草稿的有效物料行'
+    matched, error = _confirmed_material_rows(rows)
+    if error:
+        return None, error
     draft_message = _ai_draft_message_from_matches(matched)
     if doc_type == 'purchase_request':
         business_items = _ai_confirmation_key_items(matched)
@@ -7251,6 +7204,10 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
     )
     return response, None
 
+from ai.documents.constants import _document_draft_capability
+from ai.documents.review_evidence import _recognition_review_response
+
+
 def _ai_create_draft_from_extracted(extracted, source='text', context=None):
     if not extracted or not isinstance(extracted, dict):
         return None
@@ -7259,14 +7216,7 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
         doc_type = 'sales_out_order'
     if doc_type not in AI_DOC_TYPE_LABELS:
         return None
-    capability = 'purchase_receive_draft' if doc_type == 'in_order' else {
-        'out_order': 'out_order_draft',
-        'sales_out_order': 'sales_out_draft',
-        'transfer': 'transfer_draft',
-        'check': 'check_draft',
-        'adjustment': 'adjustment_draft',
-        'purchase_request': 'purchase_request_draft',
-    }.get(doc_type)
+    capability = _document_draft_capability(doc_type)
     if not capability or not _ai_capability_allowed(capability):
         return _ai_permission_denied_response(capability or 'document_draft')
     external_message_id = _ai_extract_external_message_id(context) or (extracted.get('external_message_id') or '').strip() or None
@@ -7301,37 +7251,7 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
             exclude_document_job_id=document_job_id,
         )
     confirm_action = _ai_confirmation_action(extracted, context, document_job_id)
-    actions, same_hint = _ai_confirmation_actions(confirm_action, same_content_draft)
-    if not matched:
-        return _ai_json_response(
-            '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。' + same_hint,
-            _ai_match_cards(matched, unmatched),
-            actions,
-        )
-    if unmatched:
-        return _ai_json_response(
-            f'已识别 {len(matched)} 条匹配物料、{len(unmatched)} 条未匹配物料。为避免生成缺行草稿，请先打开确认页处理未匹配项。' + same_hint,
-            _ai_match_cards(matched, unmatched),
-            actions,
-        )
-    low_confidence_items = _ai_vision_low_confidence_items(extracted.get('items') or []) if source == 'vision' else []
-    if low_confidence_items:
-        cards = _ai_match_cards(matched, unmatched)
-        for item in low_confidence_items[:5]:
-            cards.insert(0, {
-                'title': f'低置信度识别 {item["label"]}',
-                'meta': f'模型置信度 {item["confidence"]}，建议人工核对原始图片和数量。',
-            })
-        return _ai_json_response(
-            f'已识别 {len(matched)} 条物料，但有 {len(low_confidence_items)} 条 OCR 置信度偏低。为避免错收，请先打开确认页核对后再生成草稿。' + same_hint,
-            cards,
-            actions,
-        )
-    return _ai_json_response(
-        f'已识别 {len(matched)} 条物料。AI 不会直接创建业务草稿，请先打开确认页核对单据类型、物料和数量，再由当前登录人员明确点击“生成草稿”。' + same_hint,
-        _ai_match_cards(matched, unmatched),
-        actions,
-    )
+    return _recognition_review_response(extracted, source, matched, unmatched, confirm_action, same_content_draft)
 
 def _ai_try_text_document_response(message, context=None):
     extracted = _ai_extract_document_from_text(message)
@@ -7837,76 +7757,6 @@ def _ai_create_purchase_request_draft_response(message, context=None, force=Fals
         ],
     }
     return _ai_create_draft_from_extracted(extracted, source='replenishment', context=context)
-
-    request_order = PurchaseRequest(
-        request_no=generate_order_no('PR'),
-        date=date.today(),
-        applicant=current_user.username if current_user.is_authenticated else '',
-        department='采购',
-        urgency='urgent' if len(candidates) >= 5 else 'normal',
-        expected_date=date.today() + timedelta(days=7),
-        reason='AI助手按低库存预警生成补货申请草稿',
-        remark='AI助手仅生成草稿，请采购人员复核数量、供应商、价格后再审批或转采购订单。',
-        status='pending',
-        operator_id=current_user.id if current_user.is_authenticated else None,
-        total_amount=0,
-    )
-    db.session.add(request_order)
-    db.session.flush()
-
-    total_amount = 0
-    cards = []
-    for row in candidates:
-        material = row['material']
-        estimated_price = material.price or 0
-        estimated_amount = round_money_product(row['suggested_qty'], estimated_price)
-        total_amount += estimated_amount
-        item = PurchaseRequestItem(
-            purchase_request_id=request_order.id,
-            material_id=material.id,
-            material_name=material.name,
-            material_code=material.code,
-            spec=material.spec or '',
-            quantity=row['suggested_qty'],
-            unit_id=material.unit_id,
-            estimated_price=estimated_price,
-            estimated_amount=estimated_amount,
-            supplier_id=material.supplier_id,
-            supplier_name=material.supplier.name if material.supplier else None,
-            remark=(
-                f'补货建议（规则）：当前{normalize_stock_quantity(row["current_stock"])}{row["unit_name"]}，'
-                f'最低{normalize_stock_quantity(row["min_stock"])}{row["unit_name"]}，'
-                f'目标{normalize_stock_quantity(row["target_stock"])}{row["unit_name"]}，'
-                f'待到货{normalize_stock_quantity(row["on_order"])}{row["unit_name"]}'
-            ),
-        )
-        db.session.add(item)
-        cards.append({
-            'title': f'{material.code} {material.name}',
-            'meta': f'建议请购 {normalize_stock_quantity(row["suggested_qty"])}{row["unit_name"]}；当前 {normalize_stock_quantity(row["current_stock"])}，最低 {normalize_stock_quantity(row["min_stock"])}，待到货 {normalize_stock_quantity(row["on_order"])}；供应商 {material.supplier.name if material.supplier else "-"}。',
-            'url': url_for('material_list', search=material.code or material.name or ''),
-        })
-
-    request_order.total_amount = round_to_2_decimals(total_amount)
-    db.session.commit()
-    log_operation('AI生成采购申请草稿', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
-
-    skip_text = f'\n已跳过：{"；".join(skipped[:8])}。' if skipped else ''
-    estimate = f'，预计金额 {request_order.total_amount:,.2f}' if _ai_report_prices_visible() else ''
-    reply = (
-        f'已生成低库存补货采购申请草稿 **{request_order.request_no}**，共 {len(candidates)} 行{estimate}。'
-        '该单状态为待审批，未自动审核、未转采购订单。'
-        f'{skip_text}\n请打开草稿复核数量、供应商和价格。'
-    )
-    return _ai_json_response(
-        reply,
-        cards,
-        [
-            {'label': '打开请购草稿', 'url': url_for('purchase_request_detail', id=request_order.id)},
-            {'label': '编辑请购草稿', 'url': url_for('purchase_request_edit_page', id=request_order.id)},
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-        ],
-    )
 
 from ai.analysis.consumption import (
     _ai_warehouse_txn_filter,
@@ -9781,15 +9631,7 @@ def _ai_document_confirm_allowed(doc_type):
     doc_type = (doc_type or '').strip()
     if doc_type == 'sales_out':
         doc_type = 'sales_out_order'
-    capability = {
-        'in_order': 'purchase_receive_draft',
-        'out_order': 'out_order_draft',
-        'sales_out_order': 'sales_out_draft',
-        'transfer': 'transfer_draft',
-        'check': 'check_draft',
-        'adjustment': 'adjustment_draft',
-        'purchase_request': 'purchase_request_draft',
-    }.get(doc_type)
+    capability = _document_draft_capability(doc_type)
     return bool(capability and _ai_capability_allowed(capability))
 
 def _ai_test_llm_vision(overrides=None):
@@ -9840,6 +9682,9 @@ def _ai_test_llm_vision(overrides=None):
         return None, '图片识别服务请求失败，请核对配置或服务状态'
 
 from ai.model_errors import public_failure as _ai_llm_error_message
+
+
+from ai.documents.draft_review import _draft_intent_response
 
 
 def _ai_execute_intent(message, intent_payload, context=None):
@@ -9908,55 +9753,15 @@ def _ai_execute_intent(message, intent_payload, context=None):
             {'label': '查看待处理', 'url': url_for('pending_documents')},
         ])
 
-    if intent == 'create_out_order_draft':
-        draft, error = _ai_create_out_order_draft(message)
-        if error:
-            return _ai_json_response(error)
-        return _ai_json_response(
-            f'已生成领料单草稿 {draft["order_no"]}，请打开检查后再提交。',
-            draft['items'],
-            [{'label': '打开草稿', 'url': draft['url']}],
-        )
-
-    if intent == 'create_in_order_draft':
-        draft, error = _ai_create_in_order_draft(message)
-        if error:
-            return _ai_json_response(error)
-        return _ai_json_response(
-            f'已生成入库单草稿 {draft["order_no"]}，请打开检查后再提交。',
-            draft['items'],
-            [{'label': '打开草稿', 'url': draft['url']}],
-        )
-
-    if intent == 'create_transfer_draft':
-        draft, error = _ai_create_transfer_draft(message)
-        if error:
-            return _ai_json_response(error)
-        return _ai_json_response(
-            f'已生成调拨单草稿 {draft["order_no"]}（{draft["from_location"]} → {draft["to_location"]}），请打开检查后再提交。',
-            draft['items'],
-            [{'label': '打开草稿', 'url': draft['url']}],
-        )
-
-    if intent == 'create_check_draft':
-        draft, error = _ai_create_check_draft(message)
-        if error:
-            return _ai_json_response(error)
-        return _ai_json_response(
-            f'已生成盘点单草稿 {draft["order_no"]}，系统库存已自动填入，请盘点后录入实际数量。',
-            draft['items'],
-            [{'label': '打开草稿', 'url': draft['url']}],
-        )
-
-    if intent == 'create_adjustment_draft':
-        draft, error = _ai_create_adjustment_draft(message)
-        if error:
-            return _ai_json_response(error)
-        return _ai_json_response(
-            f'已生成调整单草稿 {draft["order_no"]}（{draft["adjustment_type"]}），请打开检查后再提交。',
-            draft['items'],
-            [{'label': '打开草稿', 'url': draft['url']}],
-        )
+    draft_handlers = {
+        'create_out_order_draft': _ai_create_out_order_draft,
+        'create_in_order_draft': _ai_create_in_order_draft,
+        'create_transfer_draft': _ai_create_transfer_draft,
+        'create_check_draft': _ai_create_check_draft,
+        'create_adjustment_draft': _ai_create_adjustment_draft,
+    }
+    if intent in draft_handlers:
+        return _draft_intent_response(intent, *draft_handlers[intent](message))
 
     if intent == 'find_orders':
         found_orders = _ai_find_orders(keyword or message)
@@ -10171,6 +9976,10 @@ def _ai_should_try_business_chat(message):
     )
     return any(word in compact for word in advice_words) and any(word in compact for word in business_words)
 
+from ai.documents.attachments import _attachment_question
+from ai.documents.vision_parsing import _vision_document_reply
+
+
 def _ai_handle_warehouse_assistant_request(payload):
     payload = payload or {}
     message = (payload.get('message') or '').strip()
@@ -10212,8 +10021,7 @@ def _ai_handle_warehouse_assistant_request(payload):
                 return query_response
         # BUG-2026-10-07-009 / PC-P1-17：文件内容拼到 message 前面后再次执行高风险指令拦截
         if files:
-            file_context = '\n\n'.join([f'# 文件「{f["name"]}」内容：\n{f["text"]}' for f in files])
-            augmented_message = f'{file_context}\n\n# 用户问题：\n{message}'
+            augmented_message = _attachment_question(message, files)
             file_high_risk = _ai_high_risk_denied_response(augmented_message)
             if file_high_risk:
                 return file_high_risk
@@ -10239,14 +10047,7 @@ def _ai_handle_warehouse_assistant_request(payload):
                 structured_response = _ai_create_draft_from_extracted(extracted_doc, source='vision', context=context)
                 if structured_response:
                     body = structured_response.get_json(silent=True) or {}
-                    reply_text = str(body.get('reply') or '')
-                    if extracted_doc.get('supplier') or extracted_doc.get('order_no'):
-                        header_bits = []
-                        if extracted_doc.get('supplier'):
-                            header_bits.append(f'供应商：{extracted_doc.get("supplier")}')
-                        if extracted_doc.get('order_no'):
-                            header_bits.append(f'单号：{extracted_doc.get("order_no")}')
-                        reply_text = '图片识别到' + '，'.join(header_bits) + '。\n' + reply_text
+                    reply_text = _vision_document_reply(body, extracted_doc)
                     _ai_append_history(user_id, 'user', message or '(上传图片)')
                     _ai_append_history(user_id, 'assistant', reply_text)
                     return _ai_json_response(reply_text, body.get('cards') or [], body.get('actions') or [])
@@ -10428,6 +10229,9 @@ def _ai_append_history(user_id, role, content, conversation_id=None):
     """把一条消息写入指定会话，并返回实际写入的会话 id。写入在 ai.history.record_turn。"""
     from ai.history import record_turn
     return record_turn(user_id, role, content, conversation_id=conversation_id)
+
+
+from ai.streaming import _stream_model_tokens
 
 
 def _ai_handle_chat_stream_request(payload):
@@ -10631,32 +10435,9 @@ def _ai_handle_chat_stream_request(payload):
                     yield sse_event('error', err_msg)
                     return
                 resp.encoding = 'utf-8'
-                finished = False
-                for line in resp.iter_lines(decode_unicode=True):
-                    if not line:
-                        continue
-                    if line.startswith('data: '):
-                        chunk = line[6:]
-                        if chunk.strip() == '[DONE]':
-                            finished = True
-                            break
-                        try:
-                            data = json.loads(chunk)
-                            if data.get('usage'):
-                                _ai_note_usage(data)
-                            choice = (data.get('choices') or [{}])[0]
-                            if data.get('error'):
-                                yield sse_event('error', '模型返回错误，回答未完成，请稍后重试。')
-                                return
-                            finished = finished or bool(choice.get('finish_reason'))
-                            delta = (choice.get('delta') or {}).get('content') or ''
-                            if choice.get('finish_reason') == 'length':
-                                delta += _AI_OUTPUT_LIMIT_NOTE
-                            if delta:
-                                full_reply.append(delta)
-                                yield sse_event('token', delta)
-                        except (ValueError, IndexError):
-                            continue
+                finished = yield from _stream_model_tokens(resp, full_reply, _ai_note_usage, _AI_OUTPUT_LIMIT_NOTE)
+                if finished is None:
+                    return
         except requests.exceptions.Timeout:
             yield sse_event('error', '大模型响应超时，请稍后重试或调高超时设置')
             return
