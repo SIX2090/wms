@@ -3,22 +3,30 @@
 验证 `_ai_business_context_text()` 被正确调用并拼接到 LLM system_prompt。
 """
 
+import ast
 import re
 from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1] / 'app'
+MODEL_REQUESTS = APP_DIR / 'ai/model_requests.py'
 
 
 def test_business_context_function_exists():
     """函数定义存在"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = MODEL_REQUESTS.read_text(encoding='utf-8')
     assert 'def _ai_business_context_text():' in content
     assert 'BUG-2026-10-07-007' in content
+    imports = {
+        a.name for n in ast.parse((APP_DIR / 'app.py').read_bytes()).body
+        if isinstance(n, ast.ImportFrom) and n.module == 'ai.model_requests'
+        for a in n.names if (a.asname or a.name) == a.name
+    }
+    assert {'_ai_business_context_text', '_ai_chat_effort'} <= imports
 
 
 def test_business_context_called_in_chat():
     """_ai_call_llm_chat 中调用"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = (APP_DIR / 'app.py').read_text(encoding='utf-8')
     # 找到 _ai_call_llm_chat 函数体
     match = re.search(r'def _ai_call_llm_chat\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match, '_ai_call_llm_chat function not found'
@@ -28,8 +36,7 @@ def test_business_context_called_in_chat():
 
 def test_business_context_called_in_intent():
     """_ai_call_llm_intent 中调用"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = (APP_DIR / 'app.py').read_text(encoding='utf-8')
     # 找到 _ai_call_llm_intent 函数体
     match = re.search(r'def _ai_call_llm_intent\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match, '_ai_call_llm_intent function not found'
@@ -39,8 +46,7 @@ def test_business_context_called_in_intent():
 
 def test_business_context_queries_warehouse():
     """函数查询仓库"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = MODEL_REQUESTS.read_text(encoding='utf-8')
     match = re.search(r'def _ai_business_context_text\(\):\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
     func_body = match.group(1)
@@ -49,8 +55,7 @@ def test_business_context_queries_warehouse():
 
 def test_business_context_queries_category():
     """函数查询分类"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = MODEL_REQUESTS.read_text(encoding='utf-8')
     match = re.search(r'def _ai_business_context_text\(\):\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
     func_body = match.group(1)
@@ -59,8 +64,7 @@ def test_business_context_queries_category():
 
 def test_business_context_exception_safe():
     """异常时返回空字符串"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
-    content = app_py.read_text(encoding='utf-8', errors='replace')
+    content = MODEL_REQUESTS.read_text(encoding='utf-8')
     match = re.search(r'def _ai_business_context_text\(\):\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
     func_body = match.group(1)

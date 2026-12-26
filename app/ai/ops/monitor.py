@@ -335,3 +335,11 @@ _ops_monitor.add_alert_rule(AlertRule(
 def get_ops_monitor() -> OpsMonitor:
     """获取全局监控实例。"""
     return _ops_monitor
+
+
+def _ai_percentile(values, percentile):
+    cleaned = sorted(int(value or 0) for value in values if value is not None)
+    if not cleaned:
+        return 0
+    index = int(round((len(cleaned) - 1) * percentile))
+    return cleaned[max(0, min(index, len(cleaned) - 1))]

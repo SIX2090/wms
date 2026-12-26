@@ -60,3 +60,25 @@ def _ai_extract_transfer_locations(message):
             if from_loc and to_loc and from_loc != to_loc:
                 return from_loc, to_loc
     return None, None
+
+
+def _ai_default_warehouse():
+    """默认仓：优先 is_default，其次"系统中只有一个 active 仓"时兜底。"""
+    active = Warehouse.query.filter_by(status='active').all()
+    for wh in active:
+        if wh.is_default:
+            return wh
+    return active[0] if len(active) == 1 else None
+
+
+def _ai_resolve_draft_warehouse(message='', explicit=None):
+    """AI 建单统一仓库解析（AGENTS §二 / 审计 P1）。
+
+    顺序：显式文本 > 指令中出现的仓库名/编码 > 默认仓 > 单仓兜底。
+    解析不到返回 None，由调用方拒绝建单（不再生成"无仓库"的不可完成草稿）。
+    """
+    return _ai_match_warehouse(explicit) or _ai_match_warehouse(message) or _ai_default_warehouse()
+
+
+def _ai_warehouse_error():
+    return '无法确定仓库：请在系统设置里配置默认仓库，或在指令中写明仓库（如：项目仓）。'

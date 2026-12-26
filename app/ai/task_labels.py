@@ -197,3 +197,13 @@ def _ai_doc_label_zh(value, kind):
     if value is None:
         return value
     return _AI_DOC_LABEL_MAPS.get(kind, {}).get(str(value), value)
+
+
+def _ai_task_priority_label(score):
+    if score >= 90:
+        return 'P0'
+    if score >= 75:
+        return 'P1'
+    if score >= 55:
+        return 'P2'
+    return 'P3'

@@ -368,3 +368,15 @@ def validate_all(
     if not ok3:
         failures.append(reason3)
     return (len(failures) == 0), failures
+
+
+def _ai_prelaunch_add_check(checks, code, title, status, detail, action_label='', action_url='', severity='medium'):
+    checks.append({
+        'code': code,
+        'title': title,
+        'status': status,
+        'detail': detail,
+        'action_label': action_label,
+        'action_url': action_url,
+        'severity': severity,
+    })

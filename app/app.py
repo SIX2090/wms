@@ -5311,26 +5311,7 @@ from ai.documents.message_extraction import _ai_parse_material_lines
 from ai.documents.warehouse_match import _ai_match_warehouse, _ai_extract_transfer_locations
 
 
-def _ai_default_warehouse():
-    """默认仓：优先 is_default，其次"系统中只有一个 active 仓"时兜底。"""
-    active = Warehouse.query.filter_by(status='active').all()
-    for wh in active:
-        if wh.is_default:
-            return wh
-    return active[0] if len(active) == 1 else None
-
-
-def _ai_resolve_draft_warehouse(message='', explicit=None):
-    """AI 建单统一仓库解析（AGENTS §二 / 审计 P1）。
-
-    顺序：显式文本 > 指令中出现的仓库名/编码 > 默认仓 > 单仓兜底。
-    解析不到返回 None，由调用方拒绝建单（不再生成"无仓库"的不可完成草稿）。
-    """
-    return _ai_match_warehouse(explicit) or _ai_match_warehouse(message) or _ai_default_warehouse()
-
-
-def _ai_warehouse_error():
-    return '无法确定仓库：请在系统设置里配置默认仓库，或在指令中写明仓库（如：项目仓）。'
+from ai.documents.warehouse_match import _ai_default_warehouse, _ai_resolve_draft_warehouse, _ai_warehouse_error
 
 
 from ai.contracts import _ai_extract_external_message_id, _ai_normalize_source_text
@@ -6135,42 +6116,7 @@ AI_SYSTEM_API_GROUP_ORDER = [
     '其他',
 ]
 
-def _ai_is_api_route(rule):
-    route = (rule.rule or '').lower()
-    if rule.endpoint == 'static':
-        return False
-    return route.startswith('/api/') or '/api/' in route
-
-def _ai_api_route_group(route):
-    route = route.lower()
-    if route.startswith('/api/ai/'):
-        return 'AI助手'
-    if route in ('/api/login', '/api/inbound', '/api/outbound', '/api/stocktake'):
-        return '原生接口'
-    if route.startswith('/mobile/api/'):
-        return '移动扫码'
-    if route.startswith('/api/material') or route.startswith('/material/api/'):
-        return '物料'
-    if any(route.startswith(prefix) for prefix in (
-        '/api/categories', '/api/units', '/api/suppliers', '/api/customers',
-        '/warehouse/api/', '/department/api/',
-    )):
-        return '基础资料'
-    if route.startswith('/api/purchase_order/'):
-        return '采购'
-    if route.startswith('/api/subcontract/'):
-        return '委外'
-    if route.startswith('/report/api/') or route.startswith('/api/query/') or route.startswith('/api/document_navigation/'):
-        return '查询报表'
-    if route.startswith('/api/share_'):
-        return '打印分享'
-    if route.startswith('/api/field_config/'):
-        return '字段配置'
-    if route.startswith('/label_template/api/') or route.startswith('/api/barcode/') or route.startswith('/api/qrcode/'):
-        return '标签条码'
-    if route.startswith('/api/wechat_helper/'):
-        return '微信助手'
-    return '其他'
+from ai.api_catalog import _ai_is_api_route, _ai_api_route_group
 
 def _ai_system_api_catalog():
     if getattr(current_user, 'role', None) != 'admin':
@@ -6675,10 +6621,7 @@ def _ai_llm_configured(overrides=None):
         and _ai_llm_api_key(overrides)
     )
 
-def _ai_override_value(overrides, key):
-    if isinstance(overrides, dict) and key in overrides:
-        return str(overrides.get(key) or '').strip()
-    return None
+from ai.model_requests import _ai_override_value, _ai_business_context_text, _ai_chat_effort
 
 def _ai_llm_enabled(overrides=None):
     if not _ai_global_enabled() or _ai_degrade_local_only():
@@ -6857,46 +6800,6 @@ def _ai_note_usage(data):
 
 
 
-def _ai_business_context_text():
-    """BUG-2026-10-07-007：动态拼接基础资料上下文，让 AI 熟悉仓库/分类/编码规则。
-    数据实时查询，不缓存，保证基础资料变更后 AI 立即感知。
-    """
-    try:
-        # 仓库列表
-        warehouses = get_active_warehouses()
-        wh_lines = []
-        for wh in warehouses:
-            default_mark = '（默认）' if getattr(wh, 'is_default', False) else ''
-            wh_lines.append(f'{wh.name}({wh.code}){default_mark}')
-        wh_text = '、'.join(wh_lines) if wh_lines else '无'
-
-        # 物料分类 + 编码前缀规则
-        categories = MaterialCategory.query.order_by(MaterialCategory.code.asc()).all()
-        cat_lines = []
-        counts = dict(db.session.query(Material.category_id, db.func.count(Material.id))
-                      .group_by(Material.category_id).all())
-        for cat in categories:
-            cnt = counts.get(cat.id, 0)
-            if cnt > 0:
-                cat_lines.append(f'{cat.code}={cat.name}({cnt}个)')
-        cat_text = '；'.join(cat_lines) if cat_lines else '无'
-
-        # 物料总数
-        total_materials = Material.query.count()
-
-        return (
-            f'\n\n# 基础资料（实时）\n'
-            f'仓库：{wh_text}\n'
-            f'物料分类（编码前缀=分类名）：{cat_text}\n'
-            f'物料总数：{total_materials} 个\n'
-            f'编码规则：物料编码前 3 位对应分类编码（如 202xxx=接线端子/线耳，212xxx/LPYxxx=铜排）。'
-            f'LPY 开头的编码是铜排专用。'
-        )
-    except Exception:
-        # 数据库异常时不阻塞 AI 调用
-        return ''
-
-
 def _ai_call_llm_intent(message, overrides=None):
     if not _ai_llm_configured(overrides):
         return None
@@ -6971,12 +6874,6 @@ def _ai_call_llm_intent(message, overrides=None):
                 '模型服务超时，请稍后重试。' if isinstance(exc, (requests.Timeout, TimeoutError))
                 else '模型连接失败或返回格式异常，请稍后重试。')
         return None
-
-def _ai_chat_effort(message):
-    """只为复杂业务分析增加推理预算，普通查询保持低延迟。"""
-    text = (message or '').lower()
-    return 'high' if any(term in text for term in ('bom', 'mrp', '分析', '异常', '缺料', '物料需求')) else 'low'
-
 
 _AI_OUTPUT_LIMIT_NOTE = '\n\n（已达到模型输出上限，回答未完。请缩小范围或分段提问。）'
 
@@ -7491,9 +7388,11 @@ def _ai_try_llm_document_response(message, context=None):
         return None
     return _ai_create_draft_from_extracted(extracted, source='gpt', context=context)
 
-def _ai_should_try_llm_document(message):
-    compact = (message or '').replace(' ', '').lower()
-    return any(marker in compact for marker in ('gpt识别', 'ai识别', '大模型识别', '智能识别'))
+from ai.message_routing import (
+    _ai_should_try_llm_document,
+    _ai_should_try_general_chat,
+    _ai_strip_general_chat_marker,
+)
 
 def _ai_call_llm_document_vision_extract(message, images, context=None):
     if not _ai_llm_configured():
@@ -10253,14 +10152,7 @@ def _ai_benchmark_roadmap_response(message, context=None, force=False):
         ],
     )
 
-def _ai_task_priority_label(score):
-    if score >= 90:
-        return 'P0'
-    if score >= 75:
-        return 'P1'
-    if score >= 55:
-        return 'P2'
-    return 'P3'
+from ai.task_labels import _ai_task_priority_label
 
 def _ai_task_list_response(message, context=None, force=False):
     if not force and not _ai_is_task_list_question(message):
@@ -11165,12 +11057,7 @@ AI_TOOL_DISPATCHERS = {
 def _ai_dispatch_registered_tool(tool_name, message, context=None):
     return dispatch_registered_tool(tool_name, message, context, AI_TOOL_DISPATCHERS, app.logger)
 
-def _ai_percentile(values, percentile):
-    cleaned = sorted(int(value or 0) for value in values if value is not None)
-    if not cleaned:
-        return 0
-    index = int(round((len(cleaned) - 1) * percentile))
-    return cleaned[max(0, min(index, len(cleaned) - 1))]
+from ai.ops.monitor import _ai_percentile
 
 def _ai_ops_metrics(window_hours=168):
     now_value = datetime.now()
@@ -11242,16 +11129,7 @@ def _resolve_optional_ai_warehouse(raw_warehouse_id=None):
     return Warehouse.query.filter_by(id=wh_id, status='active').first()
 
 
-def _ai_prelaunch_add_check(checks, code, title, status, detail, action_label='', action_url='', severity='medium'):
-    checks.append({
-        'code': code,
-        'title': title,
-        'status': status,
-        'detail': detail,
-        'action_label': action_label,
-        'action_url': action_url,
-        'severity': severity,
-    })
+from ai.ops.launch_acceptance import _ai_prelaunch_add_check
 
 def _ai_registered_backup_files():
     """Use the same registered backup sources and exclusions as backup management."""
@@ -12078,22 +11956,6 @@ def _ai_execute_intent(message, intent_payload, context=None):
 
     return None
 
-def _ai_should_try_general_chat(message):
-    compact = (message or '').strip().replace(' ', '').lower()
-    if not compact:
-        return False
-    if _ai_is_stage4_deep_analysis_question(message):
-        return False
-    business_words = (
-        '库存', '物料', '单号', '单据', '入库', '出库', '领料', '采购', '盘点', '调拨', '待办', '待处理',
-        '异常', '预警', '流水', '生成', '创建', '新增', '审核', '客户', '供应商', '仓库', '库位',
-        '扫码', '手机', 'app', '条码',
-        '缺料', '缺货', '没货', '没有了', '没了', '断货', '用完了', '没有库存',
-    )
-    if any(word in compact for word in business_words):
-        return False
-    return True
-
 def _ai_should_try_business_chat(message):
     compact = (message or '').strip().replace(' ', '').lower()
     if not compact or not _ai_llm_configured():
@@ -12117,13 +11979,6 @@ def _ai_should_try_business_chat(message):
         '仓库', '库位', '供应商', '客户', '扫码', '条码', '单据', '审核',
     )
     return any(word in compact for word in advice_words) and any(word in compact for word in business_words)
-
-def _ai_strip_general_chat_marker(message):
-    text = (message or '').strip()
-    for marker in ('问大模型', '问GPT', '问gpt', 'GPT回答', 'gpt回答', 'GPT聊', 'gpt聊', 'AI聊天', 'ai聊天', '大模型回答', '通用聊天'):
-        if text.startswith(marker):
-            return text[len(marker):].lstrip('：: ，,')
-    return text
 
 def _ai_handle_warehouse_assistant_request(payload):
     payload = payload or {}
