@@ -1,8 +1,10 @@
 """AI-R09 分离脱敏字段反馈记录的读写"""
+import logging
 from db import db
-from flask import current_app as app
 from flask_login import current_user
 from models.ai import AIFieldFeedback
+
+_logger = logging.getLogger('app')
 
 
 def _ai_ff_save_feedback_record(record):
@@ -33,7 +35,7 @@ def _ai_ff_save_feedback_record(record):
         db.session.commit()
     except Exception as exc:  # noqa: BLE001 - 反馈记录持久化失败不阻塞业务
         db.session.rollback()
-        app.logger.warning(f'字段反馈记录持久化异常: {exc}')
+        _logger.warning(f'字段反馈记录持久化异常: {exc}')
 
 
 def _ai_ff_query_feedback_records(source='', model='', schema_version='', field_name='', limit=500):
@@ -66,5 +68,5 @@ def _ai_ff_query_feedback_records(source='', model='', schema_version='', field_
             })
         return result
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询字段反馈记录异常: {exc}')
+        _logger.warning(f'查询字段反馈记录异常: {exc}')
         return []

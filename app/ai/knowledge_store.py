@@ -1,8 +1,10 @@
 """AI-R12 知识库版本查询、状态持久化与记录转换。"""
+import logging
 from datetime import datetime
 from db import db
-from flask import current_app as app
 from models.ai import AIKnowledgeVersion
+
+_logger = logging.getLogger('app')
 
 
 def _ai_kv_to_dataclass(kv: 'AIKnowledgeVersion') -> 'KnowledgeVersion':
@@ -41,7 +43,7 @@ def _ai_kv_query_all_versions():
         ).all()
         return [_ai_kv_to_dataclass(r) for r in rows]
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询知识版本异常: {exc}')
+        _logger.warning(f'查询知识版本异常: {exc}')
         return []
 
 
@@ -56,7 +58,7 @@ def _ai_kv_query_published():
         )
         return [_ai_kv_to_dataclass(r) for r in rows]
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询已发布知识异常: {exc}')
+        _logger.warning(f'查询已发布知识异常: {exc}')
         return []
 
 
@@ -70,7 +72,7 @@ def _ai_kv_query_published_by_key(knowledge_key: str):
         )
         return _ai_kv_to_dataclass(row) if row else None
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'按 key 查询已发布知识异常: {exc}')
+        _logger.warning(f'按 key 查询已发布知识异常: {exc}')
         return None
 
 
@@ -85,7 +87,7 @@ def _ai_kv_query_versions_by_key(knowledge_key: str):
         )
         return [_ai_kv_to_dataclass(r) for r in rows]
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'按 key 查询知识版本异常: {exc}')
+        _logger.warning(f'按 key 查询知识版本异常: {exc}')
         return []
 
 

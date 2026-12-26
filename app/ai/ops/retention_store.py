@@ -1,9 +1,9 @@
 """AI-R14 分离到期数据查询和清理日志，删除事务保持原位"""
+import logging
 import os
 from ai.ops.quality_queries import _parse_iso_cutoff
 from datetime import datetime
 from db import db
-from flask import current_app as app
 from models import User
 from models.ai import (
     AICleanupLog,
@@ -14,6 +14,8 @@ from models.ai import (
     AIRun,
     AIToolCall,
 )
+
+_logger = logging.getLogger('app')
 
 
 def _ai_dr_query_expired(category: str, cutoff_iso: str):
@@ -104,7 +106,7 @@ def _ai_dr_query_expired(category: str, cutoff_iso: str):
                 ))
         return records
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R14 查询过期记录异常: {exc}')
+        _logger.warning(f'AI-R14 查询过期记录异常: {exc}')
         return []
 
 
@@ -135,7 +137,7 @@ def _ai_dr_save_log(log_entry) -> 'CleanupLogEntry':
     if executor_id <= 0 or db.session.get(User, executor_id) is None:
         executor_id = _ai_dr_resolve_system_executor_id()
         if executor_id is None:
-            app.logger.warning(
+            _logger.warning(
                 'AI-R14 保存清理日志跳过：无可用执行人（log_id=%s, executed_by=%s）',
                 log_entry.log_id, log_entry.executed_by)
             return log_entry
@@ -159,7 +161,7 @@ def _ai_dr_save_log(log_entry) -> 'CleanupLogEntry':
         return log_entry
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R14 保存清理日志异常: {exc}')
+        _logger.warning(f'AI-R14 保存清理日志异常: {exc}')
         return log_entry
 
 
@@ -188,5 +190,5 @@ def _ai_dr_query_logs(limit: int = 50):
             for row in rows
         ]
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R14 查询清理日志异常: {exc}')
+        _logger.warning(f'AI-R14 查询清理日志异常: {exc}')
         return []

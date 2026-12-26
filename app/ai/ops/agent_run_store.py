@@ -1,8 +1,10 @@
 """AI-R13 分离并发锁、重试和人工确认记录的持久化"""
+import logging
 from datetime import datetime
 from db import db
-from flask import current_app as app
 from models.ai import AIAgentHumanConfirmation, AIAgentRetryRecord, AIAgentRunLock
+
+_logger = logging.getLogger('app')
 
 
 def _ai_bc_acquire_lock(concurrency_key: str, run_id: str, locked_until_iso: str) -> bool:
@@ -38,7 +40,7 @@ def _ai_bc_acquire_lock(concurrency_key: str, run_id: str, locked_until_iso: str
         return True
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R13 获取并发锁异常: {exc}')
+        _logger.warning(f'AI-R13 获取并发锁异常: {exc}')
         return False
 
 
@@ -56,7 +58,7 @@ def _ai_bc_release_lock(concurrency_key: str, run_id: str) -> bool:
         return True
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R13 释放并发锁异常: {exc}')
+        _logger.warning(f'AI-R13 释放并发锁异常: {exc}')
         return False
 
 
@@ -77,7 +79,7 @@ def _ai_bc_query_lock(concurrency_key: str):
             acquired_at=lock.acquired_at.isoformat() if lock.acquired_at else '',
         )
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询并发锁异常: {exc}')
+        _logger.warning(f'AI-R13 查询并发锁异常: {exc}')
         return None
 
 
@@ -99,7 +101,7 @@ def _ai_bc_save_retry_record(record) -> 'RetryRecord':
         return record
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R13 保存重试记录异常: {exc}')
+        _logger.warning(f'AI-R13 保存重试记录异常: {exc}')
         return record
 
 
@@ -128,7 +130,7 @@ def _ai_bc_query_retry_records(original_run_id: str):
             ))
         return records
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询重试记录异常: {exc}')
+        _logger.warning(f'AI-R13 查询重试记录异常: {exc}')
         return []
 
 
@@ -150,7 +152,7 @@ def _ai_bc_save_human_confirmation(request) -> 'HumanConfirmationRequest':
         return request
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R13 保存人工确认请求异常: {exc}')
+        _logger.warning(f'AI-R13 保存人工确认请求异常: {exc}')
         return request
 
 
@@ -179,7 +181,7 @@ def _ai_bc_update_human_confirmation(run_id: str, decision: str):
         )
     except Exception as exc:  # noqa: BLE001
         db.session.rollback()
-        app.logger.warning(f'AI-R13 更新人工确认请求异常: {exc}')
+        _logger.warning(f'AI-R13 更新人工确认请求异常: {exc}')
         return None
 
 
@@ -203,5 +205,5 @@ def _ai_bc_query_human_confirmation(run_id: str):
             status=row.status or 'waiting_human',
         )
     except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询人工确认请求异常: {exc}')
+        _logger.warning(f'AI-R13 查询人工确认请求异常: {exc}')
         return None
