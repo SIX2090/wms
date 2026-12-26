@@ -13431,24 +13431,7 @@ def run_due_wechat_share_jobs():
             db.session.rollback()
             app.logger.exception('微信分享定时任务失败: config_id=%s', config.id)
 
-def _share_order_labels(order, module_key):
-    '''Match the original document heading and party across PDF and image output.'''
-    business_type = getattr(order, 'business_type', None)
-    if module_key == 'in_order':
-        title = _in_order_print_title(order) if business_type else '入库单'
-        if business_type in ('产品入库', '销售退货入库', '其他入库'):
-            label = '退货客户' if business_type == '销售退货入库' else '客户'
-            customer = getattr(order, 'customer', None)
-            party = getattr(customer, 'name', customer)
-        else:
-            label = '供应商'
-            party = getattr(getattr(order, 'supplier', None), 'name', None)
-        return title, '入库明细', label, party or '-', '入库日期'
-
-    title = _out_order_title(business_type)
-    action = '领料' if title == '领料单' else '出库'
-    party = order.customer or getattr(getattr(order, 'department', None), 'name', None)
-    return title, action + '明细', _out_order_party_label(business_type), party or '-', action + '日期'
+from services.document_share_queries import _share_order_labels, _load_share_order
 
 
 def _build_order_share_pdf(order, module_key):
@@ -13460,21 +13443,6 @@ def _build_order_share_image(order, module_key):
     return _render_order_image(order, module_key, order_labels=_share_order_labels,
                                price_dimension_enabled=price_dimension_enabled, _share_image_font=_share_image_font)
 
-
-def _load_share_order(module_key, id):
-    if module_key == 'in_order':
-        return InOrder.query.options(
-            joinedload(InOrder.supplier),
-            joinedload(InOrder.operator),
-            selectinload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit)
-        ).get_or_404(id)
-    if module_key == 'out_order':
-        return OutOrder.query.options(
-            joinedload(OutOrder.department),
-            joinedload(OutOrder.operator),
-            selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit)
-        ).get_or_404(id)
-    abort(404)
 
 def _wechat_helper_authorized():
     expected = str(app.config.get('WECHAT_HELPER_TOKEN') or '').strip()
