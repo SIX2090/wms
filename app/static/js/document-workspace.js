@@ -195,7 +195,8 @@
         const run = async () => {
             const page = active();
             page.inert = true;
-            try { await turn(preserveEmbeddedUrl(target),key,()=>{},how); }
+            const address = preserveEmbeddedUrl(target);
+            try { await turn(window.WmsMobileUrl?.(address) || address,key,()=>{},how); }
             catch (error) { showToast(error.message || '无法打开单据','danger'); }
             finally { page.inert = false; }
         };
@@ -254,7 +255,8 @@
             return;
         }
         const link = event.target.closest?.('a[href]');
-        if (!link || link.hasAttribute('download') || link.hasAttribute('data-bs-toggle') ||
+        if (!link || link.hasAttribute('download') || link.hasAttribute('data-mobile-desktop') ||
+            link.hasAttribute('data-bs-toggle') ||
             link.getAttribute('href').startsWith('#') || link.closest('#appSidebar,.sidebar')) return;
         const back = link.hasAttribute('data-wms-back');
         if (back && !trail.length && window.WmsDocumentReturn?.hasSource?.()) return;
