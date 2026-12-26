@@ -10,11 +10,8 @@ import re
 import sqlite3
 
 from legacy_stock_tables import (
-    _backfill_opening_stock_docs,
-    _create_opening_stock_doc_table,
-    _location_inventory_rebuild_table,
-    _opening_stock_legacy_unique_index,
-    _opening_stock_rebuild_table,
+    _backfill_opening_stock_docs, _create_opening_stock_doc_table, _location_inventory_rebuild_table,
+    _opening_stock_legacy_unique_index, _opening_stock_rebuild_table,
 )
 
 _resolve_sqlite_db_path = None
@@ -65,10 +62,7 @@ def auto_migrate_database():
         # PRAGMA table_info 返回空 columns 仍会进入 ALTER 分支并崩溃。
         # 用 SELECT name FROM sqlite_master 守卫，缺失表交给 db.create_all() 处理。
         def _table_exists(tbl):
-            cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                (tbl,),
-            )
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (tbl,))
             return cursor.fetchone() is not None
 
         # AI-WMS-FILTER-003：查询性能索引（幂等）。
