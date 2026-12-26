@@ -90,6 +90,9 @@
             for (const [name,value] of url.searchParams) {
                 if (filters.has(name) || name === 'page' || name === 'per_page') dest.searchParams.set(name,value);
             }
+            if (dest.pathname === '/in_order' && dest.searchParams.get('type') === 'product') {
+                dest.searchParams.set('type','product_in');
+            }
             return dest;
         } catch (_) { return null; }
     }
@@ -110,7 +113,7 @@
         const source = sourceList();
         if (source) return source.pathname + source.search;
         if (!movement) return root;
-        const type = {'采购入库':'purchase_in','产品入库':'product','销售退货入库':'sales_return',
+        const type = {'采购入库':'purchase_in','产品入库':'product_in','销售退货入库':'sales_return',
             '其他入库':'other_in','领料单':'requisition','其他出库':'other_out','销售出库':'sale','采购退货出库':'purchase_return'};
         return root + '?type=' + (type[business()] || (key === 'in_order' ? 'purchase_in' : 'requisition'));
     }

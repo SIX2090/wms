@@ -147,12 +147,8 @@ def _build_batch_in_order_select_all_query(payload, *, forced_status=None):
     if status_filter:
         query = query.filter(InOrder.status == status_filter)
 
-    type_alias = {
-        'purchase_in': '采购入库',
-        'product_in': '产品入库',
-        'other_in': '其他入库',
-        'sales_return': '销售退货入库',
-    }
+    from services.document_detail import INBOUND_LIST_TYPES
+    type_alias = INBOUND_LIST_TYPES
     raw_type = (payload.get('type') or '').strip()
     raw_btype = (payload.get('business_type') or '').strip()
     if raw_type:
@@ -801,12 +797,8 @@ def register_in_order_routes(
         # 支持 ?type=purchase_in / ?type=product_in 英文简写参数，
         # 避免中文参数在 URL 中未经编码导致 Waitress Bad Request。
         # 同时向后兼容 ?business_type=采购入库（经正确编码的请求）。
-        _type_alias = {
-            'purchase_in': '采购入库',
-            'product_in': '产品入库',
-            'other_in': '其他入库',
-            'sales_return': '销售退货入库',
-        }
+        from services.document_detail import INBOUND_LIST_TYPES
+        _type_alias = INBOUND_LIST_TYPES
         business_type_filter = ''
         raw_type = 'other_in' if request.path == '/other_in_order' else (request.args.get('type') or '').strip()
         if raw_type in _type_alias:

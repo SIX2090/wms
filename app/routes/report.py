@@ -676,8 +676,8 @@ def register_report_routes(
                     query = _apply_order_partner_text_filter(
                         query, InOrder, request.args.get('supplier_name') or '')
                 query = _apply_in_order_search(query, search)
-                aliases = {'purchase_in': '采购入库', 'product_in': '产品入库',
-                           'other_in': '其他入库', 'sales_return': '销售退货入库'}
+                from services.document_detail import INBOUND_LIST_TYPES
+                aliases = INBOUND_LIST_TYPES
                 allowed_types = ('采购入库', '产品入库', '其他入库', '销售退货入库')
                 allowed_sorts = {'order_no', 'date', 'supplier_id', 'business_type',
                                  'purpose', 'status', 'created_at', 'total_amount'}

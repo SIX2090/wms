@@ -4,7 +4,7 @@
     const byId = id => document.getElementById(id);
     const open = byId('receiptBatch');
     if (!open) return;
-    const key = 'receipt-print:' + open.dataset.user;
+    const key = 'receipt-print:' + open.dataset.user + ':' + open.dataset.scope;
     const rows = Array.from(document.querySelectorAll('.receipt-print-pick'));
     const all = byId('receiptPrintAll');
     const dialog = byId('receiptPreview');

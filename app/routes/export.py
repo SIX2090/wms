@@ -184,8 +184,8 @@ def register_export_routes(app):
         header.extend(['客供', '合同编号', '工程名称', '状态', '备注'])
         ws.append(header)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
-        type_alias = {'purchase_in': '采购入库', 'product_in': '产品入库',
-                      'other_in': '其他入库', 'sales_return': '销售退货入库'}
+        from services.document_detail import INBOUND_LIST_TYPES
+        type_alias = INBOUND_LIST_TYPES
         business_type_filter = type_alias.get((request.args.get('type') or '').strip(), (request.args.get('business_type') or '').strip())
         if business_type_filter not in ('采购入库', '产品入库', '其他入库', '销售退货入库'):
             business_type_filter = ''

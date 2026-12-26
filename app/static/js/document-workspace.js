@@ -34,7 +34,11 @@
         if (url.pathname === '/sales/returns/new') return '/in_order?type=sales_return';
         if (url.pathname === '/out_order/add' && !url.search) return '/out_order?type=requisition';
         if (url.pathname === '/in_order/add' && !url.search) return '/in_order?type=purchase_in';
-        return url.pathname.replace(/\/add$/, '') + url.search;
+        const list = url.pathname.replace(/\/add$/, '');
+        if (list === '/in_order' && url.searchParams.get('type') === 'product') {
+            url.searchParams.set('type','product_in');
+        }
+        return list + url.search;
     }
 
     const trail = [];

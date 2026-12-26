@@ -9,6 +9,14 @@ from models import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderIte
 from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
+# Only list filters accept the historical product shortcut. Creation and
+# work-order redirects retain their own source and permission checks.
+INBOUND_LIST_TYPES = {
+    'purchase_in': '采购入库', 'product_in': '产品入库', 'product': '产品入库',
+    'other_in': '其他入库', 'sales_return': '销售退货入库',
+}
+
+
 def document_list_return(source_url, allowed_paths):
     """Keep the source list filters while limiting navigation to document lists."""
     if not source_url:

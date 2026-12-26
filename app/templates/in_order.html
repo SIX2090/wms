@@ -64,7 +64,7 @@
             <li><button type="button" class="dropdown-item" data-document-list-action="in-order-batch-print" title="单张按模板打印；此入口多单合并打印暂未支持，请用旁边的跨页批打">
                 打印已选（单张）
             </button></li>
-            <li><button type="button" class="dropdown-item" id="receiptBatch" data-user="{{ current_user.id }}">跨页批打（0）</button></li>
+            <li><button type="button" class="dropdown-item" id="receiptBatch" data-scope="{{ filters.type_param or 'all' }}" data-user="{{ current_user.id }}">跨页批打（0）</button></li>
             <li><button type="button" class="dropdown-item" id="receiptClear">清空待打</button></li>
             <li><button type="button" class="dropdown-item" data-document-list-action="in-order-batch-export" title="批量导出选中的入库单">
                 导出已选单据
