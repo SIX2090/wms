@@ -1,0 +1,56 @@
+'use strict';
+// Uses the authenticated, isolated page from document_workspace_browser.cjs.
+const assert = require('node:assert/strict');
+
+module.exports = async function verifyScriptPolicy(page, origin) {
+    const pairs = [
+        ['/in_order?type=product', '/in_order/add?type=product'],
+        ['/in_order?type=purchase_in', '/in_order/add'],
+        ['/other_in_order', '/other_in_order/add'],
+        ['/out_order', '/out_order/add'],
+        ['/other_out_order', '/other_out_order/add'],
+        ['/out_order?type=purchase_return', '/out_order/add?type=purchase_return'],
+        ['/after_sale_out', '/after_sale_out/add']
+    ];
+    await page.addInitScript(() => {
+        window.scriptBlocks = [];
+        document.addEventListener('securitypolicyviolation', e => {
+            if (e.disposition === 'enforce' && e.effectiveDirective.startsWith('script-src'))
+                window.scriptBlocks.push(e.effectiveDirective);
+        });
+    });
+    const embedded = path => path + (path.includes('?') ? '&' : '?') + 'embedded=1';
+    for (const [source,target] of pairs) {
+        const response = await page.goto(origin + embedded(source));
+        assert.match(await response.headerValue('content-security-policy'), /script-src-attr 'none'/);
+        await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
+        const table = page.locator('#wmsDocumentBody:not([inert]) #materialTableBody');
+        await table.waitFor({state:'attached'});
+        assert.equal(page.url(), origin + embedded(target));
+        assert.equal(await page.evaluate(() => WmsWorkspace.source()), embedded(source));
+        const rows = table.locator('tr');
+        const before = await rows.count();
+        assert.ok(before > 0, target + ' missing initial rows');
+        await page.locator('button[onclick="addNewRow()"],button[onclick="addRowAfterCurrent()"]').first().click();
+        assert.deepEqual(await page.evaluate(() => window.scriptBlocks), [], target);
+        if (target === '/after_sale_out/add') assert.equal(await rows.count(), before + 1);
+        else assert.ok(await table.evaluate(el => el.contains(document.activeElement)), target);
+    }
+
+    const [source,target] = pairs[0];
+    await page.goto(origin + embedded(source));
+    await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
+    const remark = page.locator('textarea[name=remark]:visible').first();
+    await remark.fill('待确认');
+    const back = page.locator('a[data-wms-back]:visible').first();
+    await back.click();
+    await page.locator('dialog.wms-turn-dialog button[value=stay]').click();
+    assert.equal(await remark.inputValue(), '待确认');
+    await back.click();
+    await page.locator('dialog.wms-turn-dialog button[value=discard]').click();
+    await page.locator('#inOrderTable').waitFor();
+    assert.equal(page.url(), origin + embedded(source));
+    assert.equal(await page.evaluate(() => WmsWorkspace.source()), undefined);
+    assert.equal(await page.locator('script[src*="/js/pages/material-shell-actions.js"]').count(), 1);
+    assert.deepEqual(await page.evaluate(() => window.scriptBlocks), []);
+};

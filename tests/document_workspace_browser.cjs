@@ -27,6 +27,7 @@ async function verify(browser, fixture) {
         await wait(path);
     };
 
+    await require('./workspace_script_policy.cjs')(p,fixture.origin);
     await go('/in_order?type=product&embedded=1');
     assert.match(await p.title(), /产品入库明细表/);
     assert.deepEqual(await p.locator('#inOrderTable tbody .check-item').evaluateAll(rows =>

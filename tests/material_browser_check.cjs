@@ -289,7 +289,20 @@ if (require.main === module) (async()=>{
    const old=path.join(scratch,'old-source');fs.cpSync('/opt/wms-baseline',old,{recursive:true,errorOnExist:true,force:false});
    proof.physicalBaseline=base;fixture=await server(old,'baseline-data');await exercise(browser,fixture,false);await fixture.close();fixture=null;
   }else proof.baselineNote='Parent already migrated;current regression remains mandatory. Earlier R8 baseline evidence retained.';
-  fixture=await server(repo,'current-data');await exercise(browser,fixture,true);proof.success=true;
+  fixture=await server(repo,'current-data');await exercise(browser,fixture,true);
+  await fixture.close();fixture=null;
+  fixture=await server(repo,'workspace');
+  const context=await browser.newContext({viewport:{width:1366,height:768}});
+  try {
+   await context.route('**/*',route=>route.request().url().startsWith(fixture.origin+'/')?route.continue():route.abort());
+   const page=await login(context,fixture,'browser-a');
+   page.setDefaultTimeout(12000);
+   await require('./workspace_script_policy.cjs')(page,fixture.origin);
+   proof.workspaceScriptPolicy=true;
+  } finally {
+   await context.close();
+  }
+  proof.success=true;
  }catch(error){
   proof.success=false;proof.failure=String(error.stack||error).replaceAll(password,'[synthetic-test-password]');process.exitCode=1;
   if(activePage&&!activePage.isClosed()){

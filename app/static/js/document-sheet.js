@@ -141,7 +141,7 @@
         between('sheetStyles','sheetStylesEnd',document).forEach(el=>el.remove());
     }
 
-    async function turn(destination, key, beforeCommit) {
+    async function turn(destination, key, beforeCommit, beforeReload) {
         const url = new URL(destination,location.origin);
         if (url.origin !== location.origin) throw Error('无效的单据地址');
         const token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('');
@@ -172,6 +172,20 @@
         const revision = 'meta[name="document-revision"]';
         const nextRevision = doc.querySelector(revision);
         if (!nextRevision) throw Error('缺少单据版本，已保留原单');
+        // A DOM swap keeps the old document's CSP. Cross the strict material
+        // shell boundary in this same tab only after all sheet checks pass.
+        // Sheet fragments omit the shell assets, but retain the CSP headers.
+        const strictShell = !!document.querySelector('script[src*="/js/pages/material-shell-actions.js"]');
+        const strictTarget = /\bscript-src-attr\s+'none'/i.test(response.headers.get('Content-Security-Policy') || '');
+        if (strictShell !== strictTarget) {
+            beforeCommit();
+            unload(body);
+            history.replaceState(history.state,'',url.pathname + url.search + url.hash);
+            beforeReload?.();
+            window.WmsDocumentReturn?.changed?.();
+            location.reload();
+            return true;
+        }
         const current = document.querySelector(revision);
         document.querySelectorAll('script[src]').forEach(s=>modules.add(new URL(s.src).pathname));
         if (!lookup) prepare(fresh, key, incoming);

@@ -141,15 +141,25 @@
         const page = active();
         return page && [page.dataset.sheetOwner,page.dataset.role,location.pathname + location.search].join('|');
     }
-    function rememberTrail() {
-        const points = trail.filter(point => match(point.url)).map(point =>
-            ({...point,focus:match(point.focus) ? point.focus : undefined}));
-        history.replaceState({...history.state,wmsSheets:{identity:sheetIdentity(),points}},'');
+    function rememberTrail(resume) {
+        const clean = point => ({...point,focus:match(point.focus) ? point.focus : undefined});
+        const points = trail.filter(point => match(point.url)).map(clean);
+        const sheets = {identity:sheetIdentity(),points};
+        if (resume && match(resume.url)) sheets.resume = clean(resume);
+        history.replaceState({...history.state,wmsSheets:sheets},'');
     }
     const saved = window.history?.state?.wmsSheets;
     if (saved && saved.identity === sheetIdentity() && Array.isArray(saved.points)) {
         for (const point of saved.points.slice(-32)) {
             if (match(point?.url) && Array.isArray(point.expanded) && Array.isArray(point.offsets)) trail.push(point);
+        }
+        const lookup = document.getElementById('wmsLookupPage');
+        if (lookup) lookup.hidden = !trail.length;
+        const point = saved.resume;
+        if (point && point.url === location.pathname + location.search + location.hash &&
+            Array.isArray(point.expanded) && Array.isArray(point.offsets)) {
+            rememberTrail();
+            window.addEventListener('pageshow',()=>restore(point),{once:true});
         }
     }
     async function turn(url, key, beforeCommit, how) {
@@ -159,6 +169,7 @@
         const previousTrail = trail.slice();
         const previousOrigin = blankOrigin;
         const previous = trail.at(-1);
+        let reloading = false;
         const origin = how === 'browse' ? window.WmsDocumentBrowse?.browseOrigin() : null;
         try {
             await window.WmsSheet.turn(url,key,()=>{
@@ -172,7 +183,12 @@
                 else if (how === 'menu') {
                     trail.length = 0;
                 }
+            },()=>{
+                if (how === 'menu') window.WmsDocumentReturn?.clearSource?.();
+                rememberTrail(how === 'back' ? previous : null);
+                reloading = true;
             });
+            if (reloading) return;
             lastCell = lastField = null;
             if (how === 'menu') window.WmsDocumentReturn?.clearSource?.();
             rememberTrail();
@@ -183,7 +199,7 @@
             trail.splice(0,trail.length,...previousTrail);
             blankOrigin = previousOrigin;
             throw error;
-        } finally { loading = false; }
+        } finally { loading = reloading; }
     }
 
     function open(raw, how='follow') {
