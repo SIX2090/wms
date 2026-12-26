@@ -176,6 +176,7 @@ def main():
             aliases.body = [node for node in aliases.body if not isinstance(node, ast.ImportFrom)]
             nodes = [function(utils, 'round_to_2_decimals'), function(utils, 'normalize_stock_quantity'), aliases,
                      function(opening_routes, '_opening_stock_deleted_lines_audit'),
+                     function(identity, '_stock_lookup_aliases'),
                      function(identity, 'legacy_warehouse_location_owners'),
                      function(identity, 'bin_warehouse_condition'),
                      function(stock_primitives, 'get_warehouse_stock_quantities'),

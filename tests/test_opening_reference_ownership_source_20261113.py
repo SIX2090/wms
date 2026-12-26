@@ -192,7 +192,7 @@ def test_new_material_origin_survives_the_unchanged_old_cleanup_sql(self):
     initial_id=initial.id
     self.delete_and_preserve_initial(line,initial,opening,target)
     # 直接读取清理 SQL 的定义，不能依赖其他函数提取时碰巧预热的 AST 缓存。
-    entry = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    entry = ast.parse((root / 'app/sqlite_opening_schema.py').read_text(encoding='utf-8-sig'))
     cleanup, = (node for node in entry.body if isinstance(node, ast.FunctionDef)
                 and node.name == 'cleanup_dangling_opening_stock_transactions')
     statements=[node.args[0].value for node in ast.walk(cleanup) if isinstance(node,ast.Call)

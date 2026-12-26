@@ -187,6 +187,18 @@ def main():
     ns['main']()
 
 
+def test_warehouse_lookup_in_both_isolated_source_suites():
+    # Both AST namespaces must resolve all transitive dependencies independently.
+    env = {k: os.environ[k] for k in ('SYSTEMROOT', 'WINDIR') if k in os.environ}
+    failures = []
+    for script in ('verify_audit_real_models_20261113.py', 'verify_opening_stock_negative_hint_20261108.py'):
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', '-X', 'utf8', Path(__file__).with_name(script)],
+                                env=env, capture_output=True, text=True, encoding='utf-8', timeout=90)
+        if result.returncode:
+            failures.append(script + '\n' + result.stdout + result.stderr)
+    assert not failures, '\n'.join(failures)
+
+
 def test_fixture_ledgers_in_guarded_child():
     env={key:os.environ[key] for key in ('SYSTEMROOT','WINDIR') if key in os.environ}
     result=subprocess.run([sys.executable,'-I','-S','-B','-X','utf8',__file__],env=env,
