@@ -122,3 +122,16 @@ def test_ai_message_inputs(dashboard_rows):
     assert not wms._ai_parse_material_lines('')
     rows = wms._ai_parse_material_lines('QA19-M 2.25，QA19-M 5')
     assert [(m.code, float(q)) for m, q in rows] == [('QA19-M', 2.25)]
+
+
+def test_material_lookup_by_intent(dashboard_rows):
+    from ai import material_lookup
+    assert wms._ai_material_query is material_lookup._ai_material_query
+    assert wms._ai_query_materials_by_intent is material_lookup._ai_query_materials_by_intent
+    assert not wms._ai_query_materials_by_intent({})
+    for code, spec in [('BAR-1', '6*10'), ('BAR-2', 'SM76*10')]:
+        wms.db.session.add(wms.Material(code=code, name='铜排', spec=spec))
+    wms.db.session.flush()
+    rows = wms._ai_query_materials_by_intent({'name': '铜排', 'spec': '6×10'})
+    assert [row.code for row in rows] == ['BAR-1']
+    assert [row.code for row in wms._ai_material_query('bar-2')] == ['BAR-2']
