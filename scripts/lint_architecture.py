@@ -6,7 +6,7 @@
 1. arch_services_to_routes：app/services/** 禁止反向依赖 routes（硬门禁 = 0）
 2. arch_routes_to_app：app/routes/** 禁止直接反向导入顶层 app 模块（硬门禁 = 0）
 3. arch_routes_to_routes_biz：非 register_* 跨路由业务导入棘轮上限（只减不增）
-4. arch_ai_to_routes：app/ai/** 反向依赖 routes 棘轮上限（当前 2，只减不增）
+4. arch_ai_to_routes：app/ai/** 禁止反向依赖 routes（硬门禁 = 0）
 5. arch_models_to_services：app/models/** 反向依赖 services 棘轮上限（当前 3，只减不增）
 6. arch_template_static_version：模板禁止裸未定义 {{ STATIC_VERSION }} 与漏 ?v= 的本地业务 CSS/JS（硬门禁 = 0）
 7. arch_sheet_bare_nav_timeout：单据翻单页禁止未托管的裸导航 setTimeout（硬门禁 = 0）
@@ -35,6 +35,8 @@ SHEET_MANAGED_FILES = [
     TPL_DIR / "sales_order_add.html",
     TPL_DIR / "sales_order_edit.html",
     TPL_DIR / "sales_order_detail.html",
+    TPL_DIR / "purchase_request_add.html",
+    TPL_DIR / "subcontract.html",
     TPL_DIR / "purchase_order_add.html",
     TPL_DIR / "purchase_order_detail.html",
     TPL_DIR / "subcontract_detail.html",
@@ -47,62 +49,55 @@ SHEET_MANAGED_FILES = [
 ]
 
 
+def _module_imports(py: Path):
+    """Resolve imports relative to app/, including function-local and package imports."""
+    package = py.relative_to(ROOT).parent.parts
+    tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node.lineno, alias.name, ()
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                prefix = package[:len(package) - node.level + 1]
+                module = ".".join((*prefix, module)).rstrip(".")
+            names = tuple(a.name for a in node.names)
+            if module == "app" and package[:2] != ("app", "routes"):
+                # Distinguish importing a package from importing application globals.
+                for name in names:
+                    if name in {"routes", "services", "models", "ai", "core"}:
+                        yield node.lineno, "app." + name, ()
+                    else:
+                        yield node.lineno, module, (name,)
+            else:
+                yield node.lineno, module, names
+
+
 def _check_dependency_direction() -> Tuple[List[str], List[str], List[str], List[str], List[str]]:
     svc_to_route: List[str] = []
     route_to_app: List[str] = []
     route_to_route_biz: List[str] = []
     ai_to_route: List[str] = []
     models_to_svc: List[str] = []
-
-    for py in sorted((APP_DIR / "services").rglob("*.py")):
-        tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
-        for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom) and n.module and (n.module == "routes" or n.module.startswith("routes.")):
-                svc_to_route.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {n.module}")
-            elif isinstance(n, ast.Import):
-                for a in n.names:
-                    if a.name == "routes" or a.name.startswith("routes."):
-                        svc_to_route.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {a.name}")
-
-    for py in sorted((APP_DIR / "routes").rglob("*.py")):
-        tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
-        for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom) and n.module:
-                if n.module == "app":
-                    route_to_app.append(f"{py.relative_to(ROOT)}:{n.lineno} -> app")
-                elif n.module.startswith("routes."):
-                    names = [a.name for a in n.names]
-                    if not all(name.startswith("register_") for name in names):
-                        route_to_route_biz.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {n.module} ({','.join(names)})")
-            elif isinstance(n, ast.Import):
-                for a in n.names:
-                    if a.name == "app":
-                        route_to_app.append(f"{py.relative_to(ROOT)}:{n.lineno} -> app")
-
-    ai_dir = APP_DIR / "ai"
-    if ai_dir.is_dir():
-        for py in sorted(ai_dir.rglob("*.py")):
-            tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
-            for n in ast.walk(tree):
-                if isinstance(n, ast.ImportFrom) and n.module and (n.module == "routes" or n.module.startswith("routes.")):
-                    ai_to_route.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {n.module}")
-                elif isinstance(n, ast.Import):
-                    for a in n.names:
-                        if a.name == "routes" or a.name.startswith("routes."):
-                            ai_to_route.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {a.name}")
-
-    models_dir = APP_DIR / "models"
-    if models_dir.is_dir():
-        for py in sorted(models_dir.rglob("*.py")):
-            tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
-            for n in ast.walk(tree):
-                if isinstance(n, ast.ImportFrom) and n.module and (n.module == "services" or n.module.startswith("services.")):
-                    models_to_svc.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {n.module}")
-                elif isinstance(n, ast.Import):
-                    for a in n.names:
-                        if a.name == "services" or a.name.startswith("services."):
-                            models_to_svc.append(f"{py.relative_to(ROOT)}:{n.lineno} -> {a.name}")
-
+    forbidden = {
+        ("services", "routes"): svc_to_route,
+        ("ai", "routes"): ai_to_route,
+        ("models", "services"): models_to_svc,
+        ("routes", "app"): route_to_app,
+        ("routes", "routes"): route_to_route_biz,
+    }
+    for layer in ("services", "routes", "ai", "models"):
+        for py in sorted((APP_DIR / layer).rglob("*.py")):
+            for line, module, names in _module_imports(py):
+                target = module.removeprefix("app.").split(".", 1)[0]
+                hits = forbidden.get((layer, target))
+                if hits is None:
+                    continue
+                if hits is route_to_route_biz and names and all(n.startswith("register_") for n in names):
+                    continue
+                detail = f" ({','.join(names)})" if names else ""
+                hits.append(f"{py.relative_to(ROOT)}:{line} -> {module}{detail}")
     return svc_to_route, route_to_app, route_to_route_biz, ai_to_route, models_to_svc
 
 
@@ -125,15 +120,31 @@ def _check_templates_static_version() -> List[str]:
 
 
 def _check_sheet_bare_nav_timeouts() -> List[str]:
-    bare_re = re.compile(r"(?<![.\w])setTimeout\(")
+    bare_re = re.compile(r"(?<![.\w])(?:window\.)?setTimeout\s*\(")
+    # Stop at this call's matching parenthesis, not at the next navigation on the page.
+    tokens = re.compile(r"""//[^\n]*|/\*.*?\*/|(['"\x60])(?:\\.|(?!\1).)*\1|[()]""", re.S)
+    navigation = re.compile(r"\blocation\s*(?:\.|=)|\breload\b|\.href\b")
     hits: List[str] = []
     for path in SHEET_MANAGED_FILES:
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT)
-        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-            if bare_re.search(line) and any(k in line for k in ("location.", "reload", "href", "window.location")):
-                hits.append(f"{rel}:{line_no}: {line.strip()[:100]}")
+        source = path.read_text(encoding="utf-8")
+        for call in bare_re.finditer(source):
+            depth = 1
+            end = len(source)
+            for token in tokens.finditer(source, call.end()):
+                if token[0] == "(":
+                    depth += 1
+                elif token[0] == ")":
+                    depth -= 1
+                    if not depth:
+                        end = token.start()
+                        break
+            body = source[call.end():end]
+            if navigation.search(tokens.sub(" ", body)):
+                line_no = source.count("\n", 0, call.start()) + 1
+                hits.append(f"{rel}:{line_no}: {source[call.start():end].splitlines()[0][:100]}")
     return hits
 
 
