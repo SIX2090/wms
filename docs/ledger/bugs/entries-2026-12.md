@@ -3102,3 +3102,21 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 
 - **回归** 隔离 main 验证副本，tests/test_ai_price_unbound.py 和六个相邻文件。9ceac068e 两项同因失败，84 通过。d78c416d2 共 86 通过。仅撤销修复的 8971da8b9 同样两项失败，84 通过。恢复 74a17c880 后 86 通过。两对 Git 树分别一致。
 - **生效确认** 本地隔离环境已验证，目标提交 CI 另验，未部署，生产待确认。
+
+## 已修复并纳入回归 · AI 盘点状态核查（2026-12-26）
+
+### BUG-2026-12-26-014: 盘点单草稿采用状态的旧查询函数把真实单据误判为已删除
+
+- **触发与基线** AI-R17-F02-FIX-20261226-014。基线 56e26576d 已含错误。2026.12.464、f3637c131 隔离合成库中，以合成管理员调用 `_ai_f02_check_draft_adoption('check', 1)`。真实盘点单状态 completed，原判断服务认定有效。旧函数告警 CheckOrder 未定义后却返回不存在。全仓核查未找到在线路由、任务或注册回调实际调用这个旧函数，未证明当前质量看板误报。
+- **根因与修复范围** 盘点分支引用不存在的 CheckOrder，捕获异常后传入空状态。只改 `app/app.py` 这一处查询为 InventoryCheck，与 `_AI_DRAFT_MODELS['check']` 和质量查询现有映射一致。保留查不到、空 ID、其他类型、有效状态判断及调用方事务，不接入新路由、不增写账。
+- **同类点已排查** 复核模型声明、幂等草稿类型、注册入口、质量采样、上线验收、脚本及测试。应用入口无星号导入，运行期应用和 Python 内建名称均无 CheckOrder。历史来源可追到 aa3fe36ec。
+
+模块与入口 | 判定及依据 | 修复位置 | 用例与结果
+---|---|---|---
+旧采用查询的 check 分支 | 1 处确认缺陷，真实盘点单被误判不存在 | app/app.py 的 InventoryCheck 查询 | tests/test_ai_check_draft_adoption.py 覆盖 pending、completed、同号入库与缺失盘点、空 ID、告警和调用方回滚
+旧查询的其余分支 | in_order 与 purchase_receive 查 InOrder，out_order 查 OutOrder，transfer 查 TransferOrder，均已导入 | 无 | 两个入库键有同号对照，出库和调拨本次仅查源码。未扩展原函数未声明的其他单种
+质量看板与上线验收 | ai/ops/quality_queries.py 的样本聚合已用 InventoryCheck 查实体，验收复用该查询 | 无 | 核查 routes/ai_quality.py、routes/ai_rollout_acceptance.py 和 ai_business_quality.html，未见对旧函数的调用
+网页、移动端、Android、AI、报表、打印、导入导出与脚本 | 未见其他 Python CheckOrder 同类缺名，Android CheckOrderDto 是传输类型。验收脚本测试纯判断函数 | 无 | 静态核对调用、符号表和注册清单，未做现场验证
+
+- **回归** 修复前相邻基线 165 项通过，新增 3 项为独立回归。隔离副本原码 3 项失败，仅改查询 3 项通过，撤销该行 3 项再失败，恢复后 3 项和相邻 165 项通过。两轮失败源码树均为 521391b8d2be2ff3a06d89f830b74f13aa2dfc44，两轮通过均为 0532587c7e2ceca6f18f3cc45249a090bf397ae9。
+- **生效确认** 待确认。隔离合成库复现，生产未部署、未重启，目标提交 CI 单独验收。

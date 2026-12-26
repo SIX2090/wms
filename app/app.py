@@ -8267,7 +8267,7 @@ def _ai_f02_check_draft_adoption(draft_type, draft_id):
             if doc:
                 business_status = doc.status
         elif draft_type == 'check' and draft_id:
-            doc = CheckOrder.query.filter_by(id=draft_id).first()
+            doc = InventoryCheck.query.filter_by(id=draft_id).first()
             if doc:
                 business_status = doc.status
     except Exception as exc:  # noqa: BLE001
