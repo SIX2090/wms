@@ -3510,43 +3510,7 @@ from services.purchase_execution import _purchase_pending_receipt_line_expr
 
 
 
-def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'partial'),
-                                        include_draft_as_pending=True):
-    """get_purchase_in_transit 的按物料批量版，返回 {material_id: qty}。
-
-    默认返回有效采购订单尚未完成实收的“采购待收”数量，供补货预测、缺料分析、
-    智能补货等消费点使用，单次查询防 N+1；material_ids 为空时返回 {}。
-    """
-    if not material_ids:
-        return {}
-    if not include_draft_as_pending:
-        rows = db.session.query(
-            PurchaseOrderItem.material_id,
-            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0),
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
-            PurchaseOrderItem.material_id.in_(material_ids),
-            PurchaseOrder.status.in_(statuses),
-        ).group_by(PurchaseOrderItem.material_id).all()
-    else:
-        open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
-        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
-        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
-        line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity + receipts.c.terminated_quantity,
-            drafts.c.draft_quantity, receipts.c.returned_quantity,
-        )
-        rows = db.session.query(
-            PurchaseOrderItem.material_id,
-            func.coalesce(func.sum(line_expr), 0),
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
-            receipts, receipts.c.item_id == PurchaseOrderItem.id
-        ).outerjoin(
-            drafts, drafts.c.item_id == PurchaseOrderItem.id
-        ).filter(
-            PurchaseOrderItem.material_id.in_(material_ids),
-            PurchaseOrder.status.in_(statuses),
-        ).group_by(PurchaseOrderItem.material_id).all()
-    return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
+from services.purchase_monitor import get_purchase_in_transit_by_material
 
 
 
