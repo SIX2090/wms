@@ -1087,10 +1087,20 @@ def main() -> int:
         'AI purchase insight fallbacks must dispatch through the unified purchase_insights path',
     ))
 
-    master_data_dispatch_body = function_body(app_py, '_ai_master_data_insights_response')
+    # Check both sides of the binding after extraction. A same-named helper
+    # in another module or an aliased import must not satisfy the gate.
+    entry_imports = {
+        (node.module, alias.name)
+        for node in ast.parse(app_py).body
+        if isinstance(node, ast.ImportFrom) and not node.level
+        for alias in node.names if (alias.asname or alias.name) == alias.name
+    }
+    master_data_dispatch_body = function_body(
+        read_text('app/ai/analysis/master_data_answers.py'), '_ai_master_data_insights_response')
     checks.append((
         'AI-MASTER-DATA-DISPATCH-001',
-        '_ai_master_data_health_response' in master_data_dispatch_body
+        ('ai.analysis.master_data_answers', '_ai_master_data_insights_response') in entry_imports
+        and '_ai_master_data_health_response' in master_data_dispatch_body
         and '_ai_master_data_fix_list_response' in master_data_dispatch_body
         and '_ai_master_data_import_response' in master_data_dispatch_body
         and "'master_data_insights': _ai_master_data_insights_response" in app_py,
@@ -1199,7 +1209,10 @@ def main() -> int:
         and "@app.route('/ai/document_jobs/<int:id>/feedback', methods=['POST'])" in job_routes
         and "def _ai_record_document_job" in app_py
         and "def _ai_record_document_attempt" in app_py
-        and "def _ai_update_document_job" in app_py
+        and ('ai.documents.field_confirmations', '_ai_update_document_job') in entry_imports
+        and 'def _ai_update_document_job' in function_body(
+            read_text('app/ai/documents/field_confirmations.py'), '_ai_update_document_job')
+        and '_ai_update_document_job(' in function_body(app_py, '_ai_mark_document_job_draft_created')
         and "def _ai_mark_document_job_draft_created" in app_py
         and "def _ai_document_job_confirmation_payload" in confirmation_payloads
         and {"_ai_document_job_confirmation_payload", "_ai_confirmation_payload", "_ai_context_purchase_order_id"}
