@@ -103,7 +103,9 @@ def _reverse_imports(tree, *, runtime_status=False):
 
 def test_business_modules_do_not_reimport_entry():
     problems = []
-    for name in ('legacy_migrate.py', 'legacy_stock_tables.py', 'sqlite_startup.py'):
+    for name in ('legacy_migrate.py', 'legacy_stock_tables.py', 'sqlite_startup.py',
+                 'sqlite_printing_schema.py', 'sqlite_inventory_schema.py',
+                 'sqlite_order_schema.py', 'sqlite_opening_schema.py'):
         tree = ast.parse((_APP_DIR / name).read_bytes())
         problems.extend((name, line) for line in _reverse_imports(tree))
         assert not any(isinstance(n, ast.Name) and n.id == 'globals' for n in ast.walk(tree))
@@ -117,8 +119,8 @@ def test_business_modules_do_not_reimport_entry():
 
 
 # 迁出时删去对应名称。单看函数数量无法拦截“迁走一项又塞入一项”。
-MAX_ENTRY_FUNCTIONS = 245
-MAX_ENTRY_LINES = 12053
+MAX_ENTRY_FUNCTIONS = 231
+MAX_ENTRY_LINES = 10936
 _ENTRY_NAMES = frozenset("""
 _ai_admin_insights_response _ai_agent_patrol_response _ai_alias_management_response
 _ai_analyze_out_order_anomalies _ai_append_history _ai_basic_conversation_response
@@ -182,15 +184,12 @@ _wechat_share_helper_url_allowed _wechat_share_order _wechat_share_output_dir
 _wechat_share_safe_filename _wechat_share_send_image _wechat_share_send_wecom
 _wechat_share_wecom_image_bytes _zero_all_material_stock add_login_log apply_security_headers
 backfill_empty_warehouse_documents backfill_stock_txn_warehouse_id backup_sqlite_on_startup
-block_location_modules_when_disabled cleanup_dangling_opening_stock_transactions
+block_location_modules_when_disabled
 create_sqlite_online_backup deduct_stock enforce_initial_password_change enforce_read_only_role
 ensure_admin_user_exists ensure_bootstrap_admin_user ensure_default_print_templates
-ensure_default_warehouses ensure_department_table ensure_excel_print_template_table
-ensure_in_order_item_batch_columns ensure_inventory_check_columns
-ensure_material_category_tree_defaults ensure_material_dedupe_unique_index
-ensure_material_status_column ensure_opening_stock_doc_columns ensure_opening_stock_doc_table
-ensure_outbound_department_columns ensure_print_job_columns ensure_purchase_return_source_columns
-ensure_sales_return_source_columns ensure_stock_transaction_warehouse_id_column get_database_file_path
+ensure_default_warehouses
+ensure_material_category_tree_defaults
+get_database_file_path
 get_system_setting_bool get_system_setting_float get_system_setting_int guarded_drop_all
 handle_csrf_error handle_exception init_notification_scheduler initialize_database inject_query_helpers
 internal_error inventory_alert_enabled limit_query_string_length load_user merge_material_duplicates

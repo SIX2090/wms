@@ -29,6 +29,9 @@ HELPERS = [
 ]
 
 
+SCHEMA_TREES = [ast.parse(p.read_bytes()) for p in (ROOT / 'app').glob('sqlite_*_schema.py')]
+
+
 def _helpers(tmp_path, uri):
     app_dir = tmp_path / 'fake-app'
     instance = app_dir / 'instance'
@@ -37,7 +40,7 @@ def _helpers(tmp_path, uri):
     sentinel.write_bytes(b'file database must not be opened for a non-file configuration')
     app = SimpleNamespace(config={'SQLALCHEMY_DATABASE_URI': uri},
                           instance_path=str(instance), logger=MagicMock())
-    namespace = {'os': os, 'Path': Path, 'sqlite3': sqlite3, 'logging': logging,
+    namespace = {'_maintenance_logger': lambda: app.logger, 'os': os, 'Path': Path, 'sqlite3': sqlite3, 'logging': logging,
                  '__file__': str(app_dir / 'app.py'), '__name__': 'isolated_migrations',
                  'app': app, '_env_flag': lambda *args: False,
                  'startup_db_upgrade_disabled': lambda: False}
@@ -52,7 +55,7 @@ def _helpers(tmp_path, uri):
             if key in {'DEFAULT_IN_ORDER_HTML_TEMPLATE', 'DEFAULT_OUT_ORDER_HTML_TEMPLATE'}:
                 namespace[key] = ast.literal_eval(node.value)
     wanted = set(HELPERS) | {'_resolve_sqlite_db_path', '_ensure_builtin_excel_template_file'}
-    for tree in (APP_TREE, LEGACY_MIGRATE_TREE):
+    for tree in (APP_TREE, LEGACY_MIGRATE_TREE, *SCHEMA_TREES):
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name in wanted:
                 exec(compile(ast.Module(body=[node], type_ignores=[]), '<isolated-migrations>', 'exec'), namespace)

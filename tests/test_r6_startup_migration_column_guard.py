@@ -69,6 +69,8 @@ def _migration_columns(src: str) -> tuple[set[tuple[str, str]], int]:
 
 def _unconditional_ensure_columns(src: str) -> set[tuple[str, str]]:
     """所有 ensure_* 兜底函数（无条件执行）覆盖到的 (表, 列) 集合。"""
+    for path in sorted(APP_PY.parent.glob('sqlite_*_schema.py')):
+        src += '\n' + path.read_text(encoding='utf-8')
     covered: set[tuple[str, str]] = set()
     for m in re.finditer(r'^def (ensure_\w+)\(', src, re.M):
         covered |= set(re.findall(r'ALTER TABLE (\w+) ADD COLUMN (\w+)', _function_source(src, m.group(1))))

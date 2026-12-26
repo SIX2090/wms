@@ -296,6 +296,7 @@ def test_migration_and_ensure_share_same_helpers():
     """防 R6 漂移：建表 DDL 与历史回填在仓库内只有一份实现，
     auto_migrate_database 与 ensure_opening_stock_doc_table 共用。"""
     src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    src += "\n" + (APP_DIR / "sqlite_opening_schema.py").read_text(encoding="utf-8")
     stock_helpers = (APP_DIR / "legacy_stock_tables.py").read_text(encoding="utf-8")
     combined_src = src + "\n" + (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8") + "\n" + stock_helpers
     assert "def _create_opening_stock_doc_table(cursor):" in stock_helpers

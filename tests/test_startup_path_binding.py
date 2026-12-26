@@ -127,3 +127,81 @@ def test_configure_legacy_migration(guarded_migration):
     isolated.auto_migrate_database()
     resolve.assert_called_once_with()
     warn.assert_not_called()
+
+
+def test_configure_sqlite_maintenance(monkeypatch, guarded_migration):
+    import sqlite_startup
+    with pytest.raises(TypeError):
+        sqlite_startup.configure_sqlite_maintenance(None, logger=lambda: wms.app.logger)
+
+    resolve = Mock(return_value=None)
+    monkeypatch.setattr(wms, '_resolve_sqlite_db_path', resolve)
+    Context().run(wms.ensure_department_table)
+    resolve.assert_called_once_with()
+
+
+def _verify_maintenance_path(fn, monkeypatch, tmp_path):
+    # 使用入口已绑定的延迟回调，每次调用都读取当前配置。
+    resolve = Mock(return_value=None)
+    monkeypatch.setattr(wms, '_resolve_sqlite_db_path', resolve)
+    Context().run(fn)
+    resolve.assert_called_once_with()
+    Context().run(fn, str(tmp_path / 'missing.db'))
+    resolve.assert_called_once_with()
+    assert not (tmp_path / 'missing.db').exists()
+
+
+def test_ensure_print_job_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_print_job_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_excel_print_template_table(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_excel_print_template_table, monkeypatch, tmp_path)
+
+
+def test_ensure_department_table(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_department_table, monkeypatch, tmp_path)
+
+
+def test_ensure_outbound_department_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_outbound_department_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_stock_transaction_warehouse_id_column(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_stock_transaction_warehouse_id_column, monkeypatch, tmp_path)
+
+
+def test_ensure_inventory_check_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_inventory_check_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_sales_return_source_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_sales_return_source_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_material_status_column(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_material_status_column, monkeypatch, tmp_path)
+
+
+def test_ensure_material_dedupe_unique_index(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_material_dedupe_unique_index, monkeypatch, tmp_path)
+
+
+def test_ensure_purchase_return_source_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_purchase_return_source_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_in_order_item_batch_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_in_order_item_batch_columns, monkeypatch, tmp_path)
+
+
+def test_ensure_opening_stock_doc_table(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_opening_stock_doc_table, monkeypatch, tmp_path)
+
+
+def test_cleanup_dangling_opening_stock_transactions(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.cleanup_dangling_opening_stock_transactions, monkeypatch, tmp_path)
+
+
+def test_ensure_opening_stock_doc_columns(monkeypatch, tmp_path, guarded_migration):
+    _verify_maintenance_path(wms.ensure_opening_stock_doc_columns, monkeypatch, tmp_path)

@@ -2,6 +2,28 @@
 import os
 
 
+_maintenance_path = None
+_logger = None
+
+
+def configure_sqlite_maintenance(resolve_path, *, logger):
+    """装配阶段仅保存回调，兼容尚未进入 Flask 上下文的维护命令。"""
+    if not callable(resolve_path):
+        raise TypeError('数据库维护必须绑定路径回调')
+    global _maintenance_path, _logger
+    _maintenance_path, _logger = resolve_path, logger
+
+
+def _maintenance_logger():
+    return _logger()
+
+
+def _resolve_sqlite_db_path():
+    if _maintenance_path is None:
+        raise RuntimeError('未装配数据库维护路径')
+    return _maintenance_path()
+
+
 def _sqlite_table_has_print_job(db_path: str) -> bool:
     """返回 sqlite 库里是否存在 print_job 表（避免全新空库时无谓 PRAGMA）。"""
     import sqlite3

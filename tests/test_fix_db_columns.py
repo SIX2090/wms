@@ -307,7 +307,7 @@ def test_p15_ddl_matches_app_py_antidrift():
     组合必须出现在 app.py 的迁移定义里——任一侧改动而另一侧没跟，这里立刻红。
     """
     root = os.path.dirname(os.path.dirname(__file__))
-    with open(os.path.join(root, 'app', 'app.py'), encoding='utf-8') as f:
+    with open(os.path.join(root, 'app', 'sqlite_order_schema.py'), encoding='utf-8') as f:
         app_src = f.read()
     with open(os.path.join(root, 'app', 'legacy_migrate.py'), encoding='utf-8') as f:
         app_src += '\n' + f.read()
@@ -375,7 +375,7 @@ def test_fix_columns_purchase_return_columns_idempotent(temp_db):
 def test_p17_ddl_matches_app_py_antidrift():
     """防漂移：fix_db_columns 的 P1-7 补列 DDL 必须与 app.py 的定义逐字一致。"""
     root = os.path.dirname(os.path.dirname(__file__))
-    with open(os.path.join(root, 'app', 'app.py'), encoding='utf-8') as f:
+    with open(os.path.join(root, 'app', 'sqlite_order_schema.py'), encoding='utf-8') as f:
         app_src = f.read()
     with open(os.path.join(root, 'app', 'legacy_migrate.py'), encoding='utf-8') as f:
         app_src += '\n' + f.read()
@@ -422,7 +422,7 @@ def test_fix_columns_ddl_matches_app_py_and_standalone_script():
     )
 
     # 与 app.py ensure_inventory_check_columns 的 ALTER 逐字一致
-    app_src = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'app', 'app.py')
+    app_src = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'app', 'sqlite_inventory_schema.py')
     with open(app_src, encoding='utf-8') as f:
         src = f.read()
     for (_tbl, _col), stmt in flat(fixdb_ddl).items():

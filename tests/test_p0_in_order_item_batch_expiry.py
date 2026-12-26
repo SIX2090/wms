@@ -229,11 +229,11 @@ def test_T4_expiry_parser_handles_excel_datetime_objects():
 def test_T6_schema_alter_statements_stay_in_sync():
     """三层 schema 的 ALTER 语句逐字一致（防漂移，AGENTS.md R5）。
 
-    auto_migrate_database（app.py）/ ensure_in_order_item_batch_columns（app.py）/
+    auto_migrate_database（app.py）/ ensure_in_order_item_batch_columns（sqlite_order_schema.py）/
     fix_db_columns.py 三处必须使用同一批列定义，否则存量库自愈会与迁移分叉。
     """
     app_src = (
-        (APP_DIR / "app.py").read_text(encoding="utf-8")
+        (APP_DIR / "sqlite_order_schema.py").read_text(encoding="utf-8")
         + "\n"
         + (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8")
     )
