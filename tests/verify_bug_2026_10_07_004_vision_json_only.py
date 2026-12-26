@@ -53,11 +53,20 @@ def test_bare_json_fallback_in_vision_call():
     )
 
 
+def _image_branch():
+    entry = _func_source(_read(), "_ai_handle_warehouse_assistant_request")
+    assert "return _assistant_images(" in entry
+    path = ROOT / "app/ai/documents/assistant_images.py"
+    body = _func_source(path.read_text(encoding="utf-8"), "_assistant_images")
+    assert body
+    return body
+
+
 def test_main_chain_uses_fallback_reply():
-    src = _read()
+    src = _image_branch()
     j = src.find(
         "vision_reply, extracted, vision_error = _ai_call_llm_vision(\n"
-        "                message, images, context, chat_timeout=_ai_llm_timeout_seconds())"
+        "        message, images, context, chat_timeout=_ai_llm_timeout_seconds())"
     )
     assert j > 0, "main vision chain not found"
     window = src[j : j + 400]
@@ -120,7 +129,7 @@ def test_fallback_reply_empty_for_empty_extraction():
 
 
 def test_misleading_error_branch_still_guarded():
-    src = _read()
+    src = _image_branch()
     j = src.find("没有返回具体错误")
     assert j > 0, "misleading error text should still exist for genuine failures"
     # 错误分支应保持 vision_error 的传递（存在 '供应商返回：' 前缀拼接）

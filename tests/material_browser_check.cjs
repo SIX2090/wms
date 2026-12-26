@@ -170,6 +170,17 @@ async function exercise(browser,fixture,migrated){
   check(body.id===id,'Core draft save changed the document identity');
   if(migrated)check(body.completed===true,'Single save request must finish posting '+detail);
   await page.waitForURL(url=>url.pathname===detail);
+  if(migrated){
+   // replaceState may precede the policy reload. Observe the posted order itself
+   // before navigating away, not just the URL or the outgoing edit form.
+   await page.waitForFunction(path=>{
+    const sheet=document.getElementById('wmsDocumentPage');
+    return location.pathname===path && document.readyState==='complete' &&
+     sheet?.dataset.layout==='view' && sheet.dataset.status==='completed' &&
+     !!sheet.dataset.number && document.getElementById('wmsDocumentBody')?.inert===false;
+   },detail);
+   check(await page.locator('#wmsDocumentPage').count()===1,'Multiple posted sheets '+detail);
+  }
   check(record.posts.slice(before).filter(p=>p==='/'+family+'/add').length===1,'Unexpected save count');
   check(!record.posts.includes(action),'Duplicate completion outside save transaction');
   const snapshot=await (await page.request.get(fixture.origin+'/__lab/state',{headers:{'X-Lab-Instance':fixture.instance},maxRedirects:0})).json();

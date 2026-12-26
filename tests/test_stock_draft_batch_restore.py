@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+from tests.frontend_page_source import page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,7 +93,7 @@ def test_stock_draft_restore_callbacks(case):
 
 @pytest.mark.parametrize('kind', ['in', 'out'])
 def test_stock_draft_restore_opt_in(kind):
-    page = (ROOT / 'app/templates' / f'{kind}_order_add.html').read_text(encoding='utf-8')
+    page = page_source(ROOT / 'app/templates' / f'{kind}_order_add.html')
     start = page.index('window.' + kind + 'OrderDraftGuard = window.WMS.DocumentDraft.attach({')
     options = page[start:page.index('});', start)]
     assert 'batchRestore: true' in options

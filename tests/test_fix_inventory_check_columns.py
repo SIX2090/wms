@@ -11,7 +11,7 @@
 - 表不存在（全新库）：跳过不报错
 - resolve_db_path：显式路径 / DATABASE_URL / app/instance 自动定位
 - main() CLI：退出码 0、输出含补列结果与校验行
-- 防漂移：脚本里的 ALTER 语句必须与 app.py ensure_inventory_check_columns 逐字一致
+- 防漂移：脚本里的 ALTER 语句必须与 sqlite_inventory_schema.py ensure_inventory_check_columns 逐字一致
 - 接线：根目录 fix_inventory_check_columns.bat 必须调用本脚本
 """
 from __future__ import annotations
@@ -159,17 +159,22 @@ def test_cli_main_reports_and_verifies(tmp_path, capsys):
 
 
 def test_ddl_matches_app_py_ensure_function():
-    """防漂移：脚本 ALTER 语句必须与 app.py ensure_inventory_check_columns 逐字一致。"""
+    """防漂移：脚本 ALTER 语句必须与 sqlite_inventory_schema.py ensure_inventory_check_columns 逐字一致。"""
     from app import fix_inventory_check_columns as mod
-    src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    import ast
+    entry = (APP_DIR / "app.py").read_text(encoding="utf-8")
+    module = (APP_DIR / "sqlite_inventory_schema.py").read_text(encoding="utf-8")
+    function, = [node for node in ast.parse(module).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "ensure_inventory_check_columns"]
+    src = ast.get_source_segment(module, function)
     for _tbl, _pragma, stmts in mod.CHECK_COLUMN_MIGRATIONS:
         for _col, ddl in stmts:
             assert ddl in src, (
-                f"脚本 DDL 与 app.py ensure_inventory_check_columns 不一致: {ddl}"
+                f"脚本 DDL 与 sqlite_inventory_schema.py ensure_inventory_check_columns 不一致: {ddl}"
             )
     # 启动序列必须调用该函数（自愈接线）
     from tests.startup_source_contracts import startup_dispatch_positions
-    assert 'ensure_inventory_check_columns' in startup_dispatch_positions(src)
+    assert 'ensure_inventory_check_columns' in startup_dispatch_positions(entry)
 
 
 def test_bat_script_wiring():
