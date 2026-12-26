@@ -29,6 +29,8 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         assert.equal(page.url(), origin + embedded(target));
         assert.equal(await page.evaluate(() => WmsWorkspace.source()), embedded(source));
         const rows = table.locator('tr');
+        // The new document attaches its empty tbody before the controller builds the rows.
+        await rows.first().waitFor({state:'visible'});
         const before = await rows.count();
         assert.ok(before > 0, target + ' missing initial rows');
         await page.locator('button[onclick="addNewRow()"],button[onclick="addRowAfterCurrent()"]').first().click();
