@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.asImageBitmap
@@ -24,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -68,6 +71,7 @@ import com.factory.wms.ui.viewmodel.scan.ScanViewModel
 import com.factory.wms.util.formatQuantity
 import com.factory.wms.util.unitSummary
 import com.factory.wms.util.ScanFeedback
+import com.factory.wms.util.StockQuerySpeech
 import com.factory.wms.ui.util.formatQty
 import com.factory.wms.ui.util.toPositiveQtyOrNull
 import com.factory.wms.ui.util.toQtyOrNull
@@ -77,6 +81,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1052,8 +1059,22 @@ fun StockQueryScreen(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val queryContext = LocalContext.current
+    val speechScope = rememberCoroutineScope()
+    val speech = remember(queryContext) { StockQuerySpeech(queryContext, speechScope) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(speech, lifecycle, warehouseCode) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) speech.release()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            speech.release()
+        }
+    }
 
     fun returnToList() {
+        speech.stop()
         showingDetail = false
         searchingArchive = false
         viewModel.clearScannedMaterial()
@@ -1161,6 +1182,21 @@ fun StockQueryScreen(
                 title = "查库存",
                 accent = CardOrange,
                 onBack = { if (showingDetail && returnToResults) returnToList() else onBack() },
+                trailing = {
+                    Row(
+                        modifier = Modifier.heightIn(min = WmsDimens.TouchTargetMin)
+                            .toggleable(speech.enabled, role = Role.Switch, onValueChange = speech::toggle)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (speech.enabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+                            contentDescription = "扫码语音播报", tint = Color.White
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (speech.enabled) "播报开" else "播报关", color = Color.White, fontSize = 14.sp)
+                    }
+                },
                 blueBackground = true
             )
         }
@@ -1181,7 +1217,10 @@ fun StockQueryScreen(
                 icon = Icons.Outlined.Warehouse,
                 accentColor = CardOrange,
                 modifier = Modifier.padding(vertical = 4.dp),
-                onClick = { showWarehouseDialog = true }
+                onClick = {
+                    speech.stop()
+                    showWarehouseDialog = true
+                }
             )
             Spacer(Modifier.height(8.dp))
             val input = if (showingDetail) detailCode else uiState.stockListKeyword
@@ -1221,6 +1260,7 @@ fun StockQueryScreen(
                 Button(
                     onClick = {
                         focusManager.clearFocus()
+                        speech.stop()
                         if (warehouseCode.isNullOrBlank()) showWarehouseDialog = true else showScannerDialog = true
                     },
                     modifier = Modifier.weight(1f).heightIn(min = WmsDimens.TouchTargetMin),
@@ -1524,12 +1564,17 @@ fun StockQueryScreen(
                 // 声音+震动让工人不用盯着屏幕等查询返回。
                 // AI-APP-FIX-503：反馈音由本次 searchMaterialByCode 的结果驱动，
                 // 不再另发一次 materialExists 重复请求（扫一个码打两次后端）。
+                val announce = speech.forScan()
                 viewModel.searchMaterialByCode(barcode) { found ->
                     if (found) {
                         ScanFeedback.success(queryContext)
                     } else {
                         ScanFeedback.failure(queryContext)
                     }
+                    val result = viewModel.uiState.value
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        result.selectedWarehouse?.code == warehouseCode
+                    ) announce(result.scannedMaterial, result.error)
                 }
             }
         )

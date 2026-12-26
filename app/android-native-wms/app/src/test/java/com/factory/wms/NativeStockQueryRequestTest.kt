@@ -219,6 +219,18 @@ class NativeStockQueryRequestTest {
         compose.onNodeWithText("0").assertIsDisplayed()
     }
 
+    @Test fun speechToggleIsOnByDefaultAndPersistsWithoutQueryingStock() {
+        render()
+        val toggle = compose.onNodeWithContentDescription("扫码语音播报")
+        toggle.assertIsDisplayed().assertIsOn().performClick()
+        toggle.assertIsOff()
+        render()
+        compose.onNodeWithContentDescription("扫码语音播报").assertIsOff().performClick()
+        compose.onNodeWithContentDescription("扫码语音播报").assertIsOn()
+        Assert.assertTrue(requestCodes.isEmpty())
+        Assert.assertTrue(requestedListWarehouses.isEmpty())
+    }
+
     @Test fun oneScanCallbackTriggersOneInfoRequest() {
         render()
         // Invoke the same ViewModel entry used after the camera has decoded one barcode.
