@@ -92,8 +92,15 @@ module.exports = async function checkMenus(browser, fixture, login) {
             await frame.locator('#wmsDocumentPage:visible').waitFor();
         }
         const open = url=>page.evaluate(path=>WmsTabs.open(path,'原单'),url);
-        async function repeat(name, href, {otherTab=false,alias=false,focus=false}={}) {
-            await page.waitForLoadState('networkidle');
+        async function repeat(name, href, {otherTab=false,alias=false,focus=false,supplierResponse}={}) {
+            if (supplierResponse) {
+                // The initial supplier request and the actual choices must both
+                // be ready. Other shell traffic does not indicate dropdown state.
+                assert.equal(await supplierResponse.finished(), null);
+                const choices = frame.locator('#supplierDropdown [data-id]:visible');
+                await choices.filter({hasText:'合成供应商甲'}).waitFor();
+                await choices.filter({hasText:'合成供应商乙'}).waitFor();
+            } else await page.waitForLoadState('networkidle');
             const previous = await page.evaluate(()=>{
                 const win=WmsTabs.getActiveFrame().contentWindow, doc=win.document;
                 const readNodes=()=>[doc,...doc.querySelectorAll('#wmsDocumentPage,#wmsDocumentBody,.opening-doc,#openingGrid,'+
@@ -275,10 +282,10 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await open(path);
                 await ready(path);
                 // Initial dropdown lookup must finish before the repeat-click request counter starts.
-                await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/suppliers' && r.ok()),
+                const [supplierResponse] = await Promise.all([
+                    page.waitForResponse(r=>new URL(r.url()).pathname==='/api/suppliers' && r.ok()),
                     frame.locator(field).click()]);
-                await page.waitForLoadState('networkidle');
-                await repeat(name,href);
+                await repeat(name,href,{supplierResponse});
             });
             await run('nested',async()=>{
                 await start();
