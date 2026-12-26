@@ -4803,42 +4803,12 @@ def _ai_capability_allowed(capability, *, source='api', audit=True):
         _ai_record_capability_audit(capability, allowed, source=source)
     return allowed
 
-def _ai_permission_denied_text(capability):
-    return f'当前账号没有权限使用此 AI 能力（{capability}）'
-
-def _ai_permission_denied_response(capability):
-    return _ai_json_response(_ai_permission_denied_text(capability))
-
-def _ai_manual_confirmation_required_text(capability):
-    return f'AI 能力 {capability} 只能在人工确认后创建草稿，不能由模型、工具编排器或 Agent 直接执行。'
-
 def _ai_draft_execution_allowed(capability, manual_confirmation=False):
     if not _ai_capability_allowed(capability):
         return False, _ai_permission_denied_text(capability)
     if ai_capability_requires_manual_confirmation(capability) and not manual_confirmation:
         return False, _ai_manual_confirmation_required_text(capability)
     return True, None
-
-def _ai_high_risk_denied_response(message):
-    operation = detect_ai_high_risk_operation(message)
-    if not operation:
-        return None
-    operation_labels = {
-        'submit': '提交',
-        'audit': '审核/审批/反审',
-        'complete': '完成业务单据',
-        'void': '作废/冲销',
-        'delete': '删除业务单据',
-        'stock_write': '直接修改库存',
-    }
-    label = operation_labels.get(operation, operation)
-    return _ai_json_response(
-        f'已拒绝 AI 执行“{label}”。这类操作会改变单据状态、库存或审计链，必须由有权限的人员进入业务页面手工确认和执行。AI 可以继续协助查询、检查草稿或生成待人工确认的草稿。',
-        actions=[
-            {'label': '打开待处理中心', 'url': url_for('pending_documents')},
-            {'label': '检查当前草稿', 'url': '#', 'prompt': '检查当前草稿'},
-        ],
-    )
 
 _ai_idempotency = configure_ai_idempotency_service(
     db=db,
@@ -4894,96 +4864,7 @@ _ai_fail_idempotent_request = _ai_idempotency.fail_request
 # 助手、视觉识别和物料候选工具仍通过原有名称调用。
 from ai.material_lookup import _ai_material_query, _ai_query_materials_by_intent
 
-def _ai_material_payload(material):
-    stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material)
-    return {
-        'id': material.id,
-        'code': material.code or '',
-        'name': material.name or '',
-        'spec': material.spec or '',
-        'unit': material.unit.name if material.unit else '',
-        'stock': normalize_stock_quantity(stock),
-        'min_stock': normalize_stock_quantity(min_stock),
-        'safety_stock': normalize_stock_quantity(safety_stock),
-        'alert_status': alert_status,
-        'url': url_for('material_list', search=material.code or material.name or ''),
-    }
-
-def _ai_card(title, meta='', url='', **extra):
-    card = {'title': title, 'meta': meta, 'url': url}
-    card.update(extra)
-    return card
-
-def _ai_order_payload(label, order, endpoint):
-    order_no = getattr(order, 'order_no', '') or getattr(order, 'request_no', '') or getattr(order, 'transfer_no', '') or getattr(order, 'adjustment_no', '') or getattr(order, 'check_no', '') or getattr(order, 'bom_no', '') or getattr(order, 'req_no', '') or getattr(order, 'issue_no', '') or getattr(order, 'receive_no', '')
-    order_date = getattr(order, 'date', None)
-    date_text = order_date.strftime('%Y-%m-%d') if hasattr(order_date, 'strftime') else (str(order_date) if order_date else '')
-    return {
-        'type': label,
-        'order_no': order_no,
-        'status': getattr(order, 'status', '') or '',
-        'date': date_text,
-        'url': url_for(endpoint, id=order.id),
-    }
-
-def _ai_find_orders(message, limit=8):
-    text = (message or '').strip()
-    tokens = re.findall(r'[A-Za-z]{1,8}\d{2,}|[\u4e00-\u9fffA-Za-z0-9_-]{4,}', text)
-    stop_words = {'查询单据', '查单据', '打开单据', '单号', '今天有哪些', '有哪些异常', '待处理单据'}
-    keywords = [token for token in tokens if token not in stop_words]
-    if not keywords:
-        return []
-    keyword = keywords[0]
-    like = f'%{keyword}%'
-    configs = [
-        ('入库单', InOrder, InOrder.order_no, 'in_order_detail'),
-        ('领料单', OutOrder, OutOrder.order_no, 'out_order_detail'),
-        ('售后出库单', AfterSaleOutOrder, AfterSaleOutOrder.order_no, 'after_sale_out_detail'),
-        ('采购申请单', PurchaseRequest, PurchaseRequest.request_no, 'purchase_request_detail'),
-        ('采购订单', PurchaseOrder, PurchaseOrder.order_no, 'purchase_order_detail'),
-        ('调拨单', TransferOrder, TransferOrder.transfer_no, 'transfer_detail'),
-        ('调整单', AdjustmentOrder, AdjustmentOrder.adjustment_no, 'adjustment_detail'),
-        ('盘点单', InventoryCheck, InventoryCheck.check_no, 'check_detail'),
-        ('工单领料', ProductionRequisition, ProductionRequisition.req_no, 'requisition_detail'),
-        ('委外加工单', SubcontractOrder, SubcontractOrder.order_no, 'subcontract_detail'),
-        ('委外发料单', SubcontractIssue, SubcontractIssue.issue_no, 'subcontract_issue_list'),
-        ('委外入库单', SubcontractReceive, SubcontractReceive.receive_no, 'subcontract_receive_list'),
-    ]
-    results = []
-    for label, model, field, endpoint in configs:
-        query = model.query.filter(field.ilike(like))
-        if model is AdjustmentOrder:
-            query = query.filter(AdjustmentOrder.status.is_distinct_from('deleted'))
-        for order in query.order_by(model.id.desc()).limit(limit).all():
-            payload = _ai_order_payload(label, order, endpoint) if endpoint not in {'subcontract_issue_list', 'subcontract_receive_list'} else {
-                'type': label,
-                'order_no': getattr(order, 'issue_no', '') or getattr(order, 'receive_no', ''),
-                'status': getattr(order, 'status', '') or '',
-                'url': url_for(endpoint),
-            }
-            results.append(payload)
-            if len(results) >= limit:
-                return results
-    return results
-
-def _ai_pending_documents(limit=12):
-    rows = []
-    configs = [
-        ('入库单', InOrder, 'in_order_detail'),
-        ('领料单', OutOrder, 'out_order_detail'),
-        ('售后出库单', AfterSaleOutOrder, 'after_sale_out_detail'),
-        ('采购申请单', PurchaseRequest, 'purchase_request_detail'),
-        ('采购订单', PurchaseOrder, 'purchase_order_detail'),
-        ('调拨单', TransferOrder, 'transfer_detail'),
-        ('调整单', AdjustmentOrder, 'adjustment_detail'),
-        ('盘点单', InventoryCheck, 'check_detail'),
-        ('工单领料', ProductionRequisition, 'requisition_detail'),
-        ('委外加工单', SubcontractOrder, 'subcontract_detail'),
-    ]
-    for label, model, endpoint in configs:
-        for order in model.query.filter(model.status.in_(('pending', 'approved', 'processing'))).order_by(model.id.desc()).limit(3).all():
-            rows.append(_ai_order_payload(label, order, endpoint))
-    return rows[:limit]
+from ai.order_lookup import _ai_order_payload, _ai_find_orders, _ai_pending_documents
 
 # ==================== AI 数据分析能力 ====================
 
@@ -5796,46 +5677,7 @@ from ai.material_terms import (
 )
 
 
-def _ai_find_materials_from_message(message, limit=8):
-    candidates = _ai_extract_material_candidates(message)
-    
-    # 首先：尝试整体消息作为 keyword 查询（保留组合关系，如"指示灯红色"）
-    if message and len(message.strip()) >= 2:
-        exact = Material.query.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier)).filter(
-            db.func.lower(Material.code) == message.strip().lower()
-        ).first()
-        if exact:
-            return [exact]
-        
-        # 整体模糊查询：名称+规格+备注
-        msg_clean = re.sub(r'^[查查询问一一下]+', '', message.strip()).strip()
-        msg_clean = re.sub(r'[的了啊吗呢吧]+$', '', msg_clean).strip()
-        # FIX-2026-10-10-F3：剥尾部查询词（'6*10的铜排库存'→'6*10的铜排'），
-        # 否则整体查询无果后逐词查询让纯规格词（6*10→绝缘子）抢占排序
-        msg_clean = re.sub(
-            r'(的)?(库存|存量|存货|有多少|还剩多少|还有多少|还多吗|还够吗|够不够|够用)$',
-            '', msg_clean).strip()
-        if msg_clean and len(msg_clean) >= 2:
-            combined_results = _ai_material_query(msg_clean, limit=limit)
-            if combined_results:
-                return combined_results
-    
-    # 回退：逐个候选词查询（FIX-2026-10-10-F3：中文词优先——纯规格词排后，
-    # 防止 '6*10'（绝缘子）抢在 '铜排' 前面）
-    def _is_chinese_word(w):
-        return bool(w) and all('\u4e00' <= ch <= '\u9fff' for ch in w)
-    candidates = sorted(candidates, key=lambda w: 0 if _is_chinese_word(w) else 1)
-    found = []
-    seen_ids = set()
-    for keyword in candidates:
-        for material in _ai_material_query(keyword, limit=limit):
-            if material.id in seen_ids:
-                continue
-            seen_ids.add(material.id)
-            found.append(material)
-            if len(found) >= limit:
-                return found
-    return found
+from ai.material_lookup import _ai_find_materials_from_message
 
 def _ai_context_value(context, key):
     if isinstance(context, dict):
@@ -6650,31 +6492,17 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
 from ai.contracts import AI_ASSISTANT_INTENTS, _ai_normalize_intent
 
 
-def _ai_json_response(reply, cards=None, actions=None):
-    return jsonify({
-        'status': 'success',
-        'reply': reply,
-        'cards': cards or [],
-        'actions': actions or [],
-    })
-
-def _ai_data_source_footer(source, scope='当前可见业务数据', tables=None, query_time=None):
-    when = query_time or datetime.now()
-    table_text = '、'.join(tables or [])
-    lines = [
-        '',
-        '---',
-        f'数据来源：{source}' + (f'（{table_text}）' if table_text else ''),
-        f'查询时间：{when.strftime("%Y-%m-%d %H:%M:%S")}',
-        f'查询范围：{scope}',
-    ]
-    return '\n'.join(lines)
-
-def _ai_append_data_source(reply, source, scope='当前可见业务数据', tables=None):
-    text = reply or ''
-    if '数据来源：' in text and '查询时间：' in text and '查询范围：' in text:
-        return text
-    return text + _ai_data_source_footer(source, scope, tables)
+from ai.reply_cards import (
+    _ai_json_response,
+    _ai_data_source_footer,
+    _ai_append_data_source,
+    _ai_card,
+    _ai_material_payload,
+    _ai_permission_denied_text,
+    _ai_permission_denied_response,
+    _ai_manual_confirmation_required_text,
+    _ai_high_risk_denied_response,
+)
 
 def _ai_knowledge_response(message, context=None, force=False):
     if not force and not is_knowledge_question(message):

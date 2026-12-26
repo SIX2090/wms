@@ -1,7 +1,9 @@
 """AI-C09 物料候选查询。关键词和结构化意图共用规格边界匹配。"""
+import re
+
 from sqlalchemy.orm import joinedload
 
-from ai.material_terms import _ai_spec_matches
+from ai.material_terms import _ai_extract_material_candidates, _ai_spec_matches
 from db import db
 from models import Material
 
@@ -215,3 +217,45 @@ def _ai_query_materials_by_intent(intent, limit=8):
         query = query.filter(Material.brand.ilike(f'%{brand}%'))
 
     return query.order_by(Material.code.asc()).limit(limit).all()
+
+
+def _ai_find_materials_from_message(message, limit=8):
+    candidates = _ai_extract_material_candidates(message)
+
+    # 首先：尝试整体消息作为 keyword 查询（保留组合关系，如"指示灯红色"）
+    if message and len(message.strip()) >= 2:
+        exact = Material.query.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier)).filter(
+            db.func.lower(Material.code) == message.strip().lower()
+        ).first()
+        if exact:
+            return [exact]
+
+        # 整体模糊查询：名称+规格+备注
+        msg_clean = re.sub(r'^[查查询问一一下]+', '', message.strip()).strip()
+        msg_clean = re.sub(r'[的了啊吗呢吧]+$', '', msg_clean).strip()
+        # FIX-2026-10-10-F3：剥尾部查询词（'6*10的铜排库存'→'6*10的铜排'），
+        # 否则整体查询无果后逐词查询让纯规格词（6*10→绝缘子）抢占排序
+        msg_clean = re.sub(
+            r'(的)?(库存|存量|存货|有多少|还剩多少|还有多少|还多吗|还够吗|够不够|够用)$',
+            '', msg_clean).strip()
+        if msg_clean and len(msg_clean) >= 2:
+            combined_results = _ai_material_query(msg_clean, limit=limit)
+            if combined_results:
+                return combined_results
+
+    # 回退：逐个候选词查询（FIX-2026-10-10-F3：中文词优先——纯规格词排后，
+    # 防止 '6*10'（绝缘子）抢在 '铜排' 前面）
+    def _is_chinese_word(w):
+        return bool(w) and all('\u4e00' <= ch <= '\u9fff' for ch in w)
+    candidates = sorted(candidates, key=lambda w: 0 if _is_chinese_word(w) else 1)
+    found = []
+    seen_ids = set()
+    for keyword in candidates:
+        for material in _ai_material_query(keyword, limit=limit):
+            if material.id in seen_ids:
+                continue
+            seen_ids.add(material.id)
+            found.append(material)
+            if len(found) >= limit:
+                return found
+    return found
