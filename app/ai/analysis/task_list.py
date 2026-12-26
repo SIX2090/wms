@@ -19,6 +19,11 @@ from models import OperationLog, PurchaseOrder
 from services.purchase_monitor import build_purchase_order_todo_summary, purchase_order_overdue_filter
 from sqlalchemy.orm import joinedload
 from utils import normalize_stock_quantity
+from ai.legacy import report_prices_visible as _ai_report_prices_visible
+from ai.read_answers import can_query as _ai_capability_allowed
+from ai.reply_cards import _ai_permission_denied_response
+from ai.workbench_intents import _ai_is_exception_workbench_question
+from models import StockTransaction
 
 
 def _ai_pending_document_cards(limit=6):
@@ -321,5 +326,103 @@ def _build_task_list(*, llm_configured, vision_enabled, registered_backups):
             {'label': '异常工作台', 'url': '#', 'prompt': '仓库异常工作台'},
             {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
             {'label': '软件建议', 'url': '#', 'prompt': '仓库管理软件改进建议'},
+        ],
+    )
+
+
+def _ai_exception_workbench_response(message, context=None, force=False):
+    if not force and not _ai_is_exception_workbench_question(message):
+        return None
+    if not _ai_capability_allowed('warehouse_insights'):
+        return _ai_permission_denied_response('warehouse_insights')
+
+    negative_materials = (
+        Material.query.options(joinedload(Material.unit), joinedload(Material.category))
+        .filter(Material.stock < 0)
+        .order_by(Material.stock.asc(), Material.code.asc())
+        .limit(5)
+        .all()
+    )
+    low_materials = []
+    if inventory_alert_enabled():
+        low_materials = (
+            Material.query.options(joinedload(Material.unit), joinedload(Material.category))
+            .filter(_material_low_stock_filter())
+            .order_by((Material.min_stock - Material.stock).desc(), Material.code.asc())
+            .limit(5)
+            .all()
+        )
+
+    cutoff = datetime.now() - timedelta(days=90)
+    recent_out_material_ids = (
+        db.session.query(StockTransaction.material_id)
+        .filter(StockTransaction.transaction_type.in_(['out', 'transfer_out', 'adjustment_out']))
+        .filter(StockTransaction.created_at >= cutoff)
+        .filter(StockTransaction.material_id.isnot(None))
+        .distinct()
+        .subquery()
+    )
+    slow_query = Material.query.options(joinedload(Material.unit)).filter(Material.stock > 0)
+    slow_query = slow_query.filter(~Material.id.in_(db.session.query(recent_out_material_ids.c.material_id)))
+    slow_count = slow_query.count()
+    include_prices = _ai_report_prices_visible()
+    if include_prices:
+        slow_query = slow_query.order_by((Material.stock * Material.price).desc())
+    slow_materials = slow_query.order_by(Material.stock.desc(), Material.id).limit(5).all()
+
+    pending_cards = _ai_pending_document_cards(limit=6)
+    pending_count = 0
+    for config in PENDING_DOCUMENT_MODULES or []:
+        model = config.get('model')
+        statuses = tuple(config.get('status') or ())
+        if model and statuses:
+            pending_count += model.query.filter(model.status.in_(statuses)).count()
+
+    cards = []
+    for material in negative_materials:
+        unit_name = material.unit.name if material.unit else ''
+        cards.append({
+            'title': f'负库存 {material.code} {material.name}',
+            'meta': f'当前库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}。优先查最近出库、调拨、调整和反提交记录。',
+            'url': url_for('material_list', search=material.code or material.name or ''),
+        })
+    negative_ids = {material.id for material in negative_materials}
+    for material in low_materials:
+        if material.id in negative_ids:
+            continue
+        unit_name = material.unit.name if material.unit else ''
+        shortage = max(0, (material.min_stock or 0) - (material.stock or 0))
+        cards.append({
+            'title': f'低库存 {material.code} {material.name}',
+            'meta': f'当前 {normalize_stock_quantity(material.stock or 0)}{unit_name}，最低 {normalize_stock_quantity(material.min_stock or 0)}{unit_name}，缺口 {normalize_stock_quantity(shortage)}{unit_name}。',
+            'url': url_for('material_list', search=material.code or material.name or ''),
+        })
+    for material in slow_materials:
+        unit_name = material.unit.name if material.unit else ''
+        cards.append({
+            'title': f'90天未出库 {material.code} {material.name}',
+            'meta': f'当前库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}'
+                    + (f'，库存金额约 {float((material.stock or 0) * (material.price or 0)):,.2f}。' if include_prices else '。'),
+            'url': url_for('material_list', search=material.code or material.name or ''),
+        })
+    cards.extend(pending_cards)
+
+    lines = [
+        '**仓库异常工作台**',
+        f'- 负库存：{Material.query.filter(Material.stock < 0).count()} 项，先冻结继续出库并核对最近流水。',
+        f'- 低库存：{Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0} 项，按缺口和生产需求转采购申请。',
+        f'- 90天未出库且有库存：{slow_count} 项，建议核对呆滞、替代料和报废处理。',
+        f'- 待处理单据：{pending_count} 张，优先处理影响库存的入库、领料、调拨、盘点和调整草稿。',
+        '',
+        '建议顺序：1. 负库存止血；2. 待完成入出库闭环；3. 低库存补货；4. 呆滞库存复核。'
+    ]
+    return _ai_json_response(
+        '\n'.join(lines),
+        cards[:16],
+        [
+            {'label': '待处理中心', 'url': url_for('pending_documents')},
+            {'label': '库存查询', 'url': url_for('stock_query')},
+            {'label': '库存预警', 'url': url_for('material_list', stock_filter='low')},
+            {'label': '采购申请', 'url': url_for('purchase_request_add_page')},
         ],
     )
