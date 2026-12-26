@@ -170,10 +170,14 @@ def _log(row, booking, user_id):
                                 operation_content=f'发货 #{row.id} 跨越 {booking.order_no} {booking.state}'))
 
 
-def _submit_order(client, payload):
+def _submit_order(client, payload, *, evidence=None):
     item = payload['orderInfos'][0]
     try:
         result = client._call('open.api.openCommon.batchOrder', payload)
+    except kye_api.KyeOrderNotSent:
+        if evidence is not None:
+            evidence['not_sent'] = 'token'
+        return '下单失败', None
     except kye_api.KyeError:
         return '结果待核', None
     return _outcome(result, item['orderId'])
@@ -274,7 +278,7 @@ def _blocked_bill(bill):
     return bill in _blocked_bills([bill])
 
 
-def _finish(order, row, state, bill, carriers, version=None):
+def _finish(order, row, state, bill, carriers, version=None, *, not_sent=None):
     model, order_id, number = type(order), order.id, order.order_no
     # 只重试本地落盘，绝不重发物流请求。
     for attempt in range(2):
@@ -305,6 +309,8 @@ def _finish(order, row, state, bill, carriers, version=None):
                     order.waybill = bill
             else:
                 order.state, order.waybill = state, bill
+                if not_sent == 'token' and state == '下单失败' and not bill:
+                    order.details = dict(order.details, _not_sent='token')
                 if row and state == '已下单':
                     row.waybill, row.operator_id = bill, order.operator_id
                 if row and state == '下单失败':
@@ -337,8 +343,9 @@ def book_dispatch(data, user_id, carriers):
     db.session.add(OperationLog(user_id=user_id, target_type='kye_dispatch', target_id=parcel.id,
                                 operation_type='跨越下单', operation_content=f'独立寄件 {order_id}'))
     db.session.commit()
-    state, bill = _submit_order(client, payload)
-    _finish(parcel, None, state, bill, carriers)
+    evidence = {}
+    state, bill = _submit_order(client, payload, evidence=evidence)
+    _finish(parcel, None, state, bill, carriers, **evidence)
     return parcel
 
 
@@ -365,5 +372,6 @@ def book_shipment(row, data, user_id, carriers):
     _log(row, booking, user_id)
     version = row.version
     db.session.commit()
-    state, bill = _submit_order(client, payload)
-    return _finish(booking, row, state, bill, carriers, version)
+    evidence = {}
+    state, bill = _submit_order(client, payload, evidence=evidence)
+    return _finish(booking, row, state, bill, carriers, version, **evidence)

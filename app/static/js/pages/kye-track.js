@@ -180,40 +180,160 @@
     const check = verify.querySelector('form'), v = check.elements;
     const save = check.querySelector('[type=submit]');
     const resultError = check.querySelector('[role=alert]');
-    let selected;
+    const proofStatus = verify.querySelector('[data-proof-status]');
+    const retryProof = verify.querySelector('[data-proof-retry]');
+    const retryLabel = retryProof.textContent;
+    const online = check.querySelector('[value="online"]');
+    const needsRefresh = new Set();
+    let saving = false;
+    let selected, proofRequest, verifiedBill;
+
+    function setBill(value) {
+        v.waybill.required = v.outcome.value === 'effective';
+        v.waybill.disabled = !v.waybill.required;
+        v.waybill.readOnly = !!value;
+        v.waybill.value = v.waybill.required ? value : '';
+        v.confirm.checked = false;
+    }
+    function clearProof() {
+        proofRequest = null;
+        verifiedBill = '';
+        retryProof.disabled = false;
+        online.hidden = online.disabled = true;
+        v.outcome.disabled = false;
+        proofStatus.textContent = '';
+    }
+    function requireRefresh() {
+        clearProof();
+        check.reset();
+        setBill(selected.bill);
+        save.disabled = v.evidence.disabled = v.outcome.disabled = v.confirm.disabled = true;
+        proofStatus.textContent = '核实结果可能已保存。请刷新查件核对预约状态，勿重复登记。';
+        retryProof.hidden = false;
+        retryProof.textContent = '刷新查件';
+    }
+    retryProof.onclick = async () => {
+        if (!verify.open || saving) return;
+        if (needsRefresh.has(selected.order)) return window.location.reload();
+        if (save.disabled || proofRequest || !selected.proof) return;
+        clearProof();
+        check.reset();
+        setBill(selected.bill);
+        resultError.textContent = '';
+        const ticket = {};
+        proofRequest = ticket;
+        retryProof.disabled = true;
+        proofStatus.textContent = '正在查询跨越运输凭证，也可凭平台原单或客服答复人工核实。';
+        try {
+            const data = await WMS.api.post(selected.proof, {order_no:selected.order, state:selected.state},
+                {handlesErrors:true, signal:globalThis.AbortSignal?.timeout?.(35000)});
+            if (proofRequest !== ticket || !verify.open) return;
+            if (data?.order_no !== selected.order || typeof data.waybill !== 'string' ||
+                !/^(KY)?[0-9]{6,30}$/.test(data.waybill) || (selected.bill && data.waybill !== selected.bill) ||
+                typeof data.step !== 'string' || !data.step.trim() ||
+                typeof data.occurred_at !== 'string' || !data.occurred_at.trim()) {
+                proofStatus.textContent = '运输凭证不完整或与原单不符，请重新查询或人工核实。';
+                return;
+            }
+            verifiedBill = data.waybill;
+            online.hidden = online.disabled = false;
+            v.evidence.value = 'online';
+            v.outcome.value = 'effective';
+            v.outcome.disabled = true;
+            setBill(verifiedBill);
+            proofStatus.textContent = ['跨越运输凭证', verifiedBill, data.occurred_at, data.step,
+                '核对后勾选确认，保存时将再次向跨越查证。'].join('　');
+        } catch (err) {
+            if (proofRequest !== ticket || !verify.open) return;
+            const reason = err.name === 'TimeoutError' ? '查询超时' : err.status && err.message;
+            proofStatus.textContent = (reason || '暂未取得运输凭证') + '。请重新查询或人工核实。';
+        } finally {
+            if (proofRequest === ticket) {
+                proofRequest = null;
+                retryProof.disabled = false;
+            }
+        }
+    };
     for (const button of document.querySelectorAll('[data-verify]')) {
         button.onclick = () => {
+            if (verify.open || saving) return;
             selected = button.dataset;
+            clearProof();
             check.reset();
+            save.disabled = v.evidence.disabled = v.confirm.disabled = false;
             resultError.textContent = '';
             verify.querySelector('p').textContent = [selected.info, selected.state,
                 '客户订单号 ' + selected.order, '候选运单 ' + (selected.bill || '未返回')].join('\n');
-            v.outcome.onchange();
+            setBill(selected.bill);
+            retryProof.hidden = !selected.proof;
+            retryProof.textContent = retryLabel;
             verify.showModal();
+            if (needsRefresh.has(selected.order)) requireRefresh();
+            else if (selected.proof) retryProof.onclick();
+            else proofStatus.textContent = '价格维度已关闭且没有候选运单号，未联网查询。请凭平台原订单或客服答复核实。';
         };
     }
-    v.outcome.onchange = () => {
-        v.waybill.required = v.outcome.value === 'effective';
-        v.waybill.disabled = !v.waybill.required;
-        v.waybill.readOnly = !!selected.bill;
-        v.waybill.value = v.waybill.required ? selected.bill : '';
+    function manual() {
+        if (proofRequest || verifiedBill) {
+            clearProof();
+            proofStatus.textContent = '已改为人工核实。如需在线凭证，请重新查询。';
+        }
         v.confirm.checked = false;
+    }
+    v.outcome.onchange = () => {
+        manual();
+        setBill(selected.bill);
     };
-    v.waybill.oninput = v.evidence.onchange = () => { v.confirm.checked = false; };
-    verify.querySelector('[data-back]').onclick = () => { if (!save.disabled) verify.close(); };
-    verify.oncancel = event => { if (save.disabled) event.preventDefault(); };
+    v.evidence.onchange = () => {
+        if (verifiedBill) {
+            v.outcome.value = '';
+            setBill(selected.bill);
+        }
+        manual();
+    };
+    v.waybill.oninput = manual;
+    verify.querySelector('[data-back]').onclick = () => {
+        if (saving) return;
+        clearProof();
+        verify.close();
+    };
+    verify.oncancel = event => {
+        if (saving) event.preventDefault();
+        else clearProof();
+    };
     check.onsubmit = async event => {
         event.preventDefault();
-        if (save.disabled) return;
-        save.disabled = true;
+        if (!verify.open || saving || save.disabled || needsRefresh.has(selected.order) ||
+            proofRequest || !v.confirm.checked) return;
+        if (v.evidence.value === 'online' && (!verifiedBill || v.outcome.value !== 'effective' ||
+                v.waybill.value !== verifiedBill)) return;
+        saving = save.disabled = retryProof.disabled = true;
+        resultError.textContent = '';
         try {
             await WMS.api.post(selected.verify, {order_no:selected.order, state:selected.state,
                 outcome:v.outcome.value, evidence:v.evidence.value, waybill:v.waybill.value,
-                confirm:v.confirm.checked}, {handlesErrors:true});
+                confirm:v.confirm.checked}, {handlesErrors:true, signal:globalThis.AbortSignal?.timeout?.(35000)});
+            needsRefresh.add(selected.order);
             window.location.reload();
         } catch (err) {
+            // 跨越查证拒绝由本站明确返回；网关 502 或网络中断时，保存可能已提交。
+            const refused = [400, 401, 403, 404, 409, 419].includes(err?.status) ||
+                (err?.status === 502 && err.data?.status === 'error');
+            if (!refused) {
+                needsRefresh.add(selected.order);
+                requireRefresh();
+                return;
+            }
+            if (verifiedBill) {
+                clearProof();
+                check.reset();
+                setBill(selected.bill);
+            }
+            v.confirm.checked = false;
             resultError.textContent = err.message || '请刷新核实状态';
-            save.disabled = false;
+            save.disabled = retryProof.disabled = false;
+        } finally {
+            saving = false;
         }
     };
 

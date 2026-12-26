@@ -43,6 +43,10 @@ class KyeTimeout(KyeError):
     pass
 
 
+class KyeOrderNotSent(KyeError):
+    """首次获取令牌失败，尚未发出寄件请求。"""
+
+
 class KyePermissionError(KyeError):
     @property
     def business_code(self):
@@ -109,7 +113,12 @@ class _Client:
         body = json.dumps({'customerCode': self.customer, **payload}, separators=(',', ':')).encode()
         expired = None
         for attempt in range(2):
-            token = self._token(expired)
+            try:
+                token = self._token(expired)
+            except KyeError:
+                if attempt == 0 and method == 'open.api.openCommon.batchOrder':
+                    raise KyeOrderNotSent('跨越授权未成功，未发送下单请求') from None
+                raise
             stamp = str(time.time_ns() // 1_000_000)
             # 平台约定按原始请求体签名，序列化后不可再次变换。
             sign = hashlib.md5((self.secret + stamp).encode() + body).hexdigest().upper()
@@ -265,15 +274,16 @@ def query_kye_bill(bill, *, verify_delivery=True):
     return dict(result, sandbox=client.env == 'sandbox', preview_only=not complete)
 
 
-def query_kye_bills(start, end, mobile):
-    """账单按报单时间查询。寄件时间可能在范围外，寄件手机不能当作下单账号。"""
+def _bill_records(client, start, end, *, before_page=None):
+    """分页校验共用。只在服务端遍历原始记录，不把跨越整行交给浏览器。"""
     from services import runtime_status
-    client = _Client()
     if not client.flag:
         raise KyeError('跨越账单需要配置平台标识')
     size, page, total = 100, 1, None
-    rows, seen, unknown = [], set(), 0
+    seen = set()
     while True:
+        if before_page:
+            before_page()
         if runtime_status.external_operations_paused():
             raise KyeError('当前已暂停外部接口')
         data = _object(client._call('open.api.standard.reconciliation', dict(
@@ -303,15 +313,23 @@ def query_kye_bills(start, end, mobile):
             if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or bill in seen:
                 raise KyeError('账单运单号无效或重复，请缩短查询范围后重试')
             seen.add(bill)
-            fields = _bill_fields(row, bill)
-            if not fields['mobile']:
-                unknown += 1
-            if mobile and not fields['mobile'].endswith(mobile):
-                continue
-            rows.append(fields)
+            yield bill, row
         if page >= pages:
             break
         page += 1
+
+
+def query_kye_bills(start, end, mobile):
+    """账单按报单时间查询。寄件时间可能在范围外，寄件手机不能当作下单账号。"""
+    client = _Client()
+    rows, unknown = [], 0
+    for bill, row in _bill_records(client, start, end):
+        fields = _bill_fields(row, bill)
+        if not fields['mobile']:
+            unknown += 1
+        if mobile and not fields['mobile'].endswith(mobile):
+            continue
+        rows.append(fields)
     return dict(rows=rows, total=len(rows), page=1, page_size=max(1, len(rows)), total_pages=int(bool(rows)),
                 unknown_mobile=unknown, sandbox=client.env == 'sandbox')
 
@@ -432,14 +450,23 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
     return order
 
 
+def _waybill_route(client, bill):
+    data = _object(client._call('open.api.openCommon.queryPublicRoute', dict(
+        platformFlag=client.flag, waybillNumbers=[bill])))
+    missing = data.get('notFindWaybillNumbers')
+    if missing is not None and not isinstance(missing, list):
+        raise KyeError('轨迹返回的未匹配单号格式异常，请稍后重查')
+    if bill in (missing or []):
+        raise KyeError('该运单没有轨迹')
+    if str(data.get('resultCount', 1)) != '1':
+        raise KyeError('该运单没有唯一匹配的轨迹')
+    return _match(data.get('esWaybill'), bill)
+
+
 def _read_route(client, bill, order, stamps):
     returned = False
     try:
-        data = _object(client._call('open.api.openCommon.queryPublicRoute', dict(
-            platformFlag=client.flag, waybillNumbers=[bill])))
-        if bill in (data.get('notFindWaybillNumbers') or []):
-            raise KyeError('该运单没有轨迹')
-        route = _match(data.get('esWaybill'), bill)
+        route = _waybill_route(client, bill)
         returned = _returned(route)
         if _date(route.get('receiveDate')):
             stamps.add(_date(route.get('receiveDate')))
