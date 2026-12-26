@@ -297,3 +297,17 @@ def test_report_prices_visible(query_case):
             wms.set_system_setting('price_dimension_enabled', str(int(enabled)))
             wms.db.session.commit()
             assert report_prices_visible() is enabled
+
+
+def test_build_supplier_profile(query_case):
+    from ai.analysis.supplier_profile import build_supplier_profile
+    from flask_login import login_user
+
+    with wms.app.test_request_context('/api/ai/warehouse_assistant'):
+        login_user(query_case[1])
+        supplier = wms._ai_supplier_from_message('合成供应商')
+        assert supplier
+        reply, cards, actions = build_supplier_profile(supplier, prices_visible=lambda: False)
+        assert supplier.name in reply and supplier.name in cards[0]['title']
+        assert '金额' not in reply and all('金额' not in c['meta'] for c in cards)
+        assert [a['label'] for a in actions] == ['供应商档案', '采购订单', '采购报表']
