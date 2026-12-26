@@ -244,3 +244,19 @@ def test_independent_business_calls_record_once(query_case, provider, path):
     run = w.AIRun.query.one()
     assert run.user_id == uid and run.status == 'completed' and run.completed_at
     assert not AIMessage.query.count()
+
+
+def test_native_assistant_model_run_replay(query_case, provider, monkeypatch):
+    """AI-C15-FIX-RUN Android transport uses its own receipt and the shared history."""
+    client, user = query_case[:2]
+    uid = user.id
+    monkeypatch.setattr(w, 'get_bearer_user', lambda: w.db.session.get(w.User, uid))
+    data = dict(request_id='qa-native-008', text='介绍一下高效整理货架的方法')
+    first = client.post('/api/mobile/assistant_chat', json=data)
+    second = client.post('/api/mobile/assistant_chat', json=data)
+    assert first.status_code == second.status_code == 200 and first.json == second.json
+    assert provider.call_count == w.MobileApiRequest.query.count() == 1
+    run = w.AIRun.query.one()
+    assert run.user_id == uid and run.status == 'completed'
+    assert AIMessage.query.count() == 2
+    assert AIMessage.query.filter_by(role='assistant').one().ai_run_id == run.id
