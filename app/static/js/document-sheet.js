@@ -193,7 +193,7 @@
         for (const node of scripts) node.remove();
         document.body.className = doc.body.className;
         document.body.toggleAttribute?.('data-wms-field-settings-adapter-only',
-            doc.body.hasAttribute?.('data-wms-field-settings-adapter-only'));
+            !!fresh.querySelector('[data-wms-field-settings-adapter-only]'));
         document.documentElement.dataset.batchManagement = doc.documentElement.dataset.batchManagement;
         const bar = page.querySelector('.wms-turn-bar');
         const position = get('wmsTurnPosition');

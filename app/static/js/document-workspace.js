@@ -125,6 +125,35 @@
     }
 
     window.WmsWorkspace = {match,menuUrl,open,turn,source:()=>trail.at(-1)?.url};
+    if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
+        document.body.setAttribute('data-wms-field-settings-adapter-only','');
+    }
+    // The shell builds the initial trail once. On a sheet turn reuse the
+    // active menu's business type, even when two types share the same URL.
+    document.addEventListener('wms:sheet-changed', () => {
+        const nav = document.getElementById('wmsBreadcrumb');
+        const list = document.getElementById('wmsBreadcrumbList');
+        if (!nav || !list) return;
+        window.WmsTabs.updateActiveMenu(document.getElementById('wmsDocumentMenu')?.content || location.href);
+        const link = document.querySelector('.sidebar .flyout-link.active');
+        const section = link?.closest('.module-flyout')?.querySelector('.flyout-title')?.textContent.trim();
+        list.replaceChildren();
+        nav.hidden = !link;
+        if (!link) return;
+        for (const title of ['首页',section,document.title].filter(Boolean)) {
+            const item = document.createElement('li');
+            item.className = 'breadcrumb-item';
+            if (!list.children.length) {
+                const home = document.createElement('a');
+                home.href = '/';
+                home.textContent = title;
+                item.append(home);
+            } else item.textContent = title;
+            list.append(item);
+        }
+        list.lastElementChild.classList.add('active');
+        list.lastElementChild.setAttribute('aria-current','page');
+    });
     // Some older success callbacks assign a URL directly, and filters can
     // submit via form.submit(). Keep these same-origin reads in the workspace.
     window.navigation?.addEventListener('navigate',event=>{

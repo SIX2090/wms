@@ -81,12 +81,10 @@
 
     // P1-3 全站面包屑：依据侧边栏 flyout 菜单层级自动推导「首页 / 模块 / 当前页」。
     // 仅嵌入页（实际渲染业务内容的页）显示；首页不显示。
-    function refreshBreadcrumb() {
+    document.addEventListener('DOMContentLoaded', function() {
         var nav = document.getElementById('wmsBreadcrumb');
         var list = document.getElementById('wmsBreadcrumbList');
         if (!nav || !list) return;
-        list.replaceChildren();
-        nav.hidden = true;
         var path = window.location.pathname;
         if (!path || path === '/' || path === '/index') return;
         var currentSearch = window.location.search || '';
@@ -144,6 +142,4 @@
         if (moduleName) addItem(moduleName, null, false);
         addItem(pageTitle, null, true);
         nav.hidden = false;
-    }
-    document.addEventListener('DOMContentLoaded', refreshBreadcrumb);
-    document.addEventListener('wms:sheet-changed', refreshBreadcrumb);
+    });

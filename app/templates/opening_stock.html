@@ -318,13 +318,13 @@ const existingRows = openingConfig.rows.map(row => ({
 }));
 // 首次进入和同页翻单都显式交给外部控制器，离开期初单时释放本次数据。
 const bindings = {warehouseCodeById, warehouseOptions, LOCATION_ENABLED, GRID_COLSPAN, existingRows};
-Object.assign(window, bindings);
+Object.assign(globalThis, bindings);
 window.WmsSheet?.signal.addEventListener('abort', () => {
-    delete window.warehouseCodeById;
-    delete window.warehouseOptions;
-    delete window.LOCATION_ENABLED;
-    delete window.GRID_COLSPAN;
-    delete window.existingRows;
+    delete globalThis.warehouseCodeById;
+    delete globalThis.warehouseOptions;
+    delete globalThis.LOCATION_ENABLED;
+    delete globalThis.GRID_COLSPAN;
+    delete globalThis.existingRows;
     delete window.__OPENING_DOC__;
     delete window.openingShowPrices;
 }, {once:true});

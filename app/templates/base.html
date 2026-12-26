@@ -432,7 +432,7 @@
     {% endif %}
 </head>
 {% if not h5_app %}
-<body class="{% block body_class %}{% endblock %}{% if request.args.get('embedded') == '1' %} embedded-page{% endif %}"{% block body_attributes %}{% endblock %}>
+<body class="{% block body_class %}{% endblock %}{% if request.args.get('embedded') == '1' %} embedded-page{% endif %}">
 {% else %}
 <body class="{{ self.body_class() }} mobile-app-page">
 {% endif %}
