@@ -13,9 +13,9 @@
       "description": "app/routes/** 禁止直接反向导入 app"
     },
     "arch_routes_to_routes_biz": {
-      "max_allowed": 8,
+      "max_allowed": 7,
       "hard_gate": false,
-      "description": "非 register_* 跨路由业务导入边棘轮（已由 23 压降至 8，只减不增）"
+      "description": "非 register_* 跨路由业务导入边棘轮（已由 23 压降至 7，只减不增）"
     },
     "arch_ai_to_routes": {
       "max_allowed": 0,
@@ -89,7 +89,7 @@
     "app/routes/mobile.py": 1929,
     "app/routes/mobile.py:register_mobile_routes": 1542,
     "app/routes/mobile_requisition.py:register_mobile_requisition_routes": 576,
-    "app/routes/mrp.py": 1546,
+    "app/routes/mrp.py": 1500,
     "app/routes/mrp.py:register_mrp_routes": 1261,
     "app/routes/mrp.py:register_mrp_routes.mrp_run_create": 437,
     "app/routes/native_api.py": 5185,
@@ -118,7 +118,7 @@
     "app/routes/transfer.py": 1237,
     "app/routes/transfer.py:register_transfer_routes": 1175,
     "app/routes/user_auth.py:register_user_auth_routes": 838,
-    "app/routes/work_order.py": 2127,
+    "app/routes/work_order.py": 2079,
     "app/routes/work_order.py:register_work_order_routes": 1793,
     "app/services/sales_report_print.py": 1559,
     "app/services/stock_primitives.py": 1129,

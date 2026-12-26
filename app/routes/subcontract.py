@@ -122,7 +122,7 @@ def _subcontract_material_error(material, unit_id=None, code=None):
 
 def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom_ids=()):
     """汇总委外加工单按启用 BOM 展开后的原料应发、已发、待发草稿与仓存上下文。"""
-    from routes.mrp import _load_active_bom_nodes
+    from services.active_bom import load_active_bom_graph
     from services.production_reconciliation import freeze_subcontract_bom
     from services.work_order_service import compute_subcontract_bom_issue_plan
 
@@ -134,7 +134,7 @@ def _compute_subcontract_issue_plan_context(order, *, target_warehouse=None, bom
     bom_nodes = {}
     defaults = {}
     if bom_basis is None:
-        bom_nodes, defaults = _load_active_bom_nodes()
+        bom_nodes, defaults = load_active_bom_graph()
 
     issued_by_mat = {}
     pending_by_mat = {}

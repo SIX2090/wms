@@ -40,7 +40,7 @@ from services.web_document_idempotency import (
 from core.audit import log_operation
 from core.responses import api_error
 from models import (
-    BOM, BOMItem, Department, InOrder, InOrderItem, Material, ProductionRequisition,
+    BOM, Department, InOrder, InOrderItem, Material, ProductionRequisition,
     ProductionRequisitionItem, SalesOrder, SalesOrderItem, Warehouse, WorkOrder, WorkOrderMaterial,
 )
 from services.document_print_context import _fmt_date, _render_generic_document_print
@@ -144,56 +144,8 @@ def _parse_optional_date(raw_value, field_label='日期'):
 
 
 def _load_active_bom_nodes():
-    """加载启用 BOM 与子阶索引，供多级展开和默认匹配使用。"""
-    from sqlalchemy.orm import joinedload
-
-    boms = (
-        BOM.query.options(
-            joinedload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
-            joinedload(BOM.items).joinedload(BOMItem.unit),
-        )
-        .filter(BOM.status == 'active')
-        .order_by(BOM.id.asc())
-        .all()
-    )
-    children_by_parent_code = {}
-    active_bom_by_code = {}
-    for b in boms:
-        pcode = (b.product_code or '').strip()
-        if pcode:
-            info = active_bom_by_code.setdefault(pcode, {'options': []})
-            info['options'].append({'id': b.id, 'bom_no': b.bom_no, 'version': b.version})
-            info['id'] = b.id if len(info['options']) == 1 else None
-            info['bom_no'] = b.bom_no if info['id'] else None
-        if b.parent_bom_id and pcode:
-            pair = (b.parent_bom_id, pcode)
-            children_by_parent_code[pair] = None if pair in children_by_parent_code else b.id
-
-    bom_nodes = {}
-    for b in boms:
-        node_items = []
-        for it in (b.items or ()):
-            mat = it.material
-            mcode = (mat.code if mat else '') or ''
-            unit_name = (it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')) or ''
-            node_items.append({
-                'material_id': it.material_id,
-                'material_code': mcode,
-                'material_name': (mat.name if mat else '') or '',
-                'spec': (mat.spec if mat else '') or '',
-                'unit_id': it.unit_id or (mat.unit_id if mat else None),
-                'unit': unit_name,
-                'quantity': float(it.quantity or 0),
-                'scrap_rate': float(getattr(it, 'scrap_rate', 0) or 0),
-                'child_bom_id': children_by_parent_code.get((b.id, mcode)),
-            })
-        bom_nodes[b.id] = {
-            'id': b.id,
-            'bom_no': b.bom_no,
-            'product_code': (b.product_code or '').strip(),
-            'items': node_items,
-        }
-    return bom_nodes, active_bom_by_code
+    from services.active_bom import load_active_bom_graph
+    return load_active_bom_graph(for_work_order=True)
 
 
 def _work_order_has_linked_docs(wo_id):

@@ -40,7 +40,7 @@ from core.audit import log_operation
 from core.responses import api_error
 from core.settings import price_dimension_enabled
 from models import (
-    BOM, BOMItem, Department, Material, MrpRun, MrpRunItem, PurchaseRequest, PurchaseRequestItem,
+    BOM, Department, Material, MrpRun, MrpRunItem, PurchaseRequest, PurchaseRequestItem,
     SalesOrder, SalesOrderItem, SubcontractItem, SubcontractOrder, Supplier, Warehouse, WorkOrder,
     WorkOrderMaterial,
 )
@@ -137,54 +137,8 @@ def _parse_optional_date(raw_value, field_label='日期'):
 
 
 def _load_active_bom_nodes():
-    """加载启用 BOM 与子阶索引，供轻 MRP 逐阶展开。"""
-    from sqlalchemy.orm import joinedload
-
-    boms = (
-        BOM.query.options(
-            joinedload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
-            joinedload(BOM.items).joinedload(BOMItem.unit),
-        )
-        .filter(BOM.status == 'active')
-        .order_by(BOM.id.asc())
-        .all()
-    )
-    children_by_parent_code = {}
-    default_bom_by_code = {}
-    for b in boms:
-        pcode = (b.product_code or '').strip()
-        if pcode:
-            default_bom_by_code[pcode] = None if pcode in default_bom_by_code else b.id
-        if b.parent_bom_id and pcode:
-            pair = (b.parent_bom_id, pcode)
-            children_by_parent_code[pair] = None if pair in children_by_parent_code else b.id
-
-    bom_nodes = {}
-    for b in boms:
-        node_items = []
-        for it in (b.items or ()):
-            mat = it.material
-            mcode = (mat.code if mat else '') or ''
-            unit_name = (it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')) or ''
-            node_items.append({
-                'material_id': it.material_id,
-                'material_code': mcode,
-                'material_name': (mat.name if mat else '') or '',
-                'spec': (mat.spec if mat else '') or '',
-                'unit_id': it.unit_id or (mat.unit_id if mat else None),
-                'unit': unit_name,
-                'quantity': float(it.quantity or 0),
-                'scrap_rate': float(getattr(it, 'scrap_rate', 0) or 0),
-                'child_bom_id': children_by_parent_code.get((b.id, mcode)),
-            })
-        bom_nodes[b.id] = {
-            'id': b.id,
-            'bom_no': b.bom_no,
-            'version': b.version,
-            'product_code': (b.product_code or '').strip(),
-            'items': node_items,
-        }
-    return bom_nodes, default_bom_by_code
+    from services.active_bom import load_active_bom_graph
+    return load_active_bom_graph()
 
 
 def _build_material_profiles(default_bom_by_code):
