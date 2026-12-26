@@ -230,7 +230,7 @@ def test_p0_d2_locks_copy_to_out_and_backend_guards_ast():
 
 def test_p0_r2_p1_r3_r4_r5_p2_reports_backend_ast():
     """P0-R2 / P1-R3 / P1-R4 / P1-R5 / P2-3 / P2-4 / P2-5: purchase report scope, returns, MAX price, units, excel."""
-    _, filters_body = _get_func(APP_PY, "_build_report_filters")
+    _, filters_body = _get_func(APP_PY.parent / "services/report_request.py", "_build_report_filters")
     assert "_PURCHASE_ORDER_REPORT_TYPES" in filters_body and "all_warehouses" in filters_body
     assert "web_print" in filters_body
 

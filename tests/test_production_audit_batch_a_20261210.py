@@ -298,7 +298,7 @@ def test_part_a_execution_gates_rbac_and_requisition_masking_contracts():
     req_py = (APP_DIR / 'routes/requisition.py').read_text(encoding='utf-8')
     sub_py = (APP_DIR / 'routes/subcontract.py').read_text(encoding='utf-8')
     wo_py = (APP_DIR / 'routes/work_order.py').read_text(encoding='utf-8')
-    app_py = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+    request_py = (APP_DIR / 'services/report_request.py').read_text(encoding='utf-8')
     sub_dt = (APP_DIR / 'templates/subcontract_detail.html').read_text(encoding='utf-8')
 
     assert '.populate_existing()' in sync_py
@@ -329,7 +329,7 @@ def test_part_a_execution_gates_rbac_and_requisition_masking_contracts():
     sec_report_req = report_py.split('def _sql_paged_requisition_report(filters):')[1]
     assert '_hide_report_prices' in sec_report_req
     assert "filters.get('include_prices', True)" in sec_report_req
-    assert "'requisition'" in app_py.split('def _build_report_filters(')[1].split('def _sql_paged_')[0]
+    assert "'requisition'" in request_py.split('def _build_report_filters(')[1]
 
 
 # ==============================================================================

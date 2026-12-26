@@ -87,7 +87,7 @@ def test_p1_1_out_detail_report_parity_and_inout_print_partner():
     _, check_query_body = _get_func(APP_PY.parent / "services/stocktake_report_rows.py", "_filtered_check_query")
     assert "OutOrderItem" not in check_query_body, "_filtered_check_query must not touch OutOrderItem"
 
-    _, filters_body = _get_func(APP_PY, "_build_report_filters")
+    _, filters_body = _get_func(APP_PY.parent / "services/report_request.py", "_build_report_filters")
     assert "report_type in ('in_detail', 'ledger') or report_type in _OUT_DETAIL_REPORT_TYPES" in filters_body
     assert "report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES" in filters_body
 

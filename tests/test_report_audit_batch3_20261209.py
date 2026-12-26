@@ -223,7 +223,7 @@ def test_batch3_subcontract_requisition_and_detail_contracts():
         assert "bt_row.pop('amount', None)" in body
 
     # 4. _build_report_filters 兼容 requisition status=all
-    filters_src = _get_func_source('app/app.py', '_build_report_filters')
+    filters_src = _get_func_source('app/services/report_request.py', '_build_report_filters')
     assert "report_type == 'requisition' and status == 'all'" in filters_src
 
     # 5. report_view.html 模板契约
