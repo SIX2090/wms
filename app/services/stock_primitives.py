@@ -51,6 +51,7 @@ from models import (
 )
 from services.warehouse_identity import (
     WarehouseIdentityError,
+    _stock_lookup_aliases,
     bin_warehouse_condition,
     legacy_warehouse_location_owners,
     resolve_warehouse_text,
@@ -454,12 +455,10 @@ def get_warehouse_stock_quantities(warehouse):
     """
     if not warehouse:
         return {}
-    # 关闭库位时，已知 ID 的分仓流水另按唯一归属查询旧位置，无需预查别名。
     bins_enabled = location_management_enabled()
-    if bins_enabled or warehouse.id is None:
-        aliases = warehouse_aliases(warehouse)
-        if warehouse.id is None and not any(aliases):
-            return {}
+    aliases = _stock_lookup_aliases(warehouse, bins_enabled)
+    if warehouse.id is None and not any(aliases):
+        return {}
 
     if bins_enabled:
         # 优先按 warehouse_id 精确汇总；OR 兼容旧数据：warehouse_id 为 NULL
@@ -500,12 +499,10 @@ def get_warehouse_stock_quantities_for_materials(warehouse, material_ids=None):
     scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None})
     if not scoped_ids:
         return {}
-    # 关闭库位时，已知 ID 的分仓流水另按唯一归属查询旧位置，无需预查别名。
     bins_enabled = location_management_enabled()
-    if bins_enabled or warehouse.id is None:
-        aliases = warehouse_aliases(warehouse)
-        if warehouse.id is None and not any(aliases):
-            return {}
+    aliases = _stock_lookup_aliases(warehouse, bins_enabled)
+    if warehouse.id is None and not any(aliases):
+        return {}
 
     if bins_enabled:
         condition = bin_warehouse_condition(LocationInventory, warehouse.id, aliases)

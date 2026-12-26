@@ -34,6 +34,13 @@ def warehouse_aliases(warehouse):
         row.id != warehouse.id and alias in (row.name, row.code) for row in rows)]
 
 
+def _stock_lookup_aliases(warehouse, bins_enabled):
+    """关闭库位且仓库 ID 已知时，分仓流水按唯一归属处理历史位置，无需预查别名。"""
+    if not bins_enabled and warehouse.id is not None:
+        return ()
+    return warehouse_aliases(warehouse)
+
+
 def bin_warehouse_condition(inventory, warehouse_id, aliases, *, bins=None):
     """A legacy bin row cannot borrow a conflicting assignment for the same material."""
     from sqlalchemy import and_, exists, func, or_, select
