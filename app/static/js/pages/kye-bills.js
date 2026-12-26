@@ -191,7 +191,7 @@
                     reset();
                     status.textContent = (isHistory ? '未取得完整历史运单。' : '未取得完整账单。') + (error.message || '请重试');
                     if (isHistory && error.message?.includes('10108')) {
-                        status.textContent += ' 跨越未允许本次历史查询，不能据此判断没有寄件。可在上方凭运单号单独查回单照片。';
+                        status.textContent += ' 本次历史查询未成功，不能据此判断没有寄件。可在上方凭运单号单独查回单照片。';
                     }
                     if (alternative) alternative.hidden = false;
                 }

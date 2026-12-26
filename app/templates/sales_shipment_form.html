@@ -21,7 +21,7 @@
   <h2 class="h4 mb-0">{{ '编辑发货信息' if row else '登记发货' }}</h2>
   <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
-<form id="shipmentForm" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
+<form id="shipmentForm" data-pending-order="{{ row.bookings[0].order_no if row and row.bookings and row.bookings[0].active and not row.waybill else '' }}" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
       {% if enterprise %}data-kye-id="{{ enterprise.id }}" data-destination="{{ enterprise.destination }}" data-phone="{{ enterprise.phone }}"{% endif %}
       data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
   {% if enterprise %}
@@ -64,7 +64,7 @@
     {% if row and row.bookings and row.bookings[0].active %}
     <div class="px-3 pt-2 small text-primary">
       跨越客户订单号 {{ row.bookings[0].order_no }} · {{ row.bookings[0].state }}。
-      {% if not row.waybill %}请在跨越核对该订单确已生效后，再按同一票补录单号，切勿重复下单。{% endif %}
+      {% if not row.waybill %}请到查件按原客户订单号核实，在途、冲突或结果不明时切勿补录或重复下单。{% endif %}
       已预约的物流公司、寄收信息、付款方式和关联送货单不能直接更改。
     </div>
     {% elif booking_enabled %}

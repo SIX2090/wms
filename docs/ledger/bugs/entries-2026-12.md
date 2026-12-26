@@ -3014,3 +3014,24 @@
 
 - **回归** 基线 74814b896 的 99 个文件 1199 项通过，旧测试没有锁住菜单别名。新增 Node 和 Chromium 用例，按 R8 仅在隔离副本撤去本项修复重现额外列表 GET。另核明细滚动、选中单元格、未保存内容、单一工作区、首个业务请求及前后台标签。合成两仓 20、5，总账 25，两条流水未变。浏览器入口 `python scripts/run_ci_isolated.py -- node tests/document_workspace_browser.cjs`。
 - **生效确认** 本地隔离验证，目标提交 CI 和现场生效另核。未部署、未重启。
+
+### BUG-2026-12-26-010: 跨越预约在途补录、查件归属与签回口径等十项修复
+
+- **基线** 461 版 55e7fa832，原八个模块 110 项通过。462 版 fdb54252d 已比对，未改动本次业务文件。旧用例没有覆盖下面的异常组合。全程使用隔离合成库。生产需重启 WMS 服务生效。
+- **根因、修复与回归锁** 同一条寄件、查件和绑定链路分项核验。回归入口在 tests/test_kye_booking.py，原有 API、企业、账单、发货及回单断言保留。
+
+序号 | 原因及风险 | 修复位置与复验
+---|---|---
+1 | 在途和待核共用状态，网络返回前允许抢先补录，可能丢号 | kye_booking 先提交发送中，短事务复核版本与状态。重复响应幂等，冲突保留双方证据，落盘失败只重试本地。test_inflight_prevents_manual_override、test_finish
+2 | 查重漏了待确认和独立寄件 | _bill_taken 在写锁下复查三表和冲突单号，绑定时仅豁免原订单。test_pending_exclusive、test_bill_taken
+3 | 独立寄件结果不明时没有核实入口 | sales_logistics_verify 复核状态、订单、账号范围及凭证，记录操作人和结果。发送超过五分钟只允许核实，不自动判失败。test_sales_logistics_verify、test_recoverable
+4 | 解除关联仅还原部分字段 | kye-booking.js 整组恢复，丢弃修改前确认，旧核对失效。test_linked_contact_restore
+5 | 原客户与送货单客户可不同，绑定前缺少核对 | sales_logistics_bind 重读来源，校验经办人、原票及送货单资料的签名和明确确认。test_binding_requires_difference_review、test_sales_logistics_bind
+6 | 绑定后只按目标单检索 | _local_orders 依同范围、发货记录、原订单号读取原客户，不增加行数。test_binding_preserves_customer、test_original_customer_after_previous_binding
+7 | 失败尝试共用了成功票签回 | 查件筛选和列表限生效票统计签回及归档。test_failed_retry_receipt_counts
+8 | 精确单号缺 pageTotal 时各入口金额不一致 | kye_api 区分唯一账单预览与可供人工确认的实收，缺页数不填入，退回或签收矛盾不采信。test_bill_preview_without_page_total
+9 | 本地预约仅按环境取用，无法验证企业归属 | 预约 JSON 存现有企业范围摘要，不改表。旧记录不推定归属。同号多份快照只取当前范围。test_scope_change、test_same_scope、test_blocked_bills、test_kye_track_records
+10 | 公司简称被当成姓名 | kye-input.js 和 kye-addresses.js 拆分公司、姓名、电话和地址，歧义时保留原文让经办人核对。test_parse_company_before_name
+
+- **同类点已排查** 查 KyeBooking、KyeDispatch、KyeWaybill、SalesShipment、ShipmentReceipt 的读写及别名。覆盖独立与关联预约、企业运单、同步、地址、再来一单、发货编辑、查件、回单查询归档与历史附件。反查移动、Android、AI、导入导出、打印、报表、脚本和通用测试，未发现复用该预约写入口的另一条主链。保留本地发货和回单查看权限，不动库存、出库或已存历史记录。未覆盖真机、实体打印或生产权限。
+- **生效确认** 2026-12-26 隔离浏览器实测换客户取消、地址识别、不同客户绑定、仓管核实后销售旧页拒绝、合成原图预览与归档下载。官方沙盒一笔普通寄件成功，测试历史和样本轨迹成功，一票返回两项回单资料。其他票查图被拒，账单 10107，未得到有效回寄单号。现场生效待确认，未部署，未重启。详见 docs/SALES_WORKFLOW.md。

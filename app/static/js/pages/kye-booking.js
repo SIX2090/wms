@@ -9,7 +9,15 @@
     const confirm = document.getElementById('confirmBooking');
     const existing = form.dataset.existing === '1';
     let sources = [], pending, busy = false, dirty = false;
-    form.oninput = () => { dirty = true; };
+    form.oninput = form.onchange = () => {
+        dirty = true;
+        if (!busy && review.open) {
+            pending = null;
+            confirm.checked = false;
+            send.disabled = true;
+            notice.textContent = '寄件资料已改变，请返回重新核对。';
+        }
+    };
     window.WmsLookupGuard = {dirty:()=>dirty, busy:()=>busy};
     (window.WmsSheet?.events(window) || window).addEventListener('beforeunload', event => {
         if (dirty) { event.preventDefault(); event.returnValue = ''; }
@@ -20,23 +28,38 @@
         const clear = document.getElementById('clearSource');
         const split = document.getElementById('splitPanel');
         const hint = document.getElementById('contactHint');
-        let manual;
+        let manual, linked;
+        const fields = ['customer','sender','sender_phone','origin','contact_name','contact_phone',
+            'recipient','phone','destination','receipt_count'];
+        const capture = () => Object.fromEntries(fields.map(k => [k,f[k].value]));
+        const restore = values => {
+            for (const k of fields) f[k].value = values[k];
+            f.contact_name.required = f.contact_phone.required = !!(values.contact_name || values.contact_phone);
+        };
+        const allowReset = () => !linked || fields.every(k => f[k].value === linked[k]) ||
+            window.confirm('将丢弃关联后修改的寄收资料及回单张数，恢复关联前的整组信息。继续吗？');
         window.initShipmentSources(() => [], notes => {
             const first = notes[0];
             if (!first.customer || notes.some(n => n.customer !== first.customer)) {
                 document.getElementById('noteCount').textContent = '请选择同一客户的送货单';
                 return false;
             }
-            if (!sources.length) manual = [f.customer.value, f.origin.value, f.destination.value];
+            if (!allowReset()) return false;
+            if (!sources.length) manual = capture();
+            else restore(manual);
+            if (manual.customer && manual.customer !== first.customer) {
+                f.recipient.value = f.phone.value = f.destination.value = '';
+            }
             sources = notes.map(({source_id, number}) => ({source_id, number}));
             f.customer.value = first.customer;
             f.customer.readOnly = true;
-            f.origin.value = manual[1] || (notes.every(n => n.origin === first.origin) ? first.origin : '');
-            if (sources.length && manual[2] && first.destination && manual[2] !== first.destination) {
+            f.origin.value = manual.origin || (notes.every(n => n.origin === first.origin) ? first.origin : '');
+            if (f.destination.value && first.destination && f.destination.value !== first.destination) {
                 hint.textContent = '保留已填收货地址，请与客户档案核对。';
             } else hint.textContent = '';
-            f.destination.value = manual[2] || first.destination || '';
+            f.destination.value = f.destination.value || first.destination || '';
             f.receipt_count.value = notes.length;
+            linked = capture();
             if (first.contact_hint || first.destination) {
                 hint.textContent += '客户档案参考 · ' + [first.contact_hint, first.destination].filter(Boolean).join(' · ');
             }
@@ -48,10 +71,12 @@
             dirty = true;
         });
         clear.onclick = () => {
-            [f.customer.value, f.origin.value, f.destination.value] = manual;
+            if (!allowReset()) return;
+            restore(manual);
+            linked = null;
             f.customer.readOnly = false;
             sources = [];
-            f.receipt_count.value = 1;
+            dirty = true;
             f.split.checked = f.split.required = false;
             clear.hidden = split.hidden = true;
             hint.textContent = '';
@@ -158,7 +183,7 @@
         const input = new FormData(form);
         const text = name => input.get(name).trim();
         pending = {
-            version:Number(form.dataset.version), environment:form.dataset.env, confirm:true,
+            version:Number(form.dataset.version), environment:form.dataset.env, account:form.dataset.account, confirm:true,
             sender:text('sender'), sender_phone:text('sender_phone'), recipient:text('recipient'),
             order_name:text('order_name'), order_mobile:text('order_mobile'),
             contact_name:text('contact_name'), contact_phone:text('contact_phone'),

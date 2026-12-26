@@ -32,6 +32,7 @@
     <a class="nav-link" href="{{ url_for('sales_shipment_enterprise') }}">企业运单同步</a>
   </div>
   <section class="p-3" id="localOrders">
+    <p class="small text-muted">仅展示当前跨越应用、企业和环境的预约。旧记录缺少归属时请按原始凭证核对，勿重复下单。</p>
     <form method="get" class="d-flex align-items-center flex-wrap gap-2 mb-3">
       <label for="localPeriod">下单时间</label>
       <select id="localPeriod" name="period" class="form-select w-auto">
@@ -69,17 +70,25 @@
         {% for order in pagination.items %}
           {% set item = order.details %}{% set sender = item.preWaybillDelivery %}{% set recipient = item.preWaybillPickup %}
           {% set usable = order.waybill and order.state in ['已下单','人工核实'] %}
-          {% set counts = progress.get(order.shipment_id) %}
+          {% set counts = progress.get(order.shipment_id) if usable else none %}
           <tr>
             <td>{{ order.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
             <td>{{ '沙盒 · ' if order.environment=='sandbox' }}{{ order.state }}
               {% if usable and order.environment == booking_env %}<br><a href="{{ url_for('sales_logistics_booking',repeat=order.order_no) }}">再来一单</a>{% endif %}
-              {% if order.state in ['结果待核','待确认'] %}<div class="small text-danger">请先核实，勿重复下单</div>{% endif %}</td>
+              {% if recoverable(order) %}
+                <div class="small text-danger">请先核实，勿重复下单</div>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-verify="{{ url_for('sales_logistics_verify',kind='booking' if order.shipment_id else 'dispatch',id=order.record_id) }}"
+                  data-order="{{ order.order_no }}" data-state="{{ order.state }}" data-bill="{{ order.waybill or '' }}"
+                  data-info="{{ order.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ operators.get(order.operator_id,'原操作员') }}">核实结果</button>
+              {% elif order.state == '发送中' %}<div>请稍后刷新，勿重下</div>
+              {% elif order.state == '单号冲突' %}<div class="text-danger">平台返回 {{ item.get('_response', {}).get('bill') or '待核' }}，请核对双方记录</div>{% endif %}</td>
             <td>{% if order.waybill and order.state in ['已下单','人工核实'] %}<button type="button" class="btn btn-link p-0" data-track="{{ order.waybill }}">{{ order.waybill }}</button>{% else %}{{ order.waybill or '—' }}{% endif %}</td>
             <td>{% if order.shipment_id %}<a href="{{ url_for('sales_shipment_list', q=order.order_no) }}">发货信息</a>
-            {% elif order.state=='已下单' %}<button type="button" class="btn btn-outline-primary btn-sm" data-bind="{{ url_for('sales_logistics_bind', id=order.record_id) }}" data-order="{{ order.order_no }}" data-bill="{{ order.waybill }}" data-recipient="{{ recipient.person }} · {{ recipient.address }}">绑定送货单</button>
-            {% else %}未绑定{% endif %}</td>
-            <td>{% if counts %}已签回 {{ counts[0] }}/{{ counts[1] }}{% else %}未绑定{% endif %}</td>
+            {% elif usable %}<button type="button" class="btn btn-outline-primary btn-sm" data-bind="{{ url_for('sales_logistics_bind', id=order.record_id) }}" data-order="{{ order.order_no }}" data-bill="{{ order.waybill }}" data-customer="{{ order.customer }}" data-recipient="{{ recipient.person }} · {{ recipient.mobile or recipient.phone }} · {{ recipient.address }}">绑定送货单</button>
+            {% else %}未绑定{% endif %}
+              <br>原客户 {{ order.customer or '未另填' }}
+              {% if order.shipment_id %}<br>送货单客户 {{ note_customers.get(order.shipment_id) or '—' }}{% endif %}</td>
+            <td>{% if counts %}已签回 {{ counts[0] }}/{{ counts[1] }}{% elif order.shipment_id %}不计签回{% else %}未绑定{% endif %}</td>
             <td>{{ {10:'原件及照片',30:'照片',20:'无需回单'}.get(item.receiptFlag,'—') }}</td>
             <td>{% if usable and item.receiptFlag == 10 %}<button class="btn btn-link p-0" type="button" data-paper="{{ order.waybill }}">查回寄</button>{% else %}—{% endif %}</td>
             <td>{% if usable %}<button class="btn btn-link p-0" type="button" data-receipt="{{ order.waybill }}">查回单</button>{% if counts and counts[2] %} · 已归档 {{ counts[2] }} 份{% endif %}
@@ -132,9 +141,28 @@
 </div>
 <button id="pickNote" type="button" hidden>选单</button>
 {% include '_shipment_sources.html' %}
+<dialog id="verifyBooking" class="border rounded shadow p-3" style="width:min(510px,94vw);margin:auto">
+  <h3 class="h5">核实跨越预约</h3>
+  <p class="text-break" style="white-space:pre-line"></p>
+  <form class="d-grid gap-2">
+    <label>核实依据<select name="evidence" class="form-select" required>
+      <option value="">请选择外部凭证</option><option value="carrier">跨越平台原订单详情</option><option value="service">跨越客服明确答复</option>
+    </select></label>
+    <label>处理结果<select name="outcome" class="form-select" required>
+      <option value="">未确定，请暂不处理</option><option value="effective">原订单已生效</option><option value="rejected">已明确失败且无有效预约</option>
+    </select></label>
+    <label>已生效的运单号<input class="form-control" name="waybill" pattern="(KY)?[0-9]{6,30}" maxlength="32" autocomplete="off"></label>
+    <div class="text-danger">超时、无记录、查询被拒或调价未决不能认定失败。此处只登记核实结果，不派车、不确认调价。</div>
+    <label><input type="checkbox" required name="confirm"> 已核对企业、客户订单号和跨越最终结果</label>
+    <div role="alert" class="text-danger"></div>
+    <div><button type="button" class="btn btn-light" data-back>返回</button>
+    <button class="btn btn-primary" type="submit">保存核实结果</button></div>
+  </form>
+</dialog>
 <dialog id="bindReview" class="border rounded shadow p-3" style="width:min(540px,94vw);margin:auto">
   <h3 class="h5">绑定送货单</h3>
   <p class="text-break" style="white-space:pre-line"></p>
+  <label class="text-danger d-block mb-2"><input type="checkbox" data-reviewed> 已核对原客户、目标客户及寄收资料，确认本票归属</label>
   <p>确认后加入发货信息，不会再次预约司机。</p>
   <div role="alert" class="text-danger"></div>
   <button type="button" class="btn btn-light" data-back>返回</button>

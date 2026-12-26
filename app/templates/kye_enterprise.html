@@ -44,12 +44,13 @@
       </tr></thead>
       <tbody>
         {% for item in pagination.items %}
-        {% set matches = linked.get(item.waybill, []) %}
+        {% set matches = [] if item.waybill in restricted else linked.get(item.waybill, []) %}
         {% set local = matches[0] if matches|length == 1 else none %}
         <tr>
           <td>{{ item.pickup.strftime('%Y-%m-%d %H:%M') }}</td>
           <td>{{ item.waybill }}</td><td>{{ item.sender or '—' }}</td>
           <td>{% if env == 'sandbox' %}沙盒预览
+          {% elif item.waybill in restricted %}单号或归属待核
           {% elif matches %}<a href="{{ url_for('sales_shipment_list', q=item.waybill) }}">{{ '已登记' if local else '重号待核' }}</a>
           {% elif can_write and item.waybill in independent %}<a href="{{ url_for('sales_logistics_track', q=item.waybill, period='all') }}">绑定送货单</a>
           {% elif can_write %}<a href="{{ url_for('sales_shipment_form', kye_id=item.id, pick=1) }}">关联送货单</a>{% else %}待登记{% endif %}</td>

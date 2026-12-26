@@ -20,7 +20,7 @@
         const [person, phone, address] = inputs(side);
         const company = fields.customer;
         if (side === 'receive' && company.readOnly && row.company && row.company !== company.value) {
-            status.textContent = '该地址的公司与已选送货单不一致，请核对后重新选择。';
+            (dialog === paste ? message : status).textContent = '该地址的公司与已选送货单不一致，请核对后重新选择。';
             return;
         }
         const replace = [person, phone, address].some(el => el.value) ||
@@ -56,11 +56,12 @@
     paste.onclose = () => preview.reset();
     p.raw.oninput = () => {
         const row = window.kyeInput.parse(p.raw.value);
+        p.company.value = row?.company || '';
         p.person.value = row?.person || '';
         p.tel.value = row?.phone || '';
         p.address.value = row?.address || '';
-        message.textContent = row ? '请核对姓名、电话、公司和详细地址，补全缺项。' :
-            '未识别到唯一电话，请只粘贴一位联系人，或手动填写下方三项。';
+        message.textContent = row?.person ? '请核对姓名、电话、公司和详细地址，补全缺项。' :
+            '姓名或电话可能有歧义，请核对原文并手动补齐。';
     };
     preview.onsubmit = event => {
         event.preventDefault();
@@ -69,7 +70,13 @@
             message.textContent = '请核对姓名、手机或带区号的座机、详细地址（最多 200 字）。';
             return;
         }
-        choose({person, phone, address, company:''}, paste);
+        const company = p.company.value.trim();
+        const full = company && !address.includes(company) ? address + ' ' + company : address;
+        if (full.length > 200) {
+            message.textContent = '地址和公司合计不能超过 200 字';
+            return;
+        }
+        choose({person, phone, address:full, company}, paste);
     };
     function button(label, action, style) {
         const el = document.createElement('button');

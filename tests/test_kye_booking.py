@@ -365,6 +365,10 @@ def test_sales_logistics_bind(booking):
     assert clients('finance').post(bind, json=payload).status_code in (302, 403)
     for diff in [dict(sources=[]), dict(customer='伪造'), dict(split=False)]:
         assert c.post(bind, json=dict(payload, **diff)).status_code == 400
+    assert c.post(bind, json=payload).status_code == 409
+    payload['review'] = c.post(bind, json=dict(payload, preview=True)).json['data']['review']
+    assert c.post(bind, json=payload).status_code == 409
+    payload['confirmed'] = True
     result = c.post(bind, json=payload)
     assert result.status_code == 200
     assert c.post(bind, json=payload).status_code == 409 and len(calls) == 1
@@ -612,3 +616,384 @@ def test_booking_delivery_and_payment(booking):
     assert c.post(path, json=dict(form, version=3)).status_code == 200
     item = calls[0]['orderInfos'][0]
     assert item['payMode'] == 20 and 'paymentCustomer' not in item and item['receiptFlag'] == 30
+
+
+def test_inflight_prevents_manual_override(booking, monkeypatch):
+    from services import kye_api
+    c, clients, path, form, data, key, calls = booking
+    second = clients('sales')
+
+    def delayed(self, method, payload):
+        with w.app.app_context():
+            row = w.db.session.get(w.SalesShipment, key)
+            data.update(id=key, version=row.version, correct_waybill=True,
+                        confirm_change=True, waybill='KY888111222')
+        calls.append(second.post(URL + '/save', json=data).status_code)
+        return dict(success=[dict(orderId=payload['orderInfos'][0]['orderId'], waybillNumber='KY999888777')])
+
+    monkeypatch.setattr(kye_api._Client, '_call', delayed)
+    assert c.post(path, json=form).status_code == 200
+    assert calls == [409]
+    with w.app.app_context():
+        row = w.db.session.get(w.SalesShipment, key)
+        assert row.waybill == row.bookings[0].waybill == 'KY999888777'
+
+
+def _pending(self, method, payload):
+    return dict(unconfirm=[dict(orderId=payload['orderInfos'][0]['orderId'], waybillNumber='KY888111222')])
+
+
+def test_pending_exclusive(booking, monkeypatch):
+    from services import kye_api
+    c, _, path, form, data, key, _ = booking
+    monkeypatch.setattr(kye_api._Client, '_call', _pending)
+    assert c.post(path, json=form).json['data']['state'] == '待确认'
+    duplicate = dict(data, key=uuid4().hex, carrier='跨越', waybill='ky888111222',
+                     notes=[dict(number='OTHER', customer='其他客户', destination='收货路')])
+    assert c.post(URL + '/save', json=duplicate).status_code == 409
+    with w.app.app_context():
+        data.update(id=key, version=w.db.session.get(w.SalesShipment, key).version,
+                    correct_waybill=True, confirm_change=True, waybill='KY888111222')
+    assert c.post(URL + '/save', json=data).status_code == 200
+
+
+def _dispatch_info(c, booking):
+    from models import KyeDispatch
+    req = direct_request(booking)
+    result = c.post(DIRECT, json=req)
+    assert result.status_code == 200
+    with w.app.app_context():
+        parcel = KyeDispatch.query.one()
+        note = booking[4]['notes'][0]
+        body = dict(order_no=parcel.order_no, customer=note['customer'], split=True,
+                    sources=[{k: note[k] for k in ('source_id', 'number')}])
+        return f'{URL}/kye/dispatch/{parcel.id}/bind', body, req
+
+
+def test_sales_logistics_verify(booking, monkeypatch):
+    from services import kye_api
+    c, clients, _, _, _, _, _ = booking
+    monkeypatch.setattr(kye_api._Client, '_call', _pending)
+    bind, body, _ = _dispatch_info(c, booking)
+    page = BeautifulSoup(c.get(TRACK).data, 'html.parser')
+    action = page.select_one('#localOrders [data-verify]')
+    assert action
+    path = action['data-verify']
+    proof = dict(order_no=body['order_no'], state='待确认', waybill='KY888111222',
+                 outcome='effective', evidence='carrier', confirm=True)
+    assert clients('finance').post(path, json=proof).status_code in (302, 403)
+    assert c.post(path, json=dict(proof, waybill='KY111111111')).status_code == 409
+    assert c.post(path, json=dict(proof, confirm=False)).status_code == 400
+    assert c.post(path, json=proof).status_code == 200
+    assert c.post(path, json=proof).status_code == 409
+    assert bind in c.get(TRACK).text
+    assert 'KY888111222' not in c.get(URL).text
+
+
+def test_linked_contact_restore():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+let select;
+const f = {};
+for (const name of ['customer','origin','destination','recipient','phone','sender','sender_phone',
+ 'contact_name','contact_phone','split','receipt_count']) f[name]={value:name};
+const controls = {kyeBooking:{elements:f,dataset:{}},reviewBooking:{querySelector:()=>({})},
+ sourceInfo:{},clearSource:{},splitPanel:{},contactHint:{}};
+global.document={getElementById:k=>controls[k]};
+global.window={initShipmentSources:(a,b)=>{select=b;},addEventListener(){},confirm:()=>true};
+const src = require('fs').readFileSync('app/static/js/pages/kye-booking.js','utf8').split('f.receipt.onchange')[0];
+require('vm').runInThisContext(src+'})();');
+select([{customer:'乙公司',number:'N1',source_id:1,destination:'乙地址'}]);
+f.recipient.value='李四'; f.phone.value='13800000004'; f.contact_name.value='模拟取货';
+controls.clearSource.onclick();
+for (const k of ['recipient','phone','contact_name','receipt_count','customer','destination']) assert.equal(f[k].value,k);
+"""], check=True)
+
+
+def test_binding_requires_difference_review(booking):
+    c = booking[0]
+    bind, body, _ = _dispatch_info(c, booking)
+    assert c.post(bind, json=body).status_code == 409
+
+
+def test_binding_preserves_customer(booking):
+    c = booking[0]
+    bind, body, req = _dispatch_info(c, booking)
+    review = c.post(bind, json=body)
+    assert review.status_code == 409
+    body['review'] = c.post(bind, json=dict(body, preview=True)).json['data']['review']
+    body['confirmed'] = True
+    assert c.post(bind, json=dict(body, review='0'*64)).status_code == 409
+    assert c.post(bind, json=body).status_code == 200
+    for q in [req['customer'], body['customer'], body['order_no'], 'KY1234567890']:
+        rows = BeautifulSoup(c.get(TRACK, query_string=dict(q=q)).data, 'html.parser')
+        assert len(rows.select('#localOrders [data-track]')) == 1
+        assert req['customer'] in rows.select_one('#localOrders tbody').text
+    assert len(booking[-1]) == 1
+
+
+def test_failed_retry_receipt_counts(booking, monkeypatch):
+    from services import kye_api
+    c, _, path, form, data, key, calls = booking
+
+    def reply(self, method, payload):
+        item = dict(orderId=payload['orderInfos'][0]['orderId'])
+        calls.append(item)
+        return dict(failure=[item]) if len(calls) == 1 else dict(success=[dict(item, waybillNumber='KY999888777')])
+
+    monkeypatch.setattr(kye_api._Client, '_call', reply)
+    assert c.post(path, json=form).json['data']['state'] == '下单失败'
+    with w.app.app_context():
+        form['version'] = w.db.session.get(w.SalesShipment, key).version
+    assert c.post(path, json=form).json['data']['state'] == '已下单'
+    assert c.get(TRACK + '?receipt=pending').text.count('已签回 0/1') == 1
+    with w.app.app_context():
+        data.update(id=key, version=w.db.session.get(w.SalesShipment, key).version, waybill='KY999888777')
+    data['notes'][0]['returned_on'] = data['shipped_on']
+    assert c.post(URL + '/save', json=data).status_code == 200
+    assert c.get(TRACK + '?receipt=returned').text.count('已签回 1/1') == 1
+    assert c.get(TRACK).text.count('已签回 1/1') == 1
+    assert calls[0]['orderId'] in c.get(TRACK).text
+
+
+def test_bill_preview_without_page_total(booking, monkeypatch):
+    from services import kye_api
+    c = booking[0]
+    bill = 'KY111222333'
+
+    def send(self, method, payload, **kw):
+        row = dict(waybillNumber=bill, operateEndTime='2026-12-20 11:00:00', receivableAmount='85.00')
+        if method.endswith('queryPublicRoute'):
+            return dict(esWaybill=[dict(waybillNumber=bill, exteriorRouteList=[])])
+        if method.endswith('reconciliation'):
+            return dict(rowTotal=1, esWaybills=[row])
+        return dict(rowTotal=1, pageTotal=1, esWaybills=[row])
+
+    monkeypatch.setattr(kye_api._Client, '_call', send)
+    result = c.post(URL + '/kye', json=dict(action='lookup', waybill=bill)).json['data']
+    preview = c.post(URL + '/kye', json=dict(action='bill', waybill=bill)).json['data']
+    assert preview['amount'] == '85.00'
+    assert result.get('preview_amount') == preview['amount'] and 'freight' not in result
+
+
+@pytest.mark.parametrize('label', ['CUSTOMER_CODE', 'APP_KEY', 'PLATFORM_FLAG', 'ENV'])
+def test_scope_change(booking, monkeypatch, label):
+    c = booking[0]
+    bind, body, _ = _dispatch_info(c, booking)
+    monkeypatch.setenv('WMS_KYE_' + label, 'production' if label == 'ENV' else 'other')
+    if label == 'ENV':
+        monkeypatch.setenv('WMS_KYE_ORDER_ENV', 'production')
+    assert c.post(CONTACTS, json=dict(side='receive', action='history')).json['data']['total'] == 0
+    assert c.get(SEND + '?repeat=' + body['order_no']).status_code == 404
+    assert bind not in c.get(TRACK).text
+    assert c.post(bind, json=body).status_code == 409
+    assert c.post(URL + '/kye', json=dict(action='lookup', waybill='KY1234567890')).status_code == 409
+    assert len(booking[-1]) == 1
+
+
+def test_parse_company_before_name():
+    subprocess.run(['node', '-e', r"""
+global.window={};
+require('./app/static/js/pages/kye-input.js');
+const parse=window.kyeInput.parse, assert=require('node:assert/strict');
+const address='广东省测试市甲区合成路8号';
+assert.deepEqual(parse('示例科技 '+address+' 王小明 13800000001'),
+ {company:'示例科技',person:'王小明',address,phone:'13800000001'});
+assert.equal(parse('张三 李四 '+address+' 13800000001').person,'');
+assert.equal(parse('王小明 '+address+' 13800000001 13800000002'),null);
+"""], check=True)
+
+
+def test_finish(booking, monkeypatch):
+    """外部仅一次，落盘第一次失败允许本地重试，重复成功响应不加版本。"""
+    from services import kye_booking
+    from sqlalchemy.exc import SQLAlchemyError
+    c, _, path, form, _, key, calls = booking
+    commit = w.db.session.commit
+    failures = []
+
+    def flaky():
+        if calls and not failures:
+            failures.append(1)
+            raise SQLAlchemyError('synthetic')
+        commit()
+
+    monkeypatch.setattr(w.db.session, 'commit', flaky)
+    assert c.post(path, json=form).json['data']['state'] == '已下单'
+    assert len(calls) == len(failures) == 1
+    with w.app.app_context():
+        row = w.db.session.get(w.SalesShipment, key)
+        order = row.bookings[0]
+        version = row.version
+        assert kye_booking._finish(order, row, '已下单', row.waybill, ['跨越速运'], version) == '已下单'
+        assert row.version == version
+        assert kye_booking._finish(order, row, '已下单', 'KY999000011', ['跨越速运'], version) == '单号冲突'
+        assert order.details['_response']['bill'] == 'KY999000011'
+        assert order.waybill == row.waybill == 'KY1234567890'
+        for number in (row.waybill, 'KY999000011'):
+            assert kye_booking._blocked_bill(number)
+            assert kye_booking._bill_taken(number, ['跨越速运'])
+
+
+def test_recoverable(booking, monkeypatch):
+    from services import kye_api
+    c, _, path, form, _, key, calls = booking
+    def interrupted(self, method, payload):
+        calls.append(payload)
+        raise kye_api.KyeTimeout('test')
+
+    monkeypatch.setattr(kye_api._Client, '_call', interrupted)
+    assert c.post(path, json=form).json['data']['state'] == '结果待核'
+    with w.app.app_context():
+        row = w.db.session.get(w.SalesShipment, key)
+        order = row.bookings[0]
+        order.state = '发送中'
+        url = f'{URL}/kye/verify/booking/{order.id}'
+        proof = dict(state=order.state, order_no=order.order_no, confirm=True,
+                     outcome='rejected', evidence='service')
+        w.db.session.commit()
+    assert c.post(url, json=proof).status_code == 409
+    with w.app.app_context():
+        order = w.db.session.get(w.SalesShipment, key).bookings[0]
+        order.created_at -= timedelta(minutes=6)
+        w.db.session.commit()
+    assert c.post(url, json=dict(proof, evidence='timeout')).status_code == 400
+    assert c.post(url, json=proof).status_code == 200
+    assert c.post(url, json=proof).status_code == 409
+    with w.app.app_context():
+        row = w.db.session.get(w.SalesShipment, key)
+        assert row.bookings[0].state == '下单失败' and not row.bookings[0].active
+        assert row.bookings[0].details['_evidence'] == 'service'
+        assert not row.waybill
+    assert len(calls) == 1
+
+
+def test_same_scope(booking):
+    from models import KyeDispatch
+    c = booking[0]
+    bind, body, _ = _dispatch_info(c, booking)
+    with w.app.app_context():
+        parcel = KyeDispatch.query.one()
+        parcel.details = {k:v for k,v in parcel.details.items() if k != '_scope'}
+        w.db.session.commit()
+    assert c.post(bind, json=dict(body, preview=True)).status_code == 409
+    assert c.get(SEND + '?repeat=' + body['order_no']).status_code == 404
+    assert body['order_no'] not in c.get(TRACK).text
+    for action in ('lookup', 'bill', 'receipt', 'paper'):
+        assert c.post(URL + '/kye', json=dict(action=action, waybill='KY1234567890')).status_code == 409
+    assert len(booking[-1]) == 1
+
+
+def test_local_details(booking, monkeypatch):
+    """已打开页面切换应用后不可用原资料下单。"""
+    c, _, path, form, _, key, calls = booking
+    account = BeautifulSoup(c.get(SEND).data, 'html.parser').select_one('#kyeBooking')['data-account']
+    assert len(account) == 64 and 'fixture' not in account
+    monkeypatch.setenv('WMS_KYE_APP_KEY', 'different')
+    assert c.post(path, json=dict(form, account=account)).status_code == 400
+    assert not calls
+    monkeypatch.setenv('WMS_KYE_APP_KEY', 'fixture')
+    assert c.post(path, json=dict(form, account=account)).status_code == 200
+    with w.app.app_context():
+        record = w.db.session.get(w.SalesShipment, key).bookings[0]
+        assert record.details['_scope'] == account
+        assert 'paymentCustomer' not in record.details
+        assert '_scope' not in calls[0]['orderInfos'][0]
+
+
+def test_matches_bill(booking, monkeypatch):
+    from services import kye_booking, kye_api
+    from models import KyeBooking
+    c, _, path, form, _, _, _ = booking
+    monkeypatch.setattr(kye_api._Client, '_call', _pending)
+    assert c.post(path, json=form).json['data']['state'] == '待确认'
+    with w.app.app_context():
+        assert KyeBooking.query.filter(kye_booking._matches_bill(KyeBooking, 'KY888111222')).count() == 1
+        assert not KyeBooking.query.filter(kye_booking._matches_bill(KyeBooking, 'KY888111223')).first()
+
+
+def test_bill_taken(booking, monkeypatch):
+    from services import kye_booking, kye_api
+    c = booking[0]
+    monkeypatch.setattr(kye_api._Client, '_call', _pending)
+    _, body, _ = _dispatch_info(c, booking)
+    with w.app.app_context():
+        assert kye_booking._bill_taken('KY888111222', ['跨越速运'])
+        assert not kye_booking._bill_taken('KY888111222', ['跨越速运'], order_no=body['order_no'])
+
+
+def test_blocked_bill(booking, monkeypatch):
+    from services import kye_booking
+    c = booking[0]
+    _dispatch_info(c, booking)
+    with w.app.app_context():
+        assert not kye_booking._blocked_bill('KY1234567890')
+        monkeypatch.setenv('WMS_KYE_PLATFORM_FLAG', 'changed')
+        assert kye_booking._blocked_bill('KY1234567890')
+
+
+def test_single_booking_attempt(monkeypatch):
+    from services import kye_api
+    for k in ('APP_KEY', 'APP_SECRET', 'CUSTOMER_CODE', 'PLATFORM_FLAG'):
+        monkeypatch.setenv('WMS_KYE_' + k, 'fixture')
+    monkeypatch.setenv('WMS_KYE_ENV', 'sandbox')
+    monkeypatch.setattr(kye_api._Client, '_token', lambda *a: 'fixture')
+    calls = []
+
+    def reply(path, headers, body, limit):
+        calls.append(headers['method'])
+        return dict(code='6000' if len(calls) == 1 else '10107', message='sensitive')
+
+    monkeypatch.setattr(kye_api, '_post', reply)
+    with pytest.raises(kye_api.KyeError):
+        kye_api._Client()._call('open.api.openCommon.batchOrder', {})
+    assert calls == ['open.api.openCommon.batchOrder']
+    with pytest.raises(kye_api.KyeError, match='reconciliation V1.1.*10107') as info:
+        kye_api.query_kye_bill('KY111222333')
+    assert 'sensitive' not in str(info.value)
+
+
+def test_blocked_bills(booking):
+    from models import KyeWaybill
+    from services import kye_booking, kye_enterprise
+    with w.app.app_context():
+        scope = kye_enterprise._settings()[0]
+        current, shared, other = 'KY999000005', 'KY999000006', 'KY999000007'
+        for key, number in [(scope, current), (scope, shared), ('other', shared), ('other', other)]:
+            w.db.session.add(KyeWaybill(waybill=number, scope=key, pickup=datetime.now(), sender='测试',
+                recipient='合成', origin='测试', destination='合成', phone='', channel='10', transport=''))
+        w.db.session.commit()
+        assert kye_booking._blocked_bills([current, shared, other]) == {other}
+
+
+def test_original_customer_after_previous_binding(booking):
+    from models import KyeDispatch, KyeBooking
+    c, _, _, _, _, key, _ = booking
+    _, body, req = _dispatch_info(c, booking)
+    with w.app.app_context():
+        parcel = KyeDispatch.query.one()
+        row = w.db.session.get(w.SalesShipment, key)
+        parcel.shipment_id = key
+        row.waybill = parcel.waybill
+        w.db.session.add(KyeBooking(shipment_id=key, order_no=parcel.order_no, waybill=parcel.waybill,
+            active=True, environment=parcel.environment, operator_id=parcel.operator_id,
+            state=parcel.state, details=parcel.details))
+        w.db.session.commit()
+    page = BeautifulSoup(c.get(TRACK, query_string=dict(q=req['customer'])).data, 'html.parser')
+    assert len(page.select('#localOrders [data-track]')) == 1
+    assert body['customer'] in page.select_one('#localOrders tbody').text
+
+
+@pytest.mark.parametrize('code', ['10010', '10107', '10108'])
+def test_business_code(booking, monkeypatch, code):
+    from services import kye_api
+    c = booking[0]
+
+    def refused(*args, **kwargs):
+        raise kye_api.KyePermissionError(code + ' sensitive')
+
+    monkeypatch.setattr(kye_api._Client, '_call', refused)
+    today = str(datetime.now().date())
+    result = c.post(URL + '/kye/bills', json=dict(start=today, end=today))
+    assert result.status_code == 502 and code in result.json['msg']
+    assert 'reconciliation V1.1' in result.json['msg'] and 'sensitive' not in result.text

@@ -1,16 +1,18 @@
 """一趟发货只预约一次普通速运。调用前提交占位，网络异常不得自动重发。"""
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from db import db
-from models import KyeBooking, KyeDispatch, OperationLog, OutOrder, SalesShipment
-from services import kye_api, runtime_status
+from models import KyeBooking, KyeDispatch, KyeWaybill, OperationLog, OutOrder, SalesShipment
+from services import kye_api, kye_enterprise, runtime_status
 
 
 SERVICES = {10: '当天达', 20: '次日达', 30: '隔日达', 40: '陆运件', 50: '同城次日',
@@ -21,6 +23,7 @@ class BookingInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, allow_inf_nan=False)
     version: int = Field(gt=0, strict=True)
     environment: Literal['sandbox', 'production']
+    account: str = Field('', pattern=r'^(?:[0-9a-f]{64})?$')
     confirm: bool = Field(strict=True)
     sender: str = Field(min_length=1, max_length=50)
     sender_phone: str = Field(min_length=6, max_length=40)
@@ -72,6 +75,8 @@ def _party(person, address, phone):
 
 
 def _payload(row, data, client, order_id):
+    if data.account and data.account != kye_enterprise._scope(client):
+        raise ValueError('跨越应用或企业已切换，请刷新并重新核对寄件资料')
     if not data.confirm or data.service not in SERVICES:
         raise ValueError('请选择服务方式并确认预约上门')
     if datetime.fromisoformat(data.pickup) <= datetime.now():
@@ -145,6 +150,8 @@ def _outcome(result, order_id):
     bill = item.get('waybillNumber')
     if key == 'failure':
         return unknown if bill else ('下单失败', None)
+    if key == 'unconfirm' and not bill:
+        return '待确认', None
     if not isinstance(bill, str) or not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill):
         return unknown
     return ('已下单' if key == 'success' else '待确认', bill)
@@ -165,16 +172,132 @@ def _submit_order(client, payload):
     return _outcome(result, item['orderId'])
 
 
+SENDING = '发送中'
+PENDING = ('结果待核', '待确认')
+EFFECTIVE = ('已下单', '人工核实')
+
+
+def _local_details(client, payload):
+    # 元数据仅保存在本地副本，不进入跨越请求。历史缺失时不推测归属。
+    details = payload['orderInfos'][0].copy()
+    details.pop('paymentCustomer', None)
+    details['_scope'] = kye_enterprise._scope(client)
+    return details
+
+
+def _same_scope(order):
+    scope, env, _ = kye_enterprise._settings()
+    return bool(scope and order.environment == env and order.details.get('_scope') == scope)
+
+
+def _recoverable(order):
+    return order.state in PENDING or (
+        order.state == SENDING and order.created_at <= datetime.now() - timedelta(minutes=5))
+
+
+def _matches_bill(model, bill):
+    return db.or_(db.func.upper(db.func.trim(model.waybill)) == bill,
+                  db.and_(model.state == '单号冲突', model.details['_response']['bill'].as_string() == bill))
+
+
+def _bill_taken(bill, carriers, *, shipment_id=None, order_no=None):
+    """须在取得写锁后复查。绑定产生的两条预约记录属于同一订单。"""
+    sales = SalesShipment.query.filter(SalesShipment.carrier.in_(carriers),
+        db.func.upper(db.func.trim(SalesShipment.waybill)) == bill)
+    if shipment_id is not None:
+        sales = sales.filter(SalesShipment.id != shipment_id)
+    if sales.first():
+        return True
+    for model in (KyeBooking, KyeDispatch):
+        q = model.query.filter(model.state != '下单失败', _matches_bill(model, bill))
+        if order_no:
+            q = q.filter(model.order_no != order_no)
+        if q.first():
+            return True
+    return False
+
+
+def _blocked_bills(bills):
+    """其他范围的快照不替代当前范围的同号快照。预约冲突不能靠快照解除。"""
+    if not bills:
+        return set()
+    scope, env, _ = kye_enterprise._settings()
+    snapshots = db.session.query(KyeWaybill.waybill, KyeWaybill.scope).filter(
+        KyeWaybill.waybill.in_(bills)).all()
+    blocked = {bill for bill, _ in snapshots} - {bill for bill, owner in snapshots if owner == scope}
+    for model in (KyeBooking, KyeDispatch):
+        candidate = db.func.upper(db.func.trim(model.waybill))
+        returned = model.details['_response']['bill'].as_string()
+        for order in model.query.filter(model.state != '下单失败', db.or_(
+                candidate.in_(bills), db.and_(model.state == '单号冲突', returned.in_(bills)))):
+            if (not scope or order.environment != env or order.details.get('_scope') != scope
+                    or order.state == '单号冲突'):
+                if order.waybill:
+                    blocked.add(order.waybill.strip().upper())
+                if order.state == '单号冲突':
+                    blocked.add(order.details.get('_response', {}).get('bill'))
+    return blocked.intersection(bills)
+
+
+def _blocked_bill(bill):
+    return bill in _blocked_bills([bill])
+
+
+def _finish(order, row, state, bill, carriers, version=None):
+    model, order_id, number = type(order), order.id, order.order_no
+    # 只重试本地落盘，绝不重发物流请求。
+    for attempt in range(2):
+        try:
+            locked = model.query.filter_by(id=order_id, order_no=number).update(
+                {model.state: model.state}, synchronize_session=False)
+            if locked != 1:
+                raise ValueError('原预约已变更，请按客户订单号核对')
+            db.session.refresh(order)
+            if row:
+                db.session.refresh(row)
+            if ((order.waybill == bill and (order.state == state or (
+                    order.state in EFFECTIVE and state == '已下单'))) or (
+                    order.state == '单号冲突' and order.details.get('_response') == dict(state=state, bill=bill))):
+                db.session.rollback()
+                return order.state
+            unchanged = order.state == SENDING and (not row or (
+                order.active and row.version == version and not row.waybill))
+            conflict = bill and _bill_taken(bill, carriers, shipment_id=row.id if row else None, order_no=number)
+            if not unchanged or conflict:
+                # 迟到响应、人工补录和已占用单号不能互相覆盖。
+                order.details = dict(order.details, _response=dict(state=state, bill=bill),
+                                     _previous=dict(state=order.state, bill=order.waybill))
+                order.state = '单号冲突'
+                if row and not KyeBooking.query.filter_by(shipment_id=row.id, active=True).first():
+                    order.active = True
+                if bill and not order.waybill and (row or not KyeDispatch.query.filter_by(waybill=bill).first()):
+                    order.waybill = bill
+            else:
+                order.state, order.waybill = state, bill
+                if row and state == '已下单':
+                    row.waybill, row.operator_id = bill, order.operator_id
+                if row and state == '下单失败':
+                    order.active = None
+            if row:
+                row.version += 1
+                _log(row, order, order.operator_id)
+            db.session.commit()
+            return order.state
+        except SQLAlchemyError:
+            db.session.rollback()
+            if attempt:
+                raise
+
+
 def book_dispatch(data, user_id, carriers):
     client = kye_api._Client()
     if not client.flag or client.env != data.environment:
         raise ValueError('请核对跨越平台标识和下单环境')
     order_id = uuid4().hex
     payload = _payload(None, data, client, order_id)
-    details = payload['orderInfos'][0].copy()
-    details.pop('paymentCustomer', None)
+    details = _local_details(client, payload)
     parcel = KyeDispatch(order_no=order_id, request_key=data.key, customer=data.customer,
-                         state='结果待核', environment=client.env, operator_id=user_id, details=details)
+                         state=SENDING, environment=client.env, operator_id=user_id, details=details)
     db.session.add(parcel)
     db.session.flush()
     if SalesShipment.query.filter_by(request_key=data.key).first():
@@ -183,14 +306,7 @@ def book_dispatch(data, user_id, carriers):
                                 operation_type='跨越下单', operation_content=f'独立寄件 {order_id}'))
     db.session.commit()
     state, bill = _submit_order(client, payload)
-    if state != '结果待核':
-        parcel.state, parcel.waybill = state, bill
-        db.session.flush()
-        if bill and SalesShipment.query.filter(SalesShipment.carrier.in_(carriers),
-                db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first():
-            db.session.rollback()
-            return parcel
-        db.session.commit()
+    _finish(parcel, None, state, bill, carriers)
     return parcel
 
 
@@ -200,10 +316,8 @@ def book_shipment(row, data, user_id, carriers):
         raise ValueError('请核对跨越平台标识和下单环境')
     order_id = uuid4().hex
     payload = _payload(row, data, client, order_id)
-    booking = KyeBooking(shipment_id=row.id, order_no=order_id, state='结果待核', active=True,
-                         environment=client.env, operator_id=user_id, details=payload['orderInfos'][0].copy())
-    # 不在业务表保存客户账号、平台标识或鉴权信息。
-    booking.details.pop('paymentCustomer', None)
+    booking = KyeBooking(shipment_id=row.id, order_no=order_id, state=SENDING, active=True,
+                         environment=client.env, operator_id=user_id, details=_local_details(client, payload))
     row.version += 1
     db.session.flush()
     ids = [n.source_id for n in row.notes if n.source_id]
@@ -214,30 +328,7 @@ def book_shipment(row, data, user_id, carriers):
             raise ValueError('原送货单已发生变化，请重新核对')
     db.session.add(booking)
     _log(row, booking, user_id)
+    version = row.version
     db.session.commit()
     state, bill = _submit_order(client, payload)
-    if state == '结果待核':
-        return state
-    # 网络调用期间不持有数据库锁。旧页提交和重复请求均由整单版本、唯一占位拦截。
-    db.session.refresh(row)
-    db.session.refresh(booking)
-    if booking.state != '结果待核' or row.waybill:
-        return booking.state
-    row.version += 1
-    db.session.flush()
-    if state == '已下单':
-        duplicate = SalesShipment.query.filter(
-            SalesShipment.id != row.id, SalesShipment.carrier.in_(carriers),
-            db.func.upper(db.func.trim(SalesShipment.waybill)) == bill).first()
-        if duplicate or KyeDispatch.query.filter_by(waybill=bill).first():
-            state = '结果待核'
-        else:
-            row.waybill = bill
-            row.operator_id = user_id
-    booking.state = state
-    booking.waybill = bill
-    if state == '下单失败':
-        booking.active = None
-    _log(row, booking, user_id)
-    db.session.commit()
-    return state
+    return _finish(booking, row, state, bill, carriers, version)

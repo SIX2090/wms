@@ -66,8 +66,8 @@ def sync_kye_waybills(start, end):
             rows = _fetch(client, start, end)
             error = ''
         except kye_api.KyePermissionError as exc:
-            code = '10108' if '10108' in str(exc) else '10010'
-            error = f'跨越权限不足（{code}），请核对应用、客户编码与运单渠道授权'
+            code = exc.business_code
+            error = f'queryWaybillInfo V1.0 查询未成功（{code}），请核对应用、客户编码与运单渠道授权'
         except kye_api.KyeError:
             error = '跨越未返回完整的运单列表，请稍后重试或缩短日期范围'
         if runtime_status.external_operations_paused() or _settings()[0] != scope:
