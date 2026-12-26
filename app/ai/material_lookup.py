@@ -303,3 +303,16 @@ def _ai_intent_material_params(message, intent, intent_payload):
             else:
                 keyword = cleaned_kw
     return params, keyword
+
+
+def _materials_sharing_name(name):
+    """同名物料全集（流水聚合展示用，非判重口径）。
+
+    FIX-2026-10-11：从 _ai_flow_query_response 抽出具名收敛——同名多规格
+    聚合（FIX-2026-10-10-F2）按 Material.name 精确相等取同名物料集。
+    判重/查重请用 find_material_by_name_spec_brand()（含去空格、大小写
+    归一与品牌维度）；本函数刻意保持精确 ==（展示聚合语义，不做归一），
+    两者用途不同，均已登记 tests/test_material_dedupe_name_spec_brand.py
+    的 ALLOWED 白名单。
+    """
+    return Material.query.filter(Material.name == name).all()

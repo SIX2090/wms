@@ -6962,18 +6962,7 @@ from ai.analysis.discrepancy_answers import (
     _ai_inventory_discrepancy_response,
 )
 
-def _materials_sharing_name(name):
-    """同名物料全集（流水聚合展示用，非判重口径）。
-
-    FIX-2026-10-11：从 _ai_flow_query_response 抽出具名收敛——同名多规格
-    聚合（FIX-2026-10-10-F2）按 Material.name 精确相等取同名物料集。
-    判重/查重请用 find_material_by_name_spec_brand()（含去空格、大小写
-    归一与品牌维度）；本函数刻意保持精确 ==（展示聚合语义，不做归一），
-    两者用途不同，均已登记 tests/test_material_dedupe_name_spec_brand.py
-    的 ALLOWED 白名单。
-    """
-    return Material.query.filter(Material.name == name).all()
-
+from ai.material_lookup import _materials_sharing_name
 
 # 沿用旧提示词入口，模型与权限仍由请求侧选择。
 from ai.inventory_replies import _build_stock_query_llm_prompt, movement_reply, stock_reply
@@ -7411,9 +7400,7 @@ from ai.analysis.consumption import (
 )
 
 
-def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
-    return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
-
+from ai.analysis.consumption import _ai_replenishment_out_qty_by_material
 
 def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=False, warehouse=None):
     """兼容适配层：老页面 /ai/replenishment 与 insights 卡片共用。

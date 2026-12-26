@@ -126,3 +126,7 @@ def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
         if qty > STOCK_COMPARE_EPSILON:
             result[mid] = qty
     return result
+
+
+def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
+    return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
