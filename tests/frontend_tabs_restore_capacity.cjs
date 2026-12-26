@@ -106,6 +106,31 @@ function checkDocumentWorkspace(){
    return env;
  }
  const {tabs,nodes,ctx}=runtime();
+ const menu = ctx.window.WmsWorkspace;
+ assert.equal(menu.menuUrl('/in_order/add?type=product'),'/in_order?type=product_in');
+ assert.equal(menu.menuUrl('/in_order/add'),'/in_order?type=purchase_in');
+ assert.equal(menu.menuUrl('/out_order/add'),'/out_order?type=requisition');
+ const calls=[];
+ const work=makeRuntime({});work.ctx.location=work.ctx.window.location;
+ work.ctx.document.addEventListener=()=>{};
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-workspace.js'),'utf8'),work.ctx);
+ work.tabs.open('/in_order/7','原单');
+ const frameForMenu=work.tabs.getActiveFrame();
+ const child=work.ctx.window.WmsWorkspace;
+ work.ctx.location.pathname='/in_order/7';
+ work.ctx.location.href='https://wms.fixture/in_order/7?type=purchase_in';
+ work.nodes.wmsDocumentPage={dataset:{kind:'产品入库'}};
+ work.ctx.window.WmsDocumentBrowse={key:'in_order'};
+ frameForMenu.contentWindow={WmsWorkspace:{...child,open:url=>calls.push(url)}};
+ work.tabs.open('/in_order?type=product_in','产品入库','menu');
+ assert.deepStrictEqual(calls,[]);
+ for(const url of ['/in_order?type=purchase_in','/in_order?type=other_in','/in_order?type=sales_return'])
+   work.tabs.open(url,'业务切换','menu');
+ work.tabs.open('/in_order/add?type=product','明确新增');
+ work.tabs.open('/in_order?type=product_in','明确查找');
+ work.tabs.open('/in_order/11','原单');
+ assert.deepStrictEqual(calls,['/in_order?type=purchase_in','/in_order?type=other_in','/in_order?type=sales_return',
+   '/in_order/add?type=product','/in_order?type=product_in','/in_order/11']);
  tabs.open('/transfer','调拨');
  const frame=tabs.getActiveFrame(), turns=[];
  frame.contentWindow={WmsWorkspace:{open:url=>turns.push(url)}};

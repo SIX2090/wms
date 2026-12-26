@@ -511,7 +511,7 @@
                             {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance'] %}
                             <a class="flyout-link" href="/sales/quotes"><i class="bi bi-file-earmark-text"></i> 销售报价单</a>
                             {% endif %}
-                            <a class="flyout-link" href="/sales/add"><i class="bi bi-plus-square"></i> 新建销售订单</a>
+                            <a class="flyout-link" href="/sales/add" data-document-new><i class="bi bi-plus-square"></i> 新建销售订单</a>
                             <a class="flyout-link" href="/sales/outbound_selection"><i class="bi bi-receipt"></i> 销售单</a>
                             {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance'] %}
                             <a class="flyout-link" href="/sales/shipments"><i class="bi bi-truck"></i> 发货信息</a>
@@ -521,7 +521,7 @@
                             <a class="flyout-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 查件</a>
                             {% endif %}
                             {% if current_user.role in ['admin', 'warehouse'] %}
-                            <a class="flyout-link" href="{{ url_for('sales_return_new') }}"><i class="bi bi-box-arrow-in-down"></i> 新建销售退货</a>
+                            <a class="flyout-link" href="{{ url_for('sales_return_new') }}" data-document-new><i class="bi bi-box-arrow-in-down"></i> 新建销售退货</a>
                             <a class="flyout-link" href="/after_sale_out/add"><i class="bi bi-arrow-return-left"></i> 售后出库</a>
                             {% endif %}
                         </div>

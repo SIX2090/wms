@@ -41,6 +41,31 @@
         return list + url.search;
     }
 
+    // A sidebar action is distinct from a search, a document URL or a linked task.
+    // Use the mounted sheet's kind, never the detail URL's (possibly stale) type.
+    const movements = {
+        in_order:{purchase_in:'采购入库', product_in:'产品入库', other_in:'其他入库', sales_return:'销售退货入库'},
+        out_order:{requisition:'领料单', other_out:'其他出库', sale:'销售出库', purchase_return:'采购退货出库'}
+    };
+    function keepsMenu(raw) {
+        const sheet = document.getElementById('wmsDocumentPage');
+        const key = window.WmsDocumentBrowse?.key;
+        if (!sheet || !key || match(raw) !== key) return false;
+        const url = new URL(raw,location.origin);
+        if (url.hash || [...url.searchParams.keys()].some(name=>name !== 'type')) return false;
+        if (!movements[key]) {
+            const list = {sales_quote:'/sales/quotes', sales_shipment:'/sales/shipments',
+                opening_stock:'/opening_stock/list'}[key] || '/' + key;
+            return !url.search && url.pathname === list && !location.pathname.includes('/kye/');
+        }
+        let kind = sheet.dataset.kind || document.querySelector('#materialTable,#itemTable')?.dataset.businessType ||
+            document.querySelector('[name="business_type"]')?.value;
+        if (['Android扫码出库','生产出库','requisition'].includes(kind)) kind = '领料单';
+        const other = url.pathname === '/other_' + key;
+        const type = other ? (key === 'in_order' ? 'other_in' : 'other_out') : url.searchParams.get('type');
+        return !!kind && (other || url.pathname === '/' + key) && movements[key][type] === kind;
+    }
+
     const trail = [];
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
     function snapshot() {
@@ -128,7 +153,7 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,menuUrl,open,turn,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,menuUrl,keepsMenu,open,turn,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }

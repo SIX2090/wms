@@ -403,8 +403,9 @@ function enableMultiOpenMenus() {
             if (window.WmsTabs && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 event.preventDefault();
                 const workspace = window.WmsWorkspace;
-                const dest = workspace?.match(href) && !/新增|新建/.test(link.textContent) ? workspace.menuUrl(href) : href;
-                window.WmsTabs.open(dest, link.textContent.trim());
+                const menu = workspace?.match(href) && !link.hasAttribute('data-document-new');
+                window.WmsTabs.open(menu ? workspace.menuUrl(href) : href,
+                    link.textContent.trim(), menu ? 'menu' : undefined);
                 return;
             }
             if (event.ctrlKey || event.metaKey) {
@@ -626,7 +627,7 @@ window.WmsTabs = (function() {
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
 
-    function open(url, title) {
+    function open(url, title, intent) {
         const tabBar = document.getElementById('tabBar');
         const frameWrap = document.getElementById('tabFrameWrap');
         if (!tabBar || !frameWrap) {
@@ -640,10 +641,11 @@ window.WmsTabs = (function() {
             const sheet = Array.from(tabs.values()).find(tab => workspace.match(tab.url));
             if (sheet) {
                 activate(sheet.key);
-                if (sheet.url === normalizedUrl) return;
+                if (sheet.url === normalizedUrl) { delete sheet.pendingUrl; return; }
                 const child = sheet.frame.contentWindow?.WmsWorkspace;
-                if (child) child.open(normalizedUrl,'menu');
-                else sheet.pendingUrl = normalizedUrl;
+                if (child) {
+                    if (intent !== 'menu' || !child.keepsMenu?.(normalizedUrl)) child.open(normalizedUrl,'menu');
+                } else sheet.pendingUrl = {url:normalizedUrl,intent};
                 return;
             }
         }
@@ -728,7 +730,10 @@ window.WmsTabs = (function() {
                 if (tab.pendingUrl && frame.contentWindow?.WmsWorkspace) {
                     const pendingUrl = tab.pendingUrl;
                     delete tab.pendingUrl;
-                    frame.contentWindow.WmsWorkspace.open(pendingUrl,'menu');
+                    const child = frame.contentWindow.WmsWorkspace;
+                    if (pendingUrl.intent !== 'menu' || !child.keepsMenu?.(pendingUrl.url)) {
+                        child.open(pendingUrl.url,'menu');
+                    }
                 }
                 tab.dirty = false;
                 if (frameTitle) {
@@ -865,8 +870,8 @@ window.WmsTabs = (function() {
 
     // 拦截 open 让每次新开 tab 重新绑定
     const _origOpen = open;
-    function openWithCtx(url, title) {
-        _origOpen(url, title);
+    function openWithCtx(url, title, intent) {
+        _origOpen(url, title, intent);
         setTimeout(bindContextMenu, 0);
     }
 
