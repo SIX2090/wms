@@ -27,6 +27,19 @@ def test_outbound_remark_follows_contract_in_optional_details():
     assert details.index('contractNo = uiState.contractNo') < details.index('remark = uiState.outboundRemark')
 
 
+def test_inbound_and_outbound_print_only_on_manual_action():
+    screens = source('ui/screens/ScanScreens.kt')
+    for name in ('InboundScreen', 'OutboundScreen'):
+        screen = screens.split('fun ' + name + '(', 1)[1].split('\n}', 1)[0]
+        assert 'PrintConfirmationDialog(' not in screen, name
+        assert 'submittedPrint = uiState.submittedPrint' in screen, name
+        assert 'onPrintOrder = { viewModel.printSubmittedOrder() }' in screen, name
+        assert screen.count('printSubmittedOrder(') == 1, name
+    base = source('ui/screens/ScanScreenBase.kt')
+    assert 'onClick = { onPrintOrder?.invoke() }' in base
+    assert '提交成功' in base and 'info.orderNo' in base
+
+
 def test_outbound_note_roundtrips_through_entry_draft_and_wire_body():
     vm = source('ui/viewmodel/scan/ScanViewModel.kt')
     screen = source('ui/screens/ScanScreens.kt').split('fun OutboundScreen(', 1)[1].split('fun StockQueryScreen(', 1)[0]

@@ -65,7 +65,6 @@ import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.scan.OutboundQrSessionState
 import com.factory.wms.ui.viewmodel.scan.ScanViewModel
-import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
 import com.factory.wms.util.formatQuantity
 import com.factory.wms.util.unitSummary
 import com.factory.wms.util.ScanFeedback
@@ -100,7 +99,6 @@ fun InboundScreen(
     var showEmployeeDialog by remember { mutableStateOf(false) }
     var manualCode by rememberSaveable { mutableStateOf("") }
     var manualQty by rememberSaveable { mutableStateOf("1") }
-    var acknowledgedPrintTargetId by remember { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -365,20 +363,6 @@ fun InboundScreen(
         }
     )
 
-    uiState.submittedPrint?.let { printInfo ->
-        if (acknowledgedPrintTargetId != printInfo.targetId) {
-            PrintConfirmationDialog(
-                info = printInfo,
-                loading = uiState.printLoading,
-                onPrint = {
-                    acknowledgedPrintTargetId = printInfo.targetId
-                    viewModel.printSubmittedOrder()
-                },
-                onLater = { acknowledgedPrintTargetId = printInfo.targetId }
-            )
-        }
-    }
-
     if (showWarehouseDialog) {
         WarehousePickerDialog(
             warehouses = uiState.warehouses,
@@ -573,7 +557,6 @@ fun OutboundScreen(
     var showDirectFallbackDialog by remember { mutableStateOf(false) }
     var manualCode by rememberSaveable { mutableStateOf("") }
     var manualQty by rememberSaveable { mutableStateOf("1") }
-    var acknowledgedPrintTargetId by remember { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -859,20 +842,6 @@ fun OutboundScreen(
         }
     )
 
-    uiState.submittedPrint?.let { printInfo ->
-        if (acknowledgedPrintTargetId != printInfo.targetId) {
-            PrintConfirmationDialog(
-                info = printInfo,
-                loading = uiState.printLoading,
-                onPrint = {
-                    acknowledgedPrintTargetId = printInfo.targetId
-                    viewModel.printSubmittedOrder()
-                },
-                onLater = { acknowledgedPrintTargetId = printInfo.targetId }
-            )
-        }
-    }
-
     if (showWarehouseDialog) {
         WarehousePickerDialog(
             warehouses = uiState.warehouses,
@@ -1052,7 +1021,7 @@ fun OutboundScreen(
     }
 }
 
-// 弹窗与辅助输入卡片已拆至同包 ScanDialogs.kt（OutboundDirectFallbackDialog / OutboundQrConfirmDialog / PrintConfirmationDialog / ContractInputCard / InboundRemarkCard / UnreadableDraftRecovery）
+// 弹窗与辅助输入卡片已拆至同包 ScanDialogs.kt（OutboundDirectFallbackDialog / OutboundQrConfirmDialog / InboundRemarkCard / UnreadableDraftRecovery）
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

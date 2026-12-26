@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import com.factory.wms.ui.components.wmsOutlinedTextFieldColors
 import com.factory.wms.ui.theme.*
 import com.factory.wms.ui.viewmodel.scan.OutboundQrSessionState
-import com.factory.wms.ui.viewmodel.scan.SubmittedPrintInfo
 
 @Composable
 internal fun OutboundDirectFallbackDialog(
@@ -225,58 +223,6 @@ internal fun OutboundQrConfirmDialog(
                 enabled = !session.isCancelling
             ) {
                 Text(if (session.isCancelling) "取消中..." else "取消并修改", color = Error)
-            }
-        }
-    )
-}
-
-@Composable
-internal fun PrintConfirmationDialog(
-    info: SubmittedPrintInfo,
-    loading: Boolean,
-    onPrint: () -> Unit,
-    onLater: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onLater,
-        shape = RoundedCornerShape(20.dp),
-        icon = {
-            Icon(
-                Icons.Outlined.Print,
-                null,
-                tint = Primary,
-                modifier = Modifier.size(30.dp)
-            )
-        },
-        title = { Text("已过账，单据已生成", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Text(
-                info.orderNo?.let { "单号：$it\n现在加入打印队列？" }
-                    ?: "现在加入打印队列？"
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onPrint,
-                enabled = !loading,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(Icons.Outlined.Print, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("打印单据")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onLater) {
-                Text("稍后打印")
             }
         }
     )
