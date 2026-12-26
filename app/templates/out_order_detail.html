@@ -780,11 +780,11 @@ function copyDetailMaterialRow(row) {
     target.querySelector('.material-qty-field').select();
 }
 
-var materialLookupTimer = null;
-var materialLookupToken = 0;
-var materialQuickResults = [];
-var materialQuickActiveIndex = -1;
-var activeMaterialInput = null;
+let materialLookupTimer = null;
+let materialLookupToken = 0;
+let materialQuickResults = [];
+let materialQuickActiveIndex = -1;
+let activeMaterialInput = null;
 
 function getMaterialQuickDropdown() {
     return activeMaterialInput

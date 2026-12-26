@@ -276,7 +276,8 @@ async function exercise(browser,fixture,migrated){
  }
  check(record.pageErrors.length===0,'Unexpected page script error');await context.close();
 }
-(async()=>{
+module.exports = {chromium, server, login, repo};
+if (require.main === module) (async()=>{
  let browser,fixture;
  try{
   const request=JSON.parse(fs.readFileSync('/opt/wms-ci-request.json','utf8'));

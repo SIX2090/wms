@@ -231,7 +231,8 @@ def main(argv=None):
         dockerfile = (source / 'scripts/ci-test.Dockerfile').read_text()
         (scratch / 'Dockerfile').write_text(dockerfile)
         iid = scratch / 'image-id'
-        browser = command == ['node', 'tests/material_browser_check.cjs']
+        browser = command in (['node', 'tests/material_browser_check.cjs'],
+                              ['node', 'tests/document_workspace_browser.cjs'])
         run(build_image_command(scratch, iid, browser))
         image = iid.read_text().strip()
         options = ['docker', 'create', '--label', LABEL + '=' + nonce,
