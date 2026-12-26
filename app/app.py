@@ -2366,6 +2366,9 @@ from core.settings import (  # noqa: E402
     location_required_on_save,
     material_code_editable,
     max_login_failures,
+    purchase_in_order_requires_order,
+    purchase_return_requires_order as _core_purchase_return_requires_order,
+    resolve_document_batch_no as _core_resolve_document_batch_no,
     purchase_order_to_in_order_enabled,
     purchase_over_receive_control_mode,
     purchase_receipt_strict_order,
@@ -2390,15 +2393,13 @@ def get_system_setting_float(key, default=0.0):
     return _core_get_system_setting_float(key, default, _getter=get_system_setting)
 
 
-# 以下 5 处保留薄函数定义以兼容直接 AST 抽源码/正则扫描 app/app.py 的历史契约测试。
+# 保留旧签名，调用时解析可替换的 app.get_system_setting_bool，规则归 core.settings。
 def resolve_document_batch_no(value, previous=None):
-    """停用时保留原行批号，拒绝新增或改写批号。"""
-    number = (value or '').strip() or None
-    if number == previous or get_system_setting_bool('batch_management_enabled'):
-        return number, None
-    if not number:
-        return previous, None
-    return None, '批次管理已停用，请清空批次号或先在系统设置中启用'
+    return _core_resolve_document_batch_no(value, previous, _get_bool=get_system_setting_bool)
+
+
+def purchase_return_requires_order():
+    return _core_purchase_return_requires_order(_get_bool=get_system_setting_bool)
 
 
 def inventory_alert_enabled():
@@ -2409,16 +2410,6 @@ def inventory_alert_enabled():
 def github_auto_update_enabled():
     """Whether startup should pull from GitHub. Default off (AI-DEPLOY-F01-FIX-01)."""
     return _core_github_auto_update_enabled()
-
-
-def purchase_in_order_requires_order():
-    # Permanent business rule: purchase orders are an optional receipt source.
-    return False
-
-
-def purchase_return_requires_order():
-    # P1-7 采购退货出库：默认必须关联来源采购入库单（配置 purchase_return_requires_order，默认 1）。
-    return get_system_setting_bool('purchase_return_requires_order', True)
 
 
 def price_dimension_enabled():

@@ -164,10 +164,10 @@ def get_system_setting_float(key, default=0.0, *, _getter=None):
         return default
 
 
-def resolve_document_batch_no(value, previous=None):
+def resolve_document_batch_no(value, previous=None, *, _get_bool=None):
     """停用时保留原行批号，拒绝新增或改写批号。"""
     number = (value or '').strip() or None
-    if number == previous or get_system_setting_bool('batch_management_enabled'):
+    if number == previous or (_get_bool or get_system_setting_bool)('batch_management_enabled'):
         return number, None
     if not number:
         return previous, None
@@ -232,9 +232,9 @@ def purchase_in_order_requires_order():
     return False
 
 
-def purchase_return_requires_order():
+def purchase_return_requires_order(*, _get_bool=None):
     # P1-7 采购退货出库：默认必须关联来源采购入库单（配置 purchase_return_requires_order，默认 1）。
-    return get_system_setting_bool('purchase_return_requires_order', True)
+    return (_get_bool or get_system_setting_bool)('purchase_return_requires_order', True)
 
 
 def sales_outbound_requires_order():

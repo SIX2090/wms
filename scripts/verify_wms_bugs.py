@@ -276,6 +276,7 @@ def check_mobile_archive_spec_wrap_source(content: str) -> tuple[bool, str]:
 def main() -> int:
     require_test_runtime()
     app_py = read_text("app/app.py")
+    settings_py = read_text("app/core/settings.py")
     message_extraction = read_text("app/ai/documents/message_extraction.py")
     opening_lines = read_text("app/services/opening_lines.py")
     job_routes = read_text("app/routes/ai_document_jobs.py")
@@ -408,8 +409,8 @@ def main() -> int:
     native_inbound_body = app_function_body("native_api_inbound")
     checks.append((
         "BUG-NEW-003",
-        "def purchase_in_order_requires_order():\n    # Permanent business rule" in app_py
-        and "return False" in function_body(app_py, "purchase_in_order_requires_order"),
+        "def purchase_in_order_requires_order():\n    # Permanent business rule" in settings_py
+        and "return False" in function_body(settings_py, "purchase_in_order_requires_order"),
         "采购入库允许不关联采购订单手工录入",
     ))
     # P2-3 批 5 收敛：库存写入改经唯一入口 apply_stock_delta，原「必须成对调

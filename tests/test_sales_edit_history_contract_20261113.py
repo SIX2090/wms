@@ -61,7 +61,7 @@ class SalesEditHistoryContract(unittest.TestCase):
         nodes = functions('app/utils.py', ('parse_float_value', 'round_to_2_decimals', 'round_money_product'))
         cls.env['get_system_setting_bool'] = lambda key: key == 'batch_management_enabled'
         nodes += functions('app/services/sales_fulfillment.py', ('recalculate_sales_order', '_sales_edit_financial_values'))
-        nodes += functions('app/app.py', ('resolve_document_batch_no',))
+        nodes += functions('app/core/settings.py', ('resolve_document_batch_no',))
         nodes += functions('app/routes/sales.py', ('_sales_edit_line_id', '_sales_edit_number_unchanged',
                            'sales_order_edit'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.

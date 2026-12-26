@@ -155,3 +155,15 @@ def test_movement_reply(dashboard_rows):
     assert '没有出入库记录' in movement_reply(*args, complete=calls.append)
     assert len(calls) == 1 and '无流水记录' in calls[0]
     assert movement_reply(*args, complete=lambda prompt: '  已核对  ') == '已核对'
+
+
+def test_document_setting_entrypoints(monkeypatch):
+    from core import settings
+    assert wms.purchase_in_order_requires_order is settings.purchase_in_order_requires_order
+    assert not wms.purchase_in_order_requires_order()
+    for enabled in (False, True):
+        monkeypatch.setattr(wms, 'get_system_setting_bool', lambda key, default=False: enabled)
+        assert wms.purchase_return_requires_order() is enabled
+        number, error = wms.resolve_document_batch_no(' N ', previous='O')
+        assert (number, error) == (('N', None) if enabled else
+                                   (None, '批次管理已停用，请清空批次号或先在系统设置中启用'))
