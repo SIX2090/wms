@@ -7,6 +7,7 @@ import app as w
 from services.purchase_monitor import build_purchase_order_execution
 from tests.document_revision_client import document_post
 from tests.test_fix56_sales import _check_stock, _push, _seed
+from tests.test_project_equipment_http import engineering_case, receipt_case  # noqa: F401
 from tests.test_sales_outbound_source_guard_20261126 import sales_guard_case  # noqa: F401
 
 
@@ -153,3 +154,41 @@ def test_manual_adjustment_and_signed_reversal(sales_guard_case, kind, delta):
     reversal = _movements("adjustment", doc)
     assert reversal[:-1] == posted
     assert reversal[-1][1:] == (ids["mat"], ids["wh_a"], -delta)
+
+
+def test_issued_work_order_partial_return_by_document(engineering_case):
+    """D01-07. Link the partial receipt to both its issue and its actual work order."""
+    from services.work_order_sync import work_order_net_materials
+    from tests.test_engineering_chain_20261213 import _case, _release, _stock
+    from tests.test_project_equipment_http import _post as flow_post
+
+    client, root, payload, works = _case(engineering_case)
+    _, _, wh, mid = engineering_case[1]
+    _stock(engineering_case[1])
+    _release(client, works)
+    rid = flow_post(client, root + "/requisition", payload, "issue")["id"]
+    assert not _movements("requisition", rid)
+    flow_post(client, f"/requisition/{rid}/complete", {}, "issue-done")
+    issued = _movements("requisition", rid)
+    assert [r[1:] for r in issued] == [(mid, wh, -6)]
+
+    did = flow_post(client, f"/requisition/{rid}/create_return_draft",
+                    {"items": [{"material_id": mid, "quantity": 2}]}, "return")["id"]
+    assert not _movements("in_order", did)
+    with w.app.app_context():
+        assert work_order_net_materials(works[0])[mid] == 6
+    flow_post(client, f"/in_order/{did}/complete", {}, "return-done")
+    assert _movements("requisition", rid) == issued
+    assert [r[1:] for r in _movements("in_order", did)] == [(mid, wh, 2)]
+    with w.app.app_context():
+        req = w.db.session.get(w.ProductionRequisition, rid)
+        ret = w.db.session.get(w.InOrder, did)
+        assert req.status == ret.status == "completed"
+        assert req.work_order_id == ret.source_work_order_id == works[0]
+        assert ret.source_project_requisition_id == rid
+        assert ret.work_order_in_kind == "production_return"
+        assert [(i.material_id, i.quantity) for i in req.items] == [(mid, 6)]
+        assert [(i.material_id, i.quantity) for i in ret.items] == [(mid, 2)]
+        assert work_order_net_materials(works[0])[mid] == 4
+        assert w.get_warehouse_stock_quantities(w.db.session.get(w.Warehouse, wh))[mid] == 2
+        assert w.db.session.get(w.Material, mid).stock == 2
