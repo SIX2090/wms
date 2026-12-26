@@ -108,3 +108,22 @@ def test_migration_resolves_each_target_and_closes_each_connection(
         assert any('索引创建失败' in call.args[0] for call in warnings.call_args_list)
         warnings.reset_mock()
     assert opened == list(map(str, targets))
+
+
+def test_configure_legacy_migration(guarded_migration):
+    spec = importlib.util.spec_from_file_location('unbound_migration', legacy_migrate.__file__)
+    isolated = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(isolated)
+    with pytest.raises(RuntimeError, match='未装配'):
+        isolated.auto_migrate_database()
+    resolve = Mock(return_value=None)
+    with pytest.raises(TypeError, match='回调'):
+        isolated.configure_legacy_migration(resolve_path=resolve, warn=None)
+    with pytest.raises(RuntimeError, match='未装配'):
+        isolated.auto_migrate_database()
+    warn = Mock()
+    isolated.configure_legacy_migration(resolve_path=resolve, warn=warn)
+    resolve.assert_not_called()
+    isolated.auto_migrate_database()
+    resolve.assert_called_once_with()
+    warn.assert_not_called()

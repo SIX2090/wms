@@ -201,7 +201,7 @@ class FullMigrationMemory(unittest.TestCase):
             'os': types.SimpleNamespace(path=types.SimpleNamespace(
                 exists=lambda value: value == '__private_memory_only__')),
             'sqlite3': sqlite3, 'logging': types.SimpleNamespace(getLogger=lambda _name: logger),
-            'app': types.SimpleNamespace(logger=logger), 're': re,
+            '_migration_warning': logger.warning, 're': re,
             '__name__': 'synthetic_migration', 'datetime': datetime.datetime, 'date': datetime.date,
         }
         code = compile(ast.fix_missing_locations(ast.Module(body=self.functions, type_ignores=[])),

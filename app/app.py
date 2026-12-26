@@ -307,7 +307,7 @@ from legacy_stock_tables import (
 # ARCH-LEGACY-MIGRATE-01（2026-12-15）：历史 1,332 行启动迁移函数已原样迁入
 # app/legacy_migrate.py（冻结不再新增列，新结构统一走 scripts/upgrade_schema.py）。
 # 原位保留薄重导出别名，确保历史调用方与既有导入零破坏。
-from legacy_migrate import auto_migrate_database  # noqa: E402
+from legacy_migrate import auto_migrate_database, configure_legacy_migration  # noqa: E402
 
 
 def backfill_empty_warehouse_documents(db_path: str | None = None):
@@ -1580,6 +1580,10 @@ app.extensions['wms_maintenance_paths'] = MaintenancePaths(
     sqlite_path=lambda: _resolve_sqlite_db_path(),
     backup_source=lambda: get_database_file_path(),
     backup_directory=lambda: BACKUP_DIR,
+)
+configure_legacy_migration(
+    resolve_path=app.extensions['wms_maintenance_paths'].sqlite_path,
+    warn=lambda message: app.logger.warning(message),
 )
 # Use config.py settings uniformly
 env = os.environ.get('FLASK_ENV', 'production')

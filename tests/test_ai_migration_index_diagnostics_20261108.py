@@ -214,7 +214,7 @@ class IndexDiagnostics(unittest.TestCase):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
             ).fetchone())
         namespace = {'cursor': cursor, '_table_exists': table_exists, 'modified': False,
-                     'app': type('App', (), {'logger': self.logger})()}
+                     '_migration_warning': self.logger.warning}
         module = ast.fix_missing_locations(ast.Module(body=real_preceding_fragments(), type_ignores=[]))
         exec(compile(module, '<synthetic-real-preceding-migration>', 'exec'), namespace)
         self.assertFalse(namespace['modified'], '旧表缺失性能索引列时不能假定 modified 为真')
