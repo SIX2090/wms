@@ -44,6 +44,10 @@ module.exports = async function verifyScriptPolicy(page, origin) {
     await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
     const remark = page.locator('textarea[name=remark]:visible').first();
     await remark.fill('待确认');
+    await page.waitForFunction(() => !!window.WmsDocumentBrowse);
+    assert.equal(await page.evaluate(() => WmsDocumentBrowse.hasUnsavedChanges()), true);
+    await page.waitForLoadState('load');
+    assert.equal(await page.evaluate(() => WmsDocumentBrowse.hasUnsavedChanges()), true);
     const back = page.locator('a[data-wms-back]:visible').first();
     await back.click();
     await page.locator('dialog.wms-turn-dialog button[value=stay]').click();

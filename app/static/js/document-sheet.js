@@ -21,6 +21,20 @@
     function events(target) {
         return {addEventListener: (...args) => listen(target, ...args)};
     }
+    // A full navigation exposes header fields before the page controllers load.
+    const earlyEdits = new Set();
+    if (document.readyState === 'loading') {
+        const remember = event => {
+            if (event.isTrusted && event.target.closest?.('#wmsDocumentBody')) earlyEdits.add(event.target);
+        };
+        listen(document, 'input', remember, true);
+        listen(document, 'change', remember, true);
+        listen(window, 'load', () => {
+            document.removeEventListener('input', remember, true);
+            document.removeEventListener('change', remember, true);
+        }, {once:true});
+        life.signal.addEventListener('abort', () => earlyEdits.clear(), {once:true});
+    }
     const activeIntervals = new Set();
     const activeTimeouts = new Set();
     const activeChannels = new Set();
@@ -398,7 +412,7 @@
         writes++;
         return () => { writes--; };
     }
-    window.WmsSheet = {events,listen,interval,clearInterval:clearManagedInterval,
+    window.WmsSheet = {events,listen,earlyEdits,interval,clearInterval:clearManagedInterval,
         timeout,clearTimeout:clearManagedTimeout,channel,bind,turn,preferences,beginWrite,
         get writing(){return writes > 0;},get signal(){return life.signal;}};
 })();

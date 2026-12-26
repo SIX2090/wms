@@ -169,24 +169,34 @@
             .map(part => JSON.stringify(part)).sort().join('|')).filter(Boolean).sort().join('\u001e');
     }
     function takeBaseline() {
+        collectEarlyEdits();
         gridAtOpen = gridState();
         document.querySelectorAll('#wmsDocumentBody :is(' + editableSelector + ')').forEach(field => {
-            if (editableField(field)) baseline.set(field, fieldValue(field));
+            if (editableField(field) && !touched.has(field)) baseline.set(field, fieldValue(field));
         });
     }
     function movedFromBaseline() {
         return Array.from(touched).some(field => !field.isConnected ||
             (editableField(field) && baseline.get(field) !== fieldValue(field)));
     }
+    function collectEarlyEdits() {
+        const edits = window.WmsSheet?.earlyEdits;
+        if (!edits?.size) return;
+        for (const field of edits) {
+            if (field.isConnected && editableField(field)) rememberEdit(field);
+        }
+        edits.clear();
+    }
+    function rememberEdit(field) {
+        if (!field.form && field.matches('[type=checkbox],[type=radio]')) return;
+        if (!baseline.has(field)) baseline.set(field,
+            field.matches('[type=checkbox],[type=radio]') ? field.defaultChecked : field.defaultValue);
+        touched.add(field);
+    }
     function changed(event) {
         const field = event.target;
         if (!editableField(field)) return;
-        if ((event.isTrusted || field._flatpickr || field.hasAttribute?.('data-doc-source')) && (field.form ||
-            !field.matches('[type=checkbox],[type=radio]'))) {
-            if (!baseline.has(field)) baseline.set(field,
-                field.matches('[type=checkbox],[type=radio]') ? field.defaultChecked : field.defaultValue);
-            touched.add(field);
-        }
+        if (event.isTrusted || field._flatpickr || field.hasAttribute?.('data-doc-source')) rememberEdit(field);
         if (!current && field === whField()) refresh();
     }
     function outstandingImport() {
@@ -196,10 +206,12 @@
             .some(field => field.files?.length && field.getClientRects().length);
     }
     function dirty() {
+        collectEarlyEdits();
         return outstandingImport() || movedFromBaseline() || (gridAtOpen !== null && gridState() !== gridAtOpen) ||
             !!window.WMS?.activeDocumentDraft?.isDirty?.();
     }
     function discard() {
+        window.WmsSheet?.earlyEdits?.clear();
         window.WMS?.activeDocumentDraft?.clear?.();
         if (window.frameElement) window.parent.WmsTabs?.clearDirty?.(window);
         touched.clear();
