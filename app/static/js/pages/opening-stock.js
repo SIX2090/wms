@@ -85,7 +85,7 @@ function renderRows() {
             <td class="row-no" data-column-key="row_no">${index + 1}</td>
             <td data-column-key="warehouse"><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
             ${LOCATION_ENABLED ? `<td data-column-key="location"><input data-field="location" value="${escapeHtml(row.location || '')}" placeholder="库位" oninput="updateField(${index}, 'location', this.value);"></td>` : ''}
-            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="${escapeHtml(row.material_code || '')}" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index});"></td>
+            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="${escapeHtml(row.material_code || '')}" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index}, true);"></td>
             <td data-column-key="material_name"><input value="${escapeHtml(row.material_name || '')}" readonly></td>
             <td data-column-key="spec"><input value="${escapeHtml(row.spec || '')}" readonly></td>
             <td data-column-key="unit"><input value="${escapeHtml(row.unit || '')}" readonly></td>
@@ -737,11 +737,14 @@ function renderMaterialMenuItems(matches, index) {
     if (matches.length >= 100) materialMenu.insertAdjacentHTML('beforeend', '<div class="text-muted small p-2">本次显示前100条候选，请细化编码 / 名称 / 规格继续查找。</div>');
 }
 
-function showMaterialMenu(input, index) {
+function showMaterialMenu(input, index, fromFocus = false) {
+    // Returning from the sidebar can refocus a still-open search. Typing always starts a new lookup.
+    if (fromFocus && !materialMenu.hidden && activeCodeInput?.input === input &&
+        activeCodeInput.value === input.value) return;
     const seq = ++materialSearchSeq;
     if (materialSearchTimer) clearTimeout(materialSearchTimer);
     materialSearchTimer = null;
-    activeCodeInput = {input, index};
+    activeCodeInput = {input, index, value: input.value};
     WMS.positionDropdown(input, materialMenu, {minWidth: 520, gap: 4});
     materialMenu.hidden = false;
     const kw = String(input.value || '').trim();
@@ -767,6 +770,7 @@ function showMaterialMenu(input, index) {
             })
             .catch(function() {
                 if (!isCurrent()) return;
+                activeCodeInput = null; // A manual refocus may retry the failed search.
                 materialMenu.innerHTML = '<div class="material-menu-item">搜索失败，请重试</div>';
             });
     }, 200);
@@ -1418,7 +1422,7 @@ function appendOpeningRowInPlace() {
             <td class="row-no" data-column-key="row_no">${index + 1}</td>
             <td data-column-key="warehouse"><select class="form-select form-select-sm" onchange="updateField(${index}, 'warehouse_id', this.value); updateField(${index}, 'warehouse_name', this.options[this.selectedIndex]?.text || '');">${warehouseOptionsHtml(row.warehouse_id)}</select></td>
             ${LOCATION_ENABLED ? `<td data-column-key="location"><input data-field="location" value="" placeholder="库位" oninput="updateField(${index}, 'location', this.value);"></td>` : ''}
-            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index});"></td>
+            <td class="code-cell" data-column-key="material_code"><input data-field="material_code" value="" autocomplete="off" oninput="updateField(${index}, 'material_code', this.value); showMaterialMenu(this, ${index});" onfocus="showMaterialMenu(this, ${index}, true);"></td>
             <td data-column-key="material_name"><input value="" readonly></td>
             <td data-column-key="spec"><input value="" readonly></td>
             <td data-column-key="unit"><input value="" readonly></td>

@@ -54,13 +54,16 @@
         const url = new URL(raw,location.origin);
         if (url.hash || [...url.searchParams.keys()].some(name=>name !== 'type')) return false;
         if (!movements[key]) {
-            const list = {sales_quote:'/sales/quotes', sales_shipment:'/sales/shipments',
-                opening_stock:'/opening_stock/list'}[key] || '/' + key;
-            return !url.search && url.pathname === list && !location.pathname.includes('/kye/');
+            const list = {sales_quote:'/sales/quotes', sales_shipment:'/sales/shipments'}[key] || '/' + key;
+            const legacy = key === 'opening_stock' && url.pathname === '/opening_stock/list';
+            return !url.search && (url.pathname === list || legacy) && !location.pathname.includes('/kye/');
         }
         let kind = sheet.dataset.kind || document.querySelector('#materialTable,#itemTable')?.dataset.businessType ||
             document.querySelector('[name="business_type"]')?.value;
         if (['Android扫码出库','生产出库','requisition'].includes(kind)) kind = '领料单';
+        // The sales sidebar starts at order selection. Explicit selection is not a menu intent.
+        if (key === 'out_order' && url.pathname === '/sales/outbound_selection')
+            return !url.search && kind === movements.out_order.sale;
         const other = url.pathname === '/other_' + key;
         const type = other ? (key === 'in_order' ? 'other_in' : 'other_out') : url.searchParams.get('type');
         return !!kind && (other || url.pathname === '/' + key) && movements[key][type] === kind;
@@ -69,8 +72,17 @@
     const trail = [];
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
     // Remember coordinates, never field values or a copy of the sheet.
-    let lastCell;
+    let lastCell, lastField;
+    function refocus() {
+        // Focusing other editors can re-run supplier or warehouse lookups.
+        if (window.WmsDocumentBrowse?.key !== 'opening_stock') return;
+        if (lastField?.isConnected && lastField.closest('#wmsDocumentBody')) {
+            lastField.focus({preventScroll:true});
+        } else window.focus();
+    }
     function trackCell(event) {
+        if (event.type === 'focusin' && window.WmsDocumentBrowse?.key === 'opening_stock')
+            lastField = event.target.matches?.('input,textarea,select,[contenteditable=true]') ? event.target : null;
         const cell = event.target.closest?.('tbody td');
         if (cell && cell.closest('#wmsLookupBody,#wmsDocumentBody')) lastCell = event.target;
     }
@@ -161,7 +173,7 @@
                     trail.length = 0;
                 }
             });
-            lastCell = null;
+            lastCell = lastField = null;
             if (how === 'menu') window.WmsDocumentReturn?.clearSource?.();
             rememberTrail();
             const lookup = document.getElementById('wmsLookupPage');
@@ -207,7 +219,7 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,menuUrl,keepsMenu,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,menuUrl,keepsMenu,refocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }

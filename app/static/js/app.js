@@ -628,6 +628,15 @@ window.WmsTabs = (function() {
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
 
+    function dispatchDocument(tab, url, intent) {
+        const child = tab.frame.contentWindow.WmsWorkspace;
+        if (intent === 'menu' && child.keepsMenu?.(url)) {
+            if (tab.key === activeKey) child.refocus?.();
+            return;
+        }
+        child.open(url, 'menu');
+    }
+
     function open(url, title, intent) {
         const tabBar = document.getElementById('tabBar');
         const frameWrap = document.getElementById('tabFrameWrap');
@@ -643,9 +652,11 @@ window.WmsTabs = (function() {
             if (sheet) {
                 activate(sheet.key);
                 if (sheet.url === normalizedUrl) { delete sheet.pendingUrl; return; }
-                const child = sheet.frame.contentWindow?.WmsWorkspace;
-                if (child) {
-                    if (intent !== 'menu' || !child.keepsMenu?.(normalizedUrl)) child.open(normalizedUrl,'menu');
+                // The workspace script can load before the sheet knows its business type.
+                const state = sheet.frame.contentDocument?.readyState;
+                if (sheet.frame.contentWindow?.WmsWorkspace && (!state || state === 'complete')) {
+                    delete sheet.pendingUrl;
+                    dispatchDocument(sheet, normalizedUrl, intent);
                 } else sheet.pendingUrl = {url:normalizedUrl,intent};
                 return;
             }
@@ -731,10 +742,7 @@ window.WmsTabs = (function() {
                 if (tab.pendingUrl && frame.contentWindow?.WmsWorkspace) {
                     const pendingUrl = tab.pendingUrl;
                     delete tab.pendingUrl;
-                    const child = frame.contentWindow.WmsWorkspace;
-                    if (pendingUrl.intent !== 'menu' || !child.keepsMenu?.(pendingUrl.url)) {
-                        child.open(pendingUrl.url,'menu');
-                    }
+                    dispatchDocument(tab, pendingUrl.url, pendingUrl.intent);
                 }
                 tab.dirty = false;
                 if (frameTitle) {

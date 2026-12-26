@@ -95,11 +95,47 @@ def main():
         assert {u.username for u in w.User.query.all()} == {'browser-a', 'browser-b'}
         assert w.app.config['WTF_CSRF_ENABLED']
         w.ensure_default_system_settings(); w.db.session.commit()
+        if root.name == 'workspace':
+            from datetime import date
+            session = w.db.session
+            session.add(w.User(username='browser-finance', role='finance',
+                               password_hash=w.User.query.filter_by(username='browser-a').one().password_hash,
+                               must_change_password=False))
+            opening = w.OpeningStockDoc(doc_no='BROWSER-OPEN', date=date.today(), warehouse_id=1, status='active')
+            session.add_all([opening, w.MrpRun(run_no='BROWSER-MRP')])
+            session.flush()
+            session.add(w.OpeningStock(doc_id=opening.id, material_id=1, warehouse_id=1,
+                                       date=date.today(), quantity=20, price=2, amount=40))
+            session.commit()
     lock = threading.Lock()
+    resume_sheet = threading.Event()
+
+    @w.app.route('/__lab/resume-sheet')
+    def resume_browser_sheet():
+        if root.name != 'workspace' or request.headers.get('X-Lab-Instance') != args.instance:
+            abort(403)
+        resume_sheet.set()
+        return '', 204
 
     @w.app.after_request
     def observe(response):
         response.headers['X-WMS-Isolated-Test'] = args.instance
+        if root.name == 'workspace':
+            from flask_login import current_user
+            if request.path == '/opening_stock/add' and request.headers.get('X-Lab-Pause') == args.instance:
+                # Send the exact original HTML in two chunks. The script may already be in Chrome's memory cache.
+                body = response.get_data()
+                split = body.rindex(b'<script', 0, body.index(b'/document-browse.js'))
+                resume_sheet.clear()
+
+                def chunks():
+                    yield body[:split]
+                    if not resume_sheet.wait(20):
+                        raise RuntimeError('Timed out waiting for the sidebar click')
+                    yield body[split:]
+
+                response.response = chunks()
+            response.headers['X-Lab-Role'] = current_user.role if current_user.is_authenticated else 'guest'
         if request.method == 'POST' and request.path in ('/material/add', '/unit/add'):
             with lock:
                 with (root / 'requests.jsonl').open('a', encoding='utf-8') as output:
@@ -111,7 +147,11 @@ def main():
     def state():
         if request.headers.get('X-Lab-Instance') != args.instance:
             abort(403)
-        return jsonify(materials=[{'code': row.code, 'stock': row.stock, 'unit_id': row.unit_id,
+        return jsonify(warehouses=[[r.warehouse_id, r.quantity] for r in
+                                   w.LocationInventory.query.order_by(w.LocationInventory.id)],
+                       ledger=[[r.id, r.warehouse_id, r.quantity] for r in
+                               w.StockTransaction.query.order_by(w.StockTransaction.id)],
+                       materials=[{'code': row.code, 'stock': row.stock, 'unit_id': row.unit_id,
                                    'supplier_id': row.supplier_id} for row in w.Material.query.all()],
                        units=[{'id': row.id, 'code': row.code, 'name': row.name} for row in w.Unit.query.all()],
                        stock=sum(row.stock for row in w.Material.query.all()),

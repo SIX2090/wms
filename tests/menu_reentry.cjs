@@ -1,0 +1,345 @@
+'use strict';
+// Loaded by document_workspace_browser.cjs, after the Linux isolation preflight.
+// Independent route pairs from the sidebar and the corresponding document forms.
+const assert = require('node:assert/strict');
+const opening = '/opening_stock';
+const sales = '/sales/outbound_selection';
+const entries = [
+    ['/adjustment', '/adjustment/add'], ['/requisition', '/requisition/add'],
+    ['/bom','/bom/add'], ['/sales/quotes','/sales/quotes/new'], ['/transfer','/transfer/add'],
+    ['/in_order/add'], ['/in_order/add?type=product'], ['/other_in_order/add'],
+    ['/out_order/add'], ['/other_out_order/add'], ['/out_order/add?type=purchase_return'],
+    ['/after_sale_out/add'], ['/purchase_request/add'], ['/purchase_order/add'],
+    ['/sales/shipments','/sales/shipments/new'], ['/work_order','/work_order/add'],
+    ['/subcontract','/subcontract?mode=new'], ['/check','/check/add?warehouse_id=2'],
+    ['/mrp','/mrp/1']
+];
+
+async function menu(page, href) {
+    const link = page.locator('.sidebar .flyout-link[href="' + href + '"]').first();
+    if (!await link.isVisible()) {
+        await link.locator('xpath=ancestor::li[contains(@class,"module-menu")]').locator('button.module-toggle').click();
+    }
+    await link.locator('.menu-link-main').click();
+}
+
+module.exports = async function checkMenus(browser, fixture, login) {
+    const failures = [];
+    const report = (name, value) => console.log('MENU', name, JSON.stringify(value));
+    async function run(name, step) {
+        try { await step(); }
+        catch (error) {
+            failures.push(name);
+            console.log('FAIL_MENU',name,error.stack);
+        }
+    }
+    for (const role of ['admin','finance']) {
+        const context = await browser.newContext({viewport:{width:1540,height:880}});
+        await context.route('**/*', r=>r.request().url().startsWith(fixture.origin+'/') ? r.continue() : r.abort());
+        const page = await login(context, fixture, role==='admin'?'browser-a':'browser-finance',
+            role==='admin'?'管理员':'业务账号');
+        page.setDefaultTimeout(10000);
+        await page.addInitScript(()=>{ if (window.top===window) localStorage.removeItem('wms_open_tabs'); });
+        const requests = [], errors = [];
+        let readingSubcontract = false;
+        page.on('pageerror',e=>errors.push(e.message));
+        page.on('request',r=>{
+            const url = new URL(r.url());
+            // The two explicit subcontract forms prefetch candidates through a read-only POST.
+            if (r.method()!=='GET') {
+                if (readingSubcontract && r.method()==='POST' && url.pathname==='/api/material/all')
+                    report('candidate-read',url.pathname);
+                else errors.push(r.method()+' '+url.pathname);
+            }
+            if (['document','fetch','xhr'].includes(r.resourceType()))
+                requests.push(r.method()+' '+url.pathname+url.search);
+        });
+        page.on('response',r=>{
+            const path = new URL(r.url()).pathname;
+            if (r.status()>=400) errors.push([r.status(),path]);
+            if (!path.startsWith('/static/') && ['document','fetch','xhr'].includes(r.request().resourceType()) &&
+                (r.headers()['x-wms-isolated-test']!==fixture.instance || r.headers()['x-lab-role']!==role))
+                errors.push(['identity',path]);
+        });
+        async function state() {
+            const r = await page.request.get(fixture.origin+'/__lab/state',
+                {headers:{'X-Lab-Instance':fixture.instance},maxRedirects:0});
+            assert.equal(r.headers()['x-lab-role'], role);
+            return r.json();
+        }
+        const before = await state();
+        assert.deepEqual(before.warehouses,[[1,20],[2,5]]);
+        assert.deepEqual(before.ledger,[[1,1,20],[2,2,5]]);
+        const frame = page.frameLocator('#tabFrameWrap iframe:visible').last();
+        const shot = async name=>{
+            if (process.argv.includes('--evidence'))
+                console.log('PNG',name,(await page.screenshot()).toString('base64'));
+        };
+        async function start() {
+            // Let the real delayed tab restore finish before dispatching an explicit target.
+            await page.goto(fixture.origin+'/');
+            await page.waitForFunction(()=>WmsTabs.getActiveFrame()?.contentDocument?.location.pathname==='/' &&
+                WmsTabs.getActiveFrame().contentDocument.readyState==='complete');
+        }
+        async function ready(path) {
+            await page.waitForFunction(expected=>{
+                const win = WmsTabs.getActiveFrame()?.contentWindow;
+                const target=new URL(expected,location.origin);
+                return win?.location.pathname===target.pathname && win.document.readyState==='complete' &&
+                    [...target.searchParams].every(([key,value])=>new URL(win.location.href).searchParams.get(key)===value) &&
+                    win.WmsDocumentBrowse && win.document.querySelector('#wmsDocumentBody')?.inert===false;
+            },path);
+            await frame.locator('#wmsDocumentPage:visible').waitFor();
+        }
+        const open = url=>page.evaluate(path=>WmsTabs.open(path,'原单'),url);
+        async function repeat(name, href, {otherTab=false,alias=false,focus=false}={}) {
+            await page.waitForLoadState('networkidle');
+            const previous = await page.evaluate(()=>{
+                const win=WmsTabs.getActiveFrame().contentWindow, doc=win.document;
+                const readNodes=()=>[doc,...doc.querySelectorAll('#wmsDocumentPage,#wmsDocumentBody,.opening-doc,#openingGrid,'+
+                    '#wmsDocumentBody form,#wmsDocumentBody [data-sheet-lines],#openingGridBody tr:first-child')];
+                const refs=readNodes();
+                const grid=doc.querySelector('#detailView');
+                const state=()=>[win.location.href,win.WmsWorkspace.source(),doc.title,
+                    doc.querySelector('#wmsDocumentMode')?.textContent,doc.querySelector('#headerDocNo')?.textContent,
+                    doc.querySelector('#headerWarehouse')?.value,
+                    ...Array.from(doc.querySelectorAll('#openingGridBody tr:first-child input'),input=>input.value),
+                    ...Array.from(doc.querySelectorAll('#openingGrid .doc-grid-cell-selected'),cell=>[cell.parentNode.rowIndex,cell.cellIndex]),
+                    win.scrollY,grid?.scrollTop,grid?.scrollLeft];
+                const field=doc.activeElement;
+                window.checkLiveSheet=()=>({same:WmsTabs.getActiveFrame().contentDocument===doc &&
+                    refs.every((node,index)=>node.isConnected && node===readNodes()[index]), focus:field===doc.activeElement && doc.hasFocus(),state:state()});
+                return state();
+            });
+            const tabsBefore=await page.locator('#tabFrameWrap iframe').count();
+            if (otherTab) {
+                await page.locator('#tabBar .tab-title').filter({hasText:'首页'}).first().click();
+                await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentWindow.location.pathname==='/');
+                await page.waitForLoadState('networkidle');
+            }
+            const offset=requests.length;
+            if (alias) await page.evaluate(path=>WmsTabs.open(path,'期初库存','menu'),href);
+            else await menu(page,href);
+            // Include the 200 ms material autocomplete debounce in the no-request assertion.
+            await page.waitForTimeout(name==='material'?550:220);
+            const now=await page.evaluate(()=>window.checkLiveSheet());
+            const delta=requests.slice(offset);
+            const tabs=await page.locator('#tabFrameWrap iframe').count();
+            report(name,{path:new URL(previous[0]).pathname,same:now.same,focus:now.focus,requests:delta,tabs});
+            if (['blank','sales','edit','typed','finance'].includes(name)) await shot(name+'-end');
+            assert.deepEqual(delta,[],name);
+            assert.equal(now.same,true,name);
+            assert.deepEqual(now.state,previous,name);
+            if (focus) assert.equal(now.focus,true,name+' input focus');
+            assert.equal(context.pages().length,1);
+            assert.equal(tabs,tabsBefore);
+            assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]
+                .filter(f=>f.contentDocument.querySelector('#wmsDocumentPage,#wmsLookupPage')).length),1);
+            assert.equal(await frame.locator('dialog[open],.modal.show').count(),0);
+        }
+
+        if (role==='admin') {
+            await run('blank',async()=>{
+                await start();
+                await menu(page,opening);
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                await frame.locator('a[href="/opening_stock/add"]:visible').first().click();
+                await ready('/opening_stock/add');
+                await frame.locator('#openingGrid').waitFor();
+                await shot('blank-start');
+                await repeat('blank',opening);
+                await repeat('legacy',opening+'/list',{alias:true});
+                await repeat('again',opening);
+            });
+            await run('typed',async()=>{
+                await start();
+                await open('/opening_stock/add');
+                await ready('/opening_stock/add');
+                await page.setViewportSize({width:1250,height:800});
+                await frame.locator('#headerWarehouse').selectOption('2');
+                await frame.locator('[onclick="addRow()"]:visible').click();
+                await frame.locator('[data-field=material_code]').first().fill('SYN-M');
+                await frame.locator('.material-menu-item:visible').filter({hasText:'SYN-M'}).first().click();
+                const qty=frame.locator('#openingGridBody [data-field=quantity]').first();
+                await qty.click();
+                await qty.fill('13');
+                await qty.focus();
+                await frame.locator('#detailView').evaluate(g=>{g.scrollLeft=60});
+                assert.ok(await frame.locator('#detailView').evaluate(g=>g.scrollLeft>0));
+                assert.ok(await qty.evaluate(input=>input===document.activeElement));
+                assert.ok(await qty.evaluate(input=>input.closest('td').classList.contains('doc-grid-cell-selected')));
+                await shot('typed-start');
+                await repeat('typed',opening,{focus:true});
+                await repeat('tab',opening,{otherTab:true,focus:true});
+                assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
+                assert.equal(Number(await qty.inputValue()),13);
+                await menu(page,'/transfer');
+                await frame.locator('.wms-turn-dialog [value=stay]').click();
+                assert.equal(Number(await qty.inputValue()),13);
+                await menu(page,'/transfer');
+                await frame.locator('.wms-turn-dialog [value=discard]').click();
+                await frame.locator('#wmsLookupPage').waitFor({state:'attached'});
+                assert.equal(await frame.locator('body').evaluate(()=>location.pathname),'/transfer');
+                report('leave',['stay',13,'discard','/transfer']);
+            });
+            await page.setViewportSize({width:1540,height:880});
+            await run('material',async()=>{
+                await start();
+                await open('/opening_stock/add');
+                await ready('/opening_stock/add');
+                await frame.locator('[onclick="addRow()"]:visible').click();
+                const code=frame.locator('#openingGridBody [data-field=material_code]').first();
+                await code.fill('SYN-M');
+                const match=frame.locator('.material-menu-item:visible').filter({hasText:'SYN-M'}).first();
+                await match.waitFor();
+                await repeat('material',opening,{focus:true});
+                await match.click();
+                assert.equal(await code.inputValue(),'SYN-M');
+            });
+            await run('sales',async()=>{
+                await start();
+                await menu(page,sales);
+                await frame.locator('#manualSalesOutboundLink').click();
+                await ready('/out_order/add');
+                assert.equal(await frame.locator('[name=business_type]').first().inputValue(),'销售出库');
+                await shot('sales-start');
+                await repeat('sales',sales);
+                await frame.locator('[data-wms-select-order]:visible').first().click();
+                await frame.locator('#manualSalesOutboundLink').waitFor();
+                report('selection','explicit');
+            });
+            for (const phase of ['pending','mounting']) await run(phase,async()=>{
+                await start();
+                const path = url=>url.pathname==='/opening_stock/add';
+                let resume;
+                const wait=new Promise(resolve=>resume=resolve);
+                await page.route(path,async route=>{
+                    if (phase==='pending') { await wait; await route.continue(); }
+                    else await route.continue({headers:{...route.request().headers(),'X-Lab-Pause':fixture.instance}});
+                },{times:1});
+                try {
+                    assert.equal(await page.locator('#tabFrameWrap iframe').count(),1);
+                    await Promise.all([page.waitForRequest(r=>path(new URL(r.url()))),open('/opening_stock/add')]);
+                    if (phase==='mounting') {
+                        await page.waitForFunction(()=>!!WmsTabs.getActiveFrame().contentWindow.WmsWorkspace);
+                        assert.ok(await page.evaluate(()=>!WmsTabs.getActiveFrame().contentWindow.WmsDocumentBrowse));
+                    }
+                    const offset=requests.length;
+                    await menu(page,opening);
+                    resume();
+                    if (phase==='mounting') {
+                        const response=await page.request.get(fixture.origin+'/__lab/resume-sheet',
+                            {headers:{'X-Lab-Instance':fixture.instance}});
+                        assert.equal(response.status(),204);
+                    }
+                    await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentDocument.readyState==='complete' &&
+                        WmsTabs.getActiveFrame().contentWindow.location.pathname.startsWith('/opening_stock'));
+                    await page.waitForLoadState('networkidle');
+                    const lookups=requests.slice(offset).filter(s=>/^GET \/opening_stock(?:\?|$)/.test(s));
+                    report(phase,lookups);
+                    assert.deepEqual(lookups,[]);
+                    await ready('/opening_stock/add');
+                } finally { resume(); await page.unroute(path); }
+            });
+        }
+        await run(role+'-view',async()=>{
+            await start();
+            await open('/opening_stock/1');
+            await ready('/opening_stock/1');
+            const mode = frame.locator('#wmsDocumentMode');
+            assert.equal(await mode.textContent(),'查看');
+            assert.match(await frame.locator('.opening-doc').innerText(),/BROWSER-OPEN|SYN-M/);
+            await repeat(role==='finance'?'finance':'view',opening);
+            if (role==='finance') {
+                assert.equal(await frame.locator('[data-doc-edit]:visible,[data-doc-create]:visible,[onclick="saveDocument()"]').count(),0);
+                assert.equal(await frame.locator('#headerWarehouse').isDisabled(),true);
+            } else {
+                await frame.locator('[data-doc-edit]').click();
+                await frame.locator('#wmsDocumentMode').filter({hasText:'编辑'}).waitFor();
+                await frame.locator('#headerRemark').fill('编辑保留');
+                await repeat('edit',opening,{focus:true});
+                assert.equal(await frame.locator('#headerRemark').inputValue(),'编辑保留');
+            }
+        });
+        if (role==='admin') {
+            for (const [name,path,href,field] of [
+                ['supplier-order','/purchase_order/add','/purchase_order/add','#supplierName'],
+                ['supplier-receipt','/in_order/add','/in_order/add','#supplierSearch']
+            ]) await run(name,async()=>{
+                await start();
+                await open(path);
+                await ready(path);
+                // Initial dropdown lookup must finish before the repeat-click request counter starts.
+                await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/suppliers' && r.ok()),
+                    frame.locator(field).click()]);
+                await page.waitForLoadState('networkidle');
+                await repeat(name,href);
+            });
+            await run('nested',async()=>{
+                await start();
+                await menu(page,opening);
+                await frame.locator('#openingStockRegisterTable a[href="/opening_stock/1"]:visible').first().click();
+                await ready('/opening_stock/1');
+                await frame.locator('[data-doc-create]:visible').first().click();
+                await ready('/opening_stock/add');
+                await frame.locator('#headerRemark').fill('返回前录入');
+                await repeat('nested',opening,{focus:true});
+                const back=frame.locator('a[data-wms-back]:visible').first();
+                await back.click();
+                await frame.locator('.wms-turn-dialog [value=discard]').click();
+                await ready('/opening_stock/1');
+                await back.click();
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                report('restored',['/opening_stock/1','lookup']);
+            });
+            await start();
+            for (const [href,path=href] of entries) await run(path,async()=>{
+                await open(path);
+                await ready(path);
+                await repeat(path,href);
+            });
+            for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
+                await start();
+                readingSubcontract = true;
+                try {
+                    await open('/subcontract_'+op+'?mode=new');
+                    await ready('/subcontract_'+op+'?mode=new');
+                    await page.waitForLoadState('networkidle');
+                    await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentWindow.WmsDocumentBrowse?.isBusy()===false);
+                    await open('/subcontract/'+op);
+                    const prompt=frame.locator('.wms-turn-dialog [value=discard]');
+                    await page.waitForFunction(()=>{
+                        const doc=WmsTabs.getActiveFrame().contentDocument;
+                        return doc.querySelector('dialog[open]') || doc.getElementById('wmsLookupPage');
+                    });
+                    if (await prompt.isVisible()) await prompt.click();
+                    await page.waitForFunction(path=>WmsTabs.getActiveFrame().contentWindow.location.pathname===path &&
+                        !!WmsTabs.getActiveFrame().contentDocument.getElementById('wmsLookupPage'),'/subcontract/'+op);
+                    await page.waitForLoadState('networkidle');
+                    report('subcontract-'+op,'explicit list');
+                } finally {
+                    report(op,[requests.slice(-6),await frame.locator('body').evaluate(()=>[location.pathname,
+                        document.querySelector('dialog[open],.toast.show')?.textContent?.trim().slice(0,140)])]);
+                    readingSubcontract=false;
+                }
+            });
+            await run('explicit',async()=>{
+                await start();
+                await menu(page,'/sales/add');
+                await ready('/sales/add');
+                await menu(page,'/sales/returns/new');
+                await ready('/sales/returns/new');
+                await open('/opening_stock/list?warehouse_id=1');
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                assert.equal(await frame.locator('body').evaluate(()=>new URLSearchParams(location.search).get('warehouse_id')),'1');
+                report('explicit',['/sales/add','/sales/returns/new','/opening_stock/list?warehouse_id=1']);
+            });
+        }
+        const after=await state();
+        assert.deepEqual(after,before);
+        report(role,{errors,stock:after.stock,warehouses:after.warehouses,ledger:after.ledger});
+        await run(role+'-network',async()=>assert.deepEqual(errors,[]));
+        await context.close();
+    }
+    assert.deepEqual(failures,[]);
+};

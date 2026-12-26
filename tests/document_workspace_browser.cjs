@@ -93,6 +93,7 @@ async function verify(browser, fixture) {
     let fixture;
     try {
         fixture = await server(repo,'workspace');
+        await require('./menu_reentry.cjs')(browser,fixture,login);
         await verify(browser,fixture);
         console.log('Single workspace browser checks passed');
     } finally {

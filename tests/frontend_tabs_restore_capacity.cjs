@@ -19,7 +19,7 @@ function makeRuntime(storage) {
    querySelector(sel){if(sel==='.tab-close')return this.close||(this.close=new Element('button'));if(sel==='.tab-title')return this.titleNode||(this.titleNode=new Element('span'));return null;}
  }
  const nodes={tabBar:new Element('div'),tabFrameWrap:new Element('div')};
- const window={addEventListener(){},location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
+ const window={addEventListener(){},focus(){this.focusCount=(this.focusCount||0)+1;},location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
  const ctx={window,URL,URLSearchParams,Map,Array,JSON,setTimeout(){},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v,removeItem:k=>delete storage[k]},document:{getElementById:k=>nodes[k]||null,querySelectorAll:()=>[],createElement:t=>new Element(t)}};
  vm.runInNewContext(script,ctx);
  return {tabs:window.WmsTabs,nodes,ctx};
@@ -165,3 +165,75 @@ function checkDocumentWorkspace(){
  assert.equal(restored.tabs.getActiveFrame().src,'/purchase_request/add?embedded=1');
 }
 checkDocumentWorkspace();
+
+// Ordinary menu intents are a narrow subset of valid document navigation.
+function checkMenuIntents() {
+ const env=makeRuntime({});
+ const {ctx,tabs,nodes}=env;
+ ctx.location=ctx.window.location;
+ ctx.document.addEventListener=()=>{};
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-workspace.js'),'utf8'),ctx);
+ const workspace=ctx.window.WmsWorkspace;
+ const turns=[];
+ tabs.open('/opening_stock/add','期初新增');
+ const frame=tabs.getActiveFrame();
+ const ready={WmsWorkspace:{...workspace,open:url=>turns.push(url)}};
+ nodes.wmsDocumentPage={dataset:{kind:''}};
+ ctx.location.pathname='/opening_stock/add';
+ ctx.window.WmsDocumentBrowse={key:'opening_stock'};
+ for (const path of ['/opening_stock','/opening_stock/list']) {
+   frame.contentWindow=ready;
+   tabs.open(path,'期初库存','menu');
+   assert.deepStrictEqual(turns,[],path+' must keep the live sheet');
+   frame.contentWindow={};
+   tabs.open(path,'期初库存','menu');
+   frame.contentWindow=ready;
+   frame.listeners.load();
+   assert.deepStrictEqual(turns,[],path+' before frame load');
+   assert.strictEqual(tabs.getActiveFrame(),frame);
+ }
+ for (const path of ['/opening_stock','/opening_stock/list','/opening_stock/4','/opening_stock/add?from_list=1'])
+   tabs.open(path,'指定目标');
+ for (const path of ['/opening_stock?warehouse_id=2','/opening_stock/list?page=2','/opening_stock#rows','/opening_stock/5','/transfer'])
+   tabs.open(path,'带范围或异种','menu');
+ assert.deepStrictEqual(turns,['/opening_stock','/opening_stock/list','/opening_stock/4','/opening_stock/add?from_list=1',
+   '/opening_stock?warehouse_id=2','/opening_stock/list?page=2','/opening_stock#rows','/opening_stock/5','/transfer']);
+ turns.length=0;
+ frame.contentDocument={readyState:'loading',addEventListener(){}};
+ delete ctx.window.WmsDocumentBrowse;
+ tabs.open('/transfer','调拨','menu');
+ tabs.open('/opening_stock','期初库存','menu');
+ assert.deepStrictEqual(turns,[],'incomplete controller must not consume the menu');
+ ctx.window.WmsDocumentBrowse={key:'opening_stock'};
+ frame.contentDocument.readyState='complete';
+ frame.listeners.load();
+ assert.deepStrictEqual(turns,[],'last menu wins');
+ assert.equal(ctx.window.focusCount,5,'only the active document should receive focus');
+ frame.contentDocument.readyState='interactive';
+ tabs.open('/opening_stock/list','期初库存','menu');
+ tabs.open('/report','报表');
+ frame.contentDocument.readyState='complete';
+ frame.listeners.load();
+ assert.equal(ctx.window.focusCount,5,'a delayed background tab must not steal focus');
+ assert.deepStrictEqual(turns,[]);
+
+ frame.contentWindow={};
+ tabs.open('/opening_stock','明确查找');
+ frame.contentWindow=ready;
+ frame.listeners.load();
+ assert.deepStrictEqual(turns,['/opening_stock']);
+ ctx.window.WmsDocumentBrowse.key='out_order';
+ nodes.wmsDocumentPage.dataset.kind='销售出库';
+ turns.length=0;
+ tabs.open('/sales/outbound_selection','销售单','menu');
+ assert.deepStrictEqual(turns,[],'sales outbound menu');
+ tabs.open('/sales/outbound_selection','明确选单');
+ tabs.open('/sales/outbound_selection?order_id=3','指定来源','menu');
+ for(const kind of ['领料单','其他出库','采购退货出库']){
+   nodes.wmsDocumentPage.dataset.kind=kind;
+   tabs.open('/sales/outbound_selection','销售单','menu');
+ }
+ assert.deepStrictEqual(turns,['/sales/outbound_selection','/sales/outbound_selection?order_id=3',
+     '/sales/outbound_selection','/sales/outbound_selection','/sales/outbound_selection']);
+}
+checkMenuIntents();
