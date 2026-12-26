@@ -9,6 +9,7 @@ from models.ai import (
     AIDocumentItem, AIDocumentJob, AIDraftIdempotency, AIFieldFeedback,
     AIManualFallbackTask, AIRollbackEvent, AIToolCall,
 )
+from models import InOrder, InventoryCheck, OutOrder, TransferOrder
 
 
 def _ai_registered_duplicate_drafts(start, end):
@@ -269,3 +270,33 @@ def _ai_f02_query_rollback_events(start_date, end_date):
     except Exception as exc:  # noqa: BLE001
         logging.getLogger('app').warning(f'AI-R17-F02 回滚记录查询异常: {exc}')
     return events
+
+
+def _ai_f02_check_draft_adoption(draft_type, draft_id):
+    """AI-R17-F02 口径修正：反查业务单据状态判定草稿是否被真实采用。
+
+    不再只以 draft_id 非空判断，而是反查 InOrder/OutOrder 等业务单据的 status。
+    """
+    from ai.ops.acceptance_evidence import is_draft_adopted_by_business
+    business_status = None
+    try:
+        if draft_type in ('in_order', 'purchase_receive') and draft_id:
+            doc = InOrder.query.filter_by(id=draft_id).first()
+            if doc:
+                business_status = doc.status
+        elif draft_type == 'out_order' and draft_id:
+            doc = OutOrder.query.filter_by(id=draft_id).first()
+            if doc:
+                business_status = doc.status
+        elif draft_type == 'transfer' and draft_id:
+            doc = TransferOrder.query.filter_by(id=draft_id).first()
+            if doc:
+                business_status = doc.status
+        elif draft_type == 'check' and draft_id:
+            doc = InventoryCheck.query.filter_by(id=draft_id).first()
+            if doc:
+                business_status = doc.status
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger('app').warning(f'AI-R17-F02 草稿采用率反查异常: {exc}')
+        business_status = None
+    return is_draft_adopted_by_business(draft_type, draft_id, business_status)

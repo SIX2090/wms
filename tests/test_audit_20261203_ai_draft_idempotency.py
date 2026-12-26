@@ -50,12 +50,19 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
         and any(a.name == key_name and (a.asname or a.name) == key_name for a in n.names)
         for n in tree.body
     )
+    assert '_ai_commit_draft_with_idempotency' in funcs
+    references = ast.parse((APP_DIR / 'ai/documents/draft_references.py').read_bytes())
     for name in (
-        '_ai_commit_draft_with_idempotency',
         '_ai_find_completed_draft_by_external_message_id',
         '_ai_find_same_content_draft',
     ):
-        assert name in funcs, f'缺少函数 {name}'
+        assert name not in funcs
+        assert [n.name for n in references.body if isinstance(n, ast.FunctionDef) and n.name == name] == [name]
+        assert any(
+            isinstance(n, ast.ImportFrom) and n.module == 'ai.documents.draft_references'
+            and any(a.name == name and (a.asname or a.name) == name for a in n.names)
+            for n in tree.body
+        ), f'缺少函数 {name}'
 
     in_draft_src = ast.get_source_segment(app_src, funcs['_ai_create_in_order_draft']) or ''
     assert '_ai_draft_identity_extra(' in in_draft_src

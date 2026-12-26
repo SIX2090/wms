@@ -1,4 +1,4 @@
-"""AI-R14 分离到期数据查询和清理日志，删除事务保持原位"""
+"""AI-R14 到期数据查询、清理日志及清理事务"""
 import logging
 import os
 from ai.ops.quality_queries import _parse_iso_cutoff
@@ -13,6 +13,11 @@ from models.ai import (
     AIFieldFeedback,
     AIRun,
     AIToolCall,
+)
+from ai.models import AIConfirmation, AIFeedback, AIMessage
+from models.ai import (
+    AIAgentTask, AIDocumentFeedback, AIDocumentFieldConfirmation, AIDocumentItem,
+    AIRequestIdempotency,
 )
 
 _logger = logging.getLogger('app')
@@ -192,3 +197,50 @@ def _ai_dr_query_logs(limit: int = 50):
     except Exception as exc:  # noqa: BLE001
         _logger.warning(f'AI-R14 查询清理日志异常: {exc}')
         return []
+
+
+def _ai_dr_delete_records(category: str, ids: list) -> int:
+    """AI-R14 删除记录（PC-P1-18：先清理/解绑子表外键，避免 SQLite/PG 外键约束失败与孤儿行）。"""
+    if not ids:
+        return 0
+    try:
+        deleted = 0
+        if category == 'conversations':
+            tc_ids = [
+                row[0] for row in db.session.query(AIToolCall.id)
+                .filter(AIToolCall.ai_run_id.in_(ids)).all()
+            ]
+            if tc_ids:
+                AIDraftIdempotency.query.filter(
+                    AIDraftIdempotency.ai_tool_call_id.in_(tc_ids)
+                ).update({AIDraftIdempotency.ai_tool_call_id: None}, synchronize_session=False)
+            AIToolCall.query.filter(AIToolCall.ai_run_id.in_(ids)).delete(synchronize_session=False)
+            AIFeedback.query.filter(AIFeedback.ai_run_id.in_(ids)).delete(synchronize_session=False)
+            for ref_cls in (AIMessage, AIConfirmation):
+                ref_cls.query.filter(ref_cls.ai_run_id.in_(ids)).update(
+                    {ref_cls.ai_run_id: None}, synchronize_session=False
+                )
+            for ref_model in (AIRequestIdempotency, AIDraftIdempotency, AIFieldFeedback, AIDocumentJob, AIAgentTask):
+                ref_model.query.filter(ref_model.ai_run_id.in_(ids)).update(
+                    {ref_model.ai_run_id: None}, synchronize_session=False
+                )
+            deleted = AIRun.query.filter(AIRun.id.in_(ids)).delete(synchronize_session=False)
+        elif category == 'images':
+            deleted = AIDocumentAttempt.query.filter(AIDocumentAttempt.id.in_(ids)).delete(synchronize_session=False)
+        elif category == 'tasks':
+            for child_model in (AIDocumentFieldConfirmation, AIDocumentItem, AIDocumentAttempt, AIDocumentFeedback):
+                child_model.query.filter(child_model.job_id.in_(ids)).delete(synchronize_session=False)
+            deleted = AIDocumentJob.query.filter(AIDocumentJob.id.in_(ids)).delete(synchronize_session=False)
+        elif category == 'feedback':
+            deleted = AIFieldFeedback.query.filter(AIFieldFeedback.id.in_(ids)).delete(synchronize_session=False)
+        elif category == 'audit':
+            AIDraftIdempotency.query.filter(
+                AIDraftIdempotency.ai_tool_call_id.in_(ids)
+            ).update({AIDraftIdempotency.ai_tool_call_id: None}, synchronize_session=False)
+            deleted = AIToolCall.query.filter(AIToolCall.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+        return int(deleted or 0)
+    except Exception as exc:  # noqa: BLE001
+        db.session.rollback()
+        logging.getLogger('app').warning(f'AI-R14 删除记录异常: {exc}')
+        return 0

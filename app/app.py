@@ -4762,101 +4762,11 @@ def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, r
 
 
 # AI-R01-FIX-20261220-001 任务回写和原单查找使用同一套模型、业务单号和详情入口。
-_AI_DRAFT_MODELS = {
-    'in_order': (InOrder, 'order_no', 'in_order_detail'),
-    'out_order': (OutOrder, 'order_no', 'out_order_detail'),
-    'sales_out_order': (OutOrder, 'order_no', 'out_order_detail'),
-    'transfer': (TransferOrder, 'transfer_no', 'transfer_detail'),
-    'check': (InventoryCheck, 'check_no', 'check_detail'),
-    'adjustment': (AdjustmentOrder, 'adjustment_no', 'adjustment_detail'),
-    'purchase_request': (PurchaseRequest, 'request_no', 'purchase_request_detail'),
-}
-
-
-def _ai_draft_url_if_exists(draft_type, draft_id, expected_no=None):
-    """校验业务草稿在库中仍存在，并返回其详情 URL。"""
-    if not draft_id:
-        return None, None
-    entry = _AI_DRAFT_MODELS.get(draft_type)
-    if not entry:
-        return None, None
-    model, no_attr, endpoint = entry
-    obj = db.session.get(model, int(draft_id))
-    if not obj:
-        return None, None
-    order_no = getattr(obj, no_attr, None) or ''
-    # 旧单删除后相同主键可能已分配给另一张单，不能返回错误的链接。
-    if expected_no and expected_no != order_no:
-        return None, None
-    return order_no, url_for(endpoint, id=obj.id)
-
-
-def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id):
-    """按原消息 ID 查找跨天稳定复用的已完成草稿（AUD-006）。"""
-    ext_id = str(external_message_id or '').strip()
-    if not ext_id:
-        return None
-    records = (
-        AIDraftIdempotency.query
-        .filter_by(user_id=int(user_id or 0), status='completed')
-        .order_by(AIDraftIdempotency.id.desc())
-        .limit(100)
-        .all()
-    )
-    for rec in records:
-        try:
-            bk = json.loads(rec.business_key or '{}')
-        except (TypeError, ValueError):
-            bk = {}
-        if str(bk.get('external_message_id') or '').strip() != ext_id:
-            continue
-        order_no, url = _ai_draft_url_if_exists(rec.draft_type, rec.draft_id, rec.draft_no)
-        if not url:
-            continue
-        replay = None
-        try:
-            replay = json.loads(rec.response_snapshot or 'null')
-        except (TypeError, ValueError):
-            replay = None
-        if isinstance(replay, dict) and replay.get('order_no'):
-            return replay
-        return {'order_no': order_no or rec.draft_no or '', 'url': url, 'items': []}
-    return None
-
-
-def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document_job_id=None):
-    """纯粘贴文字（无可靠消息 ID）场景下，查找最近已有相同内容的有效草稿（AUD-006）。"""
-    norm_text = _ai_normalize_source_text(source_text)
-    if not norm_text:
-        return None
-    target_doc_type = 'sales_out_order' if doc_type == 'sales_out' else (doc_type or '')
-    jobs = (
-        AIDocumentJob.query
-        .filter_by(user_id=int(user_id or 0), status='draft_created')
-        .order_by(AIDocumentJob.id.desc())
-        .limit(50)
-        .all()
-    )
-    for job in jobs:
-        if exclude_document_job_id and job.id == int(exclude_document_job_id):
-            continue
-        jtype = 'sales_out_order' if job.document_type == 'sales_out' else (job.document_type or '')
-        if target_doc_type and jtype and jtype != target_doc_type:
-            continue
-        if _ai_normalize_source_text(job.source_text_summary) != norm_text:
-            continue
-        order_no, url = _ai_draft_url_if_exists(
-            job.generated_document_type or jtype, job.generated_document_id, job.generated_document_no)
-        if url:
-            return {
-                'order_no': order_no,
-                'draft_id': job.generated_document_id,
-                'url': url,
-                'created_at': job.created_at.strftime('%Y-%m-%d %H:%M') if job.created_at else '',
-                'document_job_id': job.id,
-            }
-    return None
-
+from ai.documents.draft_references import (
+    _AI_DRAFT_MODELS, _ai_dc_query_existing_drafts, _ai_document_job_url, _ai_draft_url_if_exists,
+    _ai_find_completed_draft_by_external_message_id, _ai_find_same_content_draft,
+    _ai_generated_document_ref,
+)
 
 def _ai_create_out_order_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None, business_type='领料单', customer=None, remark=None, external_message_id=None):
     allowed, error = _ai_draft_execution_allowed('out_order_draft', manual_confirmation)
@@ -6740,18 +6650,6 @@ def _ai_update_document_job(job_id, status, **values):
             setattr(job, field, value)
     db.session.commit()
 
-def _ai_generated_document_ref(doc_type, draft):
-    if not draft:
-        return '', None, ''
-    order_no = draft.get('order_no') or ''
-    generated_type = _ai_document_generated_type(doc_type)
-    entry = _AI_DRAFT_MODELS.get(generated_type)
-    if not entry or not order_no:
-        return generated_type, None, order_no
-    model, number_field, _ = entry
-    row = model.query.filter_by(**{number_field: order_no}).first()
-    return generated_type, row.id if row else None, order_no
-
 def _ai_mark_document_job_draft_created(job_id, doc_type, draft):
     generated_type, generated_id, generated_no = _ai_generated_document_ref(doc_type, draft)
     _ai_update_document_job(
@@ -6793,254 +6691,9 @@ def _ai_confirmation_action(extracted, context=None, document_job_id=None):
         'payload': payload,
     }
 
-def _ai_save_field_confirmations_from_form(document_job_id, payload, form):
-    """AI-R08-F01 从确认台表单保存字段确认状态。
-
-    遍历表单中的每一行，根据用户是否选择该行以及是否修改了物料/数量，
-    构造 FieldConfirmationRecord 并持久化到 AIDocumentFieldConfirmation 表。
-    表头字段（supplier/order_no/date）也保存确认状态。
-
-    Args:
-        document_job_id: 文档任务 ID。
-        payload: 确认台 payload（含 rows 等）。
-        form: Flask request.form。
-
-    Returns:
-        bool: 是否成功保存。
-    """
-    try:
-        from ai.documents.document_confirmation_status import (
-            STATUS_CONFIRMED_ORIGINAL,
-            STATUS_CORRECTED,
-            STATUS_PENDING,
-            build_field_confirmation_record,
-        )
-        from datetime import datetime
-
-        job = AIDocumentJob.query.get(document_job_id)
-        if not job:
-            return False
-
-        user_id = current_user.id if current_user.is_authenticated else None
-        if not user_id:
-            return False
-
-        now = datetime.now()
-        records = []
-
-        # 表头字段：supplier/order_no/date 默认 confirmed_original（用户未修改则视为确认原值）
-        header_fields = [
-            ('supplier', job.supplier or ''),
-            ('order_no', job.order_no or ''),
-            ('date', ''),
-        ]
-        for field_name, original_value in header_fields:
-            form_value = form.get(f'header_{field_name}')
-            if form_value is not None and form_value != original_value:
-                status = STATUS_CORRECTED
-                confirmed_value = form_value
-                correction_reason = f'用户修正：{original_value} -> {form_value}'
-            else:
-                status = STATUS_CONFIRMED_ORIGINAL
-                confirmed_value = original_value
-                correction_reason = None
-            record = build_field_confirmation_record(
-                field_id=0,  # 表头字段无 field_id，用 0 占位
-                task_id=document_job_id,
-                line_id=None,
-                field_name=field_name,
-                confirmation_status=status,
-                original_value=original_value,
-                confirmed_value=confirmed_value,
-                correction_reason=correction_reason,
-                evidence_source='ocr',
-                model='local-rules',
-                prompt_version='',
-                schema_version='document-extraction-v1',
-                confirmed_by=user_id,
-                confirmed_at=now,
-            )
-            records.append(record)
-
-        # 行级字段：每一行的 material_id/quantity
-        payload_rows = payload.get('rows') or []
-        row_count = _clean_int(form.get('row_count')) or 0
-        for idx in range(row_count):
-            use_row = form.get(f'use_row_{idx}') == '1'
-            if not use_row:
-                continue
-            original_row = payload_rows[idx] if idx < len(payload_rows) else {}
-            material_id = _clean_int(form.get(f'material_id_{idx}'))
-            quantity = parse_float_value(form.get(f'quantity_{idx}'), 0)
-            original_material_id = original_row.get('material_id')
-            original_quantity = original_row.get('quantity') or 0
-
-            # 物料字段确认
-            if material_id and material_id != original_material_id:
-                mat_status = STATUS_CORRECTED
-                mat_confirmed = material_id
-                mat_reason = f'用户修正物料：{original_material_id} -> {material_id}'
-            else:
-                mat_status = STATUS_CONFIRMED_ORIGINAL
-                mat_confirmed = material_id or original_material_id
-                mat_reason = None
-            mat_record = build_field_confirmation_record(
-                field_id=0,
-                task_id=document_job_id,
-                line_id=idx,
-                field_name='material_id',
-                confirmation_status=mat_status,
-                original_value=original_material_id,
-                confirmed_value=mat_confirmed,
-                correction_reason=mat_reason,
-                evidence_source='ocr',
-                model='local-rules',
-                prompt_version='',
-                schema_version='document-extraction-v1',
-                confirmed_by=user_id,
-                confirmed_at=now,
-            )
-            records.append(mat_record)
-
-            # 数量字段确认
-            if quantity and quantity != original_quantity:
-                qty_status = STATUS_CORRECTED
-                qty_confirmed = quantity
-                qty_reason = f'用户修正数量：{original_quantity} -> {quantity}'
-            else:
-                qty_status = STATUS_CONFIRMED_ORIGINAL
-                qty_confirmed = quantity or original_quantity
-                qty_reason = None
-            qty_record = build_field_confirmation_record(
-                field_id=0,
-                task_id=document_job_id,
-                line_id=idx,
-                field_name='quantity',
-                confirmation_status=qty_status,
-                original_value=original_quantity,
-                confirmed_value=qty_confirmed,
-                correction_reason=qty_reason,
-                evidence_source='ocr',
-                model='local-rules',
-                prompt_version='',
-                schema_version='document-extraction-v1',
-                confirmed_by=user_id,
-                confirmed_at=now,
-            )
-            records.append(qty_record)
-
-        # 持久化到 AIDocumentFieldConfirmation 表
-        for record in records:
-            db_row = AIDocumentFieldConfirmation(
-                job_id=document_job_id,
-                item_id=None,  # 行级字段用 line_id 映射，不直接关联 AIDocumentItem.id
-                field_name=record.field_name,
-                confirmation_status=record.confirmation_status,
-                original_value=str(record.original_value or '')[:500],
-                confirmed_value=str(record.confirmed_value or '')[:500],
-                correction_reason=(record.correction_reason or '')[:500],
-                evidence_source=record.evidence_source,
-                model=record.model[:100] if record.model else '',
-                prompt_version=record.prompt_version[:50] if record.prompt_version else '',
-                schema_version=record.schema_version[:50] if record.schema_version else '',
-                confirmed_by=record.confirmed_by,
-                confirmed_at=record.confirmed_at,
-            )
-            db.session.add(db_row)
-
-        # 更新 job 的确认状态
-        job.confirmation_status = 'confirmed'
-        job.confirmed_by = user_id
-        job.confirmed_at = now
-
-        db.session.commit()
-        return True
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f'保存字段确认状态失败: {e}')
-        return False
-
-def _ai_check_draft_creation_gate(document_job_id):
-    """AI-R08-F01 服务端门禁校验。
-
-    在创建草稿前调用，查询 AIDocumentFieldConfirmation 表，
-    构造 FieldConfirmationRecord 列表，调用 validate_draft_creation_allowed
-    校验是否允许创建草稿。
-
-    Args:
-        document_job_id: 文档任务 ID。
-
-    Returns:
-        (is_allowed, reasons): 是否允许创建草稿，以及拒绝原因列表。
-    """
-    try:
-        from ai.documents.document_confirmation_status import (
-            FieldConfirmationRecord,
-            validate_draft_creation_allowed,
-        )
-
-        if not document_job_id:
-            return True, []
-
-        # BUG-2026-10-17-011-F05：先读 job 风险标记再判断"有无确认记录"。
-        # 旧实现遇到没有确认记录就直接放行，导致低置信度草稿可绕过人工确认。
-        job = AIDocumentJob.query.get(document_job_id)
-        if not job:
-            return False, ['文档任务不存在，禁止创建草稿']
-
-        import json as _json
-        duplicate_risk = bool(getattr(job, 'duplicate_risk', False))
-        low_confidence_fields_raw = getattr(job, 'low_confidence_fields', None) or '[]'
-        try:
-            low_confidence_fields = _json.loads(low_confidence_fields_raw) if isinstance(low_confidence_fields_raw, str) else []
-        except Exception:
-            low_confidence_fields = []
-        material_ambiguity = bool(getattr(job, 'material_ambiguity', False))
-        specification_conflict = bool(getattr(job, 'specification_conflict', False))
-        high_risk_material = bool(getattr(job, 'high_risk_material', False))
-
-        # 查询该 job 的所有字段确认记录
-        confirmations = AIDocumentFieldConfirmation.query.filter_by(
-            job_id=document_job_id
-        ).all()
-
-        # 构造 FieldConfirmationRecord 列表
-        field_records = []
-        for conf in confirmations:
-            record = FieldConfirmationRecord(
-                field_id=conf.id,
-                task_id=conf.job_id,
-                line_id=None,  # 行级字段用 field_name 区分
-                field_name=conf.field_name,
-                confirmation_status=conf.confirmation_status,
-                original_value=conf.original_value,
-                confirmed_value=conf.confirmed_value,
-                correction_reason=conf.correction_reason,
-                evidence_source=conf.evidence_source,
-                model=conf.model or '',
-                prompt_version=conf.prompt_version or '',
-                schema_version=conf.schema_version or '',
-                confirmed_by=conf.confirmed_by or 0,
-                confirmed_at=conf.confirmed_at,
-                created_at=conf.created_at,
-            )
-            field_records.append(record)
-
-        # 调用纯逻辑校验
-        is_allowed, reasons = validate_draft_creation_allowed(
-            field_records=field_records,
-            duplicate_risk=duplicate_risk,
-            low_confidence_fields=low_confidence_fields,
-            material_ambiguity=material_ambiguity,
-            specification_conflict=specification_conflict,
-            high_risk_material=high_risk_material,
-        )
-        return is_allowed, reasons
-    except Exception as e:
-        # BUG-2026-10-17-011-F05：门禁必须 fail-closed——校验自身异常时拒绝建单，
-        # 而不是把"无法判定"当成"允许"。
-        app.logger.error(f'门禁校验失败（已拒绝建单）: {e}')
-        return False, ['门禁校验异常，请重试或联系管理员']
+from ai.documents.field_confirmations import (
+    _ai_check_draft_creation_gate, _ai_save_field_confirmations_from_form,
+)
 
 # AI_TASK: AI-R08-F02 确认台人工确认后生成入库/出库等单据草稿；
 # inbound_business_type 承载确认台入库类型选择（其他入库/采购入库等）
@@ -7359,59 +7012,6 @@ from ai.documents.governance_queries import (
     _ai_mg_query_aliases,
 )
 
-def _ai_dc_query_existing_drafts(source_hash, business_key):
-    """AI-R08 文档确认台注入回调：按 source_hash/business_key 查已存在的草稿。
-
-    用于重复风险检测（验收：重复风险可阻止建单）。
-    返回字典列表：[{draft_type, draft_id, draft_no, status, created_at,
-                    match_reason, similarity}, ...]
-    """
-    if not source_hash and not business_key:
-        return []
-    try:
-        # 查 AIDraftIdempotency 表，按 source_hash 或 business_key（idempotency_key）匹配
-        from sqlalchemy import or_ as sa_or
-        query = AIDraftIdempotency.query
-        conditions = []
-        if source_hash:
-            # source_hash 是 idempotency_key 前 32 位，用 like 匹配
-            conditions.append(AIDraftIdempotency.source_hash.ilike(f'{source_hash}%'))
-        if business_key:
-            conditions.append(AIDraftIdempotency.idempotency_key == business_key)
-        if not conditions:
-            return []
-        records = query.filter(sa_or(*conditions)).order_by(
-            AIDraftIdempotency.created_at.desc()
-        ).limit(10).all()
-
-        result = []
-        for r in records:
-            # 相似度判定：idempotency_key 完全匹配=1.0，source_hash 前缀匹配=0.90
-            similarity = 0.90
-            match_reason = 'source_hash'
-            if business_key and r.idempotency_key == business_key:
-                similarity = 1.0
-                match_reason = 'business_key'
-            elif source_hash and business_key and (
-                r.idempotency_key == business_key
-                and (r.source_hash or '').startswith(source_hash)
-            ):
-                similarity = 1.0
-                match_reason = 'both'
-            result.append({
-                'draft_type': r.draft_type or '',
-                'draft_id': int(r.draft_id or 0),
-                'draft_no': r.draft_no or '',
-                'status': r.status or '',
-                'created_at': r.created_at.isoformat() if r.created_at else '',
-                'match_reason': match_reason,
-                'similarity': similarity,
-            })
-        return result
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询已存在草稿异常: {exc}')
-        return []
-
 from ai.documents.feedback_store import _ai_ff_save_feedback_record, _ai_ff_query_feedback_records
 
 from ai.warehouse_workbench_queries import (
@@ -7471,54 +7071,7 @@ from ai.ops.retention_store import (
     _ai_dr_query_logs,
 )
 
-def _ai_dr_delete_records(category: str, ids: list) -> int:
-    """AI-R14 删除记录（PC-P1-18：先清理/解绑子表外键，避免 SQLite/PG 外键约束失败与孤儿行）。"""
-    if not ids:
-        return 0
-    try:
-        deleted = 0
-        if category == 'conversations':
-            tc_ids = [
-                row[0] for row in db.session.query(AIToolCall.id)
-                .filter(AIToolCall.ai_run_id.in_(ids)).all()
-            ]
-            if tc_ids:
-                AIDraftIdempotency.query.filter(
-                    AIDraftIdempotency.ai_tool_call_id.in_(tc_ids)
-                ).update({AIDraftIdempotency.ai_tool_call_id: None}, synchronize_session=False)
-            AIToolCall.query.filter(AIToolCall.ai_run_id.in_(ids)).delete(synchronize_session=False)
-            if 'AIFeedback' in globals():
-                AIFeedback.query.filter(AIFeedback.ai_run_id.in_(ids)).delete(synchronize_session=False)
-            for ref_name in ('AIMessage', 'AIConfirmation'):
-                ref_cls = globals().get(ref_name)
-                if ref_cls is not None:
-                    ref_cls.query.filter(ref_cls.ai_run_id.in_(ids)).update(
-                        {ref_cls.ai_run_id: None}, synchronize_session=False
-                    )
-            for ref_model in (AIRequestIdempotency, AIDraftIdempotency, AIFieldFeedback, AIDocumentJob, AIAgentTask):
-                ref_model.query.filter(ref_model.ai_run_id.in_(ids)).update(
-                    {ref_model.ai_run_id: None}, synchronize_session=False
-                )
-            deleted = AIRun.query.filter(AIRun.id.in_(ids)).delete(synchronize_session=False)
-        elif category == 'images':
-            deleted = AIDocumentAttempt.query.filter(AIDocumentAttempt.id.in_(ids)).delete(synchronize_session=False)
-        elif category == 'tasks':
-            for child_model in (AIDocumentFieldConfirmation, AIDocumentItem, AIDocumentAttempt, AIDocumentFeedback):
-                child_model.query.filter(child_model.job_id.in_(ids)).delete(synchronize_session=False)
-            deleted = AIDocumentJob.query.filter(AIDocumentJob.id.in_(ids)).delete(synchronize_session=False)
-        elif category == 'feedback':
-            deleted = AIFieldFeedback.query.filter(AIFieldFeedback.id.in_(ids)).delete(synchronize_session=False)
-        elif category == 'audit':
-            AIDraftIdempotency.query.filter(
-                AIDraftIdempotency.ai_tool_call_id.in_(ids)
-            ).update({AIDraftIdempotency.ai_tool_call_id: None}, synchronize_session=False)
-            deleted = AIToolCall.query.filter(AIToolCall.id.in_(ids)).delete(synchronize_session=False)
-        db.session.commit()
-        return int(deleted or 0)
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R14 删除记录异常: {exc}')
-        return 0
+from ai.ops.retention_store import _ai_dr_delete_records
 
 from ai.ops.quality_queries import (
     _parse_iso_cutoff,
@@ -7534,34 +7087,7 @@ from ai.ops.acceptance_queries import (
     _ai_f02_query_rollback_events,
 )
 
-def _ai_f02_check_draft_adoption(draft_type, draft_id):
-    """AI-R17-F02 口径修正：反查业务单据状态判定草稿是否被真实采用。
-
-    不再只以 draft_id 非空判断，而是反查 InOrder/OutOrder 等业务单据的 status。
-    """
-    from ai.ops.acceptance_evidence import is_draft_adopted_by_business
-    business_status = None
-    try:
-        if draft_type in ('in_order', 'purchase_receive') and draft_id:
-            doc = InOrder.query.filter_by(id=draft_id).first()
-            if doc:
-                business_status = doc.status
-        elif draft_type == 'out_order' and draft_id:
-            doc = OutOrder.query.filter_by(id=draft_id).first()
-            if doc:
-                business_status = doc.status
-        elif draft_type == 'transfer' and draft_id:
-            doc = TransferOrder.query.filter_by(id=draft_id).first()
-            if doc:
-                business_status = doc.status
-        elif draft_type == 'check' and draft_id:
-            doc = InventoryCheck.query.filter_by(id=draft_id).first()
-            if doc:
-                business_status = doc.status
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R17-F02 草稿采用率反查异常: {exc}')
-        business_status = None
-    return is_draft_adopted_by_business(draft_type, draft_id, business_status)
+from ai.ops.acceptance_queries import _ai_f02_check_draft_adoption
 
 def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None, confirmed_supplier_id=None, confirmed_date=None):
     if current_user.role not in ('admin', 'warehouse', 'purchase'):
@@ -10006,43 +9532,10 @@ app.jinja_env.filters['ai_agent_label'] = _ai_agent_label_zh
 app.jinja_env.filters['ai_doc_label'] = _ai_doc_label_zh
 
 
-def _ai_create_agent_task(agent_type, objective):
-    task = AIAgentTask(
-        ai_run_id=getattr(g, 'ai_run_id', None),
-        user_id=current_user.id,
-        agent_type=agent_type,
-        objective=objective[:300],
-        status='running',
-    )
-    db.session.add(task)
-    db.session.flush()
-    return task
-
-def _ai_add_agent_step(task, step_no, name, tool_name, data_scope, result_summary, action_label='', action_url='', status='completed', risk_level='read', error_message=''):
-    step = AIAgentStep(
-        task_id=task.id,
-        step_no=step_no,
-        name=name[:120],
-        tool_name=(tool_name or '')[:100],
-        risk_level=(risk_level or 'read')[:30],
-        status=(status or 'completed')[:30],
-        data_scope=(data_scope or '')[:300],
-        result_summary=(result_summary or '')[:1000],
-        action_label=(action_label or '')[:100],
-        action_url=(action_url or '')[:300],
-        error_message=(error_message or '')[:500] or None,
-        completed_at=datetime.now(),
-    )
-    db.session.add(step)
-    return step
-
-def _ai_finish_agent_task(task, status, summary, next_action_url=''):
-    task.status = status
-    task.summary = (summary or '')[:1000]
-    task.next_action_url = (next_action_url or '')[:300]
-    task.completed_at = datetime.now()
-    db.session.commit()
-    return task
+from ai.ops.agent_tasks import (
+    _ai_add_agent_step, _ai_agent_task_query, _ai_create_agent_task, _ai_fail_agent_task,
+    _ai_finish_agent_task,
+)
 
 def _ai_pending_document_count():
     count = 0
@@ -10052,20 +9545,6 @@ def _ai_pending_document_count():
         if model and statuses:
             count += model.query.filter(model.status.in_(statuses)).count()
     return count
-
-def _ai_fail_agent_task(task, label):
-    # AI_FIX_TASK: AI-BROWSER-AUDIT-FIX-20261031-001
-    """Keep a failed analysis task visible without reporting successful execution."""
-    task_id = task.id
-    values = {field: getattr(task, field) for field in ('ai_run_id', 'user_id', 'agent_type', 'objective', 'created_at')}
-    db.session.rollback()
-    app.logger.exception('%s Agent 执行失败', label)
-    failed = db.session.get(AIAgentTask, task_id)
-    if failed is None or any(getattr(failed, field) != value for field, value in values.items()):
-        failed = AIAgentTask(**values, status='failed')
-        db.session.add(failed)
-    _ai_finish_agent_task(failed, 'failed', f'{label}执行失败，请重试或联系管理员。')
-    return failed, 'execution_failed'
 
 def _ai_run_warehouse_patrol_agent():
     if not _ai_capability_allowed('warehouse_patrol_agent'):
@@ -10207,12 +9686,6 @@ def _ai_run_purchase_followup_agent():
     except Exception:
         return _ai_fail_agent_task(task, '采购跟进')
 
-def _ai_agent_task_query():
-    query = AIAgentTask.query.options(joinedload(AIAgentTask.user))
-    if current_user.role != 'admin':
-        query = query.filter_by(user_id=current_user.id)
-    return query
-
 def _ai_run_sales_followup_agent():
     """AI-SALES-F02 销售履约跟进 Agent（4 步受控任务路径）。
 
@@ -10300,23 +9773,6 @@ def _ai_run_sales_followup_agent():
         f'部分发货停滞 {stalled_count} 张，需跟进客户 {urgency_count} 家。'
     )
     return _ai_finish_agent_task(task, 'completed', task_summary, url_for('sales_order_list')), None
-
-def _ai_document_job_url(job):
-    if not job:
-        return ''
-    if job.generated_document_type and job.generated_document_id:
-        endpoint = {
-            'in_order': 'in_order_detail',
-            'out_order': 'out_order_detail',
-            'transfer': 'transfer_detail',
-            'adjustment': 'adjustment_detail',
-            'check': 'check_detail',
-        }.get(job.generated_document_type)
-        if endpoint:
-            return url_for(endpoint, id=job.generated_document_id)
-    if job.confirmation_token:
-        return url_for('ai_document_confirm', token=job.confirmation_token)
-    return ''
 
 # AI-FEEDBACK-LOOP-001：/ai/feedback_review（AI 反馈待修清单）已迁至
 # routes/ai_feedback.py（A10：新路由不再进 app.py），注册见上方 ai_feedback_bp。
