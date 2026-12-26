@@ -249,3 +249,56 @@ def _ai_confirmation_key_items(matched):
         ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
         key=lambda entry: (entry[0], entry[1]),
     )
+
+
+def _ai_confirmation_material_candidates(payload, limit=300):
+    payload = payload or {}
+    rows = payload.get('rows') or []
+    material_ids = {
+        _clean_int(row.get('material_id'))
+        for row in rows
+        if isinstance(row, dict) and _clean_int(row.get('material_id'))
+    }
+    candidates = []
+    seen = set()
+    if material_ids:
+        for material in Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(material_ids)).all():
+            candidates.append(material)
+            seen.add(material.id)
+
+    keywords = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in ('code', 'name', 'spec', 'raw_text', 'raw'):
+            value = str(row.get(key) or '').strip()
+            if value and value not in keywords:
+                keywords.append(value)
+    for keyword in keywords[:20]:
+        if len(candidates) >= limit:
+            break
+        like = f'%{keyword[:80]}%'
+        matches = (
+            Material.query.options(joinedload(Material.unit))
+            .filter(db.or_(Material.code.ilike(like), Material.name.ilike(like), Material.spec.ilike(like)))
+            .order_by(Material.code.asc())
+            .limit(20)
+            .all()
+        )
+        for material in matches:
+            if material.id in seen:
+                continue
+            candidates.append(material)
+            seen.add(material.id)
+            if len(candidates) >= limit:
+                break
+
+    if len(candidates) < min(limit, 50):
+        for material in Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(50).all():
+            if material.id in seen:
+                continue
+            candidates.append(material)
+            seen.add(material.id)
+            if len(candidates) >= limit:
+                break
+    return candidates
