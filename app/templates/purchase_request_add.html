@@ -960,7 +960,7 @@ function submitForm() {
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast('采购申请保存成功', 'success');
                 if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/purchase_request/' + data.id);
-                setTimeout(function() { window.location.href = `/purchase_request/${data.id}`; }, 600);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = `/purchase_request/${data.id}`; }, 600);
                 navigating = true;
             } else {
                 showToast((data && data.msg) || '保存失败', 'danger', 3600);

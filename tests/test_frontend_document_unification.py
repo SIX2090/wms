@@ -18,6 +18,8 @@ SHEET_MANAGED_DOCS = [
     TPL_DIR / 'sales_order_detail.html',
     TPL_DIR / 'purchase_order_add.html',
     TPL_DIR / 'purchase_order_detail.html',
+    TPL_DIR / 'purchase_request_add.html',
+    TPL_DIR / 'subcontract.html',
     TPL_DIR / 'subcontract_detail.html',
     TPL_DIR / 'subcontract_issue.html',
     TPL_DIR / 'subcontract_receive.html',
@@ -51,11 +53,21 @@ def test_sales_order_add_and_edit_share_single_form_and_shared_js():
 
 def test_sheet_managed_documents_have_no_bare_navigation_settimeout():
     bare_re = re.compile(r'(?<![.\w])setTimeout\(')
+    # Include multi-line callbacks, stopping at their own delay argument.
+    callback_re = re.compile(
+        r'(?<![.\w])setTimeout\s*\(\s*(?:function\s*\(\s*\)|\(\s*\)\s*=>)\s*'
+        r'\{(.*?)\}\s*,\s*\w+\s*\)', re.DOTALL,
+    )
     offenders = []
     for path in SHEET_MANAGED_DOCS:
-        for line_no, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
+        source = path.read_text(encoding='utf-8')
+        for line_no, line in enumerate(source.splitlines(), start=1):
             if bare_re.search(line) and any(k in line for k in ('location.', 'reload', 'href', 'window.location')):
                 offenders.append(f'{path.relative_to(ROOT)}:{line_no}: {line.strip()}')
+        for match in callback_re.finditer(source):
+            if '\n' in match[0] and re.search(r'\b(?:location\.|WmsTabs\b)', match[1]):
+                line_no = source.count('\n', 0, match.start()) + 1
+                offenders.append(f'{path.relative_to(ROOT)}:{line_no}: 多行导航回调')
     assert offenders == [], f'单据翻单页存在未托管的裸导航 setTimeout: {offenders}'
 
 
