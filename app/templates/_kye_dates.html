@@ -1,0 +1,6 @@
+<fieldset data-dates class="border-0 p-0 m-0" {% if not local_dates %}hidden disabled{% endif %}>
+  <div class="d-flex align-items-center gap-1 flex-wrap">
+    <label>从<input type="date" name="start" data-start class="form-control form-control-sm" required max="{{ today }}" value="{{ start if local_dates else today }}"></label>
+    <label>至<input type="date" name="end" data-end class="form-control form-control-sm" required max="{{ today }}" value="{{ end if local_dates else today }}"></label>
+  </div>
+</fieldset>

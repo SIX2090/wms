@@ -15,6 +15,8 @@
         const keyword = dialog.tagName === 'SECTION' ? find('[data-filter]') : null;
         const alternative = isHistory && find('#historyToBills');
         const config = isHistory ? find('form').dataset : dialog.dataset;
+        const dates = find('[data-dates]'), from = find('[data-start]'), to = find('[data-end]');
+        const stop = find('[data-stop]'), delivery = isHistory && find('[data-delivery]');
         const day = 86400000, today = Date.parse(config.today + 'T00:00:00Z');
         const iso = time => new Date(time).toISOString().slice(0, 10);
         const pageSize = 20;
@@ -34,12 +36,15 @@
         function reset() {
             controller?.abort();
             controller = result = null;
+            stop.hidden = true;
+            dates.hidden = dates.disabled = period.value !== 'custom';
             submit.disabled = false;
             status.textContent = '';
             body.replaceChildren();
             table.hidden = nav.hidden = true;
             if (alternative) alternative.hidden = true;
-            find(isHistory ? '[data-range]' : '#billRange').textContent = iso(startTime()) + ' 至 ' + iso(today);
+            find(isHistory ? '[data-range]' : '#billRange').textContent = period.value === 'custom' ?
+                '一次最多 366 天' : iso(startTime()) + ' 至 ' + iso(today);
         }
         function phoneCell(tr, value) {
             const cell = tr.insertCell();
@@ -58,6 +63,7 @@
             page = next;
             const term = keyword?.value.trim().toLowerCase();
             const rows = result.rows.filter(item => (!pay.value || item.pay === pay.value) &&
+                (!delivery?.value || delivery.value === (item.returned ? 'returned' : item.delivered_at ? 'signed' : 'unknown')) &&
                 (!term || [item.waybill, item.sender, item.recipient, item.origin, item.destination, item.phone]
                     .some(value => value?.toLowerCase().includes(term))) &&
                 (!isHistory || !mobile.value || item.mobile?.endsWith(mobile.value)));
@@ -137,14 +143,23 @@
             event.preventDefault();
             if (submit.disabled) return;
             reset();
+            const custom = period.value === 'custom';
+            const first = custom ? Date.parse(from.value + 'T00:00:00Z') : startTime();
+            const finish = custom ? Date.parse(to.value + 'T00:00:00Z') : today;
+            if (custom && !(first <= finish && finish <= today && finish - first <= 365 * day)) {
+                status.textContent = '请核对起止日期，不能晚于今天，含首尾最多 366 天。';
+                return;
+            }
+            stop.hidden = false;
             submit.disabled = true;
             const request = controller = new AbortController();
-            const first = startTime(), bills = new Map();
+            const bills = new Map();
             let sandbox, unknown = 0;
             try {
-                for (let last = today; last >= first; last -= 7 * day) {
+                for (let last = finish; last >= first; last -= 7 * day) {
                     const start = iso(Math.max(first, last - 6 * day)), end = iso(last);
-                    status.textContent = '正在查询 ' + start + ' 至 ' + end + '…';
+                    status.textContent = '第 ' + (1 + (finish-last)/(7*day)) + ' / ' +
+                        Math.ceil(((finish-first)/day+1)/7) + ' 段，正在查询 ' + start + ' 至 ' + end + '…';
                     let part = 1, expected, pages, received = 0;
                     do {
                         const params = isHistory ? {start, end, page:part} : {start, end, mobile:mobile.value};
@@ -181,12 +196,21 @@
                     if (alternative) alternative.hidden = false;
                 }
             } finally {
-                if (request === controller) submit.disabled = false;
+                if (request === controller) {
+                    submit.disabled = false;
+                    stop.hidden = true;
+                }
             }
         };
         find('[data-prev]').onclick = () => render(page - 1);
         find('[data-next]').onclick = () => render(page + 1);
         period.onchange = reset;
+        from.oninput = to.oninput = from.onchange = to.onchange = reset;
+        stop.onclick = () => {
+            reset();
+            status.textContent = '已停止查询，未显示不完整的结果。';
+        };
+        if (delivery) delivery.onchange = () => render(1);
         mobile.oninput = isHistory ? () => render(1) : reset;
         pay.onchange = () => render(1);
         if (keyword) keyword.oninput = () => render(1);
@@ -195,6 +219,10 @@
             document.querySelector('[data-panel="kyeBills"]').click();
             const target = document.getElementById('kyeBills');
             target.querySelector('#billPeriod').value = period.value;
+            if (period.value === 'custom') {
+                setWmsDateInputValue(target.querySelector('[data-start]'), from.value);
+                setWmsDateInputValue(target.querySelector('[data-end]'), to.value);
+            }
             target.querySelector('#billMobile').value = mobile.value;
             target.querySelector('#billPay').value = pay.value;
             target.querySelector('[data-filter]').value = keyword.value;

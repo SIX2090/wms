@@ -14,6 +14,22 @@
     }
     panels.forEach(tab => { tab.onclick = () => select(tab); });
     select(panels[0]);
+    const local = byId('localOrders');
+    const dates = local.querySelector('[data-dates]');
+    const period = byId('localPeriod');
+    const dateError = local.querySelector('[role=alert]');
+    period.onchange = () => {
+        dates.hidden = dates.disabled = period.value !== 'custom';
+        dateError.textContent = '';
+    };
+    local.querySelector('form').onsubmit = event => {
+        if (period.value !== 'custom') return;
+        const from = dates.querySelector('[data-start]'), to = dates.querySelector('[data-end]');
+        if (!from.value || !to.value || from.value > to.value || to.value > to.max) {
+            event.preventDefault();
+            dateError.textContent = '请核对起止日期，结束日期不能晚于今天。';
+        }
+    };
 
     const records = byId('trackRecords');
     const paper = byId('paperStatus');
@@ -133,6 +149,10 @@
     }
     clear();
     form.onsubmit = event => { event.preventDefault(); lookup('lookup'); };
+    byId('trackAll').onclick = () => {
+        lookup('lookup');
+        if (active) details.receipt(active);
+    };
     byId('trackReceipt').onclick = () => lookup('receipt');
     byId('trackPaper').onclick = () => lookup('paper');
     byId('trackLocal').onclick = () => lookup('records');

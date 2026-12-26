@@ -44,6 +44,7 @@
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
           <h3 class="h6 mb-0 me-auto"><span class="badge {{ 'bg-primary' if send else 'bg-success' }} me-2">{{ '寄' if send else '收' }}</span>{{ '上门取件' if send else '送达信息' }}</h3>
           {% if not row %}
+          <button type="button" class="btn btn-sm btn-outline-primary" data-paste="{{ side }}">粘贴地址</button>
           <button type="button" class="btn btn-sm btn-outline-primary" data-book="{{ side }}">地址簿</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" data-save-address="{{ side }}">存为常用</button>
           {% endif %}
@@ -57,7 +58,15 @@
           <label class="col-sm-5">取货联系人<input class="form-control" name="contact_name" maxlength="50" placeholder="不填则联系寄件人"></label>
           <label class="col-sm-7">取货联系电话<input class="form-control" name="contact_phone" type="tel" maxlength="40" placeholder="司机优先联系此号码"></label>
           {% endif %}
-          {% if send %}<label class="col-12">货好时间<input type="datetime-local" name="pickup" class="form-control" required></label>
+          {% if send %}<div class="col-12">
+            <label for="goodsTime">货好时间（北京时间）</label>
+            <div class="d-flex gap-1 flex-wrap">
+              <input type="datetime-local" name="pickup" id="goodsTime" class="form-control w-auto flex-grow-1" required>
+              {% for minutes,label in [(30,'半小时后'),(60,'1 小时后'),(120,'2 小时后')] %}
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-after="{{ minutes }}">{{ label }}</button>
+              {% endfor %}
+            </div>
+          </div>
           {% else %}<label class="col-12">客户名称<input class="form-control" name="customer" maxlength="100" placeholder="选填，选择送货单后自动带入" value="{{ note.customer if row else '' }}" {% if row %}readonly{% endif %}></label>
           <small id="contactHint" class="text-secondary"></small>{% endif %}
         </div>
@@ -66,7 +75,10 @@
   {% endfor %}
   </div>
   <section class="card p-3 mb-3">
-    <h3 class="h6 mb-3">货物与服务</h3>
+    <div class="d-flex align-items-center gap-3 mb-3">
+      <h3 class="h6 mb-0">货物与服务</h3>
+      <button class="btn btn-sm btn-outline-primary" type="button" id="measureGoods">按尺寸算体积</button>
+    </div>
     <div class="row g-3">
       <label class="col-6 col-lg-3">货物名称<input name="goods" class="form-control" required maxlength="64" value="{{ old.goodsType or '' }}"></label>
       <label class="col-6 col-lg-1">件数<input name="packages" type="number" min="1" max="3000" class="form-control" required value="{{ old.count or '' }}"></label>
@@ -83,6 +95,13 @@
         {% for code, name in [('10','签字'),('20','盖章'),('30','签日期')] %}<label><input type="checkbox" name="requirements" value="{{ code }}" {% if code in old.get('receiptRequirements', []) %}checked{% endif %}> {{ name }}</label>{% endfor %}
       </fieldset>
       <label class="col-md-7">给取货司机留言<input class="form-control" name="driver_remark" maxlength="150" placeholder="选填，例如提前联系、需要尾板车"></label>
+      <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
+        <span class="small text-muted">追加留言</span>
+        {% for text in ['取货前请电话联系','请带尾板车','请带搬运工具','请携带回单'] %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-remark>{{ text }}</button>
+        {% endfor %}
+        <span role="status" class="small text-danger" id="remarkHint"></span>
+      </div>
     </div>
     <div class="border-top mt-3 pt-3 d-flex align-items-center flex-wrap gap-3">
       <span class="fw-semibold">增值服务</span>
@@ -91,7 +110,7 @@
         <input class="form-control" name="insurance_value" inputmode="decimal" autocomplete="off"
                placeholder="请输入货物价值" aria-describedby="insuranceHint" disabled>
       </label>
-      <small class="text-secondary" id="insuranceHint">按本票货物实际价值填写，跨越可能另收保价费。</small>
+      <small class="text-secondary" id="insuranceHint">按本票货值申报。未勾选也可能收取基础保价费，以跨越实际结算为准。</small>
     </div>
   </section>
   <div class="d-flex align-items-center gap-3 flex-wrap justify-content-end mb-3">
@@ -99,6 +118,27 @@
     <button class="btn btn-primary" type="submit" {% if not booking_env or problem %}disabled{% endif %}>核对寄件信息</button>
   </div>
 </form>
+<dialog id="parcelMeasure" class="border rounded shadow p-3" style="width:min(630px,95vw);margin:auto">
+  <h3 class="h5">按外包装尺寸算体积</h3>
+  <p class="small text-secondary">相同尺寸填一行。只将总件数和总体积填回寄件单，不提交长宽高。</p>
+  <form>
+    <div data-parcels></div>
+    <template>
+      <div class="d-flex gap-2 align-items-end mb-2">
+        {% for label in ['长 (cm)','宽 (cm)','高 (cm)','件数'] %}
+        <label>{{ label }}<input class="form-control px-1" type="number" min="{{ 1 if loop.last else '0.01' }}" max="{{ 3000 if loop.last else 9999 }}" step="{{ 1 if loop.last else '0.01' }}" required></label>
+        {% endfor %}
+        <button type="button" class="btn btn-outline-secondary text-nowrap" data-remove>移除</button>
+      </div>
+    </template>
+    <button type="button" class="btn btn-sm btn-link" data-add>＋ 添加规格</button>
+    <p role="status" class="my-3"></p>
+    <div class="d-flex justify-content-end gap-2">
+      <button type="button" class="btn btn-light" data-close>取消</button>
+      <button class="btn btn-primary" type="submit">确认替换件数和体积</button>
+    </div>
+  </form>
+</dialog>
 {% if not row %}{% include '_shipment_sources.html' %}{% endif %}
 <dialog id="reviewBooking" class="border rounded shadow p-4" style="width:min(620px,94vw);margin:auto">
   <h3 class="h5">确认寄件</h3>
@@ -115,6 +155,24 @@
   </div>
 </dialog>
 {% if not row %}
+<dialog id="pasteAddress" class="border rounded shadow p-3" style="width:min(560px,95vw);margin:auto">
+  <h3 class="h5"></h3>
+  <form autocomplete="off">
+    <label class="w-100">粘贴一位联系人的信息
+      <textarea name="raw" class="form-control" rows="3" maxlength="500" placeholder="姓名、手机、详细地址，支持多行"></textarea>
+    </label>
+    <div role="status" class="my-2 text-secondary small"></div>
+    <div class="row g-2">
+      <label class="col-5">姓名<input class="form-control" name="person" maxlength="50" required></label>
+      <label class="col-7">电话<input class="form-control" name="tel" type="tel" maxlength="40" required></label>
+      <label class="col-12">详细地址（含公司）<textarea name="address" rows="2" class="form-control" maxlength="200" required></textarea></label>
+    </div>
+    <div class="mt-3 d-flex justify-content-end gap-2">
+      <button type="button" class="btn btn-light" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">核对后填入</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="addressBook" class="border rounded shadow p-3" style="width:min(720px,94vw);margin:auto">
   <div class="d-flex align-items-center mb-2"><h3 class="h5 me-auto"></h3><button type="button" class="btn-close" aria-label="关闭地址簿"></button></div>
   <form class="d-flex gap-2 mb-2">
@@ -129,7 +187,7 @@
 {% endif %}
 {% endblock %}
 {% block extra_js %}
-{% for name in ['shipment-sources','kye-booking','kye-addresses'] %}
+{% for name in ['shipment-sources','kye-input','kye-booking','kye-addresses'] %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/' ~ name ~ '.js') }}?v={{ static_asset_version('js/pages/' ~ name ~ '.js') }}"></script>
 {% endfor %}
 {% endblock %}

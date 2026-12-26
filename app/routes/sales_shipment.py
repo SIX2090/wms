@@ -550,7 +550,17 @@ def register_sales_shipment_routes(app):
         query = db.session.query(orders)
         today = date.today()
         period = request.args.get('period', '30')
-        if period in ('7', '30', '60', '180'):
+        end = today
+        if period == 'custom':
+            try:
+                start = date.fromisoformat(request.args.get('start', ''))
+                end = date.fromisoformat(request.args.get('end', ''))
+            except ValueError:
+                abort(400, '请选择完整的下单日期')
+            if not start <= end <= today:
+                abort(400, '请核对下单日期，结束日期不能晚于今天')
+            query = query.filter(orders.c.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()))
+        elif period in ('7', '30', '60', '180'):
             start = today - timedelta(days=int(period) - 1)
         elif period == 'year':
             start = today.replace(year=today.year - 1, day=28 if today.month == 2 and today.day == 29 else today.day)
@@ -566,11 +576,22 @@ def register_sales_shipment_routes(app):
         pay = request.args.get('pay', '')
         scope = request.args.get('scope', 'all')
         receipt = request.args.get('receipt', '')
+        states = ('已下单', '待确认', '结果待核', '人工核实', '下单失败')
+        state = request.args.get('state', '')
+        if state:
+            if state not in states:
+                abort(400)
+            query = query.filter(orders.c.state == state)
         if receipt == 'unbound':
             query = query.filter(orders.c.shipment_id.is_(None))
-        elif receipt == 'archived':
-            query = query.filter(db.exists().where(ShipmentReceipt.shipment_id == orders.c.shipment_id,
-                                                   ShipmentReceipt.active.is_(True)))
+        elif receipt in ('archived', 'missing'):
+            archived = db.exists().where(ShipmentReceipt.shipment_id == orders.c.shipment_id,
+                                         ShipmentReceipt.active.is_(True))
+            if receipt == 'missing':
+                query = query.filter(orders.c.shipment_id.isnot(None), ~archived,
+                    orders.c.state.in_(['已下单', '人工核实']), orders.c.details['receiptFlag'].as_integer().in_([10, 30]))
+            else:
+                query = query.filter(archived)
         elif receipt in ('pending', 'returned'):
             missing = db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id,
                                         ShipmentNote.returned_on.is_(None))
@@ -578,7 +599,7 @@ def register_sales_shipment_routes(app):
                 db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id)))
         elif receipt:
             abort(400)
-        phones = {'order': 'orderMobile', 'contact': 'contactPhone', 'sender': 'mobile'}
+        phones = {'order': 'orderMobile', 'contact': 'contactPhone', 'sender': 'mobile', 'recipient': 'mobile'}
         if role not in ('auto', *phones) or pay not in ('', '10', '20') or scope not in ('all', 'mine'):
             abort(400)
         if scope == 'mine':
@@ -587,7 +608,8 @@ def register_sales_shipment_routes(app):
             query = query.filter(orders.c.details['payMode'].as_integer() == int(pay))
         if q:
             if role in phones or re.fullmatch('[0-9]{4}', q):
-                mobile = orders.c.details['preWaybillDelivery'][phones.get(role, 'mobile')].as_string()
+                party = 'preWaybillPickup' if role == 'recipient' else 'preWaybillDelivery'
+                mobile = orders.c.details[party][phones.get(role, 'mobile')].as_string()
                 query = query.filter(db.func.substr(mobile, -4) == q if len(q) == 4 else mobile == q)
             else:
                 sender = orders.c.details['preWaybillDelivery']
@@ -596,6 +618,8 @@ def register_sales_shipment_routes(app):
                           for key in ('person', 'address', 'mobile', 'phone')]
                 source = db.exists().where(ShipmentNote.shipment_id == orders.c.shipment_id, db.or_(
                     ShipmentNote.number.icontains(q, autoescape=True), ShipmentNote.customer.icontains(q, autoescape=True)))
+                fields.extend([sender['orderName'].as_string(), sender['contactName'].as_string(),
+                               orders.c.details['goodsType'].as_string()])
                 query = query.filter(db.or_(orders.c.order_no == q, orders.c.waybill == q.upper(), source,
                     orders.c.customer.icontains(q, autoescape=True),
                     *(field.icontains(q, autoescape=True) for field in fields)))
@@ -607,6 +631,7 @@ def register_sales_shipment_routes(app):
                     for s in SalesShipment.query.options(selectinload(SalesShipment.notes),
                         selectinload(SalesShipment.receipts)).filter(SalesShipment.id.in_(ids))} if ids else {}
         response = app.make_response(render_template('kye_track.html', pagination=page, q=q, today=today, period=period,
+            start=start or today, end=end, states=states, state=state, services=SERVICES,
             role_filter=role, pay=pay, scope=scope, receipt=receipt, progress=progress, booking_env=booking_environment(),
             show_price=price_dimension_enabled(), inline_bills=True))
         response.headers['Cache-Control'] = 'private, no-store'

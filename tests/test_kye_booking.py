@@ -1,5 +1,7 @@
 """普通速运预约，合成发货单，断网验证。"""
 from datetime import datetime, timedelta
+from pathlib import Path
+import subprocess
 
 import pytest
 from uuid import uuid4
@@ -10,6 +12,27 @@ SEND = URL + '/kye/booking'
 TRACK = URL + '/kye/track'
 DIRECT = URL + '/kye/order'
 CONTACTS = URL + '/kye/addresses'
+
+
+def test_kye_input_helpers():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+global.window = {};
+require('./app/static/js/pages/kye-input.js');
+const {parse,measure} = window.kyeInput;
+const address = '广东省示例市甲区模拟路12号';
+const expected = {person:'王小明', phone:'13800001111', address};
+assert.deepEqual(parse('王小明，138 0000 1111，'+address),expected);
+assert.deepEqual(parse(address+' 王小明收 13800001111'),expected);
+assert.deepEqual(parse('收件人：王小明\n联系电话：13800001111\n详细地址：'+address),expected);
+assert.equal(parse('王小明 0752-1234567 '+address).phone,'0752-1234567');
+assert.equal(parse(address+' 13800001111').person,'');
+assert.equal(parse('13800001111 13900001111 '+address),null);
+assert.equal(parse('王小明 '+address),null);
+assert.deepEqual(measure([[100,100,100,2],[50,50,50,1]]),{count:3,raw:2.125,volume:2.13});
+assert.equal(measure([[10,20,20,1],[10,20,20,1]]).volume,0.01);
+assert.equal(measure([[1,1,1,1]]).volume,0);
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_booking_contacts_and_repeat(booking):
@@ -209,12 +232,38 @@ def test_kye_track_filters(booking):
     c, _, path, form, data, _, calls = booking
     assert c.post(path, json=form).status_code == 200
     note = data['notes'][0]
-    for q in ['测试收方', '测试寄方', '合成街', note['number'], note['customer'], form['sender_phone']]:
+    for q in ['测试收方', '测试寄方', '合成街', note['number'], note['customer'], form['sender_phone'], form['goods']]:
         assert 'KY1234567890' in c.get(TRACK, query_string={'q':q, 'receipt':'pending'}).text
+    assert 'KY1234567890' in c.get(TRACK + '?receipt=missing').text
     for filters in [{'q':'不存在的地址'}, {'receipt':'returned'}, {'receipt':'unbound'},
                     {'receipt':'archived'}, {'q':'%'}]:
         assert 'KY1234567890' not in c.get(TRACK, query_string=filters).text
     assert c.get(TRACK+'?receipt=bogus').status_code == 400
+    assert len(calls) == 1
+
+
+def test_track_dispatch_dates_and_state(booking):
+    from models import KyeDispatch
+    c, _, _, _, _, _, calls = booking
+    data = direct_request(booking)
+    assert c.post(DIRECT, json=data).status_code == 200
+    day = datetime.now().date() - timedelta(days=2)
+    with w.app.app_context():
+        parcel = KyeDispatch.query.one()
+        parcel.created_at = datetime.combine(day, datetime.max.time())
+        w.db.session.commit()
+    args = dict(period='custom', start=str(day), end=str(day), role='recipient', q=data['phone'][-4:],
+                state='已下单')
+    result = c.get(TRACK, query_string=args)
+    assert result.status_code == 200 and 'KY1234567890' in result.text
+    for diff in [dict(state='结果待核'), dict(role='sender'), dict(receipt='missing'),
+                 dict(start=str(day + timedelta(days=1)), end=str(day + timedelta(days=1))),
+                 dict(start=str(day - timedelta(days=1)), end=str(day - timedelta(days=1)))]:
+        result = c.get(TRACK, query_string=dict(args, **diff))
+        assert result.status_code == 200 and 'KY1234567890' not in result.text
+    for diff in [dict(start=''), dict(end='wrong'), dict(end='2999-01-01'), dict(state='运输中'),
+                 dict(start=str(day + timedelta(days=1)))]:
+        assert c.get(TRACK, query_string=dict(args, **diff)).status_code == 400
     assert len(calls) == 1
 
 
@@ -231,9 +280,11 @@ def test_track_customer_pagination(booking):
                 environment=original.environment, operator_id=original.operator_id, details=original.details))
         w.db.session.commit()
     first = BeautifulSoup(c.get(TRACK, query_string=dict(q=data['customer'], receipt='unbound',
-        scope='mine', pay='10')).data, 'html.parser')
+        scope='mine', pay='10', state='已下单', period='custom', start='2020-01-01',
+        end=str(datetime.now().date()))).data, 'html.parser')
     link = first.select_one('#localOrders a[href*="page=2"]')['href']
     assert 'receipt=unbound' in link and 'scope=mine' in link and 'pay=10' in link
+    assert 'start=2020-01-01' in link and 'period=custom' in link and 'state=' in link
     second = BeautifulSoup(c.get(link).data, 'html.parser')
     assert len(first.select('#localOrders [data-track]')) == 20
     assert len(second.select('#localOrders [data-track]')) == 1
@@ -254,7 +305,10 @@ def test_sales_logistics_booking(booking):
         assert form.select_one(f'#kyeBooking [name="{field}"][required]')
     assert not form.select_one('#billPeriod')
     assert '选择送货单' in form.get_text()
+    assert len(form.select('#kyeBooking [data-paste]')) == 2
+    assert form.select_one('#parcelMeasure') and form.select_one('[data-after="60"]')
     existing = BeautifulSoup(c.get(f'{URL}/{key}/kye/booking').data, 'html.parser')
+    assert not existing.select('[data-paste], #pasteAddress')
     assert existing.select_one('[name="phone"][readonly]')['value'] == '13800000001'
     assert not calls
 

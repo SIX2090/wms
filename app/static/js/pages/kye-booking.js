@@ -80,9 +80,81 @@
         name.oninput = phone.oninput = check;
     }
     const choice = field => field.selectedOptions[0].textContent;
+    const beijingTime = minutes => new Date(Date.now() + (480 + minutes) * 60000).toISOString().slice(0, 16);
+    f.pickup.min = beijingTime(1);
+    f.pickup.oninput = () => f.pickup.setCustomValidity('');
+    for (const button of form.querySelectorAll('[data-after]')) {
+        button.onclick = () => {
+            f.pickup.value = beijingTime(Number(button.dataset.after));
+            f.pickup.dispatchEvent(new Event('input', {bubbles:true}));
+        };
+    }
+    const remark = f.driver_remark, hint = document.getElementById('remarkHint');
+    remark.oninput = () => { hint.textContent = ''; };
+    for (const button of form.querySelectorAll('[data-remark]')) {
+        button.onclick = () => {
+            const text = button.textContent.trim();
+            if (remark.value.includes(text)) return;
+            const value = [remark.value.trim(), text].filter(Boolean).join('，');
+            if (value.length > remark.maxLength) {
+                hint.textContent = '留言过长，请先精简。';
+                return;
+            }
+            remark.value = value;
+            remark.dispatchEvent(new Event('input', {bubbles:true}));
+        };
+    }
+    const measure = document.getElementById('parcelMeasure');
+    const rows = measure.querySelector('[data-parcels]');
+    const total = measure.querySelector('[role=status]');
+    function calculate() {
+        total.textContent = '请填写每行的尺寸和件数。';
+        if (!rows.children.length || rows.querySelector(':invalid')) return;
+        const result = window.kyeInput.measure([...rows.children].map(row =>
+            [...row.querySelectorAll('input')].map(input => input.valueAsNumber)));
+        if (result.count > 3000 || result.volume > 99999999.99 || !result.volume) {
+            total.textContent = '请核对总件数（最多 3000 件）和总体积（取两位后至少 0.01 m³）。';
+            return;
+        }
+        total.textContent = '共 ' + result.count + ' 件，合计 ' + result.raw + ' m³，按两位小数填入 ' +
+            result.volume.toFixed(2) + ' m³。';
+        return result;
+    }
+    function addRow() {
+        const row = measure.querySelector('template').content.firstElementChild.cloneNode(true);
+        rows.append(row);
+        row.querySelector('[data-remove]').onclick = () => {
+            row.remove();
+            if (!rows.children.length) addRow();
+            calculate();
+        };
+        row.querySelector('input').focus();
+        calculate();
+    }
+    document.getElementById('measureGoods').onclick = () => {
+        measure.showModal();
+        if (!rows.children.length) addRow();
+    };
+    measure.oninput = calculate;
+    measure.querySelector('[data-add]').onclick = addRow;
+    measure.querySelector('[data-close]').onclick = () => measure.close();
+    measure.querySelector('form').onsubmit = event => {
+        event.preventDefault();
+        const result = calculate();
+        if (!result) return;
+        f.packages.value = result.count;
+        f.volume.value = result.volume.toFixed(2);
+        dirty = true;
+        measure.close();
+    };
     form.onsubmit = event => {
         event.preventDefault();
         if (busy || review.open) return;
+        if (f.pickup.value <= beijingTime(0)) {
+            f.pickup.setCustomValidity('请选择未来的货好时间');
+            f.pickup.reportValidity();
+            return;
+        }
         const input = new FormData(form);
         const text = name => input.get(name).trim();
         pending = {
@@ -96,7 +168,7 @@
             volume:input.get('volume') || null, receipt:Number(input.get('receipt')),
             receipt_count:Number(input.get('receipt_count') || 1), requirements:input.getAll('requirements')
         };
-        let insurance = '不保价';
+        let insurance = '未主动申报（可能收取基础保价费）';
         if (f.insured.checked) {
             const raw = text('insurance_value');
             const value = /^[0-9]+(?:\.[0-9]+)?$/.test(raw) ? yuan.format(raw) : '';

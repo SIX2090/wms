@@ -16,14 +16,18 @@
         return name === 'send' ? [fields.sender, fields.sender_phone, fields.origin] :
             [fields.recipient, fields.phone, fields.destination];
     }
-    function choose(row) {
+    function choose(row, dialog = book) {
         const [person, phone, address] = inputs(side);
         const company = fields.customer;
         if (side === 'receive' && company.readOnly && row.company && row.company !== company.value) {
             status.textContent = '该地址的公司与已选送货单不一致，请核对后重新选择。';
             return;
         }
-        if ([person, phone, address].some(el => el.value) && !window.confirm('用所选地址替换当前联系人、电话和地址？')) return;
+        const replace = [person, phone, address].some(el => el.value) ||
+            (side === 'send' && (fields.contact_name.value || fields.contact_phone.value)) ||
+            (side === 'receive' && !company.readOnly && company.value);
+        if (replace && !window.confirm(side === 'send' ?
+            '替换寄件信息并清空原取货联系人及电话？' : '替换收件信息？请核对收货公司及送货单。')) return;
         person.value = row.person;
         phone.value = row.phone;
         address.value = row.address;
@@ -33,8 +37,40 @@
             fields.contact_name.dispatchEvent(new Event('input',{bubbles:true}));
         }
         address.dispatchEvent(new Event('input',{bubbles:true}));
-        book.close();
+        dialog.close();
     }
+    const paste = document.getElementById('pasteAddress');
+    const preview = paste.querySelector('form');
+    const p = preview.elements;
+    const message = paste.querySelector('[role=status]');
+    for (const button of form.querySelectorAll('[data-paste]')) {
+        button.onclick = () => {
+            side = button.dataset.paste;
+            preview.reset();
+            paste.querySelector('h3').textContent = side === 'send' ? '粘贴寄件信息' : '粘贴收件信息';
+            message.textContent = '只在本页拆分文字，请核对后再填入。';
+            paste.showModal();
+        };
+    }
+    paste.querySelector('[data-close]').onclick = () => paste.close();
+    paste.onclose = () => preview.reset();
+    p.raw.oninput = () => {
+        const row = window.kyeInput.parse(p.raw.value);
+        p.person.value = row?.person || '';
+        p.tel.value = row?.phone || '';
+        p.address.value = row?.address || '';
+        message.textContent = row ? '请核对姓名、电话、公司和详细地址，补全缺项。' :
+            '未识别到唯一电话，请只粘贴一位联系人，或手动填写下方三项。';
+    };
+    preview.onsubmit = event => {
+        event.preventDefault();
+        const person = p.person.value.trim(), phone = p.tel.value.replace(/\s/g, ''), address = p.address.value.trim();
+        if (!person || !address || address.length > 200 || !/^(1[3-9]\d{9}|0\d{2,3}-?\d{7,8}(-\d{1,6})?)$/.test(phone)) {
+            message.textContent = '请核对姓名、手机或带区号的座机、详细地址（最多 200 字）。';
+            return;
+        }
+        choose({person, phone, address, company:''}, paste);
+    };
     function button(label, action, style) {
         const el = document.createElement('button');
         el.type = 'button';

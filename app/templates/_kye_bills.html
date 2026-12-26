@@ -11,9 +11,10 @@
     <label>报单时间
       <select class="form-select form-select-sm" id="billPeriod">
         {% for days in [7,30,60,180] %}<option value="{{ days }}"{% if days == 30 %} selected{% endif %}>近 {{ days }} 天</option>{% endfor %}
-        <option value="year">近 1 年</option><option value="ytd">今年</option>
+        <option value="year">近 1 年</option><option value="ytd">今年</option><option value="custom">自选日期</option>
       </select>
     </label>
+    {% include '_kye_dates.html' %}
     <label>寄件手机
       <input id="billMobile" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{4}|1[0-9]{10}"
              class="form-control form-control-sm" title="请输入完整手机号或后四位" placeholder="完整手机号或后四位">
@@ -28,6 +29,7 @@
     <span id="billRange" class="text-muted small"></span>
   </form>
   <div id="billStatus" class="mb-2" role="status" aria-live="polite"></div>
+  <button type="button" data-stop class="btn btn-sm btn-outline-secondary mb-2" hidden>停止查询</button>
   <div class="table-responsive" style="max-height:52vh" hidden>
     <table class="table table-sm table-hover align-middle mb-0 text-nowrap" data-disable-auto-resize="true">
       <thead class="table-light sticky-top"><tr>

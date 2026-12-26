@@ -188,6 +188,18 @@ require('./app/static/js/pages/kye-bills.js');
             if (i) assert.equal(Date.parse(calls[i-1].start)-Date.parse(arg.end),86400000);
         }
     }
+    node('#billPeriod').value='custom';
+    node('[data-start]').value='2024-01-22';
+    node('[data-end]').value='2024-02-01';
+    calls.length=0;
+    await query();
+    assert.deepEqual(calls.map(c=>[c.start,c.end]),[['2024-01-26','2024-02-01'],['2024-01-22','2024-01-25']]);
+    for (const last of ['','2024-01-21','2024-03-01']) {
+        node('[data-end]').value=last;
+        await query();
+        assert.equal(calls.length,2);
+    }
+    node('#billPeriod').value='30';
     let resolve;
     WMS.api.post=()=>new Promise(done=>{resolve=done;});
     const pending=query();
