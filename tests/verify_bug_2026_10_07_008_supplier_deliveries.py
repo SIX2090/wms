@@ -9,7 +9,7 @@ from pathlib import Path
 
 def test_supplier_deliveries_function_exists():
     """函数定义存在"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'daily_movements.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     assert 'def _ai_supplier_deliveries(' in content
     assert 'BUG-2026-10-07-008' in content
@@ -17,7 +17,7 @@ def test_supplier_deliveries_function_exists():
 
 def test_supplier_deliveries_queries_supplier():
     """函数查询供应商"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'daily_movements.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     match = re.search(r'def _ai_supplier_deliveries\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
@@ -28,7 +28,7 @@ def test_supplier_deliveries_queries_supplier():
 
 def test_supplier_deliveries_queries_in_order():
     """函数查询入库单（in_order 表，不是 stock_transaction）"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'daily_movements.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     match = re.search(r'def _ai_supplier_deliveries\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
@@ -39,7 +39,7 @@ def test_supplier_deliveries_queries_in_order():
 
 def test_supplier_deliveries_supports_days():
     """函数支持 days 参数（今天/最近7天/最近N天）"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'daily_movements.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     match = re.search(r'def _ai_supplier_deliveries\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match
