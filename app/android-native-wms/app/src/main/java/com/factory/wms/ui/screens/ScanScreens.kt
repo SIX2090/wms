@@ -833,12 +833,6 @@ fun OutboundScreen(
                     accentColor = CardGreen,
                     onClick = { showEmployeeDialog = true }
                 )
-                InboundRemarkCard(
-                    remark = uiState.outboundRemark,
-                    onRemarkChange = viewModel::onOutboundRemarkChange,
-                    accentColor = CardGreen,
-                    hint = "如领用用途或交接说明"
-                )
                 ContractInputCard(
                     contractNo = uiState.contractNo,
                     suggestions = uiState.contractSuggestions,
@@ -846,6 +840,12 @@ fun OutboundScreen(
                     onContractNoChange = { viewModel.onContractNoChange(it) },
                     onSelect = { viewModel.selectContract(it) },
                     accentColor = CardGreen
+                )
+                InboundRemarkCard(
+                    remark = uiState.outboundRemark,
+                    onRemarkChange = viewModel::onOutboundRemarkChange,
+                    accentColor = CardGreen,
+                    hint = "如领用用途或交接说明"
                 )
             }
         },

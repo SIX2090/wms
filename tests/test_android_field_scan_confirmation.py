@@ -21,6 +21,12 @@ def test_each_final_confirmation_includes_expandable_identity_and_quantity():
     assert 'materialNames = state.scanLines' in vm and 'draft.materialNames?.get(line.material_code)' in vm
 
 
+def test_outbound_remark_follows_contract_in_optional_details():
+    screen = source('ui/screens/ScanScreens.kt').split('fun OutboundScreen(', 1)[1]
+    details = screen.split('details = {', 1)[1].split('banner = {', 1)[0]
+    assert details.index('contractNo = uiState.contractNo') < details.index('remark = uiState.outboundRemark')
+
+
 def test_outbound_note_roundtrips_through_entry_draft_and_wire_body():
     vm = source('ui/viewmodel/scan/ScanViewModel.kt')
     screen = source('ui/screens/ScanScreens.kt').split('fun OutboundScreen(', 1)[1].split('fun StockQueryScreen(', 1)[0]
