@@ -2383,7 +2383,8 @@ from core.settings import (  # noqa: E402
     get_system_setting_bool as _core_get_system_setting_bool,
     get_system_setting_float as _core_get_system_setting_float,
     get_system_setting_int as _core_get_system_setting_int,
-    github_auto_update_enabled as _core_github_auto_update_enabled,
+    github_auto_update_enabled,
+    price_dimension_enabled,
     import_max_rows,
     location_available_stock_control,
     location_management_enabled,
@@ -2429,24 +2430,6 @@ def purchase_return_requires_order():
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
-
-
-def github_auto_update_enabled():
-    """Whether startup should pull from GitHub. Default off (AI-DEPLOY-F01-FIX-01)."""
-    return _core_github_auto_update_enabled()
-
-
-def price_dimension_enabled():
-    """价格/成本维度是否启用（审计 §3.6，默认关闭）。
-
-    生产 price/amount 全为 0，资金类报表展示恒 0 会误导决策；默认下线，
-    由 system_setting.price_dimension_enabled='1' 显式开启。
-    """
-    try:
-        return (get_system_setting('price_dimension_enabled', '0') or '0').strip().lower() in (
-            '1', 'true', 'yes', 'on')
-    except Exception:
-        return False
 
 
 def _other_order_navigation(mode, current_id=None):
@@ -2727,22 +2710,6 @@ def _db_safe_rollback():
         db.session.rollback()
     except Exception:
         pass
-
-
-# 保留原位定义以兼容从 app/app.py 做 AST 抽取的历史契约测试（同时 core.auth 提供零 app 依赖同口径实现）。
-def wants_json_error_response():
-    if (request.path.startswith('/api/')
-            or request.path.startswith('/mobile/api/')
-            or request.path.startswith('/report/api/')):
-        return True
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return True
-    if request.is_json:
-        return True
-    accept = request.headers.get('Accept', '') or ''
-    if 'application/json' in accept and 'text/html' not in accept:
-        return True
-    return False
 
 @app.errorhandler(404)
 def not_found(e):
@@ -3740,6 +3707,7 @@ from core.auth import (  # noqa: E402
     make_web_or_api_role_required,
     resolve_redirect_target,
     role_required,
+    wants_json_error_response,
 )
 
 

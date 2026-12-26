@@ -18,7 +18,8 @@ def _functions():
         ('utils.py', ('round_money_product', 'round_to_2_decimals', 'normalize_stock_quantity',
                       'read_only_path_denied', 'is_read_only_role')),
         ('services/opening_lines.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line')),
-        ('app.py', ('price_dimension_enabled', 'enforce_read_only_role')),
+        ('core/settings.py', ('price_dimension_enabled',)),
+        ('app.py', ('enforce_read_only_role',)),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf8'))
         for n in tree.body:
@@ -39,6 +40,33 @@ class OpeningContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ops = _functions()
+
+    def test_entry_reexports_shared_price_and_request_helpers(self):
+        # The extracted functions must be the same definitions used by the application.
+        entry = ast.parse((ROOT / 'app.py').read_bytes())
+        for module, name in (('core.settings', 'price_dimension_enabled'),
+                             ('core.auth', 'wants_json_error_response')):
+            exports = [(node.module, alias.name) for node in entry.body
+                       if isinstance(node, ast.ImportFrom) and not node.level
+                       for alias in node.names if (alias.asname or alias.name) == name]
+            self.assertEqual(exports, [(module, name)])
+            self.assertFalse(any(isinstance(node, ast.FunctionDef) and node.name == name
+                                 for node in entry.body))
+            tree = ast.parse((ROOT / (module.replace('.', '/') + '.py')).read_bytes())
+            self.assertEqual(sum(isinstance(node, ast.FunctionDef) and node.name == name
+                                 for node in tree.body), 1)
+
+    def test_price_lookup_error_keeps_prices_hidden(self):
+        calls = []
+
+        def unavailable(key, default):
+            calls.append((key, default))
+            raise RuntimeError('synthetic setting read failure')
+
+        ops = _functions()
+        ops['get_system_setting'] = unavailable
+        self.assertIs(ops['price_dimension_enabled'](), False)
+        self.assertEqual(calls, [('price_dimension_enabled', '0')])
 
     def test_web_and_bearer_write_gate(self):
         app = self.ops['app']

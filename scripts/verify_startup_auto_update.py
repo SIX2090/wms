@@ -101,8 +101,22 @@ def test_setting_default_off_and_skip_env(failures: list[str]) -> None:
     ) is not None
     check(default_off, "github_auto_update_enabled 默认值为 '0'（关闭）", failures)
 
-    has_helper = "def github_auto_update_enabled(" in app_text
-    check(has_helper, "app.py 提供 github_auto_update_enabled() 读取函数", failures)
+    # The standalone isolation test also extracts this function without module globals.
+    import ast
+    name = 'github_auto_update_enabled'
+    entry = ast.parse(app_text)
+    exports = [(node.module, alias.name) for node in entry.body
+               if isinstance(node, ast.ImportFrom) and not node.level
+               for alias in node.names if (alias.asname or alias.name) == name]
+    settings = ast.parse(_read(ROOT / 'app' / 'core' / 'settings.py'))
+    helpers = [node for node in settings.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    has_helper = (
+        exports == [('core.settings', name)]
+        and not any(isinstance(node, ast.FunctionDef) and node.name == name for node in entry.body)
+        and len(helpers) == 1 and isinstance(helpers[0].body[-1], ast.Return)
+        and ast.unparse(helpers[0].body[-1].value) == "get_system_setting_bool('github_auto_update_enabled', False)"
+    )
+    check(has_helper, "app.py 直接导出 core.settings 的 github_auto_update_enabled 并默认关闭", failures)
 
     has_gate = "_github_auto_update_setting_enabled" in text and "github_auto_update_enabled" in text
     check(has_gate, "run_server.py 启动更新前检查系统设置开关", failures)

@@ -132,7 +132,7 @@ def main():
     assert all(not row[2] for row in session.execute(text('PRAGMA database_list')))
 
     root = Path(__file__).resolve().parents[1]
-    app_tree = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    settings_tree = ast.parse((root / 'app/core/settings.py').read_text(encoding='utf-8-sig'))
     line_helpers = ast.parse((root / 'app/services/document_line_values.py').read_text(encoding='utf-8-sig'))
     route_tree = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
     service_tree = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
@@ -208,7 +208,7 @@ db.session.flush()
     device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
     env['check_device_quantity'] = device_rules['check_device_quantity']
     env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-    exec(compile(ast.Module(body=[find(app_tree, 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
+    exec(compile(ast.Module(body=[find(settings_tree, 'price_dimension_enabled')], type_ignores=[]), '<synthetic-price-control>', 'exec'), env)
     duplicate = runpy.run_path(str(root / 'app/services/document_duplicate.py'))
     env.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
     stock_amounts = find(line_helpers, 'stock_edit_amounts')
