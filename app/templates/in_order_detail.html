@@ -1125,7 +1125,7 @@ function completeOrder(id, force) {
                     showAnomalyWarning(res.anomalies, id);
                 } else if (res.status === 'success') {
                     showToast(res.msg || '入库完成', 'success');
-                    setTimeout(() => {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                         location.reload();
                     }, 600);
                 } else {
@@ -1230,7 +1230,7 @@ function copyOrder(id, btn) {
             .then(function(res) {
                 if (res.status === 'success') {
                     showToast(res.msg || '复制成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         window.location.href = res.redirect_url || ('/in_order/' + res.id);
                     }, 500);
                 } else {
@@ -1251,7 +1251,7 @@ function doDeleteIn(id, showToastFn) {
     .then(function(res) {
         if (res.status === 'success') {
             if (showToastFn) showToastFn('删除成功', 'success');
-            setTimeout(function() {
+            (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                 location.href = preserveEmbeddedUrl(document.querySelector('a[data-wms-back]').getAttribute('href'));
             }, 600);
         } else {

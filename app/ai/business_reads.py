@@ -13,6 +13,7 @@ from services.report_catalog import REPORT_DEFINITIONS, REPORT_TYPE_ORDER
 from ai.reply_cards import _ai_json_response, _ai_permission_denied_response
 from services.stock_primitives import get_active_warehouses
 from ai.legacy import report_prices_visible
+from services.report_access import _can_view_report, _REPORT_CENTER_CONSOLIDATED_HIDDEN
 
 
 _IDLE = re.compile(r'呆料|呆滞|死库存|慢动销|滞销|库存积压|积压(?:库存|物料|材料)|长期未出库|(?:天|个月)(?:没(?:有)?|未|无)(?:发生)?出库')
@@ -59,7 +60,6 @@ def _idle_turns(message, history):
 
 
 def _idle_response(turns):
-    from routes.report import _can_view_report
     if not can_query('warehouse_insights') or not _can_view_report('inventory_analysis'):
         return _ai_permission_denied_response('warehouse_insights')
     days = current_app.extensions['wms_ai_setting_int']('stock_idle_days', INVENTORY_ANALYSIS_IDLE_DAYS_DEFAULT)
@@ -217,7 +217,6 @@ def _order_response(message):
 
 def _report_directory(message):
     from flask_login import current_user
-    from routes.report import _can_view_report, _REPORT_CENTER_CONSOLIDATED_HIDDEN
     from ai.legacy import business_access
     if not business_access():
         return _ai_json_response('当前账号未开放助手查询权限。')

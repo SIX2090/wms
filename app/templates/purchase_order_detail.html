@@ -321,7 +321,7 @@ function createInOrder(id) {
             .then(data => {
                 if (data && data.status === 'success') {
                     showToast(data.msg || '采购入库单生成成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         window.location.href = data.redirect_url || ('/in_order/' + data.id);
                     }, 500);
                 } else {
@@ -409,7 +409,7 @@ function copyPurchaseOrder(id, btn) {
             .then(data => {
                 if (data && data.status === 'success') {
                     showToast(data.msg || '复制成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         window.location.href = data.redirect_url || ('/purchase_order/' + data.id + '/edit');
                     }, 500);
                 } else {

@@ -6,6 +6,7 @@ from datetime import date, datetime
 from flask import current_app, request
 from flask_login import current_user
 from sqlalchemy import update as sa_update
+from sqlalchemy.orm import joinedload
 
 from core.settings import location_management_enabled
 from db import db
@@ -17,6 +18,25 @@ from utils import (
     normalize_stock_quantity, parse_float_value, round_money_product, round_to_2_decimals,
     STOCK_COMPARE_EPSILON,
 )
+
+
+def opening_stock_lines_query(warehouse_id, keyword):
+    """电脑与手机共用按仓库、物料筛选的期初明细，包含未归单的历史行。"""
+    query = OpeningStock.query.options(
+        joinedload(OpeningStock.material).joinedload(Material.unit),
+        joinedload(OpeningStock.warehouse),
+    ).filter(OpeningStock.warehouse_id == warehouse_id)
+    if keyword:
+        like = f'%{keyword}%'
+        query = query.join(Material, OpeningStock.material_id == Material.id).filter(
+            db.or_(
+                Material.code.like(like),
+                Material.name.like(like),
+                Material.spec.like(like),
+            )
+        )
+
+    return query.order_by(OpeningStock.created_at.desc(), OpeningStock.id.desc())
 
 
 def _opening_stock_payload_from_request():

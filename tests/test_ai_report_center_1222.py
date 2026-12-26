@@ -39,6 +39,42 @@ def test_visible_reports(query_case,role):
             assert link not in actual and [x['url'] for x in direct] == [link]
 
 
+@pytest.mark.parametrize('role', ['admin', 'warehouse', 'finance', 'purchase', 'sales',
+                                  'production', 'viewer', 'user', 'unknown'])
+def test_can_view_report(query_case, role):
+    """Check the catalog policy independently of the two consumers and URL guards."""
+    from routes import report
+    from ai import business_reads
+    from services.report_access import _can_view_report
+
+    assert report._can_view_report is business_reads._can_view_report is _can_view_report
+    common = {'admin', 'warehouse', 'finance'}
+    purchase = common | {'purchase'}
+    allowed = {
+        'purchase_order_execution': purchase,
+        'supplier_purchase_summary': purchase,
+        'material_purchase_summary': purchase,
+        'purchase_price_analysis': purchase,
+        'purchase_in_detail': purchase,
+        'supplier_reconciliation': purchase,
+        'actual_purchase_in_by_supplier': purchase,
+        'actual_purchase_in_by_material': purchase,
+        'subcontract_fee_reconciliation': purchase,
+        'customer_reconciliation': common | {'sales'},
+        'all_outbound_detail': common,
+        'requisition_variance': common | {'production'},
+        'inventory_aging': purchase | {'production'},
+        'return_quality_analysis': purchase | {'sales'},
+    }
+    user = query_case[1]
+    user.role = role
+    with w.app.test_request_context('/report'):
+        login_user(user)
+        for key, roles in allowed.items():
+            assert _can_view_report(key) == (role in roles), (role, key)
+        assert _can_view_report('ledger')
+
+
 @pytest.mark.parametrize('role', ['admin','sales'])
 def test_similar_report_titles(query_case, role):
     user = query_case[1]

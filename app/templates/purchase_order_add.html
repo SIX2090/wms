@@ -947,7 +947,7 @@ function submitForm(saveAndNew) {
             if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(saveAndNewRequested ? '/purchase_order/add' + (payload.supplier_id ? '?supplier_id=' + encodeURIComponent(payload.supplier_id) : '') : '/purchase_order/' + data.id);
             // BUG-2026-07-28-014 修复：保存并新建 - 保留表头回到新增页
             if (saveAndNewRequested) {
-                setTimeout(() => {
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                     const url = new URL(window.location.origin + '/purchase_order/add');
                     if (payload.supplier_id) url.searchParams.set('supplier_id', payload.supplier_id);
                     window.location.href = url.toString();

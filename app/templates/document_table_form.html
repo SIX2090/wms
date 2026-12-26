@@ -1161,7 +1161,7 @@ function submitForm(completeAfterSave) {
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast('保存成功', 'success');
                 if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(detailUrl + '/' + res.id);
-                setTimeout(() => {
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                     const url = detailUrl + '/' + res.id;
                     window.location.href = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(url) : url;
                 }, 500);
@@ -1224,7 +1224,7 @@ function runComplete(actionUrl, force, orderId, confirmationToken, revision, pos
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast(done.msg || '操作成功', 'success');
                 if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(detailUrl + '/' + orderId);
-                setTimeout(() => {
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                     if (docType === 'requisition') {
                         const params = new URLSearchParams();
                         ['warehouse_id', 'location', 'bom_id', 'production_order', 'picker', 'purpose'].forEach(name => {

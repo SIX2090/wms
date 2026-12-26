@@ -5,7 +5,7 @@ from flask_login import login_required
 from sqlalchemy.orm import joinedload
 
 from models.ai import AIRun
-from routes.ai_ops_controls import _ai_data_retention_config
+from services.ai_retention_settings import _ai_data_retention_config
 from utils import require_role
 
 

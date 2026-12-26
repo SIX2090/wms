@@ -1233,7 +1233,7 @@ function deleteOrder(id, btn) {
             .then(function(res) {
                 if (res.status === 'success') {
                     _showToast('删除成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         location.href = preserveEmbeddedUrl(document.querySelector('a[data-wms-back]').getAttribute('href'));
                     }, 600);
                 } else {
@@ -1258,7 +1258,7 @@ function copyOrder(id, btn) {
             .then(function(res) {
                 if (res.status === 'success') {
                     _showToast(res.msg || '复制成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         var url = res.redirect_url || ('/out_order/' + res.id);
                         if (window.parent && window.parent.WmsTabs) {
                             const tabs = window.parent.WmsTabs;

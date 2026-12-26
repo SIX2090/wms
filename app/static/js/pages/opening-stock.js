@@ -889,7 +889,7 @@ function saveDocument() {
                 showToast(data.msg || '保存成功', 'success');
                 // 新建成功后跳到详情页，这样首/上/下/末 和删除按钮都立即可用
                 const newId = data.doc_id;
-                setTimeout(() => {
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                     if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
                     if (newId) window.location.href = openingStockUrl('/opening_stock/' + newId);
                     else window.location.reload();
@@ -1197,7 +1197,7 @@ async function doPasteImport(text, feedback, isCurrent) {
                 if (modal) modal.hide();
                 showToast((data.msg || '期初库存已导入') + warn, 'success');
                 const newId = data.doc_id;
-                setTimeout(() => {
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                     if (newId && window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved('/opening_stock/' + newId);
                     if (newId) window.location.href = openingStockUrl('/opening_stock/' + newId);
                     else window.location.reload();

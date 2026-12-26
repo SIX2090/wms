@@ -1,4 +1,4 @@
-"""BUG-2026-12-26-012 无 Flask 上下文时保留 AI 只读回调的异常降级。"""
+"""BUG-2026-12-26-017 无 Flask 上下文时保留 AI 只读回调的异常降级。"""
 import logging
 from unittest import TestCase
 
