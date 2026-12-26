@@ -174,10 +174,13 @@
         const page = active();
         return page && [page.dataset.sheetOwner,page.dataset.role,location.pathname + location.search].join('|');
     }
-    function rememberTrail(resume) {
+    function rememberTrail(resume, browse) {
         const clean = point => ({...point,focus:match(point.focus) ? point.focus : undefined});
         const points = trail.filter(point => match(point.url)).map(clean);
         const sheets = {identity:sheetIdentity(),points};
+        // Only a policy reload during a live browse may carry this one-shot origin.
+        // Never derive it from nav_new, persist it across manual reloads or copy it into URLs.
+        if (browse) sheets.browse = browse;
         if (resume && match(resume.url)) sheets.resume = clean(resume);
         history.replaceState({...history.state,wmsSheets:sheets},'');
     }
@@ -188,6 +191,10 @@
         }
         const lookup = document.getElementById('wmsLookupPage');
         if (lookup) lookup.hidden = !trail.length;
+        if (saved.browse) {
+            blankOrigin = saved.browse;
+            rememberTrail();
+        }
         const point = saved.resume;
         if (point && point.url === location.pathname + location.search + location.hash &&
             Array.isArray(point.expanded) && Array.isArray(point.offsets)) {
@@ -218,7 +225,7 @@
                 }
             },()=>{
                 if (how === 'menu') window.WmsDocumentReturn?.clearSource?.();
-                rememberTrail(how === 'back' ? previous : null);
+                rememberTrail(how === 'back' ? previous : null, origin);
                 reloading = true;
             });
             if (reloading) return;

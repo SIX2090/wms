@@ -44,6 +44,10 @@ async function verify(browser, fixture) {
     await go('/in_order/add?type=product_in&embedded=1');
     assert.equal(await p.evaluate(()=>window.WmsWorkspace.source()),undefined);
     await turn('prev','/in_order/2');
+    await p.waitForFunction(()=>document.getElementById('wmsTurnPosition')?.textContent.includes('第'));
+    assert.equal(await p.evaluate(()=>window.WmsWorkspace.blankOrigin()?.path), '/in_order/add');
+    assert.equal(await p.locator('[data-turn=next]').isEnabled(), true);
+    assert.equal(await p.evaluate(()=>history.state?.wmsSheets?.browse), undefined);
     const copied = p.url();
     await turn('prev','/in_order/1');
     await turn('next','/in_order/2');
@@ -52,6 +56,7 @@ async function verify(browser, fixture) {
     await p.goto(copied);
     await p.waitForFunction(()=>document.getElementById('wmsTurnPosition')?.textContent.includes('第'));
     assert.equal(await p.locator('[data-turn=next]').isDisabled(),true);
+    assert.equal(await p.evaluate(()=>window.WmsWorkspace.blankOrigin()), null);
 
     await go('/in_order/2?embedded=1');
     await p.locator('[data-doc-create]').click();
