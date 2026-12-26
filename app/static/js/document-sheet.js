@@ -186,7 +186,16 @@
             !response.headers.get('content-type')?.includes('text/html')) {
             throw Error('单据状态或登录信息已变化，请刷新后重试');
         }
-        const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+        const strictShell = !!document.querySelector('script[src*="/js/pages/material-shell-actions.js"]');
+        const strictTarget = /\bscript-src-attr\s+'none'/i.test(response.headers.get('Content-Security-Policy') || '');
+        const html = await response.text();
+        // Chromium checks event attributes during parsing, before the reload.
+        // Only the throwaway validation copy has its handler names neutralised.
+        // This is not a sanitizer: never mount it or run its controllers.
+        const preview = strictShell && !strictTarget
+            ? html.replace(/([\t\n\f\r ])on(?=[a-z]+\s*=)/gi, '$1data-wms-preview-on')
+            : html;
+        const doc = new DOMParser().parseFromString(preview,'text/html');
         const page = get('wmsDocumentPage') || get('wmsLookupPage');
         const incoming = get('wmsDocumentPage',doc) || get('wmsLookupPage',doc);
         const body = get('wmsDocumentBody') || get('wmsLookupBody');
@@ -207,8 +216,6 @@
         // A DOM swap keeps the old document's CSP. Cross the strict material
         // shell boundary in this same tab only after all sheet checks pass.
         // Sheet fragments omit the shell assets, but retain the CSP headers.
-        const strictShell = !!document.querySelector('script[src*="/js/pages/material-shell-actions.js"]');
-        const strictTarget = /\bscript-src-attr\s+'none'/i.test(response.headers.get('Content-Security-Policy') || '');
         if (strictShell !== strictTarget) {
             beforeCommit();
             unload(body);

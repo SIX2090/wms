@@ -12,11 +12,17 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         ['/out_order?type=purchase_return', '/out_order/add?type=purchase_return'],
         ['/after_sale_out', '/after_sale_out/add']
     ];
+    // A policy transition reloads the document. The old page's violation
+    // events must survive that navigation as well as the target's checks.
+    const violations = [];
+    await page.exposeFunction('recordSheetScriptBlock', directive => violations.push(directive));
     await page.addInitScript(() => {
         window.scriptBlocks = [];
         document.addEventListener('securitypolicyviolation', e => {
-            if (e.disposition === 'enforce' && e.effectiveDirective.startsWith('script-src'))
+            if (e.disposition === 'enforce' && e.effectiveDirective.startsWith('script-src')) {
                 window.scriptBlocks.push(e.effectiveDirective);
+                window.recordSheetScriptBlock(e.effectiveDirective);
+            }
         });
     });
     const embedded = path => path + (path.includes('?') ? '&' : '?') + 'embedded=1';
@@ -37,6 +43,15 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         assert.deepEqual(await page.evaluate(() => window.scriptBlocks), [], target);
         if (target === '/after_sale_out/add') assert.equal(await rows.count(), before + 1);
         else assert.ok(await table.evaluate(el => el.contains(document.activeElement)), target);
+    }
+
+    for (const [list,number] of [[pairs[0][0],'BROWSER-IN-2'],[pairs[4][0],'BROWSER-OUT-2']]) {
+        await page.goto(origin + embedded(list));
+        await page.locator('#wmsLookupBody a:visible').filter({hasText:number}).first().click();
+        await page.waitForFunction(expected =>
+            document.querySelector('#wmsDocumentPage')?.dataset.number === expected &&
+            document.querySelector('#wmsDocumentMode')?.textContent === '查看', number);
+        assert.deepEqual(violations, [], number);
     }
 
     const [source,target] = pairs[0];
@@ -86,4 +101,5 @@ module.exports = async function verifyScriptPolicy(page, origin) {
     await page.locator('dialog.wms-turn-dialog button[value=discard]').click();
     await page.locator('#inOrderTable').waitFor();
     assert.equal(page.url(), origin + embedded(source));
+    assert.deepEqual(violations, []);
 };
