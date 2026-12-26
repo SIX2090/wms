@@ -1,9 +1,18 @@
 """单据分享的按需加载和单据抬头，不生成文件或发送。"""
 from flask import abort
 from models import InOrder, InOrderItem, Material, OutOrder, OutOrderItem
-from routes.in_order import _in_order_print_title
-from routes.out_order import _out_order_party_label, _out_order_title
+from services.out_order_completion import _out_order_party_label
 from sqlalchemy.orm import joinedload, selectinload
+
+
+def _in_order_print_title(order):
+    """Use the saved business type consistently across built-in print outputs."""
+    return (getattr(order, 'business_type', None) or '采购入库') + '单'
+
+
+def _out_order_title(business_type):
+    return {'销售出库': '销售出库单', '其他出库': '其他出库单',
+            '采购退货出库': '采购退货出库单'}.get(business_type, '领料单')
 
 
 def _share_order_labels(order, module_key):
