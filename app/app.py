@@ -8621,6 +8621,7 @@ from ai.warehouse_workbench_queries import (
 )
 
 from ai.purchase_workbench_queries import (
+    _ai_pf_query_multi_order_candidates,
     _ai_pf_arrival_queue,
     _ai_pf_query_pending_arrival,
     _ai_pf_query_delayed_arrival,
@@ -8632,60 +8633,6 @@ from ai.purchase_workbench_queries import (
     _ai_pf_query_supplier_followup_list,
 )
 
-
-def _ai_pf_query_multi_order_candidates(*, offset=0, limit=5):
-    """AI-R11 多订单候选：AI-R06 delivery_match 多候选未自动选单。
-
-    从最近 7 天 AIDocumentJob 中查 delivery_match 含多候选的记录。
-    返回 (count, list[dict])。
-    """
-    try:
-        from datetime import date as _date, timedelta as _timedelta
-        since = _date.today() - _timedelta(days=7)
-        from ai.documents.delivery_matcher import DeliveryMatchInput, DeliveryMaterialLine, match_delivery
-        query = AIDocumentJob.query.options(selectinload(AIDocumentJob.items)).filter(
-            AIDocumentJob.status.in_(('recognized', 'pending_confirmation')),
-            AIDocumentJob.source_purchase_order_id.is_(None),
-            AIDocumentJob.created_at >= since,
-            db.or_(AIDocumentJob.document_type.in_(['in_order', 'delivery_note', 'purchase_in']),
-                   AIDocumentJob.document_type.like('%送货%')),
-        )
-        if current_user.role != 'admin':
-            query = query.filter_by(user_id=current_user.id)
-        # 供应商非空不能证明有多个候选。按当前开放采购单重算，已关联通知不再参与。
-        records = []
-        count = 0
-        for job in query.order_by(AIDocumentJob.created_at.desc(), AIDocumentJob.id.desc()):
-            lines = tuple(DeliveryMaterialLine(code=row.code or '', name=row.name or '',
-                                               spec=row.spec or '', quantity=float(row.quantity or 0))
-                          for row in job.items)
-            if not lines:
-                continue
-            result = match_delivery(
-                DeliveryMatchInput(supplier_name=job.supplier or '', purchase_order_no=job.order_no or '',
-                                   expected_date='', lines=lines, source_text=job.source_text_summary or '',
-                                   is_delivery_notice=True),
-                query_open_purchase_orders=_ai_query_open_purchase_orders_for_delivery,
-                query_purchase_order_by_no=_ai_query_purchase_order_by_no,
-            )
-            if len(result.candidates) > 1 and not result.auto_selected:
-                count += 1
-                if offset < count <= offset + limit:
-                    records.append(job)
-        items = []
-        for j in records:
-            items.append({
-                'id': j.id,
-                'title': f'文档#{j.id}',
-                'subtitle': j.supplier or '未知供应商',
-                'detail': f'{j.document_type or "未知类型"} · 待人工关联订单',
-                'jump_url': f'/ai/document_jobs/{j.id}',
-                'metric_scope': 'AI-R06 delivery_match 多候选未自动选单',
-                'extra': {'status': j.status, 'created_at': j.created_at.isoformat() if j.created_at else ''},
-            })
-        return count, items
-    except Exception as exc:  # noqa: BLE001
-        raise RuntimeError('工作台查询失败') from exc
 
 from ai.sales_workbench_queries import (
     _ai_sf_query_pending_shipment,
