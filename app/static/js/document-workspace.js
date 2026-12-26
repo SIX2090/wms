@@ -285,7 +285,7 @@
             const address = preserveEmbeddedUrl(target);
             try { await turn(window.WmsMobileUrl?.(address) || address,key,()=>{},how); }
             catch (error) { showToast(error.message || '无法打开单据','danger'); }
-            finally { page.inert = false; }
+            finally { if (!window.WmsSheet?.replacing) page.inert = false; }
         };
         if (window.WmsLookupGuard?.busy()) showToast('请等待当前操作完成','warning');
         else if (window.WmsLookupGuard?.dirty()) {

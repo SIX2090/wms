@@ -4,6 +4,56 @@
 const {chromium, server, login, repo} = require('./material_browser_check.cjs');
 const assert = require('node:assert/strict');
 
+// BUG-2026-12-27-019. replaceState exposes the target address before the
+// replacement document has arrived. The detached controllers cannot accept edits.
+async function delayedPolicyChange(p, fixture) {
+    await p.goto(fixture.origin+'/');
+    await p.waitForFunction(()=>WmsTabs.getActiveFrame()?.contentDocument?.location.pathname==='/' &&
+        WmsTabs.getActiveFrame().contentDocument.readyState==='complete');
+    const target='/in_order/add';
+    const observations=[];
+    for (const from of ['/transfer/add','/transfer']) {
+        const lookup=from==='/transfer';
+        const ids=lookup ? ['wmsLookupPage','wmsLookupBody'] : ['wmsDocumentPage','wmsDocumentBody'];
+        await p.evaluate(path=>WmsTabs.open(path,'调拨'),from);
+        await p.waitForFunction(({from,ids})=>{
+            const win=WmsTabs.getActiveFrame()?.contentWindow;
+            return win?.location.pathname===from && win.document.readyState==='complete' &&
+                win.WmsWorkspace && ids.every(id=>win.document.getElementById(id)?.inert===false);
+        },{from,ids});
+        let resume;
+        const hold=new Promise(resolve=>{resume=resolve;});
+        const pattern='**/in_order/add*';
+        const intercept=async route=>{
+            if (route.request().isNavigationRequest()) await hold;
+            await route.continue();
+        };
+        await p.route(pattern,intercept);
+        let blocked;
+        try {
+            await Promise.all([
+                p.waitForRequest(r=>r.isNavigationRequest() && new URL(r.url()).pathname===target),
+                p.evaluate(path=>WmsTabs.open(path,'采购入库'),target)
+            ]);
+            blocked=await p.evaluate(ids=>{
+                const doc=WmsTabs.getActiveFrame().contentDocument;
+                return {path:doc.location.pathname,locked:ids.map(id=>doc.getElementById(id)?.inert)};
+            },ids);
+            console.log('POLICY_WAIT',from,JSON.stringify(blocked));
+        } finally {
+            resume();
+        }
+        await p.waitForFunction(()=>{
+            const win=WmsTabs.getActiveFrame()?.contentWindow;
+            return win?.document.readyState==='complete' && win.WmsDocumentBrowse?.key==='in_order' &&
+                win.document.querySelector('#wmsDocumentBody')?.inert===false;
+        });
+        await p.unroute(pattern,intercept);
+        observations.push(blocked);
+    }
+    assert.deepEqual(observations,[{path:target,locked:[true,true]},{path:target,locked:[true,true]}]);
+}
+
 async function verify(browser, fixture) {
     const context = await browser.newContext({viewport:{width:1366,height:768}});
     await context.route('**/*', route => route.request().url().startsWith(fixture.origin + '/') ?
@@ -32,6 +82,7 @@ async function verify(browser, fixture) {
         await wait(path);
     };
 
+    await delayedPolicyChange(p,fixture);
     await require('./workspace_script_policy.cjs')(p,fixture.origin);
     await go('/in_order?type=product&embedded=1');
     assert.match(await p.title(), /产品入库明细表/);

@@ -289,8 +289,10 @@
             }
             showToast(error.message || '单据加载失败，请刷新重试','danger');
         } finally {
-            body.inert = page.inert = false;
-            page.removeAttribute('aria-busy');
+            if (!window.WmsSheet?.replacing) {
+                body.inert = page.inert = false;
+                page.removeAttribute('aria-busy');
+            }
             turning = false;
         }
     }

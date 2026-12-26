@@ -5,6 +5,7 @@
     'use strict';
     let life = new AbortController();
     let ready = null;
+    let replacing = false;
     const modules = new Set();
     const reload = /\/(?:pages\/(?:in-order-add|in-order-draft|in-order-product|out-order-add|out-order-recipient|other-order-toolbar|after-sale-out-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
@@ -223,6 +224,11 @@
         if (strictShell !== strictTarget) {
             beforeCommit();
             unload(body);
+            // The previous controls have lost their listeners. replaceState
+            // publishes the destination before the replacement document arrives.
+            replacing = true;
+            page.inert = body.inert = true;
+            page.setAttribute('aria-busy','true');
             history.replaceState(history.state,'',url.pathname + url.search + url.hash);
             beforeReload?.();
             window.WmsDocumentReturn?.changed?.();
@@ -443,5 +449,6 @@
     }
     window.WmsSheet = {events,listen,earlyEdits,interval,clearInterval:clearManagedInterval,
         timeout,clearTimeout:clearManagedTimeout,channel,bind,turn,preferences,beginWrite,
+        get replacing(){return replacing;},
         get writing(){return writes > 0;},get signal(){return life.signal;}};
 })();
