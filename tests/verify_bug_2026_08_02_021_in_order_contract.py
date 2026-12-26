@@ -15,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-from tests.frontend_page_source import page_source
+from tests.frontend_page_source import page_source, page_html_source
 
 ROOT = Path(__file__).resolve().parent.parent
 IN_ORDER_ADD = ROOT / "app" / "templates" / "in_order_add.html"
@@ -160,7 +160,9 @@ def test_T5_in_order_add_renders_with_fixes():
     r = client.get("/in_order/add")
     assert r.status_code == 200, f"/in_order/add 返回 {r.status_code}：{r.data[:200]!r}"
     body = r.data.decode("utf-8", errors="replace")
-    # 关键修复特征应出现在渲染后的 HTML 里
+    assert '/static/js/pages/in-order-add.js' in body
+    body = page_html_source(body)
+    # 检查实际响应及其加载的控制器。
     # Ctrl+D 已统一到 app.js（不再有独立 setupColumnFillDown）
     assert "function setupColumnFillDown" not in body, "渲染后 HTML 不应再含独立 setupColumnFillDown"
     assert "line-contract-no" in body, "渲染后 HTML 未包含 line-contract-no"

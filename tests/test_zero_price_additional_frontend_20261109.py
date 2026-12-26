@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 VALUES = [0, '0', '', None, '2']
@@ -77,7 +78,7 @@ def test_further_actual_consumers_keep_zero_and_missing_defaults(kind, initial, 
     else:
         page = 'after_sale_out_add' if kind.startswith('after_') else 'purchase_order_add'
         name = {'after_fill':'fillRowData','after_select':'selectMaterial','po_fill':'fillMaterial','po_add':'addNewRow','po_new_add':'addNewRow'}[kind]
-        text = (ROOT / ('app/templates/' + page + '.html')).read_text(encoding='utf-8-sig')
+        text = page_source(ROOT / 'app/templates' / (page + '.html'))
         matches = re.findall(r'^function ' + name + r'\b[\s\S]*?^}', text, re.M)
         assert len(matches) == 1
         source = matches[0]

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from tests.frontend_page_source import in_order_add_data
 from pathlib import Path
@@ -74,10 +75,14 @@ class TestReproCopyMaterialInOrder:
             suggested_code = copy_data["material"]["suggested_code"]
             suggested_name = copy_data["material"]["name"]
 
+            duplicate = client.post("/material/add", data={
+                "code": suggested_code, "name": suggested_name, "spec": "6204", "brand": "", "price": "10",
+            })
+            assert duplicate.status_code == 400 and "重复" in duplicate.get_json()["msg"]
             add_resp = client.post("/material/add", data={
                 "code": suggested_code,
                 "name": suggested_name,
-                "spec": "6204",
+                "spec": "6205",  # 复制后改规格，名称、规格和品牌不能与原档案全部相同。
                 "brand": "",
                 "price": "10",
             })
@@ -106,15 +111,18 @@ class TestReproCopyMaterialInOrder:
             copy_resp = client.post(f"/material/{src_id}/copy")
             suggested_code = copy_resp.get_json()["material"]["suggested_code"]
             suggested_name = copy_resp.get_json()["material"]["name"]
-            client.post("/material/add", data={
+            add_resp = client.post("/material/add", data={
                 "code": suggested_code,
                 "name": suggested_name,
-                "spec": "6204",
+                "spec": "6205",  # 复制后改规格，名称、规格和品牌不能与原档案全部相同。
                 "brand": "",
                 "price": "10",
             })
 
-            resp = client.get("/material/api/all")
+            assert add_resp.status_code == 200, add_resp.get_data(as_text=True)
+            assert add_resp.get_json()["status"] == "success"
+            resp = client.get("/material/api/all?page=1&per_page=50")  # 夹具只有两条物料
+
             assert resp.status_code == 200, resp.get_data(as_text=True)
             data = resp.get_json()
             codes = [m["code"] for m in data["materials"]]

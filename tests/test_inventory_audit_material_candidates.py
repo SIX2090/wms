@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import page_source
 
 from tests.test_in_order_material_search_runtime import function
 
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
     ('after_sale_out_add', 'after_sale_out'),
 ])
 def test_old_forms_search_new_materials_and_discard_slow_results(page, kind):
-    source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
+    source = page_source(ROOT / f'app/templates/{page}.html')
     payload = {
         'type': kind,
         'dropdown': function(source, 'showDropdown'),

@@ -173,8 +173,10 @@ def test_inbound_edit_grid_stays_outside_fields_and_other_toolbar_is_a_sheet_con
         assert fields and grid and fields not in grid.parents
         assert grid.find_parent('form')['id'] == 'addForm'
         if other:
-            controller = next(script for script in page.select('#wmsDocumentBody script')
-                if "querySelectorAll('.other-order-toolbar [data-action]')" in (script.string or ''))
+            controller, = page.select('script[src^="/static/js/pages/other-order-toolbar.js?"]')
+            script = client.get(controller['src'])
+            assert script.status_code == 200
+            assert "querySelectorAll('.other-order-toolbar [data-action]')" in script.get_data(as_text=True)
             assert isinstance(controller.previous_sibling, Comment)
             assert str(controller.previous_sibling) == 'controller:' + headers['X-WMS-Sheet']
 

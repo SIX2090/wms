@@ -78,6 +78,9 @@ for (const config of [hidden, visible]) {
 ])
 def test_draft_restores_current_order_line_after_deletion(template, field):
     script = ROOT / "app" / "templates" / f"{template}.html"
+    if template == "after_sale_out_add":
+        assert "js/pages/after-sale-out-add.js" in script.read_text(encoding="utf-8")
+        script = ROOT / "app/static/js/pages/after-sale-out-add.js"
     result = subprocess.run(
         ["node", "-e", ADAPTER, str(script), field], capture_output=True,
         encoding="utf-8", timeout=20,

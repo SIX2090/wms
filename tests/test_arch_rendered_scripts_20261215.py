@@ -72,6 +72,19 @@ CONFIGS = {
 }
 
 
+def controller_source(page):
+    source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf8')
+    if page != 'out_order_add':
+        return source
+    # Include the real adjacent controller in both positive and mutated cases.
+    # Only strip the static asset's lexical scope for the existing binding assertion.
+    tag = re.compile(r'<script src="[^"\n]*js/pages/out-order-add\.js[^"\n]*"></script>')
+    assert len(tag.findall(source)) == 1
+    asset = (ROOT / 'app/static/js/pages/out-order-add.js').read_text(encoding='utf8').strip()
+    assert asset.startswith('{') and asset.endswith('}')
+    return tag.sub(lambda _: '<script>' + asset[1:-1] + '</script>', source)
+
+
 class RenderedScripts(unittest.TestCase):
     def check_config(self, env, page, source, name, fields):
         data_id = name + 'Data'
@@ -132,7 +145,7 @@ class RenderedScripts(unittest.TestCase):
     def test_config_integrity(self):
         env = Environment(autoescape=True, undefined=StrictUndefined)
         for page, configs in CONFIGS.items():
-            source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf8')
+            source = controller_source(page)
             for name, fields in configs.items():
                 for broken in (source.replace(name + 'Data"', name + 'Missing"'),
                                source.replace(name + '.', 'missing.'),
@@ -145,7 +158,7 @@ class RenderedScripts(unittest.TestCase):
         env = Environment(autoescape=True, undefined=StrictUndefined)
         count = 0
         for page in PAGES:
-            source = (ROOT / 'app/templates' / (page + '.html')).read_text(encoding='utf8')
+            source = controller_source(page)
             found = 0
             for name, fields in CONFIGS.get(page, {}).items():
                 self.check_config(env, page, source, name, fields)

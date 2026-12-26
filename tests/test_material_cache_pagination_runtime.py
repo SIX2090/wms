@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import page_source
 from tests.test_in_order_material_search_runtime import function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,7 @@ def test_refresh_fetches_every_page_before_replacing_cache(page, action):
     quantity_only = page == 'out_order_add_quantity_only'
     if quantity_only:
         page = 'out_order_add'
-    source = (ROOT / f'app/templates/{page}.html').read_text(encoding='utf-8')
+    source = page_source(ROOT / f'app/templates/{page}.html')
     asset = ROOT / 'app/static/js/material-cache.js'
     program = r"""
 const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
@@ -80,7 +81,11 @@ def test_asset_is_loaded_once_before_page_script_with_cache_version(page):
     assert len(tag) == 1
     rendered = Environment(autoescape=True).from_string(tag[0]).render(config={'STATIC_VERSION':'fixture-v1'}, url_for=lambda endpoint, **kw:'/static/'+kw['filename'])
     assert 'src="/static/js/material-cache.js?v=fixture-v1"' in rendered
-    assert source.index('material-cache.js') < source.index('<script>', source.index('{% block extra_js %}'))
+    marker = 'js/pages/out-order-add.js' if page == 'out_order_add' else '<script>'
+    assert source.index('material-cache.js') < source.index(marker, source.index('{% block extra_js %}'))
+    if page == 'out_order_add':
+        assert source.count("filename='js/pages/out-order-add.js'") == 1
+        assert 'function refreshMaterials(' in page_source(ROOT / f'app/templates/{page}.html')
     assert not re.search(r'\b(async|defer)=?', rendered)
 
 

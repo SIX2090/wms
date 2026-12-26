@@ -71,7 +71,11 @@ def test_form_accessibility_consumer(template):
         assert 'WmsFormAccessibility.openPasteDialog(modal);' in paste
         assert 'setTimeout' not in paste
         # Keep cancellation and the existing in-flight cancellation guard.
-        assert "document.getElementById('pasteModal').remove()" in paste
+        if template in ('in_order_add', 'out_order_add'):
+            assert 'data-order-click="cancel-paste"' in paste
+            assert "case 'cancel-paste': return document.getElementById('pasteModal').remove();" in source
+        else:
+            assert "document.getElementById('pasteModal').remove()" in paste
         assert 'pasteArea.isConnected' in source
 
 
