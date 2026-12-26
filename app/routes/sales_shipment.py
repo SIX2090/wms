@@ -244,6 +244,7 @@ def _track_records(bill):
         enterprise = dict(sandbox=env == 'sandbox', sender=snapshot.sender, recipient=snapshot.recipient,
                           origin=snapshot.origin, destination=snapshot.destination, phone=snapshot.phone,
                           pickup=snapshot.pickup.isoformat(' '), transport=snapshot.transport)
+    show_price = price_dimension_enabled()
     appointments = []
     orders = _local_orders()
     for order in db.session.query(orders).filter(orders.c.waybill == bill).order_by(orders.c.created_at.desc()):
@@ -254,8 +255,9 @@ def _track_records(bill):
             origin=sender.get('address'), recipient=recipient.get('person'), destination=recipient.get('address'),
             phone=recipient.get('mobile') or recipient.get('phone'), goods=order.details.get('goodsType'),
             count=order.details.get('count'), order_no=order.order_no))
+        if show_price and order.details.get('insuranceValue'):
+            appointments[-1]['insurance_value'] = f"{order.details['insuranceValue']:.2f}"
     shipments = []
-    show_price = price_dimension_enabled()
     for row in SalesShipment.query.options(selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts)).filter(
             SalesShipment.carrier.in_(KYE_NAMES), db.func.upper(db.func.trim(SalesShipment.waybill)) == bill):
         item = dict(date=str(row.shipped_on), signed=row.signed, origin=row.origin,
@@ -654,7 +656,9 @@ def register_sales_shipment_routes(app):
         from services.kye_api import KyeError
         try:
             data = (BookingInput if id is not None else DirectBooking).model_validate(request.get_json(silent=True))
-        except ValidationError:
+        except ValidationError as exc:
+            if any(e['loc'][:1] in (('insured',), ('insurance_value',)) for e in exc.errors()):
+                return jsonify(status='error', msg='请核对物品保价，申报金额须大于零且最多两位小数'), 400
             return jsonify(status='error', msg='请检查件数、重量、体积、货好时间和回单要求'), 400
         if data.environment != booking_environment():
             return jsonify(status='error', msg='当前环境未启用跨越下单，请刷新后核对'), 403

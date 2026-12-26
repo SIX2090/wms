@@ -79,7 +79,8 @@
             <td>{{ sender.orderName or '未填' }} {{ sender.orderMobile }}</td>
             <td>{{ sender.contactName or '同寄件人' }} {{ sender.contactPhone }}</td>
             <td>{{ {10:'寄方月结',20:'收方到付'}.get(item.payMode,'待核实') }}</td>
-            <td>{{ item.goodsType }}</td><td>{{ item.count }}</td><td>{{ order.order_no }}</td>
+            <td>{{ item.goodsType }}{% if item.insuranceValue %}<br><small>保价申报{% if show_price %} {{ '%.2f'|format(item.insuranceValue) }} 元{% endif %}</small>{% endif %}</td>
+            <td>{{ item.count }}</td><td>{{ order.order_no }}</td>
           </tr>
         {% else %}<tr><td colspan="19" class="text-muted text-center py-4">暂无符合条件的系统寄件</td></tr>{% endfor %}
         </tbody>

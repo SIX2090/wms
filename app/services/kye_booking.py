@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from db import db
 from models import KyeBooking, KyeDispatch, OperationLog, OutOrder, SalesShipment
@@ -36,10 +36,19 @@ class BookingInput(BaseModel):
     packages: int = Field(gt=0, le=3000, strict=True)
     weight: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
     volume: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
+    insured: bool = Field(False, strict=True)
+    insurance_value: Decimal | None = Field(None, gt=0, max_digits=12, decimal_places=2)
     pickup: str = Field(pattern=r'^\d{4}-\d\d-\d\dT\d\d:\d\d$')
     receipt: Literal[10, 20, 30]
     receipt_count: int = Field(ge=1, le=200, strict=True)
     requirements: list[Literal['10', '20', '30']] = Field(max_length=3)
+
+    @field_validator('insurance_value', mode='before')
+    @classmethod
+    def _check_insurance_value(cls, value):
+        if value is not None and not re.fullmatch(r'[0-9]{1,10}(?:\.[0-9]{1,2})?', str(value).strip()):
+            raise ValueError('请核对保价申报金额')
+        return value
 
 
 def booking_environment():
@@ -102,6 +111,10 @@ def _payload(row, data, client, order_id):
         item['actualWeight'] = float(data.weight)
     if data.volume is not None:
         item['volume'] = float(data.volume)
+    if data.insured != (data.insurance_value is not None):
+        raise ValueError('请核对物品保价选项和申报金额')
+    if data.insured:
+        item['insuranceValue'] = float(data.insurance_value)
     return dict(platformFlag=client.flag, repeatCheck='10', orderInfos=[item])
 
 

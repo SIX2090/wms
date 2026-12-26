@@ -141,6 +141,47 @@ def direct_request(booking):
                 destination=note['destination'], phone=note['phone'], customer='合成收货公司', sources=[])
 
 
+@pytest.mark.parametrize('mode', ['direct', 'existing', 'source'])
+def test_booking_insurance(booking, mode):
+    c, _, path, form, old, _, calls = booking
+    body = dict(form) if mode == 'existing' else direct_request(booking)
+    if mode == 'source':
+        note = old['notes'][0]
+        body.update(customer=note['customer'], sources=[{k:note[k] for k in ('source_id', 'number')}], split=True)
+    page = BeautifulSoup(c.get(path.replace('/order', '/booking') if mode == 'existing' else SEND).data, 'html.parser')
+    assert not page.select_one('[name=insured]').has_attr('checked')
+    assert page.select_one('[name=insurance_value][disabled]')
+    body.update(insured=True, insurance_value='1234.56')
+    url = path if mode == 'existing' else DIRECT
+    assert c.post(url, json=body).status_code == 200
+    item = calls[0]['orderInfos'][0]
+    assert item['insuranceValue'] == 1234.56 and item['receiptFlag'] == 10
+    assert c.post(url, json=body).status_code == 409 and len(calls) == 1
+    assert '1234.56' in c.get(TRACK).text
+    lookup = dict(action='records', waybill='KY1234567890')
+    assert c.post(URL+'/kye', json=lookup).json['data']['orders'][0]['insurance_value'] == '1234.56'
+    repeat = BeautifulSoup(c.get(SEND+'?repeat='+item['orderId']).data, 'html.parser')
+    assert not repeat.select_one('[name=insured]').has_attr('checked')
+    assert not repeat.select_one('[name=insurance_value]').get('value')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    assert '1234.56' not in c.get(TRACK).text
+    assert '1234.56' not in c.post(URL+'/kye', json=lookup).text
+
+
+def test_booking_insurance_validation(booking):
+    c, _, _, _, _, _, calls = booking
+    data = direct_request(booking)
+    for bad in [None, '', False, True, '0', '-1', '0.001', '1.234', 'NaN', 'Infinity', '1e6', '10000000000']:
+        response = c.post(DIRECT, json=dict(data, insured=True, insurance_value=bad))
+        assert response.status_code == 400 and '保价' in response.json['msg']
+    assert c.post(DIRECT, json=dict(data, insured=False, insurance_value=1)).status_code == 400
+    assert not calls
+    assert c.post(DIRECT, json=dict(data, insured=False)).status_code == 200
+    assert 'insuranceValue' not in calls[0]['orderInfos'][0]
+
+
 def test_kye_track_records(booking, monkeypatch):
     from services import runtime_status, kye_enterprise
     from models import KyeWaybill
@@ -387,6 +428,7 @@ def test_sales_shipment_order(booking):
     item = payload['orderInfos'][0]
     assert payload['repeatCheck'] == '10' and payload['platformFlag'] == 'fixture'
     assert item['dismantling'] == 10 and item['pickupMode'] == '20'
+    assert 'insuranceValue' not in item
     assert item['goodsTime'] == form['pickup'].replace('T', ' ')
     assert item['receiptFlag'] == 10 and item['receiptRequirements'] == ['10']
     assert item['paymentCustomer'] == 'fixture' and item['preWaybillPickup']['mobile'] == '13800000001'

@@ -67,7 +67,8 @@
         }
         for (const item of data.orders) {
             line(item.sandbox ? '本系统寄件（沙盒）' : '本系统寄件', item.created, item.state,
-                item.goods, item.count && item.count + ' 件', item.order_no);
+                item.goods, item.count && item.count + ' 件', item.order_no,
+                item.insurance_value && '保价申报 ' + item.insurance_value + ' 元');
             line(item.sender, item.origin, '→', item.recipient, item.destination, item.phone);
         }
         const e = data.enterprise;

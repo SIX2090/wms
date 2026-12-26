@@ -84,6 +84,15 @@
       </fieldset>
       <label class="col-md-7">给取货司机留言<input class="form-control" name="driver_remark" maxlength="150" placeholder="选填，例如提前联系、需要尾板车"></label>
     </div>
+    <div class="border-top mt-3 pt-3 d-flex align-items-center flex-wrap gap-3">
+      <span class="fw-semibold">增值服务</span>
+      <label><input type="checkbox" name="insured" autocomplete="off"> 物品保价</label>
+      <label class="d-flex align-items-center gap-2 text-nowrap">申报金额（元）
+        <input class="form-control" name="insurance_value" inputmode="decimal" autocomplete="off"
+               placeholder="请输入货物价值" aria-describedby="insuranceHint" disabled>
+      </label>
+      <small class="text-secondary" id="insuranceHint">按本票货物实际价值填写，跨越可能另收保价费。</small>
+    </div>
   </section>
   <div class="d-flex align-items-center gap-3 flex-wrap justify-content-end mb-3">
     <span class="text-muted small">运费按跨越实际结算，系统内暂不支持取消预约。</span>

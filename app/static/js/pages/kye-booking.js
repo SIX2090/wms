@@ -63,6 +63,18 @@
         f.provider.disabled = f.receipt.value !== '10';
     };
     f.receipt.onchange();
+    const amount = f.insurance_value;
+    f.insured.onchange = () => {
+        amount.required = f.insured.checked;
+        amount.disabled = !f.insured.checked;
+        amount.setCustomValidity('');
+        if (amount.disabled) amount.value = '';
+        else amount.focus();
+    };
+    amount.oninput = () => amount.setCustomValidity('');
+    const yuan = new Intl.NumberFormat('en-US', {
+        useGrouping:false, minimumFractionDigits:2, maximumFractionDigits:2
+    });
     for (const [name, phone] of [[f.order_name, f.order_mobile], [f.contact_name, f.contact_phone]]) {
         const check = () => { name.required = phone.required = !!(name.value.trim() || phone.value.trim()); };
         name.oninput = phone.oninput = check;
@@ -84,6 +96,19 @@
             volume:input.get('volume') || null, receipt:Number(input.get('receipt')),
             receipt_count:Number(input.get('receipt_count') || 1), requirements:input.getAll('requirements')
         };
+        let insurance = '不保价';
+        if (f.insured.checked) {
+            const raw = text('insurance_value');
+            const value = /^[0-9]+(?:\.[0-9]+)?$/.test(raw) ? yuan.format(raw) : '';
+            if (!/^[0-9]{1,10}\.[0-9]{2}$/.test(value) || value === '0.00') {
+                amount.setCustomValidity('请输入 0.01 至 9999999999.99 元的保价金额');
+                amount.reportValidity();
+                return;
+            }
+            Object.assign(pending, {insured:true, insurance_value:value});
+            const rounding = /\.\d{3}/.test(raw) ? '原输入 ' + raw + ' 元，四舍五入后' : '';
+            insurance = rounding + '申报金额 ' + value + ' 元（可能另收保价费）';
+        }
         if (!existing) Object.assign(pending, {
             key:form.dataset.key, origin:text('origin'), destination:text('destination'), phone:text('phone'),
             customer:text('customer'), payment:text('payment'), sources, split:f.split.checked
@@ -98,6 +123,7 @@
             '货物　' + pending.goods + ' × ' + pending.packages + ' 件' +
                 (pending.weight ? '　' + pending.weight + ' kg' : '') + (pending.volume ? '　' + pending.volume + ' m³' : ''),
             '取件　' + pending.pickup.replace('T',' ') + '　' + choice(f.service) + '　' + choice(f.payment),
+            '物品保价　' + insurance,
             '回单　' + choice(f.receipt) + (pending.receipt === 20 ? '' : ' × ' + pending.receipt_count + ' 张　' +
                 [...form.querySelectorAll('[name=requirements]:checked')].map(el => el.parentElement.textContent.trim()).join('、')),
             existing ? '关联原发货记录' : sources.length ? '送货单　' + sources.map(n => n.number).join('、') :
