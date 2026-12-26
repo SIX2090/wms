@@ -91,6 +91,14 @@ module.exports = async function checkMenus(browser, fixture, login) {
             },path);
             await frame.locator('#wmsDocumentPage:visible').waitFor();
         }
+        // The shell can have unrelated requests in progress. Observe the
+        // active controller and its live body after ready() checks the route.
+        const settled = () => page.waitForFunction(()=>{
+            const win = WmsTabs.getActiveFrame()?.contentWindow;
+            return win?.document.readyState==='complete' &&
+                win.document.querySelector('#wmsDocumentBody')?.inert===false &&
+                win.WmsDocumentBrowse?.isBusy()===false;
+        });
         const open = url=>page.evaluate(path=>WmsTabs.open(path,'原单'),url);
         async function repeat(name, href, {otherTab=false,alias=false,focus=false,supplierResponse}={}) {
             if (supplierResponse) {
@@ -100,7 +108,8 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 const choices = frame.locator('#supplierDropdown [data-id]:visible');
                 await choices.filter({hasText:'合成供应商甲'}).waitFor();
                 await choices.filter({hasText:'合成供应商乙'}).waitFor();
-            } else await page.waitForLoadState('networkidle');
+            }
+            await settled();
             const previous = await page.evaluate(()=>{
                 const win=WmsTabs.getActiveFrame().contentWindow, doc=win.document;
                 const readNodes=()=>[doc,...doc.querySelectorAll('#wmsDocumentPage,#wmsDocumentBody,.opening-doc,#openingGrid,'+
@@ -121,8 +130,10 @@ module.exports = async function checkMenus(browser, fixture, login) {
             const tabsBefore=await page.locator('#tabFrameWrap iframe').count();
             if (otherTab) {
                 await page.locator('#tabBar .tab-title').filter({hasText:'首页'}).first().click();
-                await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentWindow.location.pathname==='/');
-                await page.waitForLoadState('networkidle');
+                await page.waitForFunction(()=>{
+                    const doc = WmsTabs.getActiveFrame().contentDocument;
+                    return doc.location.pathname==='/' && doc.readyState==='complete';
+                });
             }
             const offset=requests.length;
             if (alias) await page.evaluate(path=>WmsTabs.open(path,'期初库存','menu'),href);
@@ -246,7 +257,8 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     }
                     await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentDocument.readyState==='complete' &&
                         WmsTabs.getActiveFrame().contentWindow.location.pathname.startsWith('/opening_stock'));
-                    await page.waitForLoadState('networkidle');
+                    await ready('/opening_stock/add');
+                    await settled();
                     const lookups=requests.slice(offset).filter(s=>/^GET \/opening_stock(?:\?|$)/.test(s));
                     report(phase,lookups);
                     assert.deepEqual(lookups,[]);
@@ -334,8 +346,7 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 try {
                     await open('/subcontract_'+op+'?mode=new');
                     await ready('/subcontract_'+op+'?mode=new');
-                    await page.waitForLoadState('networkidle');
-                    await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentWindow.WmsDocumentBrowse?.isBusy()===false);
+                    await settled();
                     await open('/subcontract/'+op);
                     const prompt=frame.locator('.wms-turn-dialog [value=discard]');
                     await page.waitForFunction(()=>{
@@ -345,7 +356,8 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     if (await prompt.isVisible()) await prompt.click();
                     await page.waitForFunction(path=>WmsTabs.getActiveFrame().contentWindow.location.pathname===path &&
                         !!WmsTabs.getActiveFrame().contentDocument.getElementById('wmsLookupPage'),'/subcontract/'+op);
-                    await page.waitForLoadState('networkidle');
+                    await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentDocument
+                        .querySelector('#wmsLookupBody')?.inert===false);
                     report('subcontract-'+op,'explicit list');
                 } finally {
                     report(op,[requests.slice(-6),await frame.locator('body').evaluate(()=>[location.pathname,
@@ -391,7 +403,9 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 const qty=mobile.locator('#materialTableBody .material-qty:visible').first();
                 await qty.click();
                 await qty.fill('12');
-                await mobile.waitForLoadState('networkidle');
+                await mobile.waitForFunction(()=>document.readyState==='complete' &&
+                    document.querySelector('#wmsDocumentBody')?.inert===false &&
+                    window.WmsDocumentBrowse?.isBusy()===false);
                 const before=requests.length;
                 await mobile.locator('#mobileMenuToggle').tap();
                 const link=mobile.locator('.sidebar .flyout-link[href="'+href+'"]').first();
