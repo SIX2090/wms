@@ -315,7 +315,7 @@ from sqlite_startup import _backfill_single_warehouse, _sync_default_print_templ
 
 def backfill_empty_warehouse_documents(db_path: str | None = None):
     """显式启动阶段调用，路径在维护函数的异常保护内解析。"""
-    return _backfill_single_warehouse(db_path, resolve_path=_resolve_sqlite_db_path)
+    return _backfill_single_warehouse(db_path, logger=app.logger, resolve_path=_resolve_sqlite_db_path)
 
 
 def ensure_print_job_columns(db_path: str | None = None):
@@ -3014,7 +3014,7 @@ def _ensure_builtin_excel_template_file(table):
 
 def _ensure_default_print_templates_unconditional(db_path=None):
     return _sync_default_print_templates(
-        db_path, resolve_path=_resolve_sqlite_db_path,
+        db_path, logger=app.logger, resolve_path=_resolve_sqlite_db_path,
         inbound=DEFAULT_IN_ORDER_HTML_TEMPLATE, outbound=DEFAULT_OUT_ORDER_HTML_TEMPLATE,
         ensure_excel=_ensure_builtin_excel_template_file,
     )

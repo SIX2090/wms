@@ -1,6 +1,5 @@
 """SQLite 启动维护的前置检查。导入时不打开数据库或执行备份。"""
 import os
-import logging
 
 
 def _sqlite_table_has_print_job(db_path: str) -> bool:
@@ -27,7 +26,7 @@ def _startup_backup_interval_seconds():
         return 600
 
 
-def _backfill_single_warehouse(db_path, *, resolve_path):
+def _backfill_single_warehouse(db_path, *, logger, resolve_path):
     """启动期自动回填历史无仓库单据到默认仓库（BUG-2026-08-18-005）。
 
     系统早期采购入库单/领料单未强制选择仓库，单据 warehouse 为空字符串，
@@ -60,7 +59,7 @@ def _backfill_single_warehouse(db_path, *, resolve_path):
             "AND (SELECT COUNT(*) FROM warehouse) = 1"
         ).fetchone()
         if not default_wh:
-            logging.getLogger(__name__).info('[DB] 历史单据缺少唯一默认仓库，保留待核')
+            logger.info('[DB] 历史单据缺少唯一默认仓库，保留待核')
             return
         wh_name = default_wh['name']
 
@@ -123,15 +122,15 @@ def _backfill_single_warehouse(db_path, *, resolve_path):
 
         if total_docs or total_txns:
             conn.commit()
-            logging.getLogger(__name__).info(
+            logger.info(
                 f'[DB] 历史单据仓库回填完成：单据 {total_docs} 条、'
                 f'流水 {total_txns} 条 -> 默认仓库 [{wh_name}]'
             )
         else:
-            logging.getLogger(__name__).info('[DB] 无空仓库历史单据，跳过回填')
+            logger.info('[DB] 无空仓库历史单据，跳过回填')
     except Exception as e:
         try:
-            logging.getLogger(__name__).error(
+            logger.error(
                 f'backfill_empty_warehouse_documents 回填失败: {e}', exc_info=True)
         except Exception:
             pass
@@ -148,7 +147,7 @@ def _backfill_single_warehouse(db_path, *, resolve_path):
                 pass
 
 
-def _sync_default_print_templates(db_path, *, resolve_path, inbound, outbound, ensure_excel):
+def _sync_default_print_templates(db_path, *, logger, resolve_path, inbound, outbound, ensure_excel):
     """启动期无条件同步内置打印模板类型/内容（BUG-2026-08-21-002）。
 
     ensure_default_print_templates() 仅在 initialize_database() 未被
@@ -241,10 +240,10 @@ def _sync_default_print_templates(db_path, *, resolve_path, inbound, outbound, e
                 changed = True
         if changed:
             conn.commit()
-            logging.getLogger(__name__).info('[DB] 内置打印模板已同步为 Excel 默认样式')
+            logger.info('[DB] 内置打印模板已同步为 Excel 默认样式')
     except Exception as e:
         try:
-            logging.getLogger(__name__).error(
+            logger.error(
                 f'_ensure_default_print_templates_unconditional 同步失败: {e}', exc_info=True)
         except Exception:
             pass
