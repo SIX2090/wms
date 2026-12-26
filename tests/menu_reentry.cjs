@@ -340,6 +340,30 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     report('continued',href);
                 });
             }
+            // BUG-2026-12-27-018. The sidebar must not blur an editor or
+            // normalize a partial value before the click reaches keepsMenu.
+            for (const [href, selector, selection, path=href+'/add'] of [
+                ['/adjustment', '.adjust-qty', false],
+                ['/transfer', 'textarea[name=remark]', true],
+                ['/requisition', '[name=production_order]', false],
+                ['/adjustment', '.material-code', false],
+                ['/sales/add', '[name=project_no]', false, '/sales/add'],
+                ['/sales/returns/new', '[name=search]', false, '/sales/returns/new']
+            ]) await run('editor '+selector,async()=>{
+                await start();
+                await open(path);
+                await ready(path);
+                const field=frame.locator('#wmsDocumentBody '+selector+':visible').first();
+                await field.click();
+                await field.fill(selection ? '124' : '12');
+                if (selection) await field.evaluate(el=>el.setSelectionRange(2,3));
+                // Allow the initial material suggestion lookup to finish.
+                if (selector==='.material-code') await page.waitForTimeout(550);
+                await repeat('editor '+selector,href,{focus:true});
+                if (selection) assert.deepEqual(await field.evaluate(el=>[el.selectionStart, el.selectionEnd]),[2,3]);
+                await page.keyboard.type('3');
+                assert.equal(await field.inputValue(),'123',selector);
+            });
             for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
                 await start();
                 readingSubcontract = true;

@@ -73,25 +73,44 @@
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
     // Remember coordinates, never field values or a copy of the sheet.
     const quantityEditor = 'tbody td[data-column-key="quantity"] input[type="number"],tbody input.material-qty';
-    // A blur can turn 12 into 12.00 before click. Keep the actual caret and
-    // uncommitted number while opening its menu, without caching or rewriting it.
+    // Reopening the current menu must not move the caret, commit a partial
+    // number on blur, or rerun a lookup by blurring then focusing its input.
+    function editingSheet(doc) {
+        const field = doc.activeElement;
+        if (!doc.hasFocus() || !field || field.disabled || field.readOnly) return false;
+        if (field.matches(quantityEditor)) return true;
+        return field.closest('#wmsDocumentBody:not([inert])') &&
+            (field.isContentEditable || field.matches('textarea,select') ||
+             (field.matches('input') && ['text','number','search','tel','email','url','date','time','datetime-local'].includes(field.type)));
+    }
+    function repeatsMenu(link, doc) {
+        const href = link.getAttribute('href');
+        if (!match(href)) return false;
+        if (!link.hasAttribute('data-document-new')) {
+            return doc.defaultView.WmsWorkspace?.keepsMenu(menuUrl(href));
+        }
+        // An explicit new order is a different action from opening its list.
+        // Only the exact active new form is a repeat. Keep source and edit parameters.
+        if (!doc.getElementById('wmsDocumentPage')) return false;
+        const current = new URL(doc.location.href);
+        current.searchParams.delete('embedded');
+        return current.href === new URL(href, location.origin).href;
+    }
     if (window === window.top) document.addEventListener('mousedown', event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const menu = event.target.closest?.('#mobileMenuToggle,.sidebar .module-toggle,.sidebar .flyout-link,.sidebar .menu-multi-open');
         if (!menu || event.target.closest('.menu-link-open-btn')) return;
         const frame = window.WmsTabs?.getActiveFrame?.();
         const doc = frame?.contentDocument || document;
-        if (!doc?.hasFocus() || !doc.activeElement?.matches(quantityEditor)) return;
+        if (!editingSheet(doc)) return;
         if (doc === document && menu.id === 'mobileMenuToggle') {
             event.preventDefault();
             return;
         }
-        const child = doc.defaultView.WmsWorkspace;
         const links = menu.matches('.module-toggle')
             ? menu.closest('.module-menu')?.querySelectorAll('a[href]') || [] : [menu];
         for (const link of links) {
-            const href = link.getAttribute('href');
-            if (!link.hasAttribute('data-document-new') && match(href) && child?.keepsMenu(menuUrl(href))) {
+            if (repeatsMenu(link, doc)) {
                 event.preventDefault();
                 return;
             }
@@ -325,9 +344,8 @@
         const link = event.target.closest?.('a[href]');
         // Narrow layouts show the sheet directly, without the desktop tab dispatcher.
         if (window === window.top && link?.matches('.sidebar .flyout-link') &&
-                !link.hasAttribute('data-document-new') && !link.target &&
-                document.body.classList.contains('mobile-sidebar-open') &&
-                match(link.href) && keepsMenu(menuUrl(link.href))) {
+                !link.target && document.body.classList.contains('mobile-sidebar-open') &&
+                repeatsMenu(link, document)) {
             event.preventDefault();
             window.closeMobileSidebar();
             refocus();
