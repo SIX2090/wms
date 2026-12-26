@@ -1,5 +1,7 @@
 """六个深拆入口的行为边界。复用双账号、双仓的隔离合成库。"""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,6 +12,7 @@ from sqlalchemy import event
 
 import app as w
 from tests.test_ai_notice_replay import arrival  # noqa: F401
+from tests.test_native_request_concurrent import file_case  # noqa: F401
 
 
 def _client(user_id):
@@ -261,3 +264,123 @@ def test_merge_material_duplicates(arrival, failure):
             with pytest.raises(ValueError, match='物料不存在'):
                 w.merge_material_duplicates(target_id, source_id)
             assert references() == [(target_id, *row[1:]) for row in original]
+
+
+def _parallel_requests(users, operation):
+    barrier = Barrier(len(users))
+
+    def worker(uid):
+        with w.app.test_request_context('/'):
+            connection = w.db.session.connection().connection.driver_connection
+            login_user(w.db.session.get(w.User, uid))
+            barrier.wait(timeout=15)
+            return id(connection), operation(uid)
+
+    with ThreadPoolExecutor(max_workers=len(users)) as pool:
+        pairs = list(pool.map(worker, users))
+    assert len({pair[0] for pair in pairs}) == len(users)
+    return [pair[1] for pair in pairs]
+
+
+def test_concurrent_confirmation_receipts(file_case):
+    """AI-R01，同账号同凭据同时确认，只落一份 pending 草稿。"""
+    _, _, user_id, material_id, warehouse, _ = file_case
+
+    def confirm(uid):
+        return w._ai_create_confirmed_document_draft(
+            'in_order', [{'material_id': material_id, 'quantity': 3}],
+            source_text=warehouse, confirmation_token='concurrent-review',
+        )
+
+    results = _parallel_requests([user_id, user_id], confirm)
+    with w.app.test_request_context('/'):
+        login_user(w.db.session.get(w.User, user_id))
+        replay, error = confirm(user_id)
+        assert replay and error is None
+        assert any(draft for draft, _ in results)
+        for draft, reason in results:
+            if draft:
+                assert draft['order_no'] == replay['order_no'] and not reason
+            else:
+                assert '重复提交' in reason
+        order = w.InOrder.query.one()
+        assert (order.order_no, order.status, order.operator_id) == (replay['order_no'], 'pending', user_id)
+        assert w.InOrderItem.query.one().quantity == 3
+        assert w.AIDraftIdempotency.query.one().status == 'completed'
+        assert w.StockTransaction.query.count() == 0 and w.Material.query.one().stock == 0
+
+
+def test_concurrent_stream_users(file_case):
+    """AI-C01，两个用户同时正常流式回复，持久化会话归属应当独立。"""
+    from ai.history import clear_history
+    from ai.models import AIConversation
+
+    _, _, first, *_ = file_case
+    with w.app.app_context():
+        user = w.User(username='concurrent-warehouse', role='warehouse', password_hash='unused',
+                      must_change_password=False)
+        w.db.session.add(user)
+        w.set_system_setting('ai_feature_global_enabled', '1')
+        w.db.session.commit()
+        users = (first, user.id)
+
+    prompts = dict(zip(users, ('你好', '您好')))
+
+    def ask(uid):
+        response = w._ai_handle_chat_stream_request({'message': prompts[uid]})
+        try:
+            events = [json.loads(line[6:]) for line in response.response]
+        finally:
+            response.close()
+        assert events[-1]['type'] == 'done'
+        return events[-1]['content']
+
+    for uid in users:
+        clear_history(uid)
+    try:
+        replies = _parallel_requests(users, ask)
+        with w.app.app_context():
+            assert AIConversation.query.count() == 2
+            for uid, reply in zip(users, replies):
+                conv = AIConversation.query.filter_by(user_id=uid).one()
+                turns = w.AIMessage.query.filter_by(conversation_id=conv.id).order_by(w.AIMessage.id).all()
+                assert [(t.role, t.content) for t in turns] == [('user', prompts[uid]), ('assistant', reply)]
+    finally:
+        for uid in users:
+            clear_history(uid)
+
+
+def test_merge_receipt_concurrent_change(file_case):
+    """预览后另一连接已改动引用，即使条数和总量都不变也不能沿用旧确认。"""
+    from services.material_merge_preview import MergePreviewChanged, issue_merge_preview, require_merge_preview
+    from services.warehouse_stock_service import apply_stock_delta
+
+    _, _, uid, target, warehouse, _ = file_case
+    with w.app.test_request_context('/'):
+        login_user(w.db.session.get(w.User, uid))
+        material = w.db.session.get(w.Material, target)
+        other = w.Material(code='OLD-MERGE', name=material.name, stock=0)
+        w.db.session.add(other)
+        w.db.session.flush()
+        ok, error = apply_stock_delta(other, 5, transaction_type='in', warehouse=warehouse)
+        assert ok, error
+        w.db.session.commit()
+        source = other.id
+        preview = issue_merge_preview(w.material_merge_preview(target, source))
+        original = w.db.session.connection().connection.driver_connection
+
+        def edit():
+            with w.app.app_context():
+                assert w.db.session.connection().connection.driver_connection is not original
+                w.StockTransaction.query.one().remark = 'new reference content'
+                w.db.session.commit()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(edit).result(timeout=30)
+        with pytest.raises(MergePreviewChanged):
+            require_merge_preview(preview['preview_token'], target, source, True, False)
+        w.db.session.rollback()
+        assert w.db.session.get(w.Material, source).stock == 5
+        assert w.db.session.get(w.Material, target).stock == 0
+        row = w.StockTransaction.query.one()
+        assert (row.material_id, row.quantity, row.remark) == (source, 5, 'new reference content')
