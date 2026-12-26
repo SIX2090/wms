@@ -67,3 +67,17 @@ def _stream_model_tokens(resp, full_reply, note_usage, limit_note):
             except (ValueError, IndexError):
                 continue
     return finished
+
+
+def _stream_request_body(messages, chat_message, model, max_tokens, chat_effort):
+    payload_body = {
+        'model': model,
+        'messages': messages,
+        'temperature': 0.4,
+        'max_tokens': min(max(max_tokens, 120), 2000),
+        'stream': True,
+    }
+    if payload_body['model'] == 'gpt-6.3-astra':
+        payload_body['reasoning_effort'] = chat_effort(chat_message)
+        payload_body['stream_options'] = {'include_usage': True}
+    return payload_body

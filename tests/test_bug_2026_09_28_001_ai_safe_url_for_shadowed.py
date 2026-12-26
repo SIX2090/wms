@@ -41,7 +41,8 @@ def _top_level_defs(source: str):
 def test_T1_only_one_top_level_definition():
     """T1：_ai_safe_url_for 在 app.py 顶层只能定义一次（后定义会覆盖前者）。"""
     source = APP_PY.read_text(encoding="utf-8-sig")
-    defs = _top_level_defs(source)
+    assert not _top_level_defs(source)
+    defs = _top_level_defs((ROOT / 'app/ai/navigation.py').read_text(encoding='utf-8'))
     assert len(defs) == 1, (
         f"_ai_safe_url_for 出现 {len(defs)} 个顶层定义，行号 "
         f"{[d.lineno for d in defs]}；重复定义会让后者静默覆盖前者（BUG-2026-09-28-001）"
@@ -51,7 +52,8 @@ def test_T1_only_one_top_level_definition():
 def test_T2_signature_accepts_kwargs():
     """T2：定义必须接受 **values，否则 _ai_page_navigation_catalog 传参会 TypeError。"""
     source = APP_PY.read_text(encoding="utf-8-sig")
-    defs = _top_level_defs(source)
+    assert not _top_level_defs(source)
+    defs = _top_level_defs((ROOT / 'app/ai/navigation.py').read_text(encoding='utf-8'))
     assert defs, "_ai_safe_url_for 未找到"
     node = defs[0]
     assert node.args.kwarg is not None, (

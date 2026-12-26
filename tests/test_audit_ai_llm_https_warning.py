@@ -27,7 +27,9 @@ def test_plaintext_remote_detection():
 def test_warning_is_wired_in_endpoint_builder():
     source = (APP / 'app.py').read_text(encoding='utf-8')
     assert '[SECURITY] AI LLM endpoint uses plaintext HTTP' in source
-    assert 'def _ai_llm_url_is_plaintext_remote(' in source
+    assert 'def _ai_llm_url_is_plaintext_remote(' in (APP / 'ai/model_usage.py').read_text(encoding='utf-8')
+    from ai.model_usage import _ai_llm_url_is_plaintext_remote
+    assert wms._ai_llm_url_is_plaintext_remote is _ai_llm_url_is_plaintext_remote
 
 
 def test_require_https_env_blocks_plaintext(monkeypatch):

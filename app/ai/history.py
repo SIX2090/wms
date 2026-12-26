@@ -234,3 +234,20 @@ def record_turn(user_id, role, content, conversation_id=None):
                 'AI-ASSISTANT-HISTORY-001 对话历史落库失败（不影响 AI 回复）'
             )
         return None
+
+
+def _ai_get_history(user_id, conversation_id=None):
+    """Return the current user AI chat history for one conversation."""
+    from flask import g, has_request_context
+
+    cid = conversation_id
+    channel = 'pc'
+    if cid is None and has_request_context():
+        cid = getattr(g, 'ai_bound_conversation_id', None)
+        channel = getattr(g, 'ai_history_channel', None) or 'pc'
+    if cid is None and channel == 'pc':
+        cid = channel_conversation('pc', user_id)
+        if cid is None:
+            conv = find_entry_conversation(user_id, 'pc')
+            cid = conv.id if conv is not None else None
+    return get_history(user_id, cid)

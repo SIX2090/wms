@@ -3640,16 +3640,6 @@ def _ai_llm_max_tokens(overrides=None):
     # 默认 300 会导致 content 截断为空、AI 静默降级本地规则；默认提至 1500（仍可设置页下调）。
     return get_system_setting_int('ai_llm_max_tokens', int(app.config.get('WMS_LLM_MAX_TOKENS') or 1500))
 
-def _ai_llm_url_is_plaintext_remote(url):
-    """True 表示 AI 端点是公网明文 HTTP：API Key、库存/单据数据、图片都会裸奔。"""
-    from urllib.parse import urlparse
-    parsed = urlparse((url or '').strip())
-    if parsed.scheme == 'https':
-        return False
-    if parsed.scheme != 'http':
-        return False
-    host = (parsed.hostname or '').lower()
-    return host not in ('127.0.0.1', 'localhost', '::1')
 
 
 _ai_llm_plaintext_warned = False
@@ -3701,12 +3691,7 @@ from ai.documents.attachments import (
 )
 
 
-def _ai_note_usage(data):
-    if has_request_context() and isinstance(data, dict):
-        usage = data.get('usage')
-        tokens = usage.get('total_tokens') if isinstance(usage, dict) else None
-        if type(tokens) is int and 0 < tokens < 100000000:
-            g.ai_reported_tokens = getattr(g, 'ai_reported_tokens', 0) + tokens
+from ai.model_usage import _ai_note_usage, _ai_llm_url_is_plaintext_remote
 
 
 
@@ -5502,137 +5487,9 @@ def _ai_task_list_response(message, context=None, force=False):
         registered_backups=_ai_registered_backup_files,
     )
 
-def _ai_safe_url_for(endpoint, **values):
-    """安全生成 URL；endpoint 不存在或生成失败返回空串。
+from ai.navigation import _ai_safe_url_for, _ai_page_navigation_catalog, _ai_page_navigation_response
 
-    BUG-2026-09-28-001：本函数曾在 app.py 中被定义两次（此处与历史 31900 行），
-    后者签名 `(endpoint: str) -> str` 不支持 **values，覆盖前者后导致
-    `_ai_page_navigation_catalog` 中带 routing values 的 3 个条目
-    （采购入库列表 / 销售出库 / 风险操作审计）在 url_for 处抛 TypeError，
-    被静默吞成空串后从 AI 导航目录消失。现合并为单一定义：
-    保留 **values 能力，同时保持「失败返回空串」的调用方契约（caller 用
-    `if not url: continue` 判断），失败路径补日志以满足 A12（失败可见）。
-    """
-    if not endpoint or endpoint not in app.view_functions:
-        return ''
-    try:
-        return url_for(endpoint, **values)
-    except Exception as exc:  # noqa: BLE001 - 单个页面失败不应影响整个目录
-        app.logger.warning('AI 导航 URL 生成失败: endpoint=%s values=%s err=%s',
-                           endpoint, values, exc)
-        return ''
 
-def _ai_page_navigation_catalog():
-    pages = [
-        ('首页', '工作台', 'index', {}, ('首页', '仪表盘', '工作台', '主页')),
-        ('采购申请列表', '采购', 'purchase_request_list', {}, ('采购申请', '请购', '请购单', '采购需求')),
-        ('新建采购申请', '采购', 'purchase_request_add_page', {}, ('新建采购申请', '新增采购申请', '创建请购', '补货请购')),
-        ('采购订单列表', '采购', 'purchase_order_list', {}, ('采购订单', '采购单', '采购列表', '订单采购')),
-        ('新建采购订单', '采购', 'purchase_order_add_page', {}, ('新建采购订单', '新增采购订单', '创建采购订单')),
-        ('采购入库列表', '采购/库存', 'in_order_list', {'business_type': '采购入库'}, ('采购入库', '采购收货', '到货入库')),
-        ('新建入库单', '库存', 'in_order_add_page', {}, ('新建入库', '新增入库', '入库单', '采购入库单')),
-        ('入库明细', '库存', 'in_order_list', {}, ('入库明细', '入库列表', '入库查询')),
-        ('领料/出库列表', '库存', 'out_order_list', {}, ('出库', '领料', '领料单', '出库明细', '出库列表')),
-        ('新建领料单', '库存', 'out_order_add_page', {}, ('新建领料', '新增领料', '创建领料', '领料开单')),
-        ('销售出库', '销售/库存', 'out_order_add_page', {'type': 'sale'}, ('销售出库', '销售单', '客户发货', '销售开单')),
-        ('库存盘点', '库存', 'check_list', {}, ('盘点', '盘点单', '库存盘点')),
-        ('库存调拨', '库存', 'transfer_list', {}, ('调拨', '调拨单', '库存调拨')),
-        ('库存调整', '库存', 'adjustment_list', {}, ('调整单', '库存调整', '库存修正')),
-        ('BOM管理', '生产', 'bom_list', {}, ('bom', 'BOM', '物料清单')),
-        ('工单领料', '生产', 'requisition_list', {}, ('工单领料', '工单', '生产领料')),
-        ('委外管理', '生产', 'subcontract_list', {}, ('委外', '外协', '委外加工')),
-        ('物料管理', '基础资料', 'material_list', {}, ('物料', '物料档案', '物料管理', '商品档案')),
-        ('供应商管理', '基础资料', 'supplier_list', {}, ('供应商', '供方', '供应商档案')),
-        ('客户管理', '基础资料', 'customer_list', {}, ('客户', '客户档案')),
-        ('仓库档案', '基础资料', 'warehouse_list', {}, ('仓库', '库房', '仓库档案')),
-        ('计量单位', '基础资料', 'unit.unit_list', {}, ('单位', '计量单位')),
-        ('物料分类', '基础资料', 'category_list', {}, ('分类', '物料分类')),
-        ('部门档案', '基础资料', 'department_list', {}, ('部门', '部门档案')),
-        ('员工管理', '基础资料', 'employee_list', {}, ('员工', '员工档案')),
-        ('期初库存', '基础资料', 'opening_stock_list', {}, ('期初', '期初库存', '初始库存')),
-        ('报表中心', '报表', 'report_list', {}, ('报表', '报表中心')),
-        ('数据仪表盘', '报表', 'report_dashboard', {}, ('数据仪表盘', '经营看板', '库存看板')),
-        ('系统设置', '系统管理', 'system_settings_page', {}, ('系统设置', 'AI参数', 'AI助手参数', '配置')),
-        ('用户管理', '系统管理', 'user_list', {}, ('用户', '账号', '权限', '用户管理')),
-        ('审批中心', '系统管理', 'approval_list', {}, ('审批', '审批中心', '待审批')),
-        ('操作审计', '系统管理', 'operation_audit_page', {}, ('操作审计', '日志审计', '操作日志', '审计', '日志')),
-        ('风险操作审计', '系统管理', 'operation_audit_page', {'risk': '1'}, ('风险日志', '风险操作', '删除记录', '反审记录')),
-        ('数据备份', '系统管理', 'backup_page', {}, ('备份', '数据库备份', '数据备份')),
-        ('微信分享', '系统管理', 'wechat_share_page', {}, ('微信', '微信分享')),
-        ('扫码页面', '移动作业', 'mobile_scan', {}, ('扫码', '手机扫码', 'pda', 'PDA')),
-        ('AI物料别名', 'AI助手', 'ai_material_alias_list', {}, ('物料别名', 'AI别名', '识别别名')),
-    ]
-    catalog = []
-    for title, module, endpoint, values, keywords in pages:
-        url = _ai_safe_url_for(endpoint, **values)
-        if not url:
-            continue
-        catalog.append({
-            'title': title,
-            'module': module,
-            'endpoint': endpoint,
-            'url': url,
-            'keywords': keywords,
-        })
-    return catalog
-
-def _ai_page_navigation_response(message, context=None, force=False):
-    if not force and not _ai_is_page_navigation_question(message):
-        return None
-
-    compact = (message or '').replace(' ', '').lower()
-    catalog = _ai_page_navigation_catalog()
-    matches = []
-    for page in catalog:
-        score = 0
-        for keyword in page['keywords']:
-            key = str(keyword or '').replace(' ', '').lower()
-            if not key:
-                continue
-            if key == compact:
-                score += 20
-            elif key in compact:
-                score += 8 + min(len(key), 8)
-        if page['title'].replace(' ', '').lower() in compact:
-            score += 12
-        if page['module'].replace(' ', '').lower() in compact:
-            score += 3
-        if score:
-            matches.append((score, page))
-
-    matches.sort(key=lambda item: item[0], reverse=True)
-    selected = [page for _, page in matches[:8]]
-    if not selected:
-        selected = [
-            page for page in catalog
-            if page['title'] in ('首页', '采购订单列表', '物料管理', '操作审计', '报表中心', '系统设置')
-        ][:8]
-
-    cards = [
-        {
-            'title': f'{page["module"]}：{page["title"]}',
-            'meta': '点击打开页面；AI只负责导航，不自动提交、审核或修改数据。',
-            'url': page['url'],
-        }
-        for page in selected
-    ]
-    lines = [
-        '**自然语言打开功能**',
-        f'- 已匹配到 {len(selected)} 个页面入口。',
-        '- 你可以继续说“打开采购订单”“进入操作审计”“去物料管理”“打开系统设置”。',
-        '',
-        '| 模块 | 页面 |',
-        '|---|---|',
-    ]
-    for page in selected[:6]:
-        lines.append(f'| {page["module"]} | {page["title"]} |')
-    lines.append('')
-    lines.append('AI只做页面导航，不自动保存、审核、反审、删除或修改业务数据。')
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards,
-        [{'label': page['title'], 'url': page['url']} for page in selected[:4]],
-    )
 
 def _ai_purchase_workbench_response(message, context=None, force=False):
     if not force and not _ai_is_purchase_workbench_question(message):
@@ -6751,75 +6608,12 @@ def _ai_execute_intent(message, intent_payload, context=None):
             actions,
         )
 
-    if intent == 'analysis_turnover':
-        from ai.read_queries import _warehouse
-        wh, error = _warehouse(message)
-        if error:
-            return _ai_json_response(error)
-        days = params.get('days')
-        warehouse = wh.name if wh else None
-        category = str(params.get('category') or '').strip() or None
-        return _ai_json_response(_ai_analysis_inventory_turnover(days=days, warehouse=warehouse, category=category))
-
-    if intent == 'analysis_stock_value':
-        category = str(params.get('category') or '').strip() or None
-        reply = _ai_append_data_source(
-            _ai_analysis_stock_value(category=category),
-            '实时数据库查询',
-            '当前库存' + (f'；分类包含 {category}' if category else ''),
-            ['material', 'material_category'],
-        )
-        return _ai_json_response(reply)
-
-    if intent == 'analysis_supplier':
-        days = params.get('days')
-        warehouse = str(params.get('warehouse') or '').strip() or None
-        scope_days = max(1, int(days or 90))
-        reply = _ai_append_data_source(
-            _ai_analysis_supplier(days=days, warehouse=warehouse),
-            '实时数据库查询',
-            f'最近{scope_days}天' + (f'；仓库包含 {warehouse}' if warehouse else ''),
-            ['supplier', 'in_order'],
-        )
-        return _ai_json_response(reply)
-
-    if intent == 'analysis_consumption_trend':
-        from ai.read_queries import _warehouse
-        wh, error = _warehouse(message)
-        if error:
-            return _ai_json_response(error)
-        kw = keyword or _ai_guess_keyword(message)
-        if not kw:
-            return _ai_json_response('请告诉我物料编码或名称，例如：查 M001 消耗趋势。')
-        days = params.get('days')
-        warehouse = wh.name if wh else None
-        scope_days = max(1, int(days or 30))
-        reply = _ai_append_data_source(
-            _ai_analysis_consumption_trend(kw, days=days, warehouse=warehouse),
-            '实时数据库查询',
-            f'物料 {kw}；最近{scope_days}天' + (f'；仓库/库位包含 {warehouse}' if warehouse else ''),
-            ['material', 'stock_transaction'],
-        )
-        return _ai_json_response(reply)
-
-    if intent == 'analysis_low_stock':
-        reply = _ai_append_data_source(
-            _ai_analysis_low_stock_report(),
-            '实时数据库查询',
-            '当前库存预警启用范围',
-            ['material', 'system_setting'],
-        )
-        return _ai_json_response(reply)
-
-    if intent == 'analysis_category':
-        category = str(params.get('category') or '').strip() or None
-        reply = _ai_append_data_source(
-            _ai_analysis_category_summary(category=category),
-            '实时数据库查询',
-            ('分类包含 ' + category) if category else '全部物料分类',
-            ['material_category', 'material'],
-        )
-        return _ai_json_response(reply)
+    if intent in (
+        'analysis_turnover', 'analysis_stock_value', 'analysis_supplier',
+        'analysis_consumption_trend', 'analysis_low_stock', 'analysis_category',
+    ):
+        from ai.analysis.intent_reply import _analysis_reply
+        return _analysis_reply(intent, message, params, keyword, _ai_analysis_stock_value=_ai_analysis_stock_value)
 
     if intent == 'exception_workbench':
         return _ai_exception_workbench_response(message, context, force=True)
@@ -6832,29 +6626,11 @@ def _ai_execute_intent(message, intent_payload, context=None):
 
     return None
 
-def _ai_should_try_business_chat(message):
-    compact = (message or '').strip().replace(' ', '').lower()
-    if not compact or not _ai_llm_configured():
-        return False
+from ai.business_advice import _bind_business_advice
 
-    action_words = (
-        '生成', '创建', '新增', '开一张', '做一张', '提交', '审核', '删除', '作废', '完成',
-        '查库存', '查询库存', '查物料', '查单号', '查单据', '找单据', '待办', '待处理',
-        '今天', '今日', '报表', '清单', '排行', '金额', '价值', '导出',
-    )
-    if any(word in compact for word in action_words):
-        return False
-
-    advice_words = (
-        '怎么办', '怎么处理', '如何处理', '怎么解决', '如何解决', '怎么查', '如何查',
-        '为什么', '原因', '分析', '建议', '流程', '规范', '应该', '能不能', '可不可以',
-        '风险', '注意事项', '最佳', '优化',
-    )
-    business_words = (
-        '库存', '物料', '入库', '出库', '领料', '采购', '盘点', '调拨', '调整',
-        '仓库', '库位', '供应商', '客户', '扫码', '条码', '单据', '审核',
-    )
-    return any(word in compact for word in advice_words) and any(word in compact for word in business_words)
+_ai_should_try_business_chat = _bind_business_advice(
+    _ai_llm_configured=lambda *args, **kwargs: _ai_llm_configured(*args, **kwargs),
+)
 
 from ai.documents.attachments import _attachment_question
 from ai.documents.vision_parsing import _vision_document_reply
@@ -6909,63 +6685,17 @@ def _ai_handle_warehouse_assistant_request(payload):
             augmented_message = message
         
         if images:
-            if not _ai_feature_enabled('ai_feature_vision_enabled', True):
-                return _ai_json_response(
-                    'AI视觉识别当前处于灰度关闭状态。请改用文字描述、Excel粘贴，或进入对应业务页面手工录入。',
-                    actions=[{'label': 'AI助手参数', 'url': url_for('system_settings_page')}],
-                )
-            document_requested = bool(re.search(r'单据|送货单|出库单|入库单|领料单|调拨单|盘点单|收货单|生成草稿|建单', message))
-            extracted_doc = None
-            if document_requested:
-                extracted_doc, doc_vision_error = _ai_call_llm_document_vision_extract(message, images, context)
-                if doc_vision_error:
-                    from services.document_ocr_feedback import public_ocr_error_message
-                    return _ai_json_response(public_ocr_error_message(doc_vision_error))
-            # 判断提取结果是否有效单据：至少要有实际业务字段（物料/供应商/单号/数量等）
-            # 避免把普通产品照片误判为 label 类型单据
-            if extracted_doc and _is_valid_document_extract(extracted_doc):
-                structured_response = _ai_create_draft_from_extracted(extracted_doc, source='vision', context=context)
-                if structured_response:
-                    body = structured_response.get_json(silent=True) or {}
-                    reply_text = _vision_document_reply(body, extracted_doc)
-                    _ai_append_history(user_id, 'user', message or '(上传图片)')
-                    _ai_append_history(user_id, 'assistant', reply_text)
-                    return _ai_json_response(reply_text, body.get('cards') or [], body.get('actions') or [])
-
-            if document_requested:
-                return _ai_json_response('未能确认有效的单据明细，请核对图片或手动填写。')
-            vision_reply, extracted, vision_error = _ai_call_llm_vision(
-                message, images, context, chat_timeout=_ai_llm_timeout_seconds())
-            if not vision_reply and extracted:
-                vision_reply = _ai_vision_extracted_fallback_reply(extracted)
-            if vision_reply:
-                # 尝试根据提取的结构化数据自动建单
-                structured_response = _ai_create_draft_from_extracted(extracted, source='vision', context=context)
-                if structured_response:
-                    body = structured_response.get_json(silent=True) or {}
-                    full_reply = vision_reply + '\n\n' + str(body.get('reply') or '')
-                    _ai_append_history(user_id, 'user', message or '(上传图片)')
-                    _ai_append_history(user_id, 'assistant', full_reply)
-                    return _ai_json_response(full_reply, body.get('cards') or [], body.get('actions') or [])
-                draft_result = _ai_vision_try_create_draft(extracted, message)
-                if draft_result:
-                    draft_reply, draft_cards, draft_actions = draft_result
-                    full_reply = vision_reply + '\n\n' + draft_reply
-                    _ai_append_history(user_id, 'user', message or '(上传图片)')
-                    _ai_append_history(user_id, 'assistant', full_reply)
-                    return _ai_json_response(full_reply, draft_cards, draft_actions)
-                _ai_append_history(user_id, 'user', message or '(上传图片)')
-                _ai_append_history(user_id, 'assistant', vision_reply)
-                return _ai_json_response(vision_reply)
-            if not _ai_llm_vision_enabled():
-                return _ai_json_response(
-                    '图片已收到，但系统设置里没有启用图片识别。请到“系统管理 - 系统设置 - AI助手参数”打开“启用图片识别”，并填写支持视觉/图片理解的模型后再测试。'
-                )
-            detail = f'供应商返回：{vision_error}' if vision_error else '没有返回具体错误。'
-            return _ai_json_response(
-                '图片已收到，但当前大模型没有成功返回图片分析结果。'
-                + detail
-                + ' 请确认这张图片格式有效、图片内容清晰，并到“系统管理 - 系统设置 - AI助手参数”点击“测试图片识别”确认通道可用。'
+            from ai.documents.assistant_images import _assistant_images
+            return _assistant_images(
+                message, images, context, user_id,
+                _ai_feature_enabled=_ai_feature_enabled,
+                _ai_call_llm_document_vision_extract=_ai_call_llm_document_vision_extract,
+                _ai_create_draft_from_extracted=_ai_create_draft_from_extracted,
+                _ai_append_history=_ai_append_history,
+                _ai_call_llm_vision=_ai_call_llm_vision,
+                _ai_llm_timeout_seconds=_ai_llm_timeout_seconds,
+                _ai_vision_try_create_draft=_ai_vision_try_create_draft,
+                _ai_llm_vision_enabled=_ai_llm_vision_enabled,
             )
 
         text_doc_response = _ai_try_text_document_response(augmented_message, context)
@@ -7081,34 +6811,13 @@ def _ai_handle_warehouse_assistant_request(payload):
 
 # ==================== AI 流式响应 + 多轮对话 ====================
 
-def _ai_find_entry_conversation(user_id, channel):
-    """进程重启后，只找回这个入口自己写过标记的活跃会话。"""
-    from ai.history import find_entry_conversation
-    return find_entry_conversation(user_id, channel)
+from ai.history import find_entry_conversation as _ai_find_entry_conversation
 
 
-def _ai_get_history(user_id, conversation_id=None):
-    """Return the current user AI chat history for one conversation."""
-    from flask import g, has_request_context
-    from ai.history import channel_conversation
-
-    cid = conversation_id
-    channel = 'pc'
-    if cid is None and has_request_context():
-        cid = getattr(g, 'ai_bound_conversation_id', None)
-        channel = getattr(g, 'ai_history_channel', None) or 'pc'
-    if cid is None and channel == 'pc':
-        cid = channel_conversation('pc', user_id)
-        if cid is None:
-            conv = _ai_find_entry_conversation(user_id, 'pc')
-            cid = conv.id if conv is not None else None
-    return get_history(user_id, cid)
+from ai.history import _ai_get_history
 
 
-def _ai_append_history(user_id, role, content, conversation_id=None):
-    """把一条消息写入指定会话，并返回实际写入的会话 id。写入在 ai.history.record_turn。"""
-    from ai.history import record_turn
-    return record_turn(user_id, role, content, conversation_id=conversation_id)
+from ai.history import record_turn as _ai_append_history
 
 
 from ai.streaming import _stream_model_tokens
@@ -7287,16 +6996,9 @@ def _ai_handle_chat_stream_request(payload):
     chat_message = _ai_strip_general_chat_marker(message)
     messages = _ai_stream_messages(base_prompt, question_turns, chat_message)
 
-    payload_body = {
-        'model': _ai_llm_model(purpose='text'),
-        'messages': messages,
-        'temperature': 0.4,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 120), 2000),
-        'stream': True,
-    }
-    if payload_body['model'] == 'gpt-6.3-astra':
-        payload_body['reasoning_effort'] = _ai_chat_effort(chat_message)
-        payload_body['stream_options'] = {'include_usage': True}
+    from ai.streaming import _stream_request_body
+    payload_body = _stream_request_body(
+        messages, chat_message, _ai_llm_model(purpose='text'), _ai_llm_max_tokens(), _ai_chat_effort)
     headers = _ai_llm_headers()
 
     def generate():
@@ -7336,11 +7038,7 @@ def _ai_handle_chat_stream_request(payload):
     return Response(stream_with_context(generate()), content_type='text/event-stream; charset=utf-8',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
-def _ai_handle_chat_clear_request():
-    """清空当前用户的对话历史"""
-    user_id = current_user.id if current_user.is_authenticated else 0
-    clear_history(user_id)
-    return jsonify({'status': 'success', 'msg': '已清空对话历史'})
+from ai.conversation_actions import _ai_handle_chat_clear_request
 
 from services.document_watch import (
     _build_pending_document_rows, _document_nav_matches, _document_nav_material_terms,

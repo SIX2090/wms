@@ -305,7 +305,7 @@ def extracted_app_function(name, globals_dict, filename='app/app.py'):
         from flask import g, has_request_context
 
         globals_dict.update(g=g, has_request_context=has_request_context)
-        extracted_app_function('_ai_note_usage', globals_dict)
+        extracted_app_function('_ai_note_usage', globals_dict, 'app/ai/model_usage.py')
         extracted_app_function('_stream_model_tokens', globals_dict, 'app/ai/streaming.py')
         limit_note, = [node.value for node in tree.body if isinstance(node, ast.Assign)
                        and isinstance(node.targets[0], ast.Name) and node.targets[0].id == '_AI_OUTPUT_LIMIT_NOTE']
