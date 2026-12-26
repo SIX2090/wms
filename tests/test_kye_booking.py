@@ -317,6 +317,9 @@ def test_sales_logistics_track(booking):
     c, _, _, _, _, _, calls = booking
     track = BeautifulSoup(c.get(TRACK).data, 'html.parser')
     assert track.select_one('#billPeriod [selected]')['value'] == '30'
+    dialog = track.select_one('#verifyBooking')
+    assert dialog.select_one('form[method="dialog"][aria-describedby="verifyWarning"]')
+    assert '查询被拒或调价未决不能认定失败' in dialog.select_one('#verifyWarning').get_text()
     assert track.select_one('#kyeReceipts') and not track.select_one('#kyeBooking')
     with w.app.app_context():
         w.set_system_setting('price_dimension_enabled', '0')
@@ -707,7 +710,7 @@ select([{customer:'乙公司',number:'N1',source_id:1,destination:'乙地址'}])
 f.recipient.value='李四'; f.phone.value='13800000004'; f.contact_name.value='模拟取货';
 controls.clearSource.onclick();
 for (const k of ['recipient','phone','contact_name','receipt_count','customer','destination']) assert.equal(f[k].value,k);
-"""], check=True)
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_binding_requires_difference_review(booking):
@@ -801,7 +804,7 @@ assert.deepEqual(parse('示例科技 '+address+' 王小明 13800000001'),
  {company:'示例科技',person:'王小明',address,phone:'13800000001'});
 assert.equal(parse('张三 李四 '+address+' 13800000001').person,'');
 assert.equal(parse('王小明 '+address+' 13800000001 13800000002'),null);
-"""], check=True)
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_finish(booking, monkeypatch):

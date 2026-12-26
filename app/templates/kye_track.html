@@ -144,7 +144,8 @@
 <dialog id="verifyBooking" class="border rounded shadow p-3" style="width:min(510px,94vw);margin:auto">
   <h3 class="h5">核实跨越预约</h3>
   <p class="text-break" style="white-space:pre-line"></p>
-  <form class="d-grid gap-2">
+  <div id="verifyWarning" class="text-danger mb-2">超时、无记录、查询被拒或调价未决不能认定失败。此处只登记核实结果，不派车、不确认调价。</div>
+  <form class="d-grid gap-2" method="dialog" aria-describedby="verifyWarning">
     <label>核实依据<select name="evidence" class="form-select" required>
       <option value="">请选择外部凭证</option><option value="carrier">跨越平台原订单详情</option><option value="service">跨越客服明确答复</option>
     </select></label>
@@ -152,7 +153,6 @@
       <option value="">未确定，请暂不处理</option><option value="effective">原订单已生效</option><option value="rejected">已明确失败且无有效预约</option>
     </select></label>
     <label>已生效的运单号<input class="form-control" name="waybill" pattern="(KY)?[0-9]{6,30}" maxlength="32" autocomplete="off"></label>
-    <div class="text-danger">超时、无记录、查询被拒或调价未决不能认定失败。此处只登记核实结果，不派车、不确认调价。</div>
     <label><input type="checkbox" required name="confirm"> 已核对企业、客户订单号和跨越最终结果</label>
     <div role="alert" class="text-danger"></div>
     <div><button type="button" class="btn btn-light" data-back>返回</button>
