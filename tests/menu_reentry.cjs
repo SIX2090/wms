@@ -307,6 +307,8 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await run('quantity '+href,async()=>{
                     await start();
                     await menu(page,href);
+                    // A menu opens the lookup. Use its real Add link, including the CSP transition.
+                    await frame.locator('#wmsLookupBody a[href="'+href+'"]').first().click();
                     await ready(href);
                     const qty=frame.locator('#materialTableBody .material-qty:visible').first();
                     await qty.click();
