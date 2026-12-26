@@ -20,7 +20,7 @@ from models import (
 )
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
-    _purchase_pending_receipt_line_expr, build_purchase_request_execution,
+    _purchase_pending_receipt_line_expr, unplaced_request_quantities,
 )
 from services.device_quantities import check_device_quantity
 from services.stock_primitives import _material_alert_status_values, get_warehouse_stock_quantities
@@ -191,39 +191,6 @@ def _save_digest_status(status_payload):
         encoded = json.dumps(compact, ensure_ascii=False, separators=(',', ':'))
     setting = set_system_setting(DIGEST_LAST_STATUS_KEY, encoded)
     setting.remark = '最近一次每日缺货汇总提醒运行摘要'
-
-
-def unplaced_request_quantities(id_filter, warehouse):
-    """未下推申请只统计本仓，未分仓行只参与全局汇总。"""
-    pr_by_mat = {}
-    pr_query = (
-        PurchaseRequest.query.options(joinedload(PurchaseRequest.items))
-        .filter(PurchaseRequest.status.in_(('pending', 'approved')))
-        .order_by(PurchaseRequest.id.asc())
-    )
-    if id_filter is not None:
-        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.material_id.in_(id_filter)))
-    if warehouse is not None:
-        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.project_warehouse_id == warehouse.id))
-    for req in pr_query.all():
-        valid_items = [
-            it for it in (req.items or [])
-            if it.material_id and (id_filter is None or int(it.material_id) in id_filter)
-        ]
-        if not valid_items:
-            continue
-        execution = build_purchase_request_execution(valid_items, req)
-        for it in valid_items:
-            # 先逐单分摊历史未标来源行的下推数量，再按仓筛选，避免同料多行重复抵扣。
-            if warehouse is not None and it.project_warehouse_id != warehouse.id:
-                continue
-            rem = round_to_2_decimals(
-                (execution.get(it.id) or {}).get('remaining_to_order', 0)
-            )
-            if rem > 0:
-                mid = int(it.material_id)
-                pr_by_mat[mid] = round_to_2_decimals(pr_by_mat.get(mid, 0) + rem)
-    return pr_by_mat
 
 
 def get_material_in_transit_quantities(material_ids=None, *, warehouse=None):

@@ -3,7 +3,7 @@ from db import db
 from models import Material, PurchaseOrder, PurchaseOrderItem, Warehouse, WorkOrder, WorkOrderMaterial
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
-    _purchase_pending_receipt_line_expr,
+    _purchase_pending_receipt_line_expr, unplaced_request_quantities,
 )
 from services.stock_primitives import get_warehouse_stock_quantities
 from sqlalchemy import select
@@ -86,7 +86,6 @@ def purchase_followup_supply(material_ids, warehouse):
 def work_order_purchase_followup(warehouse):
     """Build live material commitments for open work orders issuing from this warehouse."""
     from sqlalchemy.orm import joinedload, selectinload
-    from services.inventory_replenishment import unplaced_request_quantities
 
     orders = WorkOrder.query.options(
         selectinload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),

@@ -1,13 +1,14 @@
 """采购来源执行进度与待收数量。只读查询不拥有事务。"""
 from sqlalchemy import case, func, literal, select, union_all
+from sqlalchemy.orm import joinedload
 
 from db import db
 from models import (
     InOrder, InOrderItem, Material, OutOrder, OutOrderItem, PurchaseOrder,
-    PurchaseOrderItem, PurchaseRequest, Supplier, Unit,
+    PurchaseOrderItem, PurchaseRequest, PurchaseRequestItem, Supplier, Unit,
 )
 from services.report_filters import _document_warehouse_scope, _material_filter_clause, _supplier_filter_clause
-from utils import STOCK_COMPARE_EPSILON
+from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
 def _purchase_order_item_query(filters):
@@ -433,3 +434,36 @@ def build_purchase_request_execution(valid_items, request_order=None):
             'status': status,
         }
     return execution
+
+
+def unplaced_request_quantities(id_filter, warehouse):
+    """未下推申请只统计本仓，未分仓行只参与全局汇总。"""
+    pr_by_mat = {}
+    pr_query = (
+        PurchaseRequest.query.options(joinedload(PurchaseRequest.items))
+        .filter(PurchaseRequest.status.in_(('pending', 'approved')))
+        .order_by(PurchaseRequest.id.asc())
+    )
+    if id_filter is not None:
+        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.material_id.in_(id_filter)))
+    if warehouse is not None:
+        pr_query = pr_query.filter(PurchaseRequest.items.any(PurchaseRequestItem.project_warehouse_id == warehouse.id))
+    for req in pr_query.all():
+        valid_items = [
+            it for it in (req.items or [])
+            if it.material_id and (id_filter is None or int(it.material_id) in id_filter)
+        ]
+        if not valid_items:
+            continue
+        execution = build_purchase_request_execution(valid_items, req)
+        for it in valid_items:
+            # 先逐单分摊历史未标来源行的下推数量，再按仓筛选，避免同料多行重复抵扣。
+            if warehouse is not None and it.project_warehouse_id != warehouse.id:
+                continue
+            rem = round_to_2_decimals(
+                (execution.get(it.id) or {}).get('remaining_to_order', 0)
+            )
+            if rem > 0:
+                mid = int(it.material_id)
+                pr_by_mat[mid] = round_to_2_decimals(pr_by_mat.get(mid, 0) + rem)
+    return pr_by_mat
