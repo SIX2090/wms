@@ -1,0 +1,187 @@
+"""WMS-AI-THINK-001-FIX-REPORTS 只读问答共用的仓库、物料规格及到货范围。"""
+import re
+from decimal import Decimal
+
+from db import db
+from models import Material
+from services.stock_primitives import get_active_warehouses
+from services.warehouse_identity import WarehouseIdentityError, resolve_warehouse_text
+
+
+def _number(value):
+    return format(Decimal(str(value or 0)).normalize(), 'f')
+
+
+def _explicit_materials(text):
+    tokens = re.findall(r'[A-Za-z0-9][A-Za-z0-9_.-]*', text or '')[:40]
+    if not tokens:
+        return []
+    return Material.query.filter(db.func.lower(Material.code).in_([t.lower() for t in tokens])).all()
+
+
+def _warehouse(text):
+    """Explicit unknown/ambiguous warehouses must never fall back to default."""
+    if re.search(r'所有仓库|各仓库|每个仓库|全部仓库', text):
+        return None, None
+    hits = []
+    for warehouse in get_active_warehouses():
+        aliases = [alias for alias in (warehouse.name, warehouse.code)
+                   if alias and len(alias) >= 2 and alias in text]
+        if aliases:
+            for alias in aliases:
+                try:
+                    resolve_warehouse_text(alias, strict=True)
+                except WarehouseIdentityError as exc:
+                    return None, str(exc)
+            hits.append(warehouse)
+    if len(hits) > 1:
+        # A shorter warehouse name may be contained in the longer one.
+        hits = [wh for wh in hits if not any(wh.name != other.name and wh.name in other.name for other in hits)]
+    if len(hits) == 1:
+        return hits[0], None
+    if hits:
+        return None, '请明确要查询的一个仓库，不能把多个仓库的数量合并判断。'
+    generic = re.sub(r'^(?:请|帮我|查询|查一下|查|看看|在|默认|当前|那)*仓库(?=库存|物料|中|里|内|有|的|？|\?|$)', '', text)
+    if re.search(r'仓|库房', generic):
+        return None, '没有找到仓库，请明确有效的仓库名称或编码。'
+    return None, None
+
+
+def _mark_live_read():
+    from flask import g, has_request_context
+    if has_request_context():
+        g.ai_reply_source = 'realtime'
+
+
+_QUERY_PERIOD = re.compile(r'今天|今日|昨天|昨日|本周|这周|本月|这个月|这月|上周|上个月|上月|最近\d+天')
+
+
+def is_purchase_arrival_query(message):
+    '''口语询问已到材料。采购进度、通知、退货和其他单据不能混作实际收货。'''
+    text = re.sub(r'\s+', '', message or '')
+    if not _QUERY_PERIOD.search(text) or re.search(
+            r'预计|计划|应该|应到|待到|未到|没到|未收|没收|还差|通知|订单|客户|退货|发货|出库|领料|领了|'
+            r'其他入库|其它入库|产品入库|成品入库|完工入库|草稿|待完成|未完成|生成|创建|新增|开单|如何|为什么|怎么', text):
+        return False
+    if re.search(r'有(?:没有)?到(?!期)|(?:到货|到了|收到|来货|到料)(?:了)?(?:没|吗|嘛|没有|[?？]|$)', text):
+        return not re.search(r'到期|如何|报表|流水|查到|找到|看到|听到|几天到', text)
+    if not re.search(r'哪些|哪几|什么|多少|明细|清单|汇总|啥', text):
+        return False
+    if re.search(r'到货|收货|来料|到料|来货|货到了', text):
+        return True
+    return bool(re.search(r'材料|物料|货物|原料|配件|什么货|哪些货', text)
+                and re.search(r'(?<![查找看听])到了|收到', text))
+
+
+def _movement_materials(message, warehouse):
+    """只在明确提到物料时限定范围，不把未知编码当成全部物料。"""
+    text = message
+    if warehouse:
+        for alias in (warehouse.code, warehouse.name):
+            if alias:
+                text = text.replace(alias, '')
+    exact = _explicit_materials(text)
+    # 已识别的编码也不能覆盖用户同时指定的其他编码、规格或品牌。
+    remaining = text
+    for mat in sorted(exact, key=lambda m: len(m.code), reverse=True):
+        remaining = re.sub(r'(?<![a-z0-9_.-])' + re.escape(mat.code) + r'(?![a-z0-9_.-])',
+                           '', remaining, flags=re.I)
+    named = _named_materials(remaining)
+    if named is not None:
+        if exact:
+            return exact if all(m in named for m in exact) else []
+        return named
+    if re.search(r'[a-zA-Z][a-zA-Z_.-]*\d|(?<![\d.])\d{5,}(?![\d.套个件米张天])', remaining):
+        return []
+    if exact:
+        attrs, _ = _attributes(_canonical_spec(remaining))
+        if attrs and not all(attrs <= _attributes(_canonical_spec(' '.join(
+                [m.name or '', m.spec or '', m.brand or ''])))[0] for m in exact):
+            return []
+        return exact
+    return None
+
+
+def _canonical_spec(text):
+    import unicodedata
+    value = unicodedata.normalize('NFKC', text).casefold()
+    value = re.sub(r'(?<=\d)\s*(?:平方毫米|平方|mm\s*2)', 'mm2', value)
+    return re.sub(r'(?<=\d)\s*[×x乘*]\s*(?=\d)', '*', value)
+
+
+def _attributes(value):
+    # 先保留截面，再解析长宽；1*10mm2 中的 10 不能被当作 1*1。
+    fields = set()
+    for pattern in (r'(?<![\d.])\d+(?:\.\d+)?\s*(?:mm2|kv|kw|ma|a|v|w)(?![a-z0-9])',
+                    r'(?<![\d.])\d+(?:\.\d+)?(?:\*\d+(?:\.\d+)?)+(?![\d.])',
+                    r'黄绿色|黄绿双色|[红黑白蓝黄绿灰橙紫棕]色'):
+        fields.update(re.sub(r'\s+','',m[0]) for m in re.finditer(pattern, value))
+        value = re.sub(pattern,' ',value)
+    return fields, value
+
+
+def _arrival_subject(text):
+    value = _QUERY_PERIOD.sub('', text).strip(' ，,。?!？')
+    match = re.fullmatch(r'(?:有(?:没有)?到(?:货|了)?|收到)(.*?)(?:了?吗|没|没有)?|(.+?)(?:到货|到了)(?:了?吗|没|没有)?', value)
+    if not match:
+        return ''
+    term = (match[1] or match[2] or '').strip(' 的')
+    if re.search('哪些|哪几|多少|供应商|什么|材料|物料|预计|待到|还没|采购|有没有|明细|几张|应到|仓库|查|未到|哪家|啥',term):
+        return ''
+    return term
+
+
+def _named_materials(text, *, category=''):
+    # 全称优先；只出现通用名称时同时检索带品牌前缀的物料。
+    matches = [n for n, in db.session.query(Material.name).distinct()
+               if n and len(n) > 1 and n in text]
+    if not matches:
+        # 仅从明确的问句中提取缺少独立档案的品类，不把普通对话当物料。
+        term = category or _arrival_subject(text)
+        if not term:
+            return None
+        matches = [term]
+    name = max(matches, key=len)
+    if any(other not in name for other in matches):
+        return []
+    items = Material.query.filter(Material.name.contains(name, autoescape=True)).order_by(Material.code).all()
+    if not items:
+        return []
+    term = _arrival_subject(text)
+    if term and name in term:
+        residual = _canonical_spec(term.replace(name, ''))
+        if residual and not any(residual in _canonical_spec((m.name or '') + (m.brand or '') + (m.spec or '')) for m in items):
+            residual = _attributes(residual)[1].strip('的 ')
+            if residual and not any(residual in (m.name or '') or residual in (m.brand or '') for m in items):
+                return []
+    attrs, _ = _attributes(_canonical_spec(text))
+    if attrs:
+        items = [m for m in items if attrs <= _attributes(_canonical_spec(
+            ' '.join([m.name or '',m.spec or '',m.brand or ''])))[0]]
+    if not items:
+        return []
+    # 数字规格必须完整匹配，避免 6204 命中 62040 或含多个规格时任选一个。
+    normalized = text.casefold()
+    if attrs:
+        normalized = _attributes(_canonical_spec(text))[1]
+    suffixes = re.findall(re.escape(name.casefold()) + r'[\s：:]*([0-9]{3,})(?!\d)', normalized)
+    specs = {str(m.spec).casefold() for m in items if m.spec}
+    if suffixes and any(not any(spec.startswith(value) and spec in normalized for spec in specs)
+                        for value in suffixes):
+        return []
+    codes = re.findall(r'[a-z][a-z_.-]*\d[a-z0-9_.-]*', normalized)
+    if re.search(r'(?<![\d.])\d{5,}(?![\d.套个件米张天])', normalized) and not any(
+            str(m.spec or '').casefold() in normalized and re.search(r'\d{5,}',str(m.spec or '')) for m in items):
+        return []
+    if codes:
+        items = [m for m in items if all(
+            re.search(r'(?<![a-z0-9])'+re.escape(c)+r'(?![a-z0-9])', ' '.join(
+                str(v or '').casefold() for v in (m.name,m.spec,m.brand))) for c in codes)]
+    for attr in ('spec', 'brand'):
+        values = {getattr(m, attr).casefold() for m in items if getattr(m, attr)}
+        hits = {v for v in values if re.search((r'(?<!\d)' if v[0].isdigit() else '') + re.escape(v)
+                                                + (r'(?!\d)' if v[-1].isdigit() else ''), normalized)}
+        if hits:
+            selected = {v for v in hits if not any(v != other and v in other for other in hits)}
+            items = [m for m in items if (getattr(m, attr) or '').casefold() in selected]
+    return items

@@ -5,7 +5,7 @@ import re
 from flask import current_app, url_for
 from ai.read_answers import can_query
 
-from ai.read_queries import (_attributes, _canonical_spec, _mark_live_read, _movement_materials,
+from ai.read_scope import (_attributes, _canonical_spec, _mark_live_read, _movement_materials,
                              _named_materials, _number, _warehouse, is_purchase_arrival_query)
 from models import Material, SalesOrder, WorkOrder
 from services.inventory_analysis_report import INVENTORY_ANALYSIS_IDLE_DAYS_DEFAULT

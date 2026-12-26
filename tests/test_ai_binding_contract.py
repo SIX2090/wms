@@ -210,3 +210,32 @@ def test_entry_does_not_grow_new_functions():
     assert not set(functions) - _ENTRY_NAMES
     assert len(functions) <= MAX_ENTRY_FUNCTIONS
     assert len(source.splitlines()) <= MAX_ENTRY_LINES
+
+
+def test_shared_read_dependencies_are_one_way():
+    """WMS-AI-THINK-001-FIX-REPORTS. Include function-local imports in both old cycles."""
+    from ai import business_reads, read_queries, read_scope
+    from services import print_report_values, report_filters, report_print_preview
+
+    for name in ('_attributes', '_canonical_spec', '_mark_live_read', '_movement_materials',
+                 '_named_materials', '_number', '_warehouse', 'is_purchase_arrival_query'):
+        shared = getattr(read_scope, name)
+        assert getattr(business_reads, name) is getattr(read_queries, name) is shared
+    assert report_filters.visible_report_data is print_report_values.visible_report_data
+    assert report_print_preview.visible_report_data is print_report_values.visible_report_data
+
+    forbidden = {
+        business_reads: {'ai.read_queries'},
+        read_scope: {'ai.read_queries', 'ai.business_reads'},
+        report_filters: {'services.report_print_preview', 'doc_print_excel'},
+        print_report_values: {'services.report_print_preview', 'doc_print_excel'},
+    }
+    for module, targets in forbidden.items():
+        imports = set()
+        for node in ast.walk(ast.parse(Path(module.__file__).read_bytes())):
+            if isinstance(node, ast.Import):
+                imports.update(a.name for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                imports.add(node.module)
+                imports.update(f'{node.module}.{a.name}' for a in node.names)
+        assert not imports.intersection(targets), module.__name__

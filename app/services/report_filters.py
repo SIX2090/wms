@@ -3,6 +3,7 @@ from sqlalchemy import func, select
 
 from db import db
 from models import Customer, Material, StockTransaction, Supplier, Warehouse
+from services.print_report_values import visible_report_data
 from services.stock_primitives import ReportFilterError, _warehouse_location_filter_values, resolve_inventory_warehouse_id
 from services.warehouse_identity import warehouse_aliases
 
@@ -154,7 +155,6 @@ def _parse_positive_int(value, default):
 def _hide_report_prices(columns, rows, include_prices):
     if include_prices:
         return columns, rows
-    from services.report_print_preview import visible_report_data
     return visible_report_data(columns, rows, include_prices=False)
 
 
