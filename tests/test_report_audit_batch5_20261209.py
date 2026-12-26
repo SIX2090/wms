@@ -294,7 +294,12 @@ def test_batch5_source_and_template_contracts():
     assert 'def _ai_net_consumption_by_material(' in consumption_src
     assert 'def _ai_sales_committed_qty_by_material(' in consumption_src
     assert 'Material.query.filter(Material.stock > 0)' not in consumption_src
-    assert 'def _ai_pending_request_qty_by_material(' in app_src
+    replenishment = (ROOT / 'app/ai/analysis/replenishment.py').read_text(encoding='utf-8')
+    assert 'def _ai_pending_request_qty_by_material(' in replenishment
+    assert 'Material.query.filter(Material.stock > 0)' not in replenishment
+    assert any(n.module == 'ai.analysis.replenishment' and any(
+        a.name == '_ai_pending_request_qty_by_material' and not a.asname for a in n.names
+    ) for n in ast.parse(app_src).body if isinstance(n, ast.ImportFrom))
     assert 'Material.query.filter(Material.stock > 0)' not in app_src
     assert 'str(message or \'\')[:6000]' in app_src
     assert 'AIRun(' in app_src

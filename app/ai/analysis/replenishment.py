@@ -7,6 +7,11 @@ from db import db
 from models import Material
 from services.stock_primitives import get_warehouse_stock_quantities
 from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
+from core.settings import inventory_alert_enabled
+from flask import url_for
+from services.purchase_monitor import get_purchase_in_transit_by_material
+from services.stock_predicates import _material_low_stock_filter
+from utils import normalize_stock_quantity
 
 
 def _ai_smart_replenishment_report(
@@ -142,3 +147,89 @@ def _ai_smart_replenishment_report(
         'generated_at': datetime.now(),
     }
     return {'rows': rows[:limit], 'summary': summary}
+
+
+def _ai_purchase_replenishment_cards(limit=8):
+    if not inventory_alert_enabled():
+        return []
+    materials = (
+        Material.query.options(joinedload(Material.unit), joinedload(Material.supplier))
+        .filter(_material_low_stock_filter())
+        .order_by((Material.min_stock - Material.stock).desc(), Material.code.asc())
+        .limit(limit)
+        .all()
+    )
+    cards = []
+    for material in materials:
+        unit_name = material.unit.name if material.unit else ''
+        reorder = max(0, (material.max_stock or material.min_stock or 0) - (material.stock or 0))
+        cards.append({
+            'title': f'建议补货 {material.code} {material.name}',
+            'meta': f'当前 {normalize_stock_quantity(material.stock or 0)}{unit_name}，最低 {normalize_stock_quantity(material.min_stock or 0)}{unit_name}，建议补 {normalize_stock_quantity(reorder)}{unit_name}；默认供应商 {material.supplier.name if material.supplier else "-"}。',
+            'url': url_for('material_list', search=material.code or material.name or ''),
+        })
+    return cards
+
+
+def _ai_purchase_replenishment_candidates(limit=20):
+    if not inventory_alert_enabled():
+        return [], []
+
+    materials = (
+        Material.query.options(joinedload(Material.unit), joinedload(Material.supplier))
+        .filter(_material_low_stock_filter())
+        .order_by((Material.min_stock - Material.stock).desc(), Material.code.asc())
+        .limit(limit * 3)
+        .all()
+    )
+    material_ids = [material.id for material in materials]
+    if not material_ids:
+        return [], []
+
+    # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
+    open_po_qty = get_purchase_in_transit_by_material(material_ids)
+
+    pending_request_ids = set(_ai_pending_request_qty_by_material(material_ids))
+
+    candidates = []
+    skipped = []
+    for material in materials:
+        unit_name = material.unit.name if material.unit else ''
+        target_stock = material.max_stock or material.min_stock or 0
+        shortage = max((target_stock or 0) - (material.stock or 0), 0)
+        on_order = open_po_qty.get(material.id, 0)
+        suggested_qty = round_to_2_decimals(max(shortage - on_order, 0))
+        if material.id in pending_request_ids:
+            skipped.append(f'{material.code} 已有待处理请购')
+            continue
+        if suggested_qty <= STOCK_COMPARE_EPSILON:
+            if on_order > 0:
+                skipped.append(f'{material.code} 待到货已覆盖缺口')
+            continue
+        candidates.append({
+            'material': material,
+            'unit_name': unit_name,
+            'current_stock': round_to_2_decimals(material.stock or 0),
+            'min_stock': round_to_2_decimals(material.min_stock or 0),
+            'target_stock': round_to_2_decimals(target_stock or 0),
+            'on_order': on_order,
+            'suggested_qty': suggested_qty,
+        })
+        if len(candidates) >= limit:
+            break
+    return candidates, skipped
+
+
+def _ai_pending_request_qty_by_material(material_ids):
+    """仅保留仍有未转单余额的申请，已下推部分由采购待收覆盖。"""
+    from services.inventory_replenishment import unplaced_request_quantities
+    return unplaced_request_quantities(set(material_ids), None) if material_ids else {}
+
+
+def _ai_replenishment_open_qty(material_ids):
+    if not material_ids:
+        return {}, set()
+    # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
+    on_order = get_purchase_in_transit_by_material(material_ids)
+    pending_request_qty = _ai_pending_request_qty_by_material(material_ids)
+    return on_order, set(pending_request_qty.keys())

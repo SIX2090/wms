@@ -4549,76 +4549,11 @@ from ai.order_lookup import _ai_order_payload, _ai_find_orders, _ai_pending_docu
 
 # ==================== AI 数据分析能力 ====================
 
-def _analysis_warehouse(text):
-    if not text:
-        return None
-    from ai.read_queries import _warehouse
-    wh, error = _warehouse(str(text))
-    if error or not wh:
-        raise ValueError(error or '没有找到仓库，请提供仓库全名或编码。')
-    return wh
-
-
-def _ai_analysis_inventory_turnover(top_n=10, days=90, warehouse=None, category=None):
-    """动销排名仅表示出库量，分仓只读对应仓的余额和流水。"""
-    from sqlalchemy import func
-    from ai.read_queries import _number
-    try:
-        wh = _analysis_warehouse(warehouse)
-    except ValueError as exc:
-        return str(exc)
-    stocks = get_warehouse_stock_quantities(wh) if wh else get_all_warehouses_stock_quantities()
-    days = min(3660, max(1, int(days or 90)))
-    cutoff = date.today() - timedelta(days=days-1)
-    active = db.session.query(StockTransaction.material_id, func.sum(StockTransaction.quantity).label('net')).filter(
-        _outbound_txn_condition(), StockTransaction.created_at >= cutoff)
-    active = _ai_warehouse_txn_filter(active, wh).group_by(StockTransaction.material_id).subquery()
-    material_filters = []
-    if category:
-        material_filters.append(MaterialCategory.name.contains(category, autoescape=True))
-
-    base_query = (
-        db.session.query(
-            Material, active.c.net,
-        )
-        .join(active, active.c.material_id == Material.id)
-    )
-    if category:
-        base_query = base_query.outerjoin(MaterialCategory, MaterialCategory.id == Material.category_id)
-        base_query = base_query.filter(*material_filters)
-    out_rows = base_query.options(joinedload(Material.unit)).order_by(Material.code).all()
-    scope = []
-    if warehouse:
-        scope.append(f'仓库={warehouse}')
-    if category:
-        scope.append(f'分类={category}')
-    scope_text = f'（{"，".join(scope)}）' if scope else ''
-    if not out_rows:
-        return f'近{days}天{scope_text}没有出库流水，无法计算周转。'
-    by_unit = {}
-    for mat, qty in out_rows:
-        unit = mat.unit.name if mat.unit else f'{mat.code}单位未填'
-        by_unit.setdefault(unit, []).append((mat, abs(qty)))
-    lines = [f'近{days}天{scope_text}出库量排名（按单位，每组前{top_n}项，非周转率）']
-    for unit, group in by_unit.items():
-        for mat, qty in sorted(group, key=lambda pair: -pair[1])[:top_n]:
-            lines.append(f'- {mat.code} {mat.name} {mat.spec or ""}，库存 {_number(stocks.get(mat.id,0))}{unit}，出库 {_number(qty)}{unit}')
-    ids = [mid for mid,qty in stocks.items() if qty > 0]
-    slow_query = Material.query.filter(Material.id.in_(ids), ~Material.id.in_(db.select(active.c.material_id)))
-    if category:
-        slow_query = slow_query.join(MaterialCategory).filter(MaterialCategory.name.contains(category,autoescape=True))
-    slow_rows = slow_query.order_by(Material.code).all()
-    if slow_rows:
-        lines.append(f'滞销品候选（近{days}天未出库，含新建档，共 {len(slow_rows)} 种，仅列前5种）')
-        for mat in slow_rows[:5]:
-            lines.append(f'- {mat.code} {mat.name} {mat.spec or ""}，库存 {_number(stocks[mat.id])}{mat.unit.name if mat.unit else ""}')
-    reply = '\n'.join(lines)
-    reply += _ai_data_source_footer(
-        '实时数据库查询',
-        f'最近{days}天' + (f'；仓库  {warehouse}' if warehouse else '') + (f'；分类包含 {category}' if category else ''),
-        ['material', 'stock_transaction', 'material_category'],
-    )
-    return reply
+from ai.analysis.inventory_answers import (
+    _ai_analysis_category_summary, _ai_analysis_consumption_trend, _ai_analysis_inventory_turnover,
+    _ai_analysis_low_stock_report, _ai_analysis_stock_value, _ai_analysis_supplier,
+    _analysis_warehouse,
+)
 
 # AI_TASK: AI-C01
 # 关价输出子修复 AI-C01-FIX-PRICE-20261216-001，验收见开发台账。
@@ -4627,222 +4562,10 @@ def _ai_report_prices_visible():
     return can_expose_price(PricePurpose.REPORT_DISPLAY, price_enabled=price_dimension_enabled())
 
 
-def _ai_analysis_stock_value(category=None):
-    """库存金额分布分析。
-    可选参数：
-      category: 物料分类名，过滤 MaterialCategory.name
-    """
-    if not _ai_report_prices_visible():
-        return '价格显示已关闭，可按仓库查询库存数量。'
-    from sqlalchemy import func
-    query = Material.query
-    if category:
-        query = query.join(MaterialCategory, MaterialCategory.id == Material.category_id).filter(MaterialCategory.name.like(f'%{category}%'))
-    total_value = db.session.query(func.coalesce(func.sum(Material.stock * Material.price), 0))
-    if category:
-        total_value = total_value.join(MaterialCategory, MaterialCategory.id == Material.category_id).filter(MaterialCategory.name.like(f'%{category}%'))
-    total_value = total_value.scalar() or 0
-    rows = (
-        query
-        .filter(Material.stock > 0)
-        .order_by((Material.stock * Material.price).desc())
-        .limit(10)
-        .all()
-    )
-    scope_text = f'（分类={category}）' if category else ''
-    lines = [f'**库存金额分析{scope_text}**：当前库存总价值约 **¥{total_value:,.2f}**\n']
-    if rows:
-        lines.append('**金额占用 TOP10**：')
-        lines.append('| 排名 | 物料编码 | 名称 | 库存 | 单价 | 金额 |')
-        lines.append('|------|---------|------|------|------|------|')
-        for idx, m in enumerate(rows, 1):
-            value = m.stock * m.price
-            lines.append(f'| {idx} | {m.code} | {(m.name or "")[:12]} | {m.stock:.0f} | ¥{m.price:.2f} | ¥{value:,.2f} |')
-    return '\n'.join(lines)
-
-def _ai_analysis_supplier(days=90, warehouse=None):
-    """供应商分析：近N天已完成采购入库净额（扣减已完成采购退货）与单据数。
-    可选参数：
-      days: 统计窗口天数（默认 90）
-      warehouse: 仓库名关键字，过滤 InOrder.warehouse / OutOrder.warehouse
-    """
-    from sqlalchemy import func
-    days = max(1, int(days or 90))
-    cutoff = datetime.now() - timedelta(days=days)
-    include_prices = price_dimension_enabled()
-    query = (
-        db.session.query(
-            Supplier.id, Supplier.name,
-            func.count(InOrder.id).label('order_count'),
-            func.coalesce(func.sum(InOrder.total_amount), 0).label('total_amount'),
-        )
-        .join(InOrder, InOrder.supplier_id == Supplier.id)
-        .filter(
-            InOrder.status == 'completed',
-            db.or_(
-                InOrder.business_type.is_(None),
-                InOrder.business_type.notin_(('产品入库', '其他入库', '销售退货入库')),
-            ),
-            InOrder.date >= cutoff.date(),
-        )
-    )
-    if warehouse:
-        query = query.filter(InOrder.warehouse.like(f'%{warehouse}%'))
-    rows = (
-        query
-        .group_by(Supplier.id)
-        .order_by(func.coalesce(func.sum(InOrder.total_amount), 0).desc())
-        .limit(10)
-        .all()
-    )
-    scope_text = f'（仓库={warehouse}）' if warehouse else ''
-    if not rows:
-        return f'近{days}天{scope_text}没有已完成采购入库记录，无法做供应商分析。'
-    # 扣减同期已完成采购退货出库金额
-    ret_query = (
-        db.session.query(
-            OutOrder.customer,
-            func.coalesce(func.sum(OutOrder.total_amount), 0),
-        )
-        .filter(
-            OutOrder.status == 'completed',
-            OutOrder.business_type == '采购退货出库',
-            OutOrder.date >= cutoff.date(),
-        )
-    )
-    if warehouse:
-        ret_query = ret_query.filter(OutOrder.warehouse.like(f'%{warehouse}%'))
-    ret_by_name = {
-        (name or '').strip(): float(amt or 0)
-        for name, amt in ret_query.group_by(OutOrder.customer).all()
-        if (name or '').strip()
-    }
-    lines = [f'**近{days}天{scope_text}供应商采购分析（已完成净口径）**：\n']
-    if include_prices:
-        lines.append('| 排名 | 供应商 | 入库单数 | 净采购金额 |')
-        lines.append('|------|--------|---------|-----------|')
-        for idx, row in enumerate(rows, 1):
-            net_amt = max(0.0, float(row.total_amount or 0) - ret_by_name.get((row.name or '').strip(), 0.0))
-            lines.append(f'| {idx} | {(row.name or "")[:16]} | {row.order_count} | ¥{net_amt:,.2f} |')
-    else:
-        lines.append('| 排名 | 供应商 | 入库单数 |')
-        lines.append('|------|--------|---------|')
-        for idx, row in enumerate(rows, 1):
-            lines.append(f'| {idx} | {(row.name or "")[:16]} | {row.order_count} |')
-    return '\n'.join(lines)
-
-def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None):
-    """仓库净消耗和当前余额采用同一仓库，比较连续两个七天窗口。"""
-    from ai.read_queries import _movement_materials, _number
-    try:
-        wh = _analysis_warehouse(warehouse)
-    except ValueError as exc:
-        return str(exc)
-    materials = _movement_materials(keyword, wh)
-    if materials is None:
-        materials = _ai_material_query(keyword, limit=2)
-    if not materials:
-        return '没有找到物料，请核对编码和规格。'
-    if len(materials) != 1:
-        return '匹配多个物料，请指定一个物料编码再分析消耗趋势。'
-    mat = materials[0]
-    days = min(3660, max(1, int(days or 30)))
-    unit = mat.unit.name if mat.unit else '（单位未设置）'
-    stocks = get_warehouse_stock_quantities(wh) if wh else get_all_warehouses_stock_quantities()
-    stock = stocks.get(mat.id, 0)
-    total = _ai_net_consumption_by_material(days=days,warehouse=wh).get(mat.id, 0)
-    avg = total / days
-    lines = [f'{wh.name if wh else "全仓"} {mat.code} {mat.name} {mat.spec or ""} 近{days}天净消耗 {_number(total)}{unit}，当前库存 {_number(stock)}{unit}。']
-    if avg > 0:
-        lines.append(f'日均 {avg:.4f}{unit}，按此速度约可用 {max(0,stock)/avg:.1f} 天。')
-    if days >= 14:
-        recent = _ai_net_consumption_by_material(days=7, warehouse=wh).get(mat.id,0)
-        previous = _ai_net_consumption_by_material(days=7,offset_days=7,warehouse=wh).get(mat.id,0)
-        lines.append(f'近7天净消耗 {_number(recent)}{unit}，前7天 {_number(previous)}{unit}。')
-    return '\n'.join(lines)
-
-
-def _ai_analysis_category_summary(category=None):
-    """按物料分类汇总库存：分类名、物料数、库存数量、库存金额。
-    可选参数：
-      category: 指定分类名（模糊匹配），不传则汇总所有分类
-    """
-    from sqlalchemy import func
-    include_prices = _ai_report_prices_visible()
-    ranking = func.sum(Material.stock * Material.price) if include_prices else func.sum(Material.stock)
-    query = (
-        db.session.query(
-            MaterialCategory.id, MaterialCategory.name,
-            func.count(Material.id).label('material_count'),
-            func.coalesce(func.sum(Material.stock), 0).label('total_stock'),
-            func.coalesce(ranking, 0).label('rank_value'),
-        )
-        .outerjoin(Material, Material.category_id == MaterialCategory.id)
-    )
-    if category:
-        query = query.filter(MaterialCategory.name.like(f'%{category}%'))
-    rows = (
-        query
-        .group_by(MaterialCategory.id)
-        .order_by(func.coalesce(ranking, 0).desc(), MaterialCategory.id)
-        .limit(15)
-        .all()
-    )
-    if not rows:
-        return '没有找到物料分类数据。请先在物料档案里维护分类。'
-    scope_text = f'（分类包含"{category}"）' if category else ''
-    lines = [f'**按物料分类汇总{scope_text}**：\n']
-    lines.append('| 排名 | 分类 | 物料数 | 库存数量 |' + (' 库存金额 |' if include_prices else ''))
-    lines.append('|------|------|--------|---------|' + ('---------|' if include_prices else ''))
-    for idx, row in enumerate(rows, 1):
-        lines.append(f'| {idx} | {(row.name or "-")[:16]} | {row.material_count} | {row.total_stock:.0f} |' +
-                     (f' ¥{row.rank_value:,.2f} |' if include_prices else ''))
-    return '\n'.join(lines)
-
-def _ai_analysis_low_stock_report():
-    """低库存补货建议报告（AI 对话关键词 / intent 入口）。
-
-    BUG-2026-10-06-003：与 v2 AI 工具 low_stock_report()（app/ai/tools/inventory.py）
-    统一口径，消除三条历史偏差：
-    1. 库存读数改全仓汇总（Σ②库位账，get_all_warehouses_stock_quantities），
-       不再读 Material.stock 总账列（A11：低库存判定属校验语境，禁回退总账）；
-    2. 告警判定改两级口径（low ≤ min_stock / danger ≤ safety_stock），
-       与 _alert_status_for 同源——旧实现排序/补货建议全部只按 min_stock 计算；
-    3. 建议补货量统一按 safety_stock 口径（与 v2 shortage 同算法），
-       旧实现按 max_stock 计算导致两入口数字不一致。
-    实现直接转调 v2 工具结果渲染 markdown，同数据同结果（R6 防口径分叉）。
-    """
-    if not inventory_alert_enabled():
-        return '库存预警未启用，无法生成低库存报告。请到系统设置开启库存预警。'
-    from ai.tools.inventory import low_stock_report
-    rows = low_stock_report()
-    if not rows:
-        return '当前没有低库存物料，库存状态良好。'
-    lines = [f'**低库存预警报告（共 {len(rows)} 项）**：\n']
-    lines.append('| 物料编码 | 名称 | 当前库存 | 最低库存 | 预警级别 | 建议补货 |')
-    lines.append('|---------|------|---------|---------|---------|---------|')
-    for r in rows[:20]:
-        reorder = max(0, r.get('shortage') or 0)
-        lines.append(
-            f'| {r.get("code")} | {(r.get("name") or "")[:12]} | '
-            f'{(r.get("quantity") or 0):.0f} | {(r.get("min_stock") or 0):.0f} | '
-            f'{r.get("alert_status") or "-"} | {reorder:.0f} |')
-    return '\n'.join(lines)
-
-def _ai_report_page(report):
-    """Paginate complete filtered rows; summaries and CSV retain their full scope."""
-    total = len(report['rows'])
-    pages = max(1, (total + 199) // 200)
-    page = min(max(request.args.get('page', 1, type=int), 1), pages)
-    params = {key: request.args[key] for key in ('days', 'coverage_days', 'risk', 'warehouse_id', 'embedded') if key in request.args}
-    report['pagination'] = {
-        'total': total, 'page': page, 'pages': pages,
-        'previous': url_for(request.endpoint, **params, page=page - 1) if page > 1 else None,
-        'next': url_for(request.endpoint, **params, page=page + 1) if page < pages else None,
-    }
-    report['rows'] = report['rows'][(page - 1) * 200:page * 200]
-    return report
-
+from ai.analysis.stock_reports import (
+    _ai_report_mom_insights, _ai_report_page, _ai_stage4_shortage_report,
+    _ai_stage4_supplier_performance_report, _resolve_optional_ai_warehouse,
+)
 
 from ai.analysis.inventory_health import (
     _ai_analyze_out_order_anomalies as _service_analyze_out_order_anomalies,
@@ -4864,116 +4587,6 @@ def _ai_analyze_out_order_anomalies(order_id):
     return _service_analyze_out_order_anomalies(order_id, price_dimension_enabled=price_dimension_enabled)
 
 
-def _ai_report_mom_insights():
-    # AI_FIX_TASK: AI-BROWSER-AUDIT-FIX-20261031-003
-    """报表仪表盘环比分析洞察"""
-    today = date.today()
-    month_start = today.replace(day=1)
-    last_month_start = _shift_month_start(month_start, -1)
-    next_month_start = _shift_month_start(month_start, 1)
-
-    include_prices = _ai_report_prices_visible()
-    # 本月数据
-    month_in_amount = db.session.query(func.coalesce(func.sum(InOrder.total_amount), 0)).filter(
-        InOrder.status == 'completed',
-        InOrder.date >= month_start,
-        InOrder.date < next_month_start
-    ).scalar() or 0
-    month_out_amount = db.session.query(func.coalesce(func.sum(OutOrder.total_amount), 0)).filter(
-        OutOrder.status == 'completed', _ordinary_requisition_clause(),
-        OutOrder.date >= month_start,
-        OutOrder.date < next_month_start
-    ).scalar() or 0
-    month_in_count = db.session.query(func.count(InOrder.id)).filter(
-        InOrder.status == 'completed',
-        InOrder.date >= month_start,
-        InOrder.date < next_month_start
-    ).scalar() or 0
-    month_out_count = db.session.query(func.count(OutOrder.id)).filter(
-        OutOrder.status == 'completed', _ordinary_requisition_clause(),
-        OutOrder.date >= month_start,
-        OutOrder.date < next_month_start
-    ).scalar() or 0
-
-    # 上月数据
-    last_month_in_amount = db.session.query(func.coalesce(func.sum(InOrder.total_amount), 0)).filter(
-        InOrder.status == 'completed',
-        InOrder.date >= last_month_start,
-        InOrder.date < month_start
-    ).scalar() or 0
-    last_month_out_amount = db.session.query(func.coalesce(func.sum(OutOrder.total_amount), 0)).filter(
-        OutOrder.status == 'completed', _ordinary_requisition_clause(),
-        OutOrder.date >= last_month_start,
-        OutOrder.date < month_start
-    ).scalar() or 0
-    last_month_in_count = db.session.query(func.count(InOrder.id)).filter(
-        InOrder.status == 'completed',
-        InOrder.date >= last_month_start,
-        InOrder.date < month_start
-    ).scalar() or 0
-    last_month_out_count = db.session.query(func.count(OutOrder.id)).filter(
-        OutOrder.status == 'completed', _ordinary_requisition_clause(),
-        OutOrder.date >= last_month_start,
-        OutOrder.date < month_start
-    ).scalar() or 0
-
-    def _calc_rate(current, last):
-        if last and last > 0:
-            return ((current - last) / last) * 100
-        return None
-
-    def _format_rate(rate):
-        if rate is None:
-            return '无上月数据'
-        return f'{rate:+.1f}%'
-
-    def _highlight_rate(rate):
-        if rate is None:
-            return ''
-        if rate > 20:
-            return ' ⚠️ 显著增长'
-        if rate < -20:
-            return ' ⚠️ 显著下降'
-        return ''
-
-    in_amount_rate = _calc_rate(float(month_in_amount), float(last_month_in_amount))
-    out_amount_rate = _calc_rate(float(month_out_amount), float(last_month_out_amount))
-    in_count_rate = _calc_rate(int(month_in_count), int(last_month_in_count))
-    out_count_rate = _calc_rate(int(month_out_count), int(last_month_out_count))
-
-    lines = [
-        f'**本月 vs 上月环比分析**\n',
-        f'| 指标 | 本月 | 上月 | 环比增长率 |',
-        f'|------|------|------|-----------|',
-    ]
-    if include_prices:
-        lines.extend([
-            f'| 入库金额 | ¥{float(month_in_amount):,.2f} | ¥{float(last_month_in_amount):,.2f} | {_format_rate(in_amount_rate)}{_highlight_rate(in_amount_rate)} |',
-            f'| 领料金额 | ¥{float(month_out_amount):,.2f} | ¥{float(last_month_out_amount):,.2f} | {_format_rate(out_amount_rate)}{_highlight_rate(out_amount_rate)} |',
-        ])
-    lines.extend([
-        f'| 入库单数 | {int(month_in_count)} | {int(last_month_in_count)} | {_format_rate(in_count_rate)}{_highlight_rate(in_count_rate)} |',
-        f'| 领料单数 | {int(month_out_count)} | {int(last_month_out_count)} | {_format_rate(out_count_rate)}{_highlight_rate(out_count_rate)} |',
-    ])
-
-    # 添加关键洞察
-    insights = []
-    if include_prices and in_amount_rate is not None and abs(in_amount_rate) > 20:
-        direction = '增长' if in_amount_rate > 0 else '下降'
-        insights.append(f'入库金额环比{direction} {abs(in_amount_rate):.1f}%，变化显著')
-    if include_prices and out_amount_rate is not None and abs(out_amount_rate) > 20:
-        direction = '增长' if out_amount_rate > 0 else '下降'
-        insights.append(f'领料金额环比{direction} {abs(out_amount_rate):.1f}%，变化显著')
-
-    if insights:
-        lines.append('\n**关键洞察：**')
-        for insight in insights:
-            lines.append(f'- {insight}')
-    else:
-        lines.append('\n整体出入库指标环比变化平稳，无显著波动。')
-
-    return '\n'.join(lines)
-
 from ai.analysis.stock_reports import (
     _ai_stage4_out_qty_by_material,
     _ai_stage4_days_of_supply_report,
@@ -4985,78 +4598,6 @@ def _ai_stage4_slow_moving_report(days=None, limit=12):
     days = max(1, int(days or get_system_setting_int('stock_idle_days', 90)))
     return '**滞销/呆滞库存分析**\n' + _idle_summary(days, limit=limit)
 
-
-def _ai_stage4_shortage_report(limit=12):
-    if not inventory_alert_enabled():
-        return '库存预警未启用，缺料分析只能参考负库存；建议先启用库存预警并维护最低/安全/最高库存。'
-    materials = Material.query.options(joinedload(Material.unit), joinedload(Material.supplier)).filter(_material_low_stock_filter()).limit(200).all()
-    material_ids = [material.id for material in materials]
-    # P2-9 收口：在途口径改走统一函数（行级 max(0)）。
-    # 旧实现是"聚合后截断"——同一物料一行超收 -5、一行未收 +10 被算成 5，
-    # 行级口径应为 10；超收负数不得抵消其他行的在途。
-    on_order = get_purchase_in_transit_by_material(material_ids)
-    rows = []
-    for material in materials:
-        target = material.max_stock or material.min_stock or material.reorder_point or 0
-        shortage = max((target or 0) - (material.stock or 0) - on_order.get(material.id, 0), 0)
-        severity = max((material.min_stock or 0) - (material.stock or 0), 0)
-        rows.append((severity, shortage, material))
-    rows.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    if not rows:
-        return '当前没有低库存缺料项。'
-    lines = ['**缺料/补货缺口分析**']
-    lines.append('| 物料 | 当前库存 | 在途未到 | 建议补货缺口 | 默认供应商 |')
-    lines.append('|---|---:|---:|---:|---|')
-    for _severity, shortage, material in rows[:limit]:
-        unit_name = material.unit.name if material.unit else ''
-        lines.append(
-            f'| {material.code} {material.name} | {normalize_stock_quantity(material.stock or 0)}{unit_name} | '
-            f'{normalize_stock_quantity(on_order.get(material.id, 0))}{unit_name} | {normalize_stock_quantity(shortage)}{unit_name} | '
-            f'{material.supplier.name if material.supplier else "-"} |'
-        )
-    return '\n'.join(lines)
-
-def _ai_stage4_supplier_performance_report(days=90, limit=12):
-    today_value = date.today()
-    cutoff = today_value - timedelta(days=max(1, int(days or 90)))
-    rows = db.session.query(
-        Supplier.id,
-        Supplier.name,
-        func.count(PurchaseOrder.id).label('order_count'),
-        func.coalesce(func.sum(PurchaseOrder.total_amount), 0).label('total_amount'),
-    ).join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id).filter(
-        PurchaseOrder.date >= cutoff,
-    ).group_by(Supplier.id).order_by(func.count(PurchaseOrder.id).desc()).limit(limit).all()
-    if not rows:
-        return f'最近{days}天没有采购订单，暂时无法计算供应商履约。'
-    lines = [f'**供应商履约分析（最近{days}天采购订单）**']
-    include_prices = _ai_report_prices_visible()
-    lines.append('| 供应商 | 订单数 | 逾期未完 | 未到货数量 |' + (' 采购金额 |' if include_prices else '') + ' 履约判断 |')
-    lines.append('|---|---:|---:|---:|' + ('---:|' if include_prices else '') + '---|')
-    for row in rows:
-        orders = PurchaseOrder.query.options(selectinload(PurchaseOrder.items)).filter(
-            PurchaseOrder.supplier_id == row.id,
-            PurchaseOrder.date >= cutoff,
-        ).all()
-        effective_map = _purchase_item_effective_received_map([o.id for o in orders])
-        overdue = 0
-        remaining_qty = 0
-        for order in orders:
-            # D-03 / AUD-009a：未到货数量按有效已完成实收计算（排除未完成草稿占用），行级 max(0)
-            remaining = sum(
-                max(
-                    (item.quantity or 0) - effective_map.get(item.id, round_to_2_decimals(item.received_quantity or 0)),
-                    0,
-                )
-                for item in order.items or []
-            )
-            remaining_qty += remaining
-            if order.expected_date and order.expected_date < today_value and remaining > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed'):
-                overdue += 1
-        status = '风险' if overdue else ('跟进' if remaining_qty > 0 else '正常')
-        amount = f'{float(row.total_amount or 0):,.2f} | ' if include_prices else ''
-        lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {normalize_stock_quantity(remaining_qty)} | {amount}{status} |')
-    return '\n'.join(lines)
 
 def _ai_stage4_deep_analysis_response(message, context=None, force=False):
     if not force and not _ai_is_stage4_deep_analysis_question(message):
@@ -5951,73 +5492,11 @@ def _ai_vision_status_response(message, context=None):
     ]
     return _ai_json_response('\n'.join(lines), cards, actions)
 
-AI_SYSTEM_API_GROUP_ORDER = [
-    'AI助手',
-    '原生接口',
-    '移动扫码',
-    '物料',
-    '基础资料',
-    '采购',
-    '委外',
-    '查询报表',
-    '打印分享',
-    '字段配置',
-    '标签条码',
-    '微信助手',
-    '其他',
-]
+from ai.api_catalog import (
+    AI_SYSTEM_API_GROUP_ORDER, _ai_system_api_catalog, _ai_system_api_catalog_response,
+)
 
 from ai.api_catalog import _ai_is_api_route, _ai_api_route_group
-
-def _ai_system_api_catalog():
-    if getattr(current_user, 'role', None) != 'admin':
-        return []
-    routes = []
-    for rule in app.url_map.iter_rules():
-        if not _ai_is_api_route(rule):
-            continue
-        methods = sorted(method for method in rule.methods if method not in {'HEAD', 'OPTIONS'})
-        if not methods:
-            continue
-        route = rule.rule
-        routes.append({
-            'route': route,
-            'methods': methods,
-            'endpoint': rule.endpoint,
-            'module': _ai_api_route_group(route),
-        })
-
-    order_index = {name: index for index, name in enumerate(AI_SYSTEM_API_GROUP_ORDER)}
-    return sorted(routes, key=lambda item: (order_index.get(item['module'], 999), item['route']))
-
-def _ai_system_api_catalog_response(message):
-    if not _ai_is_system_api_question(message):
-        return None
-
-    if getattr(current_user, 'role', None) != 'admin':
-        return _ai_json_response('仅管理员可查看接口目录。')
-    routes = _ai_system_api_catalog()
-    group_counts = []
-    for group in AI_SYSTEM_API_GROUP_ORDER:
-        count = sum(1 for item in routes if item['module'] == group)
-        if count:
-            group_counts.append(f'{group}{count}个')
-
-    cards = []
-    for item in routes:
-        methods = ','.join(item['methods'])
-        cards.append({
-            'title': f'{methods} {item["route"]}',
-            'meta': f'{item["module"]}；endpoint：{item["endpoint"]}',
-        })
-
-    reply = (
-        f'能识别。下面是当前 C:\\wms 仓库管理系统运行时代码里已注册的 Flask API/接口路由，共 {len(routes)} 个。'
-        f'按模块统计：{"、".join(group_counts)}。'
-        '这些接口来自本机 app.url_map，不是大模型猜出来的。调用时注意：页面内接口通常需要先登录；'
-        '原生入库、出库、盘点接口一般要先 POST /api/login 获取令牌；带 <id>、<code>、<path:data> 的路由要替换成真实参数。'
-    )
-    return _ai_json_response(reply, cards)
 
 from ai.local_replies import _ai_clock_response, _ai_identity_response
 
@@ -6083,74 +5562,9 @@ def _ai_basic_conversation_response(message):
         return _ai_json_response(_ai_model_status_text())
     return None
 
-def _ai_stock_shortage_help_response(message):
-    compact = (message or '').strip().replace(' ', '')
-    shortage_words = (
-        '库存不足', '库存不够', '不够库存', '低库存', '负库存', '缺料', '缺货',
-        '欠料', '没库存', '没有库存', '库存没了', '库存不够用', '不够用了',
-        '没有了', '没了', '没货', '无货', '断货', '用完了', '没有料',
-    )
-    if not compact or not any(word in compact for word in shortage_words):
-        return None
-
-    mentioned_materials = _ai_find_materials_from_message(message, limit=5)
-    negative_query = Material.query.options(joinedload(Material.unit)).filter(Material.stock < 0)
-    low_query = Material.query.options(joinedload(Material.unit)).filter(_material_low_stock_filter())
-    negatives = negative_query.order_by(Material.stock.asc()).limit(8).all()
-    lows = low_query.order_by(Material.stock.asc()).limit(8).all() if inventory_alert_enabled() else []
-
-    cards = []
-    seen_ids = set()
-    for material in mentioned_materials + negatives + lows:
-        if material.id in seen_ids:
-            continue
-        seen_ids.add(material.id)
-        cards.append(_ai_material_payload(material))
-        if len(cards) >= 8:
-            break
-
-    if mentioned_materials:
-        first = mentioned_materials[0]
-        stock, min_stock, safety_stock, alert_status = _material_alert_status_values(first)
-        label = inventory_alert_status_label(alert_status, stock, min_stock, safety_stock)
-        unit = first.unit.name if first.unit else ''
-        reply = (
-            f'已识别到物料 {first.code or ""} {first.name or ""} {first.spec or ""}，当前库存 {normalize_stock_quantity(stock)}{unit}，库存状态：{label}。'
-            '这种情况不要只问“怎么办”，按缺料处理：'
-            '1. 先点库存查询确认该物料是否在其他仓库/库位还有可用库存；'
-            '2. 查该物料流水，看是否有未完成入库、误出库或盘点差异；'
-            '3. 如果只是实物已到但没入账，补做入库或盘点调整；'
-            '4. 如果确实没有货，立即发起采购申请，并把物料编码、规格和需求数量写清楚；'
-            '5. 采购到货后从采购订单下推入库，再安排领料。'
-        )
-    else:
-        alert_status = (
-            f'当前系统发现负库存 {len(negatives)} 项、低库存 {len(lows)} 项。'
-            if inventory_alert_enabled()
-            else f'当前系统发现负库存 {len(negatives)} 项；库存预警未启用，低库存按最低库存规则暂不统计。'
-        )
-        reply = (
-            f'{alert_status}库存不足不要直接强行出库，建议按顺序处理：'
-            '1. 先查库存确认物料编码、仓库/库位和实际可用数；'
-            '2. 查最近入库、出库、盘点流水，排除单据未完成或账实差异；'
-            '3. 有实物没入账就补做入库或盘点调整；'
-            '4. 确实缺料就发起采购申请或采购订单，到货后再入库；'
-            '5. 已经负库存的物料优先处理，避免继续领料扩大差异。'
-        )
-
-    material_search = (mentioned_materials[0].code or mentioned_materials[0].name or '') if mentioned_materials else ''
-    stock_query_url = url_for('stock_query', search=material_search) if material_search else url_for('stock_query')
-    material_list_url = url_for('material_list', search=material_search) if material_search else url_for('material_list', stock_filter='low')
-    return _ai_json_response(
-        reply,
-        cards,
-        [
-            {'label': '库存查询', 'url': stock_query_url},
-            {'label': '物料档案', 'url': material_list_url},
-            {'label': '采购申请', 'url': url_for('purchase_request_add_page')},
-            {'label': '新建入库单', 'url': '/in_order/add'},
-        ],
-    )
+from ai.analysis.usage_help import (
+    _ai_material_not_found_response, _ai_stock_shortage_help_response, _ai_usage_help_response,
+)
 
 def _ai_purchase_order_receive_response(message, context=None):
     if not _ai_is_purchase_order_receive_request(message, context):
@@ -6192,129 +5606,6 @@ def _ai_purchase_order_receive_response(message, context=None):
         extracted,
         source='purchase_order',
         context={'page_url': f'/purchase_order/{order.id}', 'page_title': order.order_no},
-    )
-
-def _ai_usage_help_response(message):
-    compact = (message or '').strip().replace(' ', '')
-    if not compact:
-        return None
-
-    asks_help = any(word in compact for word in ('怎么', '如何', '不会用', '使用', '操作', '流程', '教程', '教我', '怎么做', '帮我'))
-    if not asks_help:
-        return None
-
-    general_help = any(word in compact for word in ('不会用', '怎么用', '如何用', '使用系统', '用这个系统', '用这个软件', '管理软件', '教我'))
-
-    stock_shortage_help = _ai_stock_shortage_help_response(message)
-    if stock_shortage_help:
-        return stock_shortage_help
-
-    # AI_FIX_TASK: AI-C02-FIX-DOCUMENT-LINKS-20261129-001
-    document_help = (
-        (('销售退货入库',), '销售退货入库', '/in_order/add?type=sales_return', '/in_order?type=sales_return'),
-        (('产品入库',), '产品入库', '/in_order/add?type=product', '/in_order?type=product_in'),
-        (('其他入库',), '其他入库', '/other_in_order/add', '/other_in_order'),
-        (('采购退货出库', '采购退货'), '采购退货出库', '/out_order/add?type=purchase_return', '/out_order?type=purchase_return'),
-        (('销售出库', '销售发货'), '销售出库', '/out_order/add?type=sale', '/out_order?type=sale'),
-        (('其他出库',), '其他出库', '/other_out_order/add', '/other_out_order'),
-    )
-    for keywords, label, add_url, list_url in document_help:
-        if any(keyword in compact for keyword in keywords):
-            return _ai_json_response(
-                f'打开{label}入口，选择仓库，核对单据明细后按页面提示办理。',
-                actions=[
-                    {'label': f'新建{label}单', 'url': add_url},
-                    {'label': f'打开{label}列表', 'url': list_url},
-                ],
-            )
-
-    if any(word in compact for word in ('入库', '到货', '收货', '来料')):
-        list_url = '/in_order?type=purchase_in' if '采购入库' in compact else '/in_order'
-        return _ai_json_response(
-            '入库常用流程：1. 先维护物料和供应商；2. 采购入库可以手工新增，也可从采购订单下推草稿；3. 录入并核对来源、明细、数量和仓库，启用库位时选库位；4. 有权限的经办人电脑端保存整单即办理入库。AI 生成的草稿不增加库存。',
-            actions=[
-                {'label': '新建入库单', 'url': '/in_order/add'},
-                {'label': '打开入库列表', 'url': list_url},
-                {'label': '打开采购订单', 'url': url_for('purchase_order_list')},
-            ],
-        )
-
-    if any(word in compact for word in ('领料', '出库', '发料', '销售发货')):
-        # AI_FIX_TASK: AI-C02-FIX-REQUISITION-HELP-20261129-001
-        return _ai_json_response(
-            '领料/出库流程：1. 打开新建领料单；2. 选择领用部门、用途和仓库；3. 添加物料编码和数量并核对。'
-            '电脑端普通领料点击“保存”会继续执行完成，完成成功后立即扣减所选仓库的库存。'
-            '也可以直接说“生成领料单 A001 20”，我会先生成草稿。',
-            actions=[
-                {'label': '新建领料单', 'url': '/out_order/add'},
-                {'label': '打开领料列表', 'url': '/out_order'},
-                {'label': '查询库存', 'url': url_for('stock_query')},
-            ],
-        )
-
-    if any(word in compact for word in ('采购', '采购申请', '采购单', '采购订单')):
-        return _ai_json_response(
-            '采购流程：1. 先做采购申请；2. 审核后生成采购订单；3. 供应商到货后从采购订单下推入库；4. 入库完成后库存增加。这样可以追踪申请、订单、入库之间的来源关系。',
-            actions=[
-                {'label': '采购申请', 'url': url_for('purchase_request_list')},
-                {'label': '新建采购申请', 'url': url_for('purchase_request_add_page')},
-                {'label': '采购订单', 'url': url_for('purchase_order_list')},
-            ],
-        )
-
-    if any(word in compact for word in ('扫码', '手机', 'app', 'APP', '条码')):
-        return _ai_json_response(
-            '手机扫码流程：1. 先下载手机扫码 APP；2. 手机和电脑/服务器在同一网络；3. 在 APP 里配置服务器地址；4. 选择入库、出库、盘点或查询模式；5. 扫码后核对数量再提交。',
-            actions=[
-                {'label': '下载扫码APP', 'url': url_for('mobile_app_download')},
-                {'label': '手工入库', 'url': url_for('mobile_scan', mode='in')},
-                {'label': '手工出库', 'url': url_for('mobile_scan', mode='out')},
-                {'label': '库存查询', 'url': url_for('mobile_scan', mode='query')},
-            ],
-        )
-
-    if any(word in compact for word in ('盘点', '盘库')):
-        return _ai_json_response(
-            '盘点流程：1. 新建盘点单；2. 添加需要盘点的物料；3. 填写实盘数量；4. 核对账面数和差异；5. 未盘不得填零，盘点可分次保存。电脑端完成盘点时关联调整自动过账。盘点前建议先导出当前库存备查。',
-            actions=[
-                {'label': '盘点列表', 'url': url_for('check_list')},
-                {'label': '新建盘点单', 'url': url_for('check_legacy_page')},
-                {'label': '查询库存', 'url': url_for('stock_query')},
-            ],
-        )
-
-    if general_help and not any(word in compact for word in ('入库', '到货', '收货', '来料', '领料', '出库', '发料', '采购', '扫码', '手机', 'app', 'APP', '条码', '盘点', '盘库', '物料', '基础资料', '供应商', '客户')):
-        return _ai_json_response(
-            '这个系统可以按“先建资料、再做单据、最后查报表”的顺序用：1. 先维护仓库、物料、供应商/客户；2. 采购先做采购申请和采购订单；3. 到货后做入库单；4. 生产或销售领用时做领料单；5. 每天看首页待处理、库存异常和库存查询。',
-            actions=[
-                {'label': '物料档案', 'url': url_for('material_list')},
-                {'label': '采购申请', 'url': url_for('purchase_request_list')},
-                {'label': '新建入库单', 'url': '/in_order/add'},
-                {'label': '新建领料单', 'url': '/out_order/add'},
-                {'label': '待处理中心', 'url': url_for('pending_documents')},
-            ],
-        )
-
-    if any(word in compact for word in ('物料', '基础资料', '供应商', '客户', '仓库')):
-        return _ai_json_response(
-            '基础资料建议先按这个顺序维护：1. 仓库；2. 物料分类和单位；3. 供应商/客户；4. 物料档案。物料编码建议保持唯一、稳定，后续出入库和扫码都依赖它。',
-            actions=[
-                {'label': '物料档案', 'url': url_for('material_list')},
-                {'label': '仓库资料', 'url': url_for('warehouse_list')},
-                {'label': '供应商', 'url': url_for('supplier_list')},
-                {'label': '客户', 'url': url_for('customer_list')},
-            ],
-        )
-
-    return _ai_json_response(
-        '你可以先按这条主线使用：先维护基础资料，再做采购申请和采购订单，到货后入库；生产或销售领用时做领料单；每天看首页待处理和库存异常。你也可以直接问我“怎么入库”“怎么领料”“怎么采购”“怎么扫码”。',
-        actions=[
-            {'label': '物料档案', 'url': url_for('material_list')},
-            {'label': '采购申请', 'url': url_for('purchase_request_list')},
-            {'label': '入库列表', 'url': '/in_order'},
-            {'label': '领料列表', 'url': '/out_order'},
-            {'label': '待处理中心', 'url': url_for('pending_documents')},
-        ],
     )
 
 def _ai_skill_catalog_response(message):
@@ -8690,36 +7981,6 @@ def _ai_llm_parse_stock_intent(message):
 
 
 
-def _ai_material_not_found_response(message, parsed_intent=None):
-    """查库存明确提到物料但档案未命中时的友好提示（FIX-2026-10-10）。"""
-    # 从意图或原文提取物料名提示
-    hint_name = None
-    if parsed_intent and parsed_intent.get('name'):
-        hint_name = parsed_intent['name']
-    if not hint_name:
-        # 回退：取消息里最长的中文词
-        import re as _re
-        tokens = _re.findall(r'[\u4e00-\u9fff]{2,4}', message or '')
-        hint_name = max(tokens, key=len) if tokens else None
-
-    parts = ['在物料档案中没有找到']
-    if hint_name:
-        # 相近候选（放宽一层：名称任一字段模糊）
-        from sqlalchemy import or_
-        nearby = (Material.query.filter(or_(
-            Material.name.ilike(f'%{hint_name[:2]}%'),
-            Material.remark.ilike(f'%{hint_name}%'),
-        )).order_by(Material.code.asc()).limit(3).all())
-        if nearby:
-            names = '、'.join(f'{m.name}（{m.spec or "无规格"}）' for m in nearby)
-            parts.append(f'与「{hint_name}」相近的物料：{names}。')
-        else:
-            parts.append(f'与「{hint_name}」相近的物料。')
-    parts.append('请确认物料名称，或到「物料管理」中新建该物料档案。')
-    actions = [{'label': '物料管理', 'url': url_for('material_list')}]
-    return _ai_json_response(''.join(parts), actions=actions)
-
-
 def _ai_stock_query_response(message, context=None):
     """AI 查库存工具：解析物料描述，基于实时数据生成自然语言回复。"""
     if not _ai_is_stock_query_question(message):
@@ -8997,119 +8258,14 @@ AI_LOCAL_SKILLS.append({
     'description': '自动读取库存风险、待处理单据、采购到货和草稿阻塞，输出巡检步骤和下一步入口。',
 })
 
-def _ai_purchase_price_risk_cards(limit=5):
-    recent_orders = (
-        PurchaseOrder.query.options(
-            joinedload(PurchaseOrder.supplier),
-            selectinload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material),
-        )
-        .filter(PurchaseOrder.status.in_(('pending', 'partial', 'completed')))
-        .order_by(PurchaseOrder.date.desc(), PurchaseOrder.id.desc())
-        .limit(80)
-        .all()
-    )
-    latest_by_material = {}
-    history_by_material = {}
-    for order in recent_orders:
-        for item in order.items or []:
-            if not item.material_id or not item.price:
-                continue
-            history_by_material.setdefault(item.material_id, []).append((order, item))
-            if item.material_id not in latest_by_material:
-                latest_by_material[item.material_id] = (order, item)
+from ai.purchase_workbench_queries import (
+    _ai_purchase_price_risk_cards, _ai_top_supplier_by_recent_purchase,
+)
 
-    cards = []
-    for material_id, (latest_order, latest_item) in latest_by_material.items():
-        history = history_by_material.get(material_id) or []
-        older_prices = [item.price for order, item in history[1:] if item.price and item.price > 0]
-        if len(older_prices) < 2:
-            continue
-        avg_price = sum(older_prices) / len(older_prices)
-        if avg_price <= 0:
-            continue
-        increase_pct = (latest_item.price - avg_price) / avg_price * 100
-        if increase_pct < 20:
-            continue
-        material = latest_item.material
-        cards.append({
-            'title': f'采购价异常 {material.code if material else material_id} {material.name if material else ""}',
-            'meta': f'最新价 {latest_item.price:.4f}，近单均价 {avg_price:.4f}，上涨 {increase_pct:.0f}%；供应商 {latest_order.supplier.name if latest_order.supplier else "-"}。',
-            'url': url_for('purchase_order_detail', id=latest_order.id),
-            'increase_pct': increase_pct,
-        })
-    cards.sort(key=lambda row: row.get('increase_pct', 0), reverse=True)
-    for row in cards:
-        row.pop('increase_pct', None)
-    return cards[:limit]
-
-def _ai_purchase_replenishment_cards(limit=8):
-    if not inventory_alert_enabled():
-        return []
-    materials = (
-        Material.query.options(joinedload(Material.unit), joinedload(Material.supplier))
-        .filter(_material_low_stock_filter())
-        .order_by((Material.min_stock - Material.stock).desc(), Material.code.asc())
-        .limit(limit)
-        .all()
-    )
-    cards = []
-    for material in materials:
-        unit_name = material.unit.name if material.unit else ''
-        reorder = max(0, (material.max_stock or material.min_stock or 0) - (material.stock or 0))
-        cards.append({
-            'title': f'建议补货 {material.code} {material.name}',
-            'meta': f'当前 {normalize_stock_quantity(material.stock or 0)}{unit_name}，最低 {normalize_stock_quantity(material.min_stock or 0)}{unit_name}，建议补 {normalize_stock_quantity(reorder)}{unit_name}；默认供应商 {material.supplier.name if material.supplier else "-"}。',
-            'url': url_for('material_list', search=material.code or material.name or ''),
-        })
-    return cards
-
-def _ai_purchase_replenishment_candidates(limit=20):
-    if not inventory_alert_enabled():
-        return [], []
-
-    materials = (
-        Material.query.options(joinedload(Material.unit), joinedload(Material.supplier))
-        .filter(_material_low_stock_filter())
-        .order_by((Material.min_stock - Material.stock).desc(), Material.code.asc())
-        .limit(limit * 3)
-        .all()
-    )
-    material_ids = [material.id for material in materials]
-    if not material_ids:
-        return [], []
-
-    # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
-    open_po_qty = get_purchase_in_transit_by_material(material_ids)
-
-    pending_request_ids = set(_ai_pending_request_qty_by_material(material_ids))
-
-    candidates = []
-    skipped = []
-    for material in materials:
-        unit_name = material.unit.name if material.unit else ''
-        target_stock = material.max_stock or material.min_stock or 0
-        shortage = max((target_stock or 0) - (material.stock or 0), 0)
-        on_order = open_po_qty.get(material.id, 0)
-        suggested_qty = round_to_2_decimals(max(shortage - on_order, 0))
-        if material.id in pending_request_ids:
-            skipped.append(f'{material.code} 已有待处理请购')
-            continue
-        if suggested_qty <= STOCK_COMPARE_EPSILON:
-            if on_order > 0:
-                skipped.append(f'{material.code} 待到货已覆盖缺口')
-            continue
-        candidates.append({
-            'material': material,
-            'unit_name': unit_name,
-            'current_stock': round_to_2_decimals(material.stock or 0),
-            'min_stock': round_to_2_decimals(material.min_stock or 0),
-            'target_stock': round_to_2_decimals(target_stock or 0),
-            'on_order': on_order,
-            'suggested_qty': suggested_qty,
-        })
-        if len(candidates) >= limit:
-            break
-    return candidates, skipped
+from ai.analysis.replenishment import (
+    _ai_pending_request_qty_by_material, _ai_purchase_replenishment_candidates,
+    _ai_purchase_replenishment_cards, _ai_replenishment_open_qty,
+)
 
 def _ai_create_purchase_request_draft_response(message, context=None, force=False):
     if not force and not _ai_is_purchase_request_draft_question(message):
@@ -9234,23 +8390,8 @@ from ai.analysis.consumption import (
 )
 
 
-def _ai_pending_request_qty_by_material(material_ids):
-    """仅保留仍有未转单余额的申请，已下推部分由采购待收覆盖。"""
-    from services.inventory_replenishment import unplaced_request_quantities
-    return unplaced_request_quantities(set(material_ids), None) if material_ids else {}
-
-
 def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
     return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
-
-
-def _ai_replenishment_open_qty(material_ids):
-    if not material_ids:
-        return {}, set()
-    # P2-9 收口：在途口径改走统一函数（行级 max(0)，防超收负数抵消在途）
-    on_order = get_purchase_in_transit_by_material(material_ids)
-    pending_request_qty = _ai_pending_request_qty_by_material(material_ids)
-    return on_order, set(pending_request_qty.keys())
 
 
 def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=False, warehouse=None):
@@ -9332,16 +8473,6 @@ from ai.analysis.supplier_followup import (
     _ai_purchase_followup_orders,
     _ai_supplier_followup_response,
 )
-
-def _ai_top_supplier_by_recent_purchase(days=180):
-    cutoff = date.today() - timedelta(days=max(1, int(days or 180)))
-    row = db.session.query(
-        Supplier.id,
-        func.coalesce(func.sum(PurchaseOrder.total_amount), 0).label('amount'),
-    ).join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id).filter(
-        PurchaseOrder.date >= cutoff,
-    ).group_by(Supplier.id).order_by(func.coalesce(func.sum(PurchaseOrder.total_amount), 0).desc()).first()
-    return db.session.get(Supplier, row.id) if row else None
 
 def _ai_supplier_profile_response(message, context=None, force=False):
     if not force and not _ai_is_supplier_profile_question(message):
@@ -10735,14 +9866,6 @@ def _ai_ops_metrics(window_hours=168):
         'model': _ai_llm_model(purpose='text'),
         'generated_at': now_value,
     }
-
-def _resolve_optional_ai_warehouse(raw_warehouse_id=None):
-    """解析 AI 报表的可选仓库筛选（不传返回 None 表示全仓）。"""
-    wh_id = _clean_int(raw_warehouse_id)
-    if not wh_id:
-        return None
-    return Warehouse.query.filter_by(id=wh_id, status='active').first()
-
 
 from ai.ops.launch_acceptance import _ai_prelaunch_add_check
 

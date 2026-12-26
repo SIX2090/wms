@@ -187,10 +187,14 @@ def test_no_inline_in_transit_aggregation_left():
     monitor = (APP_DIR / "services" / "purchase_monitor.py").read_text(encoding="utf-8")
     assert "func.sum(PurchaseOrderItem.quantity - PurchaseOrderItem.received_quantity)" not in monitor
     assert "def get_purchase_in_transit(" in monitor
+    reports = (APP_DIR / "ai/analysis/stock_reports.py").read_text(encoding="utf-8")
+    replenishment = (APP_DIR / "ai/analysis/replenishment.py").read_text(encoding="utf-8")
+    for module in (reports, replenishment):
+        assert "func.sum(PurchaseOrderItem.quantity - PurchaseOrderItem.received_quantity)" not in module
     for caller, source in (("build_purchase_order_todo_summary", monitor),
-                           ("_ai_stage4_shortage_report", src),
-                           ("_ai_purchase_replenishment_candidates", src),
-                           ("_ai_replenishment_open_qty", src)):
+                           ("_ai_stage4_shortage_report", reports),
+                           ("_ai_purchase_replenishment_candidates", replenishment),
+                           ("_ai_replenishment_open_qty", replenishment)):
         m = source.index(f"def {caller}(")
         nxt = source.find("\ndef ", m + 1)
         body = source[m:nxt if nxt > 0 else len(source)]

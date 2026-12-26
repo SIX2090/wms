@@ -12,6 +12,9 @@ from services.purchase_execution import (
 )
 from services.purchase_monitor import purchase_order_overdue_filter
 from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_to_2_decimals
+from datetime import date, timedelta
+from flask import url_for
+from sqlalchemy import func
 
 
 def _ai_pf_arrival_queue(*, delayed, offset, limit):
@@ -357,3 +360,60 @@ def _ai_pf_query_multi_order_candidates(*, offset=0, limit=5):
         return count, items
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError('工作台查询失败') from exc
+
+
+def _ai_purchase_price_risk_cards(limit=5):
+    recent_orders = (
+        PurchaseOrder.query.options(
+            joinedload(PurchaseOrder.supplier),
+            selectinload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material),
+        )
+        .filter(PurchaseOrder.status.in_(('pending', 'partial', 'completed')))
+        .order_by(PurchaseOrder.date.desc(), PurchaseOrder.id.desc())
+        .limit(80)
+        .all()
+    )
+    latest_by_material = {}
+    history_by_material = {}
+    for order in recent_orders:
+        for item in order.items or []:
+            if not item.material_id or not item.price:
+                continue
+            history_by_material.setdefault(item.material_id, []).append((order, item))
+            if item.material_id not in latest_by_material:
+                latest_by_material[item.material_id] = (order, item)
+
+    cards = []
+    for material_id, (latest_order, latest_item) in latest_by_material.items():
+        history = history_by_material.get(material_id) or []
+        older_prices = [item.price for order, item in history[1:] if item.price and item.price > 0]
+        if len(older_prices) < 2:
+            continue
+        avg_price = sum(older_prices) / len(older_prices)
+        if avg_price <= 0:
+            continue
+        increase_pct = (latest_item.price - avg_price) / avg_price * 100
+        if increase_pct < 20:
+            continue
+        material = latest_item.material
+        cards.append({
+            'title': f'采购价异常 {material.code if material else material_id} {material.name if material else ""}',
+            'meta': f'最新价 {latest_item.price:.4f}，近单均价 {avg_price:.4f}，上涨 {increase_pct:.0f}%；供应商 {latest_order.supplier.name if latest_order.supplier else "-"}。',
+            'url': url_for('purchase_order_detail', id=latest_order.id),
+            'increase_pct': increase_pct,
+        })
+    cards.sort(key=lambda row: row.get('increase_pct', 0), reverse=True)
+    for row in cards:
+        row.pop('increase_pct', None)
+    return cards[:limit]
+
+
+def _ai_top_supplier_by_recent_purchase(days=180):
+    cutoff = date.today() - timedelta(days=max(1, int(days or 180)))
+    row = db.session.query(
+        Supplier.id,
+        func.coalesce(func.sum(PurchaseOrder.total_amount), 0).label('amount'),
+    ).join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id).filter(
+        PurchaseOrder.date >= cutoff,
+    ).group_by(Supplier.id).order_by(func.coalesce(func.sum(PurchaseOrder.total_amount), 0).desc()).first()
+    return db.session.get(Supplier, row.id) if row else None
