@@ -7,6 +7,7 @@ from flask import url_for
 from ai.read_queries import (_app, _attributes, _canonical_spec, _mark_live_read, _movement_materials,
                              _named_materials, _number, _warehouse, is_purchase_arrival_query)
 from ai.legacy import report_prices_visible
+from services.report_access import _can_view_report, _REPORT_CENTER_CONSOLIDATED_HIDDEN
 
 
 _IDLE = re.compile(r'呆料|呆滞|死库存|慢动销|滞销|库存积压|积压(?:库存|物料|材料)|长期未出库|(?:天|个月)(?:没(?:有)?|未|无)(?:发生)?出库')
@@ -53,7 +54,6 @@ def _idle_turns(message, history):
 
 
 def _idle_response(turns):
-    from routes.report import _can_view_report
     w = _app()
     if not w._ai_capability_allowed('warehouse_insights') or not _can_view_report('inventory_analysis'):
         return w._ai_permission_denied_response('warehouse_insights')
@@ -214,7 +214,6 @@ def _order_response(message):
 
 def _report_directory(message):
     from flask_login import current_user
-    from routes.report import _can_view_report, _REPORT_CENTER_CONSOLIDATED_HIDDEN
     w = _app()
     from ai.legacy import business_access
     if not business_access():

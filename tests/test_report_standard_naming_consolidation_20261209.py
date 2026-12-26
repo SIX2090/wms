@@ -120,7 +120,8 @@ def test_a1_standard_report_definitions_and_backend_consolidation():
 
     report_py = _read_text('app/routes/report.py')
     assert '_REPORT_CENTER_CONSOLIDATED_HIDDEN' in report_py
-    tree_rep = ast.parse(report_py)
+    assert 'from services.report_access import' in report_py
+    tree_rep = ast.parse(_read_text('app/services/report_access.py'))
     hidden_set = None
     for node in tree_rep.body:
         if isinstance(node, ast.Assign) and any(

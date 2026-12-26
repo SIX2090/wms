@@ -38,6 +38,10 @@ from services.document_filters import (
     _apply_out_order_search, _apply_status_date_filters,
 )
 from services.master_filters import build_category_tree_rows
+from services.report_access import (
+    _can_view_report, _PURCHASE_ONLY_REPORTS, _PURCHASE_REPORT_ALLOWED_ROLES,
+    _REPORT_CENTER_CONSOLIDATED_HIDDEN, _RESTRICTED_REPORT_ROLES,
+)
 from services.report_catalog import _get_report_definition, REPORT_DEFINITIONS, REPORT_TYPE_ORDER
 from services.report_material_category import CATEGORY_FILTER_REPORTS
 from services.stock_primitives import (
@@ -47,50 +51,12 @@ from services.warehouse_scope import _warehouse_document_match_clause
 from services.warehouse_validation import get_warehouse_query_options
 from utils import parse_date_value
 
-_PURCHASE_ONLY_REPORTS = frozenset({
-    'purchase_order_execution',
-    'supplier_purchase_summary',
-    'material_purchase_summary',
-    'purchase_price_analysis',
-    'purchase_in_detail',
-})
 _OUT_DETAIL_REPORTS = frozenset({
     'out_detail',
     'requisition_detail',
     'other_out_detail',
 })
-_PURCHASE_REPORT_ALLOWED_ROLES = frozenset({'admin', 'warehouse', 'finance', 'purchase'})
-# 子批 2：新增对账/汇总报表的角色限定（采购对账与实际入库汇总沿用采购域角色；
-# 客户对账限销售域；全口径出库限仓管/财务）。_deny_purchase_report_access 保持原样，
-# 以免破坏其独立 A9 沙箱测试；新报表走并行的 _deny_restricted_report_access。
-_RESTRICTED_REPORT_ROLES = {
-    'supplier_reconciliation': _PURCHASE_REPORT_ALLOWED_ROLES,
-    'actual_purchase_in_by_supplier': _PURCHASE_REPORT_ALLOWED_ROLES,
-    'actual_purchase_in_by_material': _PURCHASE_REPORT_ALLOWED_ROLES,
-    'customer_reconciliation': frozenset({'admin', 'warehouse', 'finance', 'sales'}),
-    'all_outbound_detail': frozenset({'admin', 'warehouse', 'finance'}),
-    'subcontract_fee_reconciliation': _PURCHASE_REPORT_ALLOWED_ROLES,
-    'requisition_variance': frozenset({'admin', 'warehouse', 'finance', 'production'}),
-    'inventory_aging': frozenset({'admin', 'warehouse', 'finance', 'purchase', 'production'}),
-    'return_quality_analysis': frozenset({'admin', 'warehouse', 'finance', 'purchase', 'sales'}),
-}
 _NEW_STATEMENT_REPORTS = frozenset(_RESTRICTED_REPORT_ROLES)
-# 报表中心卡片收口隐藏的次级视图（后端 URL 完整保留向后兼容，页内通过切换栏直达）
-_REPORT_CENTER_CONSOLIDATED_HIDDEN = frozenset({
-    'summary',
-    'out_detail',
-    'supplier_purchase_summary',
-    'material_purchase_summary',
-    'actual_purchase_in_by_material',
-})
-
-
-def _can_view_report(report_type):
-    """报表中心卡片可见性：采购域报表与新增受限报表按角色过滤。"""
-    allowed = _RESTRICTED_REPORT_ROLES.get(report_type)
-    if allowed is None and report_type in _PURCHASE_ONLY_REPORTS:
-        allowed = _PURCHASE_REPORT_ALLOWED_ROLES
-    return allowed is None or getattr(current_user, 'role', None) in allowed
 
 
 def _deny_restricted_report_access(report_type, *, as_json=False):

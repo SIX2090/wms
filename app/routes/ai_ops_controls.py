@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """AI-R13 Agent 预算/并发锁/熔断/人工确认/重试安全护栏 与 AI-R14 数据保留清理 12 条管理 API 路由（零 app 依赖）。
 
-从 app/app.py 迁出 12 条高内聚运维与安全护栏接口及 _ai_data_retention_config 辅助函数，
+从 app/app.py 迁出 12 条高内聚运维与安全护栏接口，与管理页共用保留策略服务，
 保持原 URL、HTTP 方法、扁平 endpoint 名称、角色权限边界与全部兼容响应字段不变，
 并为 4 条数据清理/保留 POST 路由补齐 Pydantic BaseModel 输入校验。
 """
@@ -14,8 +14,9 @@ from flask import jsonify, request
 from flask_login import current_user, login_required
 from pydantic import BaseModel, ConfigDict
 
-from core.settings import get_system_setting, set_system_setting
+from core.settings import set_system_setting
 from db import db
+from services.ai_retention_settings import _ai_data_retention_config
 from utils import parse_int_value, require_role
 
 
@@ -55,35 +56,6 @@ def _validate_optional_json(model_cls):
     if not isinstance(raw, dict):
         raise ValueError('请求体必须为 JSON 对象')
     return model_cls.model_validate(raw)
-
-
-def _ai_data_retention_config(dry_run=True):
-    """构建 AI 数据保留配置：优先读取 SystemSetting 中管理员保存的值，缺省回退默认。
-
-    持久化键：ai_retention_<category>_days（如 ai_retention_conversations_days）。
-    """
-    from ai.ops.data_retention import (
-        CATEGORY_AUDIT as _DR_AUDIT,
-        DEFAULT_RETENTION_DAYS as _DR_DEFAULT_DAYS,
-        RetentionConfig,
-        RetentionPolicy,
-    )
-    policies = []
-    for category, default_days in _DR_DEFAULT_DAYS.items():
-        raw = get_system_setting(f'ai_retention_{category}_days', '')
-        try:
-            days = int(raw) if raw not in ('', None) else int(default_days)
-        except (TypeError, ValueError):
-            days = int(default_days)
-        if days < 0 or (days == 0 and category != _DR_AUDIT):
-            days = int(default_days)
-        policies.append(RetentionPolicy(
-            category=category,
-            retention_days=days,
-            critical_exempt=(category == _DR_AUDIT),
-            description=f'{category} 保留 {days if days > 0 else "永久"} 天',
-        ))
-    return RetentionConfig(policies=tuple(policies), dry_run=dry_run, enabled=True)
 
 
 def register_ai_ops_control_routes(
