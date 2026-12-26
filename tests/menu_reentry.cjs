@@ -364,5 +364,39 @@ module.exports = async function checkMenus(browser, fixture, login) {
         await run(role+'-network',async()=>assert.deepEqual(errors,[]));
         await context.close();
     }
+    const touch = await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+    await touch.route('**/*', r=>r.request().url().startsWith(fixture.origin+'/') ? r.continue() : r.abort());
+    for (const href of ['/other_in_order/add','/out_order/add']) {
+        await run('touch '+href,async()=>{
+            const mobile=await login(touch,fixture,'browser-a');
+            try {
+                const errors=[], requests=[];
+                mobile.on('pageerror',e=>errors.push(e.message));
+                mobile.on('request',r=>{
+                    if (r.method()!=='GET') errors.push(r.method()+' '+r.url());
+                    if (['document','fetch','xhr'].includes(r.resourceType())) requests.push(r.url());
+                });
+                await mobile.goto(fixture.origin+href);
+                const qty=mobile.locator('#materialTableBody .material-qty:visible').first();
+                await qty.click();
+                await qty.fill('12');
+                await mobile.waitForLoadState('networkidle');
+                const before=requests.length;
+                await mobile.locator('#mobileMenuToggle').tap();
+                const link=mobile.locator('.sidebar .flyout-link[href="'+href+'"]').first();
+                if (!await link.isVisible()) {
+                    await link.locator('xpath=ancestor::li[contains(@class,"module-menu")]').locator('button.module-toggle').tap();
+                }
+                await link.tap();
+                await mobile.keyboard.type('3');
+                assert.equal(await qty.inputValue(),'123');
+                assert.equal(await mobile.locator('.mobile-sidebar-open,dialog[open]').count(),0);
+                assert.deepEqual(requests.slice(before),[]);
+                assert.deepEqual(errors,[]);
+                report('touch',href);
+            } finally { await mobile.close(); }
+        });
+    }
+    await touch.close();
     assert.deepEqual(failures,[]);
 };

@@ -72,6 +72,32 @@
     const trail = [];
     const active = () => document.getElementById('wmsDocumentPage') || document.getElementById('wmsLookupPage');
     // Remember coordinates, never field values or a copy of the sheet.
+    const quantityEditor = 'tbody td[data-column-key="quantity"] input[type="number"],tbody input.material-qty';
+    // A blur can turn 12 into 12.00 before click. Keep the actual caret and
+    // uncommitted number while opening its menu, without caching or rewriting it.
+    if (window === window.top) document.addEventListener('mousedown', event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const menu = event.target.closest?.('#mobileMenuToggle,.sidebar .module-toggle,.sidebar .flyout-link,.sidebar .menu-multi-open');
+        if (!menu || event.target.closest('.menu-link-open-btn')) return;
+        const frame = window.WmsTabs?.getActiveFrame?.();
+        const doc = frame?.contentDocument || document;
+        if (!doc?.hasFocus() || !doc.activeElement?.matches(quantityEditor)) return;
+        if (doc === document && menu.id === 'mobileMenuToggle') {
+            event.preventDefault();
+            return;
+        }
+        const child = doc.defaultView.WmsWorkspace;
+        const links = menu.matches('.module-toggle')
+            ? menu.closest('.module-menu')?.querySelectorAll('a[href]') || [] : [menu];
+        for (const link of links) {
+            const href = link.getAttribute('href');
+            if (!link.hasAttribute('data-document-new') && match(href) && child?.keepsMenu(menuUrl(href))) {
+                event.preventDefault();
+                return;
+            }
+        }
+    }, true);
+
     let lastCell, lastField, restoringFocus = false;
     function refocus() {
         // Only a same-kind menu in the foreground reaches this point. Do not
@@ -87,7 +113,7 @@
         if (event.type === 'focusin') {
             const selector = window.WmsDocumentBrowse?.key === 'opening_stock'
                 ? 'input,textarea,select,[contenteditable=true]'
-                : 'tbody td[data-column-key="quantity"] input[type="number"],tbody input.material-qty';
+                : quantityEditor;
             lastField = event.target.matches?.(selector) ? event.target : null;
         }
         const cell = event.target.closest?.('tbody td');
@@ -290,6 +316,16 @@
             return;
         }
         const link = event.target.closest?.('a[href]');
+        // Narrow layouts show the sheet directly, without the desktop tab dispatcher.
+        if (window === window.top && link?.matches('.sidebar .flyout-link') &&
+                !link.hasAttribute('data-document-new') && !link.target &&
+                document.body.classList.contains('mobile-sidebar-open') &&
+                match(link.href) && keepsMenu(menuUrl(link.href))) {
+            event.preventDefault();
+            window.closeMobileSidebar();
+            refocus();
+            return;
+        }
         if (!link || link.hasAttribute('download') || link.hasAttribute('data-mobile-desktop') ||
             link.hasAttribute('data-bs-toggle') ||
             link.getAttribute('href').startsWith('#') || link.closest('#appSidebar,.sidebar')) return;
