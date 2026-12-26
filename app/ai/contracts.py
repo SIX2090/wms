@@ -1,6 +1,8 @@
 """v1/v2 共享的请求边界。业务权限和资源归属仍由对应服务校验。"""
 # AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTRACT
-from flask import jsonify, request
+import re
+
+from flask import has_request_context, jsonify, request
 from flask_login import current_user
 
 
@@ -53,3 +55,68 @@ def validate_ai_payload():
         return jsonify(status='error', msg='确认和撤销不可更改原始参数'), 400
     if request.path.endswith('/messages') and (data.get('prompt_version') or '').startswith('entry:'):
         return jsonify(status='error', msg='不可指定系统会话来源'), 400
+
+
+# AI-C01 助手消息来源和已支持的意图。仅规范输入，执行仍由权限层决定。
+AI_ASSISTANT_INTENTS = {
+    'greeting',
+    'assistant_identity',
+    'model_status',
+    'current_time',
+    'general_chat',
+    'inventory_discrepancy',
+    'today_issued_materials',
+    'today_received_materials',
+    'today_summary',
+    'create_out_order_draft',
+    'create_in_order_draft',
+    'create_transfer_draft',
+    'create_check_draft',
+    'create_adjustment_draft',
+    'find_orders',
+    'stock_alerts',
+    'pending_documents',
+    'query_material',
+    'query_supplier_deliveries',
+    'stock_transactions',
+    'analysis_idle',
+    'analysis_turnover',
+    'analysis_stock_value',
+    'analysis_supplier',
+    'analysis_consumption_trend',
+    'analysis_low_stock',
+    'analysis_category',
+    'exception_workbench',
+    'agent_patrol',
+    'delivery_note_inbound',
+    'help',
+}
+
+
+def _ai_normalize_intent(raw):
+    if not isinstance(raw, dict):
+        return None
+    intent = str(raw.get('intent') or '').strip()
+    if intent not in AI_ASSISTANT_INTENTS:
+        return None
+    params = raw.get('params') if isinstance(raw.get('params'), dict) else {}
+    return {'intent': intent, 'params': params}
+
+
+def _ai_normalize_source_text(text):
+    return re.sub(r'\s+', ' ', str(text or '').strip())
+
+
+def _ai_extract_external_message_id(context=None):
+    """提取跨重试保持稳定的原消息 ID（如微信消息 ID / 外部请求标识）。"""
+    ctx = context if isinstance(context, dict) else {}
+    for key in ('external_message_id', 'source_message_id', 'wechat_msg_id', 'msg_id', 'message_id'):
+        val = ctx.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()[:120]
+    if has_request_context():
+        for header in ('X-WMS-Message-Id', 'X-Wechat-Message-Id', 'X-Arrival-Message-Id'):
+            val = request.headers.get(header)
+            if val and val.strip():
+                return val.strip()[:120]
+    return None

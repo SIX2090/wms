@@ -1,10 +1,7 @@
 """PDF dependency security lock and real attachment parsing compatibility."""
-import ast
-import logging
 import re
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from PIL import Image, UnidentifiedImageError
@@ -17,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def parser():
-    tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8'))
-    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_ai_parse_pdf_bytes')
-    scope = {'app': SimpleNamespace(logger=logging.getLogger('pdf-attachment-test'))}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), 'app/app.py', 'exec'), scope)
-    return scope['_ai_parse_pdf_bytes']
+    from ai.documents.attachments import _ai_parse_pdf_bytes
+    import app as wms
+
+    assert wms._ai_parse_pdf_bytes is _ai_parse_pdf_bytes
+    return _ai_parse_pdf_bytes
 
 
 def test_dependency_pin_includes_all_five_reported_fixes():

@@ -1,8 +1,10 @@
-"""AI-C07 文本单据与微信送货通知。只在解析供应商时读取主数据，返回候选字典。"""
+"""AI-C07 文本单据与微信送货通知。文本解析按需读取供应商或物料档案，不办理单据。"""
 import re
 
 from ai.documents.ocr_fields import _ai_collect_vision_ocr_text, _ai_extract_customer_from_text
-from models import Supplier
+from db import db
+from models import Material, Supplier
+from utils import parse_float_value, round_to_2_decimals
 
 
 def _ai_guess_doc_type_from_text(text):
@@ -156,3 +158,30 @@ def _ai_try_wechat_document_from_vision_json(raw, message=''):
         return None
     extracted['extracted_by'] = 'vision_ocr_text'
     return extracted
+
+
+# AI-C07 旧文本草稿按编码、名称和唯一模糊命中取数，保留 ORM 实体。
+def _ai_parse_material_lines(message):
+    text = (message or '').strip()
+    text = re.sub(r'[，,；;、\n]+', ' ', text)
+    parsed = []
+    seen = set()
+    pattern = re.compile(r'([A-Za-z0-9_\-\u4e00-\u9fff]{2,})\s*(?:数量|qty|x|X|\\*)?\s*([0-9]+(?:\.[0-9]+)?)')
+    for code, qty_text in pattern.findall(text):
+        if code in {'生成', '创建', '新增', '入库', '出库', '领用', '领料', '给', '采购', '做一张', '开一张'}:
+            continue
+        material = Material.query.filter(db.func.lower(Material.code) == code.lower()).first()
+        if not material:
+            material = Material.query.filter(Material.name == code).first()
+        if not material:
+            like = f'%{code}%'
+            matches = Material.query.filter(db.or_(Material.code.ilike(like), Material.name.ilike(like), Material.spec.ilike(like))).limit(2).all()
+            material = matches[0] if len(matches) == 1 else None
+        if not material or material.id in seen:
+            continue
+        quantity = round_to_2_decimals(parse_float_value(qty_text, 0))
+        if quantity <= 0:
+            continue
+        parsed.append((material, quantity))
+        seen.add(material.id)
+    return parsed

@@ -49,7 +49,7 @@ def test_app_handles_images():
 
 def test_app_normalizes_files():
     """_ai_normalize_file_attachments 函数存在"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'documents' / 'attachments.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     assert 'def _ai_normalize_file_attachments(' in content
     assert 'BUG-2026-10-07-009' in content
@@ -57,7 +57,7 @@ def test_app_normalizes_files():
 
 def test_app_parses_excel():
     """_ai_parse_excel_bytes 函数存在"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'documents' / 'attachments.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     assert 'def _ai_parse_excel_bytes(' in content
     assert 'openpyxl' in content
@@ -65,7 +65,7 @@ def test_app_parses_excel():
 
 def test_app_parses_pdf():
     """_ai_parse_pdf_bytes 函数存在"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai' / 'documents' / 'attachments.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     assert 'def _ai_parse_pdf_bytes(' in content
     assert 'pypdf' in content
