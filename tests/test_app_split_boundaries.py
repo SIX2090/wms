@@ -194,3 +194,32 @@ def test_is_inbound_transaction():
         assert classify(kind, 1) is False
     assert classify(None, '-1') is False
     assert classify('unknown', None) is True
+
+
+def test_four_warehouse_ledger_and_dashboard(dashboard_rows):
+    from services.stock_primitives import get_all_warehouses_stock_quantities
+    from services.warehouse_stock_service import apply_stock_delta
+    m = wms.Material.query.filter_by(code='QA19-M').one()
+    warehouses = list(dashboard_rows)
+    for suffix, quantity in [('C', 30), ('D', 40)]:
+        wh = wms.Warehouse(code='QA19-' + suffix, name='QA19仓' + suffix, status='active')
+        wms.db.session.add(wh)
+        wms.db.session.flush()
+        ok, error = apply_stock_delta(m, quantity, transaction_type='in',
+                                      reference_type='qa19_seed', warehouse=wh)
+        assert ok, error
+        warehouses.append(wh)
+    wms.db.session.flush()
+    closing = []
+    for wh in warehouses:
+        _, rows, totals = wms._build_ledger_report({
+            'warehouse_id': wh.id, 'warehouse': wh.name, 'material_id': m.id,
+            'start_date': date.today(), 'include_prices': False})
+        assert totals['count'] == len(rows[1:-1]) == 1
+        assert rows[0]['balance_quantity'] + rows[1]['in_quantity'] - rows[1]['out_quantity'] == totals['amount']
+        assert rows[-1]['balance_quantity'] == totals['amount']
+        stats, _ = wms.build_report_dashboard_context(wh)
+        assert stats['stock_value'] == totals['amount'] * 2
+        closing.append(totals['amount'])
+    assert closing == [10, 20, 30, 40]
+    assert sum(closing) == get_all_warehouses_stock_quantities([m.id])[m.id] == 100

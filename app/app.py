@@ -2285,7 +2285,7 @@ register_pending_documents_routes(app)
 register_unit_supplier_import_routes(app)
 
 
-# no-test:reason=共享文件大小格式化辅助函数（纯展示逻辑），由 backup/wechat_share 路由测试间接覆盖
+# 备份与微信分享路由共用该展示函数，沿用启动时注册的延迟回调。
 from utils import format_file_size
 
 
