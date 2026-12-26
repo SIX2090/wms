@@ -71,7 +71,7 @@ def main():
     Base.metadata.create_all(engine)
 
     root = Path(__file__).resolve().parents[1]
-    tree = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
+    tree = ast.parse((root / 'app/legacy_stock_tables.py').read_text(encoding='utf-8-sig'))
     numbering = ast.parse((root / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig'))
     names = ('generate_order_no', '_generate_order_no_locked', 'generate_sales_order_no',
              '_next_opening_stock_doc_no')

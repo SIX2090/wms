@@ -299,123 +299,13 @@ def _resolve_sqlite_db_path(uri=None, instance_path=None):
 
 
 from legacy_stock_tables import (
+    _next_opening_stock_doc_no,
+    _create_opening_stock_doc_table,
+    _backfill_opening_stock_docs,
     _opening_stock_legacy_unique_index,
     _opening_stock_rebuild_table,
     _location_inventory_rebuild_table,
 )
-
-
-def _next_opening_stock_doc_no(cursor, group_date):
-    """迁移期裸 SQL 取号：QS + YYMM + 至少 4 位序号。
-
-    auto_migrate_database 跑在 sqlite3 连接上，不能走 ORM 的 generate_order_no，
-    这里用同一套编号规则保证与运行期生成的单号风格一致。
-    """
-    ym = group_date.strftime('%y%m') if group_date else datetime.now().strftime('%y%m')
-    prefix = f'QS{ym}'
-    cursor.execute('SELECT doc_no FROM opening_stock_doc WHERE doc_no LIKE ?', (f'{prefix}%',))
-    highest = 0
-    for (value,) in cursor:
-        number = str(value or '')
-        suffix = number[len(prefix):] if number.startswith(prefix) else ''
-        if suffix and suffix.isdecimal():
-            # Do not silently fall back to 0001 when an oversized numeric value
-            # cannot be parsed; abort migration instead of allocating a duplicate.
-            highest = max(highest, int(suffix))
-    return f'{prefix}{highest + 1:04d}'
-
-
-def _create_opening_stock_doc_table(cursor):
-    """建期初库存单据头表 opening_stock_doc + 4 个索引（幂等）。
-
-    ARCH-OS-DOC-01 的建表 DDL 公共实现：``auto_migrate_database()`` Step 1 与
-    启动兜底 ``ensure_opening_stock_doc_table()``（BUG-2026-09-16-006）共用，
-    避免两处表结构各自漂移（R6）。列定义与 ``OpeningStockDoc`` 模型一致。
-    CREATE TABLE/INDEX IF NOT EXISTS，已有表与数据一律不动。
-    """
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS opening_stock_doc (
-            id INTEGER NOT NULL PRIMARY KEY,
-            doc_no VARCHAR(50) NOT NULL UNIQUE,
-            date DATE,
-            warehouse_id INTEGER,
-            status VARCHAR(20) NOT NULL DEFAULT 'active',
-            remark VARCHAR(500),
-            operator_id INTEGER,
-            created_at DATETIME,
-            updated_at DATETIME
-        )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_no ON opening_stock_doc(doc_no)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_date ON opening_stock_doc(date)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_warehouse ON opening_stock_doc(warehouse_id)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_created ON opening_stock_doc(created_at)")
-
-
-def _backfill_opening_stock_docs(cursor):
-    """按 (建账日期, 仓库) 把 doc_id 为空的历史 opening_stock 行归集成单据（幂等）。
-
-    ARCH-OS-DOC-01 Step 5 的公共实现：``auto_migrate_database()`` 与启动兜底
-    ``ensure_opening_stock_doc_table()``（BUG-2026-09-16-006）共用，避免两处
-    回填口径漂移（R6）。用户确认口径：同一天同一仓库的历史记录归成一张单；
-    同一天不同仓库各自一张（单据头有 warehouse_id，"一个仓库一张单"更符合
-    直觉）。缺日期或非标准日期留待人工核对，doc_id 保持为空。
-    只加"归属"，不改任何 quantity/price/amount，Material.stock 不变。
-
-    前提：opening_stock 表存在且有 doc_id 列、opening_stock_doc 表存在。
-    返回本次新建的单据数；没有待归单行时返回 0。
-    """
-    cursor.execute(
-        "SELECT date, warehouse_id FROM opening_stock "
-        "WHERE doc_id IS NULL AND date IS NOT NULL "
-        "GROUP BY date, warehouse_id ORDER BY date ASC, warehouse_id ASC"
-    )
-    groups = cursor.fetchall()
-    if not groups:
-        return 0
-    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    backfilled = 0
-    invalid_groups = 0
-    for grp_date, grp_wh in groups:
-        # 回写按原始日期精确匹配。仅给可原样匹配的日期取号，避免每次重试新增空单。
-        try:
-            grp_date_obj = datetime.strptime(str(grp_date), '%Y-%m-%d').date()
-        except (ValueError, TypeError):
-            invalid_groups += 1
-            continue
-        if str(grp_date) != grp_date_obj.isoformat():
-            invalid_groups += 1
-            continue
-        doc_no = _next_opening_stock_doc_no(cursor, grp_date_obj)
-        cursor.execute(
-            "INSERT INTO opening_stock_doc "
-            "(doc_no, date, warehouse_id, status, remark, operator_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, 'active', ?, NULL, ?, ?)",
-            (
-                doc_no, grp_date_obj.isoformat(), grp_wh,
-                f'历史期初库存（按建账日期 {grp_date_obj.isoformat()} 自动归集）',
-                now, now,
-            ),
-        )
-        doc_id = cursor.lastrowid
-        if grp_wh is None:
-            cursor.execute(
-                "UPDATE opening_stock SET doc_id = ? "
-                "WHERE doc_id IS NULL AND date = ? AND warehouse_id IS NULL",
-                (doc_id, grp_date_obj.isoformat()),
-            )
-        else:
-            cursor.execute(
-                "UPDATE opening_stock SET doc_id = ? "
-                "WHERE doc_id IS NULL AND date = ? AND warehouse_id = ?",
-                (doc_id, grp_date_obj.isoformat(), grp_wh),
-            )
-        backfilled += 1
-    if invalid_groups:
-        logging.getLogger(__name__).warning(
-            '[DB] %s 组期初日期格式异常，已保留原始明细，未自动归单，请人工核对', invalid_groups)
-    return backfilled
-
 
 # ARCH-LEGACY-MIGRATE-01（2026-12-15）：历史 1,332 行启动迁移函数已原样迁入
 # app/legacy_migrate.py（冻结不再新增列，新结构统一走 scripts/upgrade_schema.py）。
