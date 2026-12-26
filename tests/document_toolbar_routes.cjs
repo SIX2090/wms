@@ -1,5 +1,5 @@
 'use strict';
-// Compare Flask's registered endpoints to the two shipped browser controllers.
+// Compare Flask's registered endpoints to the toolbar, sheet and workspace controllers.
 // No service is started here. A synthetic number replaces each dynamic id.
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -11,6 +11,13 @@ const registry = app.slice(app.indexOf('const WMS_ACTION_MODULES ='), app.indexO
 const ctx = {window:{location:{}}};
 vm.runInNewContext(registry + '\nthis.modules = WMS_ACTION_MODULES;', ctx);
 const browse = new vm.Script(read('document-browse.js'));
+const sheet = {dataset:{}};
+const workspace = {URL, location:new URL('https://fixture.invalid/'), document:{
+    addEventListener(){}, getElementById:id => id === 'wmsDocumentPage' ? sheet : null
+}};
+workspace.window = workspace;
+vm.runInNewContext(read('document-workspace.js'), workspace);
+const {match, keepsMenu} = workspace.WmsWorkspace;
 const sheets = {
     adjustment:'adjustment_detail adjustment_add_page', bom:'bom_detail bom_add_page',
     after_sale_out:'after_sale_out_detail after_sale_out_edit_page after_sale_out_add_page',
@@ -27,6 +34,13 @@ const sheets = {
 };
 const owner = new Map(Object.entries(sheets).flatMap(([k,v])=>v.split(' ').map(name=>[name,k])));
 const delegated = new Set(['subcontract_list','subcontract_issue_list','subcontract_receive_list']);
+// A shared in/out URL must retain only the currently mounted business type.
+const menus = {
+    in_order: {'采购入库':'/in_order?type=purchase_in','产品入库':'/in_order?type=product_in',
+        '其他入库':'/other_in_order','销售退货入库':'/in_order?type=sales_return'},
+    out_order: {'领料单':'/out_order?type=requisition','销售出库':'/sales/outbound_selection',
+        '其他出库':'/other_out_order','采购退货出库':'/out_order?type=purchase_return'},
+};
 function probe(address,hasForm) {
     const box = {URL,URLSearchParams, location:new URL(address,'https://fixture.invalid'),
         WMS_ACTION_MODULES:ctx.modules, addEventListener(){}, document:{
@@ -45,6 +59,18 @@ for (const [rule, endpoint] of cases) {
     const matched = Object.keys(ctx.modules).filter(key=>ctx.modules[key].match.test(url));
     const mod = ctx.getWmsActionModule()?.key || '';
     const expected = owner.get(endpoint) || '';
+    const key = delegated.has(endpoint) ? endpoint.slice(0,-5) : expected;
+    if (key) {
+        const address = delegated.has(endpoint) ? url+'?mode=new' : url;
+        const embedded = address + (address.includes('?') ? '&' : '?') + 'embedded=1';
+        for (const target of [address,embedded]) {
+            const resolved = match(target);
+            if (resolved !== key) problems.push(['workspace',target,key,resolved]);
+        }
+        for (const suffix of ['/print','/export','?download=1','?export=1']) {
+            if (match(url+suffix)) problems.push(['workspace child',url+suffix]);
+        }
+    }
     const actual = probe(url+'?embedded=1',Boolean(expected));
     if (actual !== expected || probe(url,Boolean(expected)) !== expected) problems.push(['sheet',rule,expected,actual]);
     if (expected && (probe(url,false) || probe(url+'?embedded=1',false))) problems.push(['no form',rule]);
@@ -73,4 +99,22 @@ for (const [rule, endpoint] of cases) {
     report.push([rule,endpoint,mod,expected,actual,modes]);
 }
 for(const name of [...owner.keys(),...delegated]) if(!seen.has(name)) problems.push(['missing endpoint',name]);
+const paths = new Set(cases.map(([rule])=>rule));
+for (const key of Object.keys(sheets)) {
+    const list = {sales_quote:'/sales/quotes',sales_shipment:'/sales/shipments'}[key] || '/'+key;
+    const choices = menus[key] || {'':list};
+    workspace.WmsDocumentBrowse = {key};
+    for (const [kind, target] of Object.entries(choices)) {
+        sheet.dataset.kind = kind;
+        const aliases = key === 'opening_stock' ? [target,'/opening_stock/list'] : [target];
+        for (const url of aliases) {
+            if (!paths.has(url.split('?')[0]) || !keepsMenu(url)) problems.push(['menu',key,kind,url]);
+            const filtered = url + (url.includes('?') ? '&' : '?') + 'warehouse_id=37';
+            if (keepsMenu(filtered)) problems.push(['filtered menu',key,kind,filtered]);
+        }
+        for (const other of Object.values(choices)) {
+            if (other !== target && keepsMenu(other)) problems.push(['wrong business',kind,other]);
+        }
+    }
+}
 process.stdout.write(JSON.stringify({problems, report}));
