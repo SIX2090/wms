@@ -16474,13 +16474,10 @@ from services.purchase_execution import _purchase_completed_receipts_subquery
 from services.purchase_order_execution_report import (
     _PURCHASE_EXECUTION_SORT_MAP,
     _build_material_purchase_report as _service_build_material_purchase_report,
-    _build_material_purchase_summary_report as _service_build_material_purchase_summary_report,
     _build_purchase_order_execution_report as _service_build_purchase_order_execution_report,
-    _build_purchase_price_analysis_report as _service_build_purchase_price_analysis_report,
     _build_purchase_price_report as _service_build_purchase_price_report,
     _build_purchase_summary_row,
     _build_supplier_purchase_report as _service_build_supplier_purchase_report,
-    _build_supplier_purchase_summary_report as _service_build_supplier_purchase_summary_report,
     _collect_purchase_order_execution_rows as _service_collect_purchase_order_execution_rows,
     _purchase_commitment_posted,
     _purchase_execution_row,
@@ -16491,19 +16488,6 @@ from services.purchase_order_execution_report import (
 def _collect_purchase_order_execution_rows(filters):
     return _service_collect_purchase_order_execution_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
-
-def _build_supplier_purchase_summary_report(filters, exec_rows=None):
-    return _service_build_supplier_purchase_summary_report(
-        filters, exec_rows=exec_rows, row_limit=REPORT_ROW_LIMIT
-    )
-
-
-def _build_material_purchase_summary_report(filters):
-    return _service_build_material_purchase_summary_report(filters, row_limit=REPORT_ROW_LIMIT)
-
-
-def _build_purchase_price_analysis_report(filters):
-    return _service_build_purchase_price_analysis_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _build_inventory_report(filters):
     return _service_build_inventory_report(
@@ -16526,22 +16510,12 @@ def _build_purchase_in_detail_report(filters):
 from services.supplier_reconciliation_report import (
     _build_actual_purchase_in_by_material_report as _build_actual_purchase_in_by_material_report_service,
     _build_actual_purchase_in_by_supplier_report as _build_actual_purchase_in_by_supplier_report_service,
-    _build_actual_purchase_in_report as _build_actual_purchase_in_report_service,
     _build_supplier_reconciliation_report as _build_supplier_reconciliation_report_service,
-    _purchase_statement_lines as _purchase_statement_lines_service,
 )
-
-
-def _purchase_statement_lines(filters):
-    return _purchase_statement_lines_service(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_supplier_reconciliation_report(filters):
     return _build_supplier_reconciliation_report_service(filters, row_limit=REPORT_ROW_LIMIT)
-
-
-def _build_actual_purchase_in_report(filters, group_by):
-    return _build_actual_purchase_in_report_service(filters, group_by, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_actual_purchase_in_by_supplier_report(filters):
@@ -16568,14 +16542,9 @@ def _build_customer_reconciliation_report(filters):
 
 
 from services.all_outbound_report import (
-    _all_outbound_rows as _all_outbound_rows_service,
     _append_all_outbound_row,
     _build_all_outbound_detail_report as _build_all_outbound_detail_report_service,
 )
-
-
-def _all_outbound_rows(filters):
-    return _all_outbound_rows_service(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_all_outbound_detail_report(filters):
@@ -16649,12 +16618,7 @@ from services.subcontract_report import (
 
 from services.subcontract_fee_report import (
     _build_subcontract_fee_reconciliation_report as _service_build_subcontract_fee_reconciliation_report,
-    _subcontract_fee_rows as _service_subcontract_fee_rows,
 )
-
-
-def _subcontract_fee_rows(filters):
-    return _service_subcontract_fee_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_subcontract_fee_reconciliation_report(filters):
