@@ -95,6 +95,18 @@ def main():
         assert {u.username for u in w.User.query.all()} == {'browser-a', 'browser-b'}
         assert w.app.config['WTF_CSRF_ENABLED']
         w.ensure_default_system_settings(); w.db.session.commit()
+        if root.name == 'extended-workspace':
+            # 只在专项私有库提供真实关联来源。测试不发起快递预约。
+            from datetime import date
+            from models.documents import SalesShipment, ShipmentNote
+            shipment = SalesShipment(
+                request_key='b' * 32, shipped_on=date.today(), carrier='跨越速运',
+                origin='合成甲仓', payment='到付', signed=False, remark='合成发货',
+                operator_id=w.User.query.filter_by(username='browser-a').one().id,
+                notes=[ShipmentNote(number='SYN-DELIVERY-1', customer='合成客户',
+                                    destination='合成收货地', phone='00000000000')])
+            w.db.session.add_all([shipment, w.Contract(contract_no='SYN-PROJECT-1', project_name='合成工程')])
+            w.db.session.commit()
         if root.name == 'workspace':
             from datetime import date
             session = w.db.session
