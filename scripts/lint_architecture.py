@@ -47,6 +47,20 @@ SHEET_MANAGED_FILES = [
     TPL_DIR / "after_sale_out_detail.html",
     TPL_DIR / "adjustment_add.html",
     APP_DIR / "static" / "js" / "pages" / "opening-stock.js",
+    APP_DIR / "static" / "js" / "app.js",
+    APP_DIR / "static" / "js" / "excel-import-export.js",
+    APP_DIR / "static" / "js" / "pages" / "after-sale-out-list.js",
+    APP_DIR / "static" / "js" / "pages" / "in-order-list.js",
+    APP_DIR / "static" / "js" / "pages" / "out-order-list.js",
+    TPL_DIR / "adjustment.html",
+    TPL_DIR / "base.html",
+    TPL_DIR / "check.html",
+    TPL_DIR / "opening_stock_list.html",
+    TPL_DIR / "purchase_order.html",
+    TPL_DIR / "purchase_request.html",
+    TPL_DIR / "requisition.html",
+    TPL_DIR / "sales_order.html",
+    TPL_DIR / "transfer.html",
 ]
 
 

@@ -350,7 +350,7 @@
                             onSuccess: function(d) {
                                 if (d && d.status === 'success') {
                                     showToast(d.msg || '复制成功', 'success');
-                                    setTimeout(function() { window.location.href = '/sales/' + d.id + '/edit'; }, 500);
+                                    (globalThis.WmsSheet?.timeout || setTimeout)(function() { window.location.href = '/sales/' + d.id + '/edit'; }, 500);
                                 } else { showToast((d && d.msg) || '复制失败', 'danger', 3600); }
                             } },
             deleteOne:   { url: '/sales/{id}/delete', confirm: '确定删除该销售订单？此操作不可恢复。' },
@@ -387,7 +387,7 @@ async function submitImportForm() {
         if (result && result.status === 'success') {
             refreshing = true;
             showToast(result.msg || '导入成功', 'success', 3600);
-            setTimeout(() => location.reload(), 900);
+            (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 900);
         } else {
             showToast((result && result.msg) || '导入失败', 'danger', 5000);
         }

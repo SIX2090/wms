@@ -199,7 +199,7 @@ $(document).ready(function() {
                 return;
             }
             showToast('已复制，请从列表核对新草稿。', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
         } catch (error) {
             showToast('复制失败：' + error.message, 'danger', 3600);
         } finally {
@@ -224,7 +224,7 @@ $(document).ready(function() {
             var res = await WMS.api.postRaw('/transfer/' + id + '/revert');
             if (res.status === 'success') {
                 showToast(res.msg || '反提交成功', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 navigating = true;
             } else {
                 showToast(res.msg || '反提交失败', 'danger', 3600);
@@ -286,7 +286,7 @@ async function submitDocumentImport(formId, fileId) {
             if (res.status === 'success') {
                 refreshing = true;
                 showToast(res.msg || '导入成功', 'success', 3600);
-                setTimeout(function(){ location.reload(); }, 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
             } else {
                 showToast(res.msg || '导入失败', 'danger', 5000);
             }
@@ -304,7 +304,7 @@ async function submitDocumentImport(formId, fileId) {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(function(){ location.reload(); }, 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }

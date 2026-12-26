@@ -2119,7 +2119,12 @@ function showImportModalForModule(module) {
             if (res && res.status === 'success') {
                 showToast(res.msg || '导入成功', 'success');
                 modal.hide();
-                setTimeout(function() { location.reload(); }, 800);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 800);
+                // app.js survives sheet turns. Keep the lock only for this import and its pending refresh.
+                globalThis.WmsSheet?.signal?.addEventListener('abort', function() {
+                    showImportModalForModule.busy = false;
+                    modalEl.remove();
+                }, {once:true});
                 succeeded = true;
             } else {
                 showToast((res && res.msg) || '导入失败', 'danger', 4200);

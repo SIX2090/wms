@@ -310,7 +310,7 @@ async function submitImportForm() {
             if (data.status === 'success') {
                 refreshing = true;
                 showToast(data.msg || '导入成功', 'success', 3600);
-                setTimeout(() => location.reload(), 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 900);
             } else {
                 showToast(data.msg || '导入失败', 'danger', 5000);
             }
@@ -328,7 +328,7 @@ async function submitImportForm() {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(() => location.reload(), 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }
@@ -369,7 +369,7 @@ function deletePurchaseOrder(id) {
         .then(data => {
             if (data.status === 'success') {
                 showToast(data.msg || '删除成功', 'success');
-                setTimeout(function() { location.reload(); }, 500);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 500);
             } else {
                 showToast(data.msg || '删除失败', 'danger', 3600);
             }
@@ -385,7 +385,7 @@ function copyPurchaseOrder(id) {
         .then(data => {
             if (data.status === 'success') {
                 showToast(data.msg || '复制成功', 'success');
-                setTimeout(function() {
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                     window.location.href = data.redirect_url || ('/purchase_order/' + data.id + '/edit');
                 }, 500);
             } else {
@@ -408,7 +408,7 @@ function batchDeletePurchaseOrders() {
         .then(data => {
             if (data.status === 'success') {
                 showToast(data.msg || '删除成功', 'success');
-                setTimeout(function() { location.reload(); }, 500);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function() { location.reload(); }, 500);
             } else {
                 showToast(data.msg || '删除失败', 'danger', 5000);
             }

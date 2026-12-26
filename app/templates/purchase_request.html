@@ -260,7 +260,7 @@ async function submitPurchaseRequestImport() {
             if (data.status === 'success') {
                 refreshing = true;
                 showToast(data.msg || '导入成功', 'success', 3600);
-                setTimeout(function(){ location.reload(); }, 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
             } else {
                 showToast(data.msg || '导入失败', 'danger', 5000);
             }
@@ -278,7 +278,7 @@ async function submitPurchaseRequestImport() {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(function(){ location.reload(); }, 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }
@@ -305,7 +305,7 @@ async function approveOrder(id) {
     .then(data => {
         if (data.status === 'success') {
             showToast('采购申请已审批通过，正在刷新列表…', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
         } else {
             showToast('操作失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
         }
@@ -320,7 +320,7 @@ function rejectOrder(id) {
         .then(data => {
             if (data.status === 'success') {
                 showToast('采购申请已驳回，正在刷新列表…', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
             } else {
                 showToast('操作失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
             }
@@ -340,7 +340,7 @@ async function revertOrder(id) {
     .then(data => {
         if (data.status === 'success') {
             showToast(data.msg || '反审成功，正在刷新列表…', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
         } else {
             showToast('反审失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
         }
@@ -358,7 +358,7 @@ async function completeOrder(id, button) {
         .then(data => {
             if (data.status === 'success') {
                 showToast('采购申请已完成，正在刷新列表…', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
             } else {
                 showToast('操作失败：' + data.msg, 'danger', 3600);
             }
@@ -374,7 +374,7 @@ async function deleteOrder(id) {
     .then(data => {
         if (data.status === 'success') {
             showToast('采购申请已删除，正在刷新列表…', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
         } else {
             showToast('删除失败：' + (data.msg || '服务器返回无效结果'), 'danger', 3600);
         }
@@ -403,10 +403,10 @@ async function batchDelete() {
 
     if (successCount > 0 && failedMessages.length === 0) {
         showToast(`已删除 ${successCount} 条采购申请，正在刷新列表…`, 'success');
-        setTimeout(function(){ location.reload(); }, 650);
+        (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
     } else if (successCount > 0) {
         showToast(`已删除 ${successCount} 条，${failedMessages.length} 条失败：${failedMessages[0]}`, 'warning', 4200);
-        setTimeout(function(){ location.reload(); }, 1200);
+        (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 1200);
     } else {
         showToast('删除失败：' + failedMessages[0], 'danger', 4200);
     }

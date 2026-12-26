@@ -385,7 +385,7 @@ class ExcelImportExport {
                 await this.options.onImportSuccess(res);
             } else if (!review) {
                 navigationPending = true;
-                setTimeout(() => location.reload(), 800);
+                (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 800);
             }
         } catch (error) {
             if (this.importCommitted) {

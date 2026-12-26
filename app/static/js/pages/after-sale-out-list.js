@@ -94,7 +94,7 @@ async function submitDocumentImport(formId, fileId) {
             if (data.status === 'success') {
                 refreshing = true;
                 showToast(data.msg || '导入成功', 'success', 3600);
-                setTimeout(function(){ location.reload(); }, 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
             } else {
                 showToast(data.msg || '导入失败', 'danger', 5000);
             }
@@ -112,7 +112,7 @@ async function submitDocumentImport(formId, fileId) {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(function(){ location.reload(); }, 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }

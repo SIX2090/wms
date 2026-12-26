@@ -232,7 +232,7 @@ function batchInOrderAction(url, emptyMessage, confirmMessage) {
                     var hasSkipped = Array.isArray(data.skipped) && data.skipped.length > 0;
                     var isPartial = hasConflicts || hasSkipped;
                     showToast(data.msg || '操作成功', isPartial ? 'warning' : 'success', isPartial ? 5000 : undefined);
-                    setTimeout(function(){ location.reload(); }, isPartial ? 2200 : 650);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, isPartial ? 2200 : 650);
                 } else {
                     showToast(data.msg || '操作失败', 'danger', 5000);
                 }
@@ -263,7 +263,7 @@ async function submitDocumentImport(formId, fileId) {
             if (data.status === 'success') {
                 refreshing = true;
                 showToast(data.msg || '导入成功', 'success', 3600);
-                setTimeout(function(){ location.reload(); }, 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
             } else {
                 showToast(data.msg || '导入失败', 'danger', 5000);
             }
@@ -281,7 +281,7 @@ async function submitDocumentImport(formId, fileId) {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(function(){ location.reload(); }, 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }
@@ -309,7 +309,7 @@ function copyInOrder(id, btn) {
             .then(function(data) {
                 if (data.status === 'success') {
                     showToast(data.msg || '复制成功', 'success');
-                    setTimeout(function() {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         window.location.href = data.redirect_url || ('/in_order/' + data.id);
                     }, 500);
                 } else {
