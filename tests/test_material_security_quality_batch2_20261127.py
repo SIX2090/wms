@@ -113,8 +113,13 @@ def test_merge_material_syncs_primary_image_and_redundant_fields_ast():
     merge_src = _extract_func_source(APP_PY, "merge_material_duplicates")
     assert "from utils import sync_material_primary_image" in merge_src
     assert "sync_material_primary_image(target)" in merge_src
-    assert "name == 'purchase_request_item'" in merge_src
-    assert "update_values['material_code'] = target.code" in merge_src
+    assert "update_values = _merge_reference_values(name, tbl, target)" in merge_src
+    reference_src = _extract_func_source(
+        ROOT / "app" / "services" / "material_merge_preview.py", "_merge_reference_values")
+    assert "name == 'purchase_request_item'" in reference_src
+    assert "update_values['material_code'] = target.code" in reference_src
+    assert "update_values['material_name'] = target.name" in reference_src
+    assert "update_values['spec'] = target.spec" in reference_src
     assert "bom_tbl.c.product_code == source.code" in merge_src
     assert "bom: 'BOM清单'" in MERGE_JS.read_text(encoding="utf-8")
 

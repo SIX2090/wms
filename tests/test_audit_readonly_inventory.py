@@ -41,7 +41,17 @@ def _helpers(tmp_path, uri):
                  '__file__': str(app_dir / 'app.py'), '__name__': 'isolated_migrations',
                  'app': app, '_env_flag': lambda *args: False,
                  'startup_db_upgrade_disabled': lambda: False}
-    wanted = set(HELPERS) | {'_resolve_sqlite_db_path'}
+    # Bind the real startup delegates and template inputs without starting Flask.
+    from sqlite_startup import _backfill_single_warehouse, _sync_default_print_templates
+
+    namespace.update(_backfill_single_warehouse=_backfill_single_warehouse,
+                     _sync_default_print_templates=_sync_default_print_templates)
+    for node in APP_TREE.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            key = node.targets[0].id
+            if key in {'DEFAULT_IN_ORDER_HTML_TEMPLATE', 'DEFAULT_OUT_ORDER_HTML_TEMPLATE'}:
+                namespace[key] = ast.literal_eval(node.value)
+    wanted = set(HELPERS) | {'_resolve_sqlite_db_path', '_ensure_builtin_excel_template_file'}
     for tree in (APP_TREE, LEGACY_MIGRATE_TREE):
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name in wanted:

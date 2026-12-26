@@ -57,7 +57,9 @@ def sales_audit_component():
         node for node in ast.parse(detail_source.read_text(encoding='utf-8-sig')).body
         if isinstance(node, ast.FunctionDef) and node.name == '_sales_returned_quantity_by_source_item'
     )
-    scope = dict(globals(), app=app, REPORT_ROW_LIMIT=50000)
+    from services.print_report_values import visible_report_data
+
+    scope = dict(globals(), app=app, REPORT_ROW_LIMIT=50000, visible_report_data=visible_report_data)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
     scope.update(
         SQL_PAGED_REPORT_BUILDERS={}, _OUT_DETAIL_REPORT_TYPES=(),

@@ -47,7 +47,11 @@ def test_add_task():
     assert tasks[0]['action_url'] == cards[0]['url'] == '/alert'
     assert 'P1' in cards[0]['meta'] and '库存预警' in cards[0]['meta']
 
-    scored = _capture_helper(wms._ai_task_list_response, 'add_task', tasks=tasks)
+    from ai.analysis.task_list import _build_task_list
+
+    assert '_build_task_list' in wms._ai_task_list_response.__code__.co_names
+    assert wms._build_task_list is _build_task_list
+    scored = _capture_helper(_build_task_list, 'add_task', tasks=tasks)
     scored(90, '销售', '发货复核', '待办', '检查', None, None, '人工确认')
     assert tasks[1]['priority'] == 'P0' and tasks[1]['url'] == '#'
 
