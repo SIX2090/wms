@@ -321,3 +321,15 @@ def _ai_master_data_import_response(message, context=None, force=False):
             {'label': '导入后体检', 'url': '#', 'prompt': '基础资料修复清单'},
         ],
     )
+
+
+def _ai_master_data_insights_response(message, context=None):
+    for handler in (
+        _ai_master_data_health_response,
+        _ai_master_data_fix_list_response,
+        _ai_master_data_import_response,
+    ):
+        response = handler(message, context)
+        if response:
+            return response
+    return None

@@ -4635,50 +4635,7 @@ def _ai_stage4_deep_analysis_response(message, context=None, force=False):
     )
     return _ai_json_response(reply, [], actions[:4])
 
-def _ai_today_summary():
-    # AI_FIX_TASK: AI-C02-FIX-DAILY-SUMMARY-20261129-001
-    today = date.today()
-    dates = {'date_start': today.isoformat(), 'date_end': today.isoformat()}
-    warehouse, _warehouse_error = resolve_request_warehouse({})
-    role = getattr(current_user, 'role', None)
-    documents = [
-        ('今日入库单', '/in_order', InOrder.query.filter_by(date=today), InOrder.warehouse),
-        ('今日售后出库', url_for('after_sale_out_list'), AfterSaleOutOrder.query.filter_by(date=today), None),
-        ('今日调拨', url_for('transfer_list'), TransferOrder.query.filter_by(date=today), None),
-        ('今日盘点', url_for('check_list'), InventoryCheck.query.filter_by(date=today), InventoryCheck.warehouse),
-    ]
-    if role in ('admin', 'warehouse', 'finance', 'purchase', 'production', 'sales'):
-        documents.insert(1, ('今日领料单', '/out_order',
-                             OutOrder.query.filter(OutOrder.date == today, OutOrder.requisition_filter()),
-                             OutOrder.warehouse))
-
-    cards = []
-    for title, path, query, warehouse_column in documents:
-        params = dict(dates)
-        if warehouse_column is not None and warehouse is None:
-            meta = '请选择仓库'
-        else:
-            if warehouse_column is not None:
-                query = query.filter(_warehouse_document_match_clause(warehouse_column, warehouse))
-                params['warehouse_id'] = warehouse.id
-            meta = f'{query.count()} 张'
-        cards.append(_ai_card(title, meta, f'{path}?{urlencode(params)}'))
-
-    pending_count = sum(config['model'].query.filter(config['model'].status.in_(config['status'])).count()
-                        for config in PENDING_DOCUMENT_MODULES)
-    cards.append(_ai_card('待处理单据', f'{pending_count} 张', url_for('pending_documents')))
-    if role in ('admin', 'warehouse'):
-        negative_count = Material.query.filter(Material.stock < 0).count()
-        cards.append(_ai_card('负库存', f'{negative_count} 项',
-                              url_for('material_list', stock_filter='negative', status='all')))
-        if inventory_alert_enabled():
-            low_count = Material.query.filter(_material_low_stock_filter()).count()
-            cards.append(_ai_card('低库存', f'{low_count} 项',
-                                  url_for('material_list', stock_filter='low', status='all')))
-
-    warehouse_scope = f'入库、领料和盘点按「{warehouse.name}」统计。' if warehouse else ''
-    summary = '，'.join(f"{card['title']} {card['meta']}" for card in cards)
-    return f'今天业务概况。{warehouse_scope}{summary}。', cards
+from ai.analysis.task_list import _ai_pending_document_cards, _ai_pending_document_count, _ai_today_summary
 
 from ai.daily_movements import (
     _ai_today_received_materials,
@@ -5260,46 +5217,7 @@ from ai.reply_cards import (
     _ai_high_risk_denied_response,
 )
 
-def _ai_knowledge_response(message, context=None, force=False):
-    if not force and not is_knowledge_question(message):
-        return None
-    if not _ai_capability_allowed('knowledge_base'):
-        return _ai_permission_denied_response('knowledge_base')
-    entries = search_knowledge_entries(message, limit=4)
-    if not entries:
-        return None
-
-    lines = ['**WMS知识库命中**']
-    cards = []
-    actions = []
-    seen_endpoints = set()
-    for index, entry in enumerate(entries, 1):
-        try:
-            page_url = url_for(entry.page_endpoint)
-        except Exception:
-            page_url = ''
-        lines.extend([
-            f'{index}. **{entry.title}**',
-            f'- 操作说明：{entry.summary}',
-            f'- 业务规则：{entry.rule}',
-            f'- 页面入口：{entry.page_label}',
-            f'- 边界：{entry.data_boundary}',
-        ])
-        cards.append({
-            'title': entry.title,
-            'meta': f'{entry.page_label}；{entry.rule}',
-            'url': page_url,
-        })
-        if page_url and entry.page_endpoint not in seen_endpoints:
-            actions.append({'label': entry.page_label, 'url': page_url})
-            seen_endpoints.add(entry.page_endpoint)
-
-    lines.append(_ai_data_source_footer(
-        'AI知识库',
-        '页面操作、状态规则、SOP和报表口径；不包含实时库存数量或单据余额',
-        ['ai.knowledge.AI_KNOWLEDGE_BASE'],
-    ))
-    return _ai_json_response('\n'.join(lines), cards, actions[:4])
+from ai.analysis.usage_help import _ai_knowledge_response
 
 def _ai_model_status_text():
     if _ai_llm_configured():
@@ -6594,29 +6512,7 @@ def _ai_record_document_attempt(job, source, status, matched=None, unmatched=Non
     db.session.commit()
     return attempt
 
-def _ai_update_document_job(job_id, status, **values):
-    if not job_id:
-        return
-    job = db.session.get(AIDocumentJob, job_id)
-    if not job:
-        return
-    job.status = (status or job.status)[:30]
-    job.updated_at = datetime.now()
-    if status in ('draft_created', 'failed', 'cancelled'):
-        job.completed_at = datetime.now()
-    for field in (
-        'confirmation_token',
-        'generated_document_type',
-        'generated_document_id',
-        'generated_document_no',
-        'error_message',
-    ):
-        if field in values:
-            value = values.get(field)
-            if isinstance(value, str):
-                value = value[:500] if field == 'error_message' else value[:100]
-            setattr(job, field, value)
-    db.session.commit()
+from ai.documents.field_confirmations import _ai_update_document_job
 
 def _ai_mark_document_job_draft_created(job_id, doc_type, draft):
     generated_type, generated_id, generated_no = _ai_generated_document_ref(doc_type, draft)
@@ -7476,39 +7372,6 @@ def _ai_stock_query_response(message, context=None):
     return _ai_json_response(reply_text, actions=actions)
 
 
-def _ai_pending_document_cards(limit=6):
-    rows = []
-    modules = globals().get('PENDING_DOCUMENT_MODULES') or []
-    for config in modules:
-        model = config.get('model')
-        statuses = tuple(config.get('status') or ())
-        if not model or not statuses:
-            continue
-        date_field = getattr(model, config.get('date'), None)
-        order_by = date_field.desc() if date_field is not None else model.id.desc()
-        for item in model.query.filter(model.status.in_(statuses)).order_by(order_by, model.id.desc()).limit(3).all():
-            number = _document_nav_value(item, config.get('number'))
-            title = f'{config.get("label") or "单据"} {number or item.id}'
-            meta_parts = [
-                _pending_status_label(config, item) if '_pending_status_label' in globals() else getattr(item, 'status', ''),
-                _pending_action_label(config, item) if '_pending_action_label' in globals() else '',
-                _format_document_nav_date(_document_nav_value(item, config.get('date'))) if '_format_document_nav_date' in globals() else '',
-                config.get('title')(item) if callable(config.get('title')) else '',
-            ]
-            endpoint = config.get('detail_endpoint')
-            rows.append({
-                'title': title,
-                'meta': '；'.join(str(part) for part in meta_parts if part),
-                'url': url_for(endpoint, id=item.id) if endpoint else '',
-                'date_value': _document_nav_value(item, config.get('date')) or date.min,
-                'id_value': item.id,
-            })
-    rows.sort(key=lambda row: (row.get('date_value') or date.min, row.get('id_value') or 0), reverse=True)
-    for row in rows:
-        row.pop('date_value', None)
-        row.pop('id_value', None)
-    return rows[:limit]
-
 def _ai_exception_workbench_response(message, context=None, force=False):
     if not force and not _ai_is_exception_workbench_question(message):
         return None
@@ -7551,7 +7414,7 @@ def _ai_exception_workbench_response(message, context=None, force=False):
 
     pending_cards = _ai_pending_document_cards(limit=6)
     pending_count = 0
-    for config in globals().get('PENDING_DOCUMENT_MODULES') or []:
+    for config in PENDING_DOCUMENT_MODULES or []:
         model = config.get('model')
         statuses = tuple(config.get('status') or ())
         if model and statuses:
@@ -7850,26 +7713,7 @@ from ai.analysis.supplier_followup import (
     _ai_supplier_followup_response,
 )
 
-def _ai_supplier_profile_response(message, context=None, force=False):
-    if not force and not _ai_is_supplier_profile_question(message):
-        return None
-    if not _ai_capability_allowed('purchase_insights'):
-        return _ai_permission_denied_response('purchase_insights')
-
-    supplier = _ai_supplier_from_message(message) or _ai_top_supplier_by_recent_purchase()
-    if not supplier:
-        return _ai_json_response(
-            '还没有找到可分析的供应商。你可以输入“供应商画像 供应商名称”，或先在供应商档案、采购订单、采购入库中维护数据。',
-            [],
-            [
-                {'label': '供应商档案', 'url': url_for('supplier_list')},
-                {'label': '采购订单', 'url': url_for('purchase_order_list')},
-            ],
-        )
-
-    from ai.analysis.supplier_profile import build_supplier_profile
-    return _ai_json_response(*build_supplier_profile(supplier, prices_visible=_ai_report_prices_visible))
-
+from ai.analysis.supplier_followup import _ai_supplier_profile_response
 
 from ai.analysis.master_data_answers import (
     _ai_duplicate_group_count,
@@ -8086,9 +7930,9 @@ def _ai_product_suggestion_response(message, context=None, force=False):
     negative_count = Material.query.filter(Material.stock < 0).count()
     pending_count = sum(
         config['model'].query.filter(config['model'].status.in_(config['status'])).count()
-        for config in (globals().get('PENDING_DOCUMENT_MODULES') or [])
+        for config in (PENDING_DOCUMENT_MODULES or [])
     )
-    report_count = len(globals().get('REPORT_DEFINITIONS') or {})
+    report_count = len(REPORT_DEFINITIONS or {})
     ai_ready = _ai_llm_configured()
     vision_ready = ai_ready and _ai_llm_vision_enabled()
     purchase_summary = build_purchase_order_todo_summary()
@@ -8186,7 +8030,7 @@ def _ai_benchmark_roadmap_response(message, context=None, force=False):
     vision_ready = ai_ready and _ai_llm_vision_enabled()
     low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
     purchase_summary = build_purchase_order_todo_summary()
-    report_count = len(globals().get('REPORT_DEFINITIONS') or {})
+    report_count = len(REPORT_DEFINITIONS or {})
     skill_titles = [skill.get('title') for skill in AI_LOCAL_SKILLS if skill.get('title')]
     has_agent = any('Agent' in title or '巡检' in title for title in skill_titles)
     has_purchase_ai = any('采购' in title for title in skill_titles)
@@ -8276,222 +8120,18 @@ def _ai_benchmark_roadmap_response(message, context=None, force=False):
 
 from ai.task_labels import _ai_task_priority_label
 
+from ai.analysis.task_list import _build_task_list
+
+
 def _ai_task_list_response(message, context=None, force=False):
     if not force and not _ai_is_task_list_question(message):
         return None
     if not _ai_capability_allowed('admin_insights'):
         return _ai_permission_denied_response('admin_insights')
 
-    today_value = date.today()
-    tasks = []
-
-    def add_task(score, module, title, basis, action, url=None, prompt=None, owner='人工确认'):
-        tasks.append({
-            'score': score,
-            'priority': _ai_task_priority_label(score),
-            'module': module,
-            'title': title,
-            'basis': basis,
-            'action': action,
-            'url': url or '#',
-            'prompt': prompt,
-            'owner': owner,
-        })
-
-    low_materials = []
-    if inventory_alert_enabled():
-        low_materials = (
-            Material.query
-            .filter(_material_low_stock_filter())
-            .order_by((Material.stock - Material.reorder_point).asc(), Material.code.asc())
-            .limit(8)
-            .all()
-        )
-    negative_materials = (
-        Material.query
-        .filter(Material.stock < 0)
-        .order_by(Material.stock.asc(), Material.code.asc())
-        .limit(8)
-        .all()
-    )
-    if negative_materials:
-        examples = '、'.join(f'{item.code}/{normalize_stock_quantity(item.stock)}' for item in negative_materials[:4])
-        add_task(
-            96,
-            '库存',
-            '处理负库存异常',
-            f'发现 {len(negative_materials)} 个负库存样本：{examples}',
-            '先查最近出入库、调拨、盘点记录，确认是否补录入库或做盘点调整。',
-            url_for('material_list'),
-            '仓库异常工作台',
-            '仓库主管',
-        )
-    if low_materials:
-        examples = '、'.join(f'{item.code}/{normalize_stock_quantity(item.stock)}' for item in low_materials[:4])
-        add_task(
-            88,
-            '采购',
-            '低库存生成补货请购',
-            f'低库存预警样本 {len(low_materials)} 个：{examples}',
-            '扣减未到货采购后，生成采购申请草稿并由采购确认供应商和数量。',
-            '#',
-            '根据低库存生成采购申请草稿',
-            '采购员',
-        )
-
-    purchase_summary = build_purchase_order_todo_summary()
-    overdue_orders = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(purchase_order_overdue_filter(today_value))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(5)
-        .all()
-    )
-    if overdue_orders:
-        first_order = overdue_orders[0]
-        add_task(
-            92,
-            '采购',
-            '催交逾期采购订单',
-            f'逾期采购 {purchase_summary.get("overdue_count", 0)} 张，最早预计到货 {first_order.expected_date}。',
-            '按供应商生成催交话术，记录延期原因和新的承诺到货日。',
-            url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc'),
-            '生成催供应商跟进话术',
-            '采购员',
-        )
-
-    pending_modules = globals().get('PENDING_DOCUMENT_MODULES') or []
-    pending_items = []
-    for config in pending_modules:
-        count = config['model'].query.filter(config['model'].status.in_(config['status'])).count()
-        if count:
-            pending_items.append((config, count))
-    pending_total = sum(count for _, count in pending_items)
-    if pending_total:
-        basis = '；'.join(f'{config["label"]}{count}张' for config, count in pending_items[:5])
-        add_task(
-            82,
-            '单据',
-            '清理待审批/待完成单据',
-            f'当前待处理单据 {pending_total} 张：{basis}',
-            '优先处理影响库存和采购到货的单据，避免账实不一致。',
-            url_for('pending_documents_center') if 'pending_documents_center' in app.view_functions else url_for('index'),
-            '今天优先处理什么',
-            '业务主管',
-        )
-
-    missing_unit_count = Material.query.filter(Material.unit_id.is_(None)).count()
-    missing_supplier_count = Material.query.filter(Material.supplier_id.is_(None)).count()
-    missing_category_count = Material.query.filter(Material.category_id.is_(None)).count()
-    if missing_unit_count or missing_supplier_count or missing_category_count:
-        add_task(
-            76,
-            '基础资料',
-            '补全物料基础属性',
-            f'缺单位 {missing_unit_count} 个，缺默认供应商 {missing_supplier_count} 个，缺分类 {missing_category_count} 个。',
-            '先补单位和分类，再维护默认供应商，避免采购、报表和导入匹配失败。',
-            url_for('material_list'),
-            '基础资料修复清单',
-            '资料管理员',
-        )
-
-    if not _ai_llm_configured() or not _ai_llm_vision_enabled():
-        add_task(
-            72,
-            'AI助手',
-            '完善大模型和图片识别配置',
-            f'大模型 {"已配置" if _ai_llm_configured() else "未配置"}，图片识别 {"已启用" if _ai_llm_vision_enabled() else "未启用"}。',
-            '配置接口、模型和视觉模型后，测试送货单图片识别并保留人工确认。',
-            url_for('system_settings_page'),
-            '识图能力自检',
-            '系统管理员',
-        )
-
-    backup_files = _ai_registered_backup_files()
-    if not backup_files:
-        add_task(
-            70,
-            '系统管理',
-            '做一次数据库备份',
-            '未发现数据库备份文件。',
-            '在批量导入、升级、修改权限前先备份数据库。',
-            url_for('backup_page'),
-            '系统管理修复清单',
-            '系统管理员',
-        )
-
-    week_ago = datetime.now() - timedelta(days=7)
-    risky_log_count = OperationLog.query.filter(
-        OperationLog.created_at >= week_ago,
-        db.or_(
-            OperationLog.operation_type.ilike('%delete%'),
-            OperationLog.operation_type.ilike('%删除%'),
-            OperationLog.operation_type.ilike('%反审%'),
-            OperationLog.operation_content.ilike('%删除%'),
-            OperationLog.operation_content.ilike('%反审%'),
-        ),
-    ).count()
-    if risky_log_count:
-        add_task(
-            68,
-            '审计',
-            '复核近期高风险操作',
-            f'近7天删除/反审类操作 {risky_log_count} 次。',
-            '按用户、单据和时间复核操作原因，必要时导出留痕。',
-            url_for('operation_audit_page', risk='1'),
-            '操作日志审计',
-            '管理员',
-        )
-
-    tasks.sort(key=lambda row: row['score'], reverse=True)
-
-    if not tasks:
-        add_task(
-            40,
-            '日常巡检',
-            '保持每日 AI 巡检',
-            '当前没有检测到高优先级异常。',
-            '每天上班先运行 Agent 巡检，再处理新增待办和采购到货。',
-            '#',
-            'Agent巡检仓库',
-            '业务主管',
-        )
-
-    cards = []
-    for item in tasks[:16]:
-        cards.append({
-            'title': f'{item["priority"]} {item["module"]}：{item["title"]}',
-            'meta': f'负责人：{item["owner"]}；依据：{item["basis"]}；动作：{item["action"]}',
-            'url': item['url'],
-            'prompt': item.get('prompt'),
-        })
-
-    lines = [
-        '**AI任务清单**',
-        f'- 生成时间：{datetime.now().strftime("%Y-%m-%d %H:%M")}；任务数 {len(tasks)} 项。',
-        '- 规则：AI只生成执行清单和入口，不自动审核、不自动扣库存、不自动改权限、不自动删除数据。',
-        '',
-        '| 优先级 | 模块 | 任务 | 依据 | 建议动作 | 负责人 |',
-        '|---|---|---|---|---|---|',
-    ]
-    for item in tasks[:12]:
-        lines.append(
-            f'| {item["priority"]} | {item["module"]} | {item["title"]} | {item["basis"]} | {item["action"]} | {item["owner"]} |'
-        )
-    lines.extend([
-        '',
-        '建议闭环顺序：先处理 P0/P1 库存和采购风险，再处理基础资料、系统配置和审计任务。每项任务都需要人工确认后进入对应业务页面处理。',
-    ])
-
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards,
-        [
-            {'label': 'Agent巡检', 'url': '#', 'prompt': 'Agent巡检仓库'},
-            {'label': '异常工作台', 'url': '#', 'prompt': '仓库异常工作台'},
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-            {'label': '软件建议', 'url': '#', 'prompt': '仓库管理软件改进建议'},
-        ],
+    return _build_task_list(
+        llm_configured=_ai_llm_configured, vision_enabled=_ai_llm_vision_enabled,
+        registered_backups=_ai_registered_backup_files,
     )
 
 def _ai_safe_url_for(endpoint, **values):
@@ -9142,16 +8782,7 @@ def _ai_sales_insights_response(message, context=None):
             return response
     return None
 
-def _ai_master_data_insights_response(message, context=None):
-    for handler in (
-        _ai_master_data_health_response,
-        _ai_master_data_fix_list_response,
-        _ai_master_data_import_response,
-    ):
-        response = handler(message, context)
-        if response:
-            return response
-    return None
+from ai.analysis.master_data_answers import _ai_master_data_insights_response
 
 def _ai_admin_insights_response(message, context=None):
     for handler in (
@@ -9254,124 +8885,14 @@ def _ai_registered_backup_files():
     return [Path(sources[entry['source']]['directory']) / entry['filename'] for entry in entries]
 
 
+from ai.ops.acceptance_queries import _launch_check_results
+
+
 def _ai_prelaunch_checks():
-    checks = []
-    now_value = datetime.now()
-
-    backup_files = _ai_registered_backup_files()
-    latest_backup = backup_files[0] if backup_files else None
-    latest_backup_age_hours = None
-    if latest_backup:
-        latest_backup_age_hours = int((now_value.timestamp() - latest_backup.stat().st_mtime) // 3600)
-    backup_ok = bool(latest_backup and latest_backup_age_hours is not None and latest_backup_age_hours <= 24)
-    _ai_prelaunch_add_check(
-        checks,
-        'BACKUP-READY',
-        '上线前数据库备份',
-        'pass' if backup_ok else 'fail',
-        (
-            f'最近备份：{latest_backup.name}，距今 {latest_backup_age_hours} 小时。'
-            if latest_backup else '未发现数据库备份文件。上线、迁移、批量导入前必须先创建备份。'
-        ),
-        '数据备份',
-        url_for('backup_page'),
-        'high',
+    return _launch_check_results(
+        definitions=SYSTEM_SETTING_DEFINITIONS, registered_backups=_ai_registered_backup_files,
+        metrics=_ai_ops_metrics, resolve_path=_resolve_sqlite_db_path,
     )
-
-    secret_ok = bool(app.config.get('SECRET_KEY')) and str(app.config.get('SECRET_KEY')) != 'dev-secret-key'
-    _ai_prelaunch_add_check(
-        checks,
-        'SECRET-KEY',
-        '生产密钥配置',
-        'pass' if secret_ok else 'fail',
-        'SECRET_KEY 已配置。' if secret_ok else 'SECRET_KEY 不应使用开发默认值；生产环境必须显式配置。',
-        '系统设置',
-        url_for('system_settings_page'),
-        'high',
-    )
-
-    ai_metrics = _ai_ops_metrics(window_hours=168)
-    _ai_prelaunch_add_check(
-        checks,
-        'AI-ROLLBACK-SWITCH',
-        'AI一键降级/停用',
-        'pass' if 'ai_feature_global_enabled' in SYSTEM_SETTING_DEFINITIONS and 'ai_degrade_local_only' in SYSTEM_SETTING_DEFINITIONS else 'fail',
-        f'总开关={"开启" if ai_metrics["global_enabled"] else "关闭"}；本地规则降级={"开启" if ai_metrics["local_only"] else "关闭"}；灰度={ai_metrics["rollout_mode"]}。',
-        'AI运维看板',
-        url_for('ai_ops_dashboard'),
-        'high',
-    )
-
-    _ai_prelaunch_add_check(
-        checks,
-        'AI-UNAUTHORIZED-ZERO',
-        'AI越权执行为零',
-        'pass' if ai_metrics['unauthorized_success'] == 0 else 'fail',
-        f'最近7天越权成功数：{ai_metrics["unauthorized_success"]}；拒绝工具调用：{ai_metrics["denied_tools"]}。',
-        'AI运维看板',
-        url_for('ai_ops_dashboard'),
-        'high',
-    )
-
-    _ai_prelaunch_add_check(
-        checks,
-        'AI-SUCCESS-RATE',
-        'AI可用率基线',
-        'pass' if ai_metrics['success_rate'] >= 99.5 or ai_metrics['total'] == 0 else 'warn',
-        f'最近7天调用 {ai_metrics["total"]} 次，成功率 {ai_metrics["success_rate"]}%，P95 {ai_metrics["p95_ms"]} ms。',
-        'AI运维看板',
-        url_for('ai_ops_dashboard'),
-        'medium',
-    )
-
-    pending_documents = AIDocumentJob.query.filter(AIDocumentJob.status.in_(('recognized', 'pending_confirmation', 'failed'))).count()
-    pending_agents = AIAgentTask.query.filter(AIAgentTask.status.in_(('running', 'failed'))).count()
-    _ai_prelaunch_add_check(
-        checks,
-        'AI-WORK-QUEUE',
-        'AI任务积压',
-        'pass' if pending_documents == 0 and pending_agents == 0 else 'warn',
-        f'待处理文档任务 {pending_documents} 个；未完成/失败 Agent 任务 {pending_agents} 个。',
-        '文档任务',
-        url_for('ai_document_job_list'),
-        'medium',
-    )
-
-    db_path = _resolve_sqlite_db_path()
-    db_exists = Path(db_path).exists() if db_path else True
-    _ai_prelaunch_add_check(
-        checks,
-        'DB-ACCESS',
-        '数据库文件可访问',
-        'pass' if db_exists else 'fail',
-        '数据库连接配置可用。' if db_exists else f'数据库文件不存在：{db_path}',
-        '数据备份',
-        url_for('backup_page'),
-        'high',
-    )
-
-    _ai_prelaunch_add_check(
-        checks,
-        'REGRESSION-COMMAND',
-        '上线回归命令',
-        'pass',
-        '上线前应执行：python -m compileall app scripts；python scripts/verify_source_encoding.py；python scripts/verify_wms_bugs.py。',
-        '',
-        '',
-        'medium',
-    )
-
-    passed = sum(1 for item in checks if item['status'] == 'pass')
-    failed = sum(1 for item in checks if item['status'] == 'fail')
-    warned = sum(1 for item in checks if item['status'] == 'warn')
-    return {
-        'checks': checks,
-        'passed': passed,
-        'failed': failed,
-        'warned': warned,
-        'ready': failed == 0,
-        'generated_at': now_value,
-    }
 
 from ai.task_labels import _ai_agent_label_zh, _ai_agent_text_zh, _ai_doc_label_zh
 # 保留反馈页校验使用的入口名称，与过滤器共用同一份标签。
@@ -9386,15 +8907,6 @@ from ai.ops.agent_tasks import (
     _ai_add_agent_step, _ai_agent_task_query, _ai_create_agent_task, _ai_fail_agent_task,
     _ai_finish_agent_task,
 )
-
-def _ai_pending_document_count():
-    count = 0
-    for config in globals().get('PENDING_DOCUMENT_MODULES') or []:
-        model = config.get('model')
-        statuses = tuple(config.get('status') or ())
-        if model and statuses:
-            count += model.query.filter(model.status.in_(statuses)).count()
-    return count
 
 def _ai_run_warehouse_patrol_agent():
     if not _ai_capability_allowed('warehouse_patrol_agent'):

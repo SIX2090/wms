@@ -10,6 +10,10 @@ from models.ai import (
     AIManualFallbackTask, AIRollbackEvent, AIToolCall,
 )
 from models import InOrder, InventoryCheck, OutOrder, TransferOrder
+from ai.ops.launch_acceptance import _ai_prelaunch_add_check
+from flask import current_app as app, url_for
+from models.ai import AIAgentTask
+from pathlib import Path
 
 
 def _ai_registered_duplicate_drafts(start, end):
@@ -300,3 +304,123 @@ def _ai_f02_check_draft_adoption(draft_type, draft_id):
         logging.getLogger('app').warning(f'AI-R17-F02 草稿采用率反查异常: {exc}')
         business_status = None
     return is_draft_adopted_by_business(draft_type, draft_id, business_status)
+
+
+def _launch_check_results(*, definitions, registered_backups, metrics, resolve_path):
+    checks = []
+    now_value = datetime.now()
+
+    backup_files = registered_backups()
+    latest_backup = backup_files[0] if backup_files else None
+    latest_backup_age_hours = None
+    if latest_backup:
+        latest_backup_age_hours = int((now_value.timestamp() - latest_backup.stat().st_mtime) // 3600)
+    backup_ok = bool(latest_backup and latest_backup_age_hours is not None and latest_backup_age_hours <= 24)
+    _ai_prelaunch_add_check(
+        checks,
+        'BACKUP-READY',
+        '上线前数据库备份',
+        'pass' if backup_ok else 'fail',
+        (
+            f'最近备份：{latest_backup.name}，距今 {latest_backup_age_hours} 小时。'
+            if latest_backup else '未发现数据库备份文件。上线、迁移、批量导入前必须先创建备份。'
+        ),
+        '数据备份',
+        url_for('backup_page'),
+        'high',
+    )
+
+    secret_ok = bool(app.config.get('SECRET_KEY')) and str(app.config.get('SECRET_KEY')) != 'dev-secret-key'
+    _ai_prelaunch_add_check(
+        checks,
+        'SECRET-KEY',
+        '生产密钥配置',
+        'pass' if secret_ok else 'fail',
+        'SECRET_KEY 已配置。' if secret_ok else 'SECRET_KEY 不应使用开发默认值；生产环境必须显式配置。',
+        '系统设置',
+        url_for('system_settings_page'),
+        'high',
+    )
+
+    ai_metrics = metrics(window_hours=168)
+    _ai_prelaunch_add_check(
+        checks,
+        'AI-ROLLBACK-SWITCH',
+        'AI一键降级/停用',
+        'pass' if 'ai_feature_global_enabled' in definitions and 'ai_degrade_local_only' in definitions else 'fail',
+        f'总开关={"开启" if ai_metrics["global_enabled"] else "关闭"}；本地规则降级={"开启" if ai_metrics["local_only"] else "关闭"}；灰度={ai_metrics["rollout_mode"]}。',
+        'AI运维看板',
+        url_for('ai_ops_dashboard'),
+        'high',
+    )
+
+    _ai_prelaunch_add_check(
+        checks,
+        'AI-UNAUTHORIZED-ZERO',
+        'AI越权执行为零',
+        'pass' if ai_metrics['unauthorized_success'] == 0 else 'fail',
+        f'最近7天越权成功数：{ai_metrics["unauthorized_success"]}；拒绝工具调用：{ai_metrics["denied_tools"]}。',
+        'AI运维看板',
+        url_for('ai_ops_dashboard'),
+        'high',
+    )
+
+    _ai_prelaunch_add_check(
+        checks,
+        'AI-SUCCESS-RATE',
+        'AI可用率基线',
+        'pass' if ai_metrics['success_rate'] >= 99.5 or ai_metrics['total'] == 0 else 'warn',
+        f'最近7天调用 {ai_metrics["total"]} 次，成功率 {ai_metrics["success_rate"]}%，P95 {ai_metrics["p95_ms"]} ms。',
+        'AI运维看板',
+        url_for('ai_ops_dashboard'),
+        'medium',
+    )
+
+    pending_documents = AIDocumentJob.query.filter(AIDocumentJob.status.in_(('recognized', 'pending_confirmation', 'failed'))).count()
+    pending_agents = AIAgentTask.query.filter(AIAgentTask.status.in_(('running', 'failed'))).count()
+    _ai_prelaunch_add_check(
+        checks,
+        'AI-WORK-QUEUE',
+        'AI任务积压',
+        'pass' if pending_documents == 0 and pending_agents == 0 else 'warn',
+        f'待处理文档任务 {pending_documents} 个；未完成/失败 Agent 任务 {pending_agents} 个。',
+        '文档任务',
+        url_for('ai_document_job_list'),
+        'medium',
+    )
+
+    db_path = resolve_path()
+    db_exists = Path(db_path).exists() if db_path else True
+    _ai_prelaunch_add_check(
+        checks,
+        'DB-ACCESS',
+        '数据库文件可访问',
+        'pass' if db_exists else 'fail',
+        '数据库连接配置可用。' if db_exists else f'数据库文件不存在：{db_path}',
+        '数据备份',
+        url_for('backup_page'),
+        'high',
+    )
+
+    _ai_prelaunch_add_check(
+        checks,
+        'REGRESSION-COMMAND',
+        '上线回归命令',
+        'pass',
+        '上线前应执行：python -m compileall app scripts；python scripts/verify_source_encoding.py；python scripts/verify_wms_bugs.py。',
+        '',
+        '',
+        'medium',
+    )
+
+    passed = sum(1 for item in checks if item['status'] == 'pass')
+    failed = sum(1 for item in checks if item['status'] == 'fail')
+    warned = sum(1 for item in checks if item['status'] == 'warn')
+    return {
+        'checks': checks,
+        'passed': passed,
+        'failed': failed,
+        'warned': warned,
+        'ready': failed == 0,
+        'generated_at': now_value,
+    }

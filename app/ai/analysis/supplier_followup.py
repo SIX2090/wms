@@ -6,6 +6,9 @@ from datetime import date, timedelta
 from flask import url_for
 from models import PurchaseOrder, PurchaseOrderItem, Supplier
 from services.purchase_monitor import purchase_order_status_label
+from ai.legacy import report_prices_visible as _ai_report_prices_visible
+from ai.purchase_workbench_queries import _ai_top_supplier_by_recent_purchase
+from ai.workbench_intents import _ai_is_supplier_profile_question
 
 
 def _ai_supplier_from_message(message):
@@ -134,3 +137,24 @@ def _ai_supplier_followup_response(message, context=None, force=False):
             {'label': '供应商画像', 'url': '#', 'prompt': '供应商采购画像'},
         ],
     )
+
+
+def _ai_supplier_profile_response(message, context=None, force=False):
+    if not force and not _ai_is_supplier_profile_question(message):
+        return None
+    if not _ai_capability_allowed('purchase_insights'):
+        return _ai_permission_denied_response('purchase_insights')
+
+    supplier = _ai_supplier_from_message(message) or _ai_top_supplier_by_recent_purchase()
+    if not supplier:
+        return _ai_json_response(
+            '还没有找到可分析的供应商。你可以输入“供应商画像 供应商名称”，或先在供应商档案、采购订单、采购入库中维护数据。',
+            [],
+            [
+                {'label': '供应商档案', 'url': url_for('supplier_list')},
+                {'label': '采购订单', 'url': url_for('purchase_order_list')},
+            ],
+        )
+
+    from ai.analysis.supplier_profile import build_supplier_profile
+    return _ai_json_response(*build_supplier_profile(supplier, prices_visible=_ai_report_prices_visible))

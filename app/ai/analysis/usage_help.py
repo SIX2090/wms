@@ -8,6 +8,9 @@ from services.stock_predicates import _material_low_stock_filter
 from services.stock_primitives import _material_alert_status_values
 from sqlalchemy.orm import joinedload
 from utils import inventory_alert_status_label, normalize_stock_quantity
+from ai.knowledge import is_knowledge_question, search_knowledge_entries
+from ai.read_answers import can_query as _ai_capability_allowed
+from ai.reply_cards import _ai_data_source_footer, _ai_permission_denied_response
 
 
 def _ai_usage_help_response(message):
@@ -232,3 +235,45 @@ def _ai_material_not_found_response(message, parsed_intent=None):
     parts.append('请确认物料名称，或到「物料管理」中新建该物料档案。')
     actions = [{'label': '物料管理', 'url': url_for('material_list')}]
     return _ai_json_response(''.join(parts), actions=actions)
+
+
+def _ai_knowledge_response(message, context=None, force=False):
+    if not force and not is_knowledge_question(message):
+        return None
+    if not _ai_capability_allowed('knowledge_base'):
+        return _ai_permission_denied_response('knowledge_base')
+    entries = search_knowledge_entries(message, limit=4)
+    if not entries:
+        return None
+
+    lines = ['**WMS知识库命中**']
+    cards = []
+    actions = []
+    seen_endpoints = set()
+    for index, entry in enumerate(entries, 1):
+        try:
+            page_url = url_for(entry.page_endpoint)
+        except Exception:
+            page_url = ''
+        lines.extend([
+            f'{index}. **{entry.title}**',
+            f'- 操作说明：{entry.summary}',
+            f'- 业务规则：{entry.rule}',
+            f'- 页面入口：{entry.page_label}',
+            f'- 边界：{entry.data_boundary}',
+        ])
+        cards.append({
+            'title': entry.title,
+            'meta': f'{entry.page_label}；{entry.rule}',
+            'url': page_url,
+        })
+        if page_url and entry.page_endpoint not in seen_endpoints:
+            actions.append({'label': entry.page_label, 'url': page_url})
+            seen_endpoints.add(entry.page_endpoint)
+
+    lines.append(_ai_data_source_footer(
+        'AI知识库',
+        '页面操作、状态规则、SOP和报表口径；不包含实时库存数量或单据余额',
+        ['ai.knowledge.AI_KNOWLEDGE_BASE'],
+    ))
+    return _ai_json_response('\n'.join(lines), cards, actions[:4])

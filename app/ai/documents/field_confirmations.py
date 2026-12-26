@@ -5,6 +5,7 @@ from flask_login import current_user
 from models.ai import AIDocumentFieldConfirmation, AIDocumentJob
 from services.document_line_values import _clean_int
 from utils import parse_float_value
+from datetime import datetime
 
 
 def _ai_save_field_confirmations_from_form(document_job_id, payload, form):
@@ -256,3 +257,28 @@ def _ai_check_draft_creation_gate(document_job_id):
         # 而不是把"无法判定"当成"允许"。
         logging.getLogger('app').error(f'门禁校验失败（已拒绝建单）: {e}')
         return False, ['门禁校验异常，请重试或联系管理员']
+
+
+def _ai_update_document_job(job_id, status, **values):
+    if not job_id:
+        return
+    job = db.session.get(AIDocumentJob, job_id)
+    if not job:
+        return
+    job.status = (status or job.status)[:30]
+    job.updated_at = datetime.now()
+    if status in ('draft_created', 'failed', 'cancelled'):
+        job.completed_at = datetime.now()
+    for field in (
+        'confirmation_token',
+        'generated_document_type',
+        'generated_document_id',
+        'generated_document_no',
+        'error_message',
+    ):
+        if field in values:
+            value = values.get(field)
+            if isinstance(value, str):
+                value = value[:500] if field == 'error_message' else value[:100]
+            setattr(job, field, value)
+    db.session.commit()
