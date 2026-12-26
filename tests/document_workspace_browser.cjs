@@ -20,8 +20,13 @@ async function verify(browser, fixture) {
     });
     p.setDefaultTimeout(12000);
     const go = url => p.goto(fixture.origin + url);
-    const wait = path => p.waitForFunction(value => location.pathname === value &&
-        document.querySelector('#wmsDocumentBody,#wmsLookupBody')?.inert === false,path);
+    // replaceState can expose the destination while the previous document
+    // is still live. A lookup cannot be evidence that a sheet is ready.
+    const wait = (path, {lookup=false, number}={}) => p.waitForFunction(target => {
+        const body = document.querySelector(target.lookup ? '#wmsLookupBody' : '#wmsDocumentBody');
+        return location.pathname === target.path && body?.inert === false &&
+            (!target.number || document.querySelector('#wmsDocumentPage')?.dataset.number === target.number);
+    }, {path,lookup,number});
     const turn = async (direction,path) => {
         await p.locator('[data-turn=' + direction + ']').click();
         await wait(path);
@@ -74,14 +79,14 @@ async function verify(browser, fixture) {
     const request = p.waitForRequest(r=>new URL(r.url()).pathname==='/in_order/2');
     await p.locator('a[href^="/in_order/2"]:visible').filter({hasText:'BROWSER-IN-2'}).first().click();
     assert.equal(new URL((await request).url()).searchParams.get('mobile'),'1');
-    await wait('/in_order/2');
+    await wait('/in_order/2', {number:'BROWSER-IN-2'});
     for (const reload of [false,true]) {
         if (reload) await p.reload();
         assert.equal(new URL(p.url()).searchParams.get('mobile'),'1');
         assert.equal(await p.locator('body.mobile-app-page header:visible').count(),1);
     }
     await p.locator('a[data-wms-back]:visible').first().click();
-    await wait('/in_order');
+    await wait('/in_order', {lookup:true});
     assert.equal(new URL(p.url()).searchParams.get('type'),'product_in');
     assert.equal(new URL(p.url()).searchParams.get('mobile'),'1');
     assert.equal(context.pages().length,1);
