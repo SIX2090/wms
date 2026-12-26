@@ -454,13 +454,14 @@ def get_warehouse_stock_quantities(warehouse):
     """
     if not warehouse:
         return {}
-    aliases = warehouse_aliases(warehouse)
-    warehouse_key = (warehouse.name or '').strip() if (warehouse.name or '').strip() in aliases else ''
-    warehouse_code = (warehouse.code or '').strip() if (warehouse.code or '').strip() in aliases else ''
-    if not warehouse_key and not warehouse_code and warehouse.id is None:
-        return {}
+    # 关闭库位时，已知 ID 的分仓流水另按唯一归属查询旧位置，无需预查别名。
+    bins_enabled = location_management_enabled()
+    if bins_enabled or warehouse.id is None:
+        aliases = warehouse_aliases(warehouse)
+        if warehouse.id is None and not any(aliases):
+            return {}
 
-    if location_management_enabled():
+    if bins_enabled:
         # 优先按 warehouse_id 精确汇总；OR 兼容旧数据：warehouse_id 为 NULL
         # 且 location 字符串等于仓库名或编码的历史行。
         condition = bin_warehouse_condition(LocationInventory, warehouse.id, aliases)
@@ -499,13 +500,14 @@ def get_warehouse_stock_quantities_for_materials(warehouse, material_ids=None):
     scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None})
     if not scoped_ids:
         return {}
-    aliases = warehouse_aliases(warehouse)
-    warehouse_key = (warehouse.name or '').strip() if (warehouse.name or '').strip() in aliases else ''
-    warehouse_code = (warehouse.code or '').strip() if (warehouse.code or '').strip() in aliases else ''
-    if not warehouse_key and not warehouse_code and warehouse.id is None:
-        return {}
+    # 关闭库位时，已知 ID 的分仓流水另按唯一归属查询旧位置，无需预查别名。
+    bins_enabled = location_management_enabled()
+    if bins_enabled or warehouse.id is None:
+        aliases = warehouse_aliases(warehouse)
+        if warehouse.id is None and not any(aliases):
+            return {}
 
-    if location_management_enabled():
+    if bins_enabled:
         condition = bin_warehouse_condition(LocationInventory, warehouse.id, aliases)
         rows = db.session.query(
             LocationInventory.material_id,

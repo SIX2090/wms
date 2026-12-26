@@ -46,8 +46,12 @@ def _collect_ledger_rows(filters, *, row_limit):
     start_date = filters.get('start_date')
     end_date = filters.get('end_date')
     last_id = 0
-    while True:
-        batch = query.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(500).all()
+    batch_size = 500
+    more = True
+    while more:
+        batch = query.filter(StockTransaction.id > last_id).order_by(StockTransaction.id).limit(batch_size).all()
+        # 仅以 SQL 原始批次判定末页，来源归属和日期过滤可能筛空整批。
+        more = len(batch) == batch_size
         if not batch:
             break
         last_id = batch[-1].id

@@ -1,8 +1,6 @@
 """库存明细的分仓行集、列定义、类别/供应商/零库存筛选与报表构建。库存量只读取现有分仓查询。"""
-from sqlalchemy.orm import selectinload
-
 from core.settings import inventory_alert_enabled as _core_inventory_alert_enabled
-from models import Material, Warehouse
+from models import Material, MaterialCategory, Supplier, Unit, Warehouse
 from services.report_filters import (
     _hide_report_prices,
     _material_filter_clause,
@@ -24,15 +22,15 @@ def _collect_inventory_rows(filters):
     if filters.get('warehouse_id'):
         warehouse = Warehouse.query.get(filters['warehouse_id'])
     warehouse_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse else {}
-    # BUG-2026-09-07-015：category/unit/supplier 三个 many-to-one 关系此前靠懒加载，
-    # 物料分属不同供应商时逐行触发查询（实测 2000 物料 → 2008 条 SQL，0.38s）。
-    # 统一 selectinload 预加载；用 selectinload 而非 joinedload，避免与下方
-    # supplier 关键词筛选的 join(Material.supplier) 产生连接冲突。
-    query = Material.query.options(
-        selectinload(Material.category),
-        selectinload(Material.unit),
-        selectinload(Material.supplier),
-    ).order_by(Material.code.asc(), Material.id.asc())
+    # BUG-2026-09-07-015：只取展示列，不实例化整批物料及关联对象。
+    # 三个多对一关系各关联一次，保留无分类、单位或供应商的物料。
+    query = (Material.query.with_entities(
+        Material.id, Material.code, Material.name, Material.spec, Material.storage_location,
+        Material.price, Material.min_stock, Material.max_stock,
+        MaterialCategory.name.label('category_name'), Unit.name.label('unit_name'),
+        Supplier.name.label('supplier_name'),
+    ).outerjoin(Material.category).outerjoin(Material.unit).outerjoin(Material.supplier)
+        .order_by(Material.code.asc(), Material.id.asc()))
     material_scope = report_material_scope(filters)
     if material_scope is not None:
         query = query.filter(material_scope)
@@ -40,7 +38,7 @@ def _collect_inventory_rows(filters):
         query = query.filter(Material.supplier_id == filters['supplier_id'])
     supplier_clause = _supplier_filter_clause(filters.get('supplier'))
     if supplier_clause is not None:
-        query = query.join(Material.supplier).filter(supplier_clause)
+        query = query.filter(supplier_clause)
     material_clause = _material_filter_clause(filters.get('material_code'))
     if material_clause is not None:
         query = query.filter(material_clause)
@@ -59,9 +57,9 @@ def _collect_inventory_rows(filters):
             'code': material.code or '',
             'name': material.name or '',
             'spec': material.spec or '',
-            'category': material.category.name if material.category else '',
-            'unit': material.unit.name if material.unit else '',
-            'supplier': material.supplier.name if material.supplier else '',
+            'category': material.category_name or '',
+            'unit': material.unit_name or '',
+            'supplier': material.supplier_name or '',
             'stock': stock,
             'storage_location': (material.storage_location or '').strip(),
             'price': price,

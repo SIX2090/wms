@@ -266,3 +266,40 @@ class TestBug20260907015:
         assert data['total'] == 1
         assert data['data'][0]['stock'] == 5.0
         assert data['data'][0]['supplier'] == '供应商甲'
+
+    def test_projected_inventory_preserves_optional_relations_and_supplier_scope(self):
+        with app_module.app.app_context():
+            first = self._material("M101", "电缆", "供应商甲")
+            second = self._material("M102", "开关")
+            second.unit_id = second.category_id = None
+            self._txn(first.id, 7, '仓库A', self.wh_a_id)
+            self._txn(second.id, 0, '仓库A', self.wh_a_id)
+            db.session.commit()
+            calls, rows = _count_sql(lambda: app_module._collect_inventory_rows(_filters(**self.a_kw)))
+            assert [(r['code'], r['supplier'], r['unit'], r['category'], r['stock']) for r in rows] == [
+                ('M101', '供应商甲', '个', '电气', 7), ('M102', '', '', '', 0)]
+            assert app_module._collect_inventory_rows(_filters(**self.a_kw, supplier='甲')) == rows[:1]
+            assert calls <= 8, calls
+
+    def test_ledger_partial_last_batch_after_warehouse_filter(self):
+        with app_module.app.app_context():
+            mid = self._material("M103", "端子").id
+            other = self._in_order("TEST-OTHER", "仓库B")
+            # The first raw batch is full, but is empty after source attribution.
+            for _ in range(500):
+                self._txn(mid, 1, '', None, 'in_order', other.id)
+            self._txn(mid, 3, '仓库A', self.wh_a_id)
+            db.session.commit()
+            statements = []
+
+            def observe(conn, cursor, statement, *args):
+                if 'FROM stock_transaction' in statement and 'LIMIT' in statement:
+                    statements.append(statement)
+
+            event.listen(db.engine, 'before_cursor_execute', observe)
+            try:
+                rows = app_module._collect_ledger_rows(_filters(**self.a_kw, material_id=mid))
+            finally:
+                event.remove(db.engine, 'before_cursor_execute', observe)
+            assert [r['balance_quantity'] for r in rows] == [3, 3]
+            assert len(statements) == 2
