@@ -19,8 +19,15 @@ SERVICES = {10: '当天达', 20: '次日达', 30: '隔日达', 40: '陆运件', 
             70: '同城即日', 160: '省内次日', 170: '省内即日', 210: '空运', 220: '专运'}
 
 
+class BookingResult(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    key: str = Field(pattern=r'^[0-9a-f]{32}$')
+
+
 class BookingInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, allow_inf_nan=False)
+    # 旧版从已登记发货预约时没有页面键。独立寄件和选单寄件仍由 DirectBooking 强制提供。
+    key: str = Field('', pattern=r'^[0-9a-f]{32}$')
     version: int = Field(gt=0, strict=True)
     environment: Literal['sandbox', 'production']
     account: str = Field('', pattern=r'^(?:[0-9a-f]{64})?$')
@@ -177,12 +184,36 @@ PENDING = ('结果待核', '待确认')
 EFFECTIVE = ('已下单', '人工核实')
 
 
-def _local_details(client, payload):
+def _local_details(client, payload, key):
     # 元数据仅保存在本地副本，不进入跨越请求。历史缺失时不推测归属。
     details = payload['orderInfos'][0].copy()
     details.pop('paymentCustomer', None)
     details['_scope'] = kye_enterprise._scope(client)
+    if key:
+        details['_request_key'] = key
     return details
+
+
+def booking_result(key, user_id):
+    """仅向原经办人恢复本次请求已落盘的结果，不能用相似地址、手机号或时间推断。"""
+    scope, env, _ = kye_enterprise._settings()
+    if not scope or not key:
+        return None
+    matches = []
+    for model, condition in (
+        (KyeDispatch, db.and_(KyeDispatch.request_key == key, KyeDispatch.shipment_id.is_(None))),
+        (KyeBooking, KyeBooking.details['_request_key'].as_string() == key),
+    ):
+        # 绑定后的独立寄件只读取对应的发货预约。两条即不能唯一确认，停止取数。
+        matches.extend(model.query.filter(condition, model.operator_id == user_id, model.environment == env,
+            model.details['_scope'].as_string() == scope).limit(2).all())
+    return matches[0] if len(matches) == 1 else None
+
+
+def _check_booking_key(key):
+    # 在占位写锁内检查，原发货记录重开新预约时须重新取得页面键。
+    if key and KyeBooking.query.filter(KyeBooking.details['_request_key'].as_string() == key).first():
+        raise ValueError('已提交，请到物流查件核对')
 
 
 def _same_scope(order):
@@ -295,11 +326,12 @@ def book_dispatch(data, user_id, carriers):
         raise ValueError('请核对跨越平台标识和下单环境')
     order_id = uuid4().hex
     payload = _payload(None, data, client, order_id)
-    details = _local_details(client, payload)
+    details = _local_details(client, payload, data.key)
     parcel = KyeDispatch(order_no=order_id, request_key=data.key, customer=data.customer,
                          state=SENDING, environment=client.env, operator_id=user_id, details=details)
     db.session.add(parcel)
     db.session.flush()
+    _check_booking_key(data.key)
     if SalesShipment.query.filter_by(request_key=data.key).first():
         raise ValueError('已提交，请到物流查件核对')
     db.session.add(OperationLog(user_id=user_id, target_type='kye_dispatch', target_id=parcel.id,
@@ -317,9 +349,12 @@ def book_shipment(row, data, user_id, carriers):
     order_id = uuid4().hex
     payload = _payload(row, data, client, order_id)
     booking = KyeBooking(shipment_id=row.id, order_no=order_id, state=SENDING, active=True,
-                         environment=client.env, operator_id=user_id, details=_local_details(client, payload))
+                         environment=client.env, operator_id=user_id, details=_local_details(client, payload, data.key))
     row.version += 1
     db.session.flush()
+    _check_booking_key(data.key)
+    if data.key and KyeDispatch.query.filter_by(request_key=data.key).first():
+        raise ValueError('已提交，请到物流查件核对')
     ids = [n.source_id for n in row.notes if n.source_id]
     if ids:
         valid = {(o.id, o.order_no, o.customer or '') for o in OutOrder.query.filter_by(

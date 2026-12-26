@@ -126,7 +126,7 @@
                 phoneCell(tr, item.mobile);
                 cell(item.recipient);
                 cell(item.pay);
-                cell(item.amount);
+                cell(item.amount || item.fee_notice || '金额待核实');
                 cell(item.delivered_at);
                 cell(item.origin);
                 cell(item.destination);
@@ -191,7 +191,8 @@
                     reset();
                     status.textContent = (isHistory ? '未取得完整历史运单。' : '未取得完整账单。') + (error.message || '请重试');
                     if (isHistory && error.message?.includes('10108')) {
-                        status.textContent += ' 本次历史查询未成功，不能据此判断没有寄件。可在上方凭运单号单独查回单照片。';
+                        status.textContent += ' 按寄件日期查询被拒，不能据此判断没有寄件。可在上方凭运单号单独查回单照片。' +
+                            (alternative ? '也可沿用条件查已出账记录，账单日期按报单时间计算。' : '');
                     }
                     if (alternative) alternative.hidden = false;
                 }
@@ -214,21 +215,26 @@
         mobile.oninput = isHistory ? () => render(1) : reset;
         pay.onchange = () => render(1);
         if (keyword) keyword.oninput = () => render(1);
-        if (alternative) alternative.onclick = () => {
-            if (!find('form').reportValidity()) return;
+        function openBills(recent) {
+            if (!recent && !find('form').reportValidity()) return;
             document.querySelector('[data-panel="kyeBills"]').click();
             const target = document.getElementById('kyeBills');
-            target.querySelector('#billPeriod').value = period.value;
-            if (period.value === 'custom') {
+            target.querySelector('#billPeriod').value = recent ? '30' : period.value;
+            if (!recent && period.value === 'custom') {
                 setWmsDateInputValue(target.querySelector('[data-start]'), from.value);
                 setWmsDateInputValue(target.querySelector('[data-end]'), to.value);
             }
-            target.querySelector('#billMobile').value = mobile.value;
-            target.querySelector('#billPay').value = pay.value;
-            target.querySelector('[data-filter]').value = keyword.value;
+            target.querySelector('#billMobile').value = recent ? '' : mobile.value;
+            target.querySelector('#billPay').value = recent ? '寄付' : pay.value;
+            target.querySelector('[data-filter]').value = recent ? '' : keyword.value;
             target.querySelector('#billPeriod').dispatchEvent(new Event('change'));
             target.querySelector('form').requestSubmit();
-        };
+        }
+        if (alternative) {
+            alternative.onclick = () => openBills(false);
+            const recent = document.getElementById('recentSenderBills');
+            if (recent) recent.onclick = () => openBills(true);
+        }
         if (dialog.tagName === 'SECTION') {
             reset();
             return;

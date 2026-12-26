@@ -308,6 +308,7 @@ def _func_source(path: Path, func_name: str) -> str:
 
 
 def test_sub3_source_wiring_rbac_print_and_template_contracts():
+    from services.report_access import _RESTRICTED_REPORT_ROLES
     app_src = (ROOT / 'app/app.py').read_text(encoding='utf-8')
     report_src = (ROOT / 'app/routes/report.py').read_text(encoding='utf-8')
     doc_print_src = (ROOT / 'app/doc_print_excel.py').read_text(encoding='utf-8')
@@ -317,9 +318,14 @@ def test_sub3_source_wiring_rbac_print_and_template_contracts():
     view_html = (ROOT / 'app/templates/report_view.html').read_text(encoding='utf-8')
     sales_html = (ROOT / 'app/templates/sales_report.html').read_text(encoding='utf-8')
 
+    # 路由使用共享角色表，按真实定义核对两张报表，不依赖路由中碰巧出现的字符串。
+    assert any(isinstance(node, ast.ImportFrom) and node.module == 'services.report_access'
+               and any(item.name == '_RESTRICTED_REPORT_ROLES' for item in node.names)
+               for node in ast.parse(report_src).body)
+    assert '_RESTRICTED_REPORT_ROLES.get(report_type)' in report_src
     for rtype in ('subcontract_fee_reconciliation', 'requisition_variance'):
         assert f"'{rtype}'" in app_src
-        assert rtype in report_src
+        assert rtype in _RESTRICTED_REPORT_ROLES
         assert rtype in doc_print_src
         assert f'/report/view/{rtype}' in base_html
         assert rtype in report_html
@@ -344,6 +350,9 @@ def test_sub3_source_wiring_rbac_print_and_template_contracts():
         'redirect': lambda target: ('redirect', target),
         'url_for': lambda ep: f'/{ep}',
     }
+    for key, expected in ns['_RESTRICTED_REPORT_ROLES'].items():
+        assert _RESTRICTED_REPORT_ROLES[key] == expected
+    ns['_RESTRICTED_REPORT_ROLES'] = _RESTRICTED_REPORT_ROLES
     exec(compile(helper_src, 'report.py', 'exec'), ns)
     deny = ns['_deny_restricted_report_access']
     assert deny('subcontract_fee_reconciliation', as_json=True)[1] == 403

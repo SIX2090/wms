@@ -9,7 +9,25 @@
     const confirm = document.getElementById('confirmBooking');
     const existing = form.dataset.existing === '1';
     let sources = [], pending, busy = false, dirty = false;
+    let invalidField, feedback;
+    function clearError() {
+        if (!invalidField) return;
+        invalidField.removeAttribute('aria-invalid');
+        feedback.remove();
+        invalidField = null;
+    }
+    function correct(field, message) {
+        invalidField = field;
+        feedback = document.createElement('small');
+        feedback.className = 'text-danger d-block';
+        feedback.setAttribute('role', 'alert');
+        feedback.textContent = message + (field.readOnly ? ' 请回发货信息修改。' : '');
+        field.setAttribute('aria-invalid', 'true');
+        field.after(feedback);
+        field.focus();
+    }
     form.oninput = form.onchange = () => {
+        clearError();
         dirty = true;
         if (!busy && review.open) {
             pending = null;
@@ -45,6 +63,7 @@
                 return false;
             }
             if (!allowReset()) return false;
+            clearError();
             if (!sources.length) manual = capture();
             else restore(manual);
             if (manual.customer && manual.customer !== first.customer) {
@@ -72,6 +91,7 @@
         });
         clear.onclick = () => {
             if (!allowReset()) return;
+            clearError();
             restore(manual);
             linked = null;
             f.customer.readOnly = false;
@@ -175,14 +195,42 @@
     form.onsubmit = event => {
         event.preventDefault();
         if (busy || review.open) return;
+        if (resultButton.hidden === false) {
+            review.showModal();
+            return;
+        }
+        clearError();
+        const input = new FormData(form);
+        const text = name => input.get(name).trim();
+        for (const [name, label] of [['sender','寄件人'], ['origin','取货地址'], ['recipient','收件人'],
+            ['destination','收货地址'], ['goods','货物名称']]) {
+            if (!text(name)) return correct(f[name], '请填写' + label + '，不能只输入空格。');
+        }
+        for (const [name, phone, label] of [['order_name','order_mobile','下单人'],
+            ['contact_name','contact_phone','取货联系人']]) {
+            if (text(phone) && !text(name)) return correct(f[name], '请填写' + label + '姓名。');
+            if (text(name) && !text(phone)) return correct(f[phone], '请填写' + label + '电话。');
+        }
+        // 与跨越 _party 保持一致，座机可带分机，空格不参与号码判断。
+        for (const [name, label] of [['sender_phone','寄件电话'], ['contact_phone','取货联系电话'], ['phone','收件电话']]) {
+            const number = text(name).replace(/\s/g, '');
+            if (name === 'contact_phone' && !number) continue;
+            if (!/^(?:1[3-9]\d{9}|0\d{2,3}-?\d{7,8}(?:-\d{1,6})?)$/.test(number)) {
+                return correct(f[name], label + '请填 11 位手机号或带区号的座机。');
+            }
+        }
+        for (const [name, label] of [['weight','重量（kg）'], ['volume','体积（m³）']]) {
+            if (Number(input.get(name)) > 99999999.99) {
+                return correct(f[name], label + '不能超过 99999999.99，请核对数值和单位。');
+            }
+        }
         if (f.pickup.value <= beijingTime(0)) {
             f.pickup.setCustomValidity('请选择未来的货好时间');
             f.pickup.reportValidity();
             return;
         }
-        const input = new FormData(form);
-        const text = name => input.get(name).trim();
         pending = {
+            key:form.dataset.key,
             version:Number(form.dataset.version), environment:form.dataset.env, account:form.dataset.account, confirm:true,
             sender:text('sender'), sender_phone:text('sender_phone'), recipient:text('recipient'),
             order_name:text('order_name'), order_mobile:text('order_mobile'),
@@ -207,7 +255,7 @@
             insurance = rounding + '申报金额 ' + value + ' 元（可能另收保价费）';
         }
         if (!existing) Object.assign(pending, {
-            key:form.dataset.key, origin:text('origin'), destination:text('destination'), phone:text('phone'),
+            origin:text('origin'), destination:text('destination'), phone:text('phone'),
             customer:text('customer'), payment:text('payment'), sources, split:f.split.checked
         });
         review.querySelector('[data-summary]').textContent = [
@@ -233,26 +281,63 @@
         review.showModal();
     };
     review.oncancel = e => { if (busy) e.preventDefault(); };
+    const resultButton = review.querySelector('[data-result]');
+    let submitConflict = '';
+    function openResult(result) {
+        dirty = false;
+        busy = false;
+        if (window.WmsWorkspace?.open(result.url,'replace')) return;
+        window.location.assign(result.url);
+    }
+    resultButton.onclick = async () => {
+        if (busy) return;
+        busy = resultButton.disabled = true;
+        notice.textContent = '正在核对本次预约，只查结果，不会重新叫车。';
+        try {
+            const result = await WMS.api.post(resultButton.dataset.result, {key:form.dataset.key},
+                {handlesErrors:true, signal:globalThis.AbortSignal?.timeout?.(10000)});
+            if (result?.state === '发送中') {
+                notice.textContent = '本次预约仍在发送中，请稍后重新查询或到查件核对，勿重复下单。';
+            } else if (result?.url && result.state) {
+                openResult(result);
+            } else {
+                notice.textContent = '未取得完整回执，请重新查询或到查件核对，勿重复下单。';
+            }
+        } catch (err) {
+            const reason = err.status === 404
+                ? '未取得本次预约回执，请在查件核对，勿重复预约。'
+                : '暂时无法确认预约结果，请稍后重新查询或到查件核对，勿重复下单。';
+            notice.textContent = [submitConflict, reason].filter(Boolean).join('。');
+        } finally {
+            busy = resultButton.disabled = back.disabled = false;
+        }
+    };
     back.onclick = () => review.close();
     confirm.onchange = () => { send.disabled = busy || !confirm.checked; };
     send.onclick = async () => {
-        if (!confirm.checked || !pending || busy) return;
+        if (!confirm.checked || !pending || busy || confirm.disabled) return;
         busy = send.disabled = back.disabled = confirm.disabled = true;
         notice.textContent = '正在提交，请勿重复预约…';
         try {
-            const result = await WMS.api.post(form.dataset.url, pending, {handlesErrors:true});
-            if (!result?.url || !result.state) {
-                notice.textContent = '预约结果不完整，请先到查件核对，不要重复提交。';
-                busy = back.disabled = false;
+            const result = await WMS.api.post(form.dataset.url, pending,
+                {handlesErrors:true, signal:globalThis.AbortSignal?.timeout?.(35000)});
+            if (result?.url && result.state) {
+                openResult(result);
                 return;
             }
-            dirty = false;
-            busy = false;
-            if (window.WmsWorkspace?.open(result.url,'replace')) return;
-            window.location.assign(result.url);
         } catch (err) {
-            notice.textContent = err.message || '请先到查件核对，勿重复预约。';
-            busy = back.disabled = confirm.disabled = confirm.checked = false;
+            if ([400, 401, 403, 419].includes(err.status)) {
+                notice.textContent = err.message || '请先核对预约资料。';
+                busy = back.disabled = confirm.disabled = confirm.checked = false;
+                return;
+            }
+            if (err.status === 409) submitConflict = err.message || '预约记录有冲突';
         }
+        // 网络中断、冲突、响应不完整均可能已经派车，本页只允许按原请求键回查。
+        busy = confirm.checked = resultButton.hidden = false;
+        send.hidden = true;
+        back.textContent = '关闭';
+        form.querySelector('[type=submit]').textContent = '查看本次预约结果';
+        await resultButton.onclick();
     };
 })();
