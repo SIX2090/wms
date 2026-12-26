@@ -155,7 +155,8 @@
                         </td>
                         <td data-column-key="actions">
                             <div class="wms-row-actions">
-                            <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('adjustment_detail', id=adjustment.id) }}" title="{{ '编辑' if can_edit and adjustment.status == 'pending' and adjustment.source_type not in ['check','check_scan'] else '查看' }}" target="_blank" rel="noopener">
+                            {% set editing = can_edit and adjustment.status == 'pending' and adjustment.source_type not in ['check','check_scan'] %}
+                            <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('adjustment_detail', id=adjustment.id) }}" {% if editing %}data-sheet-edit{% endif %} title="{{ '编辑' if editing else '查看' }}" target="_blank" rel="noopener">
                                 <i class="bi bi-pencil-square"></i>
                             </a>
                             {{ document_print_menu('adjustment', adjustment.id, icon_only=true) }}

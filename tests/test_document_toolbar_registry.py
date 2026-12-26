@@ -89,6 +89,11 @@ def test_registered_get_routes_use_only_the_intended_toolbar():
     assert rendered == registered
 
 
+def test_same_type_document_links_use_current_tab():
+    import subprocess
+    subprocess.run(['node', str(ROOT / 'tests/frontend_same_sheet.cjs')], check=True, timeout=30)
+
+
 def test_purchase_receiving_permission_notice_opts_out_of_global_actions():
     page = (TEMPLATES / 'purchase_in_order_access_denied.html').read_text('utf-8')
     assert '{% block body_class %}wms-no-global-actionbar{% endblock %}' in page

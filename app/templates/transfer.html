@@ -15,9 +15,9 @@
         <h2 class="mb-0"><i class="bi bi-arrow-left-right"></i> 库存调拨</h2>
         <div class="wms-action-bar wms-entry-toolbar wms-responsive-actions">
             {% if can_delete %}
-            <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addModal">
+            <a class="btn btn-primary btn-sm" href="/transfer/add">
                 <i class="bi bi-plus-lg"></i> 新增调拨单
-            </button>
+            </a>
             <form id="transferImportForm" action="/transfer/import" method="post" enctype="multipart/form-data" class="d-none">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" id="transferImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('transferImportForm', 'transferImportFile')">
@@ -124,8 +124,9 @@
                     </td>
                     <td data-column-key="actions">
                         <div class="wms-row-actions">
-                        <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" title="{{ '编辑' if can_delete and transfer.status == 'pending' else '查看' }}" target="_blank" rel="noopener">
-                            <i class="bi bi-pencil"></i>
+                        {% set editing = can_delete and transfer.status == 'pending' %}
+                        <a class="btn btn-sm btn-outline-primary" href="{{ filtered_detail_url('transfer_detail', id=transfer.id) }}" {% if editing %}data-sheet-edit{% endif %} title="{{ '编辑' if editing else '查看' }}" target="_blank" rel="noopener">
+                            <i class="bi {{ 'bi-pencil' if editing else 'bi-eye' }}"></i>
                         </a>
                         {{ document_print_menu('transfer', transfer.id, icon_only=true) }}
                         {% if can_delete %}
@@ -155,110 +156,12 @@
     </div>
 </div>
 
-{% if can_delete %}
-<!-- 新建调拨单弹窗 -->
-<div class="modal fade" id="addModal">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-plus-circle"></i> 新建调拨单</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <form id="addForm">
-                <div class="modal-body">
-                    {# BUG-2026-08-02-016：调出仓库必填，新建时预选默认仓库 #}
-                    {# BUG-2026-08-16-015：仓库与库位双字段语义——from_warehouse/to_warehouse 存仓库，#}
-                    {# from_location/to_location 存库位（开启库位管理时条件显隐） #}
-                    <div class="mb-3">
-                        <label class="form-label">调出仓库 <span class="text-danger">*</span></label>
-                        <select class="form-select" name="from_warehouse" required>
-                            <option value="">请选择调出仓库</option>
-                            {% for warehouse in warehouses %}
-                            <option value="{{ warehouse.name }}" {% if default_warehouse and default_warehouse.name == warehouse.name %}selected{% endif %}>{{ warehouse.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">调入仓库 <span class="text-danger">*</span></label>
-                        <select class="form-select" name="to_warehouse" required>
-                            <option value="">请选择调入仓库</option>
-                            {% for warehouse in warehouses %}
-                            <option value="{{ warehouse.name }}">{{ warehouse.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    {% if location_management_enabled %}
-                    <div class="mb-3">
-                        <label class="form-label">调出库位 <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="from_location" maxlength="100"
-                               placeholder="请输入调出库位" required>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">调入库位 <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="to_location" maxlength="100"
-                               placeholder="请输入调入库位" required>
-                    </div>
-                    {% endif %}
-                    <div class="mb-3">
-                        <label class="form-label">备注（可选）</label>
-                        <textarea class="form-control" name="remark" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">创建</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- 修改调拨单弹窗 -->
-<div class="modal fade" id="editModal">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-pencil"></i> 修改调拨单</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <form id="editForm">
-                <div class="modal-body">
-                    <input type="hidden" id="editId">
-                    <div class="mb-3">
-                        <label class="form-label">备注</label>
-                        <textarea class="form-control" id="editRemark" name="remark" rows="2"></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">更新备注</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-{% endif %}
 <script>
 $(document).ready(function() {
     // 表头排序统一由 app.js 的 setupSortableHeaders() 绑定（PC-P2-07 / R6）
 
     // 全选
     initCheckAll('transferTable');
-
-    // 新建调拨单
-    $('#addForm').submit(function(e) {
-        e.preventDefault();
-        WMS.api.postRaw('/transfer/add', new FormData(this))
-        .then(function(res) {
-            if (res.status === 'success') {
-                location.reload();
-            } else {
-                showToast(res.msg || '操作失败', 'danger');
-            }
-        })
-        .catch(function(err) { showToast('请求失败：' + err.message, 'danger'); });
-    });
 
     // 删除
     $('.delBtn').click(function() {
@@ -280,49 +183,28 @@ $(document).ready(function() {
         }
     });
 
-    // 修改
-    $('.editBtn').click(function() {
-        var id = $(this).data('id');
-        var tr = $(this).closest('tr');
-        var remark = tr.find('td:eq(5)').text().trim();
-        $('#editId').val(id);
-        $('#editRemark').val(remark === '-' ? '' : remark);
-        new bootstrap.Modal(document.getElementById('editModal')).show();
-    });
-
-    $('#editForm').submit(function(e) {
-        e.preventDefault();
-        var id = $('#editId').val();
-        WMS.api.postRaw('/transfer/' + id + '/update', new FormData(this))
-        .then(function(res) {
-            if (res.status === 'success') {
-                bootstrap.Modal.getInstance(document.getElementById('editModal')).hide();
-                showToast('调拨单已更新，正在刷新列表…', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
-            } else {
-                showToast(res.msg || '修改失败', 'danger', 3600);
-            }
-        })
-        .catch(function(err) { showToast('请求失败：' + err.message, 'danger', 3600); });
-    });
-
     // 复制
     $('.copyBtn').click(async function() {
+        if (this.disabled) return;
+        this.disabled = true;
         var id = $(this).data('id');
-        const confirmed = await showConfirm('确认复制该调拨单？', { title: '复制调拨单' });
-        if (!confirmed) return;
-        WMS.api.postRaw('/transfer/' + id + '/copy')
-        .then(res => {
-            if (res.status === 'success') {
-                showToast('调拨单已复制，正在刷新列表…', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
-            } else {
-                showToast(res.msg || '复制失败', 'danger', 3600);
+        let navigating = false;
+        try {
+            if (!await showConfirm('确认复制该调拨单？', { title: '复制调拨单' })) return;
+            const res = await WMS.api.postRaw('/transfer/' + id + '/copy');
+            if (res.status !== 'success') throw Error(res.msg || '复制失败');
+            navigating = true;
+            if (Number.isSafeInteger(res.id) && res.id > 0) {
+                location.href = preserveEmbeddedUrl('/transfer/' + res.id + '?mode=edit');
+                return;
             }
-        })
-        .catch(error => {
+            showToast('已复制，请从列表核对新草稿。', 'success');
+            setTimeout(function(){ location.reload(); }, 650);
+        } catch (error) {
             showToast('复制失败：' + error.message, 'danger', 3600);
-        });
+        } finally {
+            if (!navigating) this.disabled = false;
+        }
     });
 
     // 批量删除

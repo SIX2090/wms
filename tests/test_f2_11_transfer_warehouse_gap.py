@@ -102,6 +102,8 @@ def test_copy_transfer_carries_warehouses_and_can_complete(scene):
         assert new_order.to_warehouse == other.name
         assert len(new_order.items) == 1
         new_id = new_order.id
+        assert cp.get_json()['id'] == new_id
+        assert new_order.status == 'pending'
 
     done = client.post(f"/transfer/{new_id}/complete")
     assert done.get_json()["status"] == "success", done.get_json()

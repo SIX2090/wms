@@ -98,6 +98,12 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
             <button type="button" class="btn btn-warning btn-sm" onclick="revertDocument()"><i class="bi bi-arrow-counterclockwise"></i> {{ revert_label or '反提交' }}</button>
             {% endif %}
             {% endif %}
+            {% if order_id and doc_type in ['transfer', 'check'] and document_role_allowed and (readonly or not request or request.args.get('mode') != 'edit') %}
+            <button type="button" class="btn btn-outline-primary btn-sm" data-copy-document onclick="copyStockSheet()">复制为草稿</button>
+            {% if can_save and status == 'pending' and not linked_adjustments %}
+            <button type="button" class="btn btn-outline-danger btn-sm" data-delete-document onclick="deleteStockSheet()">删除草稿</button>
+            {% endif %}
+            {% endif %}
             {% if order_id and doc_type in ['bom', 'requisition', 'transfer', 'check'] %}
             {{ document_print_menu(doc_type, order_id) }}
             {% endif %}
@@ -106,7 +112,7 @@ body.cb-form-actionbar .doc-header [data-wms-save-complete] { display:none !impo
     </div>
 
     <div class="doc-body">
-        <form method="dialog" {% if doc_type == 'check' and (readonly or linked_adjustments) %}data-wms-no-delete{% endif %} id="docForm" class="doc-form {{ 'readonly-mask' if readonly else '' }}">
+        <form method="dialog" {% if (doc_type == 'check' and (readonly or linked_adjustments)) or (doc_type == 'transfer' and readonly) %}data-wms-no-delete{% endif %} id="docForm" class="doc-form {{ 'readonly-mask' if readonly else '' }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="order_id" value="{{ order_id or '' }}">
             <input type="hidden" name="order_no" value="{{ order_no }}">
@@ -1154,9 +1160,9 @@ function submitForm(completeAfterSave) {
                 submitForm.completed = true;
                 if (window.WMS && window.WMS.activeDocumentDraft) window.WMS.activeDocumentDraft.clear();
                 showToast('保存成功', 'success');
+                if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(detailUrl + '/' + res.id);
                 setTimeout(() => {
                     const url = detailUrl + '/' + res.id;
-                    if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(url);
                     window.location.href = typeof preserveEmbeddedUrl === 'function' ? preserveEmbeddedUrl(url) : url;
                 }, 500);
                 return;
@@ -1328,6 +1334,36 @@ function createRequisitionReturnDraft() {
     });
 }
 
+function copyStockSheet() {
+    return runStockSheetCommand('copy', '复制为草稿', '确认复制当前单据？复制后打开新草稿，不会过账。');
+}
+function deleteStockSheet() {
+    return runStockSheetCommand('delete', '删除草稿', '确认删除当前草稿？删除后无法恢复。');
+}
+async function runStockSheetCommand(action, title, message) {
+    const id = document.querySelector('#docForm [name="order_id"]').value;
+    if (!documentRoleAllowed || !['transfer','check'].includes(docType) || !/^\d+$/.test(id) ||
+        !document.querySelector('[data-' + action + '-document]') || !beginDocumentAction()) return;
+    try {
+        if (!await showConfirm(message, {title, okText:title})) return;
+        const response = await WMS.api.postRaw(detailUrl + '/' + id + '/' + action);
+        if (response?.status !== 'success') throw Error(response?.msg || title + '失败');
+        submitForm.completed = true;
+        let target = detailUrl + '/add';
+        if (action === 'copy') {
+            if (!Number.isSafeInteger(response.id) || response.id <= 0) {
+                showToast('已复制，请从列表核对新草稿，勿重复复制。', 'warning');
+                target = detailUrl + '/' + id;
+            } else target = detailUrl + '/' + response.id + '?mode=edit';
+        }
+        if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(target);
+        location.assign(preserveEmbeddedUrl(target));
+    } catch (error) {
+        showToast(error.message || title + '失败', 'danger', 4200);
+    } finally {
+        endDocumentAction();
+    }
+}
 function revertDocument() {
     if (!documentRoleAllowed || !revertUrl || submitForm.pending || submitForm.completed) return;
     if (!beginDocumentAction()) return;
@@ -1339,6 +1375,7 @@ function revertDocument() {
                 if (res && res.status === 'success') {
                     submitForm.completed = true;
                     showToast(res.msg || (summary ? '撤销领料成功' : '反提交成功'), 'success');
+                    if (window.WmsDocumentBrowse?.saved) return window.WmsDocumentBrowse.saved(location.pathname);
                     (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 } else {
                     showToast((res && res.msg) || '反提交失败', 'danger', 4200);

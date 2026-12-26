@@ -42,6 +42,8 @@ def test_document_list_return(menu_documents, kind, business, list_path, type_fi
     links = [number_link, row.select_one('a[title="查看详情"]')]
     if kind == 'in_order':
         links.append(row.select_one('a[title="编辑"]'))
+        assert links[-1].has_attr('data-sheet-edit')
+        assert not number_link.has_attr('data-sheet-edit')
     assert [urlsplit(link['href']).path for link in links] == [f'/{kind}/{order_id}'] * len(links)
     assert len({link['href'] for link in links}) == 1
     detail = soup(client.get(links[0]['href'] + '&embedded=1'))

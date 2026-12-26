@@ -171,8 +171,8 @@
                             <td data-column-key="operator">{{ requisition.operator.username if requisition.operator else '-' }}</td>
                             <td data-column-key="actions" class="text-center">
                                 <div class="wms-row-actions requisition-actions justify-content-center">
-                                    <a href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" class="btn btn-sm btn-outline-primary" title="{{ '编辑明细' if can_manage_requisition and requisition.status == 'pending' else '查看明细' }}" target="_blank" rel="noopener">
-                                        {{ '明细' if requisition.status == 'pending' else '查看' }}
+                                    <a href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" class="btn btn-sm btn-outline-primary" title="查看明细" target="_blank" rel="noopener">
+                                        查看
                                     </a>
                                     {{ document_print_menu('requisition', requisition.id, icon_only=true) }}
                                     {% if can_manage_requisition and requisition.status == 'pending' %}
@@ -187,7 +187,7 @@
                                             data-purpose="{{ requisition.purpose or '' }}"
                                             title="完成工单领料">完成</button>
                                     {% call wms_row_more_dropdown() %}
-                                        <li><a class="dropdown-item" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" title="编辑" target="_blank" rel="noopener"><i class="bi bi-pencil-square"></i> 修改</a></li>
+                                        <li><a class="dropdown-item" href="{{ filtered_detail_url('requisition_detail', id=requisition.id) }}" data-sheet-edit title="编辑" target="_blank" rel="noopener"><i class="bi bi-pencil-square"></i> 修改</a></li>
                                         <li><hr class="dropdown-divider"></li>
                                         <li><button type="button" class="dropdown-item text-danger delete-btn" data-id="{{ requisition.id }}" title="删除"><i class="bi bi-trash"></i> 删除</button></li>
                                     {% endcall %}

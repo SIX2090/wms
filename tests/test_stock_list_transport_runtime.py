@@ -16,6 +16,11 @@ CONFIRMED = [(p, a) for p, a in ACTIONS if a in ('complete', 'delete', 'revert',
 @pytest.mark.parametrize('page,action', ACTIONS)
 @pytest.mark.parametrize('scenario', ['success', 'business', 'http', 'html', 'expired401', 'expired419', 'network'])
 def test_stock_list_transport(page, action, scenario):
+    if page == 'transfer' and action in ('add', 'edit'):
+        # Both list entries now use the real sheet, including its line and bin validation.
+        from tests.test_document_table_transport_runtime import execute
+        execute(page, action, {'expired401': 'unauthorized', 'expired419': 'expired'}.get(scenario, scenario))
+        return
     run_action(page, action, scenario)
 
 
@@ -73,8 +78,8 @@ async function invoke(){
   if(p.action==='batch')ctx.batchAdjustmentDelete();
   else await buttons[p.action].click.call(buttons[p.action]);
  }else{
-  const keys={add:'#addForm',edit:'#editForm',delete:'.delBtn',copy:'.copyBtn',revert:'.revertBtn',batch:'#batchDeleteBtn'};
-  await handlers[keys[p.action]].call(p.action==='add'||p.action==='edit'?form:{dataset:{id:'7'}},{preventDefault(){}});
+  const keys={delete:'.delBtn',copy:'.copyBtn',revert:'.revertBtn',batch:'#batchDeleteBtn'};
+  await handlers[keys[p.action]].call({dataset:{id:'7'}},{preventDefault(){}});
  }
  await flush();await flush();
 }
@@ -85,25 +90,23 @@ async function invoke(){
  const request=requests[0],h=new Headers(request.options.headers);
  assert.equal(request.options.method,'POST');assert.equal(request.options.credentials,'same-origin');
  assert.equal(h.get('X-CSRFToken'),'stock-csrf');assert.equal(h.get('X-Requested-With'),'XMLHttpRequest');
- const suffix={complete:'complete',delete:'delete',revert:'revert',copy:'copy',edit:'update'}[p.action];
- const expected=p.action==='import'?'/'+p.page+'/import':p.action==='add'?'/transfer/add':p.action==='batch'?'/'+p.page+'/batch_delete':'/'+p.page+'/7/'+suffix;
+ const expected=p.action==='import'?'/'+p.page+'/import':p.action==='batch'?'/'+p.page+'/batch_delete':'/'+p.page+'/7/'+p.action;
  assert.equal(request.url,expected);
- if(p.action==='import'||p.action==='add'||p.action==='edit'){
+ if(p.action==='import'){
   assert(request.options.body instanceof FormData);assert.equal(request.options.body.form,form);assert(!h.has('Content-Type'));
   assert.equal(request.options.body.get('remark'),'备注 & 中文');
-  if(p.action==='add'){assert.equal(request.options.body.get('from_warehouse'),'A');assert.equal(request.options.body.get('from_location'),'A01');assert.equal(request.options.body.get('to_warehouse'),'B');assert.equal(request.options.body.get('to_location'),'B01');}
  }else if(p.action==='batch'){
   assert.deepEqual(JSON.parse(request.options.body),{ids:['11','12']});assert.equal(h.get('Content-Type'),'application/json');
  }else assert.equal(request.options.body,undefined);
  if(p.action==='import')assert.equal(file.value,'','picker must reset on every result');
  if(scenario==='success'||scenario==='partial'){
-  const deferred=p.action==='import'||p.page==='adjustment'||['batch','edit','copy','revert'].includes(p.action);
+  const deferred=p.action==='import'||p.page==='adjustment'||['batch','copy','revert'].includes(p.action);
   if(p.page==='transfer'&&p.action==='batch'){
    const expected=scenario==='partial'?{m:'删除 1 张，跳过 1 张：ID:12(状态已变更)',t:'warning'}:{m:'fixture explanation',t:'success'};
    assert.deepEqual(messages,[expected]);
   }
   if(deferred){assert.equal(reloads,0);assert.equal(timers.length,1);assert.equal(timers[0].ms,scenario==='partial'?3800:p.action==='import'?900:650);timers[0].f();}
-  assert.equal(reloads,1);assert.equal(hidden,p.action==='edit'?1:0);
+  assert.equal(reloads,1);assert.equal(hidden,0);
  }else{
   assert.equal(reloads,0);assert.equal(hidden,0);assert.equal(timers.length,0);
   assert(messages.some(m=>m.t==='danger'),'failure must be visible');

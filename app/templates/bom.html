@@ -70,7 +70,7 @@
   <td><span class="badge {{ 'bg-success' if bom.status == 'active' else 'bg-secondary' }}">{{ '启用' if bom.status == 'active' else '停用' }}</span></td>
   <td>{{ bom.materials|length }}</td>{% if price_dimension_enabled %}<td class="text-end">{{ '%.2f'|format(bom.total_cost or 0) }}</td>{% endif %}<td>{{ bom.created_at.strftime('%Y-%m-%d %H:%M') if bom.created_at and bom.created_at.strftime is defined else ((bom.created_at|string)[:16] if bom.created_at else '-') }}</td>
   <td class="bom-actions"><div class="wms-row-actions">
-    <a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">{{ '编辑' if can_edit else '查看' }}</a>
+    <a href="{{ filtered_detail_url('bom_detail', id=bom.id) }}" target="_blank" rel="noopener" {% if can_edit %}data-sheet-edit{% endif %} class="btn btn-sm btn-outline-secondary">{{ '编辑' if can_edit else '查看' }}</a>
     {% if bom.materials %}<button type="button" class="btn btn-sm btn-outline-secondary bom-kitting-btn" data-id="{{ bom.id }}" data-bom-no="{{ bom.bom_no }}" data-product="{{ bom.product_code }} {{ bom.product_name }}" data-active="{{ '1' if bom.status == 'active' else '0' }}">齐套试算</button>{% endif %}
     {{ document_print_menu('bom', bom.id, icon_only=true) }}
     {% if can_edit or (can_issue and bom.status == 'active' and bom.materials) %}

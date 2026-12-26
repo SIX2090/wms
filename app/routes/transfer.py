@@ -742,7 +742,7 @@ def register_transfer_routes(app):
                     remark=item.remark
                 )
                 db.session.add(new_item)
-            response_payload = {'status': 'success', 'msg': '复制成功'}
+            response_payload = {'status': 'success', 'msg': '复制成功', 'id': new_transfer.id}
             stage_document_response(response_payload)
             db.session.commit()
             log_operation('复制调拨单', f'从 {transfer.transfer_no} 复制为 {new_transfer.transfer_no}', 'transfer', new_transfer.id)

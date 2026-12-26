@@ -1276,7 +1276,7 @@ def register_check_routes(app):
                 db.session.add(new_item)
             if check.items:
                 new_check.frozen_at = datetime.now()
-            response_payload = {'status': 'success', 'msg': '复制成功'}
+            response_payload = {'status': 'success', 'msg': '复制成功', 'id': new_check.id}
             stage_document_response(response_payload)
             db.session.commit()
             log_operation('复制盘点单', f'从 {check.check_no} 复制为 {new_check.check_no}', 'check', new_check.id)

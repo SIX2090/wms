@@ -13,6 +13,10 @@
         'sales/returns': 'in_order', 'subcontract/issue': 'subcontract_issue',
         'subcontract/receive': 'subcontract_receive'
     };
+    const extra = {
+        sales_quote: '/sales/quotes', sales_shipment: '/sales/shipments',
+        work_order: '/work_order', mrp: '/mrp'
+    };
     const subcontractEntry = /^\/(subcontract(?:[_/](?:issue|receive))?)$/.exec(path);
     // These two base paths open forms. The canonical /check and /requisition paths are lists.
     const legacyForm = /^\/(inventory_check|production_requisition)$/.exec(path);
@@ -20,6 +24,25 @@
         (subcontractEntry && params.get('mode') === 'new' && document.querySelector('#wmsDocumentPage') ?
         [path,subcontractEntry[1],'new'] : null) || path.match(/^\/(.+?)\/(add|new|\d+)(?:\/edit)?$/);
     if (!match) {
+        // A normal click on this list's own sheet stays in the current workspace.
+        // Keep the original href/target for explicit new tabs and linked documents.
+        const list = path === '/opening_stock/list' ? 'opening_stock' : path.slice(1);
+        const family = routes[list] || list;
+        if (extra[family] === path || WMS_ACTION_MODULES[family]?.navigator) {
+            document.addEventListener?.('click', event => {
+                if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+                    event.shiftKey || event.altKey) return;
+                const link = event.target.closest?.('a[href]');
+                if (!link || link.hasAttribute('download') || link.closest('.sidebar')) return;
+                const url = new URL(link.href, location.origin);
+                const sheet = url.pathname.match(/^\/(.+?)\/(?:add|new|\d+(?:\/edit)?)$/);
+                if (url.origin !== location.origin || !sheet || (routes[sheet[1]] || sheet[1]) !== family ||
+                    url.searchParams.has('download') || url.searchParams.has('export') || url.searchParams.has('review')) return;
+                if (link.hasAttribute('data-sheet-edit')) url.searchParams.set('mode', 'edit');
+                event.preventDefault();
+                location.assign(navigationUrl(url.pathname + url.search + url.hash));
+            },true);
+        }
         if (subcontractEntry) {
             const entry = document.querySelector('button[data-bs-target="#addModal"]');
             if (entry) {
@@ -34,10 +57,6 @@
     // A matching URL can instead serve a permission notice or a list.
     if (!document.querySelector('#wmsDocumentPage')) return;
     const key = routes[match[1]] || match[1];
-    const extra = {
-        sales_quote: '/sales/quotes', sales_shipment: '/sales/shipments',
-        work_order: '/work_order', mrp: '/mrp'
-    };
     const root = extra[key] || '/' + key;
     const config = WMS_ACTION_MODULES[key];
     if (!extra[key] && !config?.navigator) return;
@@ -436,7 +455,7 @@
                 scope.classList.add('wms-doc-preview');
                 const allowed = 'a,[data-wms-back],.wms-turn-bar *,[data-quote-action],#kyeReceipts,' +
                     '[onclick*="print" i],[onclick*="preview" i],[onclick*="export" i],[data-bs-toggle="dropdown"],' +
-                    '[onclick*="revert" i],[onclick*="complete" i],.modal *';
+                    '[onclick*="revert" i],[onclick*="complete" i],[data-copy-document],[data-delete-document],.modal *';
                 const freeze = () => {
                     for (const node of scope.querySelectorAll('input:not([type=hidden]),select,textarea,button,[contenteditable=true]')) {
                         if (node.matches(allowed)) continue;

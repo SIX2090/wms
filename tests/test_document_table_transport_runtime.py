@@ -102,6 +102,42 @@ function mutex(){const count=calls.length,confirmed=confirms;invoke('submitForm(
 function protocol(index,kind){const call=calls[index];assert.equal(call.options.method,'POST');assert.equal(call.options.credentials,'same-origin');assert.equal(call.options.headers['X-CSRFToken'],'fixture-token');if(kind==='revert'){assert.equal(call.body,undefined);assert.equal(call.url,'/'+p.doc+'/7/revert');}else {assert.equal(call.options.headers['Content-Type'],'application/json');if(kind==='complete'){assert.deepEqual(call.body,p.doc==='check'?{force:false,post_differences:true}:{force:false});assert.equal(call.url,'/'+p.doc+'/7/complete');}else if(kind==='force'){assert.deepEqual(call.body,p.doc==='check'?{force:true,post_differences:true,confirmation_token:'synthetic-risk-token'}:{force:true});assert.equal(call.url,'/'+p.doc+'/7/complete');}else {assert.equal(call.url,'/'+p.doc+'/save_table');assert.equal(call.body.order_id,'7');assert.equal(call.body.order_no,'FIXTURE-7');assert.equal(call.body.date,'2026-10-22');assert.equal(call.body.items[0].material_id,11);if(p.doc==='check'){assert.equal(call.body.items[0].actual_stock,3);assert.equal(call.body.header.warehouse_id,'1');}else{assert.equal(call.body.items[0].quantity,2);assert.equal(call.body.items[0].price,0);}if(p.doc==='transfer'){assert.equal(call.body.header.from_warehouse,'W1');assert.equal(call.body.header.to_warehouse,'W2');assert.equal(call.body.header.from_location,'Rack-1');assert.equal(call.body.header.to_location,'Rack-2');}if(p.doc==='requisition'){assert.equal(call.body.header.picker,'张三');assert.equal(call.body.header.production_order,'工单 & 1');}}}}
 (async()=>{
  if(p.mode==='denied'){invoke('submitForm(true)');invoke("runComplete('/bad',true,7)");invoke('completeDocument()');invoke('revertDocument()');await settle();assert.equal(calls.length,0);assert.equal(confirms,0);process.stdout.write('{}');return;}
+ if(p.mode==='add'||p.mode==='edit'){
+  const id=p.mode==='add'?'':'7';
+  fields.order_id.value=id;
+  fields.remark.value='备注 & 中文';
+  const saved=[];
+  ctx.WmsDocumentBrowse={saved:url=>saved.push(url)};
+  assert(p.actions.includes('submitForm(true)'));
+  invoke('submitForm(true)');mutex();assert.equal(calls.length,1);
+  const request=calls[0];
+  assert.equal(request.url,'/transfer/save_table');
+  assert.equal(request.options.credentials,'same-origin');
+  assert.equal(request.options.method,'POST');
+  assert.equal(request.options.headers['X-CSRFToken'],'fixture-token');
+  assert.equal(request.options.headers['X-Requested-With'],'XMLHttpRequest');
+  assert.equal(request.options.headers['Content-Type'],'application/json');
+  assert.equal(request.body.order_id,id);
+  assert.deepEqual(request.body.header,{from_warehouse:'W1',to_warehouse:'W2',from_location:'Rack-1',to_location:'Rack-2',remark:'备注 & 中文'});
+  assert.equal(request.body.items[0].material_id,11);
+  assert.equal(request.body.items[0].quantity,2);
+  assert.equal(request.body.save_and_complete,true);
+  if(p.scenario!=='success'){
+   await finish(0,p.scenario);
+   assert.equal(saved.length,0);assert.equal(ctx.location.href,'/original');assert(!ctx.reloaded);
+   assert(messages.some(m=>m.t==='danger'));assert(buttons.every(b=>!b.disabled));
+   if(['unauthorized','expired'].includes(p.scenario))assert.equal(sessions,1);
+   if(['business','http'].includes(p.scenario))assert(messages.some(m=>m.m.includes(evil)));
+   if(p.scenario==='html')assert(messages.some(m=>m.m.includes('502')));
+   if(p.scenario==='network')assert(messages.some(m=>m.m.includes('网络失败')));
+   invoke('submitForm(true)');assert.equal(calls.length,2);
+   assert.deepEqual(calls[1].body,request.body);
+  }
+  const count=calls.length;
+  pending[count-1].resolve({ok:true,status:200,json:async()=>({status:'success',id:7,completed:true})});
+  await settle();assert.equal(calls.length,count);assert.deepEqual(saved,['/transfer/7']);assert(!ctx.reloaded);
+  return;
+ }
  if(p.mode==='warehouse-change'){
   fields.warehouse_id.dataset={savedWarehouseId:'1'};
   fields.warehouse_id.value='2';

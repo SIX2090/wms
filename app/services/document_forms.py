@@ -83,7 +83,7 @@ def _render_transfer_form(transfer=None):
     warehouses = get_active_warehouses()
     # BUG-2026-08-02-016：调拨单新建时调出仓库预选默认仓库
     default_warehouse = get_default_warehouse()
-    source_warehouse = (transfer.from_warehouse or transfer.from_location) if transfer else ''
+    source_warehouse = (transfer.from_warehouse or transfer.from_location) if transfer else request.args.get('from_warehouse', '')
     warehouse = validate_inventory_warehouse(source_warehouse)[0] if source_warehouse else default_warehouse
     warehouse_stock = get_warehouse_stock_quantities(warehouse) if warehouse else {}
     return render_template(
@@ -102,7 +102,7 @@ def _render_transfer_form(transfer=None):
         order_no_label='调拨单号',
         date_value=(transfer.date if transfer and transfer.date else date.today()).strftime('%Y-%m-%d'),
         header={
-            'from_warehouse': transfer.from_warehouse if transfer else '',
+            'from_warehouse': transfer.from_warehouse if transfer else (warehouse.name if warehouse else ''),
             'to_warehouse': transfer.to_warehouse if transfer else '',
             'from_location': transfer.from_location if transfer else '',
             'to_location': transfer.to_location if transfer else '',
@@ -115,7 +115,7 @@ def _render_transfer_form(transfer=None):
         units=_document_units_json(),
         location_management_enabled=location_management_enabled(),
         warehouses=warehouses,
-        default_warehouse=default_warehouse,
+        default_warehouse=default_warehouse if transfer else warehouse,
         boms=[],
         existing_items=[_material_line_data(item, extra={
             'stock': float(warehouse_stock.get(item.material_id, 0)),
@@ -198,6 +198,8 @@ def _render_check_form(check=None):
               .filter(AdjustmentOrder.status.is_distinct_from('deleted'))
               .order_by(AdjustmentOrder.id).all()) if check else []
     warehouse = validate_inventory_warehouse(check.warehouse)[0] if check and check.warehouse else get_default_warehouse()
+    if not check and request.args.get('warehouse_id'):
+        warehouse = validate_inventory_warehouse(warehouse_id=request.args.get('warehouse_id'))[0]
     materials = _document_materials_json(
         warehouse, scoped=True,
         include_ids=[item.material_id for item in (check.items if check else [])],
@@ -226,12 +228,12 @@ def _render_check_form(check=None):
         header={
             'remark': check.remark if check else '',
             'warehouse': getattr(check, 'warehouse', '') if check else '',
-            'warehouse_id': resolve_inventory_warehouse_id(check.warehouse) if check else None,
+            'warehouse_id': resolve_inventory_warehouse_id(check.warehouse) if check else (warehouse.id if warehouse else None),
         },
         materials=materials,
         units=_document_units_json(),
         warehouses=get_active_warehouses(),
-        default_warehouse=get_default_warehouse(),
+        default_warehouse=warehouse if not check else get_default_warehouse(),
         boms=[],
         existing_items=[
             _material_line_data(item, extra={
