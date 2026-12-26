@@ -41,7 +41,9 @@ app_module.app.config["WTF_CSRF_ENABLED"] = False
 
 APP_PY = (APP_DIR / "app.py").read_text(encoding="utf-8")
 # 只针对台账函数本体做断言，避免误伤其他报表里同名的 .limit(5000)
-LEDGER_SRC = inspect.getsource(app_module._collect_ledger_rows)
+from services import ledger_report
+
+LEDGER_SRC = inspect.getsource(ledger_report._collect_ledger_rows)
 
 
 def test_t1_ledger_row_limit_raised():
@@ -59,7 +61,7 @@ def test_t2_no_hardcoded_limit_5000():
 
 
 def test_t3_overflow_refuses_to_return_a_partial_ledger():
-    assert "len(rows) + len(period) > LEDGER_ROW_LIMIT" in LEDGER_SRC
+    assert "len(rows) + len(period) > row_limit" in LEDGER_SRC
     assert "raise ReportFilterError" in LEDGER_SRC
     assert "缩小业务日期范围" in LEDGER_SRC
 

@@ -26,7 +26,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_PY = (ROOT / "app/app.py").read_text(encoding="utf-8")
+LEDGER_PY = (ROOT / "app/services/ledger_report.py").read_text(encoding="utf-8")
 REPORT_HTML = (ROOT / "app/templates/report_view.html").read_text(encoding="utf-8")
 
 FAILURES: list[str] = []
@@ -73,7 +73,7 @@ require(
 )
 
 # 2. _build_ledger_report 未传物料时返回空数据
-build_ledger = extract_function(APP_PY, "_build_ledger_report")
+build_ledger = extract_function(LEDGER_PY, "_build_ledger_report")
 require(
     "if not (filters.get('material_code') or '').strip():" in build_ledger,
     "_build_ledger_report 检测 material_code 为空"
