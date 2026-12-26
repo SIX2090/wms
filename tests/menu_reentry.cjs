@@ -366,9 +366,11 @@ module.exports = async function checkMenus(browser, fixture, login) {
     }
     const touch = await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
     await touch.route('**/*', r=>r.request().url().startsWith(fixture.origin+'/') ? r.continue() : r.abort());
+    const signedIn = await login(touch,fixture,'browser-a');
+    await signedIn.close();
     for (const href of ['/other_in_order/add','/out_order/add']) {
         await run('touch '+href,async()=>{
-            const mobile=await login(touch,fixture,'browser-a');
+            const mobile=await touch.newPage();
             try {
                 const errors=[], requests=[];
                 mobile.on('pageerror',e=>errors.push(e.message));
@@ -376,7 +378,9 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     if (r.method()!=='GET') errors.push(r.method()+' '+r.url());
                     if (['document','fetch','xhr'].includes(r.resourceType())) requests.push(r.url());
                 });
-                await mobile.goto(fixture.origin+href);
+                const response=await mobile.goto(fixture.origin+href);
+                assert.equal(await response.headerValue('x-wms-isolated-test'),fixture.instance);
+                assert.equal(await response.headerValue('x-lab-role'),'admin');
                 const qty=mobile.locator('#materialTableBody .material-qty:visible').first();
                 await qty.click();
                 await qty.fill('12');
