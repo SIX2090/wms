@@ -61,6 +61,9 @@ def auto_migrate_database():
         from sqlite_schema_checkpoint import SchemaOnlyCheckpoint
         schema_checkpoint = SchemaOnlyCheckpoint(conn)
 
+        def _column_names(result):
+            return [row[1] for row in result.fetchall()]
+
         # BUG-2026-07-29-001: 全新空库上 out_order / in_order 等表还不存在，
         # PRAGMA table_info 返回空 columns 仍会进入 ALTER 分支并崩溃。
         # 用 SELECT name FROM sqlite_master 守卫，缺失表交给 db.create_all() 处理。
@@ -116,8 +119,7 @@ def auto_migrate_database():
 
             if _table_exists('opening_stock'):
                 # --- Step 2: 明细行加 doc_id 列 ---
-                cursor.execute("PRAGMA table_info(opening_stock)")
-                _os_cols = [row[1] for row in cursor.fetchall()]
+                _os_cols = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
                 if _os_cols and 'doc_id' not in _os_cols:
                     cursor.execute("ALTER TABLE opening_stock ADD COLUMN doc_id INTEGER")
                     modified = True
@@ -145,8 +147,7 @@ def auto_migrate_database():
                             f'ARCH-OS-DOC-01 期初库存表重建行数不一致 {_before} -> {_after}，已回滚迁移')
                     _log.warning('ARCH-OS-DOC-01：期初库存表重建完成，%s 行数据无丢失', _after)
                     modified = True
-                    cursor.execute("PRAGMA table_info(opening_stock)")
-                    _os_cols = [row[1] for row in cursor.fetchall()]
+                    _os_cols = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
 
                 # --- Step 4: 单据内唯一索引（替代原全局唯一） ---
                 # SQLite 的 UNIQUE 视含 NULL 的元组互不相等，故 doc_id 为 NULL 的历史
@@ -176,8 +177,7 @@ def auto_migrate_database():
         # 必须放在下面 out_order 的「空库跳过」守卫之前：那段一 return 就整段
         # 退出，放在它后面会在全新库上漏掉本列（全新库同样要走到这里建表）。
         if _table_exists('material'):
-            cursor.execute("PRAGMA table_info(material)")
-            _mat_cols = [row[1] for row in cursor.fetchall()]
+            _mat_cols = _column_names(cursor.execute("PRAGMA table_info(material)"))
             if 'status' not in _mat_cols:
                 cursor.execute(
                     "ALTER TABLE material ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'active'")
@@ -193,8 +193,7 @@ def auto_migrate_database():
             conn.commit()
             conn.close()
             return  # 全新空库：所有目标表都不存在，跳过迁移
-        cursor.execute("PRAGMA table_info(out_order)")
-        columns = [row[1] for row in cursor.fetchall()]
+        columns = _column_names(cursor.execute("PRAGMA table_info(out_order)"))
         if 'department_id' not in columns:
             cursor.execute("ALTER TABLE out_order ADD COLUMN department_id INTEGER")
             modified = True
@@ -232,8 +231,7 @@ def auto_migrate_database():
             modified = True
 
         # in_order 字段迁移
-        cursor.execute("PRAGMA table_info(in_order)")
-        in_columns = [row[1] for row in cursor.fetchall()]
+        in_columns = _column_names(cursor.execute("PRAGMA table_info(in_order)"))
         if in_columns and 'warehouse' not in in_columns:
             cursor.execute("ALTER TABLE in_order ADD COLUMN warehouse VARCHAR(100)")
             modified = True
@@ -246,8 +244,7 @@ def auto_migrate_database():
         if in_columns and 'location' not in in_columns:
             cursor.execute("ALTER TABLE in_order ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
             modified = True
-        cursor.execute("PRAGMA table_info(user)")
-        user_columns = [row[1] for row in cursor.fetchall()]
+        user_columns = _column_names(cursor.execute("PRAGMA table_info(user)"))
         if user_columns and 'must_change_password' not in user_columns:
             cursor.execute("ALTER TABLE user ADD COLUMN must_change_password BOOLEAN DEFAULT 0")
             modified = True
@@ -293,8 +290,7 @@ def auto_migrate_database():
             if cursor.rowcount and cursor.rowcount > 0:
                 modified = True
 
-        cursor.execute("PRAGMA table_info(in_order_item)")
-        in_item_columns = [row[1] for row in cursor.fetchall()]
+        in_item_columns = _column_names(cursor.execute("PRAGMA table_info(in_order_item)"))
         if in_item_columns and 'source_purchase_order_item_id' not in in_item_columns:
             cursor.execute("ALTER TABLE in_order_item ADD COLUMN source_purchase_order_item_id INTEGER")
             modified = True
@@ -303,8 +299,7 @@ def auto_migrate_database():
             modified = True
 
         # out_order_item / after_sale_out_order_item / transfer_order_item 新增行备注
-        cursor.execute("PRAGMA table_info(out_order_item)")
-        out_item_columns = [row[1] for row in cursor.fetchall()]
+        out_item_columns = _column_names(cursor.execute("PRAGMA table_info(out_order_item)"))
         if out_item_columns and 'source_sales_order_item_id' not in out_item_columns:
             cursor.execute("ALTER TABLE out_order_item ADD COLUMN source_sales_order_item_id INTEGER")
             modified = True
@@ -317,8 +312,7 @@ def auto_migrate_database():
         # 旧记录允许 warehouse_id 为 NULL（历史未指定仓库），AI-OS-MW-001 的
         # UniqueConstraint(material_id, warehouse_id) 兼容 NULL。
         if _table_exists('opening_stock'):
-            cursor.execute("PRAGMA table_info(opening_stock)")
-            op_columns = [row[1] for row in cursor.fetchall()]
+            op_columns = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
             if op_columns and 'warehouse_id' not in op_columns:
                 cursor.execute("ALTER TABLE opening_stock ADD COLUMN warehouse_id INTEGER")
                 cursor.execute(
@@ -407,14 +401,12 @@ def auto_migrate_database():
                     backfilled, unresolved,
                 )
 
-        cursor.execute("PRAGMA table_info(after_sale_out_order_item)")
-        aso_item_columns = [row[1] for row in cursor.fetchall()]
+        aso_item_columns = _column_names(cursor.execute("PRAGMA table_info(after_sale_out_order_item)"))
         if aso_item_columns and 'remark' not in aso_item_columns:
             cursor.execute("ALTER TABLE after_sale_out_order_item ADD COLUMN remark VARCHAR(500)")
             modified = True
 
-        cursor.execute("PRAGMA table_info(after_sale_out_order)")
-        after_sale_columns = [row[1] for row in cursor.fetchall()]
+        after_sale_columns = _column_names(cursor.execute("PRAGMA table_info(after_sale_out_order)"))
         if after_sale_columns:
             for column, definition in (
                 ('source_sales_order_id', 'INTEGER'),
@@ -440,15 +432,13 @@ def auto_migrate_database():
                 cursor.execute(f"ALTER TABLE {_sc_tbl} ADD COLUMN warehouse VARCHAR(100) DEFAULT ''")
                 modified = True
 
-        cursor.execute("PRAGMA table_info(transfer_order_item)")
-        tf_item_columns = [row[1] for row in cursor.fetchall()]
+        tf_item_columns = _column_names(cursor.execute("PRAGMA table_info(transfer_order_item)"))
         if tf_item_columns and 'remark' not in tf_item_columns:
             cursor.execute("ALTER TABLE transfer_order_item ADD COLUMN remark VARCHAR(500)")
             modified = True
 
         # material 新增 remark 字段
-        cursor.execute("PRAGMA table_info(material)")
-        material_columns = [row[1] for row in cursor.fetchall()]
+        material_columns = _column_names(cursor.execute("PRAGMA table_info(material)"))
         if material_columns and 'brand' not in material_columns:
             cursor.execute("ALTER TABLE material ADD COLUMN brand VARCHAR(100)")
             modified = True
@@ -476,8 +466,7 @@ def auto_migrate_database():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_ai_material_alias_material ON ai_material_alias(material_id)")
 
         # AI_TASK: AI-R07 新增：ai_material_alias 软删除字段（修复 revoke_alias bug）
-        cursor.execute("PRAGMA table_info(ai_material_alias)")
-        alias_columns = [row[1] for row in cursor.fetchall()]
+        alias_columns = _column_names(cursor.execute("PRAGMA table_info(ai_material_alias)"))
         if 'disabled' not in alias_columns:
             cursor.execute("ALTER TABLE ai_material_alias ADD COLUMN disabled BOOLEAN DEFAULT 0")
             modified = True
@@ -486,8 +475,7 @@ def auto_migrate_database():
             modified = True
 
         # AI_TASK: AI-R17-F01 ai_tool_call 扩展字段（灰度拒绝审计：用户/角色/原因/来源/阶段）
-        cursor.execute("PRAGMA table_info(ai_tool_call)")
-        ai_tc_columns = [row[1] for row in cursor.fetchall()]
+        ai_tc_columns = _column_names(cursor.execute("PRAGMA table_info(ai_tool_call)"))
         if ai_tc_columns:
             if 'user_id' not in ai_tc_columns:
                 cursor.execute("ALTER TABLE ai_tool_call ADD COLUMN user_id INTEGER")
@@ -545,8 +533,7 @@ def auto_migrate_database():
                 except Exception:
                     pass  # 日志故障不得改变迁移原有的不阻断启动行为
 
-        cursor.execute("PRAGMA table_info(material_category)")
-        cat_columns = [row[1] for row in cursor.fetchall()]
+        cat_columns = _column_names(cursor.execute("PRAGMA table_info(material_category)"))
         if 'code' not in cat_columns:
             cursor.execute("ALTER TABLE material_category ADD COLUMN code VARCHAR(50)")
             cursor.execute("UPDATE material_category SET code = 'CAT-' || id WHERE code IS NULL OR code = ''")
@@ -556,16 +543,14 @@ def auto_migrate_database():
             modified = True
 
         # unit 新增 code 字段
-        cursor.execute("PRAGMA table_info(unit)")
-        unit_columns = [row[1] for row in cursor.fetchall()]
+        unit_columns = _column_names(cursor.execute("PRAGMA table_info(unit)"))
         if 'code' not in unit_columns:
             cursor.execute("ALTER TABLE unit ADD COLUMN code VARCHAR(50)")
             cursor.execute("UPDATE unit SET code = 'U-' || id WHERE code IS NULL OR code = ''")
             modified = True
 
         # supplier 新增 code 字段
-        cursor.execute("PRAGMA table_info(supplier)")
-        sup_cols = [row[1] for row in cursor.fetchall()]
+        sup_cols = _column_names(cursor.execute("PRAGMA table_info(supplier)"))
         if 'code' not in sup_cols:
             cursor.execute("ALTER TABLE supplier ADD COLUMN code VARCHAR(50)")
             cursor.execute("UPDATE supplier SET code = 'SUP-' || id WHERE code IS NULL OR code = ''")
@@ -611,8 +596,7 @@ def auto_migrate_database():
                 modified = True
 
         # purchase_request_item 新增 supplier_name 字段，保存手工输入的推荐供应商
-        cursor.execute("PRAGMA table_info(purchase_request_item)")
-        purchase_request_item_cols = [row[1] for row in cursor.fetchall()]
+        purchase_request_item_cols = _column_names(cursor.execute("PRAGMA table_info(purchase_request_item)"))
         if purchase_request_item_cols and 'supplier_name' not in purchase_request_item_cols:
             cursor.execute("ALTER TABLE purchase_request_item ADD COLUMN supplier_name VARCHAR(100)")
             cursor.execute("""
@@ -627,8 +611,7 @@ def auto_migrate_database():
             modified = True
 
         # transfer_order_item 新增价格/金额字段，兼容调拨详情页的明细显示和编辑
-        cursor.execute("PRAGMA table_info(transfer_order_item)")
-        transfer_item_cols = [row[1] for row in cursor.fetchall()]
+        transfer_item_cols = _column_names(cursor.execute("PRAGMA table_info(transfer_order_item)"))
         if transfer_item_cols:
             if 'price' not in transfer_item_cols:
                 cursor.execute("ALTER TABLE transfer_order_item ADD COLUMN price FLOAT DEFAULT 0")
@@ -638,15 +621,13 @@ def auto_migrate_database():
                 modified = True
 
         # 微信分享配置字段
-        cursor.execute("PRAGMA table_info(wechat_share_config)")
-        wechat_share_cols = [row[1] for row in cursor.fetchall()]
+        wechat_share_cols = _column_names(cursor.execute("PRAGMA table_info(wechat_share_config)"))
         if wechat_share_cols and 'auto_send' not in wechat_share_cols:
             cursor.execute("ALTER TABLE wechat_share_config ADD COLUMN auto_send BOOLEAN DEFAULT 0")
             modified = True
 
         # sales_order 字段扩展：业务员、项目号、币别、结算方式、未税/税额/已发货/未发货金额
-        cursor.execute("PRAGMA table_info(sales_order)")
-        sales_order_cols = [row[1] for row in cursor.fetchall()]
+        sales_order_cols = _column_names(cursor.execute("PRAGMA table_info(sales_order)"))
         if sales_order_cols:
             if 'warehouse' not in sales_order_cols:
                 cursor.execute("ALTER TABLE sales_order ADD COLUMN warehouse VARCHAR(100)")
@@ -703,8 +684,7 @@ def auto_migrate_database():
                 modified = True
 
         # sales_order_item 字段扩展：税率、未税单价/未税金额/税额/含税金额、批次号、序列号
-        cursor.execute("PRAGMA table_info(sales_order_item)")
-        sales_item_cols = [row[1] for row in cursor.fetchall()]
+        sales_item_cols = _column_names(cursor.execute("PRAGMA table_info(sales_order_item)"))
         if sales_item_cols:
             if 'tax_rate' not in sales_item_cols:
                 cursor.execute("ALTER TABLE sales_order_item ADD COLUMN tax_rate FLOAT DEFAULT 0.13")
@@ -800,8 +780,7 @@ def auto_migrate_database():
             cursor.execute(
                 f"CREATE INDEX IF NOT EXISTS idx_{_tbl}_contract_id ON {_tbl}(contract_id)"
             )
-        cursor.execute("PRAGMA table_info(in_order)")
-        _in_order_columns = [row[1] for row in cursor.fetchall()]
+        _in_order_columns = _column_names(cursor.execute("PRAGMA table_info(in_order)"))
         if _in_order_columns and 'customer_id' not in _in_order_columns:
             cursor.execute("ALTER TABLE in_order ADD COLUMN customer_id INTEGER")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_in_order_customer_id ON in_order(customer_id)")
@@ -823,8 +802,7 @@ def auto_migrate_database():
                     cursor.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_column} {_definition}")
                     modified = True
             cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_{_tbl}_contract_id ON {_tbl}(contract_id)")
-        cursor.execute("PRAGMA table_info(in_order_item)")
-        _in_order_item_columns = [row[1] for row in cursor.fetchall()]
+        _in_order_item_columns = _column_names(cursor.execute("PRAGMA table_info(in_order_item)"))
         if _in_order_item_columns and 'is_customer_supplied' not in _in_order_item_columns:
             cursor.execute("ALTER TABLE in_order_item ADD COLUMN is_customer_supplied BOOLEAN NOT NULL DEFAULT 0")
             # Before line-level ownership existed, an other-inbound document
@@ -842,8 +820,7 @@ def auto_migrate_database():
         # SQLite ALTER 无法带外键约束（与 stock_txn.warehouse_id 同法，仅加 INTEGER 列），
         # 新库由 db.Model 建表自带外键。存量退货单据（若有）历史归属留空不猜——INVENTORY_TRUTH §3。
         if _table_exists('in_order'):
-            cursor.execute("PRAGMA table_info(in_order)")
-            _in_order_cols_p15 = [row[1] for row in cursor.fetchall()]
+            _in_order_cols_p15 = _column_names(cursor.execute("PRAGMA table_info(in_order)"))
             for _column, _definition in (
                 ('source_sales_order_id', 'INTEGER'),
                 ('source_sales_order_no', 'VARCHAR(50)'),
@@ -855,8 +832,7 @@ def auto_migrate_database():
                 "CREATE INDEX IF NOT EXISTS idx_in_order_source_sales_order_id ON in_order(source_sales_order_id)"
             )
         if _table_exists('in_order_item'):
-            cursor.execute("PRAGMA table_info(in_order_item)")
-            _in_order_item_cols_p15 = [row[1] for row in cursor.fetchall()]
+            _in_order_item_cols_p15 = _column_names(cursor.execute("PRAGMA table_info(in_order_item)"))
             if 'source_sales_order_item_id' not in _in_order_item_cols_p15:
                 cursor.execute("ALTER TABLE in_order_item ADD COLUMN source_sales_order_item_id INTEGER")
                 modified = True
@@ -869,8 +845,7 @@ def auto_migrate_database():
         # 在 R6 守卫（tests/test_r6_startup_migration_column_guard.py）里互相抵消，
         # 不进 KNOWN_GAP、不改 KNOWN_DYNAMIC_ALTERS。存量单据历史归属留空不猜——INVENTORY_TRUTH §3。
         if _table_exists('out_order'):
-            cursor.execute("PRAGMA table_info(out_order)")
-            _out_order_cols_p17 = [row[1] for row in cursor.fetchall()]
+            _out_order_cols_p17 = _column_names(cursor.execute("PRAGMA table_info(out_order)"))
             if 'source_in_order_id' not in _out_order_cols_p17:
                 cursor.execute("ALTER TABLE out_order ADD COLUMN source_in_order_id INTEGER")
                 modified = True
@@ -884,8 +859,7 @@ def auto_migrate_database():
                 "CREATE INDEX IF NOT EXISTS idx_out_order_source_in_order_id ON out_order(source_in_order_id)"
             )
         if _table_exists('out_order_item'):
-            cursor.execute("PRAGMA table_info(out_order_item)")
-            _out_order_item_cols_p17 = [row[1] for row in cursor.fetchall()]
+            _out_order_item_cols_p17 = _column_names(cursor.execute("PRAGMA table_info(out_order_item)"))
             if 'source_in_order_item_id' not in _out_order_item_cols_p17:
                 cursor.execute("ALTER TABLE out_order_item ADD COLUMN source_in_order_item_id INTEGER")
                 modified = True
@@ -896,8 +870,7 @@ def auto_migrate_database():
         # 只加可空列，不动存量数据；与 ensure_in_order_item_batch_columns()
         # / fix_db_columns.py 的 ALTER 逐字一致（tests 断言防漂移）。
         if _table_exists('in_order_item'):
-            cursor.execute("PRAGMA table_info(in_order_item)")
-            _in_order_item_cols_p0 = [row[1] for row in cursor.fetchall()]
+            _in_order_item_cols_p0 = _column_names(cursor.execute("PRAGMA table_info(in_order_item)"))
             for _column, _definition in (
                 ('batch_no', 'VARCHAR(50)'),
                 ('expiry_date', 'DATE'),
@@ -941,8 +914,7 @@ def auto_migrate_database():
                 pass  # 表可能尚未创建，跳过
 
         if _table_exists('location_inventory') and _table_exists('warehouse'):
-            cursor.execute("PRAGMA table_info(location_inventory)")
-            _location_inventory_columns = [row[1] for row in cursor.fetchall()]
+            _location_inventory_columns = _column_names(cursor.execute("PRAGMA table_info(location_inventory)"))
             if 'warehouse_id' not in _location_inventory_columns:
                 cursor.execute("ALTER TABLE location_inventory ADD COLUMN warehouse_id INTEGER")
                 modified = True
@@ -1093,8 +1065,7 @@ def auto_migrate_database():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_push_target_status ON document_push_line(target_document_type, target_document_id, status)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_push_request ON document_push_line(created_by, source_document_type, source_document_id, request_id)")
 
-        cursor.execute("PRAGMA table_info(after_sale_out_order)")
-        _after_sale_cols = [row[1] for row in cursor.fetchall()]
+        _after_sale_cols = _column_names(cursor.execute("PRAGMA table_info(after_sale_out_order)"))
         if _after_sale_cols:
             for _column, _definition in (
                 ('customer_id', 'INTEGER'),
@@ -1103,8 +1074,7 @@ def auto_migrate_database():
                 if _column not in _after_sale_cols:
                     cursor.execute(f"ALTER TABLE after_sale_out_order ADD COLUMN {_column} {_definition}")
                     modified = True
-        cursor.execute("PRAGMA table_info(after_sale_out_order_item)")
-        _after_sale_item_cols = [row[1] for row in cursor.fetchall()]
+        _after_sale_item_cols = _column_names(cursor.execute("PRAGMA table_info(after_sale_out_order_item)"))
         if _after_sale_item_cols:
             for _column, _definition in (
                 ('contract_id', 'INTEGER'),
@@ -1117,15 +1087,13 @@ def auto_migrate_database():
                     modified = True
 
         # M-03：warehouse.is_default 默认仓标识迁移
-        cursor.execute("PRAGMA table_info(warehouse)")
-        _warehouse_cols = [row[1] for row in cursor.fetchall()]
+        _warehouse_cols = _column_names(cursor.execute("PRAGMA table_info(warehouse)"))
         if _warehouse_cols and 'is_default' not in _warehouse_cols:
             cursor.execute("ALTER TABLE warehouse ADD COLUMN is_default BOOLEAN DEFAULT 0 NOT NULL")
             modified = True
 
         # M-04：employee.code + department_id 迁移
-        cursor.execute("PRAGMA table_info(employee)")
-        _employee_cols = [row[1] for row in cursor.fetchall()]
+        _employee_cols = _column_names(cursor.execute("PRAGMA table_info(employee)"))
         if _employee_cols:
             if 'code' not in _employee_cols:
                 cursor.execute("ALTER TABLE employee ADD COLUMN code VARCHAR(64)")
@@ -1152,8 +1120,7 @@ def auto_migrate_database():
         #     （取 warehouse 表 is_default=True 的第一条；无默认仓库时留 NULL，
         #     路由层必填校验会阻止后续无仓库单据保存）。
         if _table_exists('transfer_order'):
-            cursor.execute("PRAGMA table_info(transfer_order)")
-            tf_cols = [row[1] for row in cursor.fetchall()]
+            tf_cols = _column_names(cursor.execute("PRAGMA table_info(transfer_order)"))
             if tf_cols:
                 if 'from_warehouse' not in tf_cols:
                     cursor.execute("ALTER TABLE transfer_order ADD COLUMN from_warehouse VARCHAR(100)")
@@ -1166,8 +1133,7 @@ def auto_migrate_database():
                     modified = True
 
         if _table_exists('inventory_check'):
-            cursor.execute("PRAGMA table_info(inventory_check)")
-            ic_cols = [row[1] for row in cursor.fetchall()]
+            ic_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check)"))
             if ic_cols and 'warehouse' not in ic_cols:
                 cursor.execute("ALTER TABLE inventory_check ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
@@ -1181,8 +1147,7 @@ def auto_migrate_database():
                 modified = True
 
         if _table_exists('adjustment_order'):
-            cursor.execute("PRAGMA table_info(adjustment_order)")
-            adj_cols = [row[1] for row in cursor.fetchall()]
+            adj_cols = _column_names(cursor.execute("PRAGMA table_info(adjustment_order)"))
             if adj_cols and 'warehouse' not in adj_cols:
                 cursor.execute("ALTER TABLE adjustment_order ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
@@ -1197,8 +1162,7 @@ def auto_migrate_database():
 
         # BUG-2026-08-11-021：扫码盘点单补仓库列，仅单仓时为存量数据回填默认仓库名
         if _table_exists('inventory_check_scan'):
-            cursor.execute("PRAGMA table_info(inventory_check_scan)")
-            ics_cols = [row[1] for row in cursor.fetchall()]
+            ics_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check_scan)"))
             if ics_cols and 'warehouse' not in ics_cols:
                 cursor.execute("ALTER TABLE inventory_check_scan ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
@@ -1215,14 +1179,12 @@ def auto_migrate_database():
         # 扫码盘点单挂钩批次。全部为可空列，存量数据无需回填（NULL =
         # 未冻结/未归属/未挂批次，语义与旧行为一致）。
         if _table_exists('inventory_check'):
-            cursor.execute("PRAGMA table_info(inventory_check)")
-            ic_cols = [row[1] for row in cursor.fetchall()]
+            ic_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check)"))
             if ic_cols and 'frozen_at' not in ic_cols:
                 cursor.execute("ALTER TABLE inventory_check ADD COLUMN frozen_at DATETIME")
                 modified = True
         if _table_exists('inventory_check_item'):
-            cursor.execute("PRAGMA table_info(inventory_check_item)")
-            ici_cols = [row[1] for row in cursor.fetchall()]
+            ici_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check_item)"))
             if ici_cols and 'counted_by' not in ici_cols:
                 cursor.execute("ALTER TABLE inventory_check_item ADD COLUMN counted_by INTEGER")
                 modified = True
@@ -1230,8 +1192,7 @@ def auto_migrate_database():
                 cursor.execute("ALTER TABLE inventory_check_item ADD COLUMN counted_at DATETIME")
                 modified = True
         if _table_exists('inventory_check_scan'):
-            cursor.execute("PRAGMA table_info(inventory_check_scan)")
-            ics_cols = [row[1] for row in cursor.fetchall()]
+            ics_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check_scan)"))
             if ics_cols and 'check_id' not in ics_cols:
                 cursor.execute("ALTER TABLE inventory_check_scan ADD COLUMN check_id INTEGER")
                 modified = True
@@ -1239,14 +1200,12 @@ def auto_migrate_database():
         # 盘点区域（area）：同物料分多处（区/货架）时按物料+区域分行盘点。
         # 可空，默认空串=未分区单行，存量与不填区域的盘点行为完全不变。
         if _table_exists('inventory_check_item'):
-            cursor.execute("PRAGMA table_info(inventory_check_item)")
-            _ici_cols = [row[1] for row in cursor.fetchall()]
+            _ici_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check_item)"))
             if _ici_cols and 'area' not in _ici_cols:
                 cursor.execute("ALTER TABLE inventory_check_item ADD COLUMN area VARCHAR(100) DEFAULT ''")
                 modified = True
         if _table_exists('inventory_check_scan_item'):
-            cursor.execute("PRAGMA table_info(inventory_check_scan_item)")
-            _icsi_cols = [row[1] for row in cursor.fetchall()]
+            _icsi_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check_scan_item)"))
             if _icsi_cols and 'area' not in _icsi_cols:
                 cursor.execute("ALTER TABLE inventory_check_scan_item ADD COLUMN area VARCHAR(100) DEFAULT ''")
                 modified = True
@@ -1259,8 +1218,7 @@ def auto_migrate_database():
 
         # BUG-2026-08-05-008：工单领料单补仓库列，仅单仓时为存量数据回填默认仓库名
         if _table_exists('production_requisition'):
-            cursor.execute("PRAGMA table_info(production_requisition)")
-            pr_cols = [row[1] for row in cursor.fetchall()]
+            pr_cols = _column_names(cursor.execute("PRAGMA table_info(production_requisition)"))
             if pr_cols and 'warehouse' not in pr_cols:
                 cursor.execute("ALTER TABLE production_requisition ADD COLUMN warehouse VARCHAR(100)")
                 try:
@@ -1284,8 +1242,7 @@ def auto_migrate_database():
 
         # PRINT-ROUTING-F01-P1：既有打印任务补齐定向工作站、打印机和路由规则字段。
         if _table_exists('print_job'):
-            cursor.execute("PRAGMA table_info(print_job)")
-            _print_job_cols = [row[1] for row in cursor.fetchall()]
+            _print_job_cols = _column_names(cursor.execute("PRAGMA table_info(print_job)"))
             if 'workstation_id' not in _print_job_cols:
                 cursor.execute("ALTER TABLE print_job ADD COLUMN workstation_id INTEGER")
                 modified = True
@@ -1309,8 +1266,7 @@ def auto_migrate_database():
 
         # PRINT-ROUTING-F01-P3：工作站补令牌与心跳字段（Windows 打印代理鉴权与在线判定）。
         if _table_exists('print_workstation'):
-            cursor.execute("PRAGMA table_info(print_workstation)")
-            _print_ws_cols = [row[1] for row in cursor.fetchall()]
+            _print_ws_cols = _column_names(cursor.execute("PRAGMA table_info(print_workstation)"))
             if 'auth_token' not in _print_ws_cols:
                 cursor.execute("ALTER TABLE print_workstation ADD COLUMN auth_token VARCHAR(128)")
                 modified = True
@@ -1321,8 +1277,7 @@ def auto_migrate_database():
 
         # api_token.last_used_at：记录 token 最近使用时间，用于滑动过期与清理长期未使用 Token
         if _table_exists('api_token'):
-            cursor.execute("PRAGMA table_info(api_token)")
-            _api_token_cols = [row[1] for row in cursor.fetchall()]
+            _api_token_cols = _column_names(cursor.execute("PRAGMA table_info(api_token)"))
             if 'last_used_at' not in _api_token_cols:
                 cursor.execute("ALTER TABLE api_token ADD COLUMN last_used_at DATETIME")
                 modified = True
@@ -1332,8 +1287,7 @@ def auto_migrate_database():
         # auto_migrate_database()（Alembic 已废弃，机制唯一）。历史行 warehouse_id 由
         # backfill_stock_txn_warehouse_id() 启动幂等回填，此处只补列+索引。
         if _table_exists('stock_transaction'):
-            cursor.execute("PRAGMA table_info(stock_transaction)")
-            _stock_txn_cols = [row[1] for row in cursor.fetchall()]
+            _stock_txn_cols = _column_names(cursor.execute("PRAGMA table_info(stock_transaction)"))
             if 'warehouse_id' not in _stock_txn_cols:
                 cursor.execute("ALTER TABLE stock_transaction ADD COLUMN warehouse_id INTEGER")
                 modified = True

@@ -72,7 +72,10 @@ def real_preceding_fragments():
                         and "UPDATE material SET status='active'" in x.value for x in ast.walk(n))]
     if len(material) != 1:
         raise AssertionError('物料状态回填片段不唯一或结构已变化')
-    return [body[assignments[0]], body[assignments[0] + 1], material[0]]
+    helpers = [n for n in body if isinstance(n, ast.FunctionDef) and n.name == '_column_names']
+    if len(helpers) != 1:
+        raise AssertionError('读取物料列名的迁移函数不唯一或缺失')
+    return [helpers[0], body[assignments[0]], body[assignments[0] + 1], material[0]]
 
 
 def deny(*_args, **_kwargs):
