@@ -228,9 +228,7 @@ def _out_order_stock_error(order):
     return None
 
 
-def _out_order_title(business_type):
-    return {'销售出库': '销售出库单', '其他出库': '其他出库单',
-            '采购退货出库': '采购退货出库单'}.get(business_type, '领料单')
+from services.document_share_queries import _out_order_title
 
 
 def _batch_out_order_title(orders):

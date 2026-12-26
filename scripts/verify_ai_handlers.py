@@ -67,8 +67,11 @@ def main() -> int:
         failures.append('routes.py directly imports legacy app AI functions')
     if 'from app import _ai_' in handlers_py or "import_module('app')" in handlers_py:
         failures.append('handlers.py directly imports legacy app module')
-    if "import_module('app')" not in legacy_py:
-        failures.append('legacy.py does not centralize legacy app imports')
+    if "import_module(" in legacy_py or "call_legacy_ai_function" in legacy_py:
+        failures.append('legacy.py imports the app or dispatches by name')
+    for call in ('check_draft(message, context)', 'assistant(payload)', 'stream(payload)'):
+        if "current_app.extensions['wms_assistant']." + call not in legacy_py:
+            failures.append('missing explicit handler: ' + call)
 
     if failures:
         print('FAIL AI-HANDLERS:')

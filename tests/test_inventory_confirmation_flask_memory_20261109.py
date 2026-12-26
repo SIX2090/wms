@@ -287,7 +287,7 @@ def main():
     env.update(wraps=wraps, flash=flash, redirect=redirect, url_for=url_for)
     exec(compile(ast.fix_missing_locations(ast.Module(body=role_nodes, type_ignores=[])),
                  '<synthetic-real-role-guard>', 'exec'), env)
-    hook_nodes = [function('app/app.py', 'wants_json_error_response'),
+    hook_nodes = [function('app/core/auth.py', 'wants_json_error_response'),
                   function('app/app.py', 'enforce_read_only_role')]
     exec(compile(ast.fix_missing_locations(ast.Module(body=hook_nodes, type_ignores=[])),
                  '<synthetic-real-read-only-hook>', 'exec'), env)

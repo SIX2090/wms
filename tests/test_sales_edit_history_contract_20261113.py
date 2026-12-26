@@ -69,7 +69,7 @@ class SalesEditHistoryContract(unittest.TestCase):
         cls.env['sales_quantity'] = runpy.run_path(str(ROOT / 'app/services/sales_report_analytics.py'))['sales_quantity']
         cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
         cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-        nodes += functions('app/app.py', ('price_dimension_enabled',))
+        nodes += functions('app/core/settings.py', ('price_dimension_enabled',))
         for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
             if isinstance(getattr(node, 'body', None), list):
                 node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)

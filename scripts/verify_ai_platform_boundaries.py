@@ -68,14 +68,20 @@ def main() -> int:
             failures.append(f'handlers.py missing legacy proxy call: {bridge}')
 
     expected_legacy_bridges = {
-        "import_module('app')",
-        "'_ai_draft_check_response'",
-        "'_ai_handle_warehouse_assistant_request'",
-        "'_ai_handle_chat_stream_request'",
+        "current_app.extensions['wms_assistant'].check_draft(message, context)",
+        "current_app.extensions['wms_assistant'].assistant(payload)",
+        "current_app.extensions['wms_assistant'].stream(payload)",
     }
     for bridge in sorted(expected_legacy_bridges):
         if bridge not in legacy_py:
             failures.append(f'legacy.py missing app bridge: {bridge}')
+    for binding in ('check_draft=lambda message, context: _ai_draft_check_response(message, context)',
+                    'assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)',
+                    'stream=lambda payload: _ai_handle_chat_stream_request(payload)'):
+        if binding not in app_py:
+            failures.append(f'missing app binding: {binding}')
+    if 'import_module(' in legacy_py or 'call_legacy_ai_function' in legacy_py:
+        failures.append('legacy bridge resolves the application dynamically')
 
     if '@ai_idempotent_request\ndef warehouse_assistant' not in routes_py:
         failures.append('warehouse_assistant Blueprint route is not idempotent')

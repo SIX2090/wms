@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from flask_login import login_user
 import app as w
-from ai import query_memory, v2_routes
+from ai import local_replies, query_memory, v2_routes
 from core.settings import set_system_setting
 from tests.test_ai_text_query_regressions import query_case, ask
 
@@ -59,7 +59,7 @@ def test_zone(query_case, monkeypatch, stream, month, place, expected):
         def now(cls, tz=None):
             instant = dt.datetime(2026, month, 18, 7, 15, 59, tzinfo=dt.timezone.utc)
             return instant.astimezone(tz) if tz else instant.replace(tzinfo=None, hour=15)
-    monkeypatch.setattr(w, 'datetime', Clock)
+    monkeypatch.setattr(local_replies, 'datetime', Clock)
     monkeypatch.setattr(w, '_ai_llm_configured', lambda *a: True)
     monkeypatch.setattr(w, '_ai_call_llm_intent', lambda text: {'intent':'current_time','params':{}})
     reply = ask(query_case, '你好，现在美国'+place+'时间', stream)['reply']

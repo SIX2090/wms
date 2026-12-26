@@ -2,6 +2,7 @@
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from flask import request, url_for
 from sqlalchemy import func
 
 from db import db
@@ -188,3 +189,18 @@ def find_pending_sales_outbounds_for_orders(orders):
         _consider(so_id, draft)
 
     return best
+
+
+def _other_order_navigation(mode, current_id=None):
+    """Bounded same-type navigation; IDs need not be contiguous."""
+    model = OutOrder if mode == 'out' else InOrder
+    kind = '其他出库' if mode == 'out' else '其他入库'
+    query = model.query.filter_by(business_type=kind)
+    first = query.order_by(model.id.asc()).first()
+    last = query.order_by(model.id.desc()).first()
+    previous = query.filter(model.id < current_id).order_by(model.id.desc()).first() if current_id else None
+    following = query.filter(model.id > current_id).order_by(model.id.asc()).first() if current_id else None
+    endpoint = 'out_order_detail' if mode == 'out' else 'in_order_detail'
+    return {key: url_for(endpoint, id=row.id, embedded=request.args.get('embedded') or None)
+            if row and row.id != current_id else None
+            for key, row in [('first', first), ('prev', previous), ('next', following), ('last', last)]}

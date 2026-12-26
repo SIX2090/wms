@@ -19,7 +19,7 @@ def main():
     socket.socket.connect = socket.socket.connect_ex = deny
     socket.create_connection = socket.getaddrinfo = deny
     subprocess.Popen = deny
-    source = (Path(__file__).resolve().parents[1] / 'app/app.py').read_text(encoding='utf-8-sig')
+    source = (Path(__file__).resolve().parents[1] / 'app/legacy_stock_tables.py').read_text(encoding='utf-8-sig')
     functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
                  and node.name in ('_next_opening_stock_doc_no', '_backfill_opening_stock_docs')]
     if len(functions) != 2 or {node.name for node in functions} != {

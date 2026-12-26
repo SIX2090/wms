@@ -5,6 +5,7 @@ from flask import jsonify
 from core.settings import location_management_enabled, price_dimension_enabled
 from models import LocationInventory, Material
 from services.mobile_lines import parse_bounded_number
+from services.mobile_paging import mobile_query_page
 from services.stock_primitives import get_warehouse_stock_quantities
 from services.warehouse_identity import bin_warehouse_condition, warehouse_aliases
 from services.warehouse_validation import validate_inventory_warehouse
@@ -244,3 +245,13 @@ def _out_order_detail_payload(order):
         for item in order.items
     ]
     return payload
+
+
+MOBILE_API_PAGE_SIZE_MAX = 100
+MOBILE_API_PAGE_SIZE_DEFAULT = 20
+
+def _mobile_paginate(query, page, page_size):
+    """沿用移动端三参数接口和默认值，SQL 分页与列表共用边界。"""
+    return mobile_query_page(
+        query, page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
+    )

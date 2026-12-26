@@ -45,7 +45,7 @@ class PurchaseRequestHistoryContract(unittest.TestCase):
         import runpy
         cls.env['device_line_error'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['device_line_error']
         cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-        nodes += extract('app/app.py', ('price_dimension_enabled',))
+        nodes += extract('app/core/settings.py', ('price_dimension_enabled',))
         for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
             if isinstance(getattr(node, 'body', None), list):
                 node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)

@@ -117,5 +117,7 @@ def test_warehouse_availability_requires_successful_classification(query_case, m
         assert response is not None and '核对' in response.get_json()['reply']
         monkeypatch.setattr(w, 'get_warehouse_stock_quantities',
                             lambda *a, **kw: pytest.fail('missing classification cannot start a stock read'))
+        # 只读查询已直接导入库存服务，两个引用都必须禁止调用。
+        monkeypatch.setattr('ai.read_queries.get_warehouse_stock_quantities', w.get_warehouse_stock_quantities)
         monkeypatch.setattr(w, '_ai_stage4_deep_analysis_response', lambda *a: None)
         assert read_query_response('仓库有A001吗？', intent_payload=None) is None

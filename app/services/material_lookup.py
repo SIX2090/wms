@@ -60,7 +60,59 @@ def find_material_by_name_spec_brand(name, spec=None, brand=None, exclude_id=Non
     return query.order_by(Material.id.asc()).first()
 
 
+# 「一物两码」的数据库级硬保证：在 material 上建**表达式唯一索引**，判重键与
+# 应用层 find_material_by_name_spec_brand() 同源（去空格 + 不分大小写 + 品牌）。
+# 必须与 _material_dedupe_expr() 生成的 SQL 逐字一致 —— 否则应用层认为重复的
+# 两条在数据库层却不算重复，判据又分叉了（这个根因本期已修 5 处，别再造第 6 处）。
+MATERIAL_DEDUPE_KEY_SQL = (
+    "lower(replace(replace(replace(trim(coalesce({col},'')), ' ', ''), '\t', ''), '\u3000', ''))"
+)
+
+MATERIAL_DEDUPE_UNIQUE_INDEX_DDL = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_material_dedupe_key ON material ("
+    + MATERIAL_DEDUPE_KEY_SQL.format(col='name') + ", "
+    + MATERIAL_DEDUPE_KEY_SQL.format(col='spec') + ", "
+    + MATERIAL_DEDUPE_KEY_SQL.format(col='brand') + ")"
+)
+
+MATERIAL_DEDUPE_CONFLICT_SQL = (
+    "SELECT {kn} AS k_name, {ks} AS k_spec, {kb} AS k_brand, "
+    "COUNT(*) AS cnt, GROUP_CONCAT(code, ',') AS codes, "
+    "GROUP_CONCAT(id, ',') AS ids "
+    "FROM material WHERE {kn} <> '' "
+    "GROUP BY {kn}, {ks}, {kb} HAVING COUNT(*) > 1 LIMIT {limit}"
+).format(kn=MATERIAL_DEDUPE_KEY_SQL.format(col='name'),
+         ks=MATERIAL_DEDUPE_KEY_SQL.format(col='spec'),
+         kb=MATERIAL_DEDUPE_KEY_SQL.format(col='brand'),
+         limit='{limit}')
+
+
+def find_material_dedupe_conflicts(limit=50):
+    """列出存量库里仍然「一物多码」的分组（只读）。
+
+    唯一索引建不建得成就看这个：有冲突就建不上，必须先合并。
+    """
+    rows = db.session.execute(
+        db.text(MATERIAL_DEDUPE_CONFLICT_SQL.format(limit=int(limit)))
+    ).fetchall()
+    out = []
+    for r in rows:
+        rec = r._mapping if hasattr(r, '_mapping') else r
+        out.append({
+            'name': rec['k_name'], 'spec': rec['k_spec'], 'brand': rec['k_brand'],
+            'count': rec['cnt'],
+            'codes': [c for c in (rec['codes'] or '').split(',') if c],
+            'ids': [int(x) for x in (rec['ids'] or '').split(',') if x],
+        })
+    return out
+
+
 __all__ = [
+    'MATERIAL_DEDUPE_KEY_SQL',
+    'MATERIAL_DEDUPE_UNIQUE_INDEX_DDL',
+    'MATERIAL_DEDUPE_CONFLICT_SQL',
+    'find_material_dedupe_conflicts',
+
     '_material_dedupe_key',
     '_material_dedupe_expr',
     'material_selectable_filter',

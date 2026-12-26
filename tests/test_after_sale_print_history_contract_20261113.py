@@ -30,7 +30,7 @@ def print_code():
     selected=nodes('app/services/document_print_context.py',('_operator_name','_material_unit_name','_material_row_common',
                                 '_fmt_date','_print_status_label','_render_generic_document_print'))
     selected+=nodes('app/routes/after_sale_out.py',('print_after_sale_out',))
-    selected+=nodes('app/app.py',('price_dimension_enabled',))
+    selected+=nodes('app/core/settings.py',('price_dimension_enabled',))
     selected+=nodes('app/services/sales_returns.py',('original_return_boxes',))
     selected+=nodes('app/services/document_contracts.py',('line_terms','document_terms'))
     return compile(ast.fix_missing_locations(ast.Module(body=selected,type_ignores=[])),

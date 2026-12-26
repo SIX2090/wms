@@ -105,7 +105,7 @@ def main():
     ns['check_device_quantity'] = device_rules['check_device_quantity']
     ns['device_line_error'] = device_rules['device_line_error']
     ns['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
-    extract('app/app.py', 'price_dimension_enabled')
+    extract('app/core/settings.py', 'price_dimension_enabled')
     for name in ('round_to_2_decimals', 'round_money_product', 'normalize_stock_quantity', 'recalculate_order_total'):
         extract('app/utils.py', name)
     for name in ('warehouse_aliases', 'legacy_warehouse_location_owners', 'bin_warehouse_condition'):

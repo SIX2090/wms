@@ -352,9 +352,7 @@ def resolve_purchase_receipt_contract(number, project, contract_id=None, *, orig
     return contract.id, contract.contract_no, contract.project_name
 
 
-def _in_order_print_title(order):
-    """Use the saved business type consistently across built-in print outputs."""
-    return (getattr(order, 'business_type', None) or '采购入库') + '单'
+from services.document_share_queries import _in_order_print_title
 
 
 def _in_order_sales_sources(order):

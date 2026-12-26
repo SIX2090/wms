@@ -93,7 +93,7 @@ from ai.inventory_intents import (
 from ai.orchestrator import dispatch_registered_tool
 from ai.prompts import get_prompt_spec
 from ai.routes import ai_bp
-from ai.streaming import sse_event, stream_response_payload
+from ai.streaming import _ai_stream_messages, sse_event, stream_response_payload
 # 业务域 Blueprint（试点：单位域）。模块内部对 app 级依赖采用延迟导入，避免循环依赖。
 from routes.unit import unit_bp
 # 供应商域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
@@ -172,13 +172,9 @@ from routes.native_api import register_native_api_routes
 # FIX-2026-10-10：_ai_stock_query_response / _ai_llm_parse_stock_intent 调用
 # _voice_llm_chat，但该函数定义在 routes/native_api.py，app.py 此前未导入，
 # 运行时 NameError → 查库存 500。94aa806 起 LLM 注入链路一直是坏的。
-from routes.native_api import _voice_llm_chat as _wms_voice_llm_chat
+from routes.native_api import _voice_llm_chat
 
 
-def _voice_llm_chat(prompt, force_model=None):
-    """app 层薄包装：转发到 routes/native_api.py 的实现（该函数懒导入 app 层
-    LLM 配置，不能在模块顶层直接反向 import 以避免循环依赖问题扩大）。"""
-    return _wms_voice_llm_chat(prompt, force_model=force_model)
 # 导出（export）域路由注册函数（register-on-app 模式，endpoint 名不变）。
 from routes.export import register_export_routes
 # 批量导入（batch_import）域路由注册函数（register-on-app 模式，endpoint 名不变）。
@@ -298,129 +294,20 @@ def _resolve_sqlite_db_path(uri=None, instance_path=None):
         return None
 
 
+from sqlite_startup import _sqlite_table_has_print_job, _startup_backup_interval_seconds
 from legacy_stock_tables import (
+    _next_opening_stock_doc_no,
+    _create_opening_stock_doc_table,
+    _backfill_opening_stock_docs,
     _opening_stock_legacy_unique_index,
     _opening_stock_rebuild_table,
     _location_inventory_rebuild_table,
 )
 
-
-def _next_opening_stock_doc_no(cursor, group_date):
-    """迁移期裸 SQL 取号：QS + YYMM + 至少 4 位序号。
-
-    auto_migrate_database 跑在 sqlite3 连接上，不能走 ORM 的 generate_order_no，
-    这里用同一套编号规则保证与运行期生成的单号风格一致。
-    """
-    ym = group_date.strftime('%y%m') if group_date else datetime.now().strftime('%y%m')
-    prefix = f'QS{ym}'
-    cursor.execute('SELECT doc_no FROM opening_stock_doc WHERE doc_no LIKE ?', (f'{prefix}%',))
-    highest = 0
-    for (value,) in cursor:
-        number = str(value or '')
-        suffix = number[len(prefix):] if number.startswith(prefix) else ''
-        if suffix and suffix.isdecimal():
-            # Do not silently fall back to 0001 when an oversized numeric value
-            # cannot be parsed; abort migration instead of allocating a duplicate.
-            highest = max(highest, int(suffix))
-    return f'{prefix}{highest + 1:04d}'
-
-
-def _create_opening_stock_doc_table(cursor):
-    """建期初库存单据头表 opening_stock_doc + 4 个索引（幂等）。
-
-    ARCH-OS-DOC-01 的建表 DDL 公共实现：``auto_migrate_database()`` Step 1 与
-    启动兜底 ``ensure_opening_stock_doc_table()``（BUG-2026-09-16-006）共用，
-    避免两处表结构各自漂移（R6）。列定义与 ``OpeningStockDoc`` 模型一致。
-    CREATE TABLE/INDEX IF NOT EXISTS，已有表与数据一律不动。
-    """
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS opening_stock_doc (
-            id INTEGER NOT NULL PRIMARY KEY,
-            doc_no VARCHAR(50) NOT NULL UNIQUE,
-            date DATE,
-            warehouse_id INTEGER,
-            status VARCHAR(20) NOT NULL DEFAULT 'active',
-            remark VARCHAR(500),
-            operator_id INTEGER,
-            created_at DATETIME,
-            updated_at DATETIME
-        )
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_no ON opening_stock_doc(doc_no)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_date ON opening_stock_doc(date)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_warehouse ON opening_stock_doc(warehouse_id)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_opening_stock_doc_created ON opening_stock_doc(created_at)")
-
-
-def _backfill_opening_stock_docs(cursor):
-    """按 (建账日期, 仓库) 把 doc_id 为空的历史 opening_stock 行归集成单据（幂等）。
-
-    ARCH-OS-DOC-01 Step 5 的公共实现：``auto_migrate_database()`` 与启动兜底
-    ``ensure_opening_stock_doc_table()``（BUG-2026-09-16-006）共用，避免两处
-    回填口径漂移（R6）。用户确认口径：同一天同一仓库的历史记录归成一张单；
-    同一天不同仓库各自一张（单据头有 warehouse_id，"一个仓库一张单"更符合
-    直觉）。缺日期或非标准日期留待人工核对，doc_id 保持为空。
-    只加"归属"，不改任何 quantity/price/amount，Material.stock 不变。
-
-    前提：opening_stock 表存在且有 doc_id 列、opening_stock_doc 表存在。
-    返回本次新建的单据数；没有待归单行时返回 0。
-    """
-    cursor.execute(
-        "SELECT date, warehouse_id FROM opening_stock "
-        "WHERE doc_id IS NULL AND date IS NOT NULL "
-        "GROUP BY date, warehouse_id ORDER BY date ASC, warehouse_id ASC"
-    )
-    groups = cursor.fetchall()
-    if not groups:
-        return 0
-    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    backfilled = 0
-    invalid_groups = 0
-    for grp_date, grp_wh in groups:
-        # 回写按原始日期精确匹配。仅给可原样匹配的日期取号，避免每次重试新增空单。
-        try:
-            grp_date_obj = datetime.strptime(str(grp_date), '%Y-%m-%d').date()
-        except (ValueError, TypeError):
-            invalid_groups += 1
-            continue
-        if str(grp_date) != grp_date_obj.isoformat():
-            invalid_groups += 1
-            continue
-        doc_no = _next_opening_stock_doc_no(cursor, grp_date_obj)
-        cursor.execute(
-            "INSERT INTO opening_stock_doc "
-            "(doc_no, date, warehouse_id, status, remark, operator_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, 'active', ?, NULL, ?, ?)",
-            (
-                doc_no, grp_date_obj.isoformat(), grp_wh,
-                f'历史期初库存（按建账日期 {grp_date_obj.isoformat()} 自动归集）',
-                now, now,
-            ),
-        )
-        doc_id = cursor.lastrowid
-        if grp_wh is None:
-            cursor.execute(
-                "UPDATE opening_stock SET doc_id = ? "
-                "WHERE doc_id IS NULL AND date = ? AND warehouse_id IS NULL",
-                (doc_id, grp_date_obj.isoformat()),
-            )
-        else:
-            cursor.execute(
-                "UPDATE opening_stock SET doc_id = ? "
-                "WHERE doc_id IS NULL AND date = ? AND warehouse_id = ?",
-                (doc_id, grp_date_obj.isoformat(), grp_wh),
-            )
-        backfilled += 1
-    if invalid_groups:
-        logging.getLogger(__name__).warning(
-            '[DB] %s 组期初日期格式异常，已保留原始明细，未自动归单，请人工核对', invalid_groups)
-    return backfilled
-
-
 # ARCH-LEGACY-MIGRATE-01（2026-12-15）：历史 1,332 行启动迁移函数已原样迁入
 # app/legacy_migrate.py（冻结不再新增列，新结构统一走 scripts/upgrade_schema.py）。
 # 原位保留薄重导出别名，确保历史调用方与既有导入零破坏。
-from legacy_migrate import auto_migrate_database  # noqa: E402
+from legacy_migrate import auto_migrate_database, configure_legacy_migration  # noqa: E402
 
 
 def backfill_empty_warehouse_documents(db_path: str | None = None):
@@ -612,23 +499,6 @@ def ensure_print_job_columns(db_path: str | None = None):
                 conn.close()
             except Exception:
                 pass
-
-
-def _sqlite_table_has_print_job(db_path: str) -> bool:
-    """返回 sqlite 库里是否存在 print_job 表（避免全新空库时无谓 PRAGMA）。"""
-    import sqlite3
-    try:
-        conn = sqlite3.connect(db_path, timeout=30)
-        try:
-            row = conn.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name='print_job'"
-            ).fetchone()
-            return row is not None
-        finally:
-            conn.close()
-    except Exception:  # noqa: BLE001 - 读不到判为无表，交给后续迁移兜底
-        return False
 
 
 def ensure_excel_print_template_table(db_path: str | None = None):
@@ -1205,53 +1075,6 @@ def ensure_material_status_column(db_path: str | None = None):
 
 
 # -------------------------------------------- 一个物料只允许一个物料编号（DB 级）
-# 「一物两码」的数据库级硬保证：在 material 上建**表达式唯一索引**，判重键与
-# 应用层 find_material_by_name_spec_brand() 同源（去空格 + 不分大小写 + 品牌）。
-# 必须与 _material_dedupe_expr() 生成的 SQL 逐字一致 —— 否则应用层认为重复的
-# 两条在数据库层却不算重复，判据又分叉了（这个根因本期已修 5 处，别再造第 6 处）。
-MATERIAL_DEDUPE_KEY_SQL = (
-    "lower(replace(replace(replace(trim(coalesce({col},'')), ' ', ''), '\t', ''), '\u3000', ''))"
-)
-
-MATERIAL_DEDUPE_UNIQUE_INDEX_DDL = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS uq_material_dedupe_key ON material ("
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='name') + ", "
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='spec') + ", "
-    + MATERIAL_DEDUPE_KEY_SQL.format(col='brand') + ")"
-)
-
-MATERIAL_DEDUPE_CONFLICT_SQL = (
-    "SELECT {kn} AS k_name, {ks} AS k_spec, {kb} AS k_brand, "
-    "COUNT(*) AS cnt, GROUP_CONCAT(code, ',') AS codes, "
-    "GROUP_CONCAT(id, ',') AS ids "
-    "FROM material WHERE {kn} <> '' "
-    "GROUP BY {kn}, {ks}, {kb} HAVING COUNT(*) > 1 LIMIT {limit}"
-).format(kn=MATERIAL_DEDUPE_KEY_SQL.format(col='name'),
-         ks=MATERIAL_DEDUPE_KEY_SQL.format(col='spec'),
-         kb=MATERIAL_DEDUPE_KEY_SQL.format(col='brand'),
-         limit='{limit}')
-
-
-def find_material_dedupe_conflicts(limit=50):
-    """列出存量库里仍然「一物多码」的分组（只读）。
-
-    唯一索引建不建得成就看这个：有冲突就建不上，必须先合并。
-    """
-    rows = db.session.execute(
-        db.text(MATERIAL_DEDUPE_CONFLICT_SQL.format(limit=int(limit)))
-    ).fetchall()
-    out = []
-    for r in rows:
-        rec = r._mapping if hasattr(r, '_mapping') else r
-        out.append({
-            'name': rec['k_name'], 'spec': rec['k_spec'], 'brand': rec['k_brand'],
-            'count': rec['cnt'],
-            'codes': [c for c in (rec['codes'] or '').split(',') if c],
-            'ids': [int(x) for x in (rec['ids'] or '').split(',') if x],
-        })
-    return out
-
-
 def ensure_material_dedupe_unique_index(db_path: str | None = None):
     """建「一个物料只允许一个物料编号」的数据库级唯一索引。
 
@@ -1758,6 +1581,10 @@ app.extensions['wms_maintenance_paths'] = MaintenancePaths(
     backup_source=lambda: get_database_file_path(),
     backup_directory=lambda: BACKUP_DIR,
 )
+configure_legacy_migration(
+    resolve_path=app.extensions['wms_maintenance_paths'].sqlite_path,
+    warn=lambda message: app.logger.warning(message),
+)
 # Use config.py settings uniformly
 env = os.environ.get('FLASK_ENV', 'production')
 validate_production_security_config(env)
@@ -2014,13 +1841,6 @@ guarded_drop_all._wms_original_drop_all = _original_drop_all
 # 在 db.init_app 之后导入 AI 模型,确保 db 已初始化
 from ai.models import AIConversation, AIMessage, AIFeedback, AIConfirmation
 
-def _startup_backup_interval_seconds():
-    try:
-        return max(0, int(os.environ.get('WMS_STARTUP_BACKUP_MIN_INTERVAL_SECONDS', '600')))
-    except (TypeError, ValueError):
-        return 600
-
-
 def _remove_backup_with_sidecars(path):
     """删除备份文件及其 -wal/-shm/-journal 旁文件（只删 .db 会留下孤儿 sidecar）。"""
     for candidate in (path, Path(str(path) + '-wal'), Path(str(path) + '-shm'),
@@ -2190,6 +2010,36 @@ register_sales_return_routes(app)
 # 领料出库（requisition）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_requisition_routes(app)
 # 销售出库（out_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
+from ai.legacy import AssistantEndpoints
+
+# AI-C01 绑定操作而非策略结果，保留每次请求的实时价格、灰度与身份检查。
+app.extensions['wms_assistant'] = AssistantEndpoints(
+    check_draft=lambda message, context: _ai_draft_check_response(message, context),
+    assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload),
+    stream=lambda payload: _ai_handle_chat_stream_request(payload),
+)
+app.extensions['wms_ai_prices_visible'] = lambda: _ai_report_prices_visible()
+app.extensions['wms_ai_rollout_allowed'] = lambda capability, role, uid: _ai_capability_allowed_by_rollout(
+    capability, role, uid,
+)
+from ai.read_answers import ReadAnswers
+
+app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)
+app.extensions['wms_ai_inventory_page'] = lambda *args, **kw: _sql_paged_inventory_analysis_report(*args, **kw)
+app.extensions['wms_ai_consumption'] = lambda *args, **kw: _ai_analysis_consumption_trend(*args, **kw)
+app.extensions['wms_ai_setting_int'] = lambda key, default: get_system_setting_int(key, default)
+app.extensions['wms_read_answers'] = ReadAnswers(
+    knowledge=lambda message, context: _ai_knowledge_response(message, context),
+    intent=lambda message, payload, context: _ai_execute_intent(message, payload, context),
+    today=lambda: _ai_today_summary(),
+    exceptions=lambda message, context, force: _ai_exception_workbench_response(message, context, force=force),
+    sales=lambda message, context, force: _ai_sales_workbench_response(message, context, force=force),
+    health=lambda message, context, force: _ai_system_health_response(message, context, force=force),
+    tasks=lambda message, context, force: _ai_task_list_response(message, context, force=force),
+    roadmap=lambda message, context, force: _ai_benchmark_roadmap_response(message, context, force=force),
+    navigation=lambda message, context: _ai_page_navigation_response(message, context),
+    analysis=lambda message, context: _ai_stage4_deep_analysis_response(message, context),
+)
 app.extensions['wms_order_ai_configured'] = lambda: _ai_llm_configured()
 app.extensions['wms_order_ai_chat'] = lambda prompt: _ai_call_llm_chat(prompt)
 register_out_order_routes(app)
@@ -2353,7 +2203,8 @@ from core.settings import (  # noqa: E402
     get_system_setting_bool as _core_get_system_setting_bool,
     get_system_setting_float as _core_get_system_setting_float,
     get_system_setting_int as _core_get_system_setting_int,
-    github_auto_update_enabled as _core_github_auto_update_enabled,
+    github_auto_update_enabled,
+    price_dimension_enabled,
     import_max_rows,
     location_available_stock_control,
     location_management_enabled,
@@ -2399,39 +2250,6 @@ def purchase_return_requires_order():
 def inventory_alert_enabled():
     default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
     return get_system_setting('inventory_alert_enabled', default) == '1'
-
-
-def github_auto_update_enabled():
-    """Whether startup should pull from GitHub. Default off (AI-DEPLOY-F01-FIX-01)."""
-    return _core_github_auto_update_enabled()
-
-
-def price_dimension_enabled():
-    """价格/成本维度是否启用（审计 §3.6，默认关闭）。
-
-    生产 price/amount 全为 0，资金类报表展示恒 0 会误导决策；默认下线，
-    由 system_setting.price_dimension_enabled='1' 显式开启。
-    """
-    try:
-        return (get_system_setting('price_dimension_enabled', '0') or '0').strip().lower() in (
-            '1', 'true', 'yes', 'on')
-    except Exception:
-        return False
-
-
-def _other_order_navigation(mode, current_id=None):
-    """Bounded same-type navigation; IDs need not be contiguous."""
-    model = OutOrder if mode == 'out' else InOrder
-    kind = '其他出库' if mode == 'out' else '其他入库'
-    query = model.query.filter_by(business_type=kind)
-    first = query.order_by(model.id.asc()).first()
-    last = query.order_by(model.id.desc()).first()
-    previous = query.filter(model.id < current_id).order_by(model.id.desc()).first() if current_id else None
-    following = query.filter(model.id > current_id).order_by(model.id.asc()).first() if current_id else None
-    endpoint = 'out_order_detail' if mode == 'out' else 'in_order_detail'
-    return {key: url_for(endpoint, id=row.id, embedded=request.args.get('embedded') or None)
-            if row and row.id != current_id else None
-            for key, row in [('first', first), ('prev', previous), ('next', following), ('last', last)]}
 
 
 @app.context_processor
@@ -2698,22 +2516,6 @@ def _db_safe_rollback():
     except Exception:
         pass
 
-
-# 保留原位定义以兼容从 app/app.py 做 AST 抽取的历史契约测试（同时 core.auth 提供零 app 依赖同口径实现）。
-def wants_json_error_response():
-    if (request.path.startswith('/api/')
-            or request.path.startswith('/mobile/api/')
-            or request.path.startswith('/report/api/')):
-        return True
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return True
-    if request.is_json:
-        return True
-    accept = request.headers.get('Accept', '') or ''
-    if 'application/json' in accept and 'text/html' not in accept:
-        return True
-    return False
-
 @app.errorhandler(404)
 def not_found(e):
     """404错误处理"""
@@ -2978,12 +2780,17 @@ from services.stock_primitives import (
     update_location_inventory,
 )
 from services.document_detail import (
+    _other_order_navigation,
     _purchase_returned_quantity_by_source_item,
     _release_document_push_lines,
     _sales_returned_quantity_by_source_item,
     find_pending_sales_outbound_by_source_line,
 )
 from services.material_lookup import (
+    MATERIAL_DEDUPE_KEY_SQL,
+    MATERIAL_DEDUPE_UNIQUE_INDEX_DDL,
+    MATERIAL_DEDUPE_CONFLICT_SQL,
+    find_material_dedupe_conflicts,
     _material_dedupe_expr,
     _material_dedupe_key,
     find_material_by_name_spec_brand,
@@ -3071,31 +2878,15 @@ AI_KNOWLEDGE_VERSION_STATUS_LABELS = {
     'archived': '已归档',
 }
 AI_KNOWLEDGE_VERSION_SOURCES = ('manual', 'system', 'imported', 'ai_generated')
-def _ai_kv_to_dataclass(kv: 'AIKnowledgeVersion') -> 'KnowledgeVersion':
-    """ORM AIKnowledgeVersion 转纯数据 KnowledgeVersion。"""
-    from ai.knowledge_lifecycle import KnowledgeVersion
-    keywords = tuple(k.strip() for k in (kv.keywords or '').split(',') if k.strip())
-    allowed_roles = tuple(r.strip() for r in (kv.allowed_roles or '').split(',') if r.strip())
-    return KnowledgeVersion(
-        id=kv.id,
-        knowledge_key=kv.knowledge_key,
-        version=kv.version or 1,
-        title=kv.title or '',
-        summary=kv.summary or '',
-        content=kv.content or '',
-        rule=kv.rule or '',
-        page_endpoint=kv.page_endpoint or '',
-        page_label=kv.page_label or '',
-        keywords=keywords,
-        source=kv.source or 'manual',
-        status=kv.status or 'draft',
-        allowed_roles=allowed_roles,
-        published_by=kv.published_by,
-        published_at=kv.published_at.isoformat() if kv.published_at else None,
-        updated_at=kv.updated_at.isoformat() if kv.updated_at else '',
-        created_at=kv.created_at.isoformat() if kv.created_at else '',
-        superseded_by=kv.superseded_by,
-    )
+from ai.knowledge_store import (
+    _ai_kv_to_dataclass,
+    _ai_kv_query_all_versions,
+    _ai_kv_query_published,
+    _ai_kv_query_published_by_key,
+    _ai_kv_query_versions_by_key,
+    _ai_kv_update_status,
+    _ai_kv_next_version_number,
+)
 
 # AI-R13: Agent 预算、取消、熔断和并发控制
 AI_AGENT_LOCK_STATUSES = ('held', 'released', 'expired')
@@ -3510,43 +3301,7 @@ from services.purchase_execution import _purchase_pending_receipt_line_expr
 
 
 
-def get_purchase_in_transit_by_material(material_ids, statuses=('pending', 'partial'),
-                                        include_draft_as_pending=True):
-    """get_purchase_in_transit 的按物料批量版，返回 {material_id: qty}。
-
-    默认返回有效采购订单尚未完成实收的“采购待收”数量，供补货预测、缺料分析、
-    智能补货等消费点使用，单次查询防 N+1；material_ids 为空时返回 {}。
-    """
-    if not material_ids:
-        return {}
-    if not include_draft_as_pending:
-        rows = db.session.query(
-            PurchaseOrderItem.material_id,
-            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0),
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
-            PurchaseOrderItem.material_id.in_(material_ids),
-            PurchaseOrder.status.in_(statuses),
-        ).group_by(PurchaseOrderItem.material_id).all()
-    else:
-        open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(statuses))
-        receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
-        drafts = _purchase_pending_draft_receipts_subquery(order_ids=open_order_ids)
-        line_expr = _purchase_pending_receipt_line_expr(
-            receipts.c.received_quantity + receipts.c.terminated_quantity,
-            drafts.c.draft_quantity, receipts.c.returned_quantity,
-        )
-        rows = db.session.query(
-            PurchaseOrderItem.material_id,
-            func.coalesce(func.sum(line_expr), 0),
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
-            receipts, receipts.c.item_id == PurchaseOrderItem.id
-        ).outerjoin(
-            drafts, drafts.c.item_id == PurchaseOrderItem.id
-        ).filter(
-            PurchaseOrderItem.material_id.in_(material_ids),
-            PurchaseOrder.status.in_(statuses),
-        ).group_by(PurchaseOrderItem.material_id).all()
-    return {material_id: round_to_2_decimals(qty or 0) for material_id, qty in rows}
+from services.purchase_monitor import get_purchase_in_transit_by_material
 
 
 
@@ -3762,6 +3517,7 @@ from core.auth import (  # noqa: E402
     make_web_or_api_role_required,
     resolve_redirect_target,
     role_required,
+    wants_json_error_response,
 )
 
 
@@ -3817,7 +3573,6 @@ register_user_auth_routes(
 # endpoint 名与 app.py 原实现一致。依赖 api_role_required / mobile_api_idempotent /
 # web_or_api_required 装饰器，须在其定义之后注册。
 from routes.outbound_qr_confirm import register_outbound_qr_confirm_routes
-from services import mobile_paging
 from services.native_api_bindings import NativeApiBindings
 from services.outbound_qr_confirm import register_outbound_qr_system_settings
 
@@ -3867,6 +3622,9 @@ register_outbound_qr_confirm_routes(app, bindings=_native_bindings)
 
 
 from services.mobile_payloads import (
+    MOBILE_API_PAGE_SIZE_MAX,
+    MOBILE_API_PAGE_SIZE_DEFAULT,
+    _mobile_paginate,
     _in_order_detail_payload, _in_order_payload, _out_order_detail_payload, _out_order_payload,
     api_json_success, api_material_payload, build_material_locations_map, parse_api_lines,
 )
@@ -3899,18 +3657,6 @@ ANDROID_APK_PATHS = (
 )
 
 # ==================== 移动端仓库管理 API ====================
-
-MOBILE_API_PAGE_SIZE_MAX = 100
-MOBILE_API_PAGE_SIZE_DEFAULT = 20
-
-def _mobile_paginate(query, page, page_size):
-    return mobile_paging.mobile_query_page(
-        query, page, page_size, MOBILE_API_PAGE_SIZE_DEFAULT, MOBILE_API_PAGE_SIZE_MAX,
-    )
-
-
-
-
 
 # ---------- Dashboard ----------
 
@@ -4373,6 +4119,8 @@ from services.material_merge_preview import (  # noqa: E402
     MATERIAL_MERGE_QUANTITY_TABLES,
     MATERIAL_MERGE_REF_TABLES,
     _material_merge_check_pair,
+    _check_shared_inventory_documents,
+    _merged_opening_values,
     material_merge_preview,
 )
 
@@ -4402,37 +4150,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
 
     target, source = _material_merge_check_pair(target_id, source_id, identity_confirmed)
     # 防止同张盘点单或待审调整单内主/副物料并存导致合并后账面失真或调整校验死锁
-    shared_checks = (
-        db.session.query(InventoryCheck.check_no)
-        .join(InventoryCheckItem, InventoryCheckItem.inventory_check_id == InventoryCheck.id)
-        .filter(InventoryCheckItem.material_id.in_((target.id, source.id)))
-        .group_by(InventoryCheck.id, InventoryCheck.check_no)
-        .having(db.func.count(db.distinct(InventoryCheckItem.material_id)) > 1)
-        .limit(5)
-        .all()
-    )
-    if shared_checks:
-        nos = '、'.join(row[0] for row in shared_checks if row[0])
-        raise ValueError(
-            f'两个物料同时存在于同一张盘点单（{nos}），直接合并会导致盘点账面与差异失真；请先处理相关盘点单后再合并'
-        )
-    shared_adjustments = (
-        db.session.query(AdjustmentOrder.adjustment_no)
-        .join(AdjustmentOrderItem, AdjustmentOrderItem.adjustment_order_id == AdjustmentOrder.id)
-        .filter(
-            AdjustmentOrder.status == 'pending',
-            AdjustmentOrderItem.material_id.in_((target.id, source.id)),
-        )
-        .group_by(AdjustmentOrder.id, AdjustmentOrder.adjustment_no)
-        .having(db.func.count(db.distinct(AdjustmentOrderItem.material_id)) > 1)
-        .limit(5)
-        .all()
-    )
-    if shared_adjustments:
-        nos = '、'.join(row[0] for row in shared_adjustments if row[0])
-        raise ValueError(
-            f'两个物料同时存在于同一张待审库存调整单（{nos}），直接合并会导致调整校验失败；请先完成或撤回相关草稿后再合并'
-        )
+    _check_shared_inventory_documents(target, source)
     stats = {'tables': {}, 'stock_before': float(target.stock or 0),
              'stock_source': float(source.stock or 0), 'alias': None}
 
@@ -4540,13 +4258,7 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
             if dup is not None:
                 # AUD-001：保持 4 位十进制精度，防止截断历史 4 位期初量导致后续回冲校验失败；
                 # 并在删除源期初行前将对应 opening_stock 流水 reference_id 原子改指到目标行 dup.id。
-                from decimal import Decimal, ROUND_HALF_UP
-                new_qty = float((
-                    Decimal(str(dup.quantity or 0)) + Decimal(str(row.quantity or 0))
-                ).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
-                new_amt = round_to_2_decimals((dup.amount or 0) + (row.amount or 0))
-                new_price = (round_to_2_decimals(new_amt / new_qty) if new_qty > 0
-                             else round_to_2_decimals(dup.price or row.price or 0))
+                new_qty, new_amt, new_price = _merged_opening_values(dup, row)
                 db.session.execute(
                     os_tbl.update().where(os_tbl.c.id == dup.id).values(
                         quantity=new_qty,
@@ -4795,42 +4507,12 @@ def _ai_capability_allowed(capability, *, source='api', audit=True):
         _ai_record_capability_audit(capability, allowed, source=source)
     return allowed
 
-def _ai_permission_denied_text(capability):
-    return f'当前账号没有权限使用此 AI 能力（{capability}）'
-
-def _ai_permission_denied_response(capability):
-    return _ai_json_response(_ai_permission_denied_text(capability))
-
-def _ai_manual_confirmation_required_text(capability):
-    return f'AI 能力 {capability} 只能在人工确认后创建草稿，不能由模型、工具编排器或 Agent 直接执行。'
-
 def _ai_draft_execution_allowed(capability, manual_confirmation=False):
     if not _ai_capability_allowed(capability):
         return False, _ai_permission_denied_text(capability)
     if ai_capability_requires_manual_confirmation(capability) and not manual_confirmation:
         return False, _ai_manual_confirmation_required_text(capability)
     return True, None
-
-def _ai_high_risk_denied_response(message):
-    operation = detect_ai_high_risk_operation(message)
-    if not operation:
-        return None
-    operation_labels = {
-        'submit': '提交',
-        'audit': '审核/审批/反审',
-        'complete': '完成业务单据',
-        'void': '作废/冲销',
-        'delete': '删除业务单据',
-        'stock_write': '直接修改库存',
-    }
-    label = operation_labels.get(operation, operation)
-    return _ai_json_response(
-        f'已拒绝 AI 执行“{label}”。这类操作会改变单据状态、库存或审计链，必须由有权限的人员进入业务页面手工确认和执行。AI 可以继续协助查询、检查草稿或生成待人工确认的草稿。',
-        actions=[
-            {'label': '打开待处理中心', 'url': url_for('pending_documents')},
-            {'label': '检查当前草稿', 'url': '#', 'prompt': '检查当前草稿'},
-        ],
-    )
 
 _ai_idempotency = configure_ai_idempotency_service(
     db=db,
@@ -4855,127 +4537,15 @@ configure_ai_draft_idempotency_service(
     tool_call_model=AIToolCall,
 )
 
-def _ai_draft_idempotency():
-    return get_ai_draft_idempotency_service()
+_ai_draft_idempotency = get_ai_draft_idempotency_service
 
-def _ai_draft_business_key_from_items(items, extra=None):
-    """由解析后的物料明细构造幂等业务关键字段。
-
-    items 为 (material, quantity) 或 (material_id, quantity) 元组列表；
-    extra 用于附加仓库、订单等非明细业务字段。
-    """
-    normalized = []
-    for entry in items or []:
-        if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-            material = entry[0]
-            quantity = entry[1]
-            material_id = getattr(material, 'id', None) or material
-            try:
-                qty = round(float(quantity or 0), 6)
-            except (TypeError, ValueError):
-                qty = 0
-            normalized.append((int(material_id or 0), qty))
-    normalized.sort(key=lambda row: (row[0], row[1]))
-    business = {'items': normalized}
-    if extra:
-        for key in sorted(extra):
-            business[key] = extra[key]
-    return business
+from ai.documents.draft_keys import _ai_draft_business_key_from_items, _ai_draft_identity_extra
 _ai_fail_idempotent_request = _ai_idempotency.fail_request
 
 # 助手、视觉识别和物料候选工具仍通过原有名称调用。
 from ai.material_lookup import _ai_material_query, _ai_query_materials_by_intent
 
-def _ai_material_payload(material):
-    stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material)
-    return {
-        'id': material.id,
-        'code': material.code or '',
-        'name': material.name or '',
-        'spec': material.spec or '',
-        'unit': material.unit.name if material.unit else '',
-        'stock': normalize_stock_quantity(stock),
-        'min_stock': normalize_stock_quantity(min_stock),
-        'safety_stock': normalize_stock_quantity(safety_stock),
-        'alert_status': alert_status,
-        'url': url_for('material_list', search=material.code or material.name or ''),
-    }
-
-def _ai_card(title, meta='', url='', **extra):
-    card = {'title': title, 'meta': meta, 'url': url}
-    card.update(extra)
-    return card
-
-def _ai_order_payload(label, order, endpoint):
-    order_no = getattr(order, 'order_no', '') or getattr(order, 'request_no', '') or getattr(order, 'transfer_no', '') or getattr(order, 'adjustment_no', '') or getattr(order, 'check_no', '') or getattr(order, 'bom_no', '') or getattr(order, 'req_no', '') or getattr(order, 'issue_no', '') or getattr(order, 'receive_no', '')
-    order_date = getattr(order, 'date', None)
-    date_text = order_date.strftime('%Y-%m-%d') if hasattr(order_date, 'strftime') else (str(order_date) if order_date else '')
-    return {
-        'type': label,
-        'order_no': order_no,
-        'status': getattr(order, 'status', '') or '',
-        'date': date_text,
-        'url': url_for(endpoint, id=order.id),
-    }
-
-def _ai_find_orders(message, limit=8):
-    text = (message or '').strip()
-    tokens = re.findall(r'[A-Za-z]{1,8}\d{2,}|[\u4e00-\u9fffA-Za-z0-9_-]{4,}', text)
-    stop_words = {'查询单据', '查单据', '打开单据', '单号', '今天有哪些', '有哪些异常', '待处理单据'}
-    keywords = [token for token in tokens if token not in stop_words]
-    if not keywords:
-        return []
-    keyword = keywords[0]
-    like = f'%{keyword}%'
-    configs = [
-        ('入库单', InOrder, InOrder.order_no, 'in_order_detail'),
-        ('领料单', OutOrder, OutOrder.order_no, 'out_order_detail'),
-        ('售后出库单', AfterSaleOutOrder, AfterSaleOutOrder.order_no, 'after_sale_out_detail'),
-        ('采购申请单', PurchaseRequest, PurchaseRequest.request_no, 'purchase_request_detail'),
-        ('采购订单', PurchaseOrder, PurchaseOrder.order_no, 'purchase_order_detail'),
-        ('调拨单', TransferOrder, TransferOrder.transfer_no, 'transfer_detail'),
-        ('调整单', AdjustmentOrder, AdjustmentOrder.adjustment_no, 'adjustment_detail'),
-        ('盘点单', InventoryCheck, InventoryCheck.check_no, 'check_detail'),
-        ('工单领料', ProductionRequisition, ProductionRequisition.req_no, 'requisition_detail'),
-        ('委外加工单', SubcontractOrder, SubcontractOrder.order_no, 'subcontract_detail'),
-        ('委外发料单', SubcontractIssue, SubcontractIssue.issue_no, 'subcontract_issue_list'),
-        ('委外入库单', SubcontractReceive, SubcontractReceive.receive_no, 'subcontract_receive_list'),
-    ]
-    results = []
-    for label, model, field, endpoint in configs:
-        query = model.query.filter(field.ilike(like))
-        if model is AdjustmentOrder:
-            query = query.filter(AdjustmentOrder.status.is_distinct_from('deleted'))
-        for order in query.order_by(model.id.desc()).limit(limit).all():
-            payload = _ai_order_payload(label, order, endpoint) if endpoint not in {'subcontract_issue_list', 'subcontract_receive_list'} else {
-                'type': label,
-                'order_no': getattr(order, 'issue_no', '') or getattr(order, 'receive_no', ''),
-                'status': getattr(order, 'status', '') or '',
-                'url': url_for(endpoint),
-            }
-            results.append(payload)
-            if len(results) >= limit:
-                return results
-    return results
-
-def _ai_pending_documents(limit=12):
-    rows = []
-    configs = [
-        ('入库单', InOrder, 'in_order_detail'),
-        ('领料单', OutOrder, 'out_order_detail'),
-        ('售后出库单', AfterSaleOutOrder, 'after_sale_out_detail'),
-        ('采购申请单', PurchaseRequest, 'purchase_request_detail'),
-        ('采购订单', PurchaseOrder, 'purchase_order_detail'),
-        ('调拨单', TransferOrder, 'transfer_detail'),
-        ('调整单', AdjustmentOrder, 'adjustment_detail'),
-        ('盘点单', InventoryCheck, 'check_detail'),
-        ('工单领料', ProductionRequisition, 'requisition_detail'),
-        ('委外加工单', SubcontractOrder, 'subcontract_detail'),
-    ]
-    for label, model, endpoint in configs:
-        for order in model.query.filter(model.status.in_(('pending', 'approved', 'processing'))).order_by(model.id.desc()).limit(3).all():
-            rows.append(_ai_order_payload(label, order, endpoint))
-    return rows[:limit]
+from ai.order_lookup import _ai_order_payload, _ai_find_orders, _ai_pending_documents
 
 # ==================== AI 数据分析能力 ====================
 
@@ -5404,45 +4974,11 @@ def _ai_report_mom_insights():
 
     return '\n'.join(lines)
 
-def _ai_stage4_out_qty_by_material(days=30):
-    cutoff = datetime.now() - timedelta(days=max(1, int(days or 30)))
-    rows = db.session.query(
-        StockTransaction.material_id,
-        func.coalesce(func.sum(func.abs(StockTransaction.quantity)), 0),
-    ).filter(
-        StockTransaction.transaction_type.in_(('out', 'transfer_out', 'adjustment_out')),
-        StockTransaction.created_at >= cutoff,
-    ).group_by(StockTransaction.material_id).all()
-    return {material_id: float(qty or 0) for material_id, qty in rows}
-
-def _ai_stage4_days_of_supply_report(days=30, limit=12):
-    out_qty = _ai_stage4_out_qty_by_material(days)
-    material_ids = list(out_qty)
-    if not material_ids:
-        return '最近没有出库类库存流水，暂时无法计算预计可用天数。'
-    materials = Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(material_ids)).all()
-    rows = []
-    for material in materials:
-        total_out = out_qty.get(material.id, 0)
-        if total_out <= 0:
-            continue
-        avg_daily = total_out / max(1, int(days or 30))
-        # stock-truth:reason=AI 预计可用天数报表（只读），总账口径计算，非扣减校验
-        available_days = (material.stock or 0) / avg_daily if avg_daily > 0 else 999999
-        rows.append((available_days, avg_daily, material))
-    rows.sort(key=lambda row: row[0])
-    lines = [f'**预计可用天数分析（最近{days}天消耗）**']
-    lines.append('| 物料 | 当前库存 | 日均消耗 | 预计可用天数 | 判断 |')
-    lines.append('|---|---:|---:|---:|---|')
-    for available_days, avg_daily, material in rows[:limit]:
-        unit_name = material.unit.name if material.unit else ''
-        status = '紧急' if available_days <= 7 else ('关注' if available_days <= 30 else '正常')
-        lines.append(
-            # stock-truth:reason=AI 预计可用天数报表（只读），总账口径展示当前库存，非扣减校验
-            f'| {material.code} {material.name} | {normalize_stock_quantity(material.stock or 0)}{unit_name} | '
-            f'{normalize_stock_quantity(avg_daily)}{unit_name}/天 | {available_days:.1f} | {status} |'
-        )
-    return '\n'.join(lines)
+from ai.analysis.stock_reports import (
+    _ai_stage4_out_qty_by_material,
+    _ai_stage4_days_of_supply_report,
+    _ai_stage4_stocktake_variance_report,
+)
 
 def _ai_stage4_slow_moving_report(days=None, limit=12):
     from ai.business_reads import _idle_summary
@@ -5520,35 +5056,6 @@ def _ai_stage4_supplier_performance_report(days=90, limit=12):
         status = '风险' if overdue else ('跟进' if remaining_qty > 0 else '正常')
         amount = f'{float(row.total_amount or 0):,.2f} | ' if include_prices else ''
         lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {normalize_stock_quantity(remaining_qty)} | {amount}{status} |')
-    return '\n'.join(lines)
-
-def _ai_stage4_stocktake_variance_report(days=90, limit=12):
-    from services.stocktake import stocktake_report_totals
-
-    cutoff = date.today() - timedelta(days=max(1, int(days or 90)))
-    base = InventoryCheckItem.query.join(InventoryCheck).filter(InventoryCheck.date >= cutoff)
-    totals = stocktake_report_totals(base).subquery()
-    rows = db.session.query(InventoryCheckItem, totals.c.book, totals.c.actual, totals.c.net).join(
-        totals, InventoryCheckItem.id == totals.c.first_id).filter(totals.c.net != 0).options(
-        joinedload(InventoryCheckItem.material),
-        joinedload(InventoryCheckItem.inventory_check),
-    ).order_by(func.abs(totals.c.net).desc()).limit(limit).all()
-    pending = db.session.query(totals).filter(totals.c.net.is_(None)).count()
-    pending_note = f'另有 {pending} 组物料尚未盘齐，差异待盘齐后计算。' if pending else ''
-    if not rows:
-        return f'最近{days}天没有已确认的盘点差异。{pending_note}' if pending else f'最近{days}天没有盘点差异记录。'
-    lines = [f'**盘点差异分析（最近{days}天）**']
-    lines.append('| 盘点单 | 物料 | 系统数 | 实盘数 | 差异 | 原因 |')
-    lines.append('|---|---|---:|---:|---:|---|')
-    for item, book, actual, net in rows:
-        material = item.material
-        check = item.inventory_check
-        lines.append(
-            f'| {check.check_no if check else "-"} | {material.code if material else item.material_id} {material.name if material else ""} | '
-            f'{book} | {actual} | {net} | {item.reason or "-"} |'
-        )
-    if pending_note:
-        lines.append(pending_note)
     return '\n'.join(lines)
 
 def _ai_stage4_deep_analysis_response(message, context=None, force=False):
@@ -5650,136 +5157,12 @@ def _ai_today_summary():
     summary = '，'.join(f"{card['title']} {card['meta']}" for card in cards)
     return f'今天业务概况。{warehouse_scope}{summary}。', cards
 
-def _ai_today_received_materials(limit=12, warehouse=None, *, business_type=None, supplier=None, today=None):
-    today = today or date.today()
-    filters = [InOrder.date == today, InOrder.status == 'completed']
-    if business_type:
-        filters.append(InOrder.business_type == business_type)
-    if supplier:
-        filters.append(InOrder.supplier_id == supplier.id)
-    if warehouse:
-        filters.append(_document_warehouse_scope(InOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
-    details = (
-        InOrderItem.query
-        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
-        .join(Material, InOrderItem.material_id == Material.id)
-        .filter(*filters)
-    )
-    rows = (details.options(joinedload(InOrderItem.material).joinedload(Material.unit),
-                            joinedload(InOrderItem.in_order))
-            .order_by(InOrder.id.desc(), InOrderItem.id.asc()).limit(limit).all())
-    cards = []
-    for item in rows:
-        material = item.material
-        order = item.in_order
-        cards.append({
-            'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
-            'meta': f'{order.business_type or "入库"} {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，仓库 {order.warehouse}，单据 {order.order_no}',
-            'url': url_for('in_order_detail', id=order.id) if order else '',
-        })
-    total_orders = InOrder.query.filter(*filters).count()
-    label = business_type or '入库'
-    total_items = details.count() if len(cards) == limit else len(cards)
-    reply = (f'今天共有 {total_orders} 张{label}单，合计 {total_items} 条物料明细。'
-             if cards else f'今天还没有{label}物料记录。')
-    if total_items > len(cards):
-        reply += f'当前显示前 {len(cards)} 条，点击下方仓库按钮可查看全部明细。'
-    return reply, cards
-
-def _ai_today_issued_materials(limit=12, warehouse=None):
-    today = date.today()
-    filters = [OutOrder.date == today, OutOrder.status == 'completed']
-    if warehouse:
-        filters.append(_document_warehouse_scope(OutOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
-    rows = (
-        OutOrderItem.query
-        .options(joinedload(OutOrderItem.material).joinedload(Material.unit), joinedload(OutOrderItem.out_order))
-        .join(OutOrder, OutOrderItem.out_order_id == OutOrder.id)
-        .join(Material, OutOrderItem.material_id == Material.id)
-        .filter(*filters)
-        .order_by(OutOrder.id.desc(), OutOrderItem.id.asc())
-        .limit(limit)
-        .all()
-    )
-    cards = []
-    for item in rows:
-        material = item.material
-        order = item.out_order
-        cards.append({
-            'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
-            'meta': f'出库 {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，单据 {order.order_no if order else ""}',
-            'url': url_for('out_order_detail', id=order.id) if order else '',
-        })
-    total_orders = OutOrder.query.filter(*filters).count()
-    reply = f'今天共有 {total_orders} 张出库/领料单，下面列出前 {len(cards)} 条出库物料。' if cards else '今天还没有出库/领料物料记录。'
-    return reply, cards
-
-def _ai_supplier_deliveries(supplier_name, days=1, limit=20, warehouse=None):
-    """BUG-2026-10-07-008：按供应商查入库单。
-    用户问「X今天送了什么货」「X最近送了什么」时调用。
-    """
-    supplier = Supplier.query.filter(
-        db.or_(
-            Supplier.name.ilike(f'%{supplier_name}%'),
-            Supplier.code.ilike(f'%{supplier_name}%')
-        )
-    ).order_by(Supplier.id.asc()).first()
-    if not supplier:
-        return f'没有找到供应商「{supplier_name}」，可以换名称或编码再试一次。', []
-
-    start_date = date.today() - timedelta(days=days - 1)
-    filters = [InOrder.supplier_id == supplier.id, InOrder.date >= start_date,
-               InOrder.date <= date.today(), InOrder.status == 'completed']
-    if warehouse:
-        filters.append(_document_warehouse_scope(InOrder, {'warehouse':warehouse.name, 'warehouse_code':warehouse.code}))
-    rows = (
-        InOrderItem.query
-        .options(joinedload(InOrderItem.material).joinedload(Material.unit), joinedload(InOrderItem.in_order))
-        .join(InOrder, InOrderItem.in_order_id == InOrder.id)
-        .join(Material, InOrderItem.material_id == Material.id)
-        .filter(*filters)
-        .order_by(InOrder.date.desc(), InOrder.id.desc(), InOrderItem.id.asc())
-        .limit(limit)
-        .all()
-    )
-
-    cards = []
-    for item in rows:
-        material = item.material
-        order = item.in_order
-        cards.append({
-            'title': f'{material.code if material else ""} {material.name if material else ""}'.strip(),
-            'meta': f'入库 {normalize_stock_quantity(item.quantity or 0)} {material.unit.name if material and material.unit else ""}，单号 {order.order_no if order else ""}，日期 {order.date if order else ""}',
-            'url': url_for('in_order_detail', id=order.id) if order else '',
-        })
-
-    total_orders = InOrder.query.filter(*filters).count()
-
-    if days == 1:
-        time_desc = '今天'
-    elif days == 7:
-        time_desc = '最近7天'
-    else:
-        time_desc = f'最近{days}天'
-
-    reply = (
-        f'供应商「{supplier.name}」{time_desc}共有 {total_orders} 张入库单，下面列出前 {len(cards)} 条明细。'
-        if cards else
-        f'供应商「{supplier.name}」{time_desc}没有入库记录。'
-    )
-    return reply, cards
-
-def _ai_stock_transactions(material, limit=8):
-    rows = StockTransaction.query.filter_by(material_id=material.id).order_by(StockTransaction.created_at.desc()).limit(limit).all()
-    cards = []
-    for row in rows:
-        when = row.created_at.strftime('%m-%d %H:%M') if row.created_at else ''
-        cards.append(_ai_card(
-            f'{row.transaction_type or "库存流水"} {normalize_stock_quantity(row.quantity or 0)}',
-            f'{when} {row.remark or ""}',
-            url_for('material_list', search=material.code or material.name or '')
-        ))
-    return cards
+from ai.daily_movements import (
+    _ai_today_received_materials,
+    _ai_today_issued_materials,
+    _ai_supplier_deliveries,
+    _ai_stock_transactions,
+)
 
 from ai.material_terms import (
     _ai_guess_keyword,
@@ -5788,109 +5171,14 @@ from ai.material_terms import (
 )
 
 
-def _ai_find_materials_from_message(message, limit=8):
-    candidates = _ai_extract_material_candidates(message)
-    
-    # 首先：尝试整体消息作为 keyword 查询（保留组合关系，如"指示灯红色"）
-    if message and len(message.strip()) >= 2:
-        exact = Material.query.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier)).filter(
-            db.func.lower(Material.code) == message.strip().lower()
-        ).first()
-        if exact:
-            return [exact]
-        
-        # 整体模糊查询：名称+规格+备注
-        msg_clean = re.sub(r'^[查查询问一一下]+', '', message.strip()).strip()
-        msg_clean = re.sub(r'[的了啊吗呢吧]+$', '', msg_clean).strip()
-        # FIX-2026-10-10-F3：剥尾部查询词（'6*10的铜排库存'→'6*10的铜排'），
-        # 否则整体查询无果后逐词查询让纯规格词（6*10→绝缘子）抢占排序
-        msg_clean = re.sub(
-            r'(的)?(库存|存量|存货|有多少|还剩多少|还有多少|还多吗|还够吗|够不够|够用)$',
-            '', msg_clean).strip()
-        if msg_clean and len(msg_clean) >= 2:
-            combined_results = _ai_material_query(msg_clean, limit=limit)
-            if combined_results:
-                return combined_results
-    
-    # 回退：逐个候选词查询（FIX-2026-10-10-F3：中文词优先——纯规格词排后，
-    # 防止 '6*10'（绝缘子）抢在 '铜排' 前面）
-    def _is_chinese_word(w):
-        return bool(w) and all('\u4e00' <= ch <= '\u9fff' for ch in w)
-    candidates = sorted(candidates, key=lambda w: 0 if _is_chinese_word(w) else 1)
-    found = []
-    seen_ids = set()
-    for keyword in candidates:
-        for material in _ai_material_query(keyword, limit=limit):
-            if material.id in seen_ids:
-                continue
-            seen_ids.add(material.id)
-            found.append(material)
-            if len(found) >= limit:
-                return found
-    return found
+from ai.material_lookup import _ai_find_materials_from_message, _ai_intent_material_params
 
-def _ai_context_value(context, key):
-    if isinstance(context, dict):
-        return str(context.get(key) or '').strip()
-    return ''
-
-def _ai_material_from_context(context):
-    """从当前页面上下文推断用户正在查看的物料。
-    支持 URL 形如 /material/<id>、/material/edit/<id>、/material_detail/<id>。
-    """
-    page_url = _ai_context_value(context, 'page_url') or _ai_context_value(context, 'url')
-    if not page_url:
-        return None
-    match = re.search(r'/material(?:_detail|/edit)?/(\d+)(?:\D|$)', page_url)
-    if not match:
-        return None
-    try:
-        material_id = int(match.group(1))
-    except (ValueError, TypeError):
-        return None
-    return Material.query.get(material_id)
-
-def _ai_is_purchase_order_receive_request(message, context=None):
-    compact = (message or '').strip().replace(' ', '')
-    if not compact:
-        return False
-    compact_lower = compact.lower()
-    page_url = _ai_context_value(context, 'page_url') or _ai_context_value(context, 'url')
-    on_purchase_order_page = bool(re.search(r'/purchase_order/\d+(?:\D|$)', page_url or ''))
-    purchase_words = ('采购单', '采购订单', 'po')
-    receive_words = ('入库单', '采购入库', '入库', '下推', '生成入库', '生成采购入库')
-    action_words = ('生成', '创建', '下推', '转', '做', '开')
-    context_words = ('这张', '这个', '当前', '本单', '该单')
-    has_purchase = any(word in compact_lower for word in purchase_words)
-    has_receive = any(word in compact for word in receive_words)
-    has_action = any(word in compact for word in action_words) or any(word in compact for word in context_words)
-    return has_receive and has_action and (has_purchase or on_purchase_order_page)
-
-def _ai_purchase_order_from_context_or_message(message, context=None):
-    page_url = _ai_context_value(context, 'page_url') or _ai_context_value(context, 'url')
-    candidates = []
-    if page_url:
-        match = re.search(r'/purchase_order/(\d+)(?:\D|$)', page_url)
-        if match:
-            try:
-                candidates.append(('id', int(match.group(1))))
-            except ValueError:
-                pass
-    for order_no in re.findall(r'\bPO\d{4,}\b', message or '', flags=re.IGNORECASE):
-        candidates.append(('order_no', order_no.upper()))
-
-    for kind, value in candidates:
-        query = PurchaseOrder.query.options(
-            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
-            joinedload(PurchaseOrder.supplier),
-        )
-        if kind == 'id':
-            order = query.get(value)
-        else:
-            order = query.filter(db.func.upper(PurchaseOrder.order_no) == value).first()
-        if order:
-            return order
-    return None
+from ai.documents.purchase_context import (
+    _ai_context_value,
+    _ai_material_from_context,
+    _ai_is_purchase_order_receive_request,
+    _ai_purchase_order_from_context_or_message,
+)
 
 from services.purchase_fulfillment import _locked_purchase_push_items
 
@@ -5899,87 +5187,13 @@ from services.purchase_receipt_draft import _create_in_order_from_purchase_order
 
 from ai.documents.message_extraction import _ai_parse_material_lines
 
-def _ai_match_warehouse(text):
-    """把文本里提到的仓库名/编码匹配为 active 仓库；匹配不到返回 None。"""
-    text = (text or '').strip()
-    if not text:
-        return None
-    warehouses = Warehouse.query.all()
-    upper = text.upper()
-    exact = [wh for wh in warehouses if text == (wh.name or '') or
-             (wh.code and upper == wh.code.upper())]
-    if len(exact) > 1:
-        raise WarehouseIdentityError('仓库名称与编码存在跨仓重名或歧义，请明确仓库后重试')
-    if exact:
-        return exact[0] if (exact[0].status or 'active') == 'active' else None
-    matches = []
-    for wh in warehouses:
-        if (wh.status or 'active') != 'active':
-            continue
-        lengths = [len(alias) for alias in (wh.name, wh.code)
-                   if alias and alias.upper() in upper]
-        if lengths:
-            matches.append((max(lengths), wh))
-    if not matches:
-        return None
-    longest = max(length for length, _ in matches)
-    specific = [wh for length, wh in matches if length == longest]
-    if len(specific) > 1:
-        raise WarehouseIdentityError('仓库名称与编码存在歧义，请明确一个仓库后重试')
-    return specific[0]
+from ai.documents.warehouse_match import _ai_match_warehouse, _ai_extract_transfer_locations
 
 
-def _ai_default_warehouse():
-    """默认仓：优先 is_default，其次"系统中只有一个 active 仓"时兜底。"""
-    active = Warehouse.query.filter_by(status='active').all()
-    for wh in active:
-        if wh.is_default:
-            return wh
-    return active[0] if len(active) == 1 else None
-
-
-def _ai_resolve_draft_warehouse(message='', explicit=None):
-    """AI 建单统一仓库解析（AGENTS §二 / 审计 P1）。
-
-    顺序：显式文本 > 指令中出现的仓库名/编码 > 默认仓 > 单仓兜底。
-    解析不到返回 None，由调用方拒绝建单（不再生成"无仓库"的不可完成草稿）。
-    """
-    return _ai_match_warehouse(explicit) or _ai_match_warehouse(message) or _ai_default_warehouse()
-
-
-def _ai_warehouse_error():
-    return '无法确定仓库：请在系统设置里配置默认仓库，或在指令中写明仓库（如：项目仓）。'
+from ai.documents.warehouse_match import _ai_default_warehouse, _ai_resolve_draft_warehouse, _ai_warehouse_error
 
 
 from ai.contracts import _ai_extract_external_message_id, _ai_normalize_source_text
-
-
-def _ai_draft_identity_extra(*, extra=None, external_message_id=None, document_job_id=None,
-                             confirmation_token=None, request_id=None):
-    """按“同一次到货业务”构造幂等身份键（AUD-006）。
-
-    优先级：原消息 ID > document_job_id > confirmation_token > 显式 request_id。
-    有可靠身份标识时，同一通知双击/断网重试/隔天补传恒复用同一槽位，而两次独立到货各占独立槽位。
-    """
-    merged = dict(extra or {})
-    ext_id = str(external_message_id or '').strip()
-    if ext_id:
-        merged['external_message_id'] = ext_id[:120]
-        return merged
-    if document_job_id not in (None, ''):
-        try:
-            merged['document_job_id'] = int(document_job_id)
-            return merged
-        except (TypeError, ValueError):
-            pass
-    tok = str(confirmation_token or '').strip()
-    if tok:
-        merged['confirmation_token'] = tok[:64]
-        return merged
-    req_id = str(request_id or '').strip()
-    if req_id:
-        merged['request_id'] = req_id[:120]
-    return merged
 
 
 def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, response):
@@ -6272,33 +5486,6 @@ def _ai_create_in_order_draft(message, manual_confirmation=False, confirmation_t
         db.session.rollback()
         _ai_draft_idempotency().fail(slot.record, str(exc))
         raise
-
-def _ai_extract_transfer_locations(message):
-    """从自然语言中提取调拨的源仓库和目标仓库。
-    支持的表达式：
-        从A仓库转到B仓库 / 从A到B / A调拨到B / 把A仓库的...转到B仓库
-    """
-    text = (message or '').strip()
-    # 统一分隔符，便于正则匹配
-    text_norm = re.sub(r'[，,；;、\n]+', ' ', text)
-    patterns = [
-        # 从X[仓库](转到|调到|到|->)Y[仓库]
-        r'从\s*([\u4e00-\u9fffA-Za-z0-9]{1,20})\s*仓库?\s*(?:转到|调拨到|调到|移到|到|->|→)\s*([\u4e00-\u9fffA-Za-z0-9]{1,20})\s*仓库?',
-        # X[仓库](转到|调拨到|调到)Y[仓库]
-        r'([\u4e00-\u9fffA-Za-z0-9]{1,20})\s*仓库?\s*(?:转到|调拨到|调到|移到|->|→)\s*([\u4e00-\u9fffA-Za-z0-9]{1,20})\s*仓库?',
-    ]
-    for pattern in patterns:
-        m = re.search(pattern, text_norm)
-        if m:
-            from_loc = m.group(1).strip()
-            to_loc = m.group(2).strip()
-            # 排除误匹配的关键词
-            skip_words = {'生成', '创建', '新增', '调拨', '转移', '物料', '数量'}
-            if from_loc in skip_words or to_loc in skip_words:
-                continue
-            if from_loc and to_loc and from_loc != to_loc:
-                return from_loc, to_loc
-    return None, None
 
 def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None):
     """AI 助手生成库存调拨单草稿。
@@ -6642,31 +5829,17 @@ def _ai_create_adjustment_draft(message, manual_confirmation=False, confirmation
 from ai.contracts import AI_ASSISTANT_INTENTS, _ai_normalize_intent
 
 
-def _ai_json_response(reply, cards=None, actions=None):
-    return jsonify({
-        'status': 'success',
-        'reply': reply,
-        'cards': cards or [],
-        'actions': actions or [],
-    })
-
-def _ai_data_source_footer(source, scope='当前可见业务数据', tables=None, query_time=None):
-    when = query_time or datetime.now()
-    table_text = '、'.join(tables or [])
-    lines = [
-        '',
-        '---',
-        f'数据来源：{source}' + (f'（{table_text}）' if table_text else ''),
-        f'查询时间：{when.strftime("%Y-%m-%d %H:%M:%S")}',
-        f'查询范围：{scope}',
-    ]
-    return '\n'.join(lines)
-
-def _ai_append_data_source(reply, source, scope='当前可见业务数据', tables=None):
-    text = reply or ''
-    if '数据来源：' in text and '查询时间：' in text and '查询范围：' in text:
-        return text
-    return text + _ai_data_source_footer(source, scope, tables)
+from ai.reply_cards import (
+    _ai_json_response,
+    _ai_data_source_footer,
+    _ai_append_data_source,
+    _ai_card,
+    _ai_material_payload,
+    _ai_permission_denied_text,
+    _ai_permission_denied_response,
+    _ai_manual_confirmation_required_text,
+    _ai_high_risk_denied_response,
+)
 
 def _ai_knowledge_response(message, context=None, force=False):
     if not force and not is_knowledge_question(message):
@@ -6794,42 +5967,7 @@ AI_SYSTEM_API_GROUP_ORDER = [
     '其他',
 ]
 
-def _ai_is_api_route(rule):
-    route = (rule.rule or '').lower()
-    if rule.endpoint == 'static':
-        return False
-    return route.startswith('/api/') or '/api/' in route
-
-def _ai_api_route_group(route):
-    route = route.lower()
-    if route.startswith('/api/ai/'):
-        return 'AI助手'
-    if route in ('/api/login', '/api/inbound', '/api/outbound', '/api/stocktake'):
-        return '原生接口'
-    if route.startswith('/mobile/api/'):
-        return '移动扫码'
-    if route.startswith('/api/material') or route.startswith('/material/api/'):
-        return '物料'
-    if any(route.startswith(prefix) for prefix in (
-        '/api/categories', '/api/units', '/api/suppliers', '/api/customers',
-        '/warehouse/api/', '/department/api/',
-    )):
-        return '基础资料'
-    if route.startswith('/api/purchase_order/'):
-        return '采购'
-    if route.startswith('/api/subcontract/'):
-        return '委外'
-    if route.startswith('/report/api/') or route.startswith('/api/query/') or route.startswith('/api/document_navigation/'):
-        return '查询报表'
-    if route.startswith('/api/share_'):
-        return '打印分享'
-    if route.startswith('/api/field_config/'):
-        return '字段配置'
-    if route.startswith('/label_template/api/') or route.startswith('/api/barcode/') or route.startswith('/api/qrcode/'):
-        return '标签条码'
-    if route.startswith('/api/wechat_helper/'):
-        return '微信助手'
-    return '其他'
+from ai.api_catalog import _ai_is_api_route, _ai_api_route_group
 
 def _ai_system_api_catalog():
     if getattr(current_user, 'role', None) != 'admin':
@@ -6881,60 +6019,7 @@ def _ai_system_api_catalog_response(message):
     )
     return _ai_json_response(reply, cards)
 
-# AI_FIX_TASK: WMS-AI-THINK-001-ROUTING
-def _ai_clock_response(message, intent=None):
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    text = re.sub(r'\s+', '', message or '')
-    if re.search(r'库存|物料|单据|入库|出库|盘点|到货|发货|交期|考勤|审批|创建|更新', text):
-        return None
-    clock_intent = (intent or {}).get('intent') == 'current_time'
-    if intent and intent.get('intent') not in ('current_time', 'general_chat'):
-        return None
-    if not clock_intent and not re.search(r'^什么时间[?？]?$|几点(?:了|钟)?[呢吗啊？?。!！]*$|(?:现在|当前).*时间[呢吗啊？?。!！]*$|今天几号|今天日期|现在日期|当地时间|^.{1,10}时间是多少', text):
-        return None
-    locations = (
-        ('华盛顿州', 'America/Los_Angeles'), ('华盛顿', 'America/New_York'),
-        ('纽约', 'America/New_York'), ('洛杉矶', 'America/Los_Angeles'),
-        ('西雅图', 'America/Los_Angeles'), ('伦敦', 'Europe/London'),
-        ('东京', 'Asia/Tokyo'), ('北京', 'Asia/Shanghai'), ('上海', 'Asia/Shanghai'),
-        ('中国', 'Asia/Shanghai'),
-    )
-    for place, zone in locations:
-        if place in text:
-            label = '华盛顿特区' if place == '华盛顿' else place
-            break
-    else:
-        plain = re.sub(r'你好|您好|请问|请告诉我|帮我查一下|今天|日期|几号|现在|当前|本地|时间|几点|多少|[的是什么钟了呢吗啊，,。！？?!]', '', text)
-        if not plain:
-            label, zone = '北京', 'Asia/Shanghai'
-        else:
-            zone = str(((intent or {}).get('params') or {}).get('timezone') or '')
-            if plain in ('美国', '加拿大', '澳大利亚', '俄罗斯') or not re.fullmatch(r'[A-Za-z]+(?:/[A-Za-z_-]+){1,2}', zone):
-                return _ai_json_response('请明确要查询的城市或时区，例如美国华盛顿特区或华盛顿州。')
-            label = zone
-    try:
-        now = datetime.now(ZoneInfo(zone))
-    except (ZoneInfoNotFoundError, ValueError):
-        return _ai_json_response('暂时无法确认该时区，请提供具体城市。')
-    if '几号' in text or '日期' in text:
-        return _ai_json_response(f'{label}今天是 {now:%Y-%m-%d}。')
-    return _ai_json_response(f'{label}现在是 {now:%Y-%m-%d %H:%M:%S}（{now:%Z}）。')
-
-
-# AI_FIX_TASK: WMS-AI-THINK-001-IDENTITY
-def _ai_identity_response(message, intent=None):
-    # 本地只匹配完整的自称问题，避免截断“物料叫什么名字”等业务请求。
-    text = re.sub(r'\s+', '', message or '')
-    if intent == 'assistant_identity' or re.fullmatch(
-        r'(?:(?:你好|您好|嗨|请问|请问一下|请告诉我|请|hello|hi)[，,。！!：:]*)*'
-        r'(?:[你您](?:是谁|叫什么(?:名(?:字)?)?|的?名字(?:是什么|叫什么)?|怎么称呼)'
-        r'|(?:我(?:应该|该|可以|能)?|应该)?(?:怎么|如何)称呼[你您]'
-        r'|(?:简单)?(?:介绍一下[你您]自己|自我介绍(?:一下)?))'
-        r'[吗呢呀啊吧，,。！!？?～~]*', text, re.I,
-    ):
-        return _ai_json_response('你好，我是 WMS AI 助手。')
-    return None
+from ai.local_replies import _ai_clock_response, _ai_identity_response
 
 
 # AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
@@ -7387,10 +6472,7 @@ def _ai_llm_configured(overrides=None):
         and _ai_llm_api_key(overrides)
     )
 
-def _ai_override_value(overrides, key):
-    if isinstance(overrides, dict) and key in overrides:
-        return str(overrides.get(key) or '').strip()
-    return None
+from ai.model_requests import _ai_override_value, _ai_business_context_text, _ai_chat_effort
 
 def _ai_llm_enabled(overrides=None):
     if not _ai_global_enabled() or _ai_degrade_local_only():
@@ -7545,6 +6627,7 @@ def _ai_llm_headers(overrides=None):
     }
 
 from ai.documents.vision_parsing import (
+    _is_valid_document_extract,
     _ai_extract_json_object,
     _ai_material_alias_key,
     _ai_vision_extracted_fallback_reply,
@@ -7566,46 +6649,6 @@ def _ai_note_usage(data):
             g.ai_reported_tokens = getattr(g, 'ai_reported_tokens', 0) + tokens
 
 
-
-
-def _ai_business_context_text():
-    """BUG-2026-10-07-007：动态拼接基础资料上下文，让 AI 熟悉仓库/分类/编码规则。
-    数据实时查询，不缓存，保证基础资料变更后 AI 立即感知。
-    """
-    try:
-        # 仓库列表
-        warehouses = get_active_warehouses()
-        wh_lines = []
-        for wh in warehouses:
-            default_mark = '（默认）' if getattr(wh, 'is_default', False) else ''
-            wh_lines.append(f'{wh.name}({wh.code}){default_mark}')
-        wh_text = '、'.join(wh_lines) if wh_lines else '无'
-
-        # 物料分类 + 编码前缀规则
-        categories = MaterialCategory.query.order_by(MaterialCategory.code.asc()).all()
-        cat_lines = []
-        counts = dict(db.session.query(Material.category_id, db.func.count(Material.id))
-                      .group_by(Material.category_id).all())
-        for cat in categories:
-            cnt = counts.get(cat.id, 0)
-            if cnt > 0:
-                cat_lines.append(f'{cat.code}={cat.name}({cnt}个)')
-        cat_text = '；'.join(cat_lines) if cat_lines else '无'
-
-        # 物料总数
-        total_materials = Material.query.count()
-
-        return (
-            f'\n\n# 基础资料（实时）\n'
-            f'仓库：{wh_text}\n'
-            f'物料分类（编码前缀=分类名）：{cat_text}\n'
-            f'物料总数：{total_materials} 个\n'
-            f'编码规则：物料编码前 3 位对应分类编码（如 202xxx=接线端子/线耳，212xxx/LPYxxx=铜排）。'
-            f'LPY 开头的编码是铜排专用。'
-        )
-    except Exception:
-        # 数据库异常时不阻塞 AI 调用
-        return ''
 
 
 def _ai_call_llm_intent(message, overrides=None):
@@ -7682,12 +6725,6 @@ def _ai_call_llm_intent(message, overrides=None):
                 '模型服务超时，请稍后重试。' if isinstance(exc, (requests.Timeout, TimeoutError))
                 else '模型连接失败或返回格式异常，请稍后重试。')
         return None
-
-def _ai_chat_effort(message):
-    """只为复杂业务分析增加推理预算，普通查询保持低延迟。"""
-    text = (message or '').lower()
-    return 'high' if any(term in text for term in ('bom', 'mrp', '分析', '异常', '缺料', '物料需求')) else 'low'
-
 
 _AI_OUTPUT_LIMIT_NOTE = '\n\n（已达到模型输出上限，回答未完。请缩小范围或分段提问。）'
 
@@ -8067,119 +7104,16 @@ def _ai_vision_try_create_draft(extracted, message):
 
 from ai.documents.constants import AI_DOC_TYPE_LABELS
 
-def _ai_learn_material_alias(alias, material_id, source='confirm'):
-    alias = (alias or '').strip()
-    material_id = _clean_int(material_id)
-    alias_key = _ai_material_alias_key(alias)
-    if not alias_key or not material_id:
-        return None
-    material = db.session.get(Material, material_id)
-    if not material:
-        return None
-    normalized_material_terms = {
-        _ai_material_alias_key(material.code),
-        _ai_material_alias_key(material.name),
-    }
-    if material.spec:
-        normalized_material_terms.add(_ai_material_alias_key(material.spec))
-    if alias_key in normalized_material_terms:
-        return None
-    # 无请求上下文（后台任务 / CLI / 测试）时 current_user 会解析成 None，
-    # 直接 .is_authenticated 会 AttributeError —— 别名写不进去。合并物料就要
-    # 调本函数，故在这里兜住，别让登录态缺失连累业务写入。
-    try:
-        _created_by = current_user.id if current_user.is_authenticated else None
-    except Exception:  # noqa: BLE001
-        _created_by = None
-    row = AIMaterialAlias.query.filter_by(alias_key=alias_key).first()
-    if not row:
-        row = AIMaterialAlias(
-            alias=alias[:100],
-            alias_key=alias_key,
-            material_id=material.id,
-            source=source,
-            use_count=1,
-            created_by=_created_by,
-        )
-        db.session.add(row)
-    else:
-        row.alias = alias[:100]
-        row.material_id = material.id
-        row.source = source or row.source
-        row.use_count = (row.use_count or 0) + 1
-        row.updated_at = datetime.now()
-    return row
-
-def _ai_material_match_one(code='', name='', spec='', barcode=''):
-    """Match extracted item to a Material record.
-
-    Priority order:
-    1. Exact material code match (case-insensitive)
-    2. Exact name + spec match
-    3. Learned alias match (for supplier nicknames, old part numbers, barcodes)
-    4. Single fuzzy candidate (only when exactly one result)
-    """
-    code = (code or '').strip()
-    name = (name or '').strip()
-    spec = (spec or '').strip()
-    barcode = (barcode or '').strip()
-
-    # Priority 1: exact code match (guard against model/spec colliding with another material's code)
-    if code:
-        material = Material.query.options(joinedload(Material.unit)).filter(db.func.lower(Material.code) == code.lower()).first()
-        if material:
-            if name:
-                name_spec_match = find_material_by_name_spec_brand(name, spec, active_only=True)
-                if name_spec_match and name_spec_match.id != material.id:
-                    return None, 'multiple'
-                if spec and code.lower() == spec.lower():
-                    norm_target = name.replace(' ', '').lower()
-                    norm_mat_name = (material.name or '').replace(' ', '').lower()
-                    if norm_target and norm_target not in norm_mat_name and norm_mat_name not in norm_target:
-                        return None, 'multiple'
-            return material, 'exact_code'
-
-    # Priority 2: exact name + spec match
-    # 2026-09-25：改用唯一判重实现（去空格 + 不分大小写 + 带品牌），与手工建档
-    # 同一口径。原先这里自己手写了一份「区分大小写、且 spec 为空时退化成只比
-    # 名称」的判据，导致 AI 匹配到的物料与建档时判重认定的物料不是同一件。
-    if name:
-        material = find_material_by_name_spec_brand(name, spec, active_only=True)
-        if material:
-            return material, 'exact_name'
-
-    # Priority 3: learned alias match (covers supplier nicknames, barcodes stored as aliases)
-    alias_candidates = [name, spec, barcode, ' '.join(part for part in (name, spec) if part)]
-    if code and code not in alias_candidates:
-        alias_candidates.insert(0, code)
-    for alias in alias_candidates:
-        alias_key = _ai_material_alias_key(alias)
-        if not alias_key:
-            continue
-        learned = AIMaterialAlias.query.options(joinedload(AIMaterialAlias.material).joinedload(Material.unit)).filter_by(alias_key=alias_key, disabled=False).first()
-        if learned and learned.material:
-            learned.use_count = (learned.use_count or 0) + 1
-            learned.updated_at = datetime.now()
-            db.session.flush()
-            return learned.material, 'learned_alias'
-
-    # Priority 4: single fuzzy candidate
-    keywords = list(dict.fromkeys(part for part in (code, name, spec, barcode) if part))
-    if keywords:
-        filters = []
-        for keyword in keywords:
-            like = f'%{keyword}%'
-            filters.append(db.or_(
-                Material.code.ilike(like),
-                Material.name.ilike(like),
-                Material.spec.ilike(like),
-            ))
-        matches = Material.query.options(joinedload(Material.unit)).filter(*filters).limit(3).all()
-        if len(matches) == 1:
-            return matches[0], 'single_fuzzy'
-        if matches:
-            return None, 'multiple'
-    return None, 'none'
+from ai.documents.review_evidence import _ai_confirmation_actions
+from ai.documents.matching import (
+    _ai_confirmation_material_candidates,
+    _ai_confirmation_key_items,
+    _ai_learn_material_alias,
+    _ai_material_match_one,
+    _ai_match_extracted_items,
+    _ai_match_cards,
+    _ai_draft_message_from_matches,
+)
 
 from ai.documents.message_extraction import (
     _ai_extract_document_from_text,
@@ -8305,9 +7239,11 @@ def _ai_try_llm_document_response(message, context=None):
         return None
     return _ai_create_draft_from_extracted(extracted, source='gpt', context=context)
 
-def _ai_should_try_llm_document(message):
-    compact = (message or '').replace(' ', '').lower()
-    return any(marker in compact for marker in ('gpt识别', 'ai识别', '大模型识别', '智能识别'))
+from ai.message_routing import (
+    _ai_should_try_llm_document,
+    _ai_should_try_general_chat,
+    _ai_strip_general_chat_marker,
+)
 
 def _ai_call_llm_document_vision_extract(message, images, context=None):
     if not _ai_llm_configured():
@@ -8379,95 +7315,6 @@ def _ai_call_llm_document_vision_extract(message, images, context=None):
     except Exception as exc:
         app.logger.warning('AI document vision extraction unavailable: %s', exc)
         return None, str(exc)
-
-def _ai_match_extracted_items(items_raw, purchase_order_id=None):
-    """Match extracted document items to materials.
-
-    Args:
-        items_raw: List of extracted item dicts from OCR/vision
-        purchase_order_id: Optional purchase order ID for over-purchase blocking
-
-    Returns:
-        (matched, unmatched) tuple
-    """
-    matched = []
-    unmatched = []
-    seen_materials = set()
-
-    # Pre-load purchase order remaining quantities if needed
-    po_remaining = {}
-    if purchase_order_id:
-        po_items = PurchaseOrderItem.query.filter_by(purchase_order_id=purchase_order_id).all()
-        for po_item in po_items:
-            remaining = po_item.quantity - (po_item.received_quantity or 0)
-            po_remaining[po_item.material_id] = max(0, remaining)
-
-    for item in items_raw or []:
-        if not isinstance(item, dict):
-            continue
-        code = str(_ai_item_value(item, 'code') or '').strip()
-        name = str(_ai_item_value(item, 'name') or '').strip()
-        spec = str(_ai_item_value(item, 'spec') or '').strip()
-        barcode = str(_ai_item_value(item, 'barcode') or '').strip()
-        raw_text = str(_ai_item_value(item, 'raw_text') or '').strip()
-        quantity = _ai_ocr_number(_ai_item_value(item, 'quantity'), 0)
-        if not code and not name and not barcode:
-            continue
-        material, match_type = _ai_material_match_one(code, name, spec, barcode)
-        raw_label = raw_text or ' '.join(part for part in (code, name, spec, barcode) if part)
-        if material and quantity > 0:
-            from services.device_quantities import device_line_error
-            from services.document_ocr_numbers import exact_ocr_quantity
-            raw = exact_ocr_quantity(item.get('raw_quantity') or _ai_item_value(item, 'quantity'))
-            error = device_line_error(material, raw if raw is not None else quantity,
-                                      len(matched) + len(unmatched) + 1, document='识别明细')
-            if error:
-                unmatched.append(dict(title=raw_label, meta=error, quantity=str(raw), item=item,
-                                      spec=spec, material=material, match_type=match_type))
-                continue
-            # Over-purchase blocking: check against purchase order remaining quantity
-            if purchase_order_id and material.id in po_remaining:
-                remaining = po_remaining[material.id]
-                if quantity > remaining:
-                    unmatched.append({
-                        'title': raw_label or code or name,
-                        'meta': f'超采购数量（识别{quantity}，剩余{remaining}），需要人工确认',
-                        'quantity': quantity,
-                        'item': item,
-                        'spec': spec,
-                        'material': material,
-                        'match_type': match_type,
-                    })
-                    continue
-
-            if material.id in seen_materials:
-                unmatched.append({
-                    'title': raw_label or code or name,
-                    'meta': f'重复物料，需要人工合并数量：{quantity}',
-                    'quantity': quantity,
-                    'item': item,
-                    'spec': spec,
-                })
-                continue
-            matched.append({
-                'material': material,
-                'quantity': quantity,
-                'match_type': match_type,
-                'raw': raw_label or code or name,
-                'item': item,
-                'spec': spec,
-            })
-            seen_materials.add(material.id)
-        else:
-            reason = '数量无效' if quantity <= 0 else ('匹配到多个物料，请手工选择' if match_type == 'multiple' else '未找到物料档案')
-            unmatched.append({
-                'title': raw_label or code or name,
-                'meta': f'{reason}，识别数量：{quantity or "-"}',
-                'quantity': quantity,
-                'item': item,
-                'spec': spec,
-            })
-    return matched, unmatched
 
 from ai.documents.review_evidence import (
     _ai_document_summary_text,
@@ -8627,117 +7474,13 @@ def _ai_mark_document_job_draft_created(job_id, doc_type, draft):
         generated_document_no=generated_no,
     )
 
-def _ai_draft_message_from_matches(matched):
-    parts = []
-    for row in matched:
-        material = row['material']
-        qty = row['quantity']
-        qty_text = str(int(qty)) if float(qty).is_integer() else str(qty)
-        parts.append(f'{material.code or material.name} {qty_text}')
-    return ' '.join(parts)
+from ai.documents.confirmation_payloads import (
+    AI_MATCH_TYPE_LABELS,
+    _ai_context_purchase_order_id,
+    _ai_confirmation_payload,
+    _ai_document_job_confirmation_payload,
+)
 
-def _ai_match_cards(matched, unmatched):
-    cards = []
-    for row in matched:
-        material = row['material']
-        unit_name = material.unit.name if material.unit else ''
-        cards.append({
-            'title': f'已匹配 {material.code} {material.name}',
-            'meta': f'数量：{row["quantity"]}{unit_name}，全系统库存：{normalize_stock_quantity(material.stock or 0)}{unit_name}（尚未按单据仓库筛选）',
-            'url': url_for('material_list', search=material.code or material.name or ''),
-        })
-    for row in unmatched:
-        cards.append({'title': f'未匹配 {row.get("title") or "-"}', 'meta': row.get('meta') or '需要人工补录物料'})
-    return cards
-
-def _ai_context_purchase_order_id(context=None):
-    page_url = (context or {}).get('page_url') or ''
-    po_match = re.search(r'/purchase_order/(\d+)(?:\D|$)', page_url)
-    if not po_match:
-        return None
-    try:
-        return int(po_match.group(1))
-    except ValueError:
-        return None
-
-AI_MATCH_TYPE_LABELS = {
-    'exact_code': '精确编码',
-    'exact_name': '精确名称',
-    'learned_alias': '别名匹配',
-    'single_fuzzy': '模糊匹配',
-    'multiple': '多个候选',
-    'none': '未找到',
-}
-
-def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
-    doc_type = str((extracted or {}).get('document_type') or '').strip().lower()
-    if doc_type == 'sales_out':
-        doc_type = 'sales_out_order'
-    rows = []
-    po_id = _ai_context_purchase_order_id(context)
-    matched, unmatched = _ai_match_extracted_items((extracted or {}).get('items') or [], purchase_order_id=po_id)
-    for row in matched:
-        material = row['material']
-        item = row.get('item') or {}
-        match_type = row.get('match_type') or ''
-        rows.append({
-            'raw': row.get('raw') or material.code or material.name or '',
-            'code': material.code or '',
-            'name': material.name or '',
-            'spec': item.get('spec') or row.get('spec') or material.spec or '',
-            'unit': item.get('unit') or (material.unit.name if material.unit else ''),
-            'raw_text': item.get('raw_text') or row.get('raw') or '',
-            'batch_no': item.get('batch_no') or '',
-            'barcode': item.get('barcode') or '',
-            'box_count': item.get('box_count') or '',
-            'pcs_per_box': item.get('pcs_per_box') or '',
-            'confidence': item.get('confidence') or '',
-            'remark': item.get('remark') or '',
-            'quantity': row.get('quantity') or 0,
-            'material_id': material.id,
-            'match_status': 'matched',
-            'match_type': match_type,
-            'match_type_label': AI_MATCH_TYPE_LABELS.get(match_type, match_type),
-        })
-    for row in unmatched:
-        item = row.get('item') or {}
-        rows.append({
-            'raw': row.get('title') or '',
-            'code': item.get('code') or row.get('title') or '',
-            'name': item.get('name') or '',
-            'spec': item.get('spec') or row.get('spec') or '',
-            'unit': item.get('unit') or '',
-            'raw_text': item.get('raw_text') or row.get('title') or '',
-            'batch_no': item.get('batch_no') or '',
-            'barcode': item.get('barcode') or '',
-            'box_count': item.get('box_count') or '',
-            'pcs_per_box': item.get('pcs_per_box') or '',
-            'confidence': item.get('confidence') or '',
-            'remark': item.get('remark') or '',
-            'quantity': row.get('quantity') or 0,
-            'material_id': None,
-            'match_status': 'unmatched',
-            'reason': row.get('meta') or '',
-        })
-    source_purchase_order_id = _ai_context_purchase_order_id(context)
-    source_purchase_order_no = ''
-    if source_purchase_order_id:
-        source_po = db.session.get(PurchaseOrder, source_purchase_order_id)
-        source_purchase_order_no = source_po.order_no if source_po else ''
-    return {
-        'document_type': doc_type,
-        'source_text': (extracted or {}).get('source_text') or '',
-        'customer': (extracted or {}).get('customer') or '',
-        'adjustment_type': (extracted or {}).get('adjustment_type') or '',
-        'source_purchase_order_id': source_purchase_order_id,
-        'supplier': (extracted or {}).get('supplier') or '',
-        'date': (extracted or {}).get('date') or '',
-        'order_no': (extracted or {}).get('order_no') or '',
-        'source_purchase_order_no': source_purchase_order_no,
-        'document_job_id': document_job_id,
-        'external_message_id': _ai_extract_external_message_id(context) or (extracted or {}).get('external_message_id') or '',
-        'rows': rows,
-    }
 
 from ai.documents.material_suggestions import _ai_prepare_new_material_suggestions
 
@@ -8760,43 +7503,6 @@ def _ai_confirmation_action(extracted, context=None, document_job_id=None):
         'label': '确认识别结果',
         'url': url_for('ai_document_confirm', token=token),
         'payload': payload,
-    }
-
-def _ai_document_job_confirmation_payload(job):
-    rows = []
-    for item in sorted(job.items or [], key=lambda row: (row.line_no or 0, row.id or 0)):
-        match_type = item.match_reason or ''
-        rows.append({
-            'raw': item.raw_text or item.code or item.name or '',
-            'code': item.code or '',
-            'name': item.name or '',
-            'spec': item.spec or '',
-            'unit': item.unit or (item.material.unit.name if item.material and item.material.unit else ''),
-            'raw_text': item.raw_text or '',
-            'batch_no': '',
-            'barcode': '',
-            'box_count': '',
-            'pcs_per_box': '',
-            'confidence': item.confidence if item.confidence is not None else '',
-            'remark': item.match_reason or '',
-            'quantity': item.quantity or 0,
-            'material_id': item.material_id,
-            'match_status': item.match_status or 'unmatched',
-            'reason': item.match_reason or '',
-            'match_type': match_type,
-            'match_type_label': AI_MATCH_TYPE_LABELS.get(match_type, match_type) if match_type else '',
-        })
-    return {
-        'document_type': job.document_type,
-        'source_text': job.source_text_summary or '',
-        'customer': job.customer or '',
-        'supplier': job.supplier or '',
-        'order_no': job.order_no or '',
-        'adjustment_type': '',
-        'source_purchase_order_id': job.source_purchase_order_id,
-        'source_purchase_order_no': job.source_purchase_order.order_no if job.source_purchase_order else '',
-        'document_job_id': job.id,
-        'rows': rows,
     }
 
 def _ai_save_field_confirmations_from_form(document_job_id, payload, form):
@@ -9086,10 +7792,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
         return None, '没有可生成草稿的有效物料行'
     draft_message = _ai_draft_message_from_matches(matched)
     if doc_type == 'purchase_request':
-        business_items = sorted(
-            ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
-            key=lambda entry: (entry[0], entry[1]),
-        )
+        business_items = _ai_confirmation_key_items(matched)
         business_key = _ai_draft_identity_extra(
             extra={'items': business_items},
             external_message_id=external_message_id,
@@ -9200,10 +7903,7 @@ def _ai_create_confirmed_document_draft(doc_type, rows, source_text='', adjustme
                 return None, _ai_warehouse_error()
             if location_management_enabled():
                 return None, '库位管理已启用，AI 确认草稿暂不支持自动分配库位，请在电脑端入库页指定库位后保存'
-            business_items = sorted(
-                ((int(row['material'].id), round(float(row['quantity'] or 0), 6)) for row in matched),
-                key=lambda entry: (entry[0], entry[1]),
-            )
+            business_items = _ai_confirmation_key_items(matched)
             business_key = _ai_draft_identity_extra(
                 extra={
                     'inbound_business_type': inbound_business_type or 'other_in',
@@ -9424,68 +8124,7 @@ def _ai_dc_query_existing_drafts(source_hash, business_key):
         app.logger.warning(f'查询已存在草稿异常: {exc}')
         return []
 
-def _ai_ff_save_feedback_record(record):
-    """AI-R09 字段反馈注入回调：持久化单条 FieldCorrectionRecord 到 AIFieldFeedback 表。
-
-    用于按来源与版本聚合准确率和修正率，定位质量下降的字段和版本。
-    敏感原文已在 build_field_correction_records 中脱敏，此处直接存储。
-    """
-    try:
-        from flask import g as _g_ff
-        _ff_user_id = current_user.id if current_user.is_authenticated else None
-        _ff_run_id = getattr(_g_ff, 'ai_run_id', None)
-        row = AIFieldFeedback(
-            user_id=_ff_user_id,
-            ai_run_id=_ff_run_id,
-            field_name=(record.field_name or '')[:40],
-            line_index=int(record.line_index or -1),
-            original_value=(record.original_value or '')[:500],
-            corrected_value=(record.corrected_value or '')[:500],
-            correction_reason=(record.correction_reason or '')[:60],
-            adopted=bool(record.adopted),
-            model=(record.model or '')[:100],
-            prompt_hash=(record.prompt_hash or '')[:20],
-            schema_version=(record.schema_version or '')[:40],
-            source=(record.source or 'ocr_upload')[:30],
-        )
-        db.session.add(row)
-        db.session.commit()
-    except Exception as exc:  # noqa: BLE001 - 反馈记录持久化失败不阻塞业务
-        db.session.rollback()
-        app.logger.warning(f'字段反馈记录持久化异常: {exc}')
-
-def _ai_ff_query_feedback_records(source='', model='', schema_version='', field_name='', limit=500):
-    """AI-R09 查询字段反馈记录（供聚合质量指标用）。"""
-    try:
-        query = AIFieldFeedback.query
-        if source:
-            query = query.filter_by(source=source)
-        if model:
-            query = query.filter_by(model=model)
-        if schema_version:
-            query = query.filter_by(schema_version=schema_version)
-        if field_name:
-            query = query.filter_by(field_name=field_name)
-        records = query.order_by(AIFieldFeedback.created_at.desc()).limit(limit).all()
-        result = []
-        for r in records:
-            result.append({
-                'field_name': r.field_name or '',
-                'line_index': int(r.line_index or -1),
-                'original_value': r.original_value or '',
-                'corrected_value': r.corrected_value or '',
-                'correction_reason': r.correction_reason or '',
-                'adopted': bool(r.adopted),
-                'model': r.model or '',
-                'prompt_hash': r.prompt_hash or '',
-                'schema_version': r.schema_version or '',
-                'source': r.source or '',
-                'created_at': r.created_at.isoformat() if r.created_at else '',
-            })
-        return result
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询字段反馈记录异常: {exc}')
-        return []
+from ai.documents.feedback_store import _ai_ff_save_feedback_record, _ai_ff_query_feedback_records
 
 from ai.warehouse_workbench_queries import (
     _ai_ww_query_today_inbound_pending,
@@ -9498,6 +8137,7 @@ from ai.warehouse_workbench_queries import (
 )
 
 from ai.purchase_workbench_queries import (
+    _ai_pf_query_multi_order_candidates,
     _ai_pf_arrival_queue,
     _ai_pf_query_pending_arrival,
     _ai_pf_query_delayed_arrival,
@@ -9510,60 +8150,6 @@ from ai.purchase_workbench_queries import (
 )
 
 
-def _ai_pf_query_multi_order_candidates(*, offset=0, limit=5):
-    """AI-R11 多订单候选：AI-R06 delivery_match 多候选未自动选单。
-
-    从最近 7 天 AIDocumentJob 中查 delivery_match 含多候选的记录。
-    返回 (count, list[dict])。
-    """
-    try:
-        from datetime import date as _date, timedelta as _timedelta
-        since = _date.today() - _timedelta(days=7)
-        from ai.documents.delivery_matcher import DeliveryMatchInput, DeliveryMaterialLine, match_delivery
-        query = AIDocumentJob.query.options(selectinload(AIDocumentJob.items)).filter(
-            AIDocumentJob.status.in_(('recognized', 'pending_confirmation')),
-            AIDocumentJob.source_purchase_order_id.is_(None),
-            AIDocumentJob.created_at >= since,
-            db.or_(AIDocumentJob.document_type.in_(['in_order', 'delivery_note', 'purchase_in']),
-                   AIDocumentJob.document_type.like('%送货%')),
-        )
-        if current_user.role != 'admin':
-            query = query.filter_by(user_id=current_user.id)
-        # 供应商非空不能证明有多个候选。按当前开放采购单重算，已关联通知不再参与。
-        records = []
-        count = 0
-        for job in query.order_by(AIDocumentJob.created_at.desc(), AIDocumentJob.id.desc()):
-            lines = tuple(DeliveryMaterialLine(code=row.code or '', name=row.name or '',
-                                               spec=row.spec or '', quantity=float(row.quantity or 0))
-                          for row in job.items)
-            if not lines:
-                continue
-            result = match_delivery(
-                DeliveryMatchInput(supplier_name=job.supplier or '', purchase_order_no=job.order_no or '',
-                                   expected_date='', lines=lines, source_text=job.source_text_summary or '',
-                                   is_delivery_notice=True),
-                query_open_purchase_orders=_ai_query_open_purchase_orders_for_delivery,
-                query_purchase_order_by_no=_ai_query_purchase_order_by_no,
-            )
-            if len(result.candidates) > 1 and not result.auto_selected:
-                count += 1
-                if offset < count <= offset + limit:
-                    records.append(job)
-        items = []
-        for j in records:
-            items.append({
-                'id': j.id,
-                'title': f'文档#{j.id}',
-                'subtitle': j.supplier or '未知供应商',
-                'detail': f'{j.document_type or "未知类型"} · 待人工关联订单',
-                'jump_url': f'/ai/document_jobs/{j.id}',
-                'metric_scope': 'AI-R06 delivery_match 多候选未自动选单',
-                'extra': {'status': j.status, 'created_at': j.created_at.isoformat() if j.created_at else ''},
-            })
-        return count, items
-    except Exception as exc:  # noqa: BLE001
-        raise RuntimeError('工作台查询失败') from exc
-
 from ai.sales_workbench_queries import (
     _ai_sf_query_pending_shipment,
     _ai_sf_query_overdue_shipment,
@@ -9575,376 +8161,27 @@ from ai.sales_workbench_queries import (
 )
 
 
-def _ai_kv_query_all_versions():
-    """AI-R12 查询所有知识版本（含未发布）。返回 list[KnowledgeVersion]。"""
-    try:
-        rows = AIKnowledgeVersion.query.order_by(
-            AIKnowledgeVersion.knowledge_key,
-            AIKnowledgeVersion.version.desc(),
-        ).all()
-        return [_ai_kv_to_dataclass(r) for r in rows]
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询知识版本异常: {exc}')
-        return []
-
-def _ai_kv_query_published():
-    """AI-R12 查询所有已发布版本（供检索用）。返回 list[KnowledgeVersion]。"""
-    try:
-        rows = (
-            AIKnowledgeVersion.query
-            .filter_by(status='published')
-            .order_by(AIKnowledgeVersion.knowledge_key)
-            .all()
-        )
-        return [_ai_kv_to_dataclass(r) for r in rows]
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'查询已发布知识异常: {exc}')
-        return []
-
-def _ai_kv_query_published_by_key(knowledge_key: str):
-    """AI-R12 按 key 查询已发布版本（唯一）。返回 KnowledgeVersion 或 None。"""
-    try:
-        row = (
-            AIKnowledgeVersion.query
-            .filter_by(knowledge_key=knowledge_key, status='published')
-            .first()
-        )
-        return _ai_kv_to_dataclass(row) if row else None
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'按 key 查询已发布知识异常: {exc}')
-        return None
-
-def _ai_kv_query_versions_by_key(knowledge_key: str):
-    """AI-R12 按 key 查询全部版本（含历史）。返回 list[KnowledgeVersion]。"""
-    try:
-        rows = (
-            AIKnowledgeVersion.query
-            .filter_by(knowledge_key=knowledge_key)
-            .order_by(AIKnowledgeVersion.version.desc())
-            .all()
-        )
-        return [_ai_kv_to_dataclass(r) for r in rows]
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'按 key 查询知识版本异常: {exc}')
-        return []
-
-def _ai_kv_update_status(version_id: int, status: str, published_by=None, published_at=None, superseded_by=None):
-    """AI-R12 更新版本状态（draft/in_review/published/deprecated/archived）。
-
-    published_by/published_at 仅 published 状态写入；
-    superseded_by 仅 deprecated 状态写入（被哪个版本替代）。
-    """
-    row = AIKnowledgeVersion.query.get(version_id)
-    if row is None:
-        raise ValueError(f'知识版本 {version_id} 不存在')
-    row.status = status
-    row.updated_at = datetime.now()
-    if status == 'published':
-        row.published_by = published_by
-        row.published_at = published_at or datetime.now()
-    elif status == 'deprecated':
-        row.superseded_by = superseded_by
-    db.session.commit()
-    return _ai_kv_to_dataclass(row)
-
-def _ai_kv_next_version_number(knowledge_key: str) -> int:
-    """计算同 key 下一版本号。"""
-    try:
-        max_version = db.session.query(db.func.max(AIKnowledgeVersion.version)).filter_by(
-            knowledge_key=knowledge_key
-        ).scalar() or 0
-        return int(max_version) + 1
-    except Exception:
-        return 1
-
 # ===== AI-R13 Agent 预算、取消、熔断和并发控制 ORM adapter =====
 
-def _ai_bc_acquire_lock(concurrency_key: str, run_id: str, locked_until_iso: str) -> bool:
-    """AI-R13 获取并发互斥锁。"""
-    try:
-        from datetime import datetime as _dt
-        locked_until = _dt.fromisoformat(locked_until_iso)
-        # 释放同 key 过期或同 run_id 的旧锁
-        old_locks = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, status='held'
-        ).all()
-        now = datetime.now()
-        for old in old_locks:
-            if old.holder_run_id == run_id or (old.locked_until and old.locked_until < now):
-                old.status = 'released'
-                old.released_at = now
-        # 检查是否仍被其他 run 持有
-        active = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, status='held'
-        ).filter(AIAgentRunLock.locked_until > now).first()
-        if active is not None and active.holder_run_id != run_id:
-            return False
-        # 插入新锁
-        lock = AIAgentRunLock(
-            concurrency_key=concurrency_key,
-            holder_run_id=run_id,
-            locked_until=locked_until,
-            acquired_at=now,
-            status='held',
-        )
-        db.session.add(lock)
-        db.session.commit()
-        return True
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R13 获取并发锁异常: {exc}')
-        return False
-
-def _ai_bc_release_lock(concurrency_key: str, run_id: str) -> bool:
-    """AI-R13 释放并发互斥锁。"""
-    try:
-        locks = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, holder_run_id=run_id, status='held'
-        ).all()
-        now = datetime.now()
-        for lock in locks:
-            lock.status = 'released'
-            lock.released_at = now
-        db.session.commit()
-        return True
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R13 释放并发锁异常: {exc}')
-        return False
-
-def _ai_bc_query_lock(concurrency_key: str):
-    """AI-R13 查询并发锁。返回 ConcurrencyLock 或 None。"""
-    try:
-        from ai.agents.budget_control import ConcurrencyLock
-        now = datetime.now()
-        lock = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, status='held'
-        ).filter(AIAgentRunLock.locked_until > now).first()
-        if lock is None:
-            return None
-        return ConcurrencyLock(
-            key=lock.concurrency_key,
-            holder_run_id=lock.holder_run_id,
-            locked_until=lock.locked_until.isoformat() if lock.locked_until else '',
-            acquired_at=lock.acquired_at.isoformat() if lock.acquired_at else '',
-        )
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询并发锁异常: {exc}')
-        return None
-
-def _ai_bc_save_retry_record(record) -> 'RetryRecord':
-    """AI-R13 保存重试记录（保留原证据）。"""
-    import json as _json
-    try:
-        row = AIAgentRetryRecord(
-            retry_id=record.retry_id,
-            original_run_id=record.original_run_id,
-            retry_run_id=record.retry_run_id,
-            retry_reason=record.retry_reason,
-            original_evidence=_json.dumps(record.original_evidence, ensure_ascii=False),
-            retry_count=record.retry_count,
-            created_at=datetime.now(),
-        )
-        db.session.add(row)
-        db.session.commit()
-        return record
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R13 保存重试记录异常: {exc}')
-        return record
-
-def _ai_bc_query_retry_records(original_run_id: str):
-    """AI-R13 查询重试历史。返回 list[RetryRecord]。"""
-    import json as _json
-    from ai.agents.budget_control import RetryRecord
-    try:
-        rows = AIAgentRetryRecord.query.filter_by(
-            original_run_id=original_run_id
-        ).order_by(AIAgentRetryRecord.created_at.desc()).all()
-        records = []
-        for row in rows:
-            try:
-                evidence = _json.loads(row.original_evidence) if row.original_evidence else {}
-            except Exception:
-                evidence = {}
-            records.append(RetryRecord(
-                retry_id=row.retry_id,
-                original_run_id=row.original_run_id,
-                retry_run_id=row.retry_run_id,
-                retry_reason=row.retry_reason or '',
-                original_evidence=evidence,
-                retry_count=row.retry_count or 1,
-                created_at=row.created_at.isoformat() if row.created_at else '',
-            ))
-        return records
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询重试记录异常: {exc}')
-        return []
-
-def _ai_bc_save_human_confirmation(request) -> 'HumanConfirmationRequest':
-    """AI-R13 保存人工确认请求。"""
-    try:
-        row = AIAgentHumanConfirmation(
-            run_id=request.run_id,
-            step_no=request.step_no,
-            action=request.action,
-            target_type=request.target_type,
-            target_id=request.target_id,
-            reason=request.reason,
-            created_at=datetime.now(),
-            status='waiting_human',
-        )
-        db.session.add(row)
-        db.session.commit()
-        return request
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R13 保存人工确认请求异常: {exc}')
-        return request
-
-def _ai_bc_update_human_confirmation(run_id: str, decision: str):
-    """AI-R13 更新人工确认请求状态。返回更新后的 HumanConfirmationRequest 或 None。"""
-    from ai.agents.budget_control import HumanConfirmationRequest, STATUS_WAITING_HUMAN
-    try:
-        rows = AIAgentHumanConfirmation.query.filter_by(
-            run_id=run_id, status='waiting_human'
-        ).order_by(AIAgentHumanConfirmation.created_at.desc()).all()
-        if not rows:
-            return None
-        row = rows[0]
-        row.status = decision  # 'confirmed' 或 'rejected'
-        row.decided_at = datetime.now()
-        db.session.commit()
-        return HumanConfirmationRequest(
-            run_id=row.run_id,
-            step_no=row.step_no,
-            action=row.action,
-            target_type=row.target_type,
-            target_id=row.target_id,
-            reason=row.reason or '',
-            created_at=row.created_at.isoformat() if row.created_at else '',
-            status=decision,
-        )
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R13 更新人工确认请求异常: {exc}')
-        return None
-
-def _ai_bc_query_human_confirmation(run_id: str):
-    """AI-R13 查询人工确认请求。返回 HumanConfirmationRequest 或 None。"""
-    from ai.agents.budget_control import HumanConfirmationRequest
-    try:
-        row = AIAgentHumanConfirmation.query.filter_by(
-            run_id=run_id
-        ).order_by(AIAgentHumanConfirmation.created_at.desc()).first()
-        if row is None:
-            return None
-        return HumanConfirmationRequest(
-            run_id=row.run_id,
-            step_no=row.step_no,
-            action=row.action,
-            target_type=row.target_type,
-            target_id=row.target_id,
-            reason=row.reason or '',
-            created_at=row.created_at.isoformat() if row.created_at else '',
-            status=row.status or 'waiting_human',
-        )
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R13 查询人工确认请求异常: {exc}')
-        return None
+from ai.ops.agent_run_store import (
+    _ai_bc_acquire_lock,
+    _ai_bc_release_lock,
+    _ai_bc_query_lock,
+    _ai_bc_save_retry_record,
+    _ai_bc_query_retry_records,
+    _ai_bc_save_human_confirmation,
+    _ai_bc_update_human_confirmation,
+    _ai_bc_query_human_confirmation,
+)
 
 # ===== AI-R14 AI 数据保留、脱敏和清理任务 ORM adapter =====
 
-def _ai_dr_query_expired(category: str, cutoff_iso: str):
-    """AI-R14 查询过期记录。返回 list[DataRecord]。
-
-    按类别查询创建时间早于 cutoff 的记录，并判断业务关联和关键标记。
-    验收1：不得误删业务草稿、确认记录和必要审计。
-    """
-    from ai.ops.data_retention import DataRecord
-    try:
-        cutoff = _parse_iso_cutoff(cutoff_iso)
-        if cutoff is None:
-            return []
-        records: list[DataRecord] = []
-
-        if category == 'conversations':
-            # AI 对话/运行记录（AIRun）
-            rows = AIRun.query.filter(AIRun.started_at < cutoff).all()
-            for row in rows:
-                # 业务关联：是否关联已完成的草稿幂等记录
-                has_link = AIDraftIdempotency.query.filter_by(
-                    ai_run_id=row.id, status='completed'
-                ).first() is not None
-                records.append(DataRecord(
-                    id=row.id, category=category,
-                    created_at=row.started_at.isoformat() if row.started_at else '',
-                    is_critical=False,
-                    content_preview=(row.endpoint or '')[:80],
-                    has_business_link=has_link,
-                ))
-        elif category == 'images':
-            # AI 图片识别尝试（AIDocumentAttempt）
-            rows = AIDocumentAttempt.query.filter(AIDocumentAttempt.created_at < cutoff).all()
-            for row in rows:
-                # 业务关联：所属文档任务是否已生成草稿
-                has_link = False
-                if row.job_id:
-                    job = AIDocumentJob.query.get(row.job_id)
-                    if job and job.status == 'draft_created':
-                        has_link = True
-                records.append(DataRecord(
-                    id=row.id, category=category,
-                    created_at=row.created_at.isoformat() if row.created_at else '',
-                    is_critical=False,
-                    content_preview=(row.source or '')[:80],
-                    has_business_link=has_link,
-                ))
-        elif category == 'tasks':
-            # AI 文档任务（AIDocumentJob）
-            rows = AIDocumentJob.query.filter(AIDocumentJob.created_at < cutoff).all()
-            for row in rows:
-                # 业务关联：已生成草稿的任务不清理
-                has_link = row.status == 'draft_created'
-                records.append(DataRecord(
-                    id=row.id, category=category,
-                    created_at=row.created_at.isoformat() if row.created_at else '',
-                    is_critical=False,
-                    content_preview=(row.source or '')[:80],
-                    has_business_link=has_link,
-                ))
-        elif category == 'feedback':
-            # AI 字段反馈（AIFieldFeedback）
-            rows = AIFieldFeedback.query.filter(AIFieldFeedback.created_at < cutoff).all()
-            for row in rows:
-                records.append(DataRecord(
-                    id=row.id, category=category,
-                    created_at=row.created_at.isoformat() if row.created_at else '',
-                    is_critical=False,
-                    content_preview=(row.field_name or '')[:80],
-                    has_business_link=False,
-                ))
-        elif category == 'audit':
-            # AI 审计日志（AIToolCall）
-            rows = AIToolCall.query.filter(AIToolCall.created_at < cutoff).all()
-            for row in rows:
-                # 关键审计：写操作（risk_level != read）或关联草稿幂等记录
-                is_critical = (row.risk_level or 'read') != 'read'
-                if not is_critical and row.ai_run_id:
-                    is_critical = AIDraftIdempotency.query.filter_by(
-                        ai_run_id=row.ai_run_id
-                    ).first() is not None
-                records.append(DataRecord(
-                    id=row.id, category=category,
-                    created_at=row.created_at.isoformat() if row.created_at else '',
-                    is_critical=is_critical,
-                    content_preview=(row.tool_name or '')[:80],
-                    has_business_link=False,
-                ))
-        return records
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R14 查询过期记录异常: {exc}')
-        return []
+from ai.ops.retention_store import (
+    _ai_dr_query_expired,
+    _ai_dr_resolve_system_executor_id,
+    _ai_dr_save_log,
+    _ai_dr_query_logs,
+)
 
 def _ai_dr_delete_records(category: str, ids: list) -> int:
     """AI-R14 删除记录（PC-P1-18：先清理/解绑子表外键，避免 SQLite/PG 外键约束失败与孤儿行）。"""
@@ -9995,88 +8232,6 @@ def _ai_dr_delete_records(category: str, ids: list) -> int:
         app.logger.warning(f'AI-R14 删除记录异常: {exc}')
         return 0
 
-def _ai_dr_resolve_system_executor_id():
-    """返回系统自动任务的归属执行人 id（BUG-2026-09-04-001）。
-
-    每日自动清理预览等后台任务没有真实登录用户；历史实现写 executed_by=0，
-    而 ai_cleanup_log.executed_by 是 user.id 的非空外键，0 无对应行 →
-    sqlite3.IntegrityError FOREIGN KEY constraint failed（日志每日 02:00 复现）。
-    归属规则：优先 WMS_BOOTSTRAP_USERNAME/admin 账号（固定系统管理人），
-    不存在时取最小 id 用户；库中无任何用户时返回 None（调用方跳过落库并告警）。
-    """
-    username = (os.environ.get('WMS_BOOTSTRAP_USERNAME') or 'admin').strip() or 'admin'
-    user = User.query.filter_by(username=username).first()
-    if user is None:
-        user = User.query.order_by(User.id.asc()).first()
-    return user.id if user is not None else None
-
-
-def _ai_dr_save_log(log_entry) -> 'CleanupLogEntry':
-    """AI-R14 保存清理日志。
-
-    BUG-2026-09-04-001：executed_by 必须指向真实 user.id。入参为 0/负数/不存在的
-    用户时（系统自动任务易误传 0）解析系统归属账号兜底；无账号可归时跳过落库并
-    告警，不再让外键异常刷日志。
-    """
-    executor_id = int(log_entry.executed_by or 0)
-    if executor_id <= 0 or db.session.get(User, executor_id) is None:
-        executor_id = _ai_dr_resolve_system_executor_id()
-        if executor_id is None:
-            app.logger.warning(
-                'AI-R14 保存清理日志跳过：无可用执行人（log_id=%s, executed_by=%s）',
-                log_entry.log_id, log_entry.executed_by)
-            return log_entry
-    try:
-        row = AICleanupLog(
-            log_id=log_entry.log_id,
-            executed_by=executor_id,
-            categories=','.join(log_entry.categories),
-            dry_run=log_entry.dry_run,
-            deleted_count=log_entry.deleted_count,
-            kept_count=log_entry.kept_count,
-            exempt_count=log_entry.exempt_count,
-            protected_count=log_entry.protected_count,
-            failed_count=log_entry.failed_count,
-            cutoff_date=log_entry.cutoff_date,
-            executed_at=datetime.now(),
-            notes=log_entry.notes or '',
-        )
-        db.session.add(row)
-        db.session.commit()
-        return log_entry
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        app.logger.warning(f'AI-R14 保存清理日志异常: {exc}')
-        return log_entry
-
-def _ai_dr_query_logs(limit: int = 50):
-    """AI-R14 查询清理日志历史。返回 list[CleanupLogEntry]。"""
-    from ai.ops.data_retention import CleanupLogEntry
-    try:
-        rows = AICleanupLog.query.order_by(
-            AICleanupLog.executed_at.desc()
-        ).limit(max(1, min(int(limit or 50), 500))).all()
-        return [
-            CleanupLogEntry(
-                log_id=row.log_id,
-                executed_by=row.executed_by,
-                categories=tuple(c.strip() for c in (row.categories or '').split(',') if c.strip()),
-                dry_run=bool(row.dry_run),
-                deleted_count=row.deleted_count or 0,
-                kept_count=row.kept_count or 0,
-                exempt_count=row.exempt_count or 0,
-                protected_count=row.protected_count or 0,
-                failed_count=row.failed_count or 0,
-                cutoff_date=row.cutoff_date or '',
-                executed_at=row.executed_at.isoformat() if row.executed_at else '',
-                notes=row.notes or '',
-            )
-            for row in rows
-        ]
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'AI-R14 查询清理日志异常: {exc}')
-        return []
-
 from ai.ops.quality_queries import (
     _parse_iso_cutoff,
     _ai_bq_query_samples,
@@ -10112,7 +8267,7 @@ def _ai_f02_check_draft_adoption(draft_type, draft_id):
             if doc:
                 business_status = doc.status
         elif draft_type == 'check' and draft_id:
-            doc = CheckOrder.query.filter_by(id=draft_id).first()
+            doc = InventoryCheck.query.filter_by(id=draft_id).first()
             if doc:
                 business_status = doc.status
     except Exception as exc:  # noqa: BLE001
@@ -10332,19 +8487,7 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
             exclude_document_job_id=document_job_id,
         )
     confirm_action = _ai_confirmation_action(extracted, context, document_job_id)
-    extra_actions = []
-    same_hint = ''
-    if same_content_draft:
-        extra_actions.append({
-            'label': f'查看原草稿（{same_content_draft["order_no"]}）',
-            'url': same_content_draft['url'],
-        })
-        confirm_action['label'] = '确认并作为新到货建稿'
-        same_hint = (
-            f'\n注意：此前已有相同内容草稿 {same_content_draft["order_no"]}。'
-            '如属同一条通知补传，请点击“查看原草稿”；如确为新的独立到货，请打开确认页勾选确认后建新稿。'
-        )
-    actions = extra_actions + [confirm_action]
+    actions, same_hint = _ai_confirmation_actions(confirm_action, same_content_draft)
     if not matched:
         return _ai_json_response(
             '已识别到单据内容，但没有物料能自动匹配。请打开确认页手工选择物料后再生成草稿。' + same_hint,
@@ -10375,84 +8518,6 @@ def _ai_create_draft_from_extracted(extracted, source='text', context=None):
         _ai_match_cards(matched, unmatched),
         actions,
     )
-    draft_message = _ai_draft_message_from_matches(matched)
-    if doc_type == 'in_order':
-        context_po_result = _ai_try_create_in_order_from_context_purchase_order(matched, context, extracted.get('source_text') or '')
-        if context_po_result:
-            draft, error = context_po_result
-            if error:
-                _ai_update_document_job(document_job_id, 'failed', error_message=error)
-                return _ai_json_response(error, _ai_match_cards(matched, unmatched))
-            _ai_mark_document_job_draft_created(document_job_id, doc_type, draft)
-            return _ai_json_response(
-                f'已按当前采购订单 {draft.get("source_purchase_order_no")} 和送货单识别数量生成采购入库草稿 {draft["order_no"]}。请打开草稿核对仓库和数量后再提交。',
-                draft.get('items') or [],
-                [{'label': '打开采购入库草稿', 'url': draft['url']}],
-            )
-        po_result = _ai_try_create_in_order_from_purchase_order_matches(matched, extracted.get('source_text') or '')
-        if po_result:
-            draft, error = po_result
-            if error:
-                _ai_update_document_job(document_job_id, 'failed', error_message=error)
-                return _ai_json_response(error, _ai_match_cards(matched, unmatched))
-            _ai_mark_document_job_draft_created(document_job_id, doc_type, draft)
-            return _ai_json_response(
-                f'已匹配采购订单 {draft.get("source_purchase_order_no")}，并生成采购入库草稿 {draft["order_no"]}。请打开草稿核对仓库和数量后再提交。',
-                draft.get('items') or [],
-                [{'label': '打开采购入库草稿', 'url': draft['url']}],
-            )
-        if purchase_in_order_requires_order():
-            candidates = _ai_find_purchase_order_candidates_for_matches(matched, limit=5)
-            cards = _ai_match_cards(matched, unmatched)
-            for candidate in candidates:
-                po = candidate['order']
-                cards.insert(0, {
-                    'title': f'候选采购订单 {po.order_no}',
-                    'meta': f'供应商：{po.supplier.name if po.supplier else "-"}，状态：{po.status}',
-                    'url': url_for('purchase_order_detail', id=po.id),
-                })
-            return _ai_json_response(
-                '采购入库要求关联采购订单，但没有找到唯一可自动下推的采购订单。请打开确认页或采购订单核对后再入库。',
-                cards,
-                [_ai_confirmation_action(extracted, context, document_job_id), {'label': '打开采购订单列表', 'url': url_for('purchase_order_list')}],
-            )
-        draft, error = _ai_create_in_order_draft(draft_message)
-        if draft:
-            order = InOrder.query.filter_by(order_no=draft.get('order_no')).first()
-            if order:
-                order.business_type = '采购入库'
-                db.session.commit()
-    elif doc_type in ('out_order', 'sales_out_order'):
-        draft, error = _ai_create_out_order_draft(draft_message)
-        if draft and doc_type == 'sales_out_order':
-            order = OutOrder.query.filter_by(order_no=draft.get('order_no')).first()
-            if order:
-                customer = (extracted.get('customer') or '').strip()
-                if customer:
-                    order.customer = customer[:100]
-                order.business_type = '销售出库'
-                db.session.commit()
-    elif doc_type == 'transfer':
-        draft, error = _ai_create_transfer_draft((extracted.get('source_text') or '') + ' ' + draft_message)
-    elif doc_type == 'adjustment':
-        prefix = '盘盈 ' if str(extracted.get('adjustment_type') or '').lower() == 'surplus' else '报废 '
-        draft, error = _ai_create_adjustment_draft(prefix + draft_message)
-    else:
-        draft, error = _ai_create_check_draft(draft_message)
-    if error:
-        _ai_update_document_job(document_job_id, 'failed', error_message=error)
-        return _ai_json_response(error, _ai_match_cards(matched, unmatched))
-    _ai_mark_document_job_draft_created(document_job_id, doc_type, draft)
-    label = AI_DOC_TYPE_LABELS.get(doc_type, '单据草稿')
-    reply = f'已从{"图片" if source == "vision" else "文本/微信内容"}识别 {len(matched)} 条物料，并生成{label} {draft["order_no"]}。提交前请打开草稿核对仓库、数量和未匹配项。'
-    if unmatched:
-        reply += f'\n还有 {len(unmatched)} 条未匹配/需人工处理，下面已列出。'
-    cards = [{
-        'title': f'{label} {draft["order_no"]}',
-        'meta': f'状态：草稿，明细：{len(matched)} 行',
-        'url': draft['url'],
-    }] + _ai_match_cards(matched, unmatched)
-    return _ai_json_response(reply, cards, [{'label': '打开草稿', 'url': draft['url']}])
 
 def _ai_try_text_document_response(message, context=None):
     extracted = _ai_extract_document_from_text(message)
@@ -10460,129 +8525,12 @@ def _ai_try_text_document_response(message, context=None):
         return None
     return _ai_create_draft_from_extracted(extracted, source='text', context=context)
 
-def _ai_context_order_from_url(page_url):
-    patterns = [
-        ('in_order', InOrder, r'/in_order/(\d+)', 'in_order_detail'),
-        ('out_order', OutOrder, r'/out_order/(\d+)', 'out_order_detail'),
-        ('transfer', TransferOrder, r'/transfer/(\d+)', 'transfer_detail'),
-        ('adjustment', AdjustmentOrder, r'/adjustment/(\d+)', 'adjustment_detail'),
-        ('check', InventoryCheck, r'/check/(\d+)', 'check_detail'),
-    ]
-    for module_key, model, pattern, endpoint in patterns:
-        match = re.search(pattern, page_url or '')
-        if match:
-            order = model.query.get(int(match.group(1)))
-            if order and (module_key != 'adjustment' or order.status != 'deleted'):
-                return module_key, order, endpoint
-    return None, None, None
-
-def _ai_check_draft(module_key, order):
-    issues = []
-    cards = []
-    if not order:
-        return '请先打开一张草稿单据，再让我检查。', cards
-    status = getattr(order, 'status', '')
-    if status != 'pending':
-        issues.append(f'当前状态不是草稿，而是 {status}。')
-    items = list(getattr(order, 'items', []) or [])
-    if not items:
-        issues.append('没有明细行，不能提交。')
-    warehouse = None
-    if module_key in ('out_order', 'check', 'adjustment'):
-        warehouse, warehouse_error = validate_inventory_warehouse(getattr(order, 'warehouse', None))
-        if not warehouse:
-            fallback_msg = {
-                'out_order': '出库单未指定有效仓库',
-                'check': '盘点单未指定有效仓库',
-                'adjustment': '调整单未指定有效仓库',
-            }[module_key]
-            issues.append(warehouse_error or fallback_msg)
-    elif module_key == 'transfer':
-        warehouse, warehouse_error = validate_inventory_warehouse(
-            getattr(order, 'from_warehouse', None) or getattr(order, 'from_location', None),
-        )
-        if not warehouse:
-            issues.append(warehouse_error or '调拨单未指定有效调出仓库')
-    warehouse_stock = get_warehouse_stock_quantities(warehouse) if warehouse else {}
-    use_location = location_management_enabled()
-    seen = set()
-    loss_totals = {}
-    loss_materials = {}
-    uncounted_count = 0
-    for item in items:
-        material = getattr(item, 'material', None)
-        code = material.code if material else str(getattr(item, 'material_id', ''))
-        if module_key == 'check':
-            if not getattr(item, 'has_actual_count', False):
-                uncounted_count += 1
-            else:
-                actual = round_to_2_decimals(getattr(item, 'actual_stock', 0) or 0)
-                if actual < 0:
-                    issues.append(f'{code} 实盘数量不能为负数。')
-            area = (getattr(item, 'area', None) or '').strip()
-            if use_location and not area:
-                issues.append(f'{code} 缺少库位/区域（库位管理已启用）。')
-            if use_location and material:
-                dup_key = (material.id, area)
-                if dup_key in seen:
-                    issues.append(f'{code}（库位 {area}）在明细中重复出现，请合并。')
-                seen.add(dup_key)
-            continue
-        if module_key == 'adjustment':
-            raw_qty = getattr(item, 'quantity', 0) or 0
-            abs_qty = round_to_2_decimals(abs(raw_qty))
-            if abs_qty <= 0:
-                issues.append(f'{code} 调整数量必须大于 0。')
-            loc = (getattr(item, 'location', None) or '').strip()
-            if use_location and not loc:
-                issues.append(f'{code} 缺少库位（库位管理已启用）。')
-            if getattr(order, 'adjustment_type', '') == 'loss' and material and abs_qty > 0:
-                loss_totals[material.id] = round_to_2_decimals(loss_totals.get(material.id, 0) + abs_qty)
-                loss_materials[material.id] = material
-            continue
-        qty = round_to_2_decimals(getattr(item, 'quantity', 0) or 0)
-        if qty <= 0:
-            issues.append(f'{code} 数量必须大于 0。')
-        if material and material.id in seen:
-            issues.append(f'{code} 在明细中重复出现，请合并。')
-        if material:
-            seen.add(material.id)
-        if module_key in ('out_order', 'transfer') and material and qty > warehouse_stock.get(material.id, 0) and not allow_negative_stock():
-            current_stock = normalize_stock_quantity(warehouse_stock.get(material.id, 0))
-            issues.append(f'{code} 待出 {qty}，仓库库存仅 {current_stock}，库存不足。')
-    if module_key == 'check' and uncounted_count > 0:
-        issues.append(f'尚有 {uncounted_count} 条明细未录入实盘，请确认是否漏盘。')
-    if module_key == 'adjustment' and loss_totals and not allow_negative_stock():
-        for mat_id, total_loss in loss_totals.items():
-            current_stock = normalize_stock_quantity(warehouse_stock.get(mat_id, 0))
-            if total_loss > current_stock:
-                mat = loss_materials[mat_id]
-                issues.append(f'{mat.code} 累计盘亏 {total_loss}，仓库库存仅 {current_stock}，库存不足。')
-    if module_key == 'in_order':
-        if is_purchase_in_order(order) and purchase_in_order_requires_order() and not getattr(order, 'source_purchase_order_id', None):
-            issues.append('采购入库要求关联采购订单，当前草稿没有来源采购订单。')
-    if module_key == 'transfer':
-        if not getattr(order, 'from_location', '') or not getattr(order, 'to_location', ''):
-            issues.append('调出/调入仓库不能为空。')
-        if getattr(order, 'from_location', '') == getattr(order, 'to_location', ''):
-            issues.append('调出仓库和调入仓库不能相同。')
-    order_no = getattr(order, 'order_no', '') or getattr(order, 'transfer_no', '') or getattr(order, 'adjustment_no', '') or getattr(order, 'check_no', '')
-    if issues:
-        reply = f'草稿 {order_no} 检查发现 {len(issues)} 个问题，先处理后再提交：\n' + '\n'.join(f'- {issue}' for issue in issues[:8])
-    else:
-        reply = f'草稿 {order_no} 检查通过：物料、数量和状态没有发现明显阻塞项。提交前仍建议人工核对仓库、业务类型和备注。'
-    for issue in issues[:8]:
-        cards.append({'title': '提交前检查', 'meta': issue})
-    return reply, cards
-
-def _ai_draft_check_response(message, context=None):
-    compact = (message or '').replace(' ', '')
-    if not any(word in compact for word in ('检查当前草稿', '检查草稿', '提交前检查', '能不能提交', '检查单据')):
-        return None
-    module_key, order, endpoint = _ai_context_order_from_url((context or {}).get('page_url') or '')
-    reply, cards = _ai_check_draft(module_key, order)
-    actions = [{'label': '打开单据', 'url': url_for(endpoint, id=order.id)}] if order and endpoint else []
-    return _ai_json_response(reply, cards, actions)
+from ai.documents.draft_review import (
+    _ai_context_order_from_url,
+    _ai_check_draft,
+    _ai_draft_check_response,
+    _ai_handle_draft_check_request,
+)
 
 def _ai_alias_management_response(message):
     compact = (message or '').replace(' ', '').lower()
@@ -10597,118 +8545,10 @@ def _ai_alias_management_response(message):
         [{'label': '打开AI物料别名', 'url': url_for('ai_material_alias_list')}],
     )
 
-def _ai_exception_explain_response(message, context=None):
-    compact = (message or '').replace(' ', '')
-    if not any(word in compact for word in ('为什么', '原因', '异常', '不对', '变少', '变多', '不能提交', '库存不准', '库存不对')):
-        return None
-    material = None
-    candidates = _ai_find_materials_from_message(message, limit=3)
-    if len(candidates) == 1:
-        material = candidates[0]
-    if not material:
-        material = _ai_material_from_context(context or {})
-    if not material:
-        return _ai_json_response('请带上物料编码或在物料详情页提问，例如：为什么 A001 库存不对。')
-    recent_txns = StockTransaction.query.filter_by(material_id=material.id).order_by(StockTransaction.created_at.desc()).limit(5).all()
-    pending_out = OutOrderItem.query.join(OutOrder).filter(OutOrderItem.material_id == material.id, OutOrder.status == 'pending').count()
-    pending_in = InOrderItem.query.join(InOrder).filter(InOrderItem.material_id == material.id, InOrder.status == 'pending').count()
-    reasons = []
-    if pending_in:
-        reasons.append(f'有 {pending_in} 行入库草稿未提交，草稿不会增加正式库存。')
-    if pending_out:
-        reasons.append(f'有 {pending_out} 行出库草稿未提交，草稿不会扣减正式库存，但可能影响现场预期。')
-    if recent_txns:
-        last = recent_txns[0]
-        reasons.append(f'最近一次流水是 {last.transaction_type}，数量 {normalize_stock_quantity(last.quantity or 0)}，时间 {last.created_at.strftime("%Y-%m-%d %H:%M") if last.created_at else "-"}。')
-    if not reasons:
-        reasons.append('没有查到最近库存流水，可能是期初库存、物料档案库存手工调整，或单据尚未正式提交。')
-    unit_name = material.unit.name if material.unit else ''
-    reply = f'{material.code} {material.name} 当前库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}。\n可能原因：\n' + '\n'.join(f'- {r}' for r in reasons)
-    cards = [_ai_material_payload(material)] + [{
-        'title': f'流水 {txn.transaction_type}',
-        'meta': f'数量：{normalize_stock_quantity(txn.quantity or 0)}，时间：{txn.created_at.strftime("%Y-%m-%d %H:%M") if txn.created_at else "-"}',
-    } for txn in recent_txns[:5]]
-    return _ai_json_response(reply, cards, [{'label': '查看物料', 'url': url_for('material_list', search=material.code or material.name or '')}])
-
-def _ai_inventory_discrepancy_response(message, context=None):
-    if not _ai_is_inventory_discrepancy_question(message):
-        return None
-    if not _ai_capability_allowed('warehouse_insights'):
-        return _ai_permission_denied_response('warehouse_insights')
-
-    material = None
-    candidates = _ai_find_materials_from_message(message, limit=3)
-    if len(candidates) == 1:
-        material = candidates[0]
-    if not material:
-        material = _ai_material_from_context(context or {})
-
-    actions = [
-        {'label': '库存查询', 'url': url_for('stock_query')},
-        {'label': '待处理中心', 'url': url_for('pending_documents')},
-        {'label': '盘点列表', 'url': url_for('check_list')},
-        {'label': '库存调整', 'url': url_for('adjustment_list')},
-    ]
-
-    if not material:
-        reply = (
-            '库存账物不一致不能直接改库存，建议按这条线处理：\n'
-            '1. 先冻结或标记差异物料、仓库/库位，暂停继续收发，避免差异扩大。\n'
-            '2. 按物料编码、批次/规格、仓库/库位重新实盘，确认是少货、溢余，还是库位放错。\n'
-            '3. 到库存查询看系统库存，再查库存流水，重点核对入库、领料/出库、调拨、盘点、调整和反提交记录。\n'
-            '4. 查待处理中心和相关草稿单据：草稿、待审核、未完成单据通常不会影响正式库存。\n'
-            '5. 对照扫码/PDA记录和手工单据，排查漏提交、重复提交、扫错物料、选错仓库/库位。\n'
-            '6. 确认原因后再处理：漏单就补单；错单先反提交/作废后重做；确认为实物差异时，走盘点单或库存调整单草稿，人工审核后提交。\n\n'
-            '如果你告诉我具体物料编码或在物料详情页提问，我可以把当前库存、最近流水和未完成单据一起列出来。'
-        )
-        return _ai_json_response(reply, actions=actions)
-
-    recent_txns = StockTransaction.query.filter_by(material_id=material.id).order_by(StockTransaction.created_at.desc()).limit(5).all()
-    pending_out = OutOrderItem.query.join(OutOrder).filter(OutOrderItem.material_id == material.id, OutOrder.status == 'pending').count()
-    pending_in = InOrderItem.query.join(InOrder).filter(InOrderItem.material_id == material.id, InOrder.status == 'pending').count()
-    pending_adjustment = AdjustmentOrderItem.query.join(AdjustmentOrder).filter(
-        AdjustmentOrderItem.material_id == material.id,
-        AdjustmentOrder.status == 'pending',
-    ).count()
-    pending_check = InventoryCheckItem.query.join(InventoryCheck).filter(
-        InventoryCheckItem.material_id == material.id,
-        InventoryCheck.status == 'pending',
-    ).count()
-
-    unit_name = material.unit.name if material.unit else ''
-    checks = []
-    if pending_in:
-        checks.append(f'有 {pending_in} 行入库草稿未提交，正式库存还没有增加。')
-    if pending_out:
-        checks.append(f'有 {pending_out} 行出库/领料草稿未提交，现场可能已经发料但系统未扣减。')
-    if pending_adjustment:
-        checks.append(f'有 {pending_adjustment} 行库存调整草稿未提交，差异还没有入账。')
-    if pending_check:
-        checks.append(f'有 {pending_check} 行盘点草稿未完成，盘点差异还没有闭环。')
-    if recent_txns:
-        last = recent_txns[0]
-        checks.append(f'最近一次库存流水：{last.transaction_type}，数量 {normalize_stock_quantity(last.quantity or 0)}，时间 {last.created_at.strftime("%Y-%m-%d %H:%M") if last.created_at else "-"}。')
-    if not checks:
-        checks.append('没有发现未完成草稿或最近流水，优先核对期初库存、物料档案库存和现场实盘记录。')
-
-    reply = (
-        f'{material.code} {material.name} 当前系统库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}。\n'
-        '账物不一致建议这样查：\n'
-        + '\n'.join(f'- {item}' for item in checks)
-        + '\n- 处理时不要直接改正式库存：漏单补单，错单反提交/作废后重做，确认为实物差异再走盘点单或库存调整单草稿，审核后提交。'
-    )
-    cards = [_ai_material_payload(material)] + [{
-        'title': f'流水 {txn.transaction_type}',
-        'meta': f'数量：{normalize_stock_quantity(txn.quantity or 0)}，时间：{txn.created_at.strftime("%Y-%m-%d %H:%M") if txn.created_at else "-"}',
-    } for txn in recent_txns[:5]]
-    material_actions = [
-        {'label': '查看物料', 'url': url_for('material_list', search=material.code or material.name or '')},
-        {'label': '库存查询', 'url': url_for('stock_query', search=material.code or material.name or '')},
-        {'label': '待处理中心', 'url': url_for('pending_documents')},
-        {'label': '新建盘点单', 'url': url_for('check_legacy_page')},
-    ]
-    return _ai_json_response(reply, cards, material_actions)
-
+from ai.analysis.discrepancy_answers import (
+    _ai_exception_explain_response,
+    _ai_inventory_discrepancy_response,
+)
 
 def _materials_sharing_name(name):
     """同名物料全集（流水聚合展示用，非判重口径）。
@@ -11389,125 +9229,12 @@ def _ai_create_purchase_request_draft_response(message, context=None, force=Fals
         ],
     )
 
-def _ai_warehouse_txn_filter(query, warehouse):
-    """为 StockTransaction 查询附加可选仓库过滤条件（兼容 warehouse_id 与旧文本 location）。"""
-    if warehouse is None:
-        return query
-    wh_tokens = [tok for tok in {warehouse.name, warehouse.code} if tok]
-    clauses = [StockTransaction.warehouse_id == warehouse.id]
-    if wh_tokens:
-        clauses.append(db.and_(StockTransaction.warehouse_id.is_(None), StockTransaction.location.in_(wh_tokens)))
-    return query.filter(db.or_(*clauses))
-
-
-def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
-    """按真实业务消耗口径聚合净出库量（排除调拨出、盘亏、采购退货与入库冲回，并净扣反提交冲回）。"""
-    from services.stock_consumption import REAL_CONSUMPTION_TXN_TYPES
-
-    offset_days = max(int(offset_days or 0), 0)
-    days = max(int(days or 30), 1)
-    end_cutoff = datetime.now() - timedelta(days=offset_days)
-    start_cutoff = end_cutoff - timedelta(days=days)
-    real_out_types = set(REAL_CONSUMPTION_TXN_TYPES)
-    reversal_types = {
-        'revert_out',
-        'revert_requisition',
-        'revert_subcontract_issue',
-        'revert_after_sale_out',
-    }
-
-    query = db.session.query(
-        StockTransaction.material_id,
-        StockTransaction.transaction_type,
-        StockTransaction.quantity,
-        StockTransaction.reference_type,
-        StockTransaction.reference_id,
-    ).filter(
-        StockTransaction.created_at >= start_cutoff,
-        StockTransaction.created_at < end_cutoff,
-        StockTransaction.transaction_type.in_(list(real_out_types | reversal_types)),
-    )
-    query = _ai_warehouse_txn_filter(query, warehouse)
-    txn_rows = query.all()
-    if not txn_rows:
-        return {}
-
-    out_order_ids = {
-        ref_id for _, _, _, ref_type, ref_id in txn_rows
-        if ref_type == 'out_order' and ref_id is not None
-    }
-    purchase_return_ids = set()
-    if out_order_ids:
-        ret_rows = db.session.query(OutOrder.id).filter(
-            OutOrder.id.in_(list(out_order_ids)),
-            OutOrder.business_type == '采购退货出库',
-        ).all()
-        purchase_return_ids = {row[0] for row in ret_rows}
-
-    buckets = {}
-    for mid, txn_type, qty, ref_type, ref_id in txn_rows:
-        if not mid:
-            continue
-        if ref_type == 'out_order' and ref_id in purchase_return_ids:
-            continue
-        amount = abs(float(qty or 0))
-        if amount <= STOCK_COMPARE_EPSILON:
-            continue
-        has_ref = bool(ref_type) and ref_id is not None
-        key = (mid, str(ref_type), ref_id) if has_ref else (mid, None, None)
-        if txn_type in real_out_types:
-            buckets[key] = buckets.get(key, 0.0) + amount
-        elif txn_type in reversal_types and has_ref:
-            buckets[key] = buckets.get(key, 0.0) - amount
-
-    totals = {}
-    for (mid, _ref_type, _ref_id), net_qty in buckets.items():
-        if net_qty > STOCK_COMPARE_EPSILON:
-            totals[mid] = totals.get(mid, 0.0) + net_qty
-    return {mid: round_to_2_decimals(val) for mid, val in totals.items()}
-
-
-def _ai_recent_inbound_material_ids(days=90, warehouse=None):
-    """返回近 N 天内存在真实正向入库流水的物料 ID 集合（防止刚入库的新货当天误判呆滞）。"""
-    cutoff = datetime.now() - timedelta(days=max(int(days or 90), 1))
-    query = db.session.query(StockTransaction.material_id).filter(
-        StockTransaction.created_at >= cutoff,
-        StockTransaction.quantity > 0,
-        StockTransaction.transaction_type.in_(('in', 'subcontract_receive', 'opening', 'opening_stock', 'material_initial')),
-    )
-    query = _ai_warehouse_txn_filter(query, warehouse)
-    return {row[0] for row in query.distinct().all() if row[0]}
-
-
-def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
-    """返回 {material_id: 已确认未发完销售占用量}（选单仓时复用 get_committed_quantities，全仓时全量汇总）。"""
-    if not material_ids:
-        return {}
-    if warehouse is not None:
-        committed = get_committed_quantities(warehouse.id)
-        id_set = set(material_ids)
-        return {mid: qty for mid, qty in committed.items() if mid in id_set}
-    remaining = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.shipped_quantity, 0)
-    rows = (
-        db.session.query(
-            SalesOrderItem.material_id,
-            func.coalesce(func.sum(case((remaining > 0, remaining), else_=0)), 0),
-        )
-        .join(SalesOrder, SalesOrderItem.sales_order_id == SalesOrder.id)
-        .filter(
-            SalesOrderItem.material_id.in_(list(material_ids)),
-            SalesOrder.status == 'confirmed',
-            SalesOrder.shipment_status.notin_(['shipped', 'closed']),
-        )
-        .group_by(SalesOrderItem.material_id)
-        .all()
-    )
-    result = {}
-    for mid, total in rows:
-        qty = round_to_2_decimals(float(total or 0))
-        if qty > STOCK_COMPARE_EPSILON:
-            result[mid] = qty
-    return result
+from ai.analysis.consumption import (
+    _ai_warehouse_txn_filter,
+    _ai_net_consumption_by_material,
+    _ai_recent_inbound_material_ids,
+    _ai_sales_committed_qty_by_material,
+)
 
 
 def _ai_pending_request_qty_by_material(material_ids):
@@ -11545,9 +9272,7 @@ def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=F
     )
 
 
-def _ai_smart_replenishment_out_qty_by_material(days=30, offset_days=0, warehouse=None):
-    """Return net consumption qty per material for a period ending `offset_days` ago."""
-    return _ai_net_consumption_by_material(days=days, offset_days=offset_days, warehouse=warehouse)
+_ai_smart_replenishment_out_qty_by_material = _ai_net_consumption_by_material
 
 # AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度复核阈值。
 # 置信度 < 该阈值 → needs_review=True（前端标黄"待复核"）。
@@ -11605,33 +9330,11 @@ def _ai_replenishment_planning_response(message, context=None, force=False):
         ],
     )
 
-def _ai_supplier_from_message(message):
-    text = (message or '').strip()
-    if not text:
-        return None
-    suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.name.asc()).all()
-    compact = text.replace(' ', '').lower()
-    exact_hits = []
-    fuzzy_hits = []
-    for supplier in suppliers:
-        code = (supplier.code or '').strip()
-        name = (supplier.name or '').strip()
-        code_key = code.replace(' ', '').lower()
-        name_key = name.replace(' ', '').lower()
-        if code and (text == code or compact == code_key):
-            exact_hits.append(supplier)
-        elif name and (text == name or compact == name_key):
-            exact_hits.append(supplier)
-        elif code_key and code_key in compact:
-            fuzzy_hits.append((len(code_key), supplier))
-        elif name_key and name_key in compact:
-            fuzzy_hits.append((len(name_key), supplier))
-    if exact_hits:
-        return exact_hits[0]
-    if fuzzy_hits:
-        fuzzy_hits.sort(key=lambda row: row[0], reverse=True)
-        return fuzzy_hits[0][1]
-    return None
+from ai.analysis.supplier_followup import (
+    _ai_supplier_from_message,
+    _ai_purchase_followup_orders,
+    _ai_supplier_followup_response,
+)
 
 def _ai_top_supplier_by_recent_purchase(days=180):
     cutoff = date.today() - timedelta(days=max(1, int(days or 180)))
@@ -11664,358 +9367,13 @@ def _ai_supplier_profile_response(message, context=None, force=False):
     return _ai_json_response(*build_supplier_profile(supplier, prices_visible=_ai_report_prices_visible))
 
 
-def _ai_purchase_followup_orders(supplier=None):
-    """按行确认日期和有效待收量筛选，不能先截取其他供应商的前 N 张。"""
-    from ai.read_queries import pending_purchase_lines
-    base, due = pending_purchase_lines()
-    if supplier is not None:
-        base = base.filter(PurchaseOrder.supplier_id == supplier.id)
-    groups = {}
-    for item, order, remaining in (base.filter(due <= date.today() + timedelta(days=3))
-                                   .order_by(due, PurchaseOrder.id, PurchaseOrderItem.id)):
-        groups.setdefault(order, []).append((item, remaining, item.confirmed_receipt_date or order.expected_date))
-    return groups
-
-
-def _ai_supplier_followup_response(message, context=None, force=False):
-    if not force and not _ai_is_supplier_followup_question(message):
-        return None
-    if not _ai_capability_allowed('purchase_insights'):
-        return _ai_permission_denied_response('purchase_insights')
-
-    from ai.read_queries import _number
-    supplier = _ai_supplier_from_message(message)
-    orders = _ai_purchase_followup_orders(supplier)
-
-    if not orders:
-        actions = [{'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'}]
-        if supplier:
-            actions.append({'label': '供应商画像', 'url': '#', 'prompt': f'供应商采购画像 {supplier.name}'})
-        return _ai_json_response(
-            '当前没有找到需要催交的逾期或 3 天内到货采购订单。',
-            [],
-            actions,
-        )
-
-    today_value = date.today()
-    grouped = {}
-    for order in orders:
-        key = order.supplier_id or 0
-        grouped.setdefault(key, {
-            'supplier': order.supplier,
-            'orders': [],
-        })['orders'].append(order)
-
-    cards = []
-    message_blocks = []
-    for group in grouped.values():
-        supplier_obj = group['supplier']
-        supplier_name = supplier_obj.name if supplier_obj else '未指定供应商'
-        contact = supplier_obj.contact if supplier_obj else ''
-        phone = supplier_obj.phone if supplier_obj else ''
-        group_orders = group['orders']
-        overdue_count = 0
-        line_texts = []
-        for order in group_orders:
-            due = orders[order][0][2]
-            if due < today_value:
-                overdue_count += 1
-            item_summaries = []
-            for item, remain_qty, line_due in orders[order]:
-                material = item.material
-                unit_name = material.unit.name if material and material.unit else ''
-                label = f'{material.code} {material.name} {material.spec or ""}' if material else str(item.material_id)
-                item_summaries.append(f'{label} {_number(remain_qty)}{unit_name}（预计 {line_due}）')
-            line_texts.append(f'- {order.order_no}：未到货：{"；".join(item_summaries)}')
-            cards.append({
-                'title': f'催交 {order.order_no}',
-                'meta': f'供应商 {supplier_name}；最早预计到货 {due}；状态 {purchase_order_status_label(order.status)}',
-                'url': url_for('purchase_order_detail', id=order.id),
-            })
-
-        greeting_name = contact or supplier_name
-        block = [
-            f'**{supplier_name} 催交通知草稿**',
-            f'{greeting_name}您好，以下采购订单请协助确认发货/到货进度：',
-            *line_texts,
-            '请回复每张订单的预计发货时间、预计到货时间；如有缺料、延期或数量差异，请同步原因和可替代方案。谢谢。',
-        ]
-        if phone:
-            block.append(f'联系人电话：{phone}')
-        if overdue_count:
-            block.append(f'跟进重点：其中 {overdue_count} 张已逾期，请优先确认。')
-        message_blocks.append('\n'.join(block))
-
-    reply = (
-        f'已按供应商生成 {len(message_blocks)} 段催交话术，覆盖 {len(orders)} 张逾期或 3 天内到货采购订单。'
-        '\n\n'
-        + '\n\n---\n\n'.join(message_blocks)
-        + '\n\n以上只是话术草稿，系统没有自动发送消息，也没有修改采购订单。'
-    )
-    return _ai_json_response(
-        reply,
-        cards,
-        [
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-            {'label': '采购订单', 'url': url_for('purchase_order_list')},
-            {'label': '供应商画像', 'url': '#', 'prompt': '供应商采购画像'},
-        ],
-    )
-
-def _ai_duplicate_group_count(model, *columns):
-    if not columns:
-        return 0
-    expressions = [func.lower(func.coalesce(column, '')) for column in columns]
-    query = db.session.query(*expressions, func.count(model.id)).group_by(*expressions).having(func.count(model.id) > 1)
-    for expression in expressions:
-        query = query.filter(expression != '')
-    return query.count()
-
-def _ai_master_data_health_response(message, context=None, force=False):
-    if not force and not _ai_is_master_data_health_question(message):
-        return None
-    if not _ai_capability_allowed('master_data_insights'):
-        return _ai_permission_denied_response('master_data_insights')
-
-    material_count = Material.query.count()
-    supplier_count = Supplier.query.count()
-    customer_count = Customer.query.count()
-    warehouse_count = Warehouse.query.count()
-    unit_count = Unit.query.count()
-    category_count = MaterialCategory.query.count()
-
-    missing_unit = Material.query.filter(db.or_(Material.unit_id.is_(None), Material.unit_id == 0)).count()
-    missing_category = Material.query.filter(db.or_(Material.category_id.is_(None), Material.category_id == 0)).count()
-    missing_supplier = Material.query.filter(db.or_(Material.supplier_id.is_(None), Material.supplier_id == 0)).count()
-    missing_price = Material.query.filter(db.or_(Material.price.is_(None), Material.price <= 0)).count()
-    missing_stock_rule = Material.query.filter(
-        db.and_(
-            db.or_(Material.min_stock.is_(None), Material.min_stock <= 0),
-            db.or_(Material.reorder_point.is_(None), Material.reorder_point <= 0),
-            db.or_(Material.max_stock.is_(None), Material.max_stock <= 0),
-        )
-    ).count()
-    negative_stock = Material.query.filter(Material.stock < 0).count()
-    duplicate_material_name_spec = _ai_duplicate_group_count(Material, Material.name, Material.spec)
-    duplicate_supplier_contact = Supplier.query.filter(
-        db.and_(
-            db.or_(Supplier.contact.is_(None), Supplier.contact == ''),
-            db.or_(Supplier.phone.is_(None), Supplier.phone == ''),
-        )
-    ).count()
-    duplicate_customer_contact = Customer.query.filter(
-        db.and_(
-            db.or_(Customer.contact.is_(None), Customer.contact == ''),
-            db.or_(Customer.phone.is_(None), Customer.phone == ''),
-        )
-    ).count()
-    inactive_warehouses = Warehouse.query.filter(Warehouse.status != 'active').count()
-
-    risk_score = (
-        missing_unit * 3 + missing_category + missing_supplier + missing_price + missing_stock_rule
-        + negative_stock * 4 + duplicate_material_name_spec * 3 + duplicate_supplier_contact + duplicate_customer_contact
-    )
-    quality_score = max(0, min(100, 100 - risk_score))
-    if risk_score >= 30:
-        level = '高'
-    elif risk_score >= 8:
-        level = '中'
-    else:
-        level = '低'
-
-    cards = [
-        {'title': '物料档案完整性', 'meta': f'物料 {material_count} 个；缺单位 {missing_unit}，缺分类 {missing_category}，缺供应商 {missing_supplier}，缺价格 {missing_price}', 'url': url_for('material_list')},
-        {'title': '库存预警基础', 'meta': f'未维护最低/安全/最高库存 {missing_stock_rule} 个；负库存 {negative_stock} 个', 'url': url_for('material_list', stock_filter='low')},
-        {'title': '重复物料线索', 'meta': f'同名称+规格重复组 {duplicate_material_name_spec} 组，建议导入前先清洗', 'url': url_for('material_list')},
-        {'title': '供应商资料', 'meta': f'供应商 {supplier_count} 个；缺联系人和电话 {duplicate_supplier_contact} 个', 'url': url_for('supplier_list')},
-        {'title': '客户资料', 'meta': f'客户 {customer_count} 个；缺联系人和电话 {duplicate_customer_contact} 个', 'url': url_for('customer_list')},
-        {'title': '仓库/单位/分类', 'meta': f'仓库 {warehouse_count} 个，停用 {inactive_warehouses}；单位 {unit_count} 个；分类 {category_count} 个', 'url': url_for('warehouse_list')},
-    ]
-
-    lines = [
-        f'**基础资料AI体检：风险 {level}**',
-        f'- 物料档案：{material_count} 个；缺单位 {missing_unit}，缺分类 {missing_category}，缺默认供应商 {missing_supplier}，缺参考价 {missing_price}。',
-        f'- 库存控制：未维护库存预警规则 {missing_stock_rule} 个；负库存 {negative_stock} 个。',
-        f'- 重复线索：同名称+规格物料重复组 {duplicate_material_name_spec} 组。',
-        f'- 往来单位：供应商 {supplier_count} 个，客户 {customer_count} 个；缺联系人/电话的供应商 {duplicate_supplier_contact} 个、客户 {duplicate_customer_contact} 个。',
-        f'- 仓库/单位/分类：仓库 {warehouse_count} 个，单位 {unit_count} 个，物料分类 {category_count} 个。',
-        '',
-        '建议顺序：1. 先补物料单位和分类；2. 处理负库存和预警上下限；3. 合并或停用重复物料线索；4. 补齐供应商/客户联系人；5. 批量导入前先用模板清洗编码、单位、供应商名称。',
-        'AI只做检查和定位，不会自动删除、停用或合并基础资料。',
-    ]
-    reply_text = '\n'.join(lines)
-    reply_text += '\n' + f'- 质量评分：{quality_score}/100；风险分 {risk_score}。评分按缺单位、缺分类、缺供应商、缺价格、缺库存预警、负库存、重复物料和往来单位联系方式加权扣分。'
-    reply_text = _ai_append_data_source(
-        reply_text,
-        '实时数据库查询',
-        '基础资料当前档案状态；不自动修改主数据',
-        ['material', 'supplier', 'customer', 'warehouse', 'unit', 'material_category'],
-    )
-    return _ai_json_response(
-        reply_text,
-        cards,
-        [
-            {'label': '物料档案', 'url': url_for('material_list')},
-            {'label': '供应商', 'url': url_for('supplier_list')},
-            {'label': '客户', 'url': url_for('customer_list')},
-            {'label': '仓库', 'url': url_for('warehouse_list')},
-        ],
-    )
-
-def _ai_material_master_issues(material):
-    issues = []
-    if not material.unit_id:
-        issues.append(('缺单位', 4))
-    if not material.category_id:
-        issues.append(('缺分类', 2))
-    if not material.supplier_id:
-        issues.append(('缺默认供应商', 2))
-    if not material.price or material.price <= 0:
-        issues.append(('缺参考价', 1))
-    if (
-        (not material.min_stock or material.min_stock <= 0)
-        and (not material.reorder_point or material.reorder_point <= 0)
-        and (not material.max_stock or material.max_stock <= 0)
-    ):
-        issues.append(('缺库存预警规则', 2))
-    # stock-truth:reason=AI 主数据体检检测的正是总账本身的负库存数据质量问题，总账口径即正确口径
-    if material.stock is not None and material.stock < 0:
-        issues.append(('负库存', 5))
-    return issues
-
-def _ai_master_data_fix_list_response(message, context=None, force=False):
-    if not force and not _ai_is_master_data_fix_list_question(message):
-        return None
-    if not _ai_capability_allowed('master_data_insights'):
-        return _ai_permission_denied_response('master_data_insights')
-
-    materials = (
-        Material.query.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier))
-        .order_by(Material.created_at.desc(), Material.id.desc())
-        .limit(300)
-        .all()
-    )
-    material_rows = []
-    for material in materials:
-        issues = _ai_material_master_issues(material)
-        if not issues:
-            continue
-        score = sum(weight for _name, weight in issues)
-        material_rows.append((score, material, [name for name, _weight in issues]))
-    material_rows.sort(key=lambda row: (row[0], abs(row[1].stock or 0)), reverse=True)
-
-    suppliers = (
-        Supplier.query
-        .filter(db.or_(Supplier.contact.is_(None), Supplier.contact == '', Supplier.phone.is_(None), Supplier.phone == ''))
-        .order_by(Supplier.created_at.desc(), Supplier.id.desc())
-        .limit(8)
-        .all()
-    )
-    customers = (
-        Customer.query
-        .filter(db.or_(Customer.contact.is_(None), Customer.contact == '', Customer.phone.is_(None), Customer.phone == ''))
-        .order_by(Customer.created_at.desc(), Customer.id.desc())
-        .limit(8)
-        .all()
-    )
-
-    # 2026-09-25（判重收敛）：这里原本按「name + spec 精确相等」分组（不含品牌、
-    # 区分大小写与空格），是第五份判重实现 —— 生产库实测它只报得出 2 组，而按
-    # 业务口径真实重复是 5 组。改用唯一判重键的 SQL 表达式分组，与建档判重同源。
-    _dup_name = _material_dedupe_expr(Material.name)
-    _dup_spec = _material_dedupe_expr(Material.spec)
-    _dup_brand = _material_dedupe_expr(Material.brand)
-    duplicate_rows = (
-        db.session.query(
-            func.max(Material.name).label('name'),
-            func.max(Material.spec).label('spec'),
-            func.count(Material.id).label('cnt'),
-            func.group_concat(Material.code, ',').label('codes'),
-        )
-        .filter(_dup_name != '')
-        .group_by(_dup_name, _dup_spec, _dup_brand)
-        .having(func.count(Material.id) > 1)
-        .order_by(func.count(Material.id).desc())
-        .limit(5)
-        .all()
-    )
-    supplier_missing_contact_count = Supplier.query.filter(
-        db.or_(Supplier.contact.is_(None), Supplier.contact == '', Supplier.phone.is_(None), Supplier.phone == '')
-    ).count()
-    customer_missing_contact_count = Customer.query.filter(
-        db.or_(Customer.contact.is_(None), Customer.contact == '', Customer.phone.is_(None), Customer.phone == '')
-    ).count()
-
-    cards = []
-    for score, material, issues in material_rows[:12]:
-        cards.append({
-            'title': f'{material.code} {material.name}',
-            'meta': f'待补：{"、".join(issues)}；库存 {normalize_stock_quantity(material.stock or 0)}；单位 {material.unit.name if material.unit else "-"}；供应商 {material.supplier.name if material.supplier else "-"}',
-            'url': url_for('material_list', search=material.code or material.name or ''),
-            'score': score,
-        })
-    for supplier in suppliers[:4]:
-        missing = []
-        if not supplier.contact:
-            missing.append('联系人')
-        if not supplier.phone:
-            missing.append('电话')
-        cards.append({
-            'title': f'供应商待补 {supplier.code} {supplier.name}',
-            'meta': f'缺：{"、".join(missing)}',
-            'url': url_for('supplier_list', search=supplier.name),
-        })
-    for customer in customers[:4]:
-        missing = []
-        if not customer.contact:
-            missing.append('联系人')
-        if not customer.phone:
-            missing.append('电话')
-        cards.append({
-            'title': f'客户待补 {customer.code} {customer.name}',
-            'meta': f'缺：{"、".join(missing)}',
-            'url': url_for('customer_list', search=customer.name),
-        })
-
-    lines = [
-        '**基础资料修复清单**',
-        f'- 待修物料：{len(material_rows)} 个；优先显示前 {min(len(material_rows), 12)} 个。',
-        f'- 待补供应商联系人/电话：{supplier_missing_contact_count} 个。',
-        f'- 待补客户联系人/电话：{customer_missing_contact_count} 个。',
-        f'- 重复物料线索：{len(duplicate_rows)} 组已列出前几组。',
-        '',
-    ]
-    if material_rows:
-        lines.append('| 优先级 | 物料 | 待补字段 |')
-        lines.append('|---:|---|---|')
-        for score, material, issues in material_rows[:10]:
-            lines.append(f'| {score} | {material.code} {material.name} | {"、".join(issues)} |')
-    if duplicate_rows:
-        lines.append('')
-        lines.append('**重复物料线索**')
-        for row in duplicate_rows:
-            lines.append(f'- {row.name} / {row.spec or "-"}：{row.cnt} 条，编码 {row.codes or "-"}')
-    lines.extend([
-        '',
-        '处理建议：先修“缺单位、负库存、缺库存预警规则”的物料；再补供应商/客户联系方式；重复物料只给线索，需要人工确认后再合并或停用。',
-    ])
-
-    reply_text = _ai_append_data_source(
-        '\n'.join(lines),
-        '实时数据库查询',
-        '基础资料待补字段、重复物料线索和联系方式缺失；只生成修复清单',
-        ['material', 'supplier', 'customer'],
-    )
-    return _ai_json_response(
-        reply_text,
-        cards[:20],
-        [
-            {'label': '物料档案', 'url': url_for('material_list')},
-            {'label': '供应商', 'url': url_for('supplier_list')},
-            {'label': '客户', 'url': url_for('customer_list')},
-            {'label': '基础资料体检', 'url': '#', 'prompt': '基础资料AI体检'},
-        ],
-    )
+from ai.analysis.master_data_answers import (
+    _ai_duplicate_group_count,
+    _ai_master_data_health_response,
+    _ai_material_master_issues,
+    _ai_master_data_fix_list_response,
+    _ai_master_data_import_response,
+)
 
 def _ai_system_health_response(message, context=None, force=False):
     if not force and not _ai_is_system_health_question(message):
@@ -12207,299 +9565,11 @@ def _ai_system_fix_list_response(message, context=None, force=False):
         ],
     )
 
-def _ai_master_data_import_response(message, context=None, force=False):
-    if not force and not _ai_is_master_data_import_question(message):
-        return None
-    if not _ai_capability_allowed('master_data_insights'):
-        return _ai_permission_denied_response('master_data_insights')
-
-    unit_count = Unit.query.count()
-    category_count = MaterialCategory.query.count()
-    supplier_count = Supplier.query.count()
-    warehouse_count = Warehouse.query.count()
-    material_count = Material.query.count()
-    duplicate_material_name_spec = _ai_duplicate_group_count(Material, Material.name, Material.spec)
-
-    cards = [
-        {'title': '1. 单位导入/维护', 'meta': f'当前单位 {unit_count} 个；物料导入前先统一“个、件、箱、米”等单位写法', 'url': url_for('unit.unit_list')},
-        {'title': '2. 物料分类导入/维护', 'meta': f'当前分类 {category_count} 个；建议先建原材料、半成品、成品、辅料等分类', 'url': url_for('category_list')},
-        {'title': '3. 供应商导入/维护', 'meta': f'当前供应商 {supplier_count} 个；物料默认供应商必须先统一名称', 'url': url_for('supplier_list')},
-        {'title': '4. 仓库导入/维护', 'meta': f'当前仓库 {warehouse_count} 个；启用库位管理时先统一仓库/库位编码', 'url': url_for('warehouse_list')},
-        {'title': '5. 物料导入', 'meta': f'当前物料 {material_count} 个；同名称+规格重复线索 {duplicate_material_name_spec} 组', 'url': url_for('material_list')},
-        {'title': '导入后体检', 'meta': '导入完成后跑基础资料AI体检和修复清单，检查缺单位、缺供应商、负库存和重复线索', 'url': '#', 'prompt': '基础资料AI体检'},
-    ]
-
-    lines = [
-        '**基础资料导入助手**',
-        '建议导入顺序：1. 单位；2. 物料分类；3. 供应商/客户；4. 仓库；5. 物料；6. 期初库存或业务单据。',
-        '',
-        '**导入前清洗规则**',
-        '- 编码：物料、供应商、客户、仓库编码必须唯一且稳定，避免用名称当编码。',
-        '- 名称：供应商/客户名称要统一全称，避免“有限公司/公司/简称”混用。',
-        '- 单位：物料单位必须先存在，避免“PCS、pcs、个、只”混成多套单位。',
-        '- 规格：同名物料必须填规格，否则后续扫码、采购、出入库容易选错。',
-        '- 价格/库存：参考价可以为0但导入后要体检；期初库存不要混在物料档案里反复导入。',
-        '',
-        f'当前基础数据：单位 {unit_count} 个，分类 {category_count} 个，供应商 {supplier_count} 个，仓库 {warehouse_count} 个，物料 {material_count} 个。',
-        'AI只做导入顺序和清洗检查，不自动上传Excel、不自动写库。',
-    ]
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards,
-        [
-            {'label': '单位', 'url': url_for('unit.unit_list')},
-            {'label': '物料分类', 'url': url_for('category_list')},
-            {'label': '供应商', 'url': url_for('supplier_list')},
-            {'label': '物料档案', 'url': url_for('material_list')},
-            {'label': '导入后体检', 'url': '#', 'prompt': '基础资料修复清单'},
-        ],
-    )
-
-def _ai_role_label(role):
-    return {
-        'admin': '管理员',
-        'warehouse': '仓库',
-        'purchase': '采购',
-        'production': '生产',
-        'sales': '销售',
-        # AI-WMS-FINANCE-ROLE：财务为只读角色，只能看报表/单据/导出，不能做任何录入
-        'finance': '财务',
-        'user': '普通用户',
-    }.get(role or '', role or '未设置')
-
-def _ai_user_permission_response(message, context=None, force=False):
-    if not force and not _ai_is_user_permission_question(message):
-        return None
-    if not _ai_capability_allowed('admin_insights'):
-        return _ai_permission_denied_response('admin_insights')
-
-    now_value = datetime.now()
-    cutoff = now_value - timedelta(days=7)
-    role_rows = db.session.query(User.role, func.count(User.id)).group_by(User.role).all()
-    role_counts = {role or '未设置': count or 0 for role, count in role_rows}
-    active_admin_count = User.query.filter(User.role == 'admin', User.status.notin_(('disabled', 'inactive'))).count()
-    locked_users = User.query.filter(User.locked_until.isnot(None), User.locked_until > now_value).order_by(User.locked_until.desc()).limit(8).all()
-    inactive_users = User.query.filter(User.status.in_(('disabled', 'inactive'))).order_by(User.created_at.desc()).limit(8).all()
-    failed_login_count = LoginLog.query.filter(LoginLog.status == 'failed', LoginLog.login_time >= cutoff).count()
-    failed_user_rows = (
-        db.session.query(LoginLog.username, func.count(LoginLog.id).label('cnt'))
-        .filter(LoginLog.status == 'failed', LoginLog.login_time >= cutoff)
-        .group_by(LoginLog.username)
-        .order_by(func.count(LoginLog.id).desc())
-        .limit(5)
-        .all()
-    )
-
-    cards = []
-    for role in ('admin', 'warehouse', 'purchase', 'production', 'sales', 'finance', 'user'):
-        cards.append({
-            'title': f'{_ai_role_label(role)}账号',
-            'meta': f'{role_counts.get(role, 0)} 个；建议只授予实际需要的最小权限',
-            'url': url_for('user_list', role=role),
-        })
-    for user in locked_users[:4]:
-        cards.append({
-            'title': f'锁定账号 {user.username}',
-            'meta': f'锁定至 {user.locked_until}；角色 {_ai_role_label(user.role)}',
-            'url': url_for('user_list', search=user.username),
-        })
-    for row in failed_user_rows[:4]:
-        cards.append({
-            'title': f'登录失败 {row.username or "-"}',
-            'meta': f'近7天失败 {row.cnt} 次',
-            'url': url_for('user_list', search=row.username or ''),
-        })
-
-    warnings = []
-    if active_admin_count == 0:
-        warnings.append('没有启用管理员账号')
-    if role_counts.get('admin', 0) > 3:
-        warnings.append('管理员账号偏多，建议复核最小权限')
-    if locked_users:
-        warnings.append(f'存在 {len(locked_users)} 个锁定账号')
-    if failed_login_count > 10:
-        warnings.append('近7天登录失败偏多')
-
-    lines = [
-        '**权限账号助手**',
-        f'- 启用管理员：{active_admin_count} 个；近7天登录失败：{failed_login_count} 次；当前锁定账号：{len(locked_users)} 个。',
-        '',
-        '| 角色 | 账号数 | 建议边界 |',
-        '|---|---:|---|',
-        f'| 管理员 | {role_counts.get("admin", 0)} | 用户、系统设置、备份等高风险管理操作，人数要少 |',
-        f'| 仓库 | {role_counts.get("warehouse", 0)} | 物料、仓库、出入库、盘点、调拨、调整 |',
-        f'| 采购 | {role_counts.get("purchase", 0)} | 采购申请、采购订单、采购入库协同 |',
-        f'| 生产 | {role_counts.get("production", 0)} | 生产领料、BOM、委外相关流程 |',
-        f'| 销售 | {role_counts.get("sales", 0)} | 销售出库、客户对账相关流程 |',
-        # AI-WMS-FINANCE-ROLE：财务只读，系统层面已拦截其所有写操作
-        f'| 财务 | {role_counts.get("finance", 0)} | 只读：看报表、查单据、导 Excel，不能录入 |',
-        f'| 普通用户 | {role_counts.get("user", 0)} | 查询和基础使用，避免授予高风险操作 |',
-    ]
-    if locked_users:
-        lines.append('')
-        lines.append('**锁定账号**')
-        for user in locked_users[:5]:
-            lines.append(f'- {user.username}：{_ai_role_label(user.role)}，锁定至 {user.locked_until}')
-    if failed_user_rows:
-        lines.append('')
-        lines.append('**登录失败TOP**')
-        for row in failed_user_rows:
-            lines.append(f'- {row.username or "-"}：{row.cnt} 次')
-    if warnings:
-        lines.append('')
-        lines.append('需要关注：' + '；'.join(warnings) + '。')
-    lines.append('')
-    lines.append('AI只做权限说明和风险定位，不自动启停账号、不重置密码、不调整角色。')
-
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards[:16],
-        [
-            {'label': '用户管理', 'url': url_for('user_list')},
-            {'label': '系统体检', 'url': '#', 'prompt': '系统管理AI体检'},
-            {'label': '系统清单', 'url': '#', 'prompt': '系统管理修复清单'},
-        ],
-    )
-
-def _ai_operation_audit_response(message, context=None, force=False):
-    if not force and not _ai_is_operation_audit_question(message):
-        return None
-    if not _ai_capability_allowed('admin_insights'):
-        return _ai_permission_denied_response('admin_insights')
-
-    now_value = datetime.now()
-    cutoff = now_value - timedelta(days=7)
-    total_count = OperationLog.query.filter(OperationLog.created_at >= cutoff).count()
-    delete_count = OperationLog.query.filter(
-        OperationLog.created_at >= cutoff,
-        OperationLog.operation_type.like('%删除%'),
-    ).count()
-    complete_count = OperationLog.query.filter(
-        OperationLog.created_at >= cutoff,
-        db.or_(
-            OperationLog.operation_type.like('%完成%'),
-            OperationLog.operation_type.like('%审核%'),
-            OperationLog.operation_type.like('%反审%'),
-        ),
-    ).count()
-    backup_count = OperationLog.query.filter(
-        OperationLog.created_at >= cutoff,
-        db.or_(
-            OperationLog.operation_type.like('%备份%'),
-            OperationLog.target_type == 'backup',
-        ),
-    ).count()
-
-    user_rows = (
-        db.session.query(User.username, User.role, func.count(OperationLog.id).label('cnt'))
-        .join(OperationLog, OperationLog.user_id == User.id)
-        .filter(OperationLog.created_at >= cutoff)
-        .group_by(User.id)
-        .order_by(func.count(OperationLog.id).desc())
-        .limit(8)
-        .all()
-    )
-    type_rows = (
-        db.session.query(OperationLog.operation_type, func.count(OperationLog.id).label('cnt'))
-        .filter(OperationLog.created_at >= cutoff)
-        .group_by(OperationLog.operation_type)
-        .order_by(func.count(OperationLog.id).desc())
-        .limit(8)
-        .all()
-    )
-    target_rows = (
-        db.session.query(OperationLog.target_type, func.count(OperationLog.id).label('cnt'))
-        .filter(OperationLog.created_at >= cutoff, OperationLog.target_type.isnot(None), OperationLog.target_type != '')
-        .group_by(OperationLog.target_type)
-        .order_by(func.count(OperationLog.id).desc())
-        .limit(8)
-        .all()
-    )
-    recent_risk_logs = (
-        OperationLog.query.options(joinedload(OperationLog.user))
-        .filter(
-            OperationLog.created_at >= cutoff,
-            db.or_(
-                OperationLog.operation_type.like('%删除%'),
-                OperationLog.operation_type.like('%反审%'),
-                OperationLog.operation_type.like('%恢复%'),
-                OperationLog.operation_type.like('%备份%'),
-            )
-        )
-        .order_by(OperationLog.created_at.desc())
-        .limit(8)
-        .all()
-    )
-
-    cards = [
-        {'title': '近7天操作总览', 'meta': f'操作 {total_count} 次；删除 {delete_count} 次；审核/完成/反审 {complete_count} 次；备份相关 {backup_count} 次', 'url': url_for('operation_audit_page')},
-        {'title': '权限账号助手', 'meta': '结合角色分布、锁定账号和登录失败一起判断操作风险', 'url': '#', 'prompt': '权限账号助手'},
-        {'title': '系统管理修复清单', 'meta': '查看AI配置、备份、登录安全和危险参数待办', 'url': '#', 'prompt': '系统管理修复清单'},
-    ]
-    for row in user_rows[:5]:
-        cards.append({
-            'title': f'活跃用户 {row.username}',
-            'meta': f'{_ai_role_label(row.role)}；近7天操作 {row.cnt} 次',
-            'url': url_for('user_list', search=row.username or ''),
-        })
-    for log in recent_risk_logs[:5]:
-        cards.append({
-            'title': f'{log.operation_type} {log.target_type or ""}'.strip(),
-            'meta': f'{log.created_at}；用户 {log.user.username if log.user else "-"}；{(log.operation_content or "")[:80]}',
-            'url': url_for('operation_audit_page', username=log.user.username if log.user else '', risk='1'),
-        })
-
-    warnings = []
-    if delete_count:
-        warnings.append(f'近7天有 {delete_count} 次删除类操作')
-    if complete_count > 30:
-        warnings.append('审核/完成/反审类操作较多，建议抽查来源单据')
-    if backup_count == 0:
-        warnings.append('近7天没有备份相关操作记录')
-    if total_count == 0:
-        warnings.append('近7天没有操作日志，需确认系统是否正常记录日志')
-
-    lines = [
-        '**操作日志审计助手**',
-        f'- 近7天操作：{total_count} 次；删除类 {delete_count} 次；审核/完成/反审 {complete_count} 次；备份相关 {backup_count} 次。',
-        '',
-    ]
-    if user_rows:
-        lines.append('| 用户 | 角色 | 操作次数 |')
-        lines.append('|---|---|---:|')
-        for row in user_rows[:8]:
-            lines.append(f'| {row.username or "-"} | {_ai_role_label(row.role)} | {row.cnt} |')
-    if type_rows:
-        lines.append('')
-        lines.append('**操作类型TOP**')
-        for row in type_rows[:8]:
-            lines.append(f'- {row.operation_type or "-"}：{row.cnt} 次')
-    if target_rows:
-        lines.append('')
-        lines.append('**对象类型TOP**')
-        for row in target_rows[:8]:
-            lines.append(f'- {row.target_type or "-"}：{row.cnt} 次')
-    if recent_risk_logs:
-        lines.append('')
-        lines.append('**近期风险操作样本**')
-        for log in recent_risk_logs[:6]:
-            lines.append(f'- {log.created_at} {log.user.username if log.user else "-"}：{log.operation_type} / {log.target_type or "-"} / {(log.operation_content or "")[:60]}')
-    if warnings:
-        lines.append('')
-        lines.append('需要关注：' + '；'.join(warnings) + '。')
-    lines.append('')
-    lines.append('AI只做日志审计和风险提示，不自动删除日志、不撤销操作、不修改单据。')
-
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards[:16],
-        [
-            {'label': '操作审计', 'url': url_for('operation_audit_page')},
-            {'label': '权限助手', 'url': '#', 'prompt': '权限账号助手'},
-            {'label': '系统体检', 'url': '#', 'prompt': '系统管理AI体检'},
-            {'label': '用户管理', 'url': url_for('user_list')},
-        ],
-    )
+from ai.analysis.admin_answers import (
+    _ai_role_label,
+    _ai_user_permission_response,
+    _ai_operation_audit_response,
+)
 
 def _ai_product_suggestion_response(message, context=None, force=False):
     if not force and not _ai_is_product_suggestion_question(message):
@@ -12700,14 +9770,7 @@ def _ai_benchmark_roadmap_response(message, context=None, force=False):
         ],
     )
 
-def _ai_task_priority_label(score):
-    if score >= 90:
-        return 'P0'
-    if score >= 75:
-        return 'P1'
-    if score >= 55:
-        return 'P2'
-    return 'P3'
+from ai.task_labels import _ai_task_priority_label
 
 def _ai_task_list_response(message, context=None, force=False):
     if not force and not _ai_is_task_list_question(message):
@@ -13612,12 +10675,7 @@ AI_TOOL_DISPATCHERS = {
 def _ai_dispatch_registered_tool(tool_name, message, context=None):
     return dispatch_registered_tool(tool_name, message, context, AI_TOOL_DISPATCHERS, app.logger)
 
-def _ai_percentile(values, percentile):
-    cleaned = sorted(int(value or 0) for value in values if value is not None)
-    if not cleaned:
-        return 0
-    index = int(round((len(cleaned) - 1) * percentile))
-    return cleaned[max(0, min(index, len(cleaned) - 1))]
+from ai.ops.monitor import _ai_percentile
 
 def _ai_ops_metrics(window_hours=168):
     now_value = datetime.now()
@@ -13689,16 +10747,7 @@ def _resolve_optional_ai_warehouse(raw_warehouse_id=None):
     return Warehouse.query.filter_by(id=wh_id, status='active').first()
 
 
-def _ai_prelaunch_add_check(checks, code, title, status, detail, action_label='', action_url='', severity='medium'):
-    checks.append({
-        'code': code,
-        'title': title,
-        'status': status,
-        'detail': detail,
-        'action_label': action_label,
-        'action_url': action_url,
-        'severity': severity,
-    })
+from ai.ops.launch_acceptance import _ai_prelaunch_add_check
 
 def _ai_registered_backup_files():
     """Use the same registered backup sources and exclusions as backup management."""
@@ -14038,11 +11087,6 @@ def _ai_run_purchase_followup_agent():
     except Exception:
         return _ai_fail_agent_task(task, '采购跟进')
 
-def _ai_handle_draft_check_request(payload):
-    payload = payload or {}
-    context = {'page_url': (payload.get('page_url') or '').strip()}
-    return _ai_draft_check_response('检查当前草稿', context)
-
 def _ai_agent_task_query():
     query = AIAgentTask.query.options(joinedload(AIAgentTask.user))
     if current_user.role != 'admin':
@@ -14157,58 +11201,6 @@ def _ai_document_job_url(job):
 # AI-FEEDBACK-LOOP-001：/ai/feedback_review（AI 反馈待修清单）已迁至
 # routes/ai_feedback.py（A10：新路由不再进 app.py），注册见上方 ai_feedback_bp。
 
-def _ai_confirmation_material_candidates(payload, limit=300):
-    payload = payload or {}
-    rows = payload.get('rows') or []
-    material_ids = {
-        _clean_int(row.get('material_id'))
-        for row in rows
-        if isinstance(row, dict) and _clean_int(row.get('material_id'))
-    }
-    candidates = []
-    seen = set()
-    if material_ids:
-        for material in Material.query.options(joinedload(Material.unit)).filter(Material.id.in_(material_ids)).all():
-            candidates.append(material)
-            seen.add(material.id)
-
-    keywords = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        for key in ('code', 'name', 'spec', 'raw_text', 'raw'):
-            value = str(row.get(key) or '').strip()
-            if value and value not in keywords:
-                keywords.append(value)
-    for keyword in keywords[:20]:
-        if len(candidates) >= limit:
-            break
-        like = f'%{keyword[:80]}%'
-        matches = (
-            Material.query.options(joinedload(Material.unit))
-            .filter(db.or_(Material.code.ilike(like), Material.name.ilike(like), Material.spec.ilike(like)))
-            .order_by(Material.code.asc())
-            .limit(20)
-            .all()
-        )
-        for material in matches:
-            if material.id in seen:
-                continue
-            candidates.append(material)
-            seen.add(material.id)
-            if len(candidates) >= limit:
-                break
-
-    if len(candidates) < min(limit, 50):
-        for material in Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(50).all():
-            if material.id in seen:
-                continue
-            candidates.append(material)
-            seen.add(material.id)
-            if len(candidates) >= limit:
-                break
-    return candidates
-
 def _ai_document_confirm_allowed(doc_type):
     doc_type = (doc_type or '').strip()
     if doc_type == 'sales_out':
@@ -14271,10 +11263,7 @@ def _ai_test_llm_vision(overrides=None):
         app.logger.warning('AI vision test unavailable (%s)', type(exc).__name__)
         return None, '图片识别服务请求失败，请核对配置或服务状态'
 
-def _ai_llm_error_message(response):
-    """Never echo provider messages, credentials, or submitted business text."""
-    from ai.model_errors import public_failure
-    return public_failure(response)
+from ai.model_errors import public_failure as _ai_llm_error_message
 
 
 def _ai_execute_intent(message, intent_payload, context=None):
@@ -14291,45 +11280,7 @@ def _ai_execute_intent(message, intent_payload, context=None):
     identity = _ai_identity_response(message, intent)
     if identity is not None:
         return identity
-    params = intent_payload.get('params') or {}
-    keyword = str(params.get('keyword') or '').strip() or _ai_guess_keyword(message)
-    # 如果 keyword 找不到物料，尝试从消息中提取更完整的候选词（如 60×10）
-    if keyword and not _ai_material_query(keyword, limit=1):
-        candidates = _ai_extract_material_candidates(message)
-        for candidate in candidates:
-            if _ai_material_query(candidate, limit=1):
-                keyword = candidate
-                break
-    # 处理 × 和 * 的规格匹配
-    if '×' in keyword:
-        alt_keyword = keyword.replace('×', '*')
-        if _ai_material_query(alt_keyword, limit=1):
-            keyword = alt_keyword
-    # BUG-2026-10-07-006：LLM 未填 warehouse 时，用规则从消息里识别仓库。
-    # 策略：遍历 active 仓库，消息里包含仓库名/编码（可加「仓/仓库」后缀）即识别。
-    if not str(params.get('warehouse') or '').strip() and intent in {'query_material', 'stock_transactions', 'stock_alerts'}:
-        msg_compact = (message or '').replace(' ', '')
-        matched_wh = None
-        matched_alias = ''
-        for wh in get_active_warehouses():
-            aliases = [wh.name, wh.code]
-            # 也接受「X仓」「X仓库」「X库房」的扩展形式
-            aliases.extend([f'{wh.name}仓', f'{wh.name}仓库', f'{wh.name}库房'])
-            for alias in aliases:
-                if alias and len(alias) >= 2 and alias in msg_compact:
-                    # 取最长匹配（避免「铜排仓」优先于「铜排」）
-                    if not matched_wh or len(alias) > len(matched_alias):
-                        matched_wh = wh
-                        matched_alias = alias
-        if matched_wh:
-            params['warehouse'] = matched_wh.name
-            # 把消息里匹配到的仓库部分剔除，看剩下还有没有其他物料关键词
-            cleaned = msg_compact.replace(matched_alias, ' ', 1)
-            cleaned_kw = _ai_guess_keyword(cleaned)
-            if not cleaned_kw or not _ai_material_query(cleaned_kw, limit=1):
-                keyword = ''
-            else:
-                keyword = cleaned_kw
+    params, keyword = _ai_intent_material_params(message, intent, intent_payload)
     context = context or {}
 
     supplier_profile_response = _ai_supplier_profile_response(message, context)
@@ -14620,22 +11571,6 @@ def _ai_execute_intent(message, intent_payload, context=None):
 
     return None
 
-def _ai_should_try_general_chat(message):
-    compact = (message or '').strip().replace(' ', '').lower()
-    if not compact:
-        return False
-    if _ai_is_stage4_deep_analysis_question(message):
-        return False
-    business_words = (
-        '库存', '物料', '单号', '单据', '入库', '出库', '领料', '采购', '盘点', '调拨', '待办', '待处理',
-        '异常', '预警', '流水', '生成', '创建', '新增', '审核', '客户', '供应商', '仓库', '库位',
-        '扫码', '手机', 'app', '条码',
-        '缺料', '缺货', '没货', '没有了', '没了', '断货', '用完了', '没有库存',
-    )
-    if any(word in compact for word in business_words):
-        return False
-    return True
-
 def _ai_should_try_business_chat(message):
     compact = (message or '').strip().replace(' ', '').lower()
     if not compact or not _ai_llm_configured():
@@ -14659,13 +11594,6 @@ def _ai_should_try_business_chat(message):
         '仓库', '库位', '供应商', '客户', '扫码', '条码', '单据', '审核',
     )
     return any(word in compact for word in advice_words) and any(word in compact for word in business_words)
-
-def _ai_strip_general_chat_marker(message):
-    text = (message or '').strip()
-    for marker in ('问大模型', '问GPT', '问gpt', 'GPT回答', 'gpt回答', 'GPT聊', 'gpt聊', 'AI聊天', 'ai聊天', '大模型回答', '通用聊天'):
-        if text.startswith(marker):
-            return text[len(marker):].lstrip('：: ，,')
-    return text
 
 def _ai_handle_warehouse_assistant_request(payload):
     payload = payload or {}
@@ -14731,23 +11659,6 @@ def _ai_handle_warehouse_assistant_request(payload):
                     return _ai_json_response(public_ocr_error_message(doc_vision_error))
             # 判断提取结果是否有效单据：至少要有实际业务字段（物料/供应商/单号/数量等）
             # 避免把普通产品照片误判为 label 类型单据
-            def _is_valid_document_extract(doc):
-                if not doc or not isinstance(doc, dict):
-                    return False
-                doc_type = str(doc.get('document_type') or '').strip().lower()
-                # label/other 类型且没有实际业务字段 → 不是有效单据
-                if doc_type in ('label', 'other', ''):
-                    has_business_fields = any([
-                        doc.get('supplier'), doc.get('order_no'), doc.get('items'),
-                        doc.get('materials'), doc.get('warehouse'), doc.get('quantity'),
-                    ])
-                    if not has_business_fields:
-                        return False
-                # items 为空或只有空对象 → 不是有效单据
-                items = doc.get('items') or []
-                if not items:
-                    return False
-                return True
             if extracted_doc and _is_valid_document_extract(extracted_doc):
                 structured_response = _ai_create_draft_from_extracted(extracted_doc, source='vision', context=context)
                 if structured_response:
@@ -15111,21 +12022,10 @@ def _ai_handle_chat_stream_request(payload):
         return jsonify({'status': 'error', 'msg': 'AI大模型未配置，请到系统设置配置接口地址、模型和API Key'}), 503
 
     # 构建多轮上下文：系统提示 + 历史 + 当前问题
-    system_prompt = (
-        # BUG-2026-08-12-003：统一提示词红线作为基础约束，再拼接页面上下文
-        get_prompt_spec().system_prompt +
-        '你是仓库管理系统里的AI业务顾问，不是通用闲聊机器人。'
-        '系统模块包括：物料档案、仓库/库位、供应商/客户、采购申请、采购订单、采购入库、领料/出库、盘点、调拨、调整、BOM、委外、库存查询、库存预警、报表、手机扫码。'
-        '回答仓库相关问题时，先判断具体业务场景，再给可执行步骤；尽量引用系统里的页面入口名称，例如库存查询、物料档案、采购申请、采购订单、入库列表、领料列表、盘点列表、库存调整、待处理中心。'
-        '涉及真实库存、单据、金额、客户、供应商、审核状态等系统数据时，不要编造；应建议用户到系统查询，或说明需要通过后台工具查询真实数据。'
-        '不要泛泛回答“先维护基础资料、再做采购申请”，除非用户明确问基础资料或系统总体使用流程。'
-        '如果用户问异常处理，要先给排查顺序，再给按原因处理的分支；如果用户问操作流程，要指出保存/完成/审核哪个步骤才影响库存。'
-        '回答要简洁直接，像仓库主管给操作建议，优先控制在 200 字以内。支持 Markdown 格式输出，可以使用列表、表格、加粗等。'
-    )
-    messages = [{'role': 'system', 'content': system_prompt}]
-    messages.extend(request.environ.get('wms.ai.question_turns', []))
+    base_prompt = get_prompt_spec().system_prompt
+    question_turns = request.environ.get('wms.ai.question_turns', [])
     chat_message = _ai_strip_general_chat_marker(message)
-    messages.append({'role': 'user', 'content': chat_message})
+    messages = _ai_stream_messages(base_prompt, question_turns, chat_message)
 
     payload_body = {
         'model': _ai_llm_model(purpose='text'),
@@ -15807,24 +12707,7 @@ def run_due_wechat_share_jobs():
             db.session.rollback()
             app.logger.exception('微信分享定时任务失败: config_id=%s', config.id)
 
-def _share_order_labels(order, module_key):
-    '''Match the original document heading and party across PDF and image output.'''
-    business_type = getattr(order, 'business_type', None)
-    if module_key == 'in_order':
-        title = _in_order_print_title(order) if business_type else '入库单'
-        if business_type in ('产品入库', '销售退货入库', '其他入库'):
-            label = '退货客户' if business_type == '销售退货入库' else '客户'
-            customer = getattr(order, 'customer', None)
-            party = getattr(customer, 'name', customer)
-        else:
-            label = '供应商'
-            party = getattr(getattr(order, 'supplier', None), 'name', None)
-        return title, '入库明细', label, party or '-', '入库日期'
-
-    title = _out_order_title(business_type)
-    action = '领料' if title == '领料单' else '出库'
-    party = order.customer or getattr(getattr(order, 'department', None), 'name', None)
-    return title, action + '明细', _out_order_party_label(business_type), party or '-', action + '日期'
+from services.document_share_queries import _share_order_labels, _load_share_order
 
 
 def _build_order_share_pdf(order, module_key):
@@ -15836,21 +12719,6 @@ def _build_order_share_image(order, module_key):
     return _render_order_image(order, module_key, order_labels=_share_order_labels,
                                price_dimension_enabled=price_dimension_enabled, _share_image_font=_share_image_font)
 
-
-def _load_share_order(module_key, id):
-    if module_key == 'in_order':
-        return InOrder.query.options(
-            joinedload(InOrder.supplier),
-            joinedload(InOrder.operator),
-            selectinload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit)
-        ).get_or_404(id)
-    if module_key == 'out_order':
-        return OutOrder.query.options(
-            joinedload(OutOrder.department),
-            joinedload(OutOrder.operator),
-            selectinload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit)
-        ).get_or_404(id)
-    abort(404)
 
 def _wechat_helper_authorized():
     expected = str(app.config.get('WECHAT_HELPER_TOKEN') or '').strip()
@@ -16638,13 +13506,10 @@ from services.purchase_execution import _purchase_completed_receipts_subquery
 from services.purchase_order_execution_report import (
     _PURCHASE_EXECUTION_SORT_MAP,
     _build_material_purchase_report as _service_build_material_purchase_report,
-    _build_material_purchase_summary_report as _service_build_material_purchase_summary_report,
     _build_purchase_order_execution_report as _service_build_purchase_order_execution_report,
-    _build_purchase_price_analysis_report as _service_build_purchase_price_analysis_report,
     _build_purchase_price_report as _service_build_purchase_price_report,
     _build_purchase_summary_row,
     _build_supplier_purchase_report as _service_build_supplier_purchase_report,
-    _build_supplier_purchase_summary_report as _service_build_supplier_purchase_summary_report,
     _collect_purchase_order_execution_rows as _service_collect_purchase_order_execution_rows,
     _purchase_commitment_posted,
     _purchase_execution_row,
@@ -16655,19 +13520,6 @@ from services.purchase_order_execution_report import (
 def _collect_purchase_order_execution_rows(filters):
     return _service_collect_purchase_order_execution_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
-
-def _build_supplier_purchase_summary_report(filters, exec_rows=None):
-    return _service_build_supplier_purchase_summary_report(
-        filters, exec_rows=exec_rows, row_limit=REPORT_ROW_LIMIT
-    )
-
-
-def _build_material_purchase_summary_report(filters):
-    return _service_build_material_purchase_summary_report(filters, row_limit=REPORT_ROW_LIMIT)
-
-
-def _build_purchase_price_analysis_report(filters):
-    return _service_build_purchase_price_analysis_report(filters, row_limit=REPORT_ROW_LIMIT)
 
 def _build_inventory_report(filters):
     return _service_build_inventory_report(
@@ -16690,22 +13542,12 @@ def _build_purchase_in_detail_report(filters):
 from services.supplier_reconciliation_report import (
     _build_actual_purchase_in_by_material_report as _build_actual_purchase_in_by_material_report_service,
     _build_actual_purchase_in_by_supplier_report as _build_actual_purchase_in_by_supplier_report_service,
-    _build_actual_purchase_in_report as _build_actual_purchase_in_report_service,
     _build_supplier_reconciliation_report as _build_supplier_reconciliation_report_service,
-    _purchase_statement_lines as _purchase_statement_lines_service,
 )
-
-
-def _purchase_statement_lines(filters):
-    return _purchase_statement_lines_service(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_supplier_reconciliation_report(filters):
     return _build_supplier_reconciliation_report_service(filters, row_limit=REPORT_ROW_LIMIT)
-
-
-def _build_actual_purchase_in_report(filters, group_by):
-    return _build_actual_purchase_in_report_service(filters, group_by, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_actual_purchase_in_by_supplier_report(filters):
@@ -16732,14 +13574,9 @@ def _build_customer_reconciliation_report(filters):
 
 
 from services.all_outbound_report import (
-    _all_outbound_rows as _all_outbound_rows_service,
     _append_all_outbound_row,
     _build_all_outbound_detail_report as _build_all_outbound_detail_report_service,
 )
-
-
-def _all_outbound_rows(filters):
-    return _all_outbound_rows_service(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_all_outbound_detail_report(filters):
@@ -16813,12 +13650,7 @@ from services.subcontract_report import (
 
 from services.subcontract_fee_report import (
     _build_subcontract_fee_reconciliation_report as _service_build_subcontract_fee_reconciliation_report,
-    _subcontract_fee_rows as _service_subcontract_fee_rows,
 )
-
-
-def _subcontract_fee_rows(filters):
-    return _service_subcontract_fee_rows(filters, row_limit=REPORT_ROW_LIMIT)
 
 
 def _build_subcontract_fee_reconciliation_report(filters):

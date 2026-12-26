@@ -280,6 +280,13 @@ def main() -> int:
     message_extraction = read_text("app/ai/documents/message_extraction.py")
     opening_lines = read_text("app/services/opening_lines.py")
     job_routes = read_text("app/routes/ai_document_jobs.py")
+    confirmation_payloads = read_text("app/ai/documents/confirmation_payloads.py")
+    payload_functions = {n.name for n in ast.parse(confirmation_payloads).body if isinstance(n, ast.FunctionDef)}
+    payload_imports = {
+        a.name for n in ast.parse(app_py).body
+        if isinstance(n, ast.ImportFrom) and n.module == "ai.documents.confirmation_payloads"
+        for a in n.names if (a.asname or a.name) == a.name
+    }
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
     confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
@@ -549,15 +556,18 @@ def main() -> int:
         "新增用户和重置密码必须复用 validate_password_strength()",
     ))
 
+    admin_answers = read_text('app/ai/analysis/admin_answers.py')
     checks.append((
         'AI-AUTH-001',
         'AI_CAPABILITY_ROLES' in app_py
+        and 'from ai.read_answers import can_query as _ai_capability_allowed' in admin_answers
+        and "app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)" in app_py
         and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(app_py, '_ai_create_out_order_draft')
         and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(app_py, '_ai_create_in_order_draft')
         and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(app_py, '_ai_create_purchase_request_draft_response')
         and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(app_py, '_ai_purchase_order_receive_response')
-        and '_ai_capability_allowed(\'admin_insights\')' in function_body(app_py, '_ai_user_permission_response')
-        and '_ai_capability_allowed(\'admin_insights\')' in function_body(app_py, '_ai_operation_audit_response')
+        and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_user_permission_response')
+        and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_operation_audit_response')
         and '_ai_capability_allowed(capability)' in function_body(app_py, '_ai_create_draft_from_extracted')
         and '_ai_capability_allowed(capability)' in function_body(app_py, '_ai_document_confirm_allowed'),
         'AI 草稿、敏感分析和文档确认必须通过统一能力权限矩阵校验',
@@ -1005,13 +1015,19 @@ def main() -> int:
         and "return handle_warehouse_assistant(payload)" in ai_routes_py
         and "def handle_warehouse_assistant(payload)" in ai_handlers_py
         and "return warehouse_assistant_request(payload or {})" in ai_handlers_py
-        and "'_ai_handle_warehouse_assistant_request'" in ai_legacy_py
+        and "current_app.extensions['wms_assistant'].assistant(payload)" in ai_legacy_py
+        and "assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)" in app_py
         and "_ai_normalize_image_attachments" in warehouse_handler_body
         and "_ai_dispatch_registered_tool('warehouse_insights', augmented_message, context)" in warehouse_handler_body,
         'AI warehouse assistant route must be a Blueprint shell backed by the extracted handler',
     ))
 
     chat_stream_handler_body = function_body(app_py, '_ai_handle_chat_stream_request')
+    stream_imports = {
+        alias.name for node in ast.parse(app_py).body
+        if isinstance(node, ast.ImportFrom) and node.module == 'ai.streaming' and not node.level
+        for alias in node.names if (alias.asname or alias.name) == alias.name
+    }
     checks.append((
         'AI-CHAT-STREAM-ROUTE-SHELL-001',
         "def api_ai_chat_stream" not in app_py
@@ -1019,8 +1035,10 @@ def main() -> int:
         and "return handle_chat_stream(payload)" in ai_routes_py
         and "def handle_chat_stream(payload)" in ai_handlers_py
         and "return chat_stream_request(payload or {})" in ai_handlers_py
-        and "'_ai_handle_chat_stream_request'" in ai_legacy_py
-        and "from ai.streaming import sse_event, stream_response_payload" in app_py
+        and "current_app.extensions['wms_assistant'].stream(payload)" in ai_legacy_py
+        and "stream=lambda payload: _ai_handle_chat_stream_request(payload)" in app_py
+        and {'sse_event', 'stream_response_payload', '_ai_stream_messages'} <= stream_imports
+        and "_ai_stream_messages(base_prompt, question_turns, chat_message)" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, cards, actions)" in chat_stream_handler_body
         and "yield f'data: {json.dumps({\"type\"" not in chat_stream_handler_body
@@ -1183,7 +1201,11 @@ def main() -> int:
         and "def _ai_record_document_attempt" in app_py
         and "def _ai_update_document_job" in app_py
         and "def _ai_mark_document_job_draft_created" in app_py
-        and "def _ai_document_job_confirmation_payload" in app_py
+        and "def _ai_document_job_confirmation_payload" in confirmation_payloads
+        and {"_ai_document_job_confirmation_payload", "_ai_confirmation_payload", "_ai_context_purchase_order_id"}
+        <= payload_functions & payload_imports
+        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload" in app_py
+        and "_ai_document_job_confirmation_payload(job)" in job_routes
         and "_ai_record_document_job(" in function_body(app_py, '_ai_create_draft_from_extracted')
         and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')
         and 'ai_document_jobs.html' in job_routes

@@ -8,9 +8,9 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import select
 
 from db import db
-from models import BOM, BOMItem, Material
+from models import AdjustmentOrder, AdjustmentOrderItem, BOM, BOMItem, InventoryCheck, InventoryCheckItem, Material
 from services.material_lookup import _material_dedupe_key
-from utils import format_quantity
+from utils import format_quantity, round_to_2_decimals
 
 PREVIEW_MAX_AGE = 300
 
@@ -214,3 +214,48 @@ def require_merge_preview(token, target_id, source_id, keep_alias, identity_conf
     fresh = material_merge_preview(target_id, source_id, allow_identity_difference=identity_confirmed)
     if claim.get('fingerprint') != _fingerprint(fresh):
         raise MergePreviewChanged(message)
+
+
+def _check_shared_inventory_documents(target, source):
+    shared_checks = (
+        db.session.query(InventoryCheck.check_no)
+        .join(InventoryCheckItem, InventoryCheckItem.inventory_check_id == InventoryCheck.id)
+        .filter(InventoryCheckItem.material_id.in_((target.id, source.id)))
+        .group_by(InventoryCheck.id, InventoryCheck.check_no)
+        .having(db.func.count(db.distinct(InventoryCheckItem.material_id)) > 1)
+        .limit(5)
+        .all()
+    )
+    if shared_checks:
+        nos = '、'.join(row[0] for row in shared_checks if row[0])
+        raise ValueError(
+            f'两个物料同时存在于同一张盘点单（{nos}），直接合并会导致盘点账面与差异失真；请先处理相关盘点单后再合并'
+        )
+    shared_adjustments = (
+        db.session.query(AdjustmentOrder.adjustment_no)
+        .join(AdjustmentOrderItem, AdjustmentOrderItem.adjustment_order_id == AdjustmentOrder.id)
+        .filter(
+            AdjustmentOrder.status == 'pending',
+            AdjustmentOrderItem.material_id.in_((target.id, source.id)),
+        )
+        .group_by(AdjustmentOrder.id, AdjustmentOrder.adjustment_no)
+        .having(db.func.count(db.distinct(AdjustmentOrderItem.material_id)) > 1)
+        .limit(5)
+        .all()
+    )
+    if shared_adjustments:
+        nos = '、'.join(row[0] for row in shared_adjustments if row[0])
+        raise ValueError(
+            f'两个物料同时存在于同一张待审库存调整单（{nos}），直接合并会导致调整校验失败；请先完成或撤回相关草稿后再合并'
+        )
+
+
+def _merged_opening_values(dup, row):
+    from decimal import Decimal, ROUND_HALF_UP
+    new_qty = float((
+        Decimal(str(dup.quantity or 0)) + Decimal(str(row.quantity or 0))
+    ).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
+    new_amt = round_to_2_decimals((dup.amount or 0) + (row.amount or 0))
+    new_price = (round_to_2_decimals(new_amt / new_qty) if new_qty > 0
+                 else round_to_2_decimals(dup.price or row.price or 0))
+    return new_qty, new_amt, new_price

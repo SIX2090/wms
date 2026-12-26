@@ -456,7 +456,7 @@ def test_post_preserves_legacy_and_astra_overrides(monkeypatch):
 @pytest.mark.parametrize('message,effort', [('你好', 'low'), ('分析 BOM 缺料', 'high'),
                                              ('为什么库存异常', 'high'), ('请查库存', 'low')])
 def test__ai_chat_effort(message, effort):
-    assert extracted_app_function('_ai_chat_effort', {})(message) == effort
+    assert extracted_app_function('_ai_chat_effort', {}, 'app/ai/model_requests.py')(message) == effort
 
 
 def test_text_and_vision_model_inherit_configured_default():

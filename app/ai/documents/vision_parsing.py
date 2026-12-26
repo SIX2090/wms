@@ -86,3 +86,22 @@ def _ai_material_alias_key(value):
     value = (value or '').strip().lower()
     value = re.sub(r'[\s\-_/#:：，,;；]+', '', value)
     return value[:120]
+
+
+def _is_valid_document_extract(doc):
+    if not doc or not isinstance(doc, dict):
+        return False
+    doc_type = str(doc.get('document_type') or '').strip().lower()
+    # label/other 类型且没有实际业务字段 → 不是有效单据
+    if doc_type in ('label', 'other', ''):
+        has_business_fields = any([
+            doc.get('supplier'), doc.get('order_no'), doc.get('items'),
+            doc.get('materials'), doc.get('warehouse'), doc.get('quantity'),
+        ])
+        if not has_business_fields:
+            return False
+    # items 为空或只有空对象 → 不是有效单据
+    items = doc.get('items') or []
+    if not items:
+        return False
+    return True

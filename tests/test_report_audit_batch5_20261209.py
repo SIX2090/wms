@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import ast
 import os
 import sys
 from datetime import date, datetime, timedelta
@@ -279,8 +280,20 @@ def test_batch5_source_and_template_contracts():
     so_list_tpl = (ROOT / 'app/templates/sales_outbound_list.html').read_text(encoding='utf-8')
 
     # 4 套补货与 3 套健康度统一复用底层服务，不再在 API 中重写裸 Material.stock > 0 漏缺货
-    assert 'def _ai_net_consumption_by_material(' in app_src
-    assert 'def _ai_sales_committed_qty_by_material(' in app_src
+    consumption_src = (ROOT / 'app/ai/analysis/consumption.py').read_text(encoding='utf-8')
+    functions = {n.name for n in ast.parse(consumption_src).body if isinstance(n, ast.FunctionDef)}
+    imports = {
+        a.name for n in ast.parse(app_src).body
+        if isinstance(n, ast.ImportFrom) and n.module == 'ai.analysis.consumption'
+        for a in n.names if (a.asname or a.name) == a.name
+    }
+    assert {
+        '_ai_warehouse_txn_filter', '_ai_net_consumption_by_material',
+        '_ai_recent_inbound_material_ids', '_ai_sales_committed_qty_by_material',
+    } <= functions & imports
+    assert 'def _ai_net_consumption_by_material(' in consumption_src
+    assert 'def _ai_sales_committed_qty_by_material(' in consumption_src
+    assert 'Material.query.filter(Material.stock > 0)' not in consumption_src
     assert 'def _ai_pending_request_qty_by_material(' in app_src
     assert 'Material.query.filter(Material.stock > 0)' not in app_src
     assert 'str(message or \'\')[:6000]' in app_src

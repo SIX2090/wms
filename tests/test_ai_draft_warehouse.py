@@ -16,6 +16,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import app as wms  # noqa: E402
+from ai.documents import warehouse_match  # noqa: E402
 
 
 class FakeWarehouse:
@@ -44,6 +45,7 @@ def _install(monkeypatch, items):
         query = FakeQuery(items)
 
     monkeypatch.setattr(wms, 'Warehouse', QueryWarehouse)
+    monkeypatch.setattr(warehouse_match, 'Warehouse', QueryWarehouse)
 
 
 @pytest.fixture()

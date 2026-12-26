@@ -9,17 +9,30 @@ import os
 import re
 import sqlite3
 
+from legacy_stock_tables import (
+    _backfill_opening_stock_docs,
+    _create_opening_stock_doc_table,
+    _location_inventory_rebuild_table,
+    _opening_stock_legacy_unique_index,
+    _opening_stock_rebuild_table,
+)
+
+_resolve_sqlite_db_path = None
+_migration_warning = None
+
+
+def configure_legacy_migration(*, resolve_path, warn):
+    """只在应用装配时绑定。不能预取路径，导入期间也不能打开数据库。"""
+    global _resolve_sqlite_db_path, _migration_warning
+    if not callable(resolve_path) or not callable(warn):
+        raise TypeError('历史迁移必须绑定数据库路径与告警回调')
+    _resolve_sqlite_db_path, _migration_warning = resolve_path, warn
+
 
 def auto_migrate_database():
     """自动迁移数据库，添加缺失的字段"""
-    # 每次读取当前入口的依赖，避免缓存前一次调用的库路径解析器。
-    # 直接启动时入口为 __main__，不得重新导入 app 执行第二次初始化。
-    deps = globals()
-    if '_resolve_sqlite_db_path' not in deps:
-        import sys
-        entry = sys.modules.get('app') or sys.modules['__main__']
-        deps = vars(entry)
-    _resolve_sqlite_db_path = deps['_resolve_sqlite_db_path']
+    if _resolve_sqlite_db_path is None:
+        raise RuntimeError('未装配历史迁移的数据库路径')
     conn = None
     try:
         # 优先使用 Flask config 中的数据库路径，避免与 SQLAlchemy 实际使用的数据库不一致
@@ -28,13 +41,6 @@ def auto_migrate_database():
             return
         if not os.path.exists(db_path):
             return
-
-        app = deps['app']
-        _create_opening_stock_doc_table = deps['_create_opening_stock_doc_table']
-        _backfill_opening_stock_docs = deps['_backfill_opening_stock_docs']
-        _opening_stock_legacy_unique_index = deps['_opening_stock_legacy_unique_index']
-        _opening_stock_rebuild_table = deps['_opening_stock_rebuild_table']
-        _location_inventory_rebuild_table = deps['_location_inventory_rebuild_table']
 
         import sqlite3
         conn = sqlite3.connect(db_path, timeout=60)
@@ -85,7 +91,7 @@ def auto_migrate_database():
                 cursor.execute(_ddl)
                 modified = True
             except Exception as _idx_exc:
-                app.logger.warning('[DB] 索引创建失败（已跳过，不影响启动）: %s' % _idx_exc)
+                _migration_warning('[DB] 索引创建失败（已跳过，不影响启动）: %s' % _idx_exc)
 
         # ===== ARCH-OS-DOC-01（2026-09-15）：期初库存多单据化迁移（幂等） =====
         # 需求：期初库存要能"做几张单"（多仓库/多物料/多仓管），导入的单据要能改日期，
