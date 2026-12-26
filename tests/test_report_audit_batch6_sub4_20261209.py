@@ -292,7 +292,13 @@ def test_sub4_source_wiring_rbac_print_and_android_contracts():
     assert 'private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)' in inout_vm
     assert 'price_dimension_enabled' in rpt_models and 'val amount: Double? = null' in rpt_models
     assert 'from services.stock_report_flow import is_inbound_transaction' not in app_src
-    assert 'from services.stock_report_flow import is_opening_transaction, stock_report_flow' in app_src
+    assert 'from services.ledger_report import' in app_src
+    assert '_collect_ledger_rows as _service_collect_ledger_rows' in app_src
+    assert 'return _service_collect_ledger_rows(filters, row_limit=LEDGER_ROW_LIMIT)' in app_src
+    ledger_src = _func_source(APP_DIR / 'services' / 'ledger_report.py', '_collect_ledger_rows')
+    assert 'from services.stock_report_flow import is_inbound_transaction' not in ledger_src
+    assert 'from services.stock_report_flow import is_opening_transaction, stock_report_flow' in ledger_src
+    assert 'stock_report_flow(transaction, original_document_known=transaction.id in dates)' in ledger_src
 
 
 # ==============================================================================

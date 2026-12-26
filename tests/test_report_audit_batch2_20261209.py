@@ -301,12 +301,19 @@ def test_batch2_templates_dashboard_and_summary_contracts():
 
     app_src = _read_text('app/app.py')
     assert "from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES" in app_src
-    assert "'warehouse_monthly', 'material_movement'" in app_src
-    assert "raw_business_type in ('all', 'requisition')" in app_src
+    request_src = _read_text('app/services/report_request.py')
+    assert 'from services.report_request import' in app_src
+    assert '_build_report_filters as _service_build_report_filters' in app_src
+    assert 'return _service_build_report_filters(' in app_src
+    assert "'warehouse_monthly', 'material_movement'" in request_src
+    assert "raw_business_type in ('all', 'requisition')" in request_src
     out_src = _read_text('app/services/out_detail_report.py')
     assert 'from services.out_detail_report import' in app_src
     assert "if out_business_type and out_business_type not in ('all', 'requisition'):" in out_src
-    assert "abs(_safe_float(quantity)) >= STOCK_COMPARE_EPSILON" in app_src
+    dashboard_src = _read_text('app/services/report_dashboard.py')
+    assert 'from services.report_dashboard import build_report_dashboard_context' in app_src
+    assert "abs(_safe_float(quantity)) >= STOCK_COMPARE_EPSILON" in dashboard_src
+    assert "'Uncategorized'" not in dashboard_src
     assert "'Uncategorized'" not in app_src
     summary_src = _read_text('app/services/in_out_summary_report.py')
     assert 'from services.in_out_summary_report import' in app_src
