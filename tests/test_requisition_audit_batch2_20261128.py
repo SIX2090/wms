@@ -350,7 +350,7 @@ def test_p1_4_out_order_add_backend_auto_push_and_print_excel():
 
 def test_p1_5_ai_anomaly_warehouse_net_avg_and_completed_status():
     """P1-5: _ai_analyze_out_order_anomalies scopes 30-day avg by warehouse+materials net of revert_out and handles completed orders."""
-    _, ai_body = _get_func(APP_PY, "_ai_analyze_out_order_anomalies")
+    _, ai_body = _get_func(APP_PY.parent / "ai/analysis/inventory_health.py", "_ai_analyze_out_order_anomalies")
     assert "StockTransaction.transaction_type.in_(('out', 'revert_out'))" in ai_body
     assert "StockTransaction.material_id.in_(item_material_ids)" in ai_body
     assert "StockTransaction.warehouse_id == wh_obj.id" in ai_body

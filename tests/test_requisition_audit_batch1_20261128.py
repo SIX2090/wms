@@ -205,7 +205,7 @@ def test_p0_6_price_dimension_enabled_across_reports_prints_detail_ai():
     assert "summary.pop('amount', None)" in paged_body
     _, payload_body = _get_func(APP_PY, "_build_report_payload")
     assert "report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES" in payload_body
-    _, ai_body = _get_func(APP_PY, "_ai_analyze_out_order_anomalies")
+    _, ai_body = _get_func(APP_PY.parent / "ai/analysis/inventory_health.py", "_ai_analyze_out_order_anomalies")
     assert "if price_dimension_enabled() and std_price > 0" in ai_body
 
     rv_html = REPORT_VIEW_HTML.read_text(encoding="utf-8")
