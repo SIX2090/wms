@@ -1667,6 +1667,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             form: 'addForm',
             bodyId: 'materialTableBody',
             readonly: !!document.querySelector('#addForm fieldset[disabled]'),
+            batchRestore: true,
             createRow: addNewRow,
             renumberRows: renumberRows,
             recalcRow: (row) => calcAmount(row),

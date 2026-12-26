@@ -404,7 +404,7 @@ document.querySelectorAll('.complete-btn').forEach(function(button) {
             .then(data => {
                 if (data.status === 'success') {
                     showToast(data.msg || '操作成功', 'success');
-                    setTimeout(() => {
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => {
                         window.location.href = continueUrl;
                     }, 500);
                 } else {
@@ -425,7 +425,7 @@ document.querySelectorAll('.revert-btn').forEach(function(button) {
             .then(data => {
                 if (data.status === 'success') {
                     showToast(data.msg || '反提交成功', 'success');
-                    setTimeout(() => location.reload(), 500);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 500);
                 } else {
                     showToast(data.msg || '操作失败', 'danger');
                 }
@@ -447,7 +447,7 @@ document.querySelectorAll('.delete-btn').forEach(function(button) {
             .then(data => {
                 if (data.status === 'success') {
                     showToast(data.msg || '删除成功', 'success');
-                    setTimeout(() => location.reload(), 500);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => location.reload(), 500);
                 } else {
                     showToast(data.msg || '删除失败', 'danger');
                 }
@@ -470,7 +470,7 @@ document.querySelectorAll('.return-draft-btn').forEach(function(button) {
             .then(data => {
                 if (data.status === 'success') {
                     showToast(data.msg || '已生成生产退料入库草稿', 'success');
-                    setTimeout(() => { window.location.href = data.redirect_url || ('/in_order/' + data.id); }, 400);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(() => { window.location.href = data.redirect_url || ('/in_order/' + data.id); }, 400);
                 } else {
                     showToast(data.msg || '生成退料草稿失败', 'danger');
                     button.disabled = false;

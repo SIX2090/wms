@@ -216,7 +216,7 @@ document.querySelectorAll('.completeBtn').forEach(function(btn) {
             const res = await (reqOpts ? WMS.api.postRaw('/adjustment/' + id + '/complete', undefined, reqOpts) : WMS.api.postRaw('/adjustment/' + id + '/complete'));
             if (res.status === 'success') {
                 showToast(res.msg || '调整完成', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 navigating = true;
             } else {
                 showToast(res.msg || '操作失败', 'danger', 3600);
@@ -247,7 +247,7 @@ document.querySelectorAll('.delBtn').forEach(function(btn) {
             const res = await WMS.api.postRaw('/adjustment/' + id + '/delete');
             if (res.status === 'success') {
                 showToast('删除成功', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 navigating = true;
             } else {
                 showToast(res.msg || '删除失败', 'danger', 3600);
@@ -278,7 +278,7 @@ document.querySelectorAll('.revertBtn').forEach(function(btn) {
             const res = await WMS.api.postRaw('/adjustment/' + id + '/revert');
             if (res.status === 'success') {
                 showToast(res.msg || '反提交成功', 'success');
-                setTimeout(function(){ location.reload(); }, 650);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
                 navigating = true;
             } else {
                 showToast(res.msg || '反提交失败', 'danger', 3600);
@@ -311,7 +311,7 @@ async function batchAdjustmentDelete() {
         const res = await WMS.api.postRaw('/adjustment/batch_delete', {ids: ids});
         if (res.status === 'success') {
             showToast(res.msg || '删除成功', 'success');
-            setTimeout(function(){ location.reload(); }, 650);
+            (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 650);
             navigating = true;
         } else {
             showToast(res.msg || '删除失败', 'danger', 5000);
@@ -352,7 +352,7 @@ async function submitDocumentImport(formId, fileId) {
                     }).then(function() { location.reload(); });
                 }
                 showToast(res.msg || '导入成功', 'success', 3600);
-                setTimeout(function(){ location.reload(); }, 900);
+                (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
             } else {
                 showToast(res.msg || '导入失败', 'danger', 5000);
             }
@@ -370,7 +370,7 @@ async function submitDocumentImport(formId, fileId) {
                 if (confirmedData && confirmedData.status === 'success') {
                     refreshing = true;
                     showToast(confirmedData.msg || '导入成功', 'success', 3600);
-                    setTimeout(function(){ location.reload(); }, 900);
+                    (globalThis.WmsSheet?.timeout || setTimeout)(function(){ location.reload(); }, 900);
                 } else {
                     showToast((confirmedData && confirmedData.msg) || '导入失败', 'danger', 5000);
                 }

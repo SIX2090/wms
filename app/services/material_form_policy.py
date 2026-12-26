@@ -7,7 +7,7 @@ from flask import request
 
 
 SHARED_SCRIPT_HASHES = (
-    'HDLL8wW1x/YPB23r0p3OQp3V4bDrTWj4BlEpOsDt+U0=',
+    'Gg9JoX6M18tWr18PlDUCqAjGp5JCMgAv6mejRyhhpqc=',
     'quHh3qf2gZoeL2+r7K5FpAzJ0tfnJjE71ledX/cYLkw=',
 )
 

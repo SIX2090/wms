@@ -253,7 +253,27 @@
 
         function defaultRestoreRows(savedRows) {
             if (!body || !Array.isArray(savedRows)) return;
-            const createRow = config.createRow;
+            // Stock grids already support deferred ordering and totals. Keep the
+            // controls attached while dispatching their normal business events.
+            const table = config.batchRestore && savedRows.length > 1 && body.closest?.('table');
+            if (table?.dataset && typeof config.createRow === 'function') {
+                const previous = table.dataset.detailSortSuspend;
+                const batch = { blank: null };
+                table.dataset.detailSortSuspend = '1';
+                try {
+                    restoreRowValues(savedRows, () => config.createRow(true, batch));
+                } finally {
+                    if (previous === undefined) delete table.dataset.detailSortSuspend;
+                    else table.dataset.detailSortSuspend = previous;
+                }
+            } else {
+                restoreRowValues(savedRows, config.createRow);
+            }
+            if (typeof config.renumberRows === 'function') config.renumberRows();
+            if (typeof config.recalcTotal === 'function') config.recalcTotal();
+        }
+
+        function restoreRowValues(savedRows, createRow) {
             while (body.rows.length < savedRows.length && typeof createRow === 'function') {
                 const before = body.rows.length;
                 createRow();
@@ -298,8 +318,6 @@
                 if (typeof config.restoreRowMeta === 'function') config.restoreRowMeta(tr, rowObj.rowMeta);
                 if (typeof config.recalcRow === 'function') config.recalcRow(tr);
             });
-            if (typeof config.renumberRows === 'function') config.renumberRows();
-            if (typeof config.recalcTotal === 'function') config.recalcTotal();
         }
 
         const captureHeader = config.captureHeader || defaultCaptureHeader;

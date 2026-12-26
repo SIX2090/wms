@@ -746,6 +746,7 @@
                 form: 'addForm',
                 bodyId: 'materialTableBody',
                 readonly: !!document.querySelector('#addForm fieldset[disabled]'),
+                batchRestore: true,
                 createRow: typeof addNewRow === 'function' ? addNewRow : undefined,
                 renumberRows: typeof renumberRows === 'function' ? renumberRows : undefined,
                 captureRowMeta: row => ({...captureReceiptRowMeta(row), lineId: row.dataset.lineId || ''}),
