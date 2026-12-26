@@ -44,7 +44,7 @@ class RequisitionPrintSource(unittest.TestCase):
             self.assertEqual(BeautifulSoup(html, 'html.parser').input['value'], expected)
 
     def test_source_picker_enter_starts_first_page_once(self):
-        text = (ROOT / 'templates/after_sale_out_add.html').read_text(encoding='utf8')
+        text = (ROOT / 'static/js/pages/after-sale-out-add.js').read_text(encoding='utf8')
         start = text.index('let sourcePickerKind')
         setup = text[start:text.index('function clearSourcePicker', start)]
         code = """

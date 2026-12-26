@@ -12,8 +12,7 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         ['/out_order?type=purchase_return', '/out_order/add?type=purchase_return'],
         ['/after_sale_out', '/after_sale_out/add']
     ];
-    // A policy transition reloads the document. The old page's violation
-    // events must survive that navigation as well as the target's checks.
+    // Keep violations across both in-place transitions and legacy navigations.
     const violations = [];
     await page.exposeFunction('recordSheetScriptBlock', directive => violations.push(directive));
     await page.addInitScript(() => {
@@ -29,6 +28,7 @@ module.exports = async function verifyScriptPolicy(page, origin) {
     for (const [source,target] of pairs) {
         const response = await page.goto(origin + embedded(source));
         assert.match(await response.headerValue('content-security-policy'), /script-src-attr 'none'/);
+        await page.evaluate(() => { window.sheetSourceDocument = document; });
         await page.locator('#wmsLookupBody a[href="' + target + '"]').first().click();
         const table = page.locator('#wmsDocumentBody:not([inert]) #materialTableBody');
         await table.waitFor({state:'attached'});
@@ -39,7 +39,12 @@ module.exports = async function verifyScriptPolicy(page, origin) {
         await rows.first().waitFor({state:'visible'});
         const before = await rows.count();
         assert.ok(before > 0, target + ' missing initial rows');
-        await page.locator('button[onclick="addNewRow()"],button[onclick="addRowAfterCurrent()"]').first().click();
+        if (target === '/after_sale_out/add') {
+            assert.equal(await page.evaluate(() => window.sheetSourceDocument === document), true, target);
+            await page.locator('[data-aso-add]').click();
+        } else {
+            await page.locator('button[onclick="addNewRow()"],button[onclick="addRowAfterCurrent()"]').first().click();
+        }
         assert.deepEqual(await page.evaluate(() => window.scriptBlocks), [], target);
         if (target === '/after_sale_out/add') assert.equal(await rows.count(), before + 1);
         else assert.ok(await table.evaluate(el => el.contains(document.activeElement)), target);

@@ -266,6 +266,8 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([a,b])=>sandbox.wind
             template = page_source(Path(case['path']))
             self.assert_document_uses_base(Path(case['path']).name, template)
             self.assertGreater(template.index('function ' + case['name'] + '(row) {'), template.index('{% block extra_js %}'))
+            if Path(case['path']).name == 'after_sale_out_add.html':
+                case['path'] = str(ROOT / 'app/static/js/pages/after-sale-out-add.js')
             if Path(case['path']).name == 'in_order_add.html':
                 case['path'] = str(ROOT / 'app/static/js/pages/in-order-add.js')
         node = shutil.which('node')

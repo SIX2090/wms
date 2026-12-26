@@ -80,7 +80,7 @@ if (scenario === 'purchase-copy') {
         assert.equal(result.row.querySelector('.line-contract-no').value, contract); assert.equal(result.row.querySelector('.line-project-name').value, project);
     }
 } else if (scenario === 'aftersale-copy') {
-    const source = read('after_sale_out_add.html');
+    const source = read('../static/js/pages/after-sale-out-add.js');
     function extract(name) { const a = source.indexOf('function ' + name + '('); assert(a >= 0); const b = source.indexOf('\nfunction ', a + 1); return source.slice(a, b < 0 ? source.length : b); }
     const original = row(values); const copied = row();
     const ctx = {addNewRow() { return copied; }, calcAmount() {}, document: {querySelectorAll() { return [copied]; }}};

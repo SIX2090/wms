@@ -1207,7 +1207,8 @@ def test_pc_p1_14_15_16_17_18_ai_analytics_transfer_vision_and_retention():
 def test_pc_frontend_xss_csrf_and_script_static_contracts():
     """验证 PC-P0-02, PC-P0-09, PC-P1-12, PC-P1-13, PC-P2-07, PC-P2-08, PC-P2-09 的模板与 JS 修复契约。"""
     # PC-P0-02
-    after_sale_tpl = (APP_DIR / "templates" / "after_sale_out_add.html").read_text(encoding="utf-8")
+    from tests.frontend_page_source import page_source
+    after_sale_tpl = page_source(APP_DIR / "templates" / "after_sale_out_add.html")
     assert "escapeHtml" in after_sale_tpl
 
     print_editor_js = (APP_DIR / "static" / "js" / "pages" / "print-template-editor.js").read_text(encoding="utf-8")

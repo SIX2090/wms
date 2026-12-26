@@ -163,3 +163,14 @@ assert.equal(messages.at(-1)[0],'当前仅支持逐单打印，已打开第一�
     result = subprocess.run([shutil.which('node'), '-e', program], input=json.dumps(source),
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('embedded', ['0', '1'])
+def test_after_sale_entry_shares_strict_lookup_policy(list_client, embedded):
+    response = list_client[0].get('/after_sale_out/add', query_string={'embedded': embedded})
+    assert response.status_code == 200
+    assert any("script-src-attr 'none'" in h for h in response.headers.getlist('Content-Security-Policy'))
+    nodes = Nodes(response.get_data(as_text=True)).nodes
+    assert not [(tag, key) for tag, attrs in nodes for key in attrs if key.startswith('on')]
+    assert sum('/js/pages/after-sale-out-add.js' in attrs.get('src', '')
+               for tag, attrs in nodes if tag == 'script') == 1

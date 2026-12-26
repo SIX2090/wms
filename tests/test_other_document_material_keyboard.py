@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.frontend_page_source import page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = [
@@ -16,7 +17,7 @@ TEMPLATES = [
 
 
 def _handler(template):
-    source = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    source = page_source(ROOT / 'app/templates' / template)
     if template.startswith('sales_order_'):
         return re.search(r'function handleKeydown\(event, row\) \{.*?(?=\n    function )', source, re.S).group(0)
     binder = 'bindRowEvents' if template == 'document_table_form.html' else (
@@ -33,7 +34,7 @@ def _run(template, scenario):
                'sales': template.startswith('sales_order_'),
                'helper': str(ROOT / 'app/static/js/material-picker-keyboard.js')}
     if template == 'after_sale_out_add.html':
-        source = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+        source = page_source(ROOT / 'app/templates' / template)
         payload['selector'] = re.search(r'function selectMaterial\(row, code\) \{.*?(?=\nfunction )', source, re.S).group(0)
     harness = r'''
 const assert = require('node:assert/strict');

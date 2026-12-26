@@ -90,7 +90,11 @@ def test_batch4_templates_jinja_and_inline_js_syntax_valid(template_name: str):
     env.parse(text)
 
     js_blocks = _extract_inline_js_blocks(text)
-    assert js_blocks, f"{template_name} 应包含至少一个可执行内联 <script>"
+    if template_name == 'after_sale_out_add.html':
+        assert not js_blocks
+        assert text.count("filename='js/pages/after-sale-out-add.js'") == 1
+        js_blocks = [(ROOT / 'app/static/js/pages/after-sale-out-add.js').read_text(encoding='utf-8')]
+    assert js_blocks, f"{template_name} 应包含至少一个可执行脚本"
 
     node = shutil.which("node")
     assert node, "需要 Node.js 执行 JS 语法检查"

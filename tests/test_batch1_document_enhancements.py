@@ -13,6 +13,7 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_page_source import page_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +42,7 @@ def test_document_draft_autosave_node_runtime():
     'subcontract_receive.html',
 ])
 def test_all_remaining_edit_pages_attach_unified_draft_autosave(template):
-    src = (ROOT / 'app/templates' / template).read_text(encoding='utf-8')
+    src = page_source(ROOT / 'app/templates' / template)
     assert 'document-draft-autosave.js' in src, f'{template} 未引入草稿防丢脚本'
     assert 'DocumentDraft.attach(' in src, f'{template} 未挂载草稿防丢实例'
     assert 'activeDocumentDraft.clear()' in src, f'{template} 保存成功未清理草稿'

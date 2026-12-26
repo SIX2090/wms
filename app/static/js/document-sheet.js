@@ -6,7 +6,7 @@
     let life = new AbortController();
     let ready = null;
     const modules = new Set();
-    const reload = /\/(?:pages\/(?:in-order-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
+    const reload = /\/(?:pages\/(?:in-order-add|after-sale-out-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
 
     function listen(target, name, handler, options) {
@@ -160,6 +160,10 @@
         window.outOrderGridClipboard = null;
         window.salesOrderDocumentGrid?.destroy?.();
         window.salesOrderDocumentGrid = null;
+        window.afterSaleOutDocumentGrid?.destroy?.();
+        window.afterSaleOutDocumentGrid = null;
+        window.afterSaleOutColumnController = null;
+        window.afterSaleOutDraftGuard = null;
         window.inOrderDraftGuard = null;
         window.salesOrderDraftGuard = null;
         window.salesOrderEditDraftGuard = null;

@@ -59,7 +59,7 @@ class AfterSaleHistoryFrontend(unittest.TestCase):
     def setUpClass(cls):
         cls.node=shutil.which('node')
         if not cls.node:raise RuntimeError('Node required; explicit list must not be skipped')
-        source=(ROOT/'app/templates/after_sale_out_add.html').read_text(encoding='utf-8-sig')
+        source=(ROOT/'app/static/js/pages/after-sale-out-add.js').read_text(encoding='utf-8-sig')
         names=('addNewRow','fillRowData','bindRow','selectMaterial','calcAmount','calcTotal','copyRowAfter','insertRowBefore','renumberRows','collectAfterSaleOutRows','submitForm')
         cls.script='\n'.join(block(source,n)+';' for n in names)
         cls.money=(ROOT/'app/static/js/money.js').read_text(encoding='utf-8-sig')

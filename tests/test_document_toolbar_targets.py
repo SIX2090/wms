@@ -38,11 +38,13 @@ def _sources(**context):
 
 def test_after_sale_sources_identify_both_objects_and_do_not_offer_writes_on_details():
     html = _sources(reading=False, can_edit_after_sale_out=True)
-    assert {btn.get_text(strip=True): btn['onclick'] for btn in html.select('button')} == {
-        '选原销售订单': "openSourcePicker('sales', 'source_sales_order_id')",
-        '清除原销售订单': "clearSourcePicker('source_sales_order_id')",
-        '选原销售出库单': "openSourcePicker('out', 'source_out_order_id')",
-        '清除原销售出库单': "clearSourcePicker('source_out_order_id')",
+    assert not html.select('[onclick]')
+    assert {btn.get_text(strip=True): (btn.get('data-aso-kind'), btn.get('data-aso-field'),
+                                     btn.get('data-aso-clear')) for btn in html.select('button')} == {
+        '选原销售订单': ('sales', 'source_sales_order_id', None),
+        '清除原销售订单': (None, None, 'source_sales_order_id'),
+        '选原销售出库单': ('out', 'source_out_order_id', None),
+        '清除原销售出库单': (None, None, 'source_out_order_id'),
     }
     for reading, permitted in [(True, True), (False, False), (True, False)]:
         preview = _sources(reading=reading, can_edit_after_sale_out=permitted)

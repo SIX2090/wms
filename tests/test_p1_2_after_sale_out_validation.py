@@ -35,8 +35,8 @@ _LIST_ID = "afterSaleOutValidationList"
 
 
 def _src(name=TPL):
-    with open(os.path.join(TPL_DIR, name), encoding="utf-8") as f:
-        return f.read()
+    from tests.frontend_page_source import page_source
+    return page_source(os.path.join(TPL_DIR, name))
 
 
 def _fn(src, name):

@@ -62,7 +62,7 @@ class Tags(HTMLParser):
 def test_rendered_roles_protect_whole_form_and_embedded_toolbar(role, edit):
     tags = Tags(render_page(role=role, edit=edit)).tags
     writable = role in ('admin', 'warehouse')
-    assert any(tag == 'button' and attr.get('onclick') == 'submitForm()' for tag, attr in tags) == writable
+    assert any(tag == 'button' and 'data-aso-submit' in attr for tag, attr in tags) == writable
     fieldset = next(attr for tag, attr in tags if tag == 'fieldset' and attr.get('id') == 'afterSaleOutFields')
     assert ('disabled' in fieldset) == (not writable)
     assert any(tag == 'a' and attr.get('href') == '/after_sale_out' for tag, attr in tags)
@@ -87,7 +87,10 @@ def run_callback(scenario, role='warehouse', location=True, edit=False, line_id=
     assert cfg_match
     can_edit = bool(json.loads(cfg_match.group(1)).get('canEditAfterSaleOut'))
     prefix = f'const canEditAfterSaleOut = {json.dumps(can_edit)};\nlet afterSaleOutSaveBusy = false;'
-    script = prefix + '\n' + '\n'.join(function(html, name) for name in names)
+    assert html.count('/static/js/pages/after-sale-out-add.js') == 1
+    source = (ROOT / 'app/static/js/pages/after-sale-out-add.js').read_text(encoding='utf-8')
+    assert "listen('[data-aso-submit]', () => submitForm())" in source
+    script = prefix + '\n' + '\n'.join(function(source, name) for name in names)
     program = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),p=JSON.parse(fs.readFileSync(0,'utf8'));
 let mode=p.scenario,resolveRequest,href='original';const sent=[],messages=[],timers=[];
