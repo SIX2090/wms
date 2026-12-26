@@ -3076,3 +3076,18 @@ AI-R14-FIX-LOG-012 数据保留 | ai_ops_controls 的清理日志预检复现，
 
 - **回归** 参数化用例核对缺上下文时的真实 ORM 异常降级、告警文字和调用前后上下文。相同 pytest 命令在四个只读隔离快照运行。修复前 61c5f0828 全部 10 项在告警处抛出上述异常，修复后 7a72e87e6 全部通过，仅撤销四文件的修复 473c11b80 全部 10 项同因失败，恢复后 0fb4d05f4 全部通过。此处短标识为隔离快照。对照 b1f9532a6，忽略日志接收者后四模块 21 个函数的 AST 无差异。
 - **生效确认** 待确认。仅在本轮开发副本修正，目标提交 CI 待验，未部署、未重启。
+
+### BUG-2026-12-26-013: 未绑定 WMS 价格回调的独立 Flask 上下文读取 AI 关价状态抛错
+
+- **基线与触发条件** 2026.12.463，3fc17b468 拆除反向导入后，独立 Flask 应用上下文或测试请求中没有 wms_ai_prices_visible 绑定，原有价格判断返回 False，代理却报 KeyError。未发现已注册 WMS 页面泄价、库存或业务写入差异。
+- **根因与修复** AI-C01-FIX-PRICE-20261216-001 的兼容修复。app/ai/legacy.py 已检查无上下文，却直接索引未绑定的扩展。缺绑定时沿用关价，有绑定时每次按当前应用调用原价格规则，不吞掉已注册回调的异常。
+- **同类点已排查** 从价格设置、报告展示到历史和回执逐层核查。Web、移动和原生端消费同一输出。页面、Android、导出、打印、脚本及库存服务无独立按此键取值，助手与灰度回调要求正式应用注册，不能用关价代替其权限判断。
+
+模块与入口 | 判定及依据 | 修复位置 | 用例与结果
+---|---|---|---
+AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.report_prices_visible | test_ai_stock_value_visibility、test_ai_report_center_1222 通过
+历史和幂等重放 | routes、idempotency 各一处 | 同一价格回调 | test_ai_replay_permissions、test_native_ai_replay_permissions 通过
+建议与 V2 接口 | routes/ai_advice 一处、ai/v2_routes 五处 | 同一价格回调，无其他独立取键 | test_ai_binding_contract 通过，真实模型未调用
+
+- **回归** 隔离 main 验证副本，tests/test_ai_price_unbound.py 和六个相邻文件。9ceac068e 两项同因失败，84 通过。d78c416d2 共 86 通过。仅撤销修复的 8971da8b9 同样两项失败，84 通过。恢复 74a17c880 后 86 通过。两对 Git 树分别一致。
+- **生效确认** 本地隔离环境已验证，目标提交 CI 另验，未部署，生产待确认。

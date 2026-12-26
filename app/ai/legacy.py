@@ -31,7 +31,8 @@ def chat_stream_request(payload: dict[str, object]):
 def report_prices_visible() -> bool:
     if not has_app_context():
         return False
-    return current_app.extensions['wms_ai_prices_visible']()
+    visibility = current_app.extensions.get('wms_ai_prices_visible')
+    return visibility() if visibility is not None else False
 
 
 def business_access(capability: str = 'chat') -> bool:
