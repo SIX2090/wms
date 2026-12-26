@@ -1005,7 +1005,8 @@ def main() -> int:
         and "return handle_warehouse_assistant(payload)" in ai_routes_py
         and "def handle_warehouse_assistant(payload)" in ai_handlers_py
         and "return warehouse_assistant_request(payload or {})" in ai_handlers_py
-        and "'_ai_handle_warehouse_assistant_request'" in ai_legacy_py
+        and "current_app.extensions['wms_assistant'].assistant(payload)" in ai_legacy_py
+        and "assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)" in app_py
         and "_ai_normalize_image_attachments" in warehouse_handler_body
         and "_ai_dispatch_registered_tool('warehouse_insights', augmented_message, context)" in warehouse_handler_body,
         'AI warehouse assistant route must be a Blueprint shell backed by the extracted handler',
@@ -1019,7 +1020,8 @@ def main() -> int:
         and "return handle_chat_stream(payload)" in ai_routes_py
         and "def handle_chat_stream(payload)" in ai_handlers_py
         and "return chat_stream_request(payload or {})" in ai_handlers_py
-        and "'_ai_handle_chat_stream_request'" in ai_legacy_py
+        and "current_app.extensions['wms_assistant'].stream(payload)" in ai_legacy_py
+        and "stream=lambda payload: _ai_handle_chat_stream_request(payload)" in app_py
         and "from ai.streaming import sse_event, stream_response_payload" in app_py
         and "yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, cards, actions)" in chat_stream_handler_body

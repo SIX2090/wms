@@ -2190,6 +2190,36 @@ register_sales_return_routes(app)
 # 领料出库（requisition）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
 register_requisition_routes(app)
 # 销售出库（out_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
+from ai.legacy import AssistantEndpoints
+
+# AI-C01 绑定操作而非策略结果，保留每次请求的实时价格、灰度与身份检查。
+app.extensions['wms_assistant'] = AssistantEndpoints(
+    check_draft=lambda message, context: _ai_draft_check_response(message, context),
+    assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload),
+    stream=lambda payload: _ai_handle_chat_stream_request(payload),
+)
+app.extensions['wms_ai_prices_visible'] = lambda: _ai_report_prices_visible()
+app.extensions['wms_ai_rollout_allowed'] = lambda capability, role, uid: _ai_capability_allowed_by_rollout(
+    capability, role, uid,
+)
+from ai.read_answers import ReadAnswers
+
+app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)
+app.extensions['wms_ai_inventory_page'] = lambda *args, **kw: _sql_paged_inventory_analysis_report(*args, **kw)
+app.extensions['wms_ai_consumption'] = lambda *args, **kw: _ai_analysis_consumption_trend(*args, **kw)
+app.extensions['wms_ai_setting_int'] = lambda key, default: get_system_setting_int(key, default)
+app.extensions['wms_read_answers'] = ReadAnswers(
+    knowledge=lambda message, context: _ai_knowledge_response(message, context),
+    intent=lambda message, payload, context: _ai_execute_intent(message, payload, context),
+    today=lambda: _ai_today_summary(),
+    exceptions=lambda message, context, force: _ai_exception_workbench_response(message, context, force=force),
+    sales=lambda message, context, force: _ai_sales_workbench_response(message, context, force=force),
+    health=lambda message, context, force: _ai_system_health_response(message, context, force=force),
+    tasks=lambda message, context, force: _ai_task_list_response(message, context, force=force),
+    roadmap=lambda message, context, force: _ai_benchmark_roadmap_response(message, context, force=force),
+    navigation=lambda message, context: _ai_page_navigation_response(message, context),
+    analysis=lambda message, context: _ai_stage4_deep_analysis_response(message, context),
+)
 app.extensions['wms_order_ai_configured'] = lambda: _ai_llm_configured()
 app.extensions['wms_order_ai_chat'] = lambda prompt: _ai_call_llm_chat(prompt)
 register_out_order_routes(app)
