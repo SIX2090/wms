@@ -68,10 +68,13 @@ const scripts=Array.from(source.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1
  const fields={warehouseInput:element(),scanCode:element(),matchList:element(),materialCard:element(),printLabelBtn:element()};
  fields.warehouseInput.value='A';fields.scanCode.value='M';
  let rendered=[],pending=[],status=[];
- const context={...fields,lookupVersion:0,selectedMaterial:null,mode:'query',quantityInput:element(),
+ const context={shell:{dataset:{mode:'query',canWrite:'0'}},document:{getElementById:id=>fields[id]||null},
   setStatus:(m)=>status.push(m),renderMaterial:m=>rendered.push(m),renderMatches(){},
   WMS:{api:{getRaw:url=>new Promise((resolve,reject)=>pending.push({url,resolve,reject}))}},Promise,encodeURIComponent};
- vm.createContext(context);vm.runInContext(source.slice(a,b),context);
+ const init=source.indexOf('    var mode = shell.dataset.mode'),endInit=source.indexOf('    function newRequestId',init);
+ assert(init>=0 && endInit>init && endInit<a);
+ vm.createContext(context);vm.runInContext(source.slice(init,endInit),context);
+ vm.runInContext(source.slice(a,b),context);
  const first=context.lookupMaterial();
  if(scenario==='warehouse-change'){
   fields.warehouseInput.value='B';pending[0].resolve({status:'success',data:{code:'M',stock:7}});await first;
