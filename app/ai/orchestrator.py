@@ -48,3 +48,11 @@ def dispatch_registered_tool(
             )
         return None
     return handler(message, context)
+
+
+def _bind_registered_tools(dispatchers, logger):
+    """AI-C02 绑定当前应用的注册表，保持调度入口和确认策略。"""
+    def _ai_dispatch_registered_tool(tool_name, message, context=None):
+        return dispatch_registered_tool(tool_name, message, context, dispatchers, logger)
+
+    return _ai_dispatch_registered_tool

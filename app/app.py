@@ -4660,10 +4660,6 @@ AI_LOCAL_SKILLS.append({
 
 from ai.analysis.workbench_answers import _ai_agent_patrol_response
 
-app.extensions['wms_warehouse_patrol'] = lambda: _ai_run_warehouse_patrol_agent()
-app.extensions['wms_purchase_followup'] = lambda: _ai_run_purchase_followup_agent()
-app.extensions['wms_sales_followup'] = lambda: _ai_run_sales_followup_agent()
-
 AI_LOCAL_SKILLS.append({
     'name': 'agent_patrol',
     'title': 'Agent仓库巡检',
@@ -4680,120 +4676,9 @@ from ai.analysis.replenishment import (
     _ai_purchase_replenishment_cards, _ai_replenishment_open_qty,
 )
 
-def _ai_create_purchase_request_draft_response(message, context=None, force=False):
-    if not force and not _ai_is_purchase_request_draft_question(message):
-        return None
-    if not _ai_capability_allowed('purchase_request_draft'):
-        return _ai_permission_denied_response('purchase_request_draft')
-    if current_user.role not in ('admin', 'purchase'):
-        return _ai_json_response(
-            '当前账号没有创建采购申请草稿的权限。请使用采购或管理员账号处理补货请购。',
-            [],
-            [{'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'}],
-        )
-    if not inventory_alert_enabled():
-        return _ai_json_response(
-            '库存预警未启用，无法按低库存生成采购申请草稿。请先到系统设置开启库存预警。',
-            [],
-            [{'label': 'AI助手参数', 'url': url_for('system_settings_page')}],
-        )
+from ai.documents.purchase_prompts import _ai_create_purchase_request_draft_response
 
-    candidates, skipped = _ai_purchase_replenishment_candidates(limit=20)
-    if not candidates:
-        skip_text = f'\n已跳过：{"；".join(skipped[:8])}。' if skipped else ''
-        return _ai_json_response(
-            '当前没有需要生成请购草稿的低库存物料。可能已经有待处理请购，或未完成采购订单的待到货数量已覆盖缺口。' + skip_text,
-            _ai_purchase_replenishment_cards(limit=8),
-            [
-                {'label': '物料低库存', 'url': url_for('material_list', stock_filter='low')},
-                {'label': '采购申请', 'url': url_for('purchase_request_list')},
-            ],
-        )
-
-    extracted = {
-        'document_type': 'purchase_request',
-        'source_text': '低库存补货建议，需采购人员人工确认后生成采购申请草稿。',
-        'items': [
-            {
-                'code': row['material'].code or '',
-                'name': row['material'].name or '',
-                'spec': row['material'].spec or '',
-                'quantity': row['suggested_qty'],
-            }
-            for row in candidates
-        ],
-    }
-    return _ai_create_draft_from_extracted(extracted, source='replenishment', context=context)
-
-    request_order = PurchaseRequest(
-        request_no=generate_order_no('PR'),
-        date=date.today(),
-        applicant=current_user.username if current_user.is_authenticated else '',
-        department='采购',
-        urgency='urgent' if len(candidates) >= 5 else 'normal',
-        expected_date=date.today() + timedelta(days=7),
-        reason='AI助手按低库存预警生成补货申请草稿',
-        remark='AI助手仅生成草稿，请采购人员复核数量、供应商、价格后再审批或转采购订单。',
-        status='pending',
-        operator_id=current_user.id if current_user.is_authenticated else None,
-        total_amount=0,
-    )
-    db.session.add(request_order)
-    db.session.flush()
-
-    total_amount = 0
-    cards = []
-    for row in candidates:
-        material = row['material']
-        estimated_price = material.price or 0
-        estimated_amount = round_money_product(row['suggested_qty'], estimated_price)
-        total_amount += estimated_amount
-        item = PurchaseRequestItem(
-            purchase_request_id=request_order.id,
-            material_id=material.id,
-            material_name=material.name,
-            material_code=material.code,
-            spec=material.spec or '',
-            quantity=row['suggested_qty'],
-            unit_id=material.unit_id,
-            estimated_price=estimated_price,
-            estimated_amount=estimated_amount,
-            supplier_id=material.supplier_id,
-            supplier_name=material.supplier.name if material.supplier else None,
-            remark=(
-                f'补货建议（规则）：当前{normalize_stock_quantity(row["current_stock"])}{row["unit_name"]}，'
-                f'最低{normalize_stock_quantity(row["min_stock"])}{row["unit_name"]}，'
-                f'目标{normalize_stock_quantity(row["target_stock"])}{row["unit_name"]}，'
-                f'待到货{normalize_stock_quantity(row["on_order"])}{row["unit_name"]}'
-            ),
-        )
-        db.session.add(item)
-        cards.append({
-            'title': f'{material.code} {material.name}',
-            'meta': f'建议请购 {normalize_stock_quantity(row["suggested_qty"])}{row["unit_name"]}；当前 {normalize_stock_quantity(row["current_stock"])}，最低 {normalize_stock_quantity(row["min_stock"])}，待到货 {normalize_stock_quantity(row["on_order"])}；供应商 {material.supplier.name if material.supplier else "-"}。',
-            'url': url_for('material_list', search=material.code or material.name or ''),
-        })
-
-    request_order.total_amount = round_to_2_decimals(total_amount)
-    db.session.commit()
-    log_operation('AI生成采购申请草稿', f'采购申请单：{request_order.request_no}', 'purchase_request', request_order.id)
-
-    skip_text = f'\n已跳过：{"；".join(skipped[:8])}。' if skipped else ''
-    estimate = f'，预计金额 {request_order.total_amount:,.2f}' if _ai_report_prices_visible() else ''
-    reply = (
-        f'已生成低库存补货采购申请草稿 **{request_order.request_no}**，共 {len(candidates)} 行{estimate}。'
-        '该单状态为待审批，未自动审核、未转采购订单。'
-        f'{skip_text}\n请打开草稿复核数量、供应商和价格。'
-    )
-    return _ai_json_response(
-        reply,
-        cards,
-        [
-            {'label': '打开请购草稿', 'url': url_for('purchase_request_detail', id=request_order.id)},
-            {'label': '编辑请购草稿', 'url': url_for('purchase_request_edit_page', id=request_order.id)},
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-        ],
-    )
+app.extensions['wms_extracted_draft'] = _ai_create_draft_from_extracted
 
 from ai.analysis.consumption import (
     _ai_warehouse_txn_filter,
@@ -5012,37 +4897,7 @@ AI_LOCAL_SKILLS.append({
     'description': '识别从Excel复制出来的表格明细，按单据类型生成草稿或提示补充单据类型。',
 })
 
-def _ai_delivery_note_inbound_response(message, context=None, force=False):
-    if not force and not _ai_is_delivery_note_inbound_request(message):
-        return None
-    if not _ai_capability_allowed('purchase_receive_draft'):
-        return _ai_permission_denied_response('purchase_receive_draft')
-    actions = [
-        {'label': '上传送货单图片', 'url': '#', 'prompt': '识别送货单图片并生成采购入库单草稿', 'upload': 'delivery-note'},
-        {'label': '采购订单', 'url': url_for('purchase_order_list')},
-        {'label': 'AI助手参数', 'url': url_for('system_settings_page')},
-    ]
-    cards = [{
-        'title': '送货单入库 Agent',
-        'meta': '上传送货单图片后，系统会识别供应商、单号、物料和数量，匹配采购订单并生成采购入库草稿。',
-    }]
-    if not _ai_llm_vision_enabled():
-        return _ai_json_response(
-            '送货单入库需要先启用图片识别。请到“系统管理 - 系统设置 - AI助手参数”打开“启用图片识别”，填写支持视觉的模型并测试通过。',
-            cards,
-            actions,
-        )
-    if not _ai_llm_configured():
-        return _ai_json_response(
-            '送货单入库需要配置可用的大模型接口和 API Key。配置完成后，点击“上传送货单图片”即可生成采购入库草稿。',
-            cards,
-            actions,
-        )
-    return _ai_json_response(
-        '请上传或粘贴送货单图片。我会识别图片内容，优先匹配采购订单并生成采购入库单草稿；不会自动完成入库，提交前需要人工核对。',
-        cards,
-        actions,
-    )
+from ai.documents.purchase_prompts import _ai_delivery_note_inbound_response
 
 AI_LOCAL_SKILLS.append({
     'name': 'delivery_note_inbound',
@@ -5051,112 +4906,22 @@ AI_LOCAL_SKILLS.append({
     'description': '引导用户上传送货单图片，并走图片识别、采购订单匹配、采购入库草稿生成流程。',
 })
 
-def _ai_fast_route_response(message, context=None):
-    """P3-2026-10-12：规则快速路径（SuperSonic 双路解析器模式）。
+from ai.tools.query_dispatch import QueryRouter
 
-    模式化问题（约 80% 的仓库查询：库存/够不够/流水）先走现有意图
-    判定函数直接路由，不调 LLM——零 token、毫秒级。现有 handler 内部
-    的 LLM（意图解析/回复润色）有自己的回退链路，LLM 不可用时机械
-    输出，与本层无关。
-    返回 None 表示未命中快速路径模式（问题复杂或与仓库无关），
-    由调用方继续走 P2 调度层。
-    """
-    if not _ai_capability_allowed('warehouse_insights'):
-        return None
-    try:
-        if _ai_is_flow_query_question(message):
-            app.logger.info('AI fast route: stock_flow_query')
-            return _ai_flow_query_response(message, context)
-        # AI-C01-FIX-PRICE-20261216-001。明确请求呆滞分析时不能把“呆滞库存”当物料名。
-        compact = (message or '').replace(' ', '')
-        if '分析' in compact and '库存' in compact and any(
-            word in compact for word in ('呆滞', '滞销', '慢动销')
-        ):
-            return _ai_stage4_deep_analysis_response(message, context)
-        if _ai_is_stock_query_question(message):
-            app.logger.info('AI fast route: stock_query')
-            return _ai_stock_query_response(message, context)
-    except Exception as exc:
-        app.logger.warning('AI fast route failed, fallback to LLM: %s', exc)
-        return None
-    return None
+_query_router = QueryRouter(
+    allowed=lambda capability: _ai_capability_allowed(capability),
+    is_flow=lambda message: _ai_is_flow_query_question(message),
+    is_stock=lambda message: _ai_is_stock_query_question(message),
+    flow=lambda message, context: _ai_flow_query_response(message, context),
+    stock=lambda message, context: _ai_stock_query_response(message, context),
+    analysis=lambda message, context: _ai_stage4_deep_analysis_response(message, context),
+    complete=lambda prompt: _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text')),
+    logger=app.logger,
+)
+_ai_fast_route_response = _query_router._ai_fast_route_response
 
 
-def _ai_tool_call_dispatch_response(message, context=None):
-    """P2-2026-10-11：Tool Calling 调度层。
-
-    LLM 从注册表（ai/query_tools.py）中选择工具并提取参数，输出结构化
-    JSON {"tool": ..., "params": ...}；应用层校验后复用现有 handler 执行。
-    设计（调研结论落地）：
-    - LLM 不可用 / 输出非法 JSON / 未知工具 / tool=none → 返回 None，
-      落回原有正则 + 机械链路（F1-F3 行为不变）
-    - 参数校验通过后，把 params 里的物料条件合成到 message 传给现有
-      handler，物料匹配仍走已验证的候选词 + ILIKE + 规格边界链路
-    - 只读：注册表内只有查询类工具，写操作请求直接说明不支持
-    """
-    if not _ai_capability_allowed('warehouse_insights'):
-        return None  # 权限拒绝交给原链路的统一入口处理，避免双报
-    # 快速短路：明显与仓库查询无关的短消息不浪费 LLM 调用
-    text = (message or '').strip()
-    if not text or len(text) < 4:
-        return None
-    try:
-        import json as _json
-        from ai.query_memory import memory_examples_text, record_query_memory
-        memory_text = memory_examples_text(text)
-        if memory_text:
-            app.logger.info('AI query memory: injected few-shot examples')
-        prompt = build_tool_call_prompt(text, memory_text=memory_text)
-        reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
-        if not reply:
-            return None
-        raw = reply.strip()
-        if '```json' in raw:
-            raw = raw.split('```json')[1].split('```')[0].strip()
-        elif '```' in raw:
-            raw = raw.split('```')[1].split('```')[0].strip()
-        data = _json.loads(raw)
-        if not isinstance(data, dict):
-            return None
-        if data.get('tool') in (None, 'none', 'NONE', 'None'):
-            return None
-        tool_name, params = validate_tool_call(data)
-        if tool_name is None:
-            app.logger.info('AI tool call rejected: %s', params)  # params 此时是错误原因
-            return None
-        spec = AI_QUERY_TOOLS[tool_name]
-        handler = globals().get(spec['handler'])
-        if handler is None:
-            return None
-        # 合成 enriched message：原问题 + LLM 提取的结构化条件。
-        # 不直接替换 message，保留原句让现有意图判断/回退链路继续可用。
-        parts = [text]
-        name = params.get('material_name')
-        if name:
-            parts.append(f'（物料：{name}）')
-        spec_v = params.get('spec')
-        if spec_v:
-            parts.append(f'（规格：{spec_v}）')
-        color_v = params.get('color')
-        if color_v:
-            parts.append(f'（颜色：{color_v}）')
-        brand_v = params.get('brand')
-        if brand_v:
-            parts.append(f'（品牌：{brand_v}）')
-        qty_v = params.get('required_qty')
-        if qty_v is not None:
-            parts.append(f'（需要数量：{qty_v}）')
-        enriched = ' '.join(parts)
-        response = handler(enriched, context)
-        if getattr(response, 'status_code', None) == 200:
-            try:
-                record_query_memory(text, tool_name, params)
-            except Exception:
-                pass
-        return response
-    except Exception as exc:
-        app.logger.warning('AI tool call dispatch failed: %s', exc)
-        return None
+_ai_tool_call_dispatch_response = _query_router._ai_tool_call_dispatch_response
 
 
 from ai.insights import InsightHandlers, _ai_warehouse_insights_response
@@ -5164,8 +4929,8 @@ from ai.insights import InsightHandlers, _ai_warehouse_insights_response
 app.extensions['wms_insight_handlers'] = InsightHandlers(
     fast_route=lambda message, context: _ai_fast_route_response(message, context),
     tool_call=lambda message, context: _ai_tool_call_dispatch_response(message, context),
-    flow=lambda message, context: _ai_flow_query_response(message, context),
-    stock=lambda message, context: _ai_stock_query_response(message, context),
+    flow=_query_router.flow,
+    stock=_query_router.stock,
 )
 
 from ai.insights import _ai_purchase_insights_response
@@ -5187,8 +4952,9 @@ AI_TOOL_DISPATCHERS = {
     'stock_flow_query': _ai_flow_query_response,  # 独立流水查询工具（FIX-2026-10-10-F2）
 }
 
-def _ai_dispatch_registered_tool(tool_name, message, context=None):
-    return dispatch_registered_tool(tool_name, message, context, AI_TOOL_DISPATCHERS, app.logger)
+from ai.orchestrator import _bind_registered_tools
+
+_ai_dispatch_registered_tool = _bind_registered_tools(AI_TOOL_DISPATCHERS, app.logger)
 
 from ai.ops.monitor import _ai_percentile
 
@@ -5220,233 +4986,9 @@ from ai.ops.agent_tasks import (
     _ai_finish_agent_task,
 )
 
-def _ai_run_warehouse_patrol_agent():
-    if not _ai_capability_allowed('warehouse_patrol_agent'):
-        return None, 'warehouse_patrol_agent denied'
-    task = _ai_create_agent_task('warehouse_patrol', '仓库每日巡检：库存风险、待处理单据、草稿阻塞和采购到货阻塞。')
-    try:
-        negative_count = Material.query.filter(Material.stock < 0).count()
-        alerts_enabled = inventory_alert_enabled()
-        low_count = Material.query.filter(_material_low_stock_filter()).count() if alerts_enabled else 0
-        _ai_add_agent_step(
-            task,
-            1,
-            '库存风险扫描',
-            'warehouse_insights',
-            '物料库存、最低库存与库存预警设置',
-            (f'负库存：{negative_count} 项；低库存：{low_count} 项。' if alerts_enabled
-             else f'负库存：{negative_count} 项；库存预警未启用，未检测低库存。'),
-            '打开库存预警',
-            url_for('material_list', stock_filter='low'),
-        )
-
-        pending_count = _ai_pending_document_count()
-        _ai_add_agent_step(
-            task,
-            2,
-            '待处理单据闭环扫描',
-            'warehouse_insights',
-            '待入库、待出库、调拨、盘点与调整单据',
-            f'影响库存闭环的待处理单据：{pending_count} 张。',
-            '打开待办中心',
-            url_for('pending_documents'),
-        )
-
-        draft_parts = []
-        for label, model, endpoint in (
-            ('入库草稿', InOrder, 'in_order_list'),
-            ('出库草稿', OutOrder, 'out_order_list'),
-            ('调拨草稿', TransferOrder, 'transfer_list'),
-            ('盘点草稿', InventoryCheck, 'check_list'),
-            ('调整草稿', AdjustmentOrder, 'adjustment_list'),
-        ):
-            count = model.query.filter_by(status='pending').count()
-            if count:
-                draft_parts.append(f'{label}：{count} 张')
-        _ai_add_agent_step(
-            task,
-            3,
-            '草稿阻塞扫描',
-            'warehouse_insights',
-            '仅仓库草稿单据；不执行提交、审核、完成操作',
-            '；'.join(draft_parts) if draft_parts else '未发现仓库草稿阻塞。',
-            '打开待办中心',
-            url_for('pending_documents'),
-        )
-
-        purchase_summary = build_purchase_order_todo_summary()
-        _ai_add_agent_step(
-            task,
-            4,
-            '采购到货依赖扫描',
-            'purchase_insights',
-            '关联仓库收货的在途采购订单',
-            f'在途采购订单：{purchase_summary.get("open_count", 0)} 张；逾期：{purchase_summary.get("overdue_count", 0)} 张。',
-            '打开采购订单',
-            url_for('purchase_order_list'),
-        )
-        summary = f'仓库巡检完成。库存风险 {negative_count + low_count} 项，待处理单据 {pending_count} 张，在途采购订单 {purchase_summary.get("open_count", 0)} 张。'
-        if not alerts_enabled:
-            summary += '库存风险仅含负库存；库存预警未启用，未检测低库存。'
-        return _ai_finish_agent_task(task, 'completed', summary, url_for('pending_documents')), None
-    except Exception:
-        return _ai_fail_agent_task(task, '仓库巡检')
-
-def _ai_run_purchase_followup_agent():
-    if not _ai_capability_allowed('purchase_followup_agent'):
-        return None, 'purchase_followup_agent denied'
-    task = _ai_create_agent_task('purchase_followup', '采购跟进：逾期订单、即将到货、待处理申请和低库存补货。')
-    try:
-        summary = build_purchase_order_todo_summary()
-        _ai_add_agent_step(
-            task,
-            1,
-            '在途采购订单扫描',
-            'purchase_insights',
-            '待处理或部分入库的采购订单',
-            f'在途订单：{summary.get("open_count", 0)} 张；采购待收：{normalize_stock_quantity(summary.get("pending_receipt_qty", 0))}（可再下推：{normalize_stock_quantity(summary.get("remaining_qty", 0))}）；逾期：{summary.get("overdue_count", 0)} 张。',
-            '打开采购订单',
-            url_for('purchase_order_list'),
-        )
-
-        today_value = date.today()
-        due_soon_count = PurchaseOrder.query.filter(
-            PurchaseOrder.status.in_(('pending', 'partial')),
-            PurchaseOrder.expected_date.isnot(None),
-            PurchaseOrder.expected_date >= today_value,
-            PurchaseOrder.expected_date <= today_value + timedelta(days=3),
-        ).count()
-        _ai_add_agent_step(
-            task,
-            2,
-            '即将到货扫描',
-            'purchase_insights',
-            '预计 3 天内到货的采购订单',
-            f'3 天内到货采购订单：{due_soon_count} 张。',
-            '打开采购订单',
-            url_for('purchase_order_list'),
-        )
-
-        pending_request_count = PurchaseRequest.query.filter(PurchaseRequest.status.in_(('pending', 'approved'))).count()
-        _ai_add_agent_step(
-            task,
-            3,
-            '采购申请转单扫描',
-            'purchase_insights',
-            '待审批和已审批的采购申请',
-            f'待审批或待转单的采购申请：{pending_request_count} 张。',
-            '打开采购申请',
-            url_for('purchase_request_list'),
-        )
-
-        alerts_enabled = inventory_alert_enabled()
-        low_count = Material.query.filter(_material_low_stock_filter()).count() if alerts_enabled else 0
-        _ai_add_agent_step(
-            task,
-            4,
-            '低库存补货扫描',
-            'purchase_request_draft',
-            '低库存物料、在途采购订单剩余数量、待处理采购申请',
-            (f'需复核的低库存物料：{low_count} 项。补货草稿仍需人工创建或显式 AI 草稿操作。' if alerts_enabled
-             else '库存预警未启用，未检测低库存。补货草稿仍需人工创建或显式 AI 草稿操作。'),
-            '创建补货草稿',
-            '#',
-            risk_level='draft',
-        )
-        task_summary = f'采购跟进完成。在途订单 {summary.get("open_count", 0)} 张，逾期 {summary.get("overdue_count", 0)} 张，3 天内到货 {due_soon_count} 张，待处理申请 {pending_request_count} 张。'
-        if not alerts_enabled:
-            task_summary += '库存预警未启用，未检测低库存。'
-        return _ai_finish_agent_task(task, 'completed', task_summary, url_for('purchase_order_list')), None
-    except Exception:
-        return _ai_fail_agent_task(task, '采购跟进')
-
-def _ai_run_sales_followup_agent():
-    """AI-SALES-F02 销售履约跟进 Agent（4 步受控任务路径）。
-
-    与 purchase_followup_agent 一致：走 AIAgentTask 流程，催发货话术恒不自动发送。
-    """
-    if not _ai_capability_allowed('sales_followup_agent'):
-        return None, 'sales_followup_agent denied'
-    task = _ai_create_agent_task('sales_followup', '销售履约跟进：待发货、逾期订单、部分发货停滞、缺货、客户催发货和合单候选。')
-
-    today_value = date.today()
-    pending_count = SalesOrder.query.filter(
-        SalesOrder.status.in_(('draft', 'confirmed')),
-        SalesOrder.shipment_status.in_(('pending', 'partial')),
-        SalesOrder.delivery_date.isnot(None),
-        SalesOrder.delivery_date >= today_value,
-    ).count()
-    _ai_add_agent_step(
-        task,
-        1,
-        '待发货销售订单扫描',
-        'sales_insights',
-        '待发货或部分发货的销售订单',
-        f'待发货销售订单：{pending_count} 张。',
-        '打开销售订单',
-        url_for('sales_order_list'),
-    )
-
-    overdue_count = SalesOrder.query.filter(
-        SalesOrder.status.in_(('draft', 'confirmed')),
-        SalesOrder.shipment_status.in_(('pending', 'partial')),
-        SalesOrder.delivery_date.isnot(None),
-        SalesOrder.delivery_date < today_value,
-    ).count()
-    _ai_add_agent_step(
-        task,
-        2,
-        '逾期发货扫描',
-        'sales_insights',
-        '交货日期早于今天的销售订单',
-        f'逾期销售订单：{overdue_count} 张。',
-        '打开逾期销售订单',
-        url_for('sales_order_list'),
-    )
-
-    # 部分发货停滞
-    stalled_count = SalesOrder.query.filter(
-        SalesOrder.shipment_status == 'partial',
-        SalesOrder.status.in_(['draft', 'confirmed']),
-    ).count()
-    _ai_add_agent_step(
-        task,
-        3,
-        '部分发货停滞扫描',
-        'sales_insights',
-        '部分发货且停滞超过 7 天的销售订单',
-        f'部分发货停滞销售订单：{stalled_count} 张。',
-        '打开部分发货停滞订单',
-        url_for('sales_order_list'),
-    )
-
-    # 客户催发货话术（只读，不自动发送）
-    urgency_count = (
-        db.session.query(SalesOrder.customer_id)
-        .filter(
-            SalesOrder.status.in_(('draft', 'confirmed')),
-            SalesOrder.shipment_status.in_(('pending', 'partial')),
-            SalesOrder.delivery_date < today_value,
-        )
-        .distinct()
-        .count()
-    )
-    _ai_add_agent_step(
-        task,
-        4,
-        '客户催发货扫描',
-        'sales_insights',
-        '有逾期订单、需要跟进话术的客户（需人工确认）',
-        f'有逾期订单的客户：{urgency_count} 家。催发货话术不会自动发送，需人工确认。',
-        '生成客户跟进话术（只读）',
-        '#',
-        risk_level='read',
-    )
-    task_summary = (
-        f'销售履约跟进完成。待发货 {pending_count} 张，逾期 {overdue_count} 张，'
-        f'部分发货停滞 {stalled_count} 张，需跟进客户 {urgency_count} 家。'
-    )
-    return _ai_finish_agent_task(task, 'completed', task_summary, url_for('sales_order_list')), None
+from ai.agents.followup_tasks import (
+    _ai_run_warehouse_patrol_agent, _ai_run_purchase_followup_agent, _ai_run_sales_followup_agent,
+)
 
 # AI-FEEDBACK-LOOP-001：/ai/feedback_review（AI 反馈待修清单）已迁至
 # routes/ai_feedback.py（A10：新路由不再进 app.py），注册见上方 ai_feedback_bp。

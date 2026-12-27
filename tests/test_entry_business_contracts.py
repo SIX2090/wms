@@ -73,7 +73,8 @@ def test_ai_create_purchase_request_draft_response(query_case, monkeypatch):
         w.set_system_setting('inventory_alert_enabled', '1')
         w.db.session.commit()
         item = query_case[5]
-        monkeypatch.setattr(w, '_ai_purchase_replenishment_candidates',
+        from ai.documents import purchase_prompts
+        monkeypatch.setattr(purchase_prompts, '_ai_purchase_replenishment_candidates',
                             lambda limit: ([{'material': item, 'suggested_qty': 7}], []))
         before = w.StockTransaction.query.count()
         result = w._ai_create_purchase_request_draft_response('低库存补货', force=True).get_json()

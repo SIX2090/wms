@@ -1,4 +1,7 @@
 """AI-R10、AI-R11、AI-SALES-F02 工作台卡片和受控跟进任务的入口。"""
+from ai.agents.followup_tasks import (
+    _ai_run_purchase_followup_agent, _ai_run_sales_followup_agent, _ai_run_warehouse_patrol_agent,
+)
 from ai.analysis.replenishment import _ai_purchase_replenishment_cards
 from ai.legacy import report_prices_visible as _ai_report_prices_visible
 from ai.purchase_workbench_queries import _ai_purchase_price_risk_cards
@@ -32,7 +35,7 @@ def _ai_agent_patrol_response(message, context=None, force=False):
         return None
     if not _ai_capability_allowed('warehouse_insights'):
         return _ai_permission_denied_response('warehouse_insights')
-    task, error = current_app.extensions['wms_warehouse_patrol']()
+    task, error = _ai_run_warehouse_patrol_agent()
     if error:
         return _ai_permission_denied_response('warehouse_patrol_agent')
     detail_url = url_for('ai_agent_task_detail', id=task.id)
@@ -59,7 +62,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
     if not _ai_capability_allowed('purchase_insights'):
         return _ai_permission_denied_response('purchase_insights')
     if _ai_is_purchase_followup_agent_question(message):
-        task, error = current_app.extensions['wms_purchase_followup']()
+        task, error = _ai_run_purchase_followup_agent()
         if error:
             return _ai_permission_denied_response('purchase_followup_agent')
         detail_url = url_for('ai_agent_task_detail', id=task.id)
@@ -174,7 +177,7 @@ def _ai_sales_workbench_response(message, context=None, force=False):
     if not _ai_capability_allowed('sales_insights'):
         return _ai_permission_denied_response('sales_insights')
     if _ai_is_sales_followup_agent_question(message):
-        task, error = current_app.extensions['wms_sales_followup']()
+        task, error = _ai_run_sales_followup_agent()
         if error:
             return _ai_permission_denied_response('sales_followup_agent')
         detail_url = url_for('ai_agent_task_detail', id=task.id)

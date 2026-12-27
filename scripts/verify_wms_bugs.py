@@ -295,6 +295,7 @@ def main() -> int:
         if isinstance(node, ast.ImportFrom) and not node.level
         for alias in node.names if (alias.asname or alias.name) == alias.name
     }
+    followup_tasks = read_text("app/ai/agents/followup_tasks.py")
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
     confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
@@ -564,6 +565,7 @@ def main() -> int:
         "新增用户和重置密码必须复用 validate_password_strength()",
     ))
 
+    purchase_prompts = read_text('app/ai/documents/purchase_prompts.py')
     admin_answers = read_text('app/ai/analysis/admin_answers.py')
     checks.append((
         'AI-AUTH-001',
@@ -572,7 +574,10 @@ def main() -> int:
         and "app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)" in app_py
         and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_out_order_draft')
         and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_in_order_draft')
-        and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(app_py, '_ai_create_purchase_request_draft_response')
+        and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
+        and ('ai.documents.purchase_prompts', '_ai_create_purchase_request_draft_response') in entry_imports
+        and "current_app.extensions['wms_extracted_draft'](" in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
+        and "app.extensions['wms_extracted_draft'] = _ai_create_draft_from_extracted" in app_py
         and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(app_py, '_ai_purchase_order_receive_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_user_permission_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_operation_audit_response')
@@ -1126,14 +1131,18 @@ def main() -> int:
         'AI admin insight fallbacks must dispatch through the unified admin_insights path',
     ))
 
+    orchestrator_source = read_text('app/ai/orchestrator.py')
     warehouse_assistant_body = function_body(app_py, '_ai_handle_warehouse_assistant_request')
     chat_stream_body = function_body(app_py, '_ai_handle_chat_stream_request')
     checks.append((
         'AI-TOOL-DISPATCH-001',
         'from ai.orchestrator import dispatch_registered_tool' in app_py
         and 'AI_TOOL_DISPATCHERS' in app_py
-        and 'def _ai_dispatch_registered_tool' in app_py
-        and 'dispatch_registered_tool(tool_name, message, context, AI_TOOL_DISPATCHERS, app.logger)' in app_py
+        and ('ai.orchestrator', '_bind_registered_tools') in entry_imports
+        and '_ai_dispatch_registered_tool = _bind_registered_tools(AI_TOOL_DISPATCHERS, app.logger)' in app_py
+        and 'def _ai_dispatch_registered_tool' in function_body(orchestrator_source, '_bind_registered_tools')
+        and 'return dispatch_registered_tool(tool_name, message, context, dispatchers, logger)' in function_body(
+            orchestrator_source, '_ai_dispatch_registered_tool')
         and "'warehouse_insights': _ai_warehouse_insights_response" in app_py
         and "'purchase_insights': _ai_purchase_insights_response" in app_py
         and "'master_data_insights': _ai_master_data_insights_response" in app_py
@@ -1250,18 +1259,22 @@ def main() -> int:
         'AI-CONTROLLED-AGENTS-001',
         'class AIAgentTask' in ai_models_src
         and 'class AIAgentStep' in ai_models_src
-        and 'def _ai_run_warehouse_patrol_agent' in app_py
-        and 'def _ai_run_purchase_followup_agent' in app_py
+        and 'def _ai_run_sales_followup_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_sales_followup_agent') in entry_imports
+        and 'def _ai_run_warehouse_patrol_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_warehouse_patrol_agent') in entry_imports
+        and 'def _ai_run_purchase_followup_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_purchase_followup_agent') in entry_imports
         and "@app.route('/ai/agent_tasks')" in agent_routes
         and "@app.route('/ai/agent_tasks/<int:id>')" in agent_routes
         and "@app.route('/ai/agent_tasks/run/warehouse_patrol', methods=['POST'])" in agent_routes
         and "@app.route('/ai/agent_tasks/run/purchase_followup', methods=['POST'])" in agent_routes
         and 'ai_agent_tasks.html' in agent_routes
         and 'ai_agent_task_detail.html' in agent_routes
-        and "risk_level='draft'" in function_body(app_py, '_ai_run_purchase_followup_agent')
-        and '.submit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()
-        and '.audit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()
-        and '.complete(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower(),
+        and "risk_level='draft'" in function_body(followup_tasks, '_ai_run_purchase_followup_agent')
+        and '.submit(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower()
+        and '.audit(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower()
+        and '.complete(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower(),
         'AI Agent phase must persist auditable tasks/steps and keep high-risk workflow actions out of autonomous execution',
     ))
 

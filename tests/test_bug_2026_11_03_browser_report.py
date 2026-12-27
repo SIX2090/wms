@@ -10,6 +10,7 @@ from flask import url_for
 from openpyxl import load_workbook
 import pytest
 import app as wms
+from ai.agents import followup_tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -148,8 +149,8 @@ def test_remove_builtin_stock_price_columns(builtin):
 @pytest.mark.parametrize('kind', ['warehouse_patrol', 'purchase_followup'])
 def test_disabled_alerts_are_reported_as_not_scanned(case, monkeypatch, kind):
     monkeypatch.setattr(wms, '_ai_capability_allowed', lambda *_, **kwargs: True)
-    monkeypatch.setattr(wms, 'inventory_alert_enabled', lambda: False)
-    monkeypatch.setattr(wms, 'build_purchase_order_todo_summary', lambda: {})
+    monkeypatch.setattr(followup_tasks, 'inventory_alert_enabled', lambda: False)
+    monkeypatch.setattr(followup_tasks, 'build_purchase_order_todo_summary', lambda: {})
     with wms.app.test_request_context():
         from flask_login import login_user
         login_user(wms.db.session.get(wms.User, case[1][0]))
