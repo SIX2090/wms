@@ -55,7 +55,7 @@
   },
   "python_size_limits": {
     "app/ai/read_queries.py": 1171,
-    "app/app.py": 14440,
+    "app/app.py": 9361,
     "app/core/setting_catalog.py:build_setting_groups": 593,
     "app/doc_print_excel.py": 1350,
     "app/legacy_migrate.py": 1319,
