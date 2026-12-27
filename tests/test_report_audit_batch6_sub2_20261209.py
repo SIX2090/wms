@@ -226,7 +226,8 @@ def _func_source(path: Path, name: str) -> str:
 
 
 def test_batch6_sub2_registration_rbac_print_and_template_contracts():
-    app_src = (ROOT / 'app/app.py').read_text(encoding='utf-8')
+    from tests.report_bindings import report_builders
+    full, _ = report_builders()
     report_src = (ROOT / 'app/routes/report.py').read_text(encoding='utf-8')
     doc_print_src = (ROOT / 'app/doc_print_excel.py').read_text(encoding='utf-8')
     preview_src = (ROOT / 'app/services/report_print_preview.py').read_text(encoding='utf-8')
@@ -248,7 +249,7 @@ def test_batch6_sub2_registration_rbac_print_and_template_contracts():
         'actual_purchase_in_by_supplier',
     )
     for rtype in new_types:
-        assert f"'{rtype}'" in app_src
+        assert full[rtype] == f'_build_{rtype}_report'
         assert rtype in doc_print_src
         assert rtype in report_html
         assert rtype in view_html

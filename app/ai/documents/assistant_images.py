@@ -77,3 +77,43 @@ def _assistant_images(message, images, context, user_id, *,
         + detail
         + ' 请确认这张图片格式有效、图片内容清晰，并到“系统管理 - 系统设置 - AI助手参数”点击“测试图片识别”确认通道可用。'
     )
+
+
+def _ai_vision_try_create_draft(extracted, message):
+    """旧路径只做匹配，不得绕过确认台直接建单。
+    """
+    if not extracted or not isinstance(extracted, dict):
+        return None
+    doc_type = str(extracted.get('document_type') or '').strip().lower()
+    items_raw = extracted.get('items') or []
+    if not items_raw or not isinstance(items_raw, list):
+        return None
+    from ai.material_lookup import _ai_material_query
+    if doc_type not in ('in_order', 'out_order', 'transfer', 'check', 'adjustment'):
+        return None
+
+    matched = []
+    unmatched = []
+    for item in items_raw:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get('code') or '').strip()
+        name = str(item.get('name') or '').strip()
+        qty = item.get('quantity')
+        try:
+            qty = float(qty) if qty is not None else None
+        except (ValueError, TypeError):
+            qty = None
+        if not code and not name:
+            continue
+        material = _ai_material_query(code or name, limit=1)
+        if not material and name and name != code:
+            material = _ai_material_query(name, limit=1)
+        if material and qty is not None and qty > 0:
+            matched.append({'material': material[0], 'quantity': qty})
+        else:
+            # 物料未匹配或数量无效（None/0/负数）→ 归入未匹配，提示用户手工补录
+            unmatched.append({'code': code, 'name': name, 'quantity': qty})
+
+    # 匹配成功也不能替代人工确认。
+    return None

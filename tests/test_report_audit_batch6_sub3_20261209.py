@@ -309,7 +309,8 @@ def _func_source(path: Path, func_name: str) -> str:
 
 def test_sub3_source_wiring_rbac_print_and_template_contracts():
     from services.report_access import _RESTRICTED_REPORT_ROLES
-    app_src = (ROOT / 'app/app.py').read_text(encoding='utf-8')
+    from tests.report_bindings import report_builders
+    full, _ = report_builders()
     report_src = (ROOT / 'app/routes/report.py').read_text(encoding='utf-8')
     doc_print_src = (ROOT / 'app/doc_print_excel.py').read_text(encoding='utf-8')
     preview_src = (ROOT / 'app/services/report_print_preview.py').read_text(encoding='utf-8')
@@ -324,7 +325,7 @@ def test_sub3_source_wiring_rbac_print_and_template_contracts():
                for node in ast.parse(report_src).body)
     assert '_RESTRICTED_REPORT_ROLES.get(report_type)' in report_src
     for rtype in ('subcontract_fee_reconciliation', 'requisition_variance'):
-        assert f"'{rtype}'" in app_src
+        assert full[rtype] == f'_build_{rtype}_report'
         assert rtype in _RESTRICTED_REPORT_ROLES
         assert rtype in doc_print_src
         assert f'/report/view/{rtype}' in base_html

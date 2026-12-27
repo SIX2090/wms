@@ -84,8 +84,12 @@ def main():
                 'api_json_error': lambda msg, code: (jsonify({'status': 'error', 'msg': msg}), code),
                 '_ensure_login_schema': lambda: None,
             }
+            ns['current'] = lambda: types.SimpleNamespace(
+                _add_login_log=ns['_add_login_log'], db=ns['db'], get_request_ip=ns['get_request_ip'],
+            )
             compile_into(ns, extract('app/core/audit.py', 'get_request_ip'),
-                         extract('app/app.py', 'add_login_log'),
+                         extract('app/core/audit.py', '_add_login_log'),
+                         extract('app/assembly/session_setup.py', 'add_login_log'),
                          extract('app/services/operation_history.py', 'log_audit'),
                          extract('app/rate_limit.py', '_prune'),
                          extract('app/rate_limit.py', 'is_rate_limited'),

@@ -11,6 +11,19 @@ from flask_login import current_user
 from models.ai import AIDocumentAttempt, AIDocumentItem, AIDocumentJob
 
 
+# AI document job status flow: uploading -> recognizing -> recognized -> pending_confirmation -> draft_created / failed
+AI_DOCUMENT_JOB_STATUSES = ('uploading', 'recognizing', 'recognized', 'pending_confirmation', 'draft_created', 'failed', 'cancelled')
+AI_DOCUMENT_JOB_STATUS_LABELS = {
+    'uploading': '上传中',
+    'recognizing': '识别中',
+    'recognized': '已识别',
+    'pending_confirmation': '待确认',
+    'draft_created': '已生成草稿',
+    'failed': '失败',
+    'cancelled': '已取消',
+}
+
+
 def _bind_recognition_jobs(*,
         _ai_llm_configured,
         _ai_llm_model):

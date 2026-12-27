@@ -56,7 +56,6 @@ def main():
     from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, scoped_session, sessionmaker
 
     root = Path(__file__).resolve().parents[1]
-    core = ast.parse((root / 'app/app.py').read_text(encoding='utf-8-sig'))
     order_numbers = ast.parse((root / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig'))
     route = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
     web_service = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
@@ -214,7 +213,7 @@ def main():
             exec(compile(ast.fix_missing_locations(ast.Module(body=native_nodes, type_ignores=[])),
                          '<synthetic-native-activation>', 'exec'), native_scope)
             self.env['activate_native_business_transaction'] = native_scope['activate_native_business_transaction']
-            self.env['native_request_idempotent'] = native_scope['native_request_idempotent']
+            self.env['mobile_api_idempotent'] = native_scope['_bind_mobile_idempotency'](deny)
             numbering_tree = ast.parse((root / 'app/services/document_numbering.py').read_text(encoding='utf-8'))
             numbering_scope = dict(SystemSetting=SystemSetting, select=select, update=update,
                                    IntegrityError=IntegrityError, re=re, KEY_PREFIX='document_sequence:')
@@ -232,7 +231,6 @@ def main():
             module = ast.fix_missing_locations(ast.Module(body=[*helpers,
                 generation, allocator,
                 find(order_numbers, 'generate_sales_order_no'),
-                BindSyntheticNativeService().visit(find(core, 'mobile_api_idempotent')),
                 *failure_helpers, wrapper], type_ignores=[]))
             exec(compile(module, '<synthetic-numbering-source>', 'exec'), self.env)
 

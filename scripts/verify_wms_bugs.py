@@ -273,6 +273,58 @@ def check_mobile_archive_spec_wrap_source(content: str) -> tuple[bool, str]:
     return True, "手机 App 物料档案规格允许多行且不截断（BUG-2026-08-28-005 回归）"
 
 
+def _assembly_sources(source):
+    """Follow named imports and invoked factories. An unmounted copy cannot pass the checks."""
+    tree = ast.parse(source)
+    sources = {}
+    imports = set()
+    stages = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            target = ast.unparse(node.value.func)
+            if target.startswith('_assemble_'):
+                if target in stages:
+                    raise ValueError(f'Duplicate assembly: {target}')
+                stages[target] = node
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom) or node.level:
+            continue
+        exposed = {a.name for a in node.names if not a.asname}
+        imports.update((node.module, name) for name in exposed)
+        if not node.module.startswith('assembly.'):
+            continue
+        module = node.module.split('.')[-1]
+        body = read_text('app/assembly/' + module + '.py')
+        parsed = ast.parse(body)
+        sources[module] = body
+        for item in parsed.body:
+            if isinstance(item, ast.ImportFrom) and not item.level:
+                imports.update((item.module, a.name) for a in item.names
+                               if not a.asname and a.name in exposed)
+        for fn in parsed.body:
+            if not isinstance(fn, ast.FunctionDef) or not fn.name.startswith('_assemble_'):
+                continue
+            if fn.name not in exposed:
+                raise ValueError(f'Unbound assembly: {fn.name}')
+            binding = stages.pop(fn.name)
+            actual = [ast.unparse(arg) for arg in binding.value.args[:-1]]
+            if actual != [arg.arg for arg in fn.args.args[:-1]]:
+                raise ValueError(f'Invalid dependencies: {fn.name}')
+            if ast.unparse(binding.targets[0]) != ast.unparse(fn.body[-1].value):
+                raise ValueError(f'Invalid exports: {fn.name}')
+            deferred = binding.value.args[-1]
+            record = deferred.body
+            cls, = [c for c in parsed.body if isinstance(c, ast.ClassDef)
+                    and c.name == ast.unparse(record.func) and c.name in exposed]
+            fields = [ast.unparse(n.target) for n in cls.body if isinstance(n, ast.AnnAssign)]
+            if fields != [ast.unparse(a) for a in record.args]:
+                raise ValueError(f'Invalid late dependencies: {fn.name}')
+    if stages:
+        raise ValueError(f'Unresolved assembly: {sorted(stages)}')
+    return sources, imports
+
+
+
 def main() -> int:
     require_test_runtime()
     app_py = read_text("app/app.py")
@@ -282,11 +334,14 @@ def main() -> int:
     job_routes = read_text("app/routes/ai_document_jobs.py")
     confirmation_payloads = read_text("app/ai/documents/confirmation_payloads.py")
     payload_functions = {n.name for n in ast.parse(confirmation_payloads).body if isinstance(n, ast.FunctionDef)}
-    payload_imports = {
-        a.name for n in ast.parse(app_py).body
-        if isinstance(n, ast.ImportFrom) and n.module == "ai.documents.confirmation_payloads"
-        for a in n.names if (a.asname or a.name) == a.name
-    }
+    stages, entry_imports = _assembly_sources(app_py)
+    payload_imports = {name for module, name in entry_imports if module == 'ai.documents.confirmation_payloads'}
+    query_imports = {(node.module, alias.name) for node in ast.parse(stages['query_api']).body
+                     if isinstance(node, ast.ImportFrom) and not node.level
+                     for alias in node.names if not alias.asname}
+    query_stage, = [n for n in ast.parse(stages['query_api']).body if isinstance(n, ast.FunctionDef)
+                    and n.name == '_assemble_query']
+    followup_tasks = read_text("app/ai/agents/followup_tasks.py")
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
     confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
@@ -301,19 +356,26 @@ def main() -> int:
 
     checks: list[tuple[str, bool, str]] = []
 
+    startup_files = read_text("app/startup_files.py")
+    persist = function_body(startup_files, "_persist_secret")
     checks.append((
         "CONF-001",
-        "env == 'production'" in app_py
-        and "SECRET_KEY" in app_py
-        and "WMS_ALLOW_AUTO_SECRET_KEY" in app_py
-        and "raise RuntimeError" in app_py,
+        "from startup_files import StartupFiles" in app_py
+        and "_startup_files = StartupFiles(app, env)" in app_py
+        and "_startup_files.prepare(" in function_body(app_py, "_prepare_startup_files")
+        and "self._persist_secret(app)" in function_body(startup_files, "prepare")
+        and "self.env == 'production' and not _persisted_ok" in persist
+        and "SECRET_KEY is required in production" in persist
+        and "not _env_flag('WMS_ALLOW_AUTO_SECRET_KEY')" in persist
+        and "raise RuntimeError" in persist,
         "生产环境必须强制配置 SECRET_KEY，除非显式 WMS_ALLOW_AUTO_SECRET_KEY",
     ))
 
-    deduct_body = function_body(app_py, "deduct_stock")
+    deduct_body = function_body(read_text("app/services/stock_deduction.py"), "deduct_stock")
     checks.append((
         "BUG-002",
         "deduct_stock_atomic" in deduct_body
+        and "deduct_stock = _bind_deduction(lambda *a, **kw: deduct_stock_atomic(*a, **kw))" in app_py
         and not re.search(r"material\.stock\s*=\s*material\.stock\s*-", deduct_body),
         "deduct_stock() 应委托原子扣减，不能读改写扣库存",
     ))
@@ -387,7 +449,7 @@ def main() -> int:
         read_text("app/services/purchase_fulfillment.py"), "update_purchase_order_status")
     checks.append((
         "BUG-NEW-004",
-        "from services.purchase_fulfillment import update_purchase_order_status" in app_py
+        "from services.purchase_fulfillment import update_purchase_order_status" in stages["template_api"]
         and "InOrder.status == 'completed'" in purchase_status_body
         and "completed_by_item.get(item.id, 0)" in purchase_status_body
         and "received_qty += item.received_quantity" not in purchase_status_body,
@@ -499,7 +561,7 @@ def main() -> int:
 
     checks.append((
         "BUG-NEW-005",
-        "os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'" in app_py
+        "os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'" in read_text("app/services/admin_bootstrap.py")
         and "reset_admin_password.py" not in read_text("install.bat")
         and "admin123" not in read_text("install.bat")
         and "admin123" not in read_text("README.md")
@@ -519,16 +581,22 @@ def main() -> int:
         "Excel 导入组件列名应使用 textContent 写入，不能拼入 HTML",
     ))
 
+    model_extraction = read_text('app/ai/documents/model_extraction.py')
+    document_inputs = read_text('app/ai/documents/assistant_inputs.py')
+    capabilities = read_text('app/ai/capabilities.py')
+    confirmation_session = read_text('app/ai/documents/confirmation_session.py')
     checks.append((
         "AI-WECHAT-001",
-        "from ai.documents.message_extraction import" in app_py
+        "from ai.documents.message_extraction import" in stages["recognition_api"]
         and "_ai_is_wechat_delivery_notice" in function_body(message_extraction, "_ai_try_wechat_document_from_vision_json")
-        and "_ai_try_wechat_document_from_vision_json" in function_body(app_py, "_ai_call_llm_document_vision_extract")
+        and "_ai_try_wechat_document_from_vision_json" in function_body(model_extraction, "_ai_call_llm_document_vision_extract")
         and "明天发鑫达 6204轴承 100套，M8螺母 500个" in function_body(message_extraction, "_ai_is_wechat_delivery_notice")
-        and "明天发鑫达 6204轴承 100套，M8螺母 500个" in app_py
-        and "classify it as in_order" in app_py
-        and "source_text" in function_body(app_py, "_ai_call_llm_document_vision_extract")
-        and "ocr_text" in function_body(app_py, "_ai_call_llm_document_vision_extract"),
+        and "from ai.documents.model_extraction import _bind_document_models" in stages["recognition_api"]
+        and "_ai_call_llm_document_extract, _ai_call_llm_document_vision_extract = _bind_document_models(" in stages["recognition_api"]
+        and "明天发鑫达 6204轴承 100套，M8螺母 500个" in model_extraction
+        and "classify it as in_order" in model_extraction
+        and "source_text" in function_body(model_extraction, "_ai_call_llm_document_vision_extract")
+        and "ocr_text" in function_body(model_extraction, "_ai_call_llm_document_vision_extract"),
         "微信出货通知截图/文本必须按供应商送货生成入库草稿",
     ))
 
@@ -556,20 +624,29 @@ def main() -> int:
         "新增用户和重置密码必须复用 validate_password_strength()",
     ))
 
+    purchase_prompts = read_text('app/ai/documents/purchase_prompts.py')
     admin_answers = read_text('app/ai/analysis/admin_answers.py')
     checks.append((
         'AI-AUTH-001',
         'AI_CAPABILITY_ROLES' in app_py
         and 'from ai.read_answers import can_query as _ai_capability_allowed' in admin_answers
-        and "app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)" in app_py
+        and "from assembly.assistant import bind_assistant" in stages["entry_catalog"]
+        and "bind_assistant(\n        app," in stages["route_setup"]
+        and "ai_can_query=lambda capability: current()._ai_capability_allowed(capability)" in stages["route_setup"]
+        and "app.extensions['wms_ai_can_query'] = ai_can_query" in read_text("app/assembly/assistant.py")
         and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_out_order_draft')
         and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_in_order_draft')
-        and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(app_py, '_ai_create_purchase_request_draft_response')
-        and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(app_py, '_ai_purchase_order_receive_response')
+        and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
+        and ('ai.documents.purchase_prompts', '_ai_create_purchase_request_draft_response') in entry_imports
+        and "current_app.extensions['wms_extracted_draft'](" in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
+        and "from assembly.assistant import bind_replenishment" in stages["query_api"]
+        and "bind_replenishment(\n        app,\n        create_draft=_ai_create_draft_from_extracted," in stages["query_api"]
+        and "app.extensions['wms_extracted_draft'] = create_draft" in read_text("app/assembly/assistant.py")
+        and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(document_inputs, '_ai_purchase_order_receive_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_user_permission_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_operation_audit_response')
         and '_ai_capability_allowed(capability)' in function_body(read_text('app/ai/documents/extracted_draft.py'), '_ai_create_draft_from_extracted')
-        and '_ai_capability_allowed(capability)' in function_body(app_py, '_ai_document_confirm_allowed'),
+        and '_ai_capability_allowed(capability)' in function_body(capabilities, '_ai_document_confirm_allowed'),
         'AI 草稿、敏感分析和文档确认必须通过统一能力权限矩阵校验',
     ))
 
@@ -651,10 +728,14 @@ def main() -> int:
 
     # AI-DEDUP-REPLENISH-001：补货报告唯一实现在 _ai_smart_replenishment_report，
     # _ai_replenishment_report 只允许是委托适配层，防止同逻辑两处实现再次发散。
-    _legacy_body = function_body(read_text('app/app.py'), '_ai_replenishment_report')
+    # 只认入口实际调用并返回旧名称的 _assemble_query。
+    adapters = [fn for fn in query_stage.body
+                if isinstance(fn, ast.FunctionDef) and fn.name == '_ai_replenishment_report']
+    _legacy_body = ast.get_source_segment(stages["query_api"], adapters[0]) if len(adapters) == 1 else ''
     checks.append((
         'AI-DEDUP-REPLENISH-001',
         bool(_legacy_body)
+        and ('ai.analysis.replenishment_answers', '_ai_smart_replenishment_report') in entry_imports
         and '_ai_smart_replenishment_report(' in _legacy_body
         and 'Material.query' not in _legacy_body
         and len(_legacy_body.splitlines()) < 30,
@@ -720,8 +801,10 @@ def main() -> int:
     ai_legacy_py = read_text('app/ai/legacy.py')
     checks.append((
         'AI-ROUTES-BLUEPRINT-001',
-        "from ai.routes import ai_bp" in app_py
-        and "app.register_blueprint(ai_bp)" in app_py
+        "from assembly.blueprints import ModelCalls, mount_blueprints" in stages["entry_catalog"]
+        and "mount_blueprints(\n        app," in stages["route_setup"]
+        and "from ai.routes import ai_bp" in read_text("app/assembly/blueprints.py")
+        and "app.register_blueprint(ai_bp)" in read_text("app/assembly/blueprints.py")
         and "ai_bp = Blueprint('ai', __name__, url_prefix='/api/ai')" in ai_routes_py
         and "from ai.handlers import handle_chat_stream, handle_draft_check, handle_warehouse_assistant" in ai_routes_py
         and "from app import _ai_" not in ai_routes_py
@@ -1007,7 +1090,15 @@ def main() -> int:
         'AI PC replenishment planning, risk calculation, permissions, and entrypoint must stay stable',
     ))
 
-    warehouse_handler_body = function_body(app_py, '_ai_handle_warehouse_assistant_request')
+    warehouse_handler_body = function_body(
+        read_text('app/ai/warehouse_assistant.py'), '_ai_handle_warehouse_assistant_request')
+    action_source = read_text('app/ai/assistant_actions.py')
+    candidates = function_body(action_source, 'candidates')
+    stream_actions = function_body(action_source, 'stream_response')
+    warehouse_tools = (
+        'actions.candidates(augmented_message, context, stock_query=False)' in warehouse_handler_body
+        and "self.dispatch('warehouse_insights', message, context)" in candidates
+    )
     checks.append((
         'AI-WAREHOUSE-ROUTE-SHELL-001',
         "def api_ai_warehouse_assistant" not in app_py
@@ -1016,18 +1107,24 @@ def main() -> int:
         and "def handle_warehouse_assistant(payload)" in ai_handlers_py
         and "return warehouse_assistant_request(payload or {})" in ai_handlers_py
         and "current_app.extensions['wms_assistant'].assistant(payload)" in ai_legacy_py
-        and "assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)" in app_py
+        and "assistant=lambda payload: current()._ai_handle_warehouse_assistant_request(payload)" in stages["route_setup"]
         and "_ai_normalize_image_attachments" in warehouse_handler_body
-        and "_ai_dispatch_registered_tool('warehouse_insights', augmented_message, context)" in warehouse_handler_body,
+        and 'from ai.warehouse_assistant import _bind_warehouse_assistant' in stages["conversation_api"]
+        and '_ai_handle_warehouse_assistant_request = _bind_warehouse_assistant(' in stages["conversation_api"]
+        and warehouse_tools,
         'AI warehouse assistant route must be a Blueprint shell backed by the extracted handler',
     ))
 
-    chat_stream_handler_body = function_body(app_py, '_ai_handle_chat_stream_request')
-    stream_imports = {
-        alias.name for node in ast.parse(app_py).body
-        if isinstance(node, ast.ImportFrom) and node.module == 'ai.streaming' and not node.level
-        for alias in node.names if (alias.asname or alias.name) == alias.name
-    }
+    chat_stream_source = read_text('app/ai/chat_stream.py')
+    chat_stream_handler_body = function_body(chat_stream_source, '_ai_handle_chat_stream_request')
+    stream_tools = (
+        'tools.stream_response(message, context, stock_query=True)' in chat_stream_handler_body
+        and 'tools.stream_response(augmented_message, context, stock_query=False)' in chat_stream_handler_body
+        and 'self.candidates(message, context, stock_query=stock_query)' in stream_actions
+        and "self.dispatch('stock_query', message, context)" in candidates
+        and "self.dispatch('warehouse_insights', message, context)" in candidates
+    )
+    stream_imports = {name for module, name in entry_imports if module == 'ai.streaming'}
     checks.append((
         'AI-CHAT-STREAM-ROUTE-SHELL-001',
         "def api_ai_chat_stream" not in app_py
@@ -1036,7 +1133,7 @@ def main() -> int:
         and "def handle_chat_stream(payload)" in ai_handlers_py
         and "return chat_stream_request(payload or {})" in ai_handlers_py
         and "current_app.extensions['wms_assistant'].stream(payload)" in ai_legacy_py
-        and "stream=lambda payload: _ai_handle_chat_stream_request(payload)" in app_py
+        and "stream=lambda payload: current()._ai_handle_chat_stream_request(payload)" in stages["route_setup"]
         and {'sse_event', 'stream_response_payload', '_ai_stream_messages'} <= stream_imports
         and "_ai_stream_messages(base_prompt, question_turns, chat_message)" in chat_stream_handler_body
         and "yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))" in chat_stream_handler_body
@@ -1044,7 +1141,9 @@ def main() -> int:
         and "yield f'data: {json.dumps({\"type\"" not in chat_stream_handler_body
         and "def generate()" in chat_stream_handler_body
         and "Response(stream_with_context(generate())" in chat_stream_handler_body
-        and "_ai_dispatch_registered_tool('warehouse_insights', message, context)" in chat_stream_handler_body,
+        and 'from ai.chat_stream import _bind_chat_stream' in stages["conversation_api"]
+        and '_ai_handle_chat_stream_request = _bind_chat_stream(' in stages["conversation_api"]
+        and stream_tools,
         'AI chat stream route must be a Blueprint shell backed by the extracted handler',
     ))
 
@@ -1066,35 +1165,40 @@ def main() -> int:
         'AI orchestrator must dispatch registered tools and reject handler mismatches',
     ))
 
-    warehouse_dispatch_body = function_body(app_py, '_ai_warehouse_insights_response')
+    orchestrator_source = read_text('app/ai/orchestrator.py')
+    dispatcher_factory = function_body(orchestrator_source, '_build_tool_dispatchers')
+    tool_bindings = (
+        dispatcher_factory if (
+            ('ai.orchestrator', '_build_tool_dispatchers') in query_imports
+            and 'AI_TOOL_DISPATCHERS = _build_tool_dispatchers(' in stages["query_api"]
+            and 'stock_query_response=_ai_stock_query_response' in stages["query_api"]
+            and 'flow_query_response=_ai_flow_query_response' in stages["query_api"]
+        ) else ''
+    )
+    insights = read_text("app/ai/insights.py")
+    warehouse_dispatch_body = function_body(insights, '_ai_warehouse_insights_response')
     checks.append((
         'AI-WAREHOUSE-DISPATCH-001',
-        '_ai_agent_patrol_response' in warehouse_dispatch_body
+        ('ai.insights', '_ai_warehouse_insights_response') in entry_imports
+        and '_ai_agent_patrol_response' in warehouse_dispatch_body
         and '_ai_exception_workbench_response' in warehouse_dispatch_body
         and '_ai_inventory_discrepancy_response' in warehouse_dispatch_body
         and '_ai_exception_explain_response' in warehouse_dispatch_body
-        and "'warehouse_insights': _ai_warehouse_insights_response" in app_py,
+        and "'warehouse_insights': _ai_warehouse_insights_response" in tool_bindings,
         'AI warehouse insight fallbacks must dispatch through the unified warehouse_insights path',
     ))
 
-    purchase_dispatch_body = function_body(app_py, '_ai_purchase_insights_response')
+    purchase_dispatch_body = function_body(insights, '_ai_purchase_insights_response')
     checks.append((
         'AI-PURCHASE-DISPATCH-001',
-        '_ai_supplier_profile_response' in purchase_dispatch_body
+        ('ai.insights', '_ai_purchase_insights_response') in entry_imports
+        and '_ai_supplier_profile_response' in purchase_dispatch_body
         and '_ai_supplier_followup_response' in purchase_dispatch_body
         and '_ai_purchase_workbench_response' in purchase_dispatch_body
-        and "'purchase_insights': _ai_purchase_insights_response" in app_py,
+        and "'purchase_insights': _ai_purchase_insights_response" in tool_bindings,
         'AI purchase insight fallbacks must dispatch through the unified purchase_insights path',
     ))
 
-    # Check both sides of the binding after extraction. A same-named helper
-    # in another module or an aliased import must not satisfy the gate.
-    entry_imports = {
-        (node.module, alias.name)
-        for node in ast.parse(app_py).body
-        if isinstance(node, ast.ImportFrom) and not node.level
-        for alias in node.names if (alias.asname or alias.name) == alias.name
-    }
     master_data_dispatch_body = function_body(
         read_text('app/ai/analysis/master_data_answers.py'), '_ai_master_data_insights_response')
     checks.append((
@@ -1103,41 +1207,42 @@ def main() -> int:
         and '_ai_master_data_health_response' in master_data_dispatch_body
         and '_ai_master_data_fix_list_response' in master_data_dispatch_body
         and '_ai_master_data_import_response' in master_data_dispatch_body
-        and "'master_data_insights': _ai_master_data_insights_response" in app_py,
+        and "'master_data_insights': _ai_master_data_insights_response" in tool_bindings,
         'AI master-data insight fallbacks must dispatch through the unified master_data_insights path',
     ))
 
-    admin_dispatch_body = function_body(app_py, '_ai_admin_insights_response')
+    admin_dispatch_body = function_body(insights, '_ai_admin_insights_response')
     checks.append((
         'AI-ADMIN-DISPATCH-001',
-        '_ai_system_health_response' in admin_dispatch_body
+        ('ai.insights', '_ai_admin_insights_response') in entry_imports
+        and '_ai_system_health_response' in admin_dispatch_body
         and '_ai_system_fix_list_response' in admin_dispatch_body
         and '_ai_user_permission_response' in admin_dispatch_body
         and '_ai_operation_audit_response' in admin_dispatch_body
-        and "'admin_insights': _ai_admin_insights_response" in app_py,
+        and "'admin_insights': _ai_admin_insights_response" in tool_bindings,
         'AI admin insight fallbacks must dispatch through the unified admin_insights path',
     ))
 
-    warehouse_assistant_body = function_body(app_py, '_ai_handle_warehouse_assistant_request')
-    chat_stream_body = function_body(app_py, '_ai_handle_chat_stream_request')
+    dispatched_tools = re.findall(r"yield self\.dispatch\('([a-z_]+)', message, context\)", candidates)
     checks.append((
         'AI-TOOL-DISPATCH-001',
         'from ai.orchestrator import dispatch_registered_tool' in app_py
         and 'AI_TOOL_DISPATCHERS' in app_py
-        and 'def _ai_dispatch_registered_tool' in app_py
-        and 'dispatch_registered_tool(tool_name, message, context, AI_TOOL_DISPATCHERS, app.logger)' in app_py
-        and "'warehouse_insights': _ai_warehouse_insights_response" in app_py
-        and "'purchase_insights': _ai_purchase_insights_response" in app_py
-        and "'master_data_insights': _ai_master_data_insights_response" in app_py
-        and "'admin_insights': _ai_admin_insights_response" in app_py
-        and "_ai_dispatch_registered_tool('warehouse_insights', augmented_message, context)" in warehouse_assistant_body
-        and "_ai_dispatch_registered_tool('purchase_insights', augmented_message, context)" in warehouse_assistant_body
-        and "_ai_dispatch_registered_tool('master_data_insights', augmented_message, context)" in warehouse_assistant_body
-        and "_ai_dispatch_registered_tool('admin_insights', augmented_message, context)" in warehouse_assistant_body
-        and "_ai_dispatch_registered_tool('warehouse_insights', message, context)" in chat_stream_body
-        and "_ai_dispatch_registered_tool('purchase_insights', message, context)" in chat_stream_body
-        and "_ai_dispatch_registered_tool('master_data_insights', message, context)" in chat_stream_body
-        and "_ai_dispatch_registered_tool('admin_insights', message, context)" in chat_stream_body,
+        and ('ai.orchestrator', '_bind_registered_tools') in query_imports
+        and '_ai_dispatch_registered_tool = _bind_registered_tools(AI_TOOL_DISPATCHERS, app.logger)' in stages["query_api"]
+        and 'def _ai_dispatch_registered_tool' in function_body(orchestrator_source, '_bind_registered_tools')
+        and 'return dispatch_registered_tool(tool_name, message, context, dispatchers, logger)' in function_body(
+            orchestrator_source, '_ai_dispatch_registered_tool')
+        and "'warehouse_insights': _ai_warehouse_insights_response" in tool_bindings
+        and "'purchase_insights': _ai_purchase_insights_response" in tool_bindings
+        and "'master_data_insights': _ai_master_data_insights_response" in tool_bindings
+        and "'admin_insights': _ai_admin_insights_response" in tool_bindings
+        and ('ai.assistant_actions', 'AssistantActions') in entry_imports
+        and 'dispatch=lambda *a: current()._ai_dispatch_registered_tool(*a)' in stages["conversation_api"]
+        and warehouse_tools and stream_tools
+        and dispatched_tools == [
+            'stock_query', 'warehouse_insights', 'purchase_insights', 'master_data_insights', 'admin_insights'
+        ],
         'AI insight fallbacks must execute registered tools through the registry dispatch layer',
     ))
 
@@ -1212,12 +1317,18 @@ def main() -> int:
         and ('ai.documents.field_confirmations', '_ai_update_document_job') in entry_imports
         and 'def _ai_update_document_job' in function_body(
             read_text('app/ai/documents/field_confirmations.py'), '_ai_update_document_job')
-        and '_ai_update_document_job(' in function_body(app_py, '_ai_mark_document_job_draft_created')
-        and "def _ai_mark_document_job_draft_created" in app_py
+        and '_ai_update_document_job(' in function_body(confirmation_session, '_ai_mark_document_job_draft_created')
+        and "def _ai_mark_document_job_draft_created" in confirmation_session
+        and ('ai.documents.confirmation_session', '_ai_mark_document_job_draft_created') in entry_imports
         and "def _ai_document_job_confirmation_payload" in confirmation_payloads
         and {"_ai_document_job_confirmation_payload", "_ai_confirmation_payload", "_ai_context_purchase_order_id"}
         <= payload_functions & payload_imports
-        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload" in app_py
+        and "mount_document_jobs(\n        app," in stages["oversight_api"]
+        and "from assembly.documents import mount_document_jobs" in stages["oversight_api"]
+        and "from ai.documents.confirmation_payloads import _ai_document_job_confirmation_payload"
+        in read_text("app/assembly/documents.py")
+        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload"
+        in read_text("app/assembly/documents.py")
         and "_ai_document_job_confirmation_payload(job)" in job_routes
         and "_ai_record_document_job(" in function_body(read_text('app/ai/documents/extracted_draft.py'), '_ai_create_draft_from_extracted')
         and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')
@@ -1242,18 +1353,22 @@ def main() -> int:
         'AI-CONTROLLED-AGENTS-001',
         'class AIAgentTask' in ai_models_src
         and 'class AIAgentStep' in ai_models_src
-        and 'def _ai_run_warehouse_patrol_agent' in app_py
-        and 'def _ai_run_purchase_followup_agent' in app_py
+        and 'def _ai_run_sales_followup_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_sales_followup_agent') in entry_imports
+        and 'def _ai_run_warehouse_patrol_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_warehouse_patrol_agent') in entry_imports
+        and 'def _ai_run_purchase_followup_agent' in followup_tasks
+        and ('ai.agents.followup_tasks', '_ai_run_purchase_followup_agent') in entry_imports
         and "@app.route('/ai/agent_tasks')" in agent_routes
         and "@app.route('/ai/agent_tasks/<int:id>')" in agent_routes
         and "@app.route('/ai/agent_tasks/run/warehouse_patrol', methods=['POST'])" in agent_routes
         and "@app.route('/ai/agent_tasks/run/purchase_followup', methods=['POST'])" in agent_routes
         and 'ai_agent_tasks.html' in agent_routes
         and 'ai_agent_task_detail.html' in agent_routes
-        and "risk_level='draft'" in function_body(app_py, '_ai_run_purchase_followup_agent')
-        and '.submit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()
-        and '.audit(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower()
-        and '.complete(' not in function_body(app_py, '_ai_run_warehouse_patrol_agent').lower(),
+        and "risk_level='draft'" in function_body(followup_tasks, '_ai_run_purchase_followup_agent')
+        and '.submit(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower()
+        and '.audit(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower()
+        and '.complete(' not in function_body(followup_tasks, '_ai_run_warehouse_patrol_agent').lower(),
         'AI Agent phase must persist auditable tasks/steps and keep high-risk workflow actions out of autonomous execution',
     ))
 
@@ -1262,8 +1377,8 @@ def main() -> int:
         'class AIRequestIdempotency' in ai_models_src
         and 'uix_ai_request_user_request' in ai_models_src
         and 'from ai.idempotency import configure_ai_idempotency_service' in app_py
-        and '_ai_idempotency = configure_ai_idempotency_service(' in app_py
-        and '_ai_idempotent_request = _ai_idempotency.idempotent_request' in app_py
+        and '_ai_idempotency = configure_ai_idempotency_service(' in stages["assistant_api"]
+        and '_ai_idempotent_request = _ai_idempotency.idempotent_request' in stages["assistant_api"]
         and 'class AIIdempotencyService' in ai_idempotency_py
         and 'def idempotent_request(self, view_function)' in ai_idempotency_py
         and 'hashlib.sha256' in ai_idempotency_py
@@ -1285,7 +1400,7 @@ def main() -> int:
         and 'self.finish_run(record.ai_run_id' in ai_idempotency_py
         and re.search(
             r'_ai_record_capability_audit\(capability,\s*allowed(?:\s*,|\s*\))',
-            function_body(app_py, '_ai_capability_allowed'),
+            function_body(capabilities, '_ai_capability_allowed'),
         ),
         'AI 请求必须记录运行状态、模型、耗时，并将能力授权结果写入工具调用审计',
     ))

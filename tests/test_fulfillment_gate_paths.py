@@ -18,8 +18,13 @@ def test_purchase_status_gate_rejects_draft_and_reserved_quantity():
     block = script[script.index('    purchase_status_body ='):script.index('    migration_body =')]
     source = _read('app/services/purchase_fulfillment.py')
 
+    from scripts.verify_wms_bugs import _assembly_sources
+    app_py = _read('app/app.py')
+    stages, imports = _assembly_sources(app_py)
+    assert ('services.purchase_fulfillment', 'update_purchase_order_status') in imports
+
     def accepted(content):
-        env = {'app_py': _read('app/app.py'), 're': re, 'checks': [],
+        env = {'app_py': app_py, 're': re, 'checks': [], 'stages': stages,
                'read_text': {'app/services/purchase_fulfillment.py': content}.__getitem__}
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<checker>', 'exec'), env)
         exec(textwrap.dedent(block), env)
@@ -37,11 +42,15 @@ def test_sales_tax_gate_reads_fulfillment_formula():
     block = script[script.index('    recalc_section ='):script.index('    results.append(static_check("SALES-STC-002"')]
     source = _read('app/services/sales_fulfillment.py')
 
-    def accepted(content):
-        env = {'app_py': _read('app/app.py'),
-               'read_text': {'app/services/sales_fulfillment.py': content}.__getitem__}
+    oversight = _read('app/assembly/oversight_api.py')
+
+    def accepted(content, provider=oversight):
+        env = {'app_py': _read('app/app.py'), 'ast': ast,
+               'read_text': {'app/services/sales_fulfillment.py': content,
+                             'app/assembly/oversight_api.py': provider}.__getitem__}
         exec(textwrap.dedent(block), env)
         return env['ok']
 
     assert accepted(source)
     assert not accepted(source.replace('(1 + tax_rate)', '(1 - tax_rate)'))
+    assert not accepted(source, oversight.replace('services.sales_fulfillment', 'services.unwired'))

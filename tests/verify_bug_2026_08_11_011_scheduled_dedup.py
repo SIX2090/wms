@@ -37,6 +37,7 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["WMS_DATABASE_URI"] = "sqlite:///:memory:"
 os.environ.setdefault("WMS_DEBUG", "0")
 
+from services import wechat_share_jobs
 import app as app_module  # noqa: E402
 from app import db  # noqa: E402
 
@@ -127,11 +128,11 @@ class TestScheduledDedup:
                 app_module, "run_wechat_share_for_today",
                 lambda **kw: calls.append(kw) or {"status": "success", "created": 0},
             )
-            monkeypatch.setattr(app_module, "datetime", _FixedDatetime)
+            monkeypatch.setattr(wechat_share_jobs, "datetime", _FixedDatetime)
             try:
                 app_module.run_due_wechat_share_jobs()
             finally:
-                monkeypatch.setattr(app_module, "datetime", dt.datetime)
+                monkeypatch.setattr(wechat_share_jobs, "datetime", dt.datetime)
             assert calls == [], "已有今日 marker 不得重复执行"
             assert WechatShareLog.query.filter_by(
                 module_key="in_order_daily", trigger_type="scheduled"
@@ -148,13 +149,13 @@ class TestScheduledDedup:
                 app_module, "run_wechat_share_for_today",
                 lambda **kw: {"status": "success", "msg": "已处理", "created": 0},
             )
-            monkeypatch.setattr(app_module, "datetime", _FixedDatetime)
+            monkeypatch.setattr(wechat_share_jobs, "datetime", _FixedDatetime)
             try:
                 app_module.run_due_wechat_share_jobs()
                 # 模拟同一分钟内的第二次触发（misfire 补跑）
                 app_module.run_due_wechat_share_jobs()
             finally:
-                monkeypatch.setattr(app_module, "datetime", dt.datetime)
+                monkeypatch.setattr(wechat_share_jobs, "datetime", dt.datetime)
 
             from app import WechatShareLog
             markers = WechatShareLog.query.filter_by(
@@ -166,6 +167,6 @@ class TestScheduledDedup:
 
     def test_t4_source_uses_force_false(self):
         """T4：静态断言定时任务调用点为 force=False。"""
-        src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+        src = (APP_DIR / "services/wechat_share_jobs.py").read_text(encoding="utf-8")
         assert "run_wechat_share_for_today(trigger_type='scheduled', force=False" in src
         assert "run_wechat_share_for_today(trigger_type='scheduled', force=True" not in src

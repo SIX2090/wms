@@ -163,6 +163,7 @@ async function verify(browser, fixture) {
     const browser = await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
     let fixture;
     try {
+        await require('./document_bulk_restore.cjs')(browser, repo, server, login);
         fixture = await server(repo,'workspace');
         await require('./menu_reentry.cjs')(browser,fixture,login);
         await verify(browser,fixture);

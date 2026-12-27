@@ -19,7 +19,7 @@ def _functions():
                       'read_only_path_denied', 'is_read_only_role')),
         ('services/opening_lines.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line')),
         ('core/settings.py', ('price_dimension_enabled',)),
-        ('app.py', ('enforce_read_only_role',)),
+        ('core/request_hooks.py', ('enforce_read_only_role',)),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf8'))
         for n in tree.body:
@@ -47,6 +47,12 @@ class OpeningContracts(unittest.TestCase):
         for module, name in (('core.settings', 'price_dimension_enabled'),
                              ('core.auth', 'wants_json_error_response')):
             exports = [(node.module, alias.name) for node in entry.body
+                       if isinstance(node, ast.ImportFrom) and not node.level
+                       for alias in node.names if (alias.asname or alias.name) == name]
+            layer = 'assembly.policy_setup' if module == 'core.settings' else 'assembly.session_setup'
+            self.assertEqual(exports, [(layer, name)])
+            setup = ast.parse((ROOT / (layer.replace('.', '/') + '.py')).read_bytes())
+            exports = [(node.module, alias.name) for node in setup.body
                        if isinstance(node, ast.ImportFrom) and not node.level
                        for alias in node.names if (alias.asname or alias.name) == name]
             self.assertEqual(exports, [(module, name)])

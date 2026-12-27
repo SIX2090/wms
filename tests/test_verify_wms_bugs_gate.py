@@ -186,10 +186,11 @@ class TestFixDidNotWeakenTheGate:
             ],
             "AI-CONTROLLED-AGENTS-001": [
                 '''"@app.route('/ai/agent_tasks')" in agent_routes''',
-                "'def _ai_run_warehouse_patrol_agent' in app_py",
+                "'def _ai_run_warehouse_patrol_agent' in followup_tasks",
+                "('ai.agents.followup_tasks', '_ai_run_warehouse_patrol_agent') in entry_imports",
             ],
             "AI-IDEMPOTENCY-001": [
-                "'_ai_idempotency = configure_ai_idempotency_service(' in app_py",
+                "'_ai_idempotency = configure_ai_idempotency_service(' in stages[\"assistant_api\"]",
             ],
             "AI-AUDIT-001": [
                 "in ai_idempotency_py",

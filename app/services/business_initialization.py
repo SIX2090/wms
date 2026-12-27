@@ -15,6 +15,11 @@ from sqlalchemy import select
 from core import settings
 from db import db
 from models.core import OperationAudit, SystemSetting, User
+from models.documents import (
+    AdjustmentOrder, AfterSaleOutOrder, InOrder, InventoryCheck, InventoryCheckScan,
+    OutOrder, ProductionRequisition, PurchaseOrder, PurchaseRequest, SalesOrder,
+    SubcontractIssue, SubcontractOrder, SubcontractProgress, SubcontractReceive, TransferOrder,
+)
 from models.master_data import Material
 from services.initialization_tables import (
     INIT_BUSINESS_TABLES, INIT_BUSINESS_ITEM_TABLES, INIT_INVENTORY_TABLES,
@@ -194,3 +199,131 @@ def _init_business_data_preview_stats():
     stats['user_count'] = User.query.count()
     stats['system_setting_count'] = SystemSetting.query.count()
     return stats
+
+
+def _revert_completed_to_pending():
+    """将全部 completed 单据改为 pending，模拟「人工反提交后单据回到草稿」。
+
+    AGENTS.md 硬规则：禁止直接删除已完成单据 → 必须先反提交 → 单据回到草稿 → 再删除草稿。
+    库存回退通过下方 _zero_all_material_stock 一次性归零（语义等价于逐张反提交）。
+    """
+    # 业务单据主表：completed -> pending
+    completed_models = [
+        InOrder, OutOrder, TransferOrder, AdjustmentOrder,
+        InventoryCheck, InventoryCheckScan, SubcontractOrder, SubcontractIssue,
+        SubcontractReceive, SubcontractProgress, ProductionRequisition,
+        PurchaseRequest, PurchaseOrder, SalesOrder, AfterSaleOutOrder,
+    ]
+    reverted_count = 0
+    for model_cls in completed_models:
+        try:
+            count = model_cls.query.filter_by(status='completed').update(
+                {model_cls.status: 'pending'},
+                synchronize_session=False,
+            )
+            reverted_count += count
+        except Exception as exc:
+            raise RuntimeError(f'重置单据状态失败: {model_cls.__name__}') from exc
+    return reverted_count
+
+
+def _bind_initialization_cleanup(app):
+    def _zero_all_material_stock():
+        """把所有物料的 stock 设为 0；失败必须抛出，不能静默留下 ①≠③。"""
+        try:
+            return Material.query.update({Material.stock: 0}, synchronize_session=False)
+        except Exception as exc:
+            app.logger.error('zero stock failed: %s', exc)
+            raise RuntimeError(f'物料总账归零失败: {exc}') from exc
+
+    def _bulk_delete_model(model_cls):
+        """单表全量删除，返回删除条数（失败只告警，供非关键表使用）。"""
+        try:
+            count = model_cls.query.delete(synchronize_session=False)
+            return count
+        except Exception as exc:
+            app.logger.warning('delete %s failed: %s', model_cls.__name__, exc)
+            db.session.rollback()
+            return 0
+
+    return _zero_all_material_stock, _bulk_delete_model
+
+
+def _bulk_delete_model_required(model_cls, label):
+    """关键账务表删除：失败立即回滚并中止初始化，绝不允许"①已归零、③还在"。"""
+    try:
+        query = model_cls.query
+        if model_cls is SystemSetting:
+            from models.core import USER_ID_HIGH_WATER
+            query = query.filter(SystemSetting.key != USER_ID_HIGH_WATER)
+        return query.delete(synchronize_session=False)
+    except Exception as exc:
+        db.session.rollback()
+        raise RuntimeError(f'清理 {label} 失败，已中止初始化: {exc}') from exc
+
+
+def _init_business_data_keep_users_and_settings(include_master_data=False, *,
+                                                  revert, zero_stock, delete_required):
+    """执行核心清理逻辑（由调用方统一提交，失败整体回滚）。
+
+    注意（SYS-AUDIT-001）：函数名中的 keep_users_and_settings 是历史命名，
+    SystemSetting 在 INIT_LOG_TABLES 中被删除；调用方在同一事务中
+    恢复默认值，任何清理、设置恢复或审计失败均整体回滚。
+
+    1. 全部 completed 单据先变 pending（模拟人工反提交）
+    2. 删除库存流水、下推和期初
+    3. 物料库存归零（等价于回退全部库存）
+    4. 按依赖顺序删除业务明细和主表
+    5. 删除日志表（业务日志/通知/登录/Token/微信分享，含 SystemSetting）
+    6. 删除全部 AI 子表
+    7. 可选：删除主数据（物料/分类/单位/供应商/客户/仓库/部门/员工/合同/BOM/模板/字段配置）
+    8. 保留 User、当前管理员自身（SystemSetting 由调用方恢复默认值）
+    9. OperationAudit 历史保留；调用方备份、写入本次审计并统一提交
+    """
+    deleted = {
+        'reverted_to_pending': 0,
+        'zeroed_materials': 0,
+        'business': 0,
+        'business_items': 0,
+        'inventory': 0,
+        'logs': 0,
+        'ai': 0,
+        'master': 0,
+    }
+
+    # 1. 已完成单据先变 pending
+    deleted['reverted_to_pending'] = revert()
+
+    # 2. 先删库存账（流水/库位/期初），成功后才归零总账。
+    # BUG-2026-10-17-012-F04：旧顺序是"先归零①再删③"，且删除失败被 _bulk_delete_model
+    # 吞掉仍报成功——一旦删表失败就留下 ①=0 / ③≠0 的永久账实分裂（审计 §4.4）。
+    try:
+        for label, model_cls in INIT_INVENTORY_TABLES:
+            deleted['inventory'] += delete_required(model_cls, label)
+    except RuntimeError:
+        db.session.rollback()
+        raise
+
+    # 3. 库存归零（此时 ③ 已确认清空；失败同样中止）
+    deleted['zeroed_materials'] = zero_stock()
+
+    # 4. 按依赖顺序先删业务明细，再删主表。
+    for label, model_cls in INIT_BUSINESS_ITEM_TABLES:
+        deleted['business_items'] += delete_required(model_cls, label)
+    for label, model_cls in INIT_BUSINESS_TABLES:
+        deleted['business'] += delete_required(model_cls, label)
+
+    # 5. 日志
+    for label, model_cls in INIT_LOG_TABLES:
+        deleted['logs'] += delete_required(model_cls, label)
+
+    # 6. AI 子表
+    for label, model_cls in INIT_AI_TABLES:
+        deleted['ai'] += delete_required(model_cls, label)
+
+    # 7. 可选主数据
+    if include_master_data:
+        for label, model_cls in INIT_MASTER_TABLES:
+            deleted['master'] += delete_required(model_cls, label)
+
+    return deleted

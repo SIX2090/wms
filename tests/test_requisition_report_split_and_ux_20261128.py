@@ -33,7 +33,6 @@ import pytest
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_PY = ROOT / "app" / "app.py"
 REPORT_PY = ROOT / "app" / "routes" / "report.py"
 OUT_ORDER_PY = ROOT / "app" / "routes" / "out_order.py"
 DOC_PRINT_PY = ROOT / "app" / "doc_print_excel.py"
@@ -81,16 +80,17 @@ def _jinja_env() -> jinja2.Environment:
 
 def test_a1_dedicated_report_definitions_menu_and_csp_hashes():
     """Dedicated requisition_detail & other_out_detail definitions, menu links, and intact CSP hashes."""
-    app_src = APP_PY.read_text(encoding="utf-8")
-    assert "'requisition_detail':" in app_src
-    assert "'other_out_detail':" in app_src
+    from tests.report_bindings import report_builders
+    full, paged = report_builders()
+    assert 'requisition_detail' in full
+    assert 'other_out_detail' in full
     report_catalog_src = (ROOT / 'app/services/report_catalog.py').read_text(encoding='utf-8')
     assert "'title': '领料明细报表'" in report_catalog_src
     assert "'title': '其他出库明细报表'" in report_catalog_src
-    assert "'requisition_detail': _build_requisition_detail_report" in app_src
-    assert "'other_out_detail': _build_other_out_detail_report" in app_src
-    assert "'requisition_detail': _sql_paged_requisition_detail_report" in app_src
-    assert "'other_out_detail': _sql_paged_other_out_detail_report" in app_src
+    assert full['requisition_detail'] == '_build_requisition_detail_report'
+    assert full['other_out_detail'] == '_build_other_out_detail_report'
+    assert paged['requisition_detail'] == '_sql_paged_requisition_detail_report'
+    assert paged['other_out_detail'] == '_sql_paged_other_out_detail_report'
 
     doc_print_src = DOC_PRINT_PY.read_text(encoding="utf-8")
     assert doc_print_src.count("'requisition_detail', 'other_out_detail'") >= 4

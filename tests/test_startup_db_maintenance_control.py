@@ -40,7 +40,11 @@ def startup_fixture(env=None, marker=None):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     names = {'_env_flag', 'startup_db_touch_disabled', 'startup_db_upgrade_disabled',
              '_run_startup_db_maintenance', '_run_explicit_startup_maintenance', 'initialize_database'}
-    definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    controls = ast.parse(SOURCE.with_name('startup_controls.py').read_bytes())
+    definitions = [n for n in tree.body + controls.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in definitions} == names and len(definitions) == len(names)
+    assert {a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == 'startup_controls'
+            for a in n.names if not a.asname} == names - {'initialize_database', '_run_explicit_startup_maintenance'}
     exec(compile(ast.Module(body=definitions, type_ignores=[]), str(SOURCE), 'exec'), ns)
     steps = []
     phase, = [n for n in definitions if n.name == '_run_explicit_startup_maintenance']
@@ -143,10 +147,25 @@ def test_material_route_registration_only_passes_existing_maintenance_reference(
 
     source = Path(__file__).resolve().parents[1] / 'app' / 'app.py'
     tree = ast.parse(source.read_text(encoding='utf-8-sig'))
-    call, = [n.value for n in tree.body if isinstance(n, ast.Expr)
+    startup, = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == '_assemble_route_setup']
+    setup = ast.parse((source.parent / 'assembly' / 'route_setup.py').read_bytes())
+    factory, = [n for n in setup.body if isinstance(n, ast.FunctionDef) and n.name == '_assemble_route_setup']
+    assert [a.arg for a in factory.args.args[:-1]] == [ast.unparse(a) for a in startup.args[:-1]]
+    assert 'ensure_material_dedupe_unique_index' in [a.arg for a in factory.args.args]
+    assert not any(isinstance(n, ast.Call) and ast.unparse(n.func) == 'ensure_material_dedupe_unique_index'
+                   for n in ast.walk(factory))
+    entry, = [n.value for n in factory.body if isinstance(n, ast.Expr)
+              and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+              and n.value.func.id == 'mount_catalog']
+    catalog = ast.parse((source.parent / 'assembly' / 'catalog.py').read_bytes())
+    stage, = [n for n in catalog.body if isinstance(n, ast.FunctionDef) and n.name == 'mount_catalog']
+    call, = [n.value for n in stage.body if isinstance(n, ast.Expr)
              and isinstance(n.value, ast.Call)
              and isinstance(n.value.func, ast.Name)
              and n.value.func.id == 'register_material_routes']
+    assert not any(isinstance(n, ast.Call) and ast.unparse(n.func) == 'ensure_material_dedupe_unique_index'
+                   for n in ast.walk(stage))
     events, captured = [], {}
 
     def ensure_index():
@@ -159,6 +178,12 @@ def test_material_route_registration_only_passes_existing_maintenance_reference(
     scope = dict(app=object(), register_material_routes=capture,
                  ensure_material_dedupe_unique_index=ensure_index,
                  MAX_REASONABLE_PRICE=1, MAX_REASONABLE_STOCK=1)
+    scope['mount_catalog'] = capture
+    eval(compile(ast.Expression(entry), '<actual catalog bindings>', 'eval'), scope)
+    assert events == []
+    assert captured['ensure_material_dedupe_unique_index'] is ensure_index
+    scope.update(captured)
+    captured.clear()
     eval(compile(ast.Expression(call), '<actual material registration>', 'eval'), scope)
     assert events == []
     assert captured['ensure_material_dedupe_unique_index'] is ensure_index

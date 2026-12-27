@@ -30,7 +30,7 @@ import types
 
 ROOT = Path(r'C:\wms')
 FIXTURE = ROOT / 'tests' / 'verify_bug_2026_09_14_034_loopback_no_proxy.py'
-APP_PY = ROOT / 'app' / 'app.py'
+APP_PY = ROOT / 'app/services/wechat_transport.py'
 HEAD_APP_OUT = ROOT / 'output' / 'qa_head_app.py'
 NO_PROXY = {'http': None, 'https': None}
 
@@ -98,7 +98,7 @@ def check_A():
 
     def t2_asserts(text):
         tree = ast.parse(text)
-        cls = next(n for n in tree.body
+        cls = next(n for n in ast.walk(tree)
                    if isinstance(n, ast.ClassDef) and n.name == 'TestHealthNoProxy')
         fn = next(n for n in cls.body
                   if isinstance(n, ast.FunctionDef)

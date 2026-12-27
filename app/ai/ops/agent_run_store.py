@@ -1,46 +1,56 @@
 """AI-R13 分离并发锁、重试和人工确认记录的持久化"""
 import logging
 from datetime import datetime
+from sqlalchemy.orm import Session
 from db import db
 from models.ai import AIAgentHumanConfirmation, AIAgentRetryRecord, AIAgentRunLock
 
 _logger = logging.getLogger('app')
 
 
+# AI-R13: Agent 预算、取消、熔断和并发控制
+AI_AGENT_LOCK_STATUSES = ('held', 'released', 'expired')
+AI_AGENT_HUMAN_CONFIRM_STATUSES = ('waiting_human', 'confirmed', 'rejected')
+
+
+# AI_TASK: AI-R13  子修复 AI-R13-F01 本地验证中
 def _ai_bc_acquire_lock(concurrency_key: str, run_id: str, locked_until_iso: str) -> bool:
     """AI-R13 获取并发互斥锁。"""
     try:
-        from datetime import datetime as _dt
-        locked_until = _dt.fromisoformat(locked_until_iso)
-        # 释放同 key 过期或同 run_id 的旧锁
-        old_locks = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, status='held'
-        ).all()
-        now = datetime.now()
-        for old in old_locks:
-            if old.holder_run_id == run_id or (old.locked_until and old.locked_until < now):
-                old.status = 'released'
-                old.released_at = now
-        # 检查是否仍被其他 run 持有
-        active = AIAgentRunLock.query.filter_by(
-            concurrency_key=concurrency_key, status='held'
-        ).filter(AIAgentRunLock.locked_until > now).first()
-        if active is not None and active.holder_run_id != run_id:
-            return False
-        # 插入新锁
-        lock = AIAgentRunLock(
-            concurrency_key=concurrency_key,
-            holder_run_id=run_id,
-            locked_until=locked_until,
-            acquired_at=now,
-            status='held',
-        )
-        db.session.add(lock)
-        db.session.commit()
-        return True
-    except Exception as exc:  # noqa: BLE001
-        db.session.rollback()
-        _logger.warning(f'AI-R13 获取并发锁异常: {exc}')
+        locked_until = datetime.fromisoformat(locked_until_iso)
+        # 单独拥有事务，SQLite 在查询前取得写锁，避免两个请求同时查到空集。
+        with Session(db.engine) as session:
+            connection = session.connection()
+            if connection.dialect.name == 'sqlite':
+                connection.exec_driver_sql('BEGIN IMMEDIATE')
+            # 释放同 key 过期或同 run_id 的旧锁
+            old_locks = session.query(AIAgentRunLock).filter_by(
+                concurrency_key=concurrency_key, status='held'
+            ).all()
+            now = datetime.now()
+            for old in old_locks:
+                if old.holder_run_id == run_id or (old.locked_until and old.locked_until < now):
+                    old.status = 'released'
+                    old.released_at = now
+            # 检查是否仍被其他 run 持有
+            active = session.query(AIAgentRunLock).filter_by(
+                concurrency_key=concurrency_key, status='held'
+            ).filter(AIAgentRunLock.locked_until > now).first()
+            if active is not None and active.holder_run_id != run_id:
+                return False
+            # 插入新锁
+            lock = AIAgentRunLock(
+                concurrency_key=concurrency_key,
+                holder_run_id=run_id,
+                locked_until=locked_until,
+                acquired_at=now,
+                status='held',
+            )
+            session.add(lock)
+            session.commit()
+            return True
+    except Exception:
+        _logger.warning('AI-R13 获取并发锁异常')
         return False
 
 

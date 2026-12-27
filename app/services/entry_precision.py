@@ -3,7 +3,8 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 
-from flask import jsonify, request
+from flask import current_app, jsonify, request, session
+from itsdangerous import BadData, URLSafeTimedSerializer
 
 from utils import round_to_2_decimals
 
@@ -127,10 +128,10 @@ def review_paste_decimals(content, *, priced=True):
 
 def review_mobile_decimals(label, rows, columns, *, action='提交'):
     """移动端/扫码入口复用的超两位小数核验（设备整台与空值校验由调用方先行完成）。"""
-    return _review(label, rows, 1, columns, action=action)
+    return _review(label, rows, 1, columns, action=action, mobile=True)
 
 
-def _review(label, rows, start, columns, *, action='导入'):
+def _review(label, rows, start, columns, *, action='导入', mobile=False):
     fields = [(columns[key], key) for key in _FIELDS if columns.get(key) is not None]
     if not fields:
         return None
@@ -163,9 +164,24 @@ def _review(label, rows, start, columns, *, action='导入'):
             changes.append(f'第 {number} 行{title} {value} → {rounded:.2f}')
     if not changes:
         return None
-    fingerprint = identity.hexdigest()
-    if (request.headers.get('X-WMS-Decimal-Confirmation') or request.form.get('decimal_confirmation')) == fingerprint:
-        return None
+    confirmation = request.headers.get('X-WMS-Decimal-Confirmation') or request.form.get('decimal_confirmation')
+    if mobile:
+        # 移动端 JSON 请求的数量行不含仓库、物料等上下文。只签发摘要，回执重放由入口先行处理。
+        context = [request.method, request.args.to_dict(flat=False), request.get_json(silent=True),
+                   session.get('_user_id'), request.headers.get('Authorization')]
+        identity.update(json.dumps(context, sort_keys=True, ensure_ascii=False).encode())
+        signer = URLSafeTimedSerializer(current_app.secret_key, salt='wms-mobile-decimal-review')
+        if confirmation:
+            try:
+                if signer.loads(confirmation, max_age=600) == identity.hexdigest():
+                    return None
+            except BadData:
+                confirmation = None  # 无效或过期时重新展示本次原值和舍入结果。
+        fingerprint = signer.dumps(identity.hexdigest())
+    else:
+        fingerprint = identity.hexdigest()
+        if confirmation == fingerprint:
+            return None
     rule = '按两位小数和最低库存调整' if 'safety_stock' in columns else '四舍五入到两位'
     msg = f'「{label}」有 {len(changes)} 处将{rule}，确认后才{action}。'
     response = jsonify(status='error', success=False, code='DECIMAL_REVIEW', confirmation=fingerprint, action=action,

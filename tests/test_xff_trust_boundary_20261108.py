@@ -95,7 +95,22 @@ class XffTrustBoundary(unittest.TestCase):
         self.namespace.update(db=db, LoginLog=login_log, OperationAudit=audit, json=json,
                               current_user=types.SimpleNamespace(is_authenticated=False),
                               app=types.SimpleNamespace(logger=MagicMock()))
-        add_log = _source_function(ROOT / 'app' / 'app.py', 'add_login_log', self.namespace)
+        _source_function(ROOT / 'app/core/audit.py', '_add_login_log', self.namespace)
+        entry = ast.parse((ROOT / 'app/app.py').read_bytes())
+        wiring, = [n for n in entry.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                   and ast.unparse(n.value.func) == '_assemble_session_setup']
+        owner = ROOT / 'app/assembly/session_setup.py'
+        stage = ast.parse(owner.read_bytes())
+        assemble, = [n for n in stage.body if isinstance(n, ast.FunctionDef) and n.name == '_assemble_session_setup']
+        self.assertEqual(ast.unparse(wiring.targets[0]), ast.unparse(assemble.body[-1].value))
+        self.assertIn('add_login_log', [n.id for n in wiring.targets[0].elts])
+        record, = [n for n in stage.body if isinstance(n, ast.ClassDef) and n.name == 'SessionSetupInputs']
+        self.assertEqual([n.target.id for n in record.body if isinstance(n, ast.AnnAssign)],
+                         [n.id for n in wiring.value.args[-1].body.args])
+        self.namespace['current'] = lambda: types.SimpleNamespace(
+            db=db, get_request_ip=self.get_ip, _add_login_log=self.namespace['_add_login_log'],
+        )
+        add_log = _source_function(owner, 'add_login_log', self.namespace)
         audit_log = _source_function(ROOT / 'app' / 'services/operation_history.py', 'log_audit', self.namespace)
         add_log('failed', 'synthetic')
         audit_log('synthetic', 'synthetic', 1)

@@ -21,8 +21,8 @@ class StatusConsumers(unittest.TestCase):
         with patch.object(socket.socket, 'connect', deny), patch.object(socket.socket, 'connect_ex', deny), \
              patch.object(socket, 'getaddrinfo', deny), patch.object(socket, 'create_connection', deny), \
              patch.object(sqlite3, 'connect', deny), patch.object(subprocess, 'Popen', deny):
-            source = ast.parse((CANDIDATE / 'app/app.py').read_text(encoding='utf-8-sig'))
-            nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == 'run_wechat_share_for_today']
+            source = ast.parse((CANDIDATE / 'app/services/wechat_share_jobs.py').read_text(encoding='utf-8-sig'))
+            nodes = [n for n in ast.walk(source) if isinstance(n, ast.FunctionDef) and n.name == 'run_wechat_share_for_today']
             self.assertEqual(len(nodes), 1)
             log = types.SimpleNamespace(id=1, status='delivery_started')
             scope = {'_wechat_share_master_enabled': lambda: True,

@@ -53,6 +53,9 @@ def test_app_call_llm_chat_prompt_chains_unified_redlines():
 
 def test_app_streaming_chat_prompt_chains_unified_redlines():
     """流式聊天路由的系统提示词同样必须接入统一提示词（两处链路都覆盖）。"""
-    source = APP_PY.read_text(encoding='utf-8')
+    import app as wms_app
+    source = inspect.getsource(wms_app._ai_handle_chat_stream_request)
+    assert 'get_prompt_spec().system_prompt' in source
+    source += inspect.getsource(wms_app._ai_call_llm_chat)
     # 非流式(_ai_call_llm_chat) + 流式(多轮上下文) 两条聊天链路都必须拼接统一提示词
     assert source.count('get_prompt_spec().system_prompt') >= 2

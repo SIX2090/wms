@@ -146,7 +146,7 @@ class TestImageReencode:
     def test_t3_oversize_triggers_jpeg_reencode(self, tmp_path, monkeypatch):
         image = _make_png(tmp_path, size=(60, 60))
         raw = Path(image).read_bytes()
-        monkeypatch.setattr(app_module, "_WECOM_IMAGE_MAX_BYTES", 100)  # 强制触发重编码
+        monkeypatch.setattr("services.wechat_transport._WECOM_IMAGE_MAX_BYTES", 100)  # 强制触发重编码
         data = app_module._wechat_share_wecom_image_bytes(image)
         assert len(raw) > 100, "前提：原图需超过阈值"
         assert data[:2] == b"\xff\xd8", "超限应重编码为 JPEG（FFD8 魔数）"

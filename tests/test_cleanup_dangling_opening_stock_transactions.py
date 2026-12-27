@@ -143,7 +143,17 @@ def test_startup_wiring_and_delete_semantics_static():
     assert "remark=reason," not in src
     assert "remark=reason," not in primitives_src
     # 清理 SQL 必须排除新增物料初始库存流水
-    assert "新增物料初始库存" in src
+    import ast
+    name = "cleanup_dangling_opening_stock_transactions"
+    storage = (APP_DIR / "assembly" / "storage_api.py").read_text(encoding="utf-8")
+    schema = (APP_DIR / "sqlite_opening_schema.py").read_text(encoding="utf-8")
+    for source, owner in ((src, "assembly.storage_api"), (storage, "sqlite_opening_schema")):
+        assert any(n.module == owner and not n.level and any(
+            a.name == name and not a.asname for a in n.names
+        ) for n in ast.parse(source).body if isinstance(n, ast.ImportFrom))
+    cleanup, = [n for n in ast.parse(schema).body if isinstance(n, ast.FunctionDef) and n.name == name]
+    assert any("AND (remark IS NULL OR remark != '新增物料初始库存')" in n.value
+               for n in ast.walk(cleanup) if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
 
 class TestDocDeleteRemovesTransactions:

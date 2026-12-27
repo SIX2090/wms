@@ -4,6 +4,22 @@ import logging
 from flask import g
 
 
+LEDGER_ROW_LIMIT = 50000
+# WMS-AUDIT-2026-08-29 (2): 台账明细单次加载上限。原实现写死 .limit(5000)
+# 且按 material_id 升序截断——流水超过上限后，物料 ID 较大的流水会整段丢失，
+# 结存静默归零且无任何提示。此处提高上限，并在真正超限时显式告警。
+
+# BUG-2026-08-30-003：入库/出库/盘点明细报表同样存在 .limit(5000) 静默截断——
+# 数据超过 5000 行时第 5001 行起被静默丢弃，分页 total 失真、导出缺行。
+# 统一提高上限并在超限时显式告警，便于事后排查。
+REPORT_ROW_LIMIT = 50000
+
+# BUG-2026-09-07-020：分批全量导出的批大小。SQL 分页报表导出循环按此批取回，
+# 突破 REPORT_ROW_LIMIT 单次上限；批过大抬高内存峰值，过小则批次数与
+# count/聚合重复开销增多，5000 在 5–10 万行筛选下批次数 ≤ 20、内存可控。
+REPORT_EXPORT_BATCH_SIZE = 5000
+
+
 def _report_check_row_limit(query, limit, label):
     """报表明细统一截断检查（BUG-2026-09-07-003）。
 

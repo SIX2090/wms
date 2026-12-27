@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_PY = ROOT / "app" / "app.py"
+APP_PY = ROOT / "app/services/admin_bootstrap.py"
 STARTUP = ROOT / "app" / "startup_check.py"
 CHECKLIST = ROOT / "PRODUCTION_DEPLOYMENT_CHECKLIST.md"
 

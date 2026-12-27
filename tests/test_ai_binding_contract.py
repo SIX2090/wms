@@ -109,7 +109,7 @@ def test_business_modules_do_not_reimport_entry():
         tree = ast.parse((_APP_DIR / name).read_bytes())
         problems.extend((name, line) for line in _reverse_imports(tree))
         assert not any(isinstance(n, ast.Name) and n.id == 'globals' for n in ast.walk(tree))
-    for folder in ('ai', 'core', 'models', 'routes', 'services'):
+    for folder in ('ai', 'assembly', 'core', 'models', 'routes', 'services'):
         for path in (_APP_DIR / folder).rglob('*.py'):
             tree = ast.parse(path.read_bytes(), filename=str(path))
             relative = path.relative_to(_APP_DIR).as_posix()
@@ -119,81 +119,18 @@ def test_business_modules_do_not_reimport_entry():
 
 
 # 迁出时删去对应名称。单看函数数量无法拦截“迁走一项又塞入一项”。
-MAX_ENTRY_FUNCTIONS = 206
-MAX_ENTRY_LINES = 9361
+MAX_ENTRY_FUNCTIONS = 9
+MAX_ENTRY_LINES = 983
 _ENTRY_NAMES = frozenset("""
-_ai_admin_insights_response _ai_agent_patrol_response _ai_alias_management_response
-_ai_analyze_out_order_anomalies _ai_basic_conversation_response
-_ai_benchmark_roadmap_response _ai_call_llm_chat _ai_call_llm_document_extract
-_ai_call_llm_document_vision_extract _ai_call_llm_intent _ai_call_llm_vision _ai_capability_allowed
-_ai_capability_allowed_by_rollout _ai_confirmation_action
-_ai_create_purchase_request_draft_response _ai_degrade_local_only
-_ai_delivery_note_inbound_response _ai_dispatch_registered_tool _ai_document_confirm_allowed
-_ai_draft_execution_allowed _ai_excel_table_document_response _ai_execute_intent
-_ai_fast_route_response _ai_flow_query_response _ai_force_fallback
-_ai_handle_chat_stream_request
-_ai_handle_warehouse_assistant_request _ai_inventory_health_report _ai_llm_api_key _ai_llm_configured
-_ai_llm_enabled _ai_llm_endpoint _ai_llm_headers _ai_llm_max_tokens _ai_llm_model
-_ai_llm_model_for_purpose _ai_llm_parse_stock_intent _ai_llm_timeout_seconds
-_ai_llm_vision_enabled _ai_mark_document_job_draft_created
-_ai_model_status_text _ai_ops_metrics _ai_page_capability_denied_response
-_ai_prelaunch_checks
-_ai_product_suggestion_response _ai_purchase_insights_response _ai_purchase_order_receive_response
-_ai_purchase_workbench_response _ai_question_history _ai_r17f01_take_snapshot
-_ai_record_capability_audit
-_ai_registered_backup_files _ai_replenishment_planning_response _ai_replenishment_report
-_ai_report_prices_visible _ai_rule_based_response _ai_run_purchase_followup_agent
-_ai_run_sales_followup_agent _ai_run_warehouse_patrol_agent
-_ai_sales_insights_response _ai_sales_workbench_response
-_ai_skill_catalog_response _ai_smart_replenishment_report _ai_stage4_deep_analysis_response
-_ai_stage4_slow_moving_report _ai_stock_query_response _ai_store_document_confirmation
-_ai_system_fix_list_response _ai_system_health_response _ai_task_list_response _ai_test_llm_vision
-_ai_tool_call_dispatch_response
-_ai_try_llm_document_response _ai_try_local_skills
-_ai_try_text_document_response _ai_understand_question _ai_vision_status_response
-_ai_vision_try_create_draft _ai_warehouse_insights_response _asr_call_tokenhub _asr_tokenhub_endpoint
-_async_wechat_share_on_complete _build_actual_purchase_in_by_material_report
-_build_actual_purchase_in_by_supplier_report _build_all_outbound_detail_report _build_check_report
-_build_customer_reconciliation_report _build_in_detail_report _build_inventory_analysis_report
-_build_inventory_report _build_ledger_report _build_material_purchase_report _build_order_share_image
-_build_order_share_pdf _build_other_out_detail_report _build_out_detail_report
-_build_purchase_in_detail_report _build_purchase_order_execution_report _build_purchase_price_report
-_build_report_excel_download _build_report_filters _build_report_payload
-_build_requisition_detail_report _build_return_quality_analysis_report
-_build_subcontract_fee_reconciliation_report _build_supplier_purchase_report
-_build_supplier_reconciliation_report _build_warehouse_monthly_report _bulk_delete_model
-_bulk_delete_model_required _collect_check_rows _collect_in_detail_rows _collect_ledger_rows
-_collect_out_detail_rows _collect_purchase_order_execution_rows _collect_report_export_rows
-_compute_asset_version _compute_static_version _customer_statement_rows _db_safe_rollback
-_ensure_builtin_excel_template_file _ensure_default_print_templates_unconditional _env_flag
-_init_business_data_keep_users_and_settings _inventory_columns
-_iter_report_export_batches _material_normal_stock_filter
-_prepare_startup_files _register_sqlite_pragma_listener _remove_backup_with_sidecars
-_report_export_truncation _resolve_bearer_user_silent _resolve_sqlite_db_path
-_revert_completed_to_pending _run_explicit_startup_maintenance _run_startup_db_maintenance
-_save_material_image_from_url _search_material_images_online _secret_decrypt _secret_encrypt
-_set_sqlite_pragma _sql_paged_check_report _sql_paged_in_detail_report
-_sql_paged_inventory_analysis_report _sql_paged_other_out_detail_report _sql_paged_out_detail_report
-_sql_paged_purchase_execution_report _sql_paged_purchase_in_detail_report
-_sql_paged_requisition_detail_report _stock_txn_backfill_ready _wechat_helper_authorized
-_wechat_helper_task_payload _wechat_share_cleanup_old_images _wechat_share_cleanup_old_images_daily
-_wechat_share_deliver _wechat_share_get_helper_health _wechat_share_helper_health_url
-_wechat_share_helper_url_allowed _wechat_share_order _wechat_share_output_dir
-_wechat_share_safe_filename _wechat_share_send_image _wechat_share_send_wecom
-_wechat_share_wecom_image_bytes _zero_all_material_stock add_login_log apply_security_headers
-backfill_empty_warehouse_documents backfill_stock_txn_warehouse_id backup_sqlite_on_startup
-block_location_modules_when_disabled
-create_sqlite_online_backup deduct_stock enforce_initial_password_change enforce_read_only_role
-ensure_admin_user_exists ensure_bootstrap_admin_user ensure_default_print_templates
+_compute_asset_version
+_prepare_startup_files
+_register_sqlite_pragma_listener
+_run_explicit_startup_maintenance
+_set_sqlite_pragma
+backfill_empty_warehouse_documents
 ensure_default_warehouses
-ensure_material_category_tree_defaults
-get_database_file_path
-get_system_setting_bool get_system_setting_float get_system_setting_int guarded_drop_all
-handle_csrf_error handle_exception init_notification_scheduler initialize_database inject_query_helpers
-internal_error inventory_alert_enabled limit_query_string_length load_user
-method_not_allowed mobile_api_idempotent not_found purchase_return_requires_order
-refresh_session_lifetime resolve_document_batch_no run_due_wechat_share_jobs run_wechat_share_for_today
-startup_db_touch_disabled startup_db_upgrade_disabled unauthorized validate_password_strength
+init_notification_scheduler
+initialize_database
 """.split())
 
 
@@ -213,6 +150,7 @@ def test_shared_read_dependencies_are_one_way():
     """WMS-AI-THINK-001-FIX-REPORTS. Include function-local imports in both old cycles."""
     from ai import business_reads, read_queries, read_scope
     from services import print_report_values, report_filters, report_print_preview
+    from services import report_payload, warehouse_monthly_report
 
     for name in ('_attributes', '_canonical_spec', '_mark_live_read', '_movement_materials',
                  '_named_materials', '_number', '_warehouse', 'is_purchase_arrival_query'):
@@ -220,8 +158,12 @@ def test_shared_read_dependencies_are_one_way():
         assert getattr(business_reads, name) is getattr(read_queries, name) is shared
     assert report_filters.visible_report_data is print_report_values.visible_report_data
     assert report_print_preview.visible_report_data is print_report_values.visible_report_data
+    assert report_payload.visible_report_data is print_report_values.visible_report_data
+    assert warehouse_monthly_report.visible_report_data is print_report_values.visible_report_data
 
     forbidden = {
+        report_payload: {'services.report_print_preview', 'doc_print_excel'},
+        warehouse_monthly_report: {'services.report_print_preview', 'doc_print_excel'},
         business_reads: {'ai.read_queries'},
         read_scope: {'ai.read_queries', 'ai.business_reads'},
         report_filters: {'services.report_print_preview', 'doc_print_excel'},

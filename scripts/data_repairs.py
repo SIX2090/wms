@@ -22,6 +22,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 DEDUPE_KEY = ("lower(replace(replace(trim(coalesce({col},'')), ' ', ''), char(12288), ''))")
@@ -35,43 +36,32 @@ def _connect(path, readonly):
 
 
 def collect(conn):
-    report = {'fk_violations': [], 'ai_cleanup_bad_executor': [],
-              'duplicate_materials': [], 'stock_vs_txn': [],
-              'location_vs_txn': []}
+    report = {}
     report['fk_violations'] = [dict(r) for r in conn.execute('PRAGMA foreign_key_check').fetchall()]
-    try:
-        report['ai_cleanup_bad_executor'] = [dict(r) for r in conn.execute(
-            'SELECT id, log_id, executed_by FROM ai_cleanup_log '
-            'WHERE executed_by IS NULL OR executed_by <= 0 '
-            'OR executed_by NOT IN (SELECT id FROM user)').fetchall()]
-    except sqlite3.Error:
-        pass
+    report['ai_cleanup_bad_executor'] = [dict(r) for r in conn.execute(
+        'SELECT id, log_id, executed_by FROM ai_cleanup_log '
+        'WHERE executed_by IS NULL OR executed_by <= 0 '
+        'OR executed_by NOT IN (SELECT id FROM user)').fetchall()]
     key = {'kn': DEDUPE_KEY.format(col='name'),
            'ks': DEDUPE_KEY.format(col='spec'),
            'kb': DEDUPE_KEY.format(col='brand')}
     sql = ("SELECT {kn} AS k_name, {ks} AS k_spec, {kb} AS k_brand, COUNT(*) AS cnt, "
            "GROUP_CONCAT(code) AS codes FROM material GROUP BY k_name, k_spec, k_brand "
            "HAVING cnt > 1").format(**key)
-    try:
-        report['duplicate_materials'] = [dict(r) for r in conn.execute(sql).fetchall()]
-    except sqlite3.Error:
-        pass
-    try:
-        report['stock_vs_txn'] = [dict(r) for r in conn.execute(
-            'SELECT m.id, m.code, ROUND(m.stock,4) AS stock, ROUND(COALESCE(t.s,0),4) AS txn '
-            'FROM material m LEFT JOIN (SELECT material_id, SUM(quantity) s FROM stock_transaction '
-            'GROUP BY material_id) t ON t.material_id = m.id '
-            'WHERE ABS(m.stock - COALESCE(t.s,0)) > 0.01').fetchall()]
-        report['location_vs_txn'] = [dict(r) for r in conn.execute(
-            'SELECT l.material_id, l.warehouse_id, ROUND(SUM(l.quantity),4) AS loc, '
-            'ROUND(COALESCE(t.s,0),4) AS txn FROM location_inventory l '
-            'LEFT JOIN (SELECT material_id, warehouse_id, SUM(quantity) s FROM stock_transaction '
-            'GROUP BY material_id, warehouse_id) t '
-            'ON t.material_id = l.material_id AND t.warehouse_id = l.warehouse_id '
-            'GROUP BY l.material_id, l.warehouse_id '
-            'HAVING ABS(SUM(l.quantity) - COALESCE(t.s,0)) > 0.01').fetchall()]
-    except sqlite3.Error:
-        pass
+    report['duplicate_materials'] = [dict(r) for r in conn.execute(sql).fetchall()]
+    report['stock_vs_txn'] = [dict(r) for r in conn.execute(
+        'SELECT m.id, m.code, ROUND(m.stock,4) AS stock, ROUND(COALESCE(t.s,0),4) AS txn '
+        'FROM material m LEFT JOIN (SELECT material_id, SUM(quantity) s FROM stock_transaction '
+        'GROUP BY material_id) t ON t.material_id = m.id '
+        'WHERE ABS(m.stock - COALESCE(t.s,0)) > 0.01').fetchall()]
+    report['location_vs_txn'] = [dict(r) for r in conn.execute(
+        'SELECT l.material_id, l.warehouse_id, ROUND(SUM(l.quantity),4) AS loc, '
+        'ROUND(COALESCE(t.s,0),4) AS txn FROM location_inventory l '
+        'LEFT JOIN (SELECT material_id, warehouse_id, SUM(quantity) s FROM stock_transaction '
+        'GROUP BY material_id, warehouse_id) t '
+        'ON t.material_id = l.material_id AND t.warehouse_id = l.warehouse_id '
+        'GROUP BY l.material_id, l.warehouse_id '
+        'HAVING ABS(SUM(l.quantity) - COALESCE(t.s,0)) > 0.01').fetchall()]
     return report
 
 
@@ -84,7 +74,6 @@ def fix_ai_cleanup(conn):
         'UPDATE ai_cleanup_log SET executed_by = ? '
         'WHERE executed_by IS NULL OR executed_by <= 0 '
         'OR executed_by NOT IN (SELECT id FROM user)', (executor,))
-    conn.commit()
     return cur.rowcount, f'已回填 executed_by={executor}'
 
 
@@ -113,7 +102,6 @@ def fix_location_reconcile(conn):
             delta = txn - (row['loc'] or 0)
             conn.execute('UPDATE location_inventory SET quantity=? WHERE id=?',
                          ((first['quantity'] or 0) + delta, first['id']))
-    conn.commit()
     return len(rows), f'已对齐 {len(rows)} 组库位账'
 
 
@@ -127,27 +115,22 @@ def main(argv=None):
     parser.add_argument('--apply-location-reconcile', action='store_true',
                         help='按同仓流水净额对齐库位账（txn=0 删除残行）')
     args = parser.parse_args(argv)
+    needs_write = args.apply_fk or args.apply_location_reconcile
+    if needs_write and not args.yes:
+        flag = '--apply-location-reconcile' if args.apply_location_reconcile else '--apply-fk'
+        print(f'拒绝写入：{flag} 需要同时提供 --yes', file=sys.stderr)
+        return 2
     try:
-        needs_write = (args.apply_fk or args.apply_location_reconcile) and args.yes
-        conn = _connect(args.db, readonly=not needs_write)
-        report = collect(conn)
-        applied = None
-        if args.apply_location_reconcile:
-            if not args.yes:
-                print('拒绝写入：--apply-location-reconcile 需要同时提供 --yes', file=sys.stderr)
-                return 2
-            applied_loc = fix_location_reconcile(conn)
+        with closing(_connect(args.db, readonly=not needs_write)) as conn, conn:
+            if needs_write:
+                conn.execute('BEGIN IMMEDIATE')
             report = collect(conn)
-        else:
-            applied_loc = None
-        if args.apply_fk:
-            if not args.yes:
-                print('拒绝写入：--apply-fk 需要同时提供 --yes', file=sys.stderr)
-                return 2
-            applied = fix_ai_cleanup(conn)
-        if applied_loc:
-            applied = (applied, applied_loc)
-        conn.close()
+            applied_loc = fix_location_reconcile(conn) if args.apply_location_reconcile else None
+            applied = fix_ai_cleanup(conn) if args.apply_fk else None
+            if applied_loc:
+                applied = (applied, applied_loc)
+            if needs_write:
+                report = collect(conn)
     except (sqlite3.Error, OSError) as exc:
         print(f'读取失败：{exc}', file=sys.stderr)
         return 2

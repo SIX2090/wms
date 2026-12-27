@@ -45,9 +45,10 @@ def test_generate_sales_order_no(monkeypatch):
 
 
 def test_ensure_default_warehouses(monkeypatch):
+    from services import master_defaults
     warehouse, db = Mock(), Mock()
-    monkeypatch.setattr(wms, 'Warehouse', warehouse)
-    monkeypatch.setattr(wms, 'db', db)
+    monkeypatch.setattr(master_defaults, 'Warehouse', warehouse)
+    monkeypatch.setattr(master_defaults, 'db', db)
     monkeypatch.setattr(wms, 'DEFAULT_WAREHOUSES',
                         [{'name': '样品仓', 'code': 'WH001', 'type': 'test'}])
     warehouse.query.filter_by.return_value.first.side_effect = [None, object(), None, object()]
@@ -59,10 +60,11 @@ def test_ensure_default_warehouses(monkeypatch):
 
 
 def test_ensure_default_print_templates(monkeypatch):
+    from services import print_template_defaults
     db, incoming, outgoing = Mock(), Mock(), Mock()
-    monkeypatch.setattr(wms, 'db', db)
-    monkeypatch.setattr(wms, 'InOrderPrintTemplate', incoming)
-    monkeypatch.setattr(wms, 'OutOrderPrintTemplate', outgoing)
+    monkeypatch.setattr(print_template_defaults, 'db', db)
+    monkeypatch.setattr(print_template_defaults, 'InOrderPrintTemplate', incoming)
+    monkeypatch.setattr(print_template_defaults, 'OutOrderPrintTemplate', outgoing)
     monkeypatch.setattr(wms, '_ensure_builtin_excel_template_file', lambda table: table + '.xlsx')
     incoming.query.filter_by.return_value.first.side_effect = [None, object()]
     outgoing.query.filter_by.return_value.first.side_effect = [None, None]
@@ -74,9 +76,10 @@ def test_ensure_default_print_templates(monkeypatch):
 
 
 def test_ensure_bootstrap_admin_user(monkeypatch):
+    from services import admin_bootstrap
     user, db = Mock(), Mock()
-    monkeypatch.setattr(wms, 'User', user)
-    monkeypatch.setattr(wms, 'db', db)
+    monkeypatch.setattr(admin_bootstrap, 'User', user)
+    monkeypatch.setattr(admin_bootstrap, 'db', db)
     user.query.count.return_value = 1
     assert wms.ensure_bootstrap_admin_user() is None
     db.session.add.assert_not_called()
@@ -84,9 +87,10 @@ def test_ensure_bootstrap_admin_user(monkeypatch):
 
 
 def test_ensure_admin_user_exists(monkeypatch):
+    from services import admin_bootstrap
     user, db = Mock(), Mock()
-    monkeypatch.setattr(wms, 'User', user)
-    monkeypatch.setattr(wms, 'db', db)
+    monkeypatch.setattr(admin_bootstrap, 'User', user)
+    monkeypatch.setattr(admin_bootstrap, 'db', db)
     monkeypatch.delenv('WMS_AUTO_UNLOCK_DISABLED_ADMIN', raising=False)
     saved = SimpleNamespace(status='disabled', must_change_password=True)
     user.query.filter_by.return_value.first.return_value = saved
@@ -122,9 +126,10 @@ def test_generate_material_copy_name():
 
 
 def test_ensure_material_category_tree_defaults(monkeypatch):
+    from services import master_defaults
     category, db = Mock(), Mock()
-    monkeypatch.setattr(wms, 'MaterialCategory', category)
-    monkeypatch.setattr(wms, 'db', db)
+    monkeypatch.setattr(master_defaults, 'MaterialCategory', category)
+    monkeypatch.setattr(master_defaults, 'db', db)
     monkeypatch.setattr(wms, 'startup_db_upgrade_disabled', lambda: True)
     wms.ensure_material_category_tree_defaults()
     category.query.filter_by.assert_not_called()

@@ -94,6 +94,7 @@ class MoneyConsumerTests(unittest.TestCase):
                         ('services/purchase_order_execution_report.py', '_purchase_execution_row', 3),
                         ('ai/analysis/inventory_health.py', '_ai_inventory_health_report', 1),
                         ('ai/analysis/replenishment.py', '_ai_smart_replenishment_report', 1),
+                        ('ai/documents/purchase_prompts.py', '_purchase_request_estimate', 1),
                         ('ai/documents/confirmed_draft.py',
                          '_bind_confirmed_draft._ai_create_confirmed_document_draft', 2),
                         ('ai/documents/receipt_issue_drafts.py',

@@ -5,7 +5,7 @@ first-run default config always persisted ``http://127.0.0.1:8765/send``,
 and both consumers read the database value *before* the environment, so the
 operator override could never win.
 
-The real functions are extracted from ``app/app.py`` and
+The real functions are extracted from ``app/services/wechat_transport.py`` and
 ``app/routes/wechat_share.py`` with the AST, decorators/module imports are
 stripped, and only those definitions execute in a synthetic namespace.
 Nothing imports the WMS application, opens a database, writes a product file
@@ -29,6 +29,9 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 APP_SOURCE = ROOT / 'app' / 'app.py'
 ROUTE_SOURCE = ROOT / 'app' / 'routes' / 'wechat_share.py'
+BACKFILL_SOURCE = ROOT / 'app/services/stock_warehouse_backfill.py'
+TRANSPORT = ROOT / 'app/services/wechat_transport.py'
+JOBS = ROOT / 'app/services/wechat_share_jobs.py'
 APP_FUNCTIONS = ('_wechat_share_helper_url_allowed', '_wechat_share_send_image',
                 '_wechat_share_helper_health_url')
 ROUTE_NAME = 'save_wechat_share_config'
@@ -89,7 +92,7 @@ def _find_route_node(path_str: str, mtime_ns: int, size: int):
 
 
 def _find_defs(source: Path, wanted) -> dict:
-    found = {node.name: node for node in _tree(source).body
+    found = {node.name: node for node in ast.walk(_tree(source))
              if isinstance(node, ast.FunctionDef) and node.name in wanted}
     missing = [name for name in wanted if name not in found]
     if missing:
@@ -133,9 +136,9 @@ def _config(helper_url=LEGACY_DEFAULT):
     )
 
 
-def _build_app_ns(app_source: Path, *, token='synthetic-token', post_result=None):
-    """Compile the three real app.py helpers into a fully synthetic namespace."""
-    defs = _find_defs(app_source, APP_FUNCTIONS)
+def _build_app_ns(transport: Path, *, token='synthetic-token', post_result=None):
+    """Compile the three real transport helpers into a fully synthetic namespace."""
+    defs = _find_defs(transport, APP_FUNCTIONS)
     calls: list = []
     captured: dict = {}
 
@@ -175,7 +178,7 @@ def _build_app_ns(app_source: Path, *, token='synthetic-token', post_result=None
     }
     for name in APP_FUNCTIONS:
         module = ast.Module(body=[defs[name]], type_ignores=[])
-        exec(compile(module, str(app_source), 'exec'), ns)
+        exec(compile(module, str(transport), 'exec'), ns)
     return ns, calls, captured
 
 
@@ -236,9 +239,29 @@ def _helper_assign(fn: ast.FunctionDef):
     return []
 
 
-def _static_checks(app_source: Path, route_source: Path) -> dict:
+def _share_config_bound(app_source):
+    tree = _tree(app_source)
+    stage = _tree(ROOT / 'app' / 'assembly' / 'route_setup.py')
+    bindings = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == '_assemble_route_setup']
+    fields = [n.target.id for cls in stage.body if isinstance(cls, ast.ClassDef)
+              and cls.name == 'RouteSetupInputs' for n in cls.body if isinstance(n, ast.AnnAssign)]
+    if len(bindings) != 1 or '_wechat_share_default_config' not in fields:
+        return False
+    provider = bindings[0].args[-1]
+    if not isinstance(provider, ast.Lambda) or not isinstance(provider.body, ast.Call):
+        return False
+    callbacks = [ast.unparse(item.value) for fn in stage.body if isinstance(fn, ast.FunctionDef)
+                 and fn.name == '_assemble_route_setup' for item in ast.walk(fn)
+                 if isinstance(item, ast.keyword) and item.arg == 'share_config']
+    return (ast.unparse(provider.body.func) == 'RouteSetupInputs'
+            and fields == [ast.unparse(arg) for arg in provider.body.args]
+            and callbacks == ['lambda: current()._wechat_share_default_config()'])
+
+
+def _static_checks(app_source: Path, route_source: Path, transport: Path = TRANSPORT) -> dict:
     results: dict = {}
-    app_defs = _find_defs(app_source, APP_FUNCTIONS)
+    app_defs = _find_defs(transport, APP_FUNCTIONS)
     route = _find_route(route_source)
     app_text = _source_text(app_source)
     route_text = _source_text(route_source)
@@ -254,13 +277,13 @@ def _static_checks(app_source: Path, route_source: Path) -> dict:
         results[f'{name}_still_uses_strip'] = (
             'strip' in first and 'strip' in second)
 
-    anchors = [node.lineno for node in ast.parse(app_text).body
+    anchors = [node.lineno for node in _tree(BACKFILL_SOURCE).body
                if isinstance(node, ast.FunctionDef) and node.name == 'backfill_stock_txn_warehouse_id']
     truth_doc = _source_text(ROOT / 'INVENTORY_TRUTH.md')
     results['inventory_truth_matches_current_source_anchor'] = (
         len(anchors) == 1 and (
-            '`app/app.py::backfill_stock_txn_warehouse_id`' in truth_doc
-            or f'`app/app.py:{anchors[0]}`' in truth_doc
+            '`app/services/stock_warehouse_backfill.py::backfill_stock_txn_warehouse_id`' in truth_doc
+            or f'`app/services/stock_warehouse_backfill.py:{anchors[0]}`' in truth_doc
         ))
     results['send_image_keeps_loopback_whitelist'] = any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
@@ -282,8 +305,9 @@ def _static_checks(app_source: Path, route_source: Path) -> dict:
     results['send_image_keeps_timeout_10'] = (
         'timeout' in keywords and isinstance(keywords['timeout'], ast.Constant)
         and keywords['timeout'].value == 10)
+    transport_text = _source_text(transport)
     results['send_image_keeps_helper_token_header'] = (
-        'WECHAT_HELPER_TOKEN' in app_text and 'X-Wechat-Helper-Token' in app_text)
+        'WECHAT_HELPER_TOKEN' in transport_text and 'X-Wechat-Helper-Token' in transport_text)
 
     results['save_route_has_no_hardcoded_default'] = (
         "or 'http://127.0.0.1:8765/send'" not in route_text)
@@ -308,26 +332,27 @@ def _static_checks(app_source: Path, route_source: Path) -> dict:
     print_alerts_text = _source_text(ROOT / 'app' / 'routes' / 'print_alerts.py')
     results['other_default_config_callers_preserved'] = (
         route_text.count('_wechat_share_default_config') >= 4
-        and 'config = config or _wechat_share_default_config()' in app_text
+        and 'config = config or _wechat_share_default_config()' in _source_text(JOBS)
         and '    _wechat_share_default_config()' in app_text
         and 'config = actions.share_config()' in print_alerts_text
-        and 'share_config=lambda: _wechat_share_default_config()' in app_text)
+        and _share_config_bound(app_source))
     results['helper_configured_flag_untouched'] = (
         "bool((config.helper_url or '').strip() or os.environ.get('WMS_WECHAT_HELPER_URL', '').strip())"
         in route_text)
     return results
 
 
-def run_checks(app_source: Path = APP_SOURCE, route_source: Path = ROUTE_SOURCE) -> dict:
-    results = _static_checks(app_source, route_source)
-    allowed_fn = _build_app_ns(app_source)[0]['_wechat_share_helper_url_allowed']
+def run_checks(app_source: Path = APP_SOURCE, route_source: Path = ROUTE_SOURCE,
+               transport: Path = TRANSPORT) -> dict:
+    results = _static_checks(app_source, route_source, transport)
+    allowed_fn = _build_app_ns(transport)[0]['_wechat_share_helper_url_allowed']
 
     with tempfile.TemporaryDirectory(prefix='wms-helper-env-') as tmp:
         image_path = os.path.join(tmp, 'synth.png')
         Path(image_path).write_bytes(b'\x89PNG\r\n\x1a\nsynthetic')
 
         def send(env_value, cfg_url=LEGACY_DEFAULT, **kw):
-            ns, calls, captured = _build_app_ns(app_source, **kw)
+            ns, calls, captured = _build_app_ns(transport, **kw)
             return _with_env(
                 env_value,
                 lambda: (ns['_wechat_share_send_image'](_config(cfg_url), image_path),
@@ -390,7 +415,7 @@ def run_checks(app_source: Path = APP_SOURCE, route_source: Path = ROUTE_SOURCE)
 
         # ---- health URL consumer uses the same precedence ----
         def health(env_value, cfg_url=LEGACY_DEFAULT):
-            ns, _, _ = _build_app_ns(app_source)
+            ns, _, _ = _build_app_ns(transport)
             return _with_env(
                 env_value, lambda: ns['_wechat_share_helper_health_url'](_config(cfg_url)))
 
@@ -403,7 +428,7 @@ def run_checks(app_source: Path = APP_SOURCE, route_source: Path = ROUTE_SOURCE)
             health('https://evil.example.com/send') == '')
         results['health_both_empty_returns_empty'] = health(None, cfg_url='') == ''
         results['loopback_whitelist_empty_still_false'] = (
-            _build_app_ns(app_source)[0]['_wechat_share_helper_url_allowed']('') is False)
+            _build_app_ns(transport)[0]['_wechat_share_helper_url_allowed']('') is False)
 
         # ---- save route no longer pins a default address ----
         code = _compile_route(_find_route(route_source), route_source)
@@ -455,10 +480,11 @@ def run_checks(app_source: Path = APP_SOURCE, route_source: Path = ROUTE_SOURCE)
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--app-source', default=str(APP_SOURCE))
+    parser.add_argument('--transport-source', default=str(TRANSPORT))
     parser.add_argument('--route-source', default=str(ROUTE_SOURCE))
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
-    results = run_checks(Path(args.app_source), Path(args.route_source))
+    results = run_checks(Path(args.app_source), Path(args.route_source), Path(args.transport_source))
     failed = [name for name, ok in results.items() if not ok]
     if args.json:
         print(json.dumps({'total': len(results), 'passed': len(results) - len(failed),

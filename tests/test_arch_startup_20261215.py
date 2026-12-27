@@ -30,14 +30,18 @@ def _ops():
     tree = ast.parse((APP / 'app.py').read_text(encoding='utf8'))
     for n in tree.body:
         if isinstance(n, ast.FunctionDef) and n.name in (
-                '_set_sqlite_pragma', '_register_sqlite_pragma_listener',
-                '_remove_backup_with_sidecars', 'backup_sqlite_on_startup', '_resolve_sqlite_db_path'):
+                '_set_sqlite_pragma', '_register_sqlite_pragma_listener'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
+    assert any(isinstance(n, ast.ImportFrom) and n.module == 'assembly.storage_api'
+               and any(a.name == '_startup_backup_interval_seconds' and not a.asname for a in n.names)
+               for n in tree.body)
+    storage = ast.parse((APP / 'assembly/storage_api.py').read_bytes())
     assert any(
         isinstance(n, ast.ImportFrom) and n.module == 'sqlite_startup'
         and any(alias.name == '_startup_backup_interval_seconds' and not alias.asname for alias in n.names)
-        for n in tree.body
+        for n in storage.body
     )
+    ns['_remove_backup_with_sidecars'] = _load('sqlite_startup')._remove_backup_with_sidecars
     ns['_startup_backup_interval_seconds'] = _load('sqlite_startup')._startup_backup_interval_seconds
     # Exercise the real backup dispatch, without executing the server or DDL.
     main = next(n for n in tree.body if isinstance(n, ast.If)
@@ -113,7 +117,10 @@ class StartupBoundary(unittest.TestCase):
             folder = Path(root) / 'copies'
             app = Flask(__name__, instance_path=str(local))
             app.config.update(BACKUP_FOLDER=str(folder), SQLALCHEMY_DATABASE_URI='sqlite:///synthetic-lease.db')
-            ns.update(app=app, runtime_guard=guard)
+            with patch.dict(sys.modules, runtime_guard=guard, sqlite_startup=_load('sqlite_startup')):
+                startup = _load('startup_database').StartupDatabase(app)
+            app.extensions['wms_maintenance_paths'] = Obj(sqlite_path=startup._resolve_sqlite_db_path)
+            ns.update(app=app, runtime_guard=guard, backup_sqlite_on_startup=startup.backup_sqlite_on_startup)
             callbacks = []
             with patch.dict(os.environ, WMS_SKIP_STARTUP_BACKUP='0', WMS_NO_DB_TOUCH='1',
                             WMS_STARTUP_BACKUP_MIN_INTERVAL_SECONDS='600'):

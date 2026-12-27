@@ -98,6 +98,20 @@ def _purchase_in_transit_line_expr():
     return case((quantity <= received, 0), else_=quantity - received)
 
 
+# P2-9 采购在途唯一口径（收口）
+# 在途定义：Σ 行级 max(quantity − coalesce(received_quantity, 0), 0)，
+# 默认仅统计 PurchaseOrder.status in ('pending', 'partial')。
+# 收口原因：历史上至少 6 处消费点各自内联"quantity - received_quantity"
+# 聚合，且截断层次不一致——有的行级截断（供应商履约）、有的聚合后截断
+# （补货候选/缺料分析：一行超收 -5 + 一行未收 +10 被错误算成 5）、
+# 有的完全不截断（采购待办 remaining_qty：负数直接进汇总）。
+# 要点：
+# 1. 行级 max(0)——超收行不得以负数抵消其他行的在途；
+# 2. case 表达式实现跨库 max——MySQL 无标量 MAX(a,b)（需 GREATEST），
+#    SQLite 两者皆有，case 两端通用；
+# 3. received_quantity 可能为 NULL（历史数据/直写 SQL），coalesce 防御；
+# 4. 新消费点一律经由本组函数取数，禁止再内联在途聚合
+#    （与 INVENTORY_TRUTH.md"口径唯一"哲学一致）。
 def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial'),
                             include_draft_as_pending=True):
     """采购待收数量（单值版，默认口径为有效采购订单尚未完成实收的数量）。

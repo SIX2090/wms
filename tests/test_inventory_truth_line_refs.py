@@ -28,7 +28,7 @@ REFS = [
     ("def add_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::add_location_inventory_atomic"),
     ("def deduct_location_inventory_atomic(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::deduct_location_inventory_atomic"),
     ("def update_location_inventory(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::update_location_inventory"),
-    ("def backfill_stock_txn_warehouse_id(", "app/app.py", None, "app/app.py::backfill_stock_txn_warehouse_id"),
+    ("def backfill_stock_txn_warehouse_id(", "app/services/stock_warehouse_backfill.py", None, "app/services/stock_warehouse_backfill.py::backfill_stock_txn_warehouse_id"),
     ("def _material_stock_unattributed(", "app/services/stock_primitives.py", None, "app/services/stock_primitives.py::_material_stock_unattributed"),
     # 单仓库短路（文档 §3.3 (a)，在 get_warehouse_stock_quantities 内部）。
     ("if Warehouse.query.count() == 1:", "app/services/stock_primitives.py",
@@ -93,7 +93,7 @@ def test_doc_cites_current_symbol(needle, rel, anchor, doc_ref):
 
 def test_doc_has_no_stale_line_references():
     """禁止在 INVENTORY_TRUTH.md 中残留易腐的硬编码行号引用，且所有模块::符号均在清单内。"""
-    paths = "|".join(re.escape(rel) for rel in sorted({rel for _, rel, _, _ in REFS}))
+    paths = "|".join(re.escape(rel) for rel in sorted({"app/app.py"} | {rel for _, rel, _, _ in REFS}))
     doc = (ROOT / "INVENTORY_TRUTH.md").read_text(encoding="utf-8")
     brittle_lines = sorted(set(re.findall(rf"(?:{paths}):\d+\b", doc)))
     assert not brittle_lines, (

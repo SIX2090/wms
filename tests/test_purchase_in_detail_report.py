@@ -187,9 +187,10 @@ def test_purchase_in_detail_menus_permissions_and_print_contracts():
     assert "'purchase_in_detail'" in print_excel_py
 
     # 后端注册与过滤契约
-    app_py = _read_text('app/app.py')
-    assert "'purchase_in_detail': _sql_paged_purchase_in_detail_report" in app_py
-    assert "'purchase_in_detail': _build_purchase_in_detail_report" in app_py
+    from tests.report_bindings import report_builders
+    full, paged = report_builders()
+    assert paged['purchase_in_detail'] == '_sql_paged_purchase_in_detail_report'
+    assert full['purchase_in_detail'] == '_build_purchase_in_detail_report'
 
 
 # ==================== Part B：Linux CI 隔离环境端到端集成测试 ====================

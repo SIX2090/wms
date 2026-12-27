@@ -65,7 +65,7 @@ def fulfillment_component(monkeypatch):
                             mid: qty for mid, qty in shim.get_warehouse_stock_quantities(wh).items()
                             if mid in material_ids
                         })
-    for name in ('recalculate_sales_order', 'enforce_read_only_role'):
+    for name in ('recalculate_sales_order',):
         function = next(node for node in original.body if isinstance(node, ast.FunctionDef) and node.name == name)
         function.decorator_list = []
         exec(compile(ast.Module(body=[function], type_ignores=[]), 'app.py', 'exec'), shim.__dict__)
@@ -76,7 +76,8 @@ def fulfillment_component(monkeypatch):
                          READ_ONLY_DENY_MSG=READ_ONLY_DENY_MSG, WRITE_RESTRICTED_ROLES=WRITE_RESTRICTED_ROLES,
                          WRITE_RESTRICTED_SELF_GATED_ENDPOINTS=WRITE_RESTRICTED_SELF_GATED_ENDPOINTS,
                          wants_json_error_response=lambda: request.is_json)
-    app.before_request(shim.enforce_read_only_role)
+    from core.request_hooks import enforce_read_only_role
+    app.before_request(enforce_read_only_role)
     monkeypatch.setitem(sys.modules, 'app', shim)
 
     with app.app_context():

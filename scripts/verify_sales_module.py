@@ -39,6 +39,7 @@
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import sys
@@ -88,7 +89,14 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
     recalc_section = ""
     fulfillment = read_text("app/services/sales_fulfillment.py")
     signature = "def recalculate_sales_order(order, *, recalculate_amounts=True):"
-    if signature in fulfillment and "from services.sales_fulfillment import recalculate_sales_order" in app_py:
+    oversight = read_text("app/assembly/oversight_api.py")
+    wired = all(
+        any(node.module == owner and not node.level and any(
+            alias.name == "recalculate_sales_order" and not alias.asname for alias in node.names
+        ) for node in ast.parse(source).body if isinstance(node, ast.ImportFrom))
+        for source, owner in ((app_py, "assembly.oversight_api"), (oversight, "services.sales_fulfillment"))
+    )
+    if signature in fulfillment and wired:
         start = fulfillment.index(signature)
         next_def = fulfillment.find("\ndef ", start + 10)
         recalc_section = fulfillment[start:next_def if next_def > 0 else len(fulfillment)]

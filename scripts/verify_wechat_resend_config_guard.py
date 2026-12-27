@@ -235,7 +235,8 @@ def _static_checks(found: ast.FunctionDef, source: Path) -> dict:
     # R6: the other consumers of the current-config helper are untouched by this batch.
     app_py = (ROOT / 'app' / 'app.py').read_text(encoding='utf-8')
     print_alerts = (ROOT / 'app' / 'routes' / 'print_alerts.py').read_text(encoding='utf-8')
-    results['app_py_default_config_untouched'] = 'config = config or _wechat_share_default_config()' in app_py
+    jobs = (ROOT / 'app/services/wechat_share_jobs.py').read_text(encoding='utf-8')
+    results['app_py_default_config_untouched'] = 'config = config or _wechat_share_default_config()' in jobs
     results['print_alert_default_config_untouched'] = (
         'config = actions.share_config()' in print_alerts
         and 'share_config=lambda: _wechat_share_default_config()' in app_py)

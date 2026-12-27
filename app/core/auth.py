@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from functools import wraps
 import hashlib
+import os
 from urllib.parse import urljoin, urlparse
 
 from flask import flash, jsonify, redirect, request, url_for
@@ -246,3 +247,78 @@ api_required = make_api_required()
 api_role_required = make_api_role_required()
 web_or_api_required = make_web_or_api_required()
 web_or_api_role_required = make_web_or_api_role_required()
+
+
+def _resolve_bearer_user_silent():
+    """AUD-022 / AUD-037：无副作用解析 Bearer Token 对应活跃用户，供只读总闸与操作日志复用。"""
+    from flask import g
+    from models import ApiToken, User
+
+    cached = getattr(g, '_wms_bearer_user', None)
+    if cached is not None:
+        return cached
+    auth_header = (request.headers.get('Authorization') or '').strip()
+    if not auth_header.lower().startswith('bearer '):
+        return None
+    raw_token = auth_header[7:].strip()
+    if not raw_token:
+        return None
+    try:
+        token_hash = hash_access_token(raw_token)
+        record = ApiToken.query.filter(
+            ApiToken.revoked.is_(False),
+            db.or_(ApiToken.token == token_hash, ApiToken.token == raw_token),
+        ).first()
+        if not record:
+            return None
+        if record.expires_at and record.expires_at <= datetime.now():
+            return None
+        user = db.session.get(User, record.user_id)
+        if not user or not user.is_active:
+            return None
+        g._wms_bearer_user = user
+        return user
+    except Exception:
+        return None
+
+
+def load_user(user_id):
+    """AUD-008：校验 user_id 与 session_version，改密/重置/禁用/降权后旧 Session 与记住我立即失效。"""
+    from models import User
+
+    raw = str(user_id or '').strip()
+    if not raw:
+        return None
+    if ':' in raw:
+        uid_part, ver_part = raw.split(':', 1)
+        if not uid_part.isdigit() or not ver_part.isdigit():
+            return None
+        uid, expected_ver = int(uid_part), int(ver_part)
+    elif raw.isdigit():
+        # 兼容历史纯数字测试夹具会话（所有真实登录/记住我 Cookie 均由 User.get_id() 带 :session_version 签发）
+        uid, expected_ver = int(raw), None
+    else:
+        return None
+    user = db.session.get(User, uid)
+    if not user or not user.is_active:
+        return None
+    if expected_ver is not None and int(getattr(user, 'session_version', 1) or 1) != expected_ver:
+        return None
+    return user
+
+
+def _bind_password_strength(app):
+    def validate_password_strength(password):
+        """Validate password strength rules.
+
+        策略：最小长度 6 位（可通过环境变量 PASSWORD_MIN_LENGTH 覆盖）。
+        """
+        if not password:
+            return False, '密码不能为空'
+        raw_min_length = os.environ.get('PASSWORD_MIN_LENGTH')
+        min_length = int(raw_min_length) if raw_min_length not in (None, '') else int(app.config.get('PASSWORD_MIN_LENGTH', 6))
+        if len(password) < min_length:
+            return False, f'密码长度不能少于 {min_length} 位'
+        return True, None
+
+    return validate_password_strength

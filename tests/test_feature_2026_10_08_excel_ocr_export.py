@@ -45,7 +45,7 @@ def test_route_permission_and_chain():
     body = _read(ROUTE_PY)
     assert "_web_or_api_role_required('warehouse', 'purchase')" in body
     assert "call_vision=actions.call_vision" in body
-    assert "call_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw)" in _read(APP_PY), "必须复用视觉调用链路"
+    assert "call_vision=lambda *a, **kw: current()._ai_call_llm_vision(*a, **kw)" in _read(APP_PY.parent / "assembly/route_setup.py"), "必须复用视觉调用链路"
     # 不做草稿创建（导出场景跳过建单）
     assert "_ai_create_draft_from_extracted" not in body
 
@@ -64,8 +64,15 @@ def test_excel_structure():
 
 
 def test_blueprint_registered_in_app():
-    """blueprint 必须在 app.py 注册。"""
-    body = _read(APP_PY)
+    """检查从入口到 OCR actions 和蓝图的整个调用链。"""
+    entry = _read(APP_PY)
+    assert '_assemble_route_setup(' in entry and 'mount_blueprints' in entry
+    assert "from assembly.blueprints import ModelCalls, mount_blueprints" in _read(APP_PY.parent / "assembly/entry_catalog.py")
+    entry = _read(APP_PY.parent / "assembly/route_setup.py")
+    assert "mount_blueprints(\n        app," in entry
+    assert "models=_route_models" in entry
+    body = _read(APP_PY.parent / "assembly" / "blueprints.py")
+    assert "call_vision=models.call_vision" in body
     assert "from routes.ai_excel import ai_excel_bp" in body
     assert "app.register_blueprint(ai_excel_bp)" in body
 
@@ -120,4 +127,4 @@ def test_decorator():
     body = _read(ROUTE_PY)
     assert "def _web_or_api_role_required(" in body
     assert "_excel_actions().bearer_user()" in body
-    assert "bearer_user=lambda: get_bearer_user()" in _read(APP_PY)
+    assert "bearer_user=lambda: current().get_bearer_user()" in _read(APP_PY.parent / "assembly/route_setup.py")

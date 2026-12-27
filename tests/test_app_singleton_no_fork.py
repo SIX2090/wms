@@ -164,6 +164,23 @@ class TestNoAppSingletonFork:
         import app as app_mod
 
         before_app, before_db = app_mod.app, app_mod.db
+        from ai import idempotency, draft_idempotency
+        from core import settings
+        import legacy_migrate
+        import sqlite_startup
+        import notifications
+
+        def bindings(entry):
+            return (
+                entry._wechat_helper_authorized, entry.backup_sqlite_on_startup,
+                entry.login_manager, entry._startup_db, entry._ai_idempotency,
+                settings.SYSTEM_SETTING_GROUPS, settings.SYSTEM_SETTING_DEFINITIONS,
+                legacy_migrate._resolve_sqlite_db_path, sqlite_startup._maintenance_path,
+                idempotency._CONFIGURED_SERVICE, draft_idempotency._CONFIGURED_DRAFT_SERVICE,
+                notifications.notification_manager.app, entry.db.drop_all,
+            )
+
+        previous = bindings(app_mod)
 
         # 手工驱动 fixture 的生成器：
         #   第一次 send 拿到 yield 出的 mod（此时 reload 已发生，app 已换新）
@@ -191,6 +208,10 @@ class TestNoAppSingletonFork:
             "flask_app 会与 app_mod.app 分叉"
         )
         assert app_after.db is before_db, "db 单例在 fixture 退出后被换掉了"
+        assert app_after is app_mod
+        assert app_after._startup_db.app is before_app
+        for original, restored in zip(previous, bindings(app_after), strict=True):
+            assert restored is original
 
 
 def _drive_app_module_fixture():

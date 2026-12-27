@@ -260,6 +260,7 @@ def _score_version(version: KnowledgeVersion, compact: str) -> int:
     return score
 
 
+# AI_TASK: AI-R12  子修复 AI-R12-F01 本地验证中
 def publish_knowledge_version(
     version: KnowledgeVersion,
     *,
@@ -287,7 +288,7 @@ def publish_knowledge_version(
         try:
             superseded = query_published_by_key(version.knowledge_key)
         except Exception:
-            superseded = None
+            return KnowledgePublishResult(False, None, None, '生效版本查询失败，已停止发布')
 
     # 旧版本标记 deprecated
     if superseded is not None and superseded.id != version.id and superseded.status == STATUS_PUBLISHED:
@@ -300,7 +301,7 @@ def publish_knowledge_version(
                 version.id,
             )
         except Exception:
-            pass
+            return KnowledgePublishResult(False, None, None, '旧版本停用失败，已停止发布')
 
     # 新版本标记 published
     try:
@@ -360,7 +361,7 @@ def rollback_knowledge_version(
             )
             deactivated = current_published
         except Exception:
-            pass
+            return KnowledgeRollbackResult(False, None, None, '生效版本停用失败，已停止回滚')
 
     try:
         active_version = update_status(

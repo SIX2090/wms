@@ -639,13 +639,17 @@ window.WmsTabs = (function() {
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
 
-    function dispatchDocument(tab, url, intent) {
+    function refocusDocumentMenu(tab, url, intent) {
         const child = tab.frame.contentWindow.WmsWorkspace;
-        if (intent === 'menu' && child.keepsMenu?.(url)) {
-            if (tab.key === activeKey) child.refocus?.();
-            return;
+        if (intent !== 'menu' || !child?.keepsMenu?.(url)) return false;
+        if (tab.key === activeKey) child.refocus?.();
+        return true;
+    }
+
+    function dispatchDocument(tab, url, intent) {
+        if (!refocusDocumentMenu(tab, url, intent)) {
+            tab.frame.contentWindow.WmsWorkspace.open(url, 'menu');
         }
-        child.open(url, 'menu');
     }
 
     function open(url, title, intent) {
@@ -662,7 +666,13 @@ window.WmsTabs = (function() {
             const sheet = Array.from(tabs.values()).find(tab => workspace.match(tab.url));
             if (sheet) {
                 activate(sheet.key);
-                if (sheet.url === normalizedUrl) { delete sheet.pendingUrl; return; }
+                if (sheet.url === normalizedUrl) {
+                    delete sheet.pendingUrl;
+                    // Direct creation links can match the live sheet exactly.
+                    // Returning from another tab still needs its editor focus.
+                    refocusDocumentMenu(sheet, normalizedUrl, intent);
+                    return;
+                }
                 // The workspace script can load before the sheet knows its business type.
                 const state = sheet.frame.contentDocument?.readyState;
                 if (sheet.frame.contentWindow?.WmsWorkspace && (!state || state === 'complete')) {
