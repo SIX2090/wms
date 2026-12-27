@@ -49,6 +49,7 @@ from models import (
     TransferOrder,
     Warehouse,
 )
+from services.query_batches import iter_id_batches
 from services.warehouse_identity import (
     WarehouseIdentityError,
     _stock_lookup_aliases,
@@ -260,18 +261,17 @@ def _ledger_source_warehouse_map(transactions, *, verify_transfer_scope=None, en
         if not entry:
             continue
         model, getter = entry
-        ids = list({t.reference_id for t in txns})
-        docs = model.query.filter(model.id.in_(ids)).all()
-        doc_map = {d.id: d for d in docs}
+        doc_map = {doc.id: doc for ids in iter_id_batches(t.reference_id for t in txns)
+                   for doc in model.query.filter(model.id.in_(ids)).all()}
         # 对无方向备注的旧单，只有已完成且仅有一对等量反向流水才能确定原调拨方向。
         simple_transfers = set()
         if ref_type == 'transfer':
             unmarked = {t.reference_id for t in txns if not (getattr(t, 'remark', '') or '').strip()
                         and t.reference_id in doc_map and doc_map[t.reference_id].status == 'completed'}
-            if unmarked:
+            for ids in iter_id_batches(unmarked):
                 transaction = StockTransaction
                 pairs = db.session.query(transaction.reference_id, transaction.material_id).filter(
-                    transaction.reference_type == 'transfer', transaction.reference_id.in_(unmarked)
+                    transaction.reference_type == 'transfer', transaction.reference_id.in_(ids)
                 ).group_by(transaction.reference_id, transaction.material_id).having(
                     func.count(transaction.id) == 2, func.min(transaction.quantity) < 0,
                     func.min(transaction.quantity) == -func.max(transaction.quantity)).all()
@@ -506,32 +506,32 @@ def get_warehouse_stock_quantities_for_materials(warehouse, material_ids=None):
 
     if bins_enabled:
         condition = bin_warehouse_condition(LocationInventory, warehouse.id, aliases)
-        rows = db.session.query(
+        query = db.session.query(
             LocationInventory.material_id,
             func.coalesce(func.sum(LocationInventory.quantity), 0),
-        ).filter(
-            condition,
-            LocationInventory.material_id.in_(scoped_ids),
-        ).group_by(LocationInventory.material_id).all()
-        return {material_id: float(quantity or 0) for material_id, quantity in rows}
+        ).filter(condition).group_by(LocationInventory.material_id)
+        return {mid: float(qty or 0) for ids in iter_id_batches(scoped_ids)
+                for mid, qty in query.filter(LocationInventory.material_id.in_(ids)).all()}
 
     if Warehouse.query.count() == 1:
         # stock-truth:reason=单仓系统全局总账==唯一仓库库存（与 get_warehouse_stock_quantities 保持同一单仓兜底口径）
         return {
             m.id: float(m.stock or 0)
-            for m in Material.query.filter(Material.id.in_(scoped_ids)).all()
+            for ids in iter_id_batches(scoped_ids)
+            for m in Material.query.filter(Material.id.in_(ids)).all()
         }
-    return _warehouse_ledger_quantities(warehouse, material_ids=scoped_ids)
+    return {mid: qty for ids in iter_id_batches(scoped_ids)
+            for mid, qty in _warehouse_ledger_quantities(warehouse, material_ids=ids).items()}
 
 
 def get_all_warehouses_stock_quantities(material_ids=None):
     """库存查询页「全部仓库」选项专用聚合函数（逐仓汇总，不回退全局 Material.stock）。"""
+    # 允许调用方传迭代器。每个仓必须核对同一批物料。
+    if material_ids is not None:
+        material_ids = tuple(material_ids)
     result = {}
     for wh in get_active_warehouses():
-        wh_map = (
-            get_warehouse_stock_quantities_for_materials(wh, material_ids)
-            if material_ids is not None else get_warehouse_stock_quantities(wh)
-        )
+        wh_map = get_warehouse_stock_quantities_for_materials(wh, material_ids)
         for mid, qty in wh_map.items():
             result[mid] = result.get(mid, 0.0) + qty
     return result

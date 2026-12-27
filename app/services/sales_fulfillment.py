@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 from db import db
 from models import (AfterSaleOutOrder, AfterSaleOutOrderItem, DocumentPushLine, InOrder,
                     InOrderItem, Material, OutOrder, OutOrderItem, SalesOrder, SalesOrderItem, WorkOrder)
+from services.query_batches import iter_id_batches
 from services.sales_returns import RETURN_KIND
 from services.warehouse_identity import warehouse_aliases, warehouse_id_or_legacy_text
 from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
@@ -214,22 +215,23 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
                  .join(SalesOrderItem).filter(SalesOrder.status == 'confirmed',
                       SalesOrder.shipment_status.in_(('pending', 'partial')), remaining > 0,
                       warehouse_id_or_legacy_text(SalesOrder, warehouse)))
-    if scoped_ids is not None:
-        if not scoped_ids:
-            return stock, {}, {}
-        demands_q = demands_q.filter(SalesOrderItem.material_id.in_(scoped_ids))
-    demands = (demands_q
-               .group_by(SalesOrder.id, SalesOrder.delivery_date, SalesOrderItem.material_id)
-               .order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.id.asc()).all())
+    # 分配按物料独立计算。同一物料的所有订单和待办必须在同一批内，保留交期顺序。
+    def material_rows(query):
+        if scoped_ids is None:
+            return query.all()
+        return [row for ids in iter_id_batches(scoped_ids)
+                for row in query.filter(SalesOrderItem.material_id.in_(ids)).all()]
+
+    demands = material_rows(demands_q
+                            .group_by(SalesOrder.id, SalesOrder.delivery_date, SalesOrderItem.material_id)
+                            .order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.id.asc()))
     pending_q = (db.session.query(SalesOrderItem.sales_order_id, OutOrderItem.material_id, db.func.sum(OutOrderItem.quantity))
                  .select_from(OutOrderItem).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
                  .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
                  .filter(OutOrder.status == 'pending', OutOrder.business_type == '销售出库',
                          OutOrder.warehouse.in_(warehouse_aliases(warehouse)),
                          OutOrderItem.material_id == SalesOrderItem.material_id))
-    if scoped_ids is not None:
-        pending_q = pending_q.filter(SalesOrderItem.material_id.in_(scoped_ids))
-    pending = pending_q.group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id).all()
+    pending = material_rows(pending_q.group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id))
     demand_by_source = {(order_id, material_id): quantity for order_id, material_id, quantity in demands}
     held = {key: min(demand_by_source[key], max(0, quantity))
             for order_id, material_id, quantity in pending
