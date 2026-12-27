@@ -60,6 +60,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/ci_change_scope.py --event-file "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
+      - name: Enforce entry architecture on every selected snapshot
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            push) trusted="$PUSH_BEFORE" ;;
+            pull_request) trusted="$PR_BASE" ;;
+            *) trusted="$(git rev-parse HEAD^1)" ;;
+          esac
+          [[ "$trusted" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          checker=scripts/arch_entry.py
+          existing="$(git ls-tree "$trusted" -- "$checker")"
+          if [[ -z "$existing" ]]; then
+            trusted="$GITHUB_SHA"  # First installation, checked against its parent.
+          fi
+          git cat-file blob "$trusted:$checker" | python -I -S -B -X utf8 - --ci
+      - name: Exercise real index and history checks
+        run: python -I -S -B -X utf8 tests/test_architecture_entry.py
 
   # ==========================================================================
   # Job 1：静态门禁（快，约 40s，作为最快的反馈信号）
