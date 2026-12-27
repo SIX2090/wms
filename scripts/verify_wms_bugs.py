@@ -287,6 +287,14 @@ def main() -> int:
         if isinstance(n, ast.ImportFrom) and n.module == "ai.documents.confirmation_payloads"
         for a in n.names if (a.asname or a.name) == a.name
     }
+    # Check both sides of the binding after extraction. A same-named helper
+    # in another module or an aliased import must not satisfy the gate.
+    entry_imports = {
+        (node.module, alias.name)
+        for node in ast.parse(app_py).body
+        if isinstance(node, ast.ImportFrom) and not node.level
+        for alias in node.names if (alias.asname or alias.name) == alias.name
+    }
     agent_routes = read_text("app/routes/ai_agent_tasks.py")
     confirmation_routes = read_text("app/routes/ai_document_confirmation.py")
     config_py = read_text("app/config.py")
@@ -651,10 +659,14 @@ def main() -> int:
 
     # AI-DEDUP-REPLENISH-001：补货报告唯一实现在 _ai_smart_replenishment_report，
     # _ai_replenishment_report 只允许是委托适配层，防止同逻辑两处实现再次发散。
-    _legacy_body = function_body(read_text('app/app.py'), '_ai_replenishment_report')
+    # 迁出相邻函数后，两个 def 之间可能有多组无关导入。严格检查唯一顶层定义。
+    adapters = [fn for fn in ast.parse(app_py).body
+                if isinstance(fn, ast.FunctionDef) and fn.name == '_ai_replenishment_report']
+    _legacy_body = ast.get_source_segment(app_py, adapters[0]) if len(adapters) == 1 else ''
     checks.append((
         'AI-DEDUP-REPLENISH-001',
         bool(_legacy_body)
+        and ('ai.analysis.replenishment_answers', '_ai_smart_replenishment_report') in entry_imports
         and '_ai_smart_replenishment_report(' in _legacy_body
         and 'Material.query' not in _legacy_body
         and len(_legacy_body.splitlines()) < 30,
@@ -1066,10 +1078,12 @@ def main() -> int:
         'AI orchestrator must dispatch registered tools and reject handler mismatches',
     ))
 
-    warehouse_dispatch_body = function_body(app_py, '_ai_warehouse_insights_response')
+    insights = read_text("app/ai/insights.py")
+    warehouse_dispatch_body = function_body(insights, '_ai_warehouse_insights_response')
     checks.append((
         'AI-WAREHOUSE-DISPATCH-001',
-        '_ai_agent_patrol_response' in warehouse_dispatch_body
+        ('ai.insights', '_ai_warehouse_insights_response') in entry_imports
+        and '_ai_agent_patrol_response' in warehouse_dispatch_body
         and '_ai_exception_workbench_response' in warehouse_dispatch_body
         and '_ai_inventory_discrepancy_response' in warehouse_dispatch_body
         and '_ai_exception_explain_response' in warehouse_dispatch_body
@@ -1077,24 +1091,17 @@ def main() -> int:
         'AI warehouse insight fallbacks must dispatch through the unified warehouse_insights path',
     ))
 
-    purchase_dispatch_body = function_body(app_py, '_ai_purchase_insights_response')
+    purchase_dispatch_body = function_body(insights, '_ai_purchase_insights_response')
     checks.append((
         'AI-PURCHASE-DISPATCH-001',
-        '_ai_supplier_profile_response' in purchase_dispatch_body
+        ('ai.insights', '_ai_purchase_insights_response') in entry_imports
+        and '_ai_supplier_profile_response' in purchase_dispatch_body
         and '_ai_supplier_followup_response' in purchase_dispatch_body
         and '_ai_purchase_workbench_response' in purchase_dispatch_body
         and "'purchase_insights': _ai_purchase_insights_response" in app_py,
         'AI purchase insight fallbacks must dispatch through the unified purchase_insights path',
     ))
 
-    # Check both sides of the binding after extraction. A same-named helper
-    # in another module or an aliased import must not satisfy the gate.
-    entry_imports = {
-        (node.module, alias.name)
-        for node in ast.parse(app_py).body
-        if isinstance(node, ast.ImportFrom) and not node.level
-        for alias in node.names if (alias.asname or alias.name) == alias.name
-    }
     master_data_dispatch_body = function_body(
         read_text('app/ai/analysis/master_data_answers.py'), '_ai_master_data_insights_response')
     checks.append((
@@ -1107,10 +1114,11 @@ def main() -> int:
         'AI master-data insight fallbacks must dispatch through the unified master_data_insights path',
     ))
 
-    admin_dispatch_body = function_body(app_py, '_ai_admin_insights_response')
+    admin_dispatch_body = function_body(insights, '_ai_admin_insights_response')
     checks.append((
         'AI-ADMIN-DISPATCH-001',
-        '_ai_system_health_response' in admin_dispatch_body
+        ('ai.insights', '_ai_admin_insights_response') in entry_imports
+        and '_ai_system_health_response' in admin_dispatch_body
         and '_ai_system_fix_list_response' in admin_dispatch_body
         and '_ai_user_permission_response' in admin_dispatch_body
         and '_ai_operation_audit_response' in admin_dispatch_body

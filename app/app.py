@@ -4577,74 +4577,17 @@ from ai.material_lookup import _materials_sharing_name
 from ai.inventory_replies import _build_stock_query_llm_prompt, movement_reply, stock_reply
 
 
-def _ai_flow_query_response(message, context=None):
-    """出入库流水查询：如"上周进了多少铜排""本月指示灯用了多少"。"""
-    if not _ai_is_flow_query_question(message):
-        return None
-    if not _ai_capability_allowed('warehouse_insights'):
-        return _ai_permission_denied_response('warehouse_insights')
+from ai.inventory_answers import InventoryAnswers
 
-    # 解析物料（LLM 意图优先，回退正则）
-    from ai.read_queries import _movement_materials, _warehouse
-    warehouse, warehouse_error = _warehouse(message)
-    if warehouse_error:
-        return _ai_json_response(warehouse_error)
-    selected = _movement_materials(message, warehouse)
-    if selected == []:
-        return _ai_json_response('请核对物料编码、规格或品牌后再查流水。')
-    materials = selected or []
-    parsed_intent = _ai_llm_parse_stock_intent(message) if not materials else None
-    if parsed_intent and not materials:
-        materials = _ai_query_materials_by_intent(parsed_intent, limit=5)
-    if not materials:
-        # 剥掉流水动词后找物料
-        import re as _re
-        msg_clean = _re.sub(r'(流水|入库|出库|进了|入了|出了|领了|用了|发了|退了|收到|多少|几笔|明细|记录|'
-                            r'今天|昨天|本周|这周|上周|本月|这个月|这月|上月|上个月|最近|的|了|吗|呢|有|查|问)',
-                            '', message or '')
-        if msg_clean.strip():
-            materials = _ai_find_materials_from_message(msg_clean.strip(), limit=5)
-            if materials:
-                # FIX-2026-10-10-F2：短名称优先——"铜排"应优先命中「铜排」而非
-                # 「铜排机感应传感器」这类长名前缀物料（流水查询只报一个物料，
-                # 选错会漏报真实流水）
-                keyword = msg_clean.strip()
-                exact = [m for m in materials if m.name == keyword or (m.name or '').startswith(keyword)
-                         and len(m.name or '') <= len(keyword) + 2]
-                if exact:
-                    materials = exact
-    if not materials:
-        return _ai_material_not_found_response(message, parsed_intent)
-
-    material = materials[0]
-    start, end, time_label = _ai_parse_flow_time_range(message)
-
-    # FIX-2026-10-10-F2：同名多规格（如 38 种「铜排」）时聚合所有同名物料流水，
-    # 否则只报第一条规格的流水会漏报其他规格
-    # FIX-2026-10-11：收敛到 _materials_sharing_name（判重防腐测试白名单函数）
-    explicit_materials = selected
-    explicit_specs = [m for m in materials if m.spec and m.spec in message]
-    precise_materials = explicit_materials or explicit_specs
-    same_name_ids = ([m.id for m in precise_materials] if precise_materials else
-                     [m.id for m in _materials_sharing_name(material.name)])
-    if len(same_name_ids) > 1 and material.id in same_name_ids:
-        if len({row[0] for row in db.session.query(Material.unit_id).filter(Material.id.in_(same_name_ids))}) > 1:
-            return _ai_json_response('这些物料的单位不同，请按物料编码分别查流水。')
-        material_ids = same_name_ids
-        scope_label = material.name
-    else:
-        material_ids = [material.id]
-        scope_label = f'{material.name}（{material.spec or "无规格"}）'
-
-    reply_text = movement_reply(
-        message, material, material_ids, warehouse, scope_label, start, end, time_label,
-        complete=lambda prompt: _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text')),
-    )
-    actions = [
-        {'label': '物料详情', 'url': url_for('get_material', id=material.id)},
-        {'label': '库存查询', 'url': url_for('stock_query', search=material.code or material.name or '')},
-    ]
-    return _ai_json_response(reply_text, actions=actions)
+_inventory_answers = InventoryAnswers(
+    parse_intent=lambda message: _ai_llm_parse_stock_intent(message),
+    complete=lambda prompt: _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text')),
+    find_materials=lambda message, limit: _ai_find_materials_from_message(message, limit=limit),
+    default_warehouse=lambda: get_default_warehouse(),
+    quantities=lambda warehouse: get_warehouse_stock_quantities(warehouse),
+    build_prompt=lambda *args, **kwargs: _build_stock_query_llm_prompt(*args, **kwargs),
+)
+_ai_flow_query_response = _inventory_answers._ai_flow_query_response
 
 
 def _ai_llm_parse_stock_intent(message):
@@ -4703,53 +4646,7 @@ def _ai_llm_parse_stock_intent(message):
 
 
 
-def _ai_stock_query_response(message, context=None):
-    """AI 查库存工具：解析物料描述，基于实时数据生成自然语言回复。"""
-    if not _ai_is_stock_query_question(message):
-        return None
-    if not _ai_capability_allowed('warehouse_insights'):
-        return _ai_permission_denied_response('warehouse_insights')
-
-    from ai.read_queries import _explicit_materials, _stock_response
-    if (re.search(r'库存|有多少|还剩多少', message) or _explicit_materials(message) or re.search(r'\d+\s*(套|个|件|米|根|条|箱|包|kg)', message)
-            or any(wh.name and wh.name in message for wh in get_active_warehouses())):
-        scoped_response = _stock_response(message, [])
-        if scoped_response is not None:
-            return scoped_response
-
-    # 用 LLM（DeepSeek-V4-Pro）解析用户意图，输出结构化查询条件
-    parsed_intent = _ai_llm_parse_stock_intent(message)
-    
-    candidates = []
-    if parsed_intent:
-        # LLM 解析成功，按结构化条件精确查询
-        candidates = _ai_query_materials_by_intent(parsed_intent, limit=5)
-    
-    # LLM 解析失败或未命中，回退到正则匹配
-    if not candidates:
-        candidates = _ai_find_materials_from_message(message, limit=5)
-    
-    if not candidates:
-        # FIX-2026-10-10：用户明确问某物料库存但档案无此物料时，直接告知
-        # 未找到（顺带给最接近的候选提示），而不是返回 None 掉进通用聊天瞎答
-        return _ai_material_not_found_response(message, parsed_intent)
-
-    # 取第一个（最匹配的）物料查库存
-    material = candidates[0]
-    warehouse = get_default_warehouse()
-    if not warehouse:
-        return _ai_json_response('系统未配置默认仓库，无法查询库存。')
-
-    quantities = get_warehouse_stock_quantities(warehouse)
-    reply_text = stock_reply(
-        message, candidates, warehouse, quantities, build_prompt=_build_stock_query_llm_prompt,
-        complete=lambda prompt: _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text')),
-    )
-    actions = [
-        {'label': '库存查询', 'url': url_for('stock_query')},
-        {'label': '物料详情', 'url': url_for('get_material', id=material.id)},
-    ]
-    return _ai_json_response(reply_text, actions=actions)
+_ai_stock_query_response = _inventory_answers._ai_stock_query_response
 
 
 from ai.analysis.task_list import _ai_exception_workbench_response
@@ -4761,89 +4658,11 @@ AI_LOCAL_SKILLS.append({
     'description': '汇总负库存、低库存、90天未出库和待处理单据，给仓库主管优先处理清单。',
 })
 
-def _ai_agent_patrol_response(message, context=None, force=False):
-    if not force and not _ai_is_agent_patrol_question(message):
-        return None
-    if not _ai_capability_allowed('warehouse_insights'):
-        return _ai_permission_denied_response('warehouse_insights')
-    task, error = _ai_run_warehouse_patrol_agent()
-    if error:
-        return _ai_permission_denied_response('warehouse_patrol_agent')
-    detail_url = url_for('ai_agent_task_detail', id=task.id)
-    return _ai_json_response(
-        f'仓库巡检 Agent 已生成任务 #{task.id}，共记录 {len(task.steps or [])} 个受控步骤。AI 只做读取、分析和入口指引，不会自动提交、审核、完成、作废或删除单据。',
-        [
-            {
-                'title': f'仓库巡检任务 #{task.id}',
-                'meta': task.summary or '已完成受控巡检',
-                'url': detail_url,
-            }
-        ],
-        [
-            {'label': '打开Agent任务', 'url': detail_url},
-            {'label': 'AI任务中心', 'url': url_for('ai_agent_task_list')},
-            {'label': '待处理中心', 'url': url_for('pending_documents')},
-        ],
-    )
+from ai.analysis.workbench_answers import _ai_agent_patrol_response
 
-    negative_count = Material.query.filter(Material.stock < 0).count()
-    low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
-    pending_cards = _ai_pending_document_cards(limit=5)
-    purchase_summary = build_purchase_order_todo_summary()
-    purchase_open_count = int(purchase_summary.get('open_count') or 0)
-    purchase_overdue_count = int(purchase_summary.get('overdue_count') or 0)
-
-    draft_blockers = []
-    for label, model, endpoint in (
-        ('入库草稿', InOrder, 'in_order_list'),
-        ('领料草稿', OutOrder, 'out_order_list'),
-        ('调拨草稿', TransferOrder, 'transfer_list'),
-        ('盘点草稿', InventoryCheck, 'check_list'),
-        ('调整草稿', AdjustmentOrder, 'adjustment_list'),
-    ):
-        count = model.query.filter_by(status='pending').count()
-        if count:
-            draft_blockers.append({'label': label, 'count': count, 'endpoint': endpoint})
-
-    steps = [
-        ('库存风险', negative_count + low_count, '先处理负库存，再按最低库存缺口补货。'),
-        ('单据闭环', len(pending_cards), '优先完成会影响库存的入库、领料、调拨、盘点和调整草稿。'),
-        ('采购到货', purchase_open_count, '核对未完成采购订单，到货后从采购订单下推入库。'),
-        ('逾期待跟进', purchase_overdue_count, '逾期采购需要联系供应商或调整预计到货。'),
-    ]
-
-    lines = ['**Agent 仓库巡检结果**']
-    for index, (name, count, advice) in enumerate(steps, 1):
-        status = '需处理' if count else '正常'
-        lines.append(f'{index}. **{name}**：{count} 项，{status}。{advice}')
-    if draft_blockers:
-        lines.append('')
-        lines.append('草稿分布：' + '；'.join(f'{item["label"]}{item["count"]}张' for item in draft_blockers))
-    lines.append('')
-    lines.append('Agent 已完成读取和分析。为避免误操作，提交、审核、完成、作废仍需要人工进入单据确认。')
-
-    cards = []
-    if negative_count or low_count:
-        cards.append({
-            'title': '库存风险',
-            'meta': f'负库存 {negative_count} 项，低库存 {low_count} 项。',
-            'url': url_for('material_list', stock_filter='low'),
-        })
-    if purchase_open_count:
-        cards.append({
-            'title': '采购到货跟进',
-            'meta': f'未完成采购订单 {purchase_open_count} 张，逾期 {purchase_overdue_count} 张。',
-            'url': url_for('purchase_order_list', status='pending'),
-        })
-    cards.extend(pending_cards)
-
-    actions = [
-        {'label': '异常工作台', 'url': '#', 'prompt': '仓库异常工作台'},
-        {'label': '待处理中心', 'url': url_for('pending_documents')},
-        {'label': '采购订单', 'url': url_for('purchase_order_list')},
-        {'label': '库存查询', 'url': url_for('stock_query')},
-    ]
-    return _ai_json_response('\n'.join(lines), cards[:12], actions)
+app.extensions['wms_warehouse_patrol'] = lambda: _ai_run_warehouse_patrol_agent()
+app.extensions['wms_purchase_followup'] = lambda: _ai_run_purchase_followup_agent()
+app.extensions['wms_sales_followup'] = lambda: _ai_run_sales_followup_agent()
 
 AI_LOCAL_SKILLS.append({
     'name': 'agent_patrol',
@@ -5010,55 +4829,14 @@ _ai_smart_replenishment_out_qty_by_material = _ai_net_consumption_by_material
 AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD = 0.6
 
 
-from ai.analysis.replenishment import _ai_smart_replenishment_report as _service_smart_replenishment_report
+from ai.analysis.replenishment_answers import _ai_smart_replenishment_report
+
+app.extensions['wms_replenishment_threshold'] = lambda: AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD
+app.extensions['wms_replenishment_prices'] = lambda: price_dimension_enabled()
+app.extensions['wms_replenishment_out'] = lambda days: _ai_replenishment_out_qty_by_material(days)
 
 
-def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_action=False, warehouse=None):
-    """保留路由、旧版适配层和测试入口，每次调用按当前配置解析价格、占用和复核阈值。"""
-    return _service_smart_replenishment_report(
-        days, coverage_days, limit, only_action, warehouse,
-        price_dimension_enabled=price_dimension_enabled,
-        _ai_replenishment_out_qty_by_material=_ai_replenishment_out_qty_by_material,
-        _ai_net_consumption_by_material=_ai_net_consumption_by_material,
-        _ai_sales_committed_qty_by_material=_ai_sales_committed_qty_by_material,
-        confidence_threshold=AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD,
-    )
-
-
-def _ai_replenishment_planning_response(message, context=None, force=False):
-    if not force and not _ai_replenishment_triggered(message):
-        return None
-    if not _ai_capability_allowed('replenishment_planning'):
-        return _ai_permission_denied_response('replenishment_planning')
-    report = _ai_replenishment_report(days=30, coverage_days=30, limit=8, only_action=True)
-    summary = report['summary']
-    cards = []
-    for row in report['rows'][:6]:
-        days_text = '-' if row['days_of_supply'] is None else normalize_stock_quantity(row['days_of_supply'])
-        cards.append({
-            'title': f'{row["risk_label"]} {row["code"]} {row["name"]}',
-            'meta': (
-                f'现存 {normalize_stock_quantity(row["current_stock"])}{row["unit"]}，'
-                f'近30天出库 {normalize_stock_quantity(row["outbound_qty"])}{row["unit"]}，'
-                f'可用天数 {days_text}，建议补货 {normalize_stock_quantity(row["suggested_qty"])}{row["unit"]}。'
-            ),
-            'url': url_for('material_list', search=row['code'] or row['name'] or ''),
-        })
-    estimate = f'，建议金额 {summary["suggested_amount"]:,.2f}' if summary['price_enabled'] else ''
-    reply = (
-        f'PC端AI补货预测已计算：需要处理 {summary["action_required"]} 项，'
-        f'高风险以上 {summary["critical"] + summary["high"]} 项{estimate}。'
-        '该结果只读，不会自动生成采购单或改变库存。'
-    )
-    return _ai_json_response(
-        reply,
-        cards,
-        [
-            {'label': '打开补货建议（规则）', 'url': url_for('ai_replenishment_page')},
-            {'label': '生成请购草稿', 'url': '#', 'prompt': '生成补货采购申请草稿'},
-            {'label': '采购申请列表', 'url': url_for('purchase_request_list')},
-        ],
-    )
+from ai.analysis.replenishment_answers import _ai_replenishment_planning_response
 
 from ai.analysis.supplier_followup import (
     _ai_supplier_from_message,
@@ -5272,425 +5050,33 @@ from ai.analysis.admin_answers import (
     _ai_operation_audit_response,
 )
 
-def _ai_product_suggestion_response(message, context=None, force=False):
-    if not force and not _ai_is_product_suggestion_question(message):
-        return None
+from ai.analysis.suggestions import _ai_product_suggestion_response
+from ai.ops.assistant_status import AssistantStatus
 
-    material_count = Material.query.count()
-    supplier_count = Supplier.query.count()
-    customer_count = Customer.query.count()
-    low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
-    negative_count = Material.query.filter(Material.stock < 0).count()
-    pending_count = sum(
-        config['model'].query.filter(config['model'].status.in_(config['status'])).count()
-        for config in (PENDING_DOCUMENT_MODULES or [])
-    )
-    report_count = len(REPORT_DEFINITIONS or {})
-    ai_ready = _ai_llm_configured()
-    vision_ready = ai_ready and _ai_llm_vision_enabled()
-    purchase_summary = build_purchase_order_todo_summary()
-    backup_files = _ai_registered_backup_files()
+app.extensions['wms_assistant_status'] = AssistantStatus(
+    configured=lambda: _ai_llm_configured(),
+    vision_enabled=lambda: _ai_llm_vision_enabled(),
+    model=lambda **kw: _ai_llm_model(**kw),
+    backups=lambda: _ai_registered_backup_files(),
+    skills=lambda: AI_LOCAL_SKILLS,
+)
 
-    suggestions = []
-
-    def add_suggestion(priority, module, title, reason, action):
-        suggestions.append({
-            'priority': priority,
-            'module': module,
-            'title': title,
-            'reason': reason,
-            'action': action,
-        })
-
-    if material_count == 0 or supplier_count == 0:
-        add_suggestion(5, '基础资料', '做基础资料初始化向导', '物料或供应商数据偏少，新用户需要按单位、分类、供应商、物料顺序导入。', '提供导入步骤、模板入口、导入后体检。')
-    if low_count or negative_count:
-        add_suggestion(5, '库存执行', '强化库存异常闭环', f'当前低库存 {low_count} 项、负库存 {negative_count} 项。', '增加异常原因、责任人、处理状态和关闭记录。')
-    if purchase_summary.get('overdue_count', 0):
-        add_suggestion(5, '采购', '增加采购交期跟踪看板', f'当前逾期采购 {purchase_summary.get("overdue_count", 0)} 张。', '按供应商、采购员、预计到货日跟踪催交和延期原因。')
-    if not vision_ready:
-        add_suggestion(4, 'AI识图', '完善图片识别配置和样例库', '送货单/标签识别依赖视觉模型，当前图片识别未完全就绪。', '提供测试样张、字段映射、低置信度确认页。')
-    if pending_count:
-        add_suggestion(4, '待办中心', '增强待处理中心优先级', f'当前待处理单据 {pending_count} 张。', '增加超期、金额、库存影响、来源单据的综合排序。')
-    if report_count < 8:
-        add_suggestion(3, '报表', '补齐经营分析报表', f'当前报表定义 {report_count} 个。', '核对当前角色的经营分析报表权限与数据完整性。')
-    if not backup_files:
-        add_suggestion(4, '系统管理', '增加备份提醒和升级前检查', '未发现数据库备份文件。', '在导入、升级、批量删除前提示先备份。')
-    if location_management_enabled():
-        add_suggestion(3, '仓库执行', '增强库位作业体验', '系统已启用库位管理。', '增加库位推荐、库位库存差异、扫码上架/拣货路线。')
-    else:
-        add_suggestion(2, '仓库执行', '评估是否启用库位管理', '当前未启用库位管理。', '如果仓库有多货架/多库区，应启用库位并做库位库存控制。')
-
-    add_suggestion(4, '移动端/PDA', '增强扫码闭环', '仓库高频作业依赖扫码效率。', '完善扫码入库、扫码出库、盘点、调拨、条码打印和异常提示。')
-    add_suggestion(3, '权限审计', '用操作审计页面复核风险', '系统已提供操作审计筛选页，可按用户、动作、对象、时间、IP定位。', '定期筛选删除、反审、恢复、备份等风险操作并留痕。')
-    add_suggestion(3, 'AI助手', '增加“建议转任务”能力', 'AI建议目前是文本和卡片。', '后续可把建议生成待办草稿，由管理员确认后进入任务清单。')
-
-    suggestions.sort(key=lambda row: row['priority'], reverse=True)
-    cards = []
-    for item in suggestions[:12]:
-        if item['module'] == '基础资料':
-            url = url_for('material_list')
-        elif item['module'] == '采购':
-            url = url_for('purchase_order_list')
-        elif item['module'] == '报表':
-            url = url_for('report_dashboard')
-        elif item['module'] == '系统管理':
-            url = url_for('system_settings_page')
-        elif item['module'] == '权限审计':
-            url = url_for('operation_audit_page')
-        else:
-            url = url_for('index')
-        cards.append({
-            'title': f'{item["module"]}：{item["title"]}',
-            'meta': f'优先级 {item["priority"]}；{item["reason"]}',
-            'url': url,
-            'prompt': '操作日志审计' if item['module'] == '权限审计' else None,
-        })
-
-    lines = [
-        '**仓库管理软件改进建议**',
-        f'- 当前数据：物料 {material_count} 个，供应商 {supplier_count} 个，客户 {customer_count} 个；待处理单据 {pending_count} 张。',
-        f'- 库存状态：低库存 {low_count} 项，负库存 {negative_count} 项；采购逾期 {purchase_summary.get("overdue_count", 0)} 张。',
-        f'- 系统能力：报表 {report_count} 个；AI大模型 {"已配置" if ai_ready else "未配置"}；图片识别 {"已就绪" if vision_ready else "未就绪"}。',
-        '',
-        '| 优先级 | 模块 | 建议功能 | 原因 |',
-        '|---:|---|---|---|',
-    ]
-    for item in suggestions[:10]:
-        lines.append(f'| {item["priority"]} | {item["module"]} | {item["title"]} | {item["reason"]} |')
-    lines.extend([
-        '',
-        '建议开发顺序：先补数据质量和异常闭环，再做采购交期、扫码作业、审计报表，最后把AI建议转成可确认的任务清单。',
-        'AI只提出软件改进建议，不自动改代码、不自动改配置。',
-    ])
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards,
-        [
-            {'label': '基础资料体检', 'url': '#', 'prompt': '基础资料AI体检'},
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-            {'label': '系统体检', 'url': '#', 'prompt': '系统管理AI体检'},
-            {'label': '操作审计', 'url': url_for('operation_audit_page')},
-            {'label': '日志审计AI', 'url': '#', 'prompt': '操作日志审计'},
-        ],
-    )
-
-def _ai_benchmark_roadmap_response(message, context=None, force=False):
-    if not force and not _ai_is_ai_benchmark_roadmap_question(message):
-        return None
-
-    ai_ready = _ai_llm_configured()
-    vision_ready = ai_ready and _ai_llm_vision_enabled()
-    low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
-    purchase_summary = build_purchase_order_todo_summary()
-    report_count = len(REPORT_DEFINITIONS or {})
-    skill_titles = [skill.get('title') for skill in AI_LOCAL_SKILLS if skill.get('title')]
-    has_agent = any('Agent' in title or '巡检' in title for title in skill_titles)
-    has_purchase_ai = any('采购' in title for title in skill_titles)
-    has_system_ai = any('系统' in title or '权限' in title or '日志' in title for title in skill_titles)
-
-    roadmap = [
-        {
-            'benchmark': 'Microsoft Copilot',
-            'target': '自然语言操作、Excel/微信/图片转单据',
-            'current': '已支持文本/微信生成草稿、送货单图片识别、识图自检' if vision_ready else '已支持文本/微信生成草稿；图片识别需配置视觉模型',
-            'gap': 'Excel整表解析、跨页复制粘贴、从邮件/聊天自动抽取上下文还可增强',
-            'next': '开发Excel/剪贴板表格识别，统一进入草稿确认页',
-            'priority': 5,
-        },
-        {
-            'benchmark': 'SAP Joule',
-            'target': '流程建议、异常解释、采购/库存闭环',
-            'current': f'已有异常工作台、采购工作台、低库存请购草稿；低库存 {low_count} 项，采购逾期 {purchase_summary.get("overdue_count", 0)} 张',
-            'gap': '异常处理状态、责任人、关闭记录还不完整',
-            'next': '开发库存异常闭环表：原因、责任人、处理动作、关闭状态',
-            'priority': 5,
-        },
-        {
-            'benchmark': 'Oracle AI Agent',
-            'target': '采购Agent、仓库Agent、系统管理Agent等角色型智能体',
-            'current': f'已具备{"Agent巡检、" if has_agent else ""}采购、系统管理、权限、日志、基础资料等AI技能',
-            'gap': 'Agent还主要是即时问答，缺少定时巡检、任务派发和执行记录',
-            'next': '开发AI任务中心：建议转任务、定时巡检、人工确认后关闭',
-            'priority': 4,
-        },
-        {
-            'benchmark': '金蝶/用友',
-            'target': '中国ERP单据、审核、下推、反审、报表、基础资料习惯',
-            'current': f'已有采购申请下推采购订单、采购订单下推入库、待办中心、报表 {report_count} 个、基础资料体检',
-            'gap': '部分列表缺少下一动作/阻塞原因，审计导出和字段级自定义还可增强',
-            'next': '补齐单据列表“下一动作”和“阻塞原因”，完善操作审计导出和追踪',
-            'priority': 4,
-        },
-    ]
-
-    cards = []
-    for item in roadmap:
-        if item['benchmark'] == 'Microsoft Copilot':
-            prompt = '识别送货单图片并生成采购入库单草稿'
-            url = '#'
-        elif item['benchmark'] == 'SAP Joule':
-            prompt = '仓库异常工作台'
-            url = '#'
-        elif item['benchmark'] == 'Oracle AI Agent':
-            prompt = 'Agent巡检仓库'
-            url = '#'
-        else:
-            prompt = '基础资料AI体检'
-            url = '#'
-        cards.append({
-            'title': f'{item["benchmark"]}：{item["target"]}',
-            'meta': f'优先级 {item["priority"]}；下一步：{item["next"]}',
-            'url': url,
-            'prompt': prompt,
-        })
-
-    lines = [
-        '**AI能力对标路线图**',
-        f'- 当前AI状态：大模型 {"已配置" if ai_ready else "未配置"}；图片识别 {"已就绪" if vision_ready else "未就绪"}；本地AI技能 {len(AI_LOCAL_SKILLS)} 个。',
-        f'- 采购AI：{"已具备" if has_purchase_ai else "待增强"}；系统管理AI：{"已具备" if has_system_ai else "待增强"}；角色Agent：{"已具备" if has_agent else "待增强"}。',
-        '',
-        '| 标杆 | 学什么 | 当前已有 | 缺口 | 下一步 |',
-        '|---|---|---|---|---|',
-    ]
-    for item in roadmap:
-        lines.append(f'| {item["benchmark"]} | {item["target"]} | {item["current"]} | {item["gap"]} | {item["next"]} |')
-    lines.extend([
-        '',
-        '建议优先级：1. Excel/剪贴板转单据；2. 库存异常闭环；3. AI任务中心；4. 单据下一动作和审计页面。',
-        'AI路线图只做规划和对标，不自动修改系统配置或业务数据。',
-    ])
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards,
-        [
-            {'label': '软件建议', 'url': '#', 'prompt': '仓库管理软件改进建议'},
-            {'label': '异常工作台', 'url': '#', 'prompt': '仓库异常工作台'},
-            {'label': '采购工作台', 'url': '#', 'prompt': '采购工作台'},
-            {'label': '系统体检', 'url': '#', 'prompt': '系统管理AI体检'},
-        ],
-    )
+from ai.analysis.suggestions import _ai_benchmark_roadmap_response
 
 from ai.task_labels import _ai_task_priority_label
 
 from ai.analysis.task_list import _build_task_list
 
 
-def _ai_task_list_response(message, context=None, force=False):
-    if not force and not _ai_is_task_list_question(message):
-        return None
-    if not _ai_capability_allowed('admin_insights'):
-        return _ai_permission_denied_response('admin_insights')
-
-    return _build_task_list(
-        llm_configured=_ai_llm_configured, vision_enabled=_ai_llm_vision_enabled,
-        registered_backups=_ai_registered_backup_files,
-    )
+from ai.analysis.suggestions import _ai_task_list_response
 
 from ai.navigation import _ai_safe_url_for, _ai_page_navigation_catalog, _ai_page_navigation_response
 
 
 
-def _ai_purchase_workbench_response(message, context=None, force=False):
-    if not force and not _ai_is_purchase_workbench_question(message):
-        return None
-    if not _ai_capability_allowed('purchase_insights'):
-        return _ai_permission_denied_response('purchase_insights')
-    if _ai_is_purchase_followup_agent_question(message):
-        task, error = _ai_run_purchase_followup_agent()
-        if error:
-            return _ai_permission_denied_response('purchase_followup_agent')
-        detail_url = url_for('ai_agent_task_detail', id=task.id)
-        return _ai_json_response(
-            f'采购跟进 Agent 已生成任务 #{task.id}，共记录 {len(task.steps or [])} 个受控步骤。低库存补货只生成草稿建议入口，不会自动提交采购申请、发送催交通知或改动订单状态。',
-            [
-                {
-                    'title': f'采购跟进任务 #{task.id}',
-                    'meta': task.summary or '已完成受控跟进',
-                    'url': detail_url,
-                }
-            ],
-            [
-                {'label': '打开Agent任务', 'url': detail_url},
-                {'label': 'AI任务中心', 'url': url_for('ai_agent_task_list')},
-                {'label': '采购订单', 'url': url_for('purchase_order_list')},
-            ],
-        )
+from ai.analysis.workbench_answers import _ai_purchase_workbench_response
 
-    summary = build_purchase_order_todo_summary()
-    today_value = date.today()
-    overdue_orders = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(purchase_order_overdue_filter(today_value))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(6)
-        .all()
-    )
-    due_soon = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(PurchaseOrder.status.in_(('pending', 'partial')))
-        .filter(PurchaseOrder.expected_date.isnot(None))
-        .filter(PurchaseOrder.expected_date >= today_value)
-        .filter(PurchaseOrder.expected_date <= today_value + timedelta(days=3))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(6)
-        .all()
-    )
-    pending_requests = (
-        PurchaseRequest.query
-        .filter(PurchaseRequest.status.in_(('pending', 'approved')))
-        .order_by(PurchaseRequest.expected_date.asc().nullslast(), PurchaseRequest.created_at.desc(), PurchaseRequest.id.desc())
-        .limit(6)
-        .all()
-    )
-
-    cards = []
-    include_prices = _ai_report_prices_visible()
-    for order in overdue_orders:
-        days = (today_value - order.expected_date).days if order.expected_date else 0
-        cards.append({
-            'title': f'逾期采购 {order.order_no}',
-            'meta': f'逾期 {days} 天；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}'
-                    + (f'；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}。' if include_prices else '。'),
-            'url': url_for('purchase_order_detail', id=order.id),
-        })
-    for order in due_soon:
-        cards.append({
-            'title': f'即将到货 {order.order_no}',
-            'meta': f'预计 {order.expected_date}；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}。',
-            'url': url_for('purchase_order_detail', id=order.id),
-        })
-    for request_order in pending_requests:
-        cards.append({
-            'title': f'待处理请购 {request_order.request_no}',
-            'meta': f'状态 {request_order.status}；申请人 {request_order.applicant or "-"}；需求日期 {request_order.expected_date or "-"}。',
-            'url': url_for('purchase_request_detail', id=request_order.id),
-        })
-    replenishment_cards = _ai_purchase_replenishment_cards(limit=6)
-    price_risk_cards = _ai_purchase_price_risk_cards(limit=20) if include_prices else []
-    cards.extend(replenishment_cards)
-    cards.extend(price_risk_cards[:5])
-
-    pending_request_count = PurchaseRequest.query.filter(PurchaseRequest.status.in_(('pending', 'approved'))).count()
-    low_count = Material.query.filter(_material_low_stock_filter()).count() if inventory_alert_enabled() else 0
-    price_risk_count = len(price_risk_cards)
-    lines = [
-        '**采购工作台**',
-        f'- 未完成采购订单：{summary.get("open_count", 0)} 张，采购待收 {normalize_stock_quantity(summary.get("pending_receipt_qty", 0))}（可再下推 {normalize_stock_quantity(summary.get("remaining_qty", 0))}）。',
-        f'- 逾期采购：{summary.get("overdue_count", 0)} 张，优先催交或调整预计到货。',
-        f'- 待处理请购：{pending_request_count} 张，建议先处理紧急和低库存关联项。',
-        f'- 低库存补货：{low_count} 项，优先转采购申请或采购订单。',
-    ]
-    if include_prices:
-        lines.append(f'- 采购价异常：{price_risk_count} 项，建议复核供应商报价和历史价。')
-    lines.extend([
-        '',
-        '建议顺序：1. 逾期采购催交；2. 低库存补货；3. 待处理请购转单；4. 送货单到货识别入库' + ('；5. 价格异常复核。' if include_prices else '。')
-    ])
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards[:24],
-        [
-            {'label': '采购订单', 'url': url_for('purchase_order_list')},
-            {'label': '采购申请', 'url': url_for('purchase_request_list')},
-            {'label': '生成补货申请草稿', 'url': '#', 'prompt': '根据低库存生成采购申请草稿'},
-            {'label': '生成催交话术', 'url': '#', 'prompt': '生成催供应商跟进话术'},
-            {'label': '新建采购申请', 'url': url_for('purchase_request_add_page')},
-            {'label': '送货单入库', 'url': '#', 'prompt': '识别送货单图片并生成采购入库单草稿', 'upload': 'delivery-note'},
-        ],
-    )
-
-def _ai_sales_workbench_response(message, context=None, force=False):
-    """AI-SALES-F02 销售履约跟进工作台响应。
-
-    整合待发货/逾期/部分停滞/缺货/客户催发货/合并发货/客户跟进清单到单一工作台视图。
-    验收：指标口径和时间范围明确；对外沟通和业务提交必须人工确认。
-    """
-    if not force and not _ai_is_sales_workbench_question(message):
-        return None
-    if not _ai_capability_allowed('sales_insights'):
-        return _ai_permission_denied_response('sales_insights')
-    if _ai_is_sales_followup_agent_question(message):
-        task, error = _ai_run_sales_followup_agent()
-        if error:
-            return _ai_permission_denied_response('sales_followup_agent')
-        detail_url = url_for('ai_agent_task_detail', id=task.id)
-        return _ai_json_response(
-            f'销售跟进 Agent 已生成任务 #{task.id}，共记录 {len(task.steps or [])} 个受控步骤。催发货话术恒不自动发送，需人工确认后发送；工作台不直接修改订单状态或生成出库草稿。',
-            [
-                {
-                    'title': f'销售跟进任务 #{task.id}',
-                    'meta': task.summary or '已完成受控跟进',
-                    'url': detail_url,
-                }
-            ],
-            [
-                {'label': '打开Agent任务', 'url': detail_url},
-                {'label': 'AI任务中心', 'url': url_for('ai_agent_task_list')},
-                {'label': '销售订单', 'url': url_for('sales_order_list')},
-            ],
-        )
-
-    # 汇总销售工作台快照
-    try:
-        from ai.ops.sales_followup_workbench import (
-            build_sales_followup_workbench as _sf_build,
-            validate_followup_read_only as _sf_validate_ro,
-            validate_metric_scope_clear as _sf_validate_scope,
-        )
-        snapshot = _sf_build(
-            query_pending_shipment=_ai_sf_query_pending_shipment,
-            query_overdue_shipment=_ai_sf_query_overdue_shipment,
-            query_partial_stalled=_ai_sf_query_partial_stalled,
-            query_short_stock=_ai_sf_query_short_stock,
-            query_customer_urgency=_ai_sf_query_customer_urgency,
-            query_merge_candidates=_ai_sf_query_merge_candidates,
-            query_customer_followup_list=_ai_sf_query_customer_followup_list,
-            user_id=current_user.id if current_user.is_authenticated else 0,
-            role=current_user.role or 'sales',
-        )
-        ro_valid, _ = _sf_validate_ro(snapshot)
-        scope_valid, _ = _sf_validate_scope(snapshot)
-        wb = snapshot.to_dict()
-    except Exception as exc:  # noqa: BLE001
-        app.logger.warning(f'销售工作台构建异常: {exc}')
-        return _ai_json_response(
-            '销售工作台暂不可用，请稍后重试或联系管理员。',
-            None,
-            [{'label': '销售订单', 'url': url_for('sales_order_list')}],
-        )
-
-    cards = []
-    for section in wb.get('sections', []):
-        for item in section.get('items', []):
-            cards.append({
-                'title': f'{section["title"]} · {item["title"]}',
-                'meta': f'{item.get("subtitle", "")} | {item.get("detail", "")}',
-                'url': item.get('jump_url') or url_for('sales_order_list'),
-            })
-            if len(cards) >= 20:
-                break
-        if len(cards) >= 20:
-            break
-
-    lines = [
-        f'销售履约跟进工作台快照（生成于 {wb.get("generated_at", "-")}）：',
-        f'- 需关注总数：{wb.get("total_attention_count", 0)}',
-        f'- 待跟进客户数：{len(wb.get("customer_followup_list", []))}',
-        f'- 只读校验：{"通过" if ro_valid else "异常"}；指标口径校验：{"通过" if scope_valid else "异常"}',
-        '',
-        '工作台只读：催发货话术需人工确认后发送，不自动生成出库草稿或修改订单状态。',
-    ]
-    return _ai_json_response(
-        '\n'.join(lines),
-        cards[:24],
-        [
-            {'label': '销售工作台页面', 'url': url_for('ai_sales_workbench_page')},
-            {'label': '销售订单', 'url': url_for('sales_order_list')},
-            {'label': '生成出库草稿', 'url': '#', 'prompt': '从已确认销售订单生成出库草稿'},
-            {'label': '生成催发货话术', 'url': '#', 'prompt': '生成催客户发货话术'},
-        ],
-    )
+from ai.analysis.workbench_answers import _ai_sales_workbench_response
 
 AI_LOCAL_SKILLS.append({
     'name': 'sales_workbench',
@@ -5958,68 +5344,24 @@ def _ai_tool_call_dispatch_response(message, context=None):
         return None
 
 
-def _ai_warehouse_insights_response(message, context=None):
-    # P3-2026-10-12：规则快速路径最前（模式化问题零 LLM token、毫秒级；
-    # SuperSonic 双路解析器模式）。未命中才走 P2 Tool Calling 调度层，
-    # 再落回原有 handler 链路。
-    response = _ai_fast_route_response(message, context)
-    if response:
-        return response
-    # P2-2026-10-11：Tool Calling 调度层（调研结论：结构化工具选择比
-    # 自由文本 prompt 更精确）。返回 None（未命中/LLM 不可用/输出非法）时
-    # 落回原有链路，F1-F3 行为保持不变。
-    response = _ai_tool_call_dispatch_response(message, context)
-    if response:
-        return response
-    for handler in (
-        _ai_flow_query_response,  # FIX-2026-10-10-F2：流水查询优先（"进了多少/用了多少"）
-        _ai_stock_query_response,  # 查库存
-        _ai_replenishment_planning_response,
-        _ai_agent_patrol_response,
-        _ai_exception_workbench_response,
-        _ai_inventory_discrepancy_response,
-        _ai_exception_explain_response,
-    ):
-        response = handler(message, context)
-        if response:
-            return response
-    return None
+from ai.insights import InsightHandlers, _ai_warehouse_insights_response
 
-def _ai_purchase_insights_response(message, context=None):
-    for handler in (
-        _ai_replenishment_planning_response,
-        _ai_supplier_profile_response,
-        _ai_supplier_followup_response,
-        _ai_purchase_workbench_response,
-    ):
-        response = handler(message, context)
-        if response:
-            return response
-    return None
+app.extensions['wms_insight_handlers'] = InsightHandlers(
+    fast_route=lambda message, context: _ai_fast_route_response(message, context),
+    tool_call=lambda message, context: _ai_tool_call_dispatch_response(message, context),
+    flow=lambda message, context: _ai_flow_query_response(message, context),
+    stock=lambda message, context: _ai_stock_query_response(message, context),
+    health=lambda message, context: _ai_system_health_response(message, context),
+    fixes=lambda message, context: _ai_system_fix_list_response(message, context),
+)
 
-def _ai_sales_insights_response(message, context=None):
-    """AI-SALES-F02 销售 insights 总入口：仅 _ai_sales_workbench_response（含 Agent 路径）。"""
-    for handler in (
-        _ai_sales_workbench_response,
-    ):
-        response = handler(message, context)
-        if response:
-            return response
-    return None
+from ai.insights import _ai_purchase_insights_response
+
+from ai.insights import _ai_sales_insights_response
 
 from ai.analysis.master_data_answers import _ai_master_data_insights_response
 
-def _ai_admin_insights_response(message, context=None):
-    for handler in (
-        _ai_system_health_response,
-        _ai_system_fix_list_response,
-        _ai_user_permission_response,
-        _ai_operation_audit_response,
-    ):
-        response = handler(message, context)
-        if response:
-            return response
-    return None
+from ai.insights import _ai_admin_insights_response
 
 AI_TOOL_DISPATCHERS = {
     'warehouse_insights': _ai_warehouse_insights_response,
