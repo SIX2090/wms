@@ -3378,3 +3378,10 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查与修复** 核对 lint_wms_rules.py 的 A8、A9、A10、A11、A13、A14 共用暂存差异路径。仅入口普通修改在 HEAD 与索引解码并规范换行后完全相同时消除伪新增行。新增、改名、其他文件及全量模式沿用原检查。
 - **回归** tests/test_architecture_entry.py 的 test_wiring_newlines_and_unrelated 恢复后通过。真实函数和路由变更由独立 AST 用例验证。
 - **生效确认** 本地修正。待集成目标 CI 核验。
+
+### BUG-2026-12-27-025: 隔离容器忽略临时仓库钩子，新增台账缺少逐项校验
+
+- **复现与根因** 在 45cae8412 的只读容器里，临时目录挂载 noexec，Git 提示忽略复制的钩子，11 项用例失败。另有 023、024 未登记到 POST_SPLIT_BUGS，原历史 fixed 计数由 315 变为 317。
+- **排查与修复** 检索 tests 下 core.hooksPath 和钩子调用。相邻路径测试已通过 Bash 运行。新夹具按安装脚本使用源码钩子绝对路径，Git 工作目录、索引和提交仍只在合成仓库中。补齐 023 至 025 独立断言，保留原分布和全部校验。
+- **回归** test_architecture_entry.py 和 test_f4_4_ledger_split.py，隔离版本对照真实 Git 忽略提示、入口越限和历史状态分布。
+- **生效确认** 本地修正，待目标 CI 核验。

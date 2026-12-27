@@ -42,7 +42,9 @@ class EntryGate(unittest.TestCase):
         self.copy(CHECK)
         self.git("add", CHECK)
         self.base = self.commit()
-        self.git("config", "core.hooksPath", ".githooks")
+        # The CI profile is noexec. Use the installed, immutable hook while Git
+        # still supplies this disposable repository's cwd and temporary index.
+        self.git("config", "core.hooksPath", str(ROOT / ".githooks"))
 
     def copy(self, path):
         target = self.root / path
@@ -63,7 +65,10 @@ class EntryGate(unittest.TestCase):
         return self.run_cmd("git", *args, fail=fail)
 
     def commit(self, fail="", bypass=False):
-        self.git("commit", *(["--no-verify"] if bypass else []), "-m", "synthetic", fail=fail)
+        output = self.git("commit", *(["--no-verify"] if bypass else []), "-m", "synthetic", fail=fail)
+        if hasattr(self, "base") and not fail and not bypass and "[pre-commit] WMS" in output:
+            self.assertIn("[PASS] arch_entry", output)
+        self.assertNotIn("hook was ignored", output)
         return self.git("rev-parse", "HEAD")
 
     def put(self, path, content, stage=True):
