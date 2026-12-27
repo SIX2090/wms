@@ -1138,3 +1138,25 @@ POST_SPLIT_BUGS['BUG-2026-12-27-046'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-27-047'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-27-048'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-27-050'] = 'fixed'
+
+# The December 27 batch added entries in two successive releases. Preserve any prior explicit registration.
+for _dec27 in (49, 51, 52, 53, 54, 55):
+    POST_SPLIT_BUGS.setdefault(f'BUG-2026-12-27-{_dec27:03}', 'fixed')
+del _dec27
+
+def test_december_27_post_split_registrations():
+    """A new entry must have an individual expected status, even if two counts offset each other."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    try:
+        from monthly_bug_review import _load_baseline_text, build_status_index
+    finally:
+        sys.path.pop(0)
+
+    recorded = build_status_index(_load_baseline_text())
+    prefix = 'BUG-2026-12-27-'
+    assert {key: value for key, value in recorded.items() if key.startswith(prefix)} == {
+        key: value for key, value in POST_SPLIT_BUGS.items() if key.startswith(prefix)
+    }
+
+
+POST_SPLIT_BUGS['BUG-2026-12-27-056'] = 'fixed'

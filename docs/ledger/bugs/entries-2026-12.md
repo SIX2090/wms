@@ -3638,3 +3638,12 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **根因与修复** 参照 in_order_add.html 统一标注规范，为三大公共单据基模板补齐 data-sheet-form、data-sheet-fields 与 data-sheet-lines 属性，不改变原有表单 ID、样式与交互逻辑。
 - **回归** tests/test_audit95_batch5_sheet_markers.py 覆盖全部 3 个公共基模板（6 类单据）；tests/frontend_same_sheet.cjs、tests/frontend_continuous_browse.cjs、tests/frontend_document_grid_clipboard.cjs 均实测通过。
 - **生效确认** 仅本地节点验证与静态门禁通过，目标提交 CI、隔离全量复验与生产生效待确认，未部署。
+
+## 已修复并纳入回归 · 台账核对（2026-12-27）
+
+### BUG-2026-12-27-056: 月度状态核对漏记六条已入库的登记
+
+- **复现与影响** WMS CI 52124064145 在单元分片 0 和变更用例均报错，实际 fixed 320，历史分布应为 315。8ff25a585 增加 055 后为 321。未改变库存或业务状态。
+- **根因与修复** 049、051 至 055 已进入月度文件和索引，目标提交的分拆后清单没有全部登记。按这六个明确编号补入预期状态，不改历史计数，不过滤未知条目。这里的 fixed 是月报脚本的分类，不代表这些修改已经通过全套验收或上线。
+- **同类排查与回归** 对照 scripts/monthly_bug_review.py、scripts/query_ledger.py、分月文件、索引与 tests/test_f4_4_ledger_split.py，逐 ID 核实新编号及状态。保留编号守恒、历史分布和查询测试。还原原清单时原断言继续失败，恢复后核对目标和现有暂存环境。独立核对不导入应用，不连接任何业务库。
+- **生效确认** 仅涉及台账及测试。待目标 CI 核验，无生产操作。
