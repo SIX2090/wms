@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 APP_SOURCE = ROOT / 'app' / 'app.py'
 ROUTE_SOURCE = ROOT / 'app' / 'routes' / 'wechat_share.py'
+BACKFILL_SOURCE = ROOT / 'app/services/stock_warehouse_backfill.py'
 TRANSPORT = ROOT / 'app/services/wechat_transport.py'
 JOBS = ROOT / 'app/services/wechat_share_jobs.py'
 APP_FUNCTIONS = ('_wechat_share_helper_url_allowed', '_wechat_share_send_image',
@@ -256,13 +257,13 @@ def _static_checks(app_source: Path, route_source: Path, transport: Path = TRANS
         results[f'{name}_still_uses_strip'] = (
             'strip' in first and 'strip' in second)
 
-    anchors = [node.lineno for node in ast.parse(app_text).body
+    anchors = [node.lineno for node in _tree(BACKFILL_SOURCE).body
                if isinstance(node, ast.FunctionDef) and node.name == 'backfill_stock_txn_warehouse_id']
     truth_doc = _source_text(ROOT / 'INVENTORY_TRUTH.md')
     results['inventory_truth_matches_current_source_anchor'] = (
         len(anchors) == 1 and (
-            '`app/app.py::backfill_stock_txn_warehouse_id`' in truth_doc
-            or f'`app/app.py:{anchors[0]}`' in truth_doc
+            '`app/services/stock_warehouse_backfill.py::backfill_stock_txn_warehouse_id`' in truth_doc
+            or f'`app/services/stock_warehouse_backfill.py:{anchors[0]}`' in truth_doc
         ))
     results['send_image_keeps_loopback_whitelist'] = any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Name)

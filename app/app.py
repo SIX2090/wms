@@ -1352,20 +1352,9 @@ from services.order_numbering import (
 
 
 
-def deduct_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None):
-    """扣减库存，返回(是否成功, 错误信息)"""
-    if not material:
-        return False, '物料不存在'
-    ok, error_msg, _ = deduct_stock_atomic(
-        material.id,
-        quantity,
-        transaction_type=transaction_type,
-        reference_type=reference_type,
-        reference_id=reference_id,
-        remark=remark,
-        warehouse=warehouse,
-    )
-    return ok, error_msg
+from services.stock_deduction import _bind_deduction
+
+deduct_stock = _bind_deduction(lambda *a, **kw: deduct_stock_atomic(*a, **kw))
 
 # 库存读写与仓库解析原语已迁入 app/services/stock_primitives.py（卡片 8），在 models 导入后重导出。
 
@@ -2145,13 +2134,7 @@ from services.account_queries import (
 
 
 
-# ==================== 业务数据初始化（系统重置） ====================
-# 谨慎设计：严格遵循 AGENTS.md 「已完成单据禁止直接删除，必须先反提交回退库存再删草稿」硬规则
-# 1. 先把全部门库存归零（语义等价于「回退所有已完成的库存变动」）
-# 2. 再把全部 status='completed' 单据改为 status='pending'，模拟「人工反提交后单据变草稿」
-# 3. 然后删除全部业务单据及明细
-# 4. 最后按需清理流水/AI/日志/主数据
-# 保留：User 账号、SystemSetting、WechatShareConfig；admin 自身不会被删除
+# 业务初始化由 services.business_initialization 管理，调用方持有整体事务。
 
 INIT_CONFIRM_PHRASE = '初始化业务数据'
 # 列级清单：(label, model_cls, optional_filter) — 可选 filter 用于主数据开关
@@ -2160,131 +2143,20 @@ from services.initialization_tables import (
     INIT_LOG_TABLES, INIT_AI_TABLES, INIT_MASTER_TABLES,
 )
 
-# OperationAudit 自身也要被清（业务审计），由 init 流程单独处理
+from services.business_initialization import (
+    _init_business_data_preview_stats, _revert_completed_to_pending, _bind_initialization_cleanup,
+    _bulk_delete_model_required,
+    _init_business_data_keep_users_and_settings as _clear_business_data,
+)
 
-from services.business_initialization import _init_business_data_preview_stats
+_zero_all_material_stock, _bulk_delete_model = _bind_initialization_cleanup(app)
 
-def _revert_completed_to_pending():
-    """将全部 completed 单据改为 pending，模拟「人工反提交后单据回到草稿」。
-
-    AGENTS.md 硬规则：禁止直接删除已完成单据 → 必须先反提交 → 单据回到草稿 → 再删除草稿。
-    库存回退通过下方 _zero_all_material_stock 一次性归零（语义等价于逐张反提交）。
-    """
-    # 业务单据主表：completed -> pending
-    completed_models = [
-        InOrder, OutOrder, TransferOrder, AdjustmentOrder,
-        InventoryCheck, InventoryCheckScan, SubcontractOrder, SubcontractIssue,
-        SubcontractReceive, SubcontractProgress, ProductionRequisition,
-        PurchaseRequest, PurchaseOrder, SalesOrder, AfterSaleOutOrder,
-    ]
-    reverted_count = 0
-    for model_cls in completed_models:
-        try:
-            count = model_cls.query.filter_by(status='completed').update(
-                {model_cls.status: 'pending'},
-                synchronize_session=False,
-            )
-            reverted_count += count
-        except Exception as exc:
-            raise RuntimeError(f'重置单据状态失败: {model_cls.__name__}') from exc
-    return reverted_count
-
-def _zero_all_material_stock():
-    """把所有物料的 stock 设为 0；失败必须抛出，不能静默留下 ①≠③。"""
-    try:
-        return Material.query.update({Material.stock: 0}, synchronize_session=False)
-    except Exception as exc:
-        app.logger.error('zero stock failed: %s', exc)
-        raise RuntimeError(f'物料总账归零失败: {exc}') from exc
-
-def _bulk_delete_model(model_cls):
-    """单表全量删除，返回删除条数（失败只告警，供非关键表使用）。"""
-    try:
-        count = model_cls.query.delete(synchronize_session=False)
-        return count
-    except Exception as exc:
-        app.logger.warning('delete %s failed: %s', model_cls.__name__, exc)
-        db.session.rollback()
-        return 0
-
-
-def _bulk_delete_model_required(model_cls, label):
-    """关键账务表删除：失败立即回滚并中止初始化，绝不允许"①已归零、③还在"。"""
-    try:
-        query = model_cls.query
-        if model_cls is SystemSetting:
-            from models.core import USER_ID_HIGH_WATER
-            query = query.filter(SystemSetting.key != USER_ID_HIGH_WATER)
-        return query.delete(synchronize_session=False)
-    except Exception as exc:
-        db.session.rollback()
-        raise RuntimeError(f'清理 {label} 失败，已中止初始化: {exc}') from exc
 
 def _init_business_data_keep_users_and_settings(include_master_data=False):
-    """执行核心清理逻辑（由调用方统一提交，失败整体回滚）。
-
-    注意（SYS-AUDIT-001）：函数名中的 keep_users_and_settings 是历史命名，
-    SystemSetting 在 INIT_LOG_TABLES 中被删除；调用方在同一事务中
-    恢复默认值，任何清理、设置恢复或审计失败均整体回滚。
-
-    1. 全部 completed 单据先变 pending（模拟人工反提交）
-    2. 物料库存归零（等价于回退全部库存）
-    3. 删除全部业务单据主表 + 明细表
-    4. 删除库存流水/下推/期初
-    5. 删除日志表（业务日志/通知/登录/Token/微信分享，含 SystemSetting）
-    6. 删除全部 AI 子表
-    7. 可选：删除主数据（物料/分类/单位/供应商/客户/仓库/部门/员工/合同/BOM/模板/字段配置）
-    8. 保留 User、当前管理员自身（SystemSetting 由调用方恢复默认值）
-    9. OperationAudit 历史保留；调用方备份、写入本次审计并统一提交
-    """
-    deleted = {
-        'reverted_to_pending': 0,
-        'zeroed_materials': 0,
-        'business': 0,
-        'business_items': 0,
-        'inventory': 0,
-        'logs': 0,
-        'ai': 0,
-        'master': 0,
-    }
-
-    # 1. 已完成单据先变 pending
-    deleted['reverted_to_pending'] = _revert_completed_to_pending()
-
-    # 2. 先删库存账（流水/库位/期初），成功后才归零总账。
-    # BUG-2026-10-17-012-F04：旧顺序是"先归零①再删③"，且删除失败被 _bulk_delete_model
-    # 吞掉仍报成功——一旦删表失败就留下 ①=0 / ③≠0 的永久账实分裂（审计 §4.4）。
-    try:
-        for label, model_cls in INIT_INVENTORY_TABLES:
-            deleted['inventory'] += _bulk_delete_model_required(model_cls, label)
-    except RuntimeError:
-        db.session.rollback()
-        raise
-
-    # 3. 库存归零（此时 ③ 已确认清空；失败同样中止）
-    deleted['zeroed_materials'] = _zero_all_material_stock()
-
-    # 4. 业务单据主表（先主表后明细，避免外键报错）
-    # 明细表在主表之前先删，但有外键反向引用时需要按依赖顺序
-    for label, model_cls in INIT_BUSINESS_ITEM_TABLES:
-        deleted['business_items'] += _bulk_delete_model_required(model_cls, label)
-    for label, model_cls in INIT_BUSINESS_TABLES:
-        deleted['business'] += _bulk_delete_model_required(model_cls, label)
-
-    # 5. 日志
-    for label, model_cls in INIT_LOG_TABLES:
-        deleted['logs'] += _bulk_delete_model_required(model_cls, label)
-
-    # 6. AI 子表
-    for label, model_cls in INIT_AI_TABLES:
-        deleted['ai'] += _bulk_delete_model_required(model_cls, label)
-
-    # 7. 可选主数据
-    if include_master_data:
-        for label, model_cls in INIT_MASTER_TABLES:
-            deleted['master'] += _bulk_delete_model_required(model_cls, label)
-
-    return deleted
+    return _clear_business_data(
+        include_master_data, revert=_revert_completed_to_pending,
+        zero_stock=_zero_all_material_stock, delete_required=_bulk_delete_model_required,
+    )
 
 
 
@@ -7162,107 +7034,9 @@ from services.ledger_references import (
 )
 
 
-def _stock_txn_backfill_ready():
-    """探测 stock_transaction.warehouse_id 启动回填的前置表是否已建好。
+from services.stock_warehouse_backfill import _bind_backfill_probe, backfill_stock_txn_warehouse_id
 
-    BUG-2026-09-20-005：``backfill_stock_txn_warehouse_id()`` 在模块导入期执行，
-    而 ``initialize_database()``（建表）发生在导入期之后——CI / 全新部署的空库
-    场景下 ``warehouse`` 表尚不存在，函数第一步 ``Warehouse.query.all()`` 即抛
-    ``sqlite3.OperationalError: no such table: warehouse``，被外层 ``except``
-    捕获后记一整组 ERROR traceback（「下次启动重试」）。虽不阻断开机，但每个
-    verify 脚本/每次导入都刷一组堆栈，把日志噪音混进真实故障里。
-
-    本函数在回填前做一次表存在性探测（``sqlalchemy.inspect(...).has_table``，
-    与 ``app/routes/native_api.py::_ensure_login_schema`` 同款写法），任一前置表
-    缺失即返回 False，由调用方降级为 INFO 静默跳过而非 ERROR 刷 traceback。
-
-    探测本身失败（引擎未就绪等）同样返回 False：宁可静默跳过（下次启动重试，
-    回填幂等）也不要在导入期抛异常污染日志。
-
-    本函数自带 app context 兜底（``db.engine`` 在 Flask-SQLAlchemy 3.x 下必须
-    有活跃 app context 才能取到，否则抛 ``RuntimeError: Working outside of
-    application context``）——调用方无论是否已 push context 都能安全调用。
-
-    返回 True 仅当 ``stock_transaction``、``warehouse``、``location_inventory``
-    三张回填必需的表都存在。
-    """
-    try:
-        from sqlalchemy import inspect as sa_inspect
-
-        def _probe(engine):
-            inspector = sa_inspect(engine)
-            return all(
-                inspector.has_table(t)
-                for t in ('stock_transaction', 'warehouse', 'location_inventory')
-            )
-
-        try:
-            # 已有活跃 app context（生产调用点即此形态）→ 直接探测
-            return _probe(db.engine)
-        except RuntimeError:
-            # 无 app context（测试/离线探测）→ 自建临时 context 再探
-            with app.app_context():
-                return _probe(db.engine)
-    except Exception:
-        return False
-
-
-def backfill_stock_txn_warehouse_id(batch_size=2000):
-    """幂等回填 stock_transaction.warehouse_id（BUG-2026-08-27-004 治本 B1）。
-
-    背景：location 历史上承载仓库名/编码、库位名、空值三种语义，仓库级报表
-    全靠字符串匹配重建归属、口径分散（102/220 个历史 BUG 属此类）。加
-    warehouse_id 外键后归属成为精确匹配；本函数负责历史数据回填。
-
-    回填规则（与台账/月报仓库口径同源）：
-    1. location 同时作为库位、仓库名或编码核对。所有匹配都指向同一仓库时才归属；
-    2. 旧位置有歧义或与来源单据仓库不符时保留 NULL；
-    3. location 为空 → 按来源单据仓库推断（复用 _ledger_source_warehouse_map，
-       调拨按数量正负归 to/from 仓库）；
-    4. 无法唯一确定 → 保留 NULL，不猜（AGENTS.md：不自动归入任意默认仓库）。
-
-    幂等：仅处理 warehouse_id IS NULL 的行，可重复执行；启动时调用，
-    新数据写入端（B2）落 warehouse_id 后本函数常态空跑直接返回。
-    返回本次回填成功的行数。
-    """
-    # 仓库名/编码 → id（唯一匹配才生效；同名/同编码歧义置 None 不回填）
-    name_map = {}
-    for w in Warehouse.query.all():
-        for key in ((w.name or '').strip(), (w.code or '').strip()):
-            if not key:
-                continue
-            if key in name_map:
-                if name_map[key] != w.id:
-                    name_map[key] = None  # 歧义
-            else:
-                name_map[key] = w.id
-    from services.warehouse_identity import legacy_warehouse_location_owners
-    loc_map = dict(db.session.execute(legacy_warehouse_location_owners()).all())
-
-    total = 0
-    last_id = 0
-    while True:
-        batch = (StockTransaction.query
-                 .filter(StockTransaction.warehouse_id.is_(None), StockTransaction.id > last_id)
-                 .order_by(StockTransaction.id.asc())
-                 .limit(batch_size).all())
-        if not batch:
-            break
-        last_id = batch[-1].id
-        sources = _ledger_source_warehouse_map(batch, include_located=True)
-        changed = 0
-        for t in batch:
-            location = (t.location or '').strip()
-            source = sources.get(t.id)
-            source_id = name_map.get(source)
-            wid = loc_map.get(location) if location else source_id
-            if wid and (not source or source_id == wid):
-                t.warehouse_id = wid
-                changed += 1
-        if changed:
-            db.session.commit()
-            total += changed
-    return total
+_stock_txn_backfill_ready = _bind_backfill_probe(app)
 
 
 def _run_explicit_startup_maintenance():

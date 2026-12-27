@@ -31,7 +31,7 @@ DISPATCH_SRC = ROOT / 'app' / 'services' / 'wechat_share_dispatch.py'
 CLEANUP_SRC = ROOT / 'app' / 'services' / 'wechat_share_cleanup.py'
 ROUTE_SRC = ROOT / 'app' / 'routes' / 'wechat_share.py'
 TEMPLATE_SRC = ROOT / 'app' / 'templates' / 'wechat_share.html'
-APP_PY = ROOT / 'app' / 'app.py'
+BACKFILL_SOURCE = ROOT / 'app/services/stock_warehouse_backfill.py'
 DOC = ROOT / 'INVENTORY_TRUTH.md'
 PAUSE_SRC = ROOT / 'app' / 'services' / 'runtime_status.py'
 ROUTE_NAME = 'resend_wechat_share_log'
@@ -181,13 +181,13 @@ def _static_checks() -> dict:
     _check(r, 'template_still_posts_to_resend_path',
            lambda: "'/wechat_share/log/' + logId + '/resend'" in template)
 
-    anchors = [node.lineno for node in _tree(APP_PY).body
+    anchors = [node.lineno for node in _tree(BACKFILL_SOURCE).body
                if isinstance(node, ast.FunctionDef) and node.name == 'backfill_stock_txn_warehouse_id']
     _check(r, 'app_py_source_anchor_is_unique', lambda: len(anchors) == 1)
     _check(r, 'inventory_truth_matches_current_source_anchor',
            lambda: len(anchors) == 1 and (
-               '`app/app.py::backfill_stock_txn_warehouse_id`' in _text(DOC)
-               or f'`app/app.py:{anchors[0]}`' in _text(DOC)
+               '`app/services/stock_warehouse_backfill.py::backfill_stock_txn_warehouse_id`' in _text(DOC)
+               or f'`app/services/stock_warehouse_backfill.py:{anchors[0]}`' in _text(DOC)
            ))
     pause = _text(PAUSE_SRC)
     _check(r, 'pause_guard_still_covers_resend_path',
