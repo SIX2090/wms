@@ -92,3 +92,57 @@ def test_manual_conversion_rejection_displays_which_row_to_correct(delivery):
     assert response.status_code == 400
     assert "第 1 行单位不同，请核对包装换算" in response.get_data(as_text=True)
     _check(delivery)
+
+
+def _other_arrival(client, mid, source):
+    token = "TEST-PHOTO-UNIT-CODE"
+    with client.session_transaction() as session:
+        session["_ai_document_confirmations"] = {token: {
+            "document_type": "in_order", "source_text": "TEST photo WX101",
+            "rows": [{"code": "WX101", "name": "合成滚针轴承", "quantity": 5, "unit": source,
+                      "material_id": mid, "match_status": "matched", "raw": "WX101 5 " + source}],
+        }}
+    return f"/ai/document_confirm/{token}"
+
+
+@pytest.mark.parametrize("source", ["PCS", " pcs ", "件", "箱", "PC", "PCS2", "个"])
+def test_other_inbound_accepts_only_current_unit_name_or_code_without_conversion(delivery, source):
+    from bs4 import BeautifulSoup
+
+    client, _, mid, _ = delivery
+    url = _other_arrival(client, mid, source)
+    page = client.get(url)
+    assert page.status_code == 200
+    row = BeautifulSoup(page.data, "html.parser")
+    same = source.strip().lower() in ("pcs", "件")
+    assert row.select_one(".ai-unit-review").has_attr("hidden") == same
+    amount = row.select_one('[name="quantity_0"]').get("value", "")
+    assert (float(amount) == 5) if same else (amount == "")
+    fields = {"row_count": "1", "use_row_0": "1", "material_id_0": str(mid), "quantity_0": "5",
+              "inbound_business_type": "other_in"}
+    saved = client.post(url, data=fields)
+    if not same:
+        assert saved.status_code == 400
+        _check(delivery)
+        return
+    assert saved.status_code == 302 and saved.location.startswith("/in_order/")
+    replay = client.post(url, data=fields)
+    assert replay.status_code == 302 and replay.location == saved.location
+    with w.app.app_context():
+        order = w.InOrder.query.one()
+        assert order.business_type == "其他入库" and order.status == "pending"
+        assert [(item.material_id, item.quantity) for item in order.items] == [(mid, 5)]
+        assert w.StockTransaction.query.count() == 1 and w.db.session.get(w.Material, mid).stock == 12
+
+
+def test_unit_code_is_rechecked_if_master_changes_before_confirmation(delivery):
+    client, _, mid, uid = delivery
+    url = _other_arrival(client, mid, "PCS")
+    assert client.get(url).status_code == 200
+    with w.app.app_context():
+        w.db.session.get(w.Unit, uid).code = "PIECE"
+        w.db.session.commit()
+    saved = client.post(url, data={"row_count": "1", "use_row_0": "1", "material_id_0": str(mid),
+                                   "quantity_0": "5", "inbound_business_type": "other_in"})
+    assert saved.status_code == 400 and "第 1 行单位不同" in saved.get_data(as_text=True)
+    _check(delivery)

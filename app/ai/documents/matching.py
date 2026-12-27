@@ -226,7 +226,9 @@ def _ai_unit_review(row, unit):
 
     source = str(row.get('unit') or '').strip()
     target = unit.name.strip() if unit and unit.name else ''
-    different = bool(source and source.casefold() != target.casefold())
+    # 与建档建议一致，仅认当前计量单位的名称或编码，不猜测别名或换算比例。
+    code = (getattr(unit, 'code', None) or '').strip() if target else ''
+    different = bool(source and source.casefold() not in (target.casefold(), code.casefold()))
     expression = ''
     if source == '箱' and target == '件':
         boxes, size = row.get('box_count'), row.get('pcs_per_box')

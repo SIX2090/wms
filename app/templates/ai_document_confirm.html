@@ -274,7 +274,7 @@
             {% endif %}
         </div>
         <div class="table-responsive">
-            <table class="ai-confirm-table">
+            <table class="ai-confirm-table" data-unit-codes='{{ (unit_codes or {})|tojson }}'>
                 <thead>
                     <tr>
                         <th style="width: 70px;"><input type="checkbox" id="aiToggleAll"></th>
@@ -573,6 +573,7 @@
         });
     }
     // 物料或建档单位变化后，任何旧换算都不能转给新选择。
+    const unitCodes = JSON.parse(document.querySelector('.ai-confirm-table')?.dataset.unitCodes || '{}');
     selects.forEach(function(select) {
         const row = select.closest('tr');
         const review = row.querySelector('.ai-unit-review');
@@ -588,7 +589,8 @@
             const option = (creating ? newUnit : select).selectedOptions[0];
             const unit = creating ? (option && option.value ? option.textContent : '') : (option && option.dataset.unit || '');
             const id = creating ? newUnit.value : (option && option.dataset.unitId || '');
-            const different = !!(select.value || creating) && source !== unit.trim().toLowerCase();
+            const different = !!(select.value || creating) && source !== unit.trim().toLowerCase()
+                && source !== (unitCodes[id] || '').toLowerCase();
             if (different) quantity.value = '';
             else if (!review.hidden) quantity.value = quantity.dataset.original;
             review.hidden = !different;

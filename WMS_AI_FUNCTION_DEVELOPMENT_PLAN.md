@@ -7,7 +7,7 @@
 2026-12-28 AI-C01-FIX-MANUAL-ENTRY-20261227-001（验证中，未部署）。承接 AI-C01。模型超时后仅在已有权限及唯一仓库、物料均有依据时提供库存查询链接，其他情形提示重试或人工选择。不追加查询结果，不写库。回归入口 tests/test_ai_timeout_manual_stock.py。
 
 <!-- AI_TASK: AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001 -->
-2026-12-28 AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001（验证中，未部署）。承接 AI-R07-F01。识别单位与库存单位不同时，显示原单位和目标单位，由经办人填写实际数量并确认当前选择，换物料或单位后重新确认。箱规仅作参考，不自动换算或办理。回归入口 tests/test_ai_delivery_unit_review.py、tests/test_ai_document_unit_binding.py。
+2026-12-28 AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001（验证中，未部署）。承接 AI-R07-F01。比对所选物料当前库存单位的名称和编码，照片中的同单位编码按原数量确认。识别单位与库存单位不同时，显示原单位和目标单位，由经办人填写实际数量并确认当前选择，换物料或单位后重新确认。箱规仅作参考，不自动换算或办理。回归入口 tests/test_ai_delivery_unit_review.py、tests/test_ai_document_unit_binding.py。
 
 <!-- AI_TASK: AI-C01-FIX-TRANSIT-20261227-001 -->
 2026-12-27 AI-C01-FIX-TRANSIT-20261227-001（验证中，未部署）。承接 AI-C01、AI-C01-FIX-TEXT-QUERIES-20261101-001。用户明确要求从单仓需求扣除有效在途时，按需料日核对已确认的采购余量，区分现存库存、未转订单的请购和扣减后的缺口。沿用原仓库与采购读取权限，缺少依据时提示人工复核，不建单、不改库存。回归入口 tests/test_ai_purchase_gap.py。
