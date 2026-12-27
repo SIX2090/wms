@@ -5,6 +5,7 @@ import secrets
 import sys
 
 from startup_controls import _env_flag
+from startup_private import _private_file
 
 
 def _read_value(path):
@@ -23,11 +24,13 @@ class StartupFiles:
         self.secret_file = os.path.join(app.instance_path, 'secret_key')
         self.helper_file = None
         self.pending_secret = None
+        self._stored_secret = False
         self.pending_helper = None
         if not app.config.get('SECRET_KEY'):
             # Reuse the stored key across restarts to preserve existing sessions.
             key = _read_value(self.secret_file)
             if key and len(key) >= 32:
+                self._stored_secret = True
                 app.config['SECRET_KEY'] = key
                 app.logger.info('SECRET_KEY loaded from persistent storage')
             else:
@@ -80,25 +83,20 @@ class StartupFiles:
         return _safe_log_filter
 
     def _persist_secret(self, app):
+        if self._stored_secret:
+            self._verify_existing(app, self.secret_file, 'SECRET_KEY')
         if self.pending_secret:
-            _instance_dir = os.path.dirname(self.secret_file)
             _persisted_ok = False
             try:
-                os.makedirs(_instance_dir, exist_ok=True)
-                if os.access(_instance_dir, os.W_OK):
-                    with open(self.secret_file, 'w', encoding='utf-8') as _sk_f:
-                        _sk_f.write(self.pending_secret)
-                    try:
-                        os.chmod(self.secret_file, 0o600)
-                    except OSError:
-                        pass
-                    _persisted_ok = True
-                    self.pending_secret = None
-                    app.logger.warning('SECRET_KEY not set. A random key was generated and persisted to instance/secret_key. Set the SECRET_KEY environment variable for explicit control.')
-                else:
-                    app.logger.error(f'Instance directory {_instance_dir} is not writable. SECRET_KEY will not persist across restarts.')
-            except OSError as _sk_err:
-                app.logger.error(f'无法持久化 SECRET_KEY: {_sk_err}')
+                os.makedirs(os.path.dirname(self.secret_file), mode=0o700, exist_ok=True)
+                _private_file(self.secret_file, self.pending_secret)
+            except OSError:
+                app.logger.error('SECRET_KEY 未持久化，请检查实例目录和私密文件权限或 Windows ACL。')
+            else:
+                _persisted_ok = True
+                self._stored_secret = True
+                self.pending_secret = None
+                app.logger.warning('SECRET_KEY not set. A random key was generated and persisted to instance/secret_key. Set the SECRET_KEY environment variable for explicit control.')
             if self.env == 'production' and not _persisted_ok and not _env_flag('WMS_ALLOW_AUTO_SECRET_KEY'):
                 raise RuntimeError(
                     'SECRET_KEY is required in production. Set the SECRET_KEY environment variable, '
@@ -106,27 +104,27 @@ class StartupFiles:
                     'or set WMS_ALLOW_AUTO_SECRET_KEY=1 only for a controlled local/offline deployment.'
                 )
 
+    @staticmethod
+    def _verify_existing(app, path, name):
+        try:
+            _private_file(path)
+        except OSError:
+            # Never include an exception, file contents or a local path in this message.
+            app.logger.error('%s 存量文件权限未收紧或无法确认，请核查文件属主与权限或 Windows ACL。', name)
+
     def _persist_helper(self, app):
         if self.pending_helper:
             try:
-                os.makedirs(os.path.dirname(self.helper_file), exist_ok=True)
-                with open(self.helper_file, 'w', encoding='utf-8') as _wh_f:
-                    _wh_f.write(self.pending_helper)
-                try:
-                    os.chmod(self.helper_file, 0o600)
-                except OSError:
-                    pass
-            except OSError as _wh_err:
-                app.logger.error(f'无法持久化 WECHAT_HELPER_TOKEN: {_wh_err}')
+                os.makedirs(os.path.dirname(self.helper_file), mode=0o700, exist_ok=True)
+                _private_file(self.helper_file, self.pending_helper)
+            except OSError:
+                app.logger.error('WECHAT_HELPER_TOKEN 未持久化，请检查实例目录和私密文件权限或 Windows ACL。')
             else:
                 self.pending_helper = None
                 app.logger.warning('WECHAT_HELPER_TOKEN not set. A random token was generated and persisted to instance/wechat_helper_token.')
         elif self.helper_file:
-            # BUG-2026-08-16-019：存量/历史 token 文件若由旧版本创建未设权限，读取时补 chmod 600
-            try:
-                os.chmod(self.helper_file, 0o600)
-            except OSError:
-                pass
+            # BUG-2026-08-16-019: verify legacy helper files on leased startup only.
+            self._verify_existing(app, self.helper_file, 'WECHAT_HELPER_TOKEN')
 
     def _attach_log_file(self, app):
         # 优先用显式 LOG_FOLDER；否则用 LOG_FILE 的父目录；保证 CI 等无 logs/ 环境能自愈
