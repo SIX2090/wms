@@ -2172,7 +2172,7 @@ def register_subcontract_routes(app):
             if not material:
                 return api_error(f'物料 {material_code} 不存在')
 
-            error = _subcontract_material_error(material) or device_quantity_error(material, raw_quantity)
+            error = _subcontract_material_error(material)
             if error:
                 db.session.rollback(); return api_error(error)
             from services.device_quantities import check_device_quantity
