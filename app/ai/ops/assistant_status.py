@@ -9,6 +9,7 @@ from flask import current_app
 class AssistantStatus:
     configured: Callable
     vision_enabled: Callable
+    local_only: Callable
     model: Callable
     backups: Callable
     skills: Callable

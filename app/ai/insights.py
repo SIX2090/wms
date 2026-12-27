@@ -7,6 +7,7 @@ from ai.analysis.task_list import _ai_exception_workbench_response
 from ai.analysis.workbench_answers import (
     _ai_agent_patrol_response, _ai_purchase_workbench_response, _ai_sales_workbench_response,
 )
+from ai.ops.health_answers import _ai_system_fix_list_response, _ai_system_health_response
 from dataclasses import dataclass
 from flask import current_app
 from typing import Callable
@@ -18,8 +19,6 @@ class InsightHandlers:
     tool_call: Callable
     flow: Callable
     stock: Callable
-    health: Callable
-    fixes: Callable
 
 
 def _ai_warehouse_insights_response(message, context=None):
@@ -77,8 +76,6 @@ def _ai_sales_insights_response(message, context=None):
 
 
 def _ai_admin_insights_response(message, context=None):
-    handlers = current_app.extensions['wms_insight_handlers']
-    _ai_system_health_response, _ai_system_fix_list_response = handlers.health, handlers.fixes
     for handler in (
         _ai_system_health_response,
         _ai_system_fix_list_response,
