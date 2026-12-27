@@ -40,6 +40,7 @@ for name in ('is_future_date','_clean_int','stock_edit_quantity','stock_edit_amo
 extract('app/services/purchase_receipt_draft.py','_create_in_order_from_purchase_order_core')
 extract('app/utils.py','parse_float_value')
 ns['document_row_revision']=lambda family,row:f'{family}:{row.id}'
+extract('app/services/web_document_idempotency.py','_replay_targets')
 extract('app/services/web_document_idempotency.py','stage_document_response')
 for name in ('delete_in_order_item','in_order_item_delete_alias','delete_in_order','batch_delete_in_order',
              'update_in_order_item','add_in_order_item','copy_in_order','add_in_order','_product_header_project',

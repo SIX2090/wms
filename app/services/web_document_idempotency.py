@@ -89,6 +89,9 @@ def _document_idempotent(view, *, mobile, command=False):
             saved = json.loads(existing.response_json or '{}')
             if saved.get('fingerprint') != fingerprint:
                 return jsonify(status='error', msg='本次请求已保存其他内容，请打开原单据核对后再编辑'), 409
+            targets = _replay_targets(endpoint, saved['response'])
+            if targets is not None and (not targets or targets != saved.get('targets')):
+                return jsonify(status='error', msg='无法确认原单据，请返回来源单核对单号、仓库和数量，勿重复办理'), 409
             return jsonify(saved['response']), existing.status_code
         except OperationalError:
             db.session.rollback()
@@ -101,6 +104,117 @@ def _document_idempotent(view, *, mobile, command=False):
             db.session.rollback()
             g.pop('web_document_receipt', None)
     return _wrapped
+
+
+def _replay_targets(endpoint, response):
+    """Return immutable document identities in response order, or None for actions without a target."""
+    from flask import url_for
+    from models import (AdjustmentOrder, AfterSaleOutOrder, BOM, InOrder, InventoryCheck,
+                        OpeningStockDoc, OutOrder, ProductionRequisition, PurchaseOrder,
+                        PurchaseRequest, SalesOrder, SalesQuotation, SubcontractIssue,
+                        SubcontractOrder, SubcontractReceive, TransferOrder, WorkOrder)
+
+    action = endpoint.split(':', 1)[-1]
+    data = response.get('data') if endpoint.startswith('mobile:') else response
+    if not isinstance(data, dict):
+        return None
+    ids = [data.get('id')]
+    number = 'order_no'
+    if action in ('add_in_order', 'copy_in_order', 'create_in_order_from_purchase_order_selection',
+                  'create_in_order_from_purchase_order', 'create_requisition_return_draft',
+                  'create_subcontract_return_draft', 'create_return_in_from_work_order',
+                  'create_finished_in_from_work_order', 'save_sales_return'):
+        model = InOrder
+    elif action in ('add_out_order', 'copy_out_order', 'create_sales_outbound_from_selection',
+                    'create_sales_equipment_draft', 'copy_in_order_to_out'):
+        model = OutOrder
+        if action == 'copy_in_order_to_out':
+            ids = [data.get('out_order_id')]
+    elif action == 'mobile_scan_batch_draft':
+        model = InOrder if data.get('order_type') == 'in' else OutOrder
+        ids = [data.get('order_id')]
+    elif action == 'mobile_scan_submit' and data.get('inventory_check_id'):
+        model, number = InventoryCheck, 'check_no'
+        ids = [data['inventory_check_id']]
+    elif action in ('copy_after_sale_out_order', 'add_after_sale_out_order'):
+        model = AfterSaleOutOrder
+    elif action in ('copy_purchase_order', 'create_purchase_order_from_request', 'save_purchase_order'):
+        model = PurchaseOrder
+        if 'ids' in data:
+            ids = data['ids']
+    elif action in ('create_purchase_request_from_alert_route', 'create_project_purchase_request',
+                    'mrp_push_purchase_request', 'add_purchase_request'):
+        model, number = PurchaseRequest, 'request_no'
+        if action == 'mrp_push_purchase_request':
+            ids = [data.get('request_id')]
+    elif action in ('create_requisition_from_work_order', 'create_project_requisition',
+                    'create_requisition_from_bom', 'save_requisition_table', 'add_requisition',
+                    'mobile_api_requisition_from_work_order', 'mobile_api_requisition_complete',
+                    'mobile_api_requisition_quick_pick'):
+        model, number = ProductionRequisition, 'req_no'
+    elif action in ('copy_subcontract', 'mrp_push_subcontract', 'add_subcontract'):
+        model = SubcontractOrder
+        if action == 'mrp_push_subcontract':
+            ids = [data.get('order_id')]
+    elif action in ('copy_check', 'save_check_table', 'add_check'):
+        model, number = InventoryCheck, 'check_no'
+    elif action in ('copy_transfer', 'save_transfer_table', 'add_transfer'):
+        model, number = TransferOrder, 'transfer_no'
+    elif action == 'add_adjustment':
+        model, number = AdjustmentOrder, 'adjustment_no'
+    elif action in ('add_subcontract_receive', 'quick_receive_subcontract', 'api_subcontract_quick_receive'):
+        model, number = SubcontractReceive, 'receive_no'
+        ids = [data.get('receive_id', data.get('id'))]
+    elif action in ('create_subcontract_bom_issue_draft', 'add_subcontract_issue', 'quick_issue_subcontract'):
+        model, number = SubcontractIssue, 'issue_no'
+        ids = [data.get('issue_id', data.get('id'))]
+    elif action == 'save_bom_table':
+        model, number = BOM, 'bom_no'
+    elif action == 'save_opening_stock_doc':
+        model, number = OpeningStockDoc, 'doc_no'
+        ids = [data.get('doc_id')]
+    elif action in ('work_order_add', 'create_work_order_from_sales', 'create_child_work_order',
+                    'mrp_push_work_order'):
+        model, number = WorkOrder, 'work_order_no'
+        children = data.get('work_orders') or data.get('child_work_orders') or data.get('created')
+        if children:
+            ids = [child.get('id') for child in children]
+    elif action in ('sales_order_add', 'copy_sales_order'):
+        model = SalesOrder
+    elif action in ('save_sales_quote', 'sales_quote_action'):
+        model, number = SalesQuotation, 'quote_no'
+    else:
+        # Message-only actions and historical results without navigable document IDs.
+        return None
+
+    if not ids or not all(ids):
+        return []
+    # Do not include status or the edit revision. Both change during normal processing.
+    with db.session.no_autoflush:
+        if len(ids) == 1:
+            docs = [db.session.get(model, ids[0])]
+        else:
+            by_id = {}
+            for start in range(0, len(ids), 500):
+                group = model.query.filter(model.id.in_(ids[start:start + 500])).all()
+                by_id.update((doc.id, doc) for doc in group)
+            docs = [by_id.get(key) for key in ids]
+        if any(doc is None or not doc.created_at for doc in docs):
+            return []
+        identities = [[model.__name__, doc.id, getattr(doc, number), doc.created_at.isoformat()]
+                      for doc in docs]
+        # Converting a quote navigates to the sales order. Earlier saves still point to the quote.
+        if model is SalesQuotation and action == 'sales_quote_action':
+            quote = docs[0]
+            if data.get('redirect_url') != url_for('sales_quote_detail', id=quote.id):
+                if not quote.sales_order_id:
+                    return []
+                order = db.session.get(SalesOrder, quote.sales_order_id)
+                if (not order or not order.created_at or
+                        data.get('redirect_url') != url_for('sales_order_detail', id=order.id)):
+                    return []
+                identities.append(['SalesOrder', order.id, order.order_no, order.created_at.isoformat()])
+        return identities
 
 
 def stage_document_response(payload, *, stock_family=None, stock_document=None):
@@ -116,8 +230,12 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
         return
     receipt, fingerprint = pending
     receipt.status_code = 200
-    receipt.response_json = json.dumps({'fingerprint': fingerprint, 'response': payload},
-                                      ensure_ascii=False)
+    saved = {'fingerprint': fingerprint, 'response': payload}
+    if getattr(receipt, 'endpoint', None):
+        targets = _replay_targets(receipt.endpoint, payload)
+        if targets is not None:
+            saved['targets'] = targets
+    receipt.response_json = json.dumps(saved, ensure_ascii=False)
 
 
 def merge_staged_document_response(extra_fields, *, payload=None):
@@ -162,11 +280,15 @@ def web_document_save_result(view_name, model):
         user_id=current_user.id, endpoint='web:' + view_name, request_key=key,
         status_code=200,
     ).first()
-    saved = json.loads(receipt.response_json)['response'] if receipt else None
+    record = json.loads(receipt.response_json) if receipt else {}
+    saved = record.get('response')
     order = db.session.get(model, saved['id']) if saved and saved.get('id') else None
     # 删除草稿后 SQLite 可复用主键。旧请求只能回查原单据。
     if order is None or not saved.get('order_no') or order.order_no != saved['order_no']:
         return jsonify(status='success', data=None)
+    targets = _replay_targets(receipt.endpoint, saved)
+    if not targets or targets != record.get('targets'):
+        return jsonify(status='error', msg='无法确认原单据，请返回列表核对单号、仓库和数量，勿重复办理'), 409
     data = {'id': order.id, 'order_no': order.order_no, 'order_status': order.status}
     if view_name == 'add_in_order' and saved.get('auto_requisition_id') and saved.get('auto_requisition_no'):
         # Historical receipt, not a claim about the current state of the linked order.
