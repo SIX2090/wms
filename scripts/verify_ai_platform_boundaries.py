@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import ast
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +13,8 @@ def read_text(relative_path: str) -> str:
 
 def main() -> int:
     app_py = read_text('app/app.py')
+    catalog = read_text('app/assembly/entry_catalog.py')
+    setup = read_text('app/assembly/route_setup.py')
     routes_py = read_text('app/ai/routes.py')
     handlers_py = read_text('app/ai/handlers.py')
     legacy_py = read_text('app/ai/legacy.py')
@@ -38,13 +41,29 @@ def main() -> int:
         "@app.route('/api/ai/chat/stream'",
     }
     for route in sorted(forbidden_app_routes):
-        if route in app_py:
+        if any(route in source for source in (app_py, setup, catalog)):
             failures.append(f'monolithic app route still present: {route}')
 
     blueprints_py = read_text('app/assembly/blueprints.py')
     assistant_py = read_text('app/assembly/assistant.py')
-    if ('from assembly.blueprints import ModelCalls, mount_blueprints' not in app_py
-            or 'mount_blueprints(\n    app,' not in app_py
+    tree = ast.parse(app_py)
+    calls = [n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+             and ast.unparse(n.value.func) == '_assemble_route_setup']
+    exposed = {(n.module, a.name) for n in tree.body if isinstance(n, ast.ImportFrom)
+               and not n.level for a in n.names if not a.asname}
+    if len(calls) != 1 or ('assembly.route_setup', '_assemble_route_setup') not in exposed:
+        failures.append('missing unique route setup')
+    else:
+        factory, = [n for n in ast.parse(setup).body if isinstance(n, ast.FunctionDef)
+                    and n.name == '_assemble_route_setup']
+        actual = [ast.unparse(arg) for arg in calls[0].args[:-1]]
+        if actual != [a.arg for a in factory.args.args[:-1]]:
+            failures.append('route dependency order differs from factory signature')
+        for name in ('ModelCalls', 'mount_blueprints', 'bind_assistant'):
+            if ('assembly.entry_catalog', name) not in exposed or name not in actual:
+                failures.append(f'missing route dependency: {name}')
+    if ('from assembly.blueprints import ModelCalls, mount_blueprints' not in catalog
+            or 'mount_blueprints(\n        app,' not in setup
             or 'from ai.routes import ai_bp' not in blueprints_py
             or 'app.register_blueprint(ai_bp)' not in blueprints_py):
         failures.append('app does not import and register ai_bp')
@@ -80,11 +99,11 @@ def main() -> int:
     for bridge in sorted(expected_legacy_bridges):
         if bridge not in legacy_py:
             failures.append(f'legacy.py missing app bridge: {bridge}')
-    for binding in ('check_draft=lambda message, context: _ai_draft_check_response(message, context)',
-                    'assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)',
-                    'stream=lambda payload: _ai_handle_chat_stream_request(payload)'):
+    for binding in ('check_draft=lambda message, context: current()._ai_draft_check_response(message, context)',
+                    'assistant=lambda payload: current()._ai_handle_warehouse_assistant_request(payload)',
+                    'stream=lambda payload: current()._ai_handle_chat_stream_request(payload)'):
         operation = binding.split('=', 1)[0]
-        if ('bind_assistant(\n    app,' not in app_py or binding not in app_py
+        if ('bind_assistant(\n        app,' not in setup or binding not in setup
                 or "app.extensions['wms_assistant'] = AssistantEndpoints(" not in assistant_py
                 or f'{operation}={operation},' not in assistant_py):
             failures.append(f'missing app binding: {binding}')
