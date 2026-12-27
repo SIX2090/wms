@@ -90,7 +90,7 @@ def main():
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or (part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
                                                      'core.settings', 'core.audit', 'utils', 'services.stock_primitives',
-                                                     'services.document_detail',
+                                                     'services.document_detail', 'services.sqlite_tx_guard',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
                                                      'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
                                   and not (name == '_out_label' and part.module == 'models'))]
@@ -101,8 +101,11 @@ def main():
     draft_rules = runpy.run_path(str(root / 'app/services/draft_stock_guard.py'))
     for name in ('DraftStockConflict', 'validate_draft_movements'):
         ns[name] = draft_rules[name]
+    lock_rules = runpy.run_path(str(root / 'app/services/sqlite_tx_guard.py'))
+    ns['ensure_sqlite_write_lock'] = lock_rules['ensure_sqlite_write_lock']
     device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
     ns['check_device_quantity'] = device_rules['check_device_quantity']
+    ns['device_quantity_error'] = device_rules['device_quantity_error']
     ns['device_line_error'] = device_rules['device_line_error']
     ns['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
     extract('app/core/settings.py', 'price_dimension_enabled')

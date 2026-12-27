@@ -231,6 +231,9 @@ def main():
     import runpy
     device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
     env['check_device_quantity'] = device_rules['check_device_quantity']
+    env['device_quantity_error'] = device_rules['device_quantity_error']
+    lock_rules = runpy.run_path(str(root / 'app/services/sqlite_tx_guard.py'))
+    env['ensure_sqlite_write_lock'] = lock_rules['ensure_sqlite_write_lock']
     nodes = [input_nodes[0], function('app/models/documents.py', 'has_actual_count'),
              *[function(path, name) for path, name in funcs]]
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<synthetic-real-sources>', 'exec'), env)

@@ -22,6 +22,7 @@ def main():
     import math
     from pathlib import Path
     import platform
+    import runpy
     import socket
     import sqlite3
     import sysconfig
@@ -51,9 +52,10 @@ def main():
     builtins.__import__ = guarded_import
     sys.path.append(sysconfig.get_paths()['purelib'])
     from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, and_, case, create_engine, func, or_, select, text, update
-    from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, scoped_session, sessionmaker
 
     root = Path(__file__).resolve().parents[1]
+    lock_rules = runpy.run_path(str(root / 'app/services/sqlite_tx_guard.py'))
     backend = (root / 'app/routes/opening_stock.py').read_text(encoding='utf-8-sig')
     if f"OPENING_STOCK_PURGE_PHRASE = '{PURGE_PHRASE}'" not in backend:
         raise AssertionError('后端确认短语已变更，请同步本合成夹具的 PURGE_PHRASE')
@@ -134,7 +136,8 @@ def main():
         def setUp(self):
             self.engine = create_engine('sqlite://', creator=lambda: memory_connect(':memory:'))
             Base.metadata.create_all(self.engine)
-            self.session = Session(self.engine)
+            self.scope = scoped_session(sessionmaker(bind=self.engine))
+            self.session = self.scope()
             self.assertTrue(all(row[1] in ('main', 'temp') and row[2] == ''
                                 for row in self.session.execute(text('PRAGMA database_list'))))
             self.session.add_all([Material(id=1, code='SYNTH-M', stock=0),
@@ -151,9 +154,10 @@ def main():
             self.location_enabled = False
             self.negative_location_allowed = False
             self.staged_audits = []
-            db = types.SimpleNamespace(session=self.session, and_=and_, or_=or_)
+            db = types.SimpleNamespace(engine=self.engine, session=self.scope, and_=and_, or_=or_)
 
-            self.ns = {'db': db, 'Material': Material, 'Warehouse': Warehouse,
+            self.ns = {'ensure_sqlite_write_lock': lock_rules['ensure_sqlite_write_lock'],
+                       'db': db, 'Material': Material, 'Warehouse': Warehouse,
                        'StockTransaction': StockTransaction, 'LocationInventory': LocationInventory,
                        'func': func, 'case': case, 'sa_update': update, 'select': select, 'STOCK_COMPARE_EPSILON': 1e-6,
                        'location_management_enabled': lambda: self.location_enabled,
@@ -205,7 +209,7 @@ def main():
                          '<synthetic-opening-source>', 'exec'), self.ns)
 
         def tearDown(self):
-            self.session.close()
+            self.scope.remove()
             self.engine.dispose()
 
         def seed(self, openings, movements, locations=()):
@@ -537,8 +541,10 @@ def main():
             self.assertEqual(len(matches), 1)
             route = matches[0]
             route.decorator_list = []
-            route.body = [node for node in route.body
-                          if not (isinstance(node, ast.ImportFrom) and node.module == 'app')]
+            for block in ast.walk(route):
+                if isinstance(getattr(block, 'body', None), list):
+                    block.body = [stmt for stmt in block.body if not (
+                        isinstance(stmt, ast.ImportFrom) and stmt.module in ('app', 'services.sqlite_tx_guard'))]
             exec(compile(ast.fix_missing_locations(ast.Module(body=[route], type_ignores=[])),
                          '<synthetic-opening-route>', 'exec'), self.ns)
             result = self.ns[name]() if name == 'delete_all_opening_stock' else self.ns[name](1)
@@ -593,8 +599,10 @@ def main():
             self.assertEqual(len(matches), 1)
             route = matches[0]
             route.decorator_list = []
-            route.body = [node for node in route.body
-                          if not (isinstance(node, ast.ImportFrom) and node.module == 'app')]
+            for block in ast.walk(route):
+                if isinstance(getattr(block, 'body', None), list):
+                    block.body = [stmt for stmt in block.body if not (
+                        isinstance(stmt, ast.ImportFrom) and stmt.module in ('app', 'services.sqlite_tx_guard'))]
             exec(compile(ast.fix_missing_locations(ast.Module(body=[route], type_ignores=[])),
                          '<synthetic-opening-route>', 'exec'), self.ns)
             result = self.ns[name]() if name == 'delete_all_opening_stock' else self.ns[name](1)
