@@ -945,12 +945,6 @@ SYSTEM_SETTING_GROUPS = build_setting_groups(
     app.config, max_login_failures=MAX_LOGIN_FAILURES, account_lock_minutes=ACCOUNT_LOCK_MINUTES,
 )
 
-SYSTEM_SETTING_DEFINITIONS = {
-    setting['key']: setting
-    for group in SYSTEM_SETTING_GROUPS
-    for setting in group['settings']
-}
-
 # 卡片 7：系统设置与开关读写已抽离至零 app 依赖底座 app/core/settings.py，
 # 此处注册分组元数据并保留全部原位重导出别名，确保历史调用方零破坏。
 from core.settings import (  # noqa: E402
@@ -984,7 +978,7 @@ from core.settings import (  # noqa: E402
     set_system_setting,
 )
 
-register_system_setting_groups(SYSTEM_SETTING_GROUPS, SYSTEM_SETTING_DEFINITIONS)
+SYSTEM_SETTING_DEFINITIONS = register_system_setting_groups(SYSTEM_SETTING_GROUPS)
 
 
 # 以下薄转发把 app.get_system_setting 透传给 core.settings，兼容历史 monkeypatch app.get_system_setting 的单测。
@@ -1519,11 +1513,7 @@ from services.opening_stock_legacy import (
 )
 from services.warehouse_scope import _warehouse_document_match_clause
 
-DEFAULT_WAREHOUSES = (
-    {'code': 'WH001', 'name': '材料仓', 'type': '原料仓'},
-    {'code': 'WH002', 'name': '成品仓', 'type': '成品仓'},
-    {'code': 'WH003', 'name': '半成品仓', 'type': '半成品仓'},
-)
+from services.master_defaults import DEFAULT_WAREHOUSES
 
 from services.warehouse_validation import (
     get_warehouse_query_options, resolve_active_inventory_warehouse, validate_inventory_warehouse,
@@ -1565,17 +1555,11 @@ def ensure_default_warehouses():
 
 # ensure_default_system_settings 已迁入 app/core/settings.py 并由上方重导出。
 from document_evidence import DocumentEvidence
-# AI-R12: 知识库版本生命周期状态机
-# draft -> in_review -> published -> deprecated -> archived
-AI_KNOWLEDGE_VERSION_STATUSES = ('draft', 'in_review', 'published', 'deprecated', 'archived')
-AI_KNOWLEDGE_VERSION_STATUS_LABELS = {
-    'draft': '草稿',
-    'in_review': '待审核',
-    'published': '已发布',
-    'deprecated': '已失效',
-    'archived': '已归档',
-}
-AI_KNOWLEDGE_VERSION_SOURCES = ('manual', 'system', 'imported', 'ai_generated')
+from ai.knowledge_store import (
+    AI_KNOWLEDGE_VERSION_STATUSES,
+    AI_KNOWLEDGE_VERSION_STATUS_LABELS,
+    AI_KNOWLEDGE_VERSION_SOURCES,
+)
 from ai.knowledge_store import (
     _ai_kv_to_dataclass,
     _ai_kv_query_all_versions,
@@ -1586,155 +1570,15 @@ from ai.knowledge_store import (
     _ai_kv_next_version_number,
 )
 
-# AI-R13: Agent 预算、取消、熔断和并发控制
-AI_AGENT_LOCK_STATUSES = ('held', 'released', 'expired')
-AI_AGENT_HUMAN_CONFIRM_STATUSES = ('waiting_human', 'confirmed', 'rejected')
-# AI-R14: AI 数据保留、脱敏和清理任务
-AI_CLEANUP_LOG_CATEGORIES = ('conversations', 'images', 'tasks', 'feedback', 'audit')
-# AI document job status flow: uploading -> recognizing -> recognized -> pending_confirmation -> draft_created / failed
-AI_DOCUMENT_JOB_STATUSES = ('uploading', 'recognizing', 'recognized', 'pending_confirmation', 'draft_created', 'failed', 'cancelled')
-AI_DOCUMENT_JOB_STATUS_LABELS = {
-    'uploading': '上传中',
-    'recognizing': '识别中',
-    'recognized': '已识别',
-    'pending_confirmation': '待确认',
-    'draft_created': '已生成草稿',
-    'failed': '失败',
-    'cancelled': '已取消',
-}
-# BUG-2026-08-20-003：按用户提供的样式图重写默认入库单模板——
-# 标题"采购入库单"（无副标题），表头仅供应商/采购单号/日期三栏，
-# 表格列为 物料编码|品牌|物料名称|规格|单位|数量|单价|金额|合同编号，
-# 底部仅留"收货："签名位，整体干净简洁。
-DEFAULT_IN_ORDER_HTML_TEMPLATE = """<div class="print-document">
-    <style>
-        .print-document { font-family: "Microsoft YaHei", SimSun, serif; color: #111; }
-        .print-title { text-align: center; font-size: 26px; font-weight: 700; margin-bottom: 16px; }
-        .print-header { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 13px; }
-        .print-header span { flex: 1; }
-        .print-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-        .print-table th, .print-table td { border: 1px solid #333; padding: 6px 8px; text-align: center; }
-        .print-table th { background: #fff; font-weight: bold; }
-        .text-right { text-align: right; }
-        .signature-row { text-align: right; margin-top: 50px; font-size: 13px; padding-right: 40px; }
-    </style>
-    <div class="print-title">采购入库单</div>
-    <div class="print-header">
-        <span>供应商：{{ order.supplier.name if order.supplier else '' }}</span>
-        <span>采购单号：{{ order.order_no }}</span>
-        <span>日期：{{ order.date.strftime('%Y-%m-%d') if order.date else '' }}</span>
-    </div>
-    <table class="print-table">
-        <thead>
-            <tr>
-                <th>物料编码</th>
-                <th>品牌</th>
-                <th>物料名称</th>
-                <th>规格</th>
-                <th>单位</th>
-                <th>数量</th>
-                <th>单价</th>
-                <th>金额</th>
-                <th>合同编号</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for item in order.items %}
-            <tr>
-                <td>{{ item.material.code if item.material else '' }}</td>
-                <td>{{ item.material.brand if item.material else '' }}</td>
-                <td>{{ item.material.name if item.material else '' }}</td>
-                <td>{{ item.material.spec if item.material else '' }}</td>
-                <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
-                <td>{{ '%.2f'|format(item.quantity or 0) }}</td>
-                <td>{{ '%.2f'|format(item.price or 0) }}</td>
-                <td>{{ '%.2f'|format(item.amount or 0) }}</td>
-                <td>{{ item.contract_no or order.contract_no or '' }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    <div class="signature-row">收货：</div>
-</div>"""
+from ai.ops.agent_run_store import AI_AGENT_LOCK_STATUSES, AI_AGENT_HUMAN_CONFIRM_STATUSES
+from ai.ops.retention_store import AI_CLEANUP_LOG_CATEGORIES
+from ai.documents.recognition_jobs import AI_DOCUMENT_JOB_STATUSES, AI_DOCUMENT_JOB_STATUS_LABELS
+from services.print_template_defaults import (
+    DEFAULT_IN_ORDER_HTML_TEMPLATE,
+    DEFAULT_OUT_ORDER_HTML_TEMPLATE,
+)
 
-# BUG-2026-08-20-004：按用户提供的样式图重写默认领料单模板——
-# 标题"领料单"（无副标题），表头仅领料部门/日期两栏，
-# 表格列为 物料编码|品牌|物料名称|规格|单位|数量|单价|金额|合同编号，
-# 底部仅留"领料："签名位，与采购入库单模板风格统一。
-DEFAULT_OUT_ORDER_HTML_TEMPLATE = """<div class="print-document">
-    <style>
-        .print-document { font-family: "Microsoft YaHei", SimSun, serif; color: #111; }
-        .print-title { text-align: center; font-size: 26px; font-weight: 700; margin-bottom: 16px; }
-        .print-header { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 13px; }
-        .print-header span { flex: 1; }
-        .print-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-        .print-table th, .print-table td { border: 1px solid #333; padding: 6px 8px; text-align: center; }
-        .print-table th { background: #fff; font-weight: bold; }
-        .text-right { text-align: right; }
-        .signature-row { text-align: right; margin-top: 50px; font-size: 13px; padding-right: 40px; }
-    </style>
-    <div class="print-title">领料单</div>
-    <div class="print-header">
-        <span>领料部门：{{ order.department.name if order.department else (order.customer or '') }}</span>
-        <span>日期：{{ order.date.strftime('%Y-%m-%d') if order.date else '' }}</span>
-    </div>
-    <table class="print-table">
-        <thead>
-            <tr>
-                <th>物料编码</th>
-                <th>品牌</th>
-                <th>物料名称</th>
-                <th>规格</th>
-                <th>单位</th>
-                <th>数量</th>
-                <th>单价</th>
-                <th>金额</th>
-                <th>合同编号</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for item in order.items %}
-            <tr>
-                <td>{{ item.material.code if item.material else '' }}</td>
-                <td>{{ item.material.brand if item.material else '' }}</td>
-                <td>{{ item.material.name if item.material else '' }}</td>
-                <td>{{ item.material.spec if item.material else '' }}</td>
-                <td>{{ item.material.unit.name if item.material and item.material.unit else '' }}</td>
-                <td>{{ '%.2f'|format(item.quantity or 0) }}</td>
-                <td>{{ '%.2f'|format(item.price or 0) }}</td>
-                <td>{{ '%.2f'|format(item.amount or 0) }}</td>
-                <td>{{ item.contract_no or order.contract_no or '' }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    <div class="signature-row">领料：</div>
-</div>"""
-
-DEFAULT_LABEL_CELLS = [
-    {'row': 0, 'col': 0, 'field': 'name', 'style': {'fontSize': 13, 'fontWeight': 'bold', 'textAlign': 'center', 'color': '#111827'}},
-    {'row': 1, 'col': 0, 'field': 'barcode', 'barcodeWidth': 55, 'barcodeHeight': 14, 'style': {'fontSize': 10, 'textAlign': 'center', 'color': '#111827'}},
-    {'row': 2, 'col': 0, 'field': 'code', 'style': {'fontSize': 10, 'textAlign': 'center', 'color': '#111827'}},
-    {'row': 3, 'col': 0, 'field': 'spec', 'style': {'fontSize': 10, 'textAlign': 'left', 'color': '#374151'}},
-    {'row': 4, 'col': 0, 'field': 'unit', 'style': {'fontSize': 10, 'textAlign': 'left', 'color': '#374151'}},
-]
-
-DEFAULT_LABEL_LAYOUT = {
-    'cells': DEFAULT_LABEL_CELLS,
-    'rowHeights': [24, 36, 22, 22, 22],
-}
-for cell in DEFAULT_LABEL_CELLS:
-    DEFAULT_LABEL_LAYOUT[f"{cell['row']}-{cell['col']}"] = {
-        'field': cell['field'],
-        'label': {
-            'name': '物料名称',
-            'barcode': '条码',
-            'code': '物料编码',
-            'spec': '规格',
-            'unit': '单位',
-        }.get(cell['field'], cell['field']),
-        'style': cell.get('style', {}),
-    }
+from services.print_layout_defaults import DEFAULT_LABEL_CELLS, DEFAULT_LABEL_LAYOUT
 
 from services.print_layout_defaults import _normalize_label_template_layout
 
@@ -2575,8 +2419,7 @@ from ai.model_settings import ModelGateway, ModelSettings, _bind_model_access
 from core.setting_secrets import _bind_setting_secrets
 
 
-class SecretEncryptionError(RuntimeError):
-    """Sensitive settings must not be saved when encryption is unavailable."""
+from core.setting_secrets import SecretEncryptionError
 
 
 _secret_encrypt, _secret_decrypt = _bind_setting_secrets(app, SecretEncryptionError)
@@ -2960,10 +2803,7 @@ def _ai_replenishment_report(days=30, coverage_days=30, limit=100, only_action=F
 
 _ai_smart_replenishment_out_qty_by_material = _ai_net_consumption_by_material
 
-# AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度复核阈值。
-# 置信度 < 该阈值 → needs_review=True（前端标黄"待复核"）。
-# 注意：第一版置信度只用于标黄提示，不用于自动阻断（AGENTS.md R5 低置信回落人工）。
-AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD = 0.6
+from ai.analysis.replenishment_answers import AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD
 
 
 from ai.analysis.replenishment_answers import _ai_smart_replenishment_report
@@ -4069,20 +3909,7 @@ def _run_explicit_startup_maintenance():
 from services.report_filters import _warehouse_scoped_txn_condition
 
 
-LEDGER_ROW_LIMIT = 50000
-# WMS-AUDIT-2026-08-29 (2): 台账明细单次加载上限。原实现写死 .limit(5000)
-# 且按 material_id 升序截断——流水超过上限后，物料 ID 较大的流水会整段丢失，
-# 结存静默归零且无任何提示。此处提高上限，并在真正超限时显式告警。
-
-# BUG-2026-08-30-003：入库/出库/盘点明细报表同样存在 .limit(5000) 静默截断——
-# 数据超过 5000 行时第 5001 行起被静默丢弃，分页 total 失真、导出缺行。
-# 统一提高上限并在超限时显式告警，便于事后排查。
-REPORT_ROW_LIMIT = 50000
-
-# BUG-2026-09-07-020：分批全量导出的批大小。SQL 分页报表导出循环按此批取回，
-# 突破 REPORT_ROW_LIMIT 单次上限；批过大抬高内存峰值，过小则批次数与
-# count/聚合重复开销增多，5000 在 5–10 万行筛选下批次数 ≤ 20、内存可控。
-REPORT_EXPORT_BATCH_SIZE = 5000
+from services.report_paging import LEDGER_ROW_LIMIT, REPORT_ROW_LIMIT, REPORT_EXPORT_BATCH_SIZE
 
 
 from services.report_paging import (

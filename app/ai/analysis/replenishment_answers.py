@@ -8,6 +8,12 @@ from flask import current_app, url_for
 from utils import normalize_stock_quantity
 
 
+# AI-SUGG-CONF-001（P0-3）：规则型建议的可解释置信度复核阈值。
+# 置信度 < 该阈值 → needs_review=True（前端标黄"待复核"）。
+# 注意：第一版置信度只用于标黄提示，不用于自动阻断（AGENTS.md R5 低置信回落人工）。
+AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD = 0.6
+
+
 def _ai_smart_replenishment_report(days=30, coverage_days=30, limit=200, only_action=False, warehouse=None):
     """保留路由、旧版适配层和测试入口，每次调用按当前配置解析价格、占用和复核阈值。"""
     return _service_smart_replenishment_report(

@@ -1,6 +1,30 @@
 """标签模板布局规范化。"""
 
 
+DEFAULT_LABEL_CELLS = [
+    {'row': 0, 'col': 0, 'field': 'name', 'style': {'fontSize': 13, 'fontWeight': 'bold', 'textAlign': 'center', 'color': '#111827'}},
+    {'row': 1, 'col': 0, 'field': 'barcode', 'barcodeWidth': 55, 'barcodeHeight': 14, 'style': {'fontSize': 10, 'textAlign': 'center', 'color': '#111827'}},
+    {'row': 2, 'col': 0, 'field': 'code', 'style': {'fontSize': 10, 'textAlign': 'center', 'color': '#111827'}},
+    {'row': 3, 'col': 0, 'field': 'spec', 'style': {'fontSize': 10, 'textAlign': 'left', 'color': '#374151'}},
+    {'row': 4, 'col': 0, 'field': 'unit', 'style': {'fontSize': 10, 'textAlign': 'left', 'color': '#374151'}},
+]
+
+DEFAULT_LABEL_LAYOUT = {
+    'cells': DEFAULT_LABEL_CELLS,
+    'rowHeights': [24, 36, 22, 22, 22],
+}
+for cell in DEFAULT_LABEL_CELLS:
+    DEFAULT_LABEL_LAYOUT[f"{cell['row']}-{cell['col']}"] = {
+        'field': cell['field'],
+        'label': {
+            'name': '物料名称',
+            'barcode': '条码',
+            'code': '物料编码',
+            'spec': '规格',
+            'unit': '单位',
+        }.get(cell['field'], cell['field']),
+        'style': cell.get('style', {}),
+    }
 
 
 def _normalize_label_template_layout(layout):

@@ -3,6 +3,13 @@ from db import db
 from models import MaterialCategory, Warehouse
 
 
+DEFAULT_WAREHOUSES = (
+    {'code': 'WH001', 'name': '材料仓', 'type': '原料仓'},
+    {'code': 'WH002', 'name': '成品仓', 'type': '成品仓'},
+    {'code': 'WH003', 'name': '半成品仓', 'type': '半成品仓'},
+)
+
+
 def ensure_default_warehouses(defaults):
     """Keep legacy document warehouse choices available in warehouse master data."""
     changed = False

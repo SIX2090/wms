@@ -23,6 +23,10 @@ from models.ai import (
 _logger = logging.getLogger('app')
 
 
+# AI-R14: AI 数据保留、脱敏和清理任务
+AI_CLEANUP_LOG_CATEGORIES = ('conversations', 'images', 'tasks', 'feedback', 'audit')
+
+
 def _ai_dr_query_expired(category: str, cutoff_iso: str):
     """AI-R14 查询过期记录。返回 list[DataRecord]。
 

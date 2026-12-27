@@ -2,6 +2,9 @@
 import base64
 
 
+class SecretEncryptionError(RuntimeError):
+    """Sensitive settings must not be saved when encryption is unavailable."""
+
 
 def _bind_setting_secrets(app, SecretEncryptionError):
     def _secret_encrypt(plain):

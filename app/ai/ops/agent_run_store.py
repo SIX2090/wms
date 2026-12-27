@@ -8,6 +8,11 @@ from models.ai import AIAgentHumanConfirmation, AIAgentRetryRecord, AIAgentRunLo
 _logger = logging.getLogger('app')
 
 
+# AI-R13: Agent 预算、取消、熔断和并发控制
+AI_AGENT_LOCK_STATUSES = ('held', 'released', 'expired')
+AI_AGENT_HUMAN_CONFIRM_STATUSES = ('waiting_human', 'confirmed', 'rejected')
+
+
 # AI_TASK: AI-R13  子修复 AI-R13-F01 本地验证中
 def _ai_bc_acquire_lock(concurrency_key: str, run_id: str, locked_until_iso: str) -> bool:
     """AI-R13 获取并发互斥锁。"""

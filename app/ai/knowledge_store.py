@@ -7,6 +7,19 @@ from models.ai import AIKnowledgeVersion
 _logger = logging.getLogger('app')
 
 
+# AI-R12: 知识库版本生命周期状态机
+# draft -> in_review -> published -> deprecated -> archived
+AI_KNOWLEDGE_VERSION_STATUSES = ('draft', 'in_review', 'published', 'deprecated', 'archived')
+AI_KNOWLEDGE_VERSION_STATUS_LABELS = {
+    'draft': '草稿',
+    'in_review': '待审核',
+    'published': '已发布',
+    'deprecated': '已失效',
+    'archived': '已归档',
+}
+AI_KNOWLEDGE_VERSION_SOURCES = ('manual', 'system', 'imported', 'ai_generated')
+
+
 def _ai_kv_to_dataclass(kv: 'AIKnowledgeVersion') -> 'KnowledgeVersion':
     """ORM AIKnowledgeVersion 转纯数据 KnowledgeVersion。"""
     from ai.knowledge_lifecycle import KnowledgeVersion

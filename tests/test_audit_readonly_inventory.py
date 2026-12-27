@@ -49,12 +49,11 @@ def _helpers(tmp_path, uri):
 
     namespace.update(_backfill_single_warehouse=_backfill_single_warehouse,
                      _sync_default_print_templates=_sync_default_print_templates)
-    for node in APP_TREE.body:
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            key = node.targets[0].id
-            if key in {'DEFAULT_IN_ORDER_HTML_TEMPLATE', 'DEFAULT_OUT_ORDER_HTML_TEMPLATE'}:
-                namespace[key] = ast.literal_eval(node.value)
-    from services.print_template_defaults import _bind_builtin_excel
+    from services.print_template_defaults import (
+        DEFAULT_IN_ORDER_HTML_TEMPLATE, DEFAULT_OUT_ORDER_HTML_TEMPLATE, _bind_builtin_excel,
+    )
+    namespace.update(DEFAULT_IN_ORDER_HTML_TEMPLATE=DEFAULT_IN_ORDER_HTML_TEMPLATE,
+                     DEFAULT_OUT_ORDER_HTML_TEMPLATE=DEFAULT_OUT_ORDER_HTML_TEMPLATE)
     namespace['_ensure_builtin_excel_template_file'] = _bind_builtin_excel(app)
     wanted = set(HELPERS) | {'_resolve_sqlite_db_path'}
     for tree in (APP_TREE, LEGACY_MIGRATE_TREE, *SCHEMA_TREES):
