@@ -65,7 +65,7 @@ def test_shell_allows_selecting_document_text_and_only_suppresses_selection_duri
 
 
 def version_function(tmp_path):
-    tree = ast.parse((ROOT / 'app/app.py').read_text(encoding='utf-8'))
+    tree = ast.parse((ROOT / 'app/static_assets.py').read_text(encoding='utf-8'))
     function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_compute_static_version')
     ns = {'os': os, '__file__': str(tmp_path / 'app.py'), '_STATIC_VERSION_EXCLUDE': ('xlsx.full.min.js',)}
     exec(compile(ast.Module(body=[function], type_ignores=[]), 'static_version', 'exec'), ns)

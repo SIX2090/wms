@@ -100,7 +100,7 @@ def sales_component(monkeypatch):
     shim.get_warehouse_stock_quantities_for_materials = lambda wh, material_ids: {
         key: qty for key, qty in canonical_stock(wh).items() if key in material_ids
     }
-    for name in ('api_sales_order_selectable', 'enforce_read_only_role', 'validate_sales_outbound_warehouse',
+    for name in ('api_sales_order_selectable', 'validate_sales_outbound_warehouse',
                  '_has_active_product_sales_source', 'sales_outbound_remaining_check',
                  'recalculate_sales_order', 'sync_sales_order_shipment'):
         route = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name)
@@ -118,7 +118,8 @@ def sales_component(monkeypatch):
                          READ_ONLY_DENY_MSG=READ_ONLY_DENY_MSG, WRITE_RESTRICTED_ROLES=WRITE_RESTRICTED_ROLES,
                          WRITE_RESTRICTED_SELF_GATED_ENDPOINTS=WRITE_RESTRICTED_SELF_GATED_ENDPOINTS,
                          wants_json_error_response=lambda: request.is_json)
-    app.before_request(shim.enforce_read_only_role)
+    from core.request_hooks import enforce_read_only_role
+    app.before_request(enforce_read_only_role)
     app.add_url_rule('/api/sales_order/selectable', view_func=shim.api_sales_order_selectable)
     monkeypatch.setitem(sys.modules, 'app', shim)
     # 路由现在直接导入服务；测试替身绑定在实际取值的位置。

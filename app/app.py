@@ -1,18 +1,15 @@
 from flask import Flask, current_app, render_template, render_template_string, request, redirect, url_for, flash, jsonify, send_file, session, g, has_app_context, has_request_context, abort, Response, stream_with_context
-from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
-from flask_wtf.csrf import CSRFProtect, CSRFError, generate_csrf
-from werkzeug.exceptions import HTTPException
+from flask_login import UserMixin, login_user, login_required, logout_user, current_user
+from flask_wtf.csrf import CSRFError, generate_csrf
 from markupsafe import escape
 from functools import partial, wraps
 from datetime import datetime, date, time, timedelta
-from urllib.parse import urlparse, urlencode
+from urllib.parse import urlparse
 from sqlalchemy import case, func, false, literal, tuple_ as sa_tuple, update as sa_update, or_, select, union_all
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import joinedload, selectinload
 import csv
-import logging
 import os
-import secrets
 import sys
 import uuid
 import io
@@ -159,52 +156,9 @@ from utils import sanitize_text_input
 from core.responses import api_error, api_json_error
 
 # Auto-migrate database on startup
-def _env_flag(name):
-    return os.environ.get(name, '').strip().lower() in ('1', 'true', 'yes', 'on')
-
-def startup_db_touch_disabled():
-    """Disable startup database maintenance, including legacy repair hooks."""
-    base_dir = os.path.dirname(__file__)
-    no_touch_markers = (
-        os.path.join(base_dir, 'WMS_NO_DB_TOUCH.flag'),
-        os.path.join(base_dir, 'instance', 'WMS_NO_DB_TOUCH.flag'),
-    )
-    return (
-        _env_flag('WMS_NO_DB_TOUCH')
-        or any(os.path.exists(path) for path in no_touch_markers)
-    )
-
-def startup_db_upgrade_disabled():
-    """Skip the main upgrade/bootstrap while retaining upgrade-only semantics."""
-    return _env_flag('WMS_SKIP_STARTUP_DB_UPGRADE') or startup_db_touch_disabled()
-
-
-def _run_startup_db_maintenance(callback):
-    """Gate startup dispatch only; explicit maintenance calls remain usable."""
-    if startup_db_touch_disabled():
-        return None
-    return callback()
-
-
-def _resolve_sqlite_db_path(uri=None, instance_path=None):
-    """解析SQLite文件路径（Repair task: AUDIT-FULL-20261016-001-F02）。
-
-    返回None表示非SQLite或内存库；调用者必须跳过维护，不得回落默认生产库。
-    """
-    try:
-        if uri is None:
-            uri = app.config.get('SQLALCHEMY_DATABASE_URI') or ''
-        if not uri.startswith('sqlite:///') or uri == 'sqlite:///:memory:':
-            return None
-        db_path = uri[len('sqlite:///'):]
-        if not os.path.isabs(db_path):
-            base = instance_path or app.instance_path
-            db_path = os.path.normpath(os.path.join(base, db_path))
-        return db_path.replace('\\', '/')
-    except Exception:
-        return None
-
-
+from startup_controls import (
+    _env_flag, startup_db_touch_disabled, startup_db_upgrade_disabled, _run_startup_db_maintenance,
+)
 from sqlite_startup import _sqlite_table_has_print_job, _startup_backup_interval_seconds
 from legacy_stock_tables import (
     _next_opening_stock_doc_no,
@@ -256,6 +210,12 @@ from sqlite_opening_schema import (
 
 app = Flask(__name__)
 from services.maintenance_paths import MaintenancePaths
+from startup_database import StartupDatabase, _repair_material_defaults
+
+_startup_db = StartupDatabase(app)
+_resolve_sqlite_db_path = _startup_db._resolve_sqlite_db_path
+get_database_file_path = _startup_db.get_database_file_path
+# Keep late path lookup for maintenance outside requests, including explicit overrides.
 app.extensions['wms_maintenance_paths'] = MaintenancePaths(
     sqlite_path=lambda: _resolve_sqlite_db_path(),
     backup_source=lambda: get_database_file_path(),
@@ -274,75 +234,11 @@ app.config.from_object(config_dict.get(env, config_dict['default']))
 # 历史兼容迁移（auto_migrate_database）已下沉至显式启动入口 initialize_database()，
 # 避免纯 `import app` 触发数据库 DDL/写盘。
 # 导入只读已有配置，启动进程取得租约后再持久化新生成的值。
-_pending_secret_key = False
-_pending_helper_token = False
-_wh_token_file = None
-if not app.config.get('SECRET_KEY'):
-    # 未显式配置 SECRET_KEY 时，尝试从 instance/secret_key 文件读取持久化密钥；
-    # 文件不存在则随机生成并写入，避免每次重启 session 失效，同时不依赖硬编码默认值。
-    _secret_key_file = os.path.join(os.path.dirname(__file__), 'instance', 'secret_key')
-    _persisted_key = None
-    try:
-        with open(_secret_key_file, 'r', encoding='utf-8') as _sk_f:
-            _persisted_key = _sk_f.read().strip()
-    except OSError:
-        _persisted_key = None
-    if _persisted_key and len(_persisted_key) >= 32:
-        app.config['SECRET_KEY'] = _persisted_key
-        app.logger.info('SECRET_KEY loaded from persistent storage')
-    else:
-        _new_key = secrets.token_hex(32)
-        app.config['SECRET_KEY'] = _new_key
-        _pending_secret_key = True
+from startup_files import StartupFiles
+from startup_extensions import _init_csrf_and_uploads, _guard_schema_reset, _init_login
 
-# WECHAT_HELPER_TOKEN 未显式配置时，同样从 instance/wechat_helper_token 读取或随机生成并持久化，
-# 避免使用公开默认值导致微信助手接口可被任意访问
-if not app.config.get('WECHAT_HELPER_TOKEN'):
-    _wh_token_file = os.path.join(os.path.dirname(__file__), 'instance', 'wechat_helper_token')
-    _persisted_wh_token = None
-    try:
-        with open(_wh_token_file, 'r', encoding='utf-8') as _wh_f:
-            _persisted_wh_token = _wh_f.read().strip()
-    except OSError:
-        _persisted_wh_token = None
-    if _persisted_wh_token and len(_persisted_wh_token) >= 16:
-        app.config['WECHAT_HELPER_TOKEN'] = _persisted_wh_token
-    else:
-        _new_wh_token = secrets.token_hex(16)
-        app.config['WECHAT_HELPER_TOKEN'] = _new_wh_token
-        _pending_helper_token = True
-
-log_level_name = str(app.config.get('LOG_LEVEL', 'INFO')).upper()
-log_level = getattr(logging, log_level_name, logging.INFO)
-log_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(name)s - %(message)s')
-log_folder = app.config.get('LOG_FOLDER')
-log_file = app.config.get('LOG_FILE')
-for handler in list(app.logger.handlers):
-    if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
-        app.logger.removeHandler(handler)
-
-console_handler = logging.StreamHandler(sys.stdout)
-console_handler.setFormatter(log_formatter)
-console_handler.setLevel(log_level)
-app.logger.addHandler(console_handler)
-
-app.logger.setLevel(log_level)
-app.logger.propagate = False
-
-# AI_TASK: AI-R05
-# 挂载日志安全过滤器：自动脱敏 API Key / Bearer token / base64 图片 / 完整敏感原文
-# 验收硬性要求：日志不得泄露密钥或完整敏感原文
-try:
-    from ai.security import SafeLogFilter
-    _safe_log_filter = SafeLogFilter()
-    app.logger.addFilter(_safe_log_filter)
-    for _h in app.logger.handlers:
-        _h.addFilter(_safe_log_filter)
-except Exception as _safe_filter_exc:  # noqa: BLE001 - 脱敏过滤器加载失败不阻塞启动
-    app.logger.warning(f'SafeLogFilter 加载失败，日志脱敏未启用: {_safe_filter_exc}')
-
-# Log active configuration
-app.logger.info("Flask config loaded: env=%s, DEBUG=%s", env, app.config.get('DEBUG'))
+_startup_files = StartupFiles(app, env)
+_safe_log_filter = _startup_files.configure_console(app)
 
 from request_timing import init_request_timing
 init_request_timing(app)
@@ -350,97 +246,16 @@ init_request_timing(app)
 from doc_print_excel import ensure_builtin_excel_doc_templates  # noqa: E402
 from local_print_agent import ensure_builtin_print_workstation  # noqa: E402
 
-if env == 'production':
-    if not app.config.get('SESSION_COOKIE_SECURE'):
-        # 能走到这里说明已通过 validate_production_security_config 的显式放行
-        # （WMS_ALLOW_INSECURE_COOKIE=1），升级为高危告警并点名放行依据。
-        app.logger.critical(
-            '[SECURITY] SESSION_COOKIE_SECURE=False in production with explicit '
-            'WMS_ALLOW_INSECURE_COOKIE=1 opt-in: session cookies transmitted over '
-            'HTTP in plaintext (high risk, trusted intranet only). '
-            'Set SESSION_COOKIE_SECURE=true and deploy behind HTTPS to remove this alert '
-            '(AUDIT-2026-09-13-003 / BUG-2026-09-19-003).'
-        )
-    if not app.config.get('WTF_CSRF_ENABLED', True):
-        app.logger.error(
-            '[SECURITY] CSRF protection is DISABLED in production (WMS_DISABLE_CSRF is set). '
-            'This exposes all state-changing endpoints to CSRF attacks. '
-            'Unset WMS_DISABLE_CSRF immediately.'
-        )
+csrf, UPLOAD_FOLDER = _init_csrf_and_uploads(app, env)
 
-# CSRF
-csrf = CSRFProtect(app)
-
-# Uploads
-UPLOAD_FOLDER = app.config.get('UPLOAD_FOLDER', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'uploads'))
-# AI-CI-GREEN-004：必须用 exist_ok=True，不能写成 `if not exists: makedirs()`。
-# 后者是典型的 TOCTOU 竞态：CI 里 verify_*.py 以 4 路并发各起一个进程导入本模块，
-# 两个进程可能**同时**通过 os.path.exists 检查，随后一个建成、另一个抛
-# FileExistsError 直接把 conftest 导入打断（实测报错：
-#   app/app.py:2873 os.makedirs(UPLOAD_FOLDER) -> FileExistsError: File exists）。
-# 本地跑不出来是因为工作区目录早已存在，竞态窗口不存在——所以这是**只在 CI 复现**的缺陷。
-app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
-# 静态资源缓存破坏：业务 JS/CSS 的 mtime 拼成版本号，
-# 文件一旦修改，base.html 引用的 ?v= 即变化，浏览器立即获取新版本
-# （Flask 静态文件默认缓存 12 小时，固定版本号会导致修复无法及时到达用户）
-#
-# AI-WMS-FILTER-004：原清单只有 app.js / api.js / custom.css，
-# quick-select.js 的修复改完、服务器文件也更新了，?v= 版本号却纹丝不动，
-# 浏览器一直拿缓存里的旧 JS，用户侧表现就是「改了但完全没生效」。
-# 遍历业务 JS/CSS（包括按页拆分的子目录，排除第三方压缩库）。
-_STATIC_VERSION_EXCLUDE = ('xlsx.full.min.js',)
-
-
-def _compute_static_version():
-    static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
-    watch = ['js/app.js', 'js/api.js', 'js/quick-select.js', 'css/custom.css']
-    for folder, suffix in (('js', '.js'), ('css', '.css')):
-        for directory, subdirs, names in os.walk(os.path.join(static_dir, folder)):
-            subdirs.sort()
-            for name in sorted(names):
-                if not name.endswith(suffix) or name in _STATIC_VERSION_EXCLUDE:
-                    continue
-                rel = os.path.relpath(os.path.join(directory, name), static_dir).replace(os.sep, '/')
-                if rel not in watch:
-                    watch.append(rel)
-    mtimes = []
-    max_mtime = 0
-    for rel in watch:
-        try:
-            mt = int(os.path.getmtime(os.path.join(static_dir, rel)))
-            mtimes.append(f'{rel}:{mt}')
-            if mt > max_mtime:
-                max_mtime = mt
-        except OSError:
-            continue
-    if not mtimes:
-        return '1.0.0'
-    import hashlib as _hashlib
-    digest = _hashlib.sha256('|'.join(mtimes).encode('utf-8')).hexdigest()[:12]
-    return f'{max_mtime}-{digest}'
+from static_assets import _STATIC_VERSION_EXCLUDE, _compute_static_version, _asset_version
 
 _ASSET_VERSION_CACHE = {}
 
 
 def _compute_asset_version(filename):
-    """按单个静态文件 mtime+size 生成 10 位独立短哈希（避免改单文件导致全站缓存失效）。"""
-    rel = (filename or '').lstrip('/').replace('\\', '/')
-    if not rel:
-        return app.config.get('STATIC_VERSION', '1.0.0')
-    static_root = app.static_folder or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
-    target = os.path.join(static_root, rel)
-    try:
-        st = os.stat(target)
-        sig = (int(st.st_mtime), int(st.st_size))
-    except OSError:
-        return app.config.get('STATIC_VERSION', '1.0.0')
-    cached = _ASSET_VERSION_CACHE.get(rel)
-    if cached and cached[0] == sig:
-        return cached[1]
-    import hashlib as _hashlib
-    digest = _hashlib.sha256(f'{rel}:{sig[0]}:{sig[1]}'.encode('utf-8')).hexdigest()[:10]
-    _ASSET_VERSION_CACHE[rel] = (sig, digest)
-    return digest
+    return _asset_version(app, _ASSET_VERSION_CACHE, filename)
+
 
 app.config['STATIC_VERSION'] = _compute_static_version()
 
@@ -507,76 +322,20 @@ with app.app_context():
     ):
         _register_sqlite_pragma_listener()
 
-_original_drop_all = getattr(db.drop_all, "_wms_original_drop_all", db.drop_all)
-
-def guarded_drop_all(*args, _orig=_original_drop_all, **kwargs):
-    if not app.config.get('TESTING') or app.config.get('SQLALCHEMY_DATABASE_URI') != 'sqlite:///:memory:':
-        raise RuntimeError('Refusing db.drop_all outside testing in-memory database')
-    # 重建测试 schema 前释放旧 ORM 对象及登录缓存，避免跨用例复用已删除行。
-    g.pop('_login_user', None)
-    db.session.remove()
-    return _orig(*args, **kwargs)
-db.drop_all = guarded_drop_all
-guarded_drop_all._wms_original_drop_all = _original_drop_all
+guarded_drop_all = _guard_schema_reset(app, db)
 
 # 在 db.init_app 之后导入 AI 模型,确保 db 已初始化
 from ai.models import AIConversation, AIMessage, AIFeedback, AIConfirmation
 
 from sqlite_startup import _remove_backup_with_sidecars
 
-
-def backup_sqlite_on_startup():
-    if app.config.get('TESTING'):
-        return
-    if (os.environ.get('WMS_SKIP_STARTUP_BACKUP') or '').strip().lower() in ('1', 'true', 'yes'):
-        return
-    resolved = _resolve_sqlite_db_path()
-    if not resolved:
-        return
-    db_path = Path(resolved).resolve()
-    if runtime_guard.server_database_lease_active() and not runtime_guard.server_database_lease_active(db_path):
-        raise RuntimeError('启动备份目标与当前数据库租约不一致')
-    if not db_path.exists() or db_path.stat().st_size == 0:
-        return
-    backup_dir = Path(app.config.get('BACKUP_FOLDER') or Path(__file__).resolve().parent / 'backups')
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    # BUG-2026-10-17-012-F05：启动备份必须防抖。2026-10-17 实测 37 秒内
-    # 启动了 10 次、每次都全库复制，把此前正常快照全部挤出保留窗口。
-    interval = _startup_backup_interval_seconds()
-    existing = sorted(backup_dir.glob('auto_startup_*.db'),
-                      key=lambda path: path.stat().st_mtime, reverse=True)
-    if existing and interval:
-        age = datetime.now().timestamp() - existing[0].stat().st_mtime
-        if age < interval:
-            app.logger.info('Startup database backup skipped: latest is %.0fs old (< %ss)',
-                            age, interval)
-            return
-    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = backup_dir / f'auto_startup_{timestamp}.db'
-    try:
-        from sqlite_snapshot import create_snapshot
-        create_snapshot(db_path, backup_path)
-        try:
-            keep = max(1, int(os.environ.get('WMS_STARTUP_BACKUP_KEEP', '10')))
-        except (TypeError, ValueError):
-            keep = 10
-        backups = sorted(backup_dir.glob('auto_startup_*.db'),
-                         key=lambda path: path.stat().st_mtime, reverse=True)
-        for old_backup in backups[keep:]:
-            _remove_backup_with_sidecars(old_backup)
-        app.logger.info('Startup database backup created: %s', backup_path.name)
-    except Exception:
-        app.logger.exception('Startup database backup failed; earlier backups preserved')
+backup_sqlite_on_startup = _startup_db.backup_sqlite_on_startup
 
 # 启动期防抖备份已下沉至显式启动入口（run_server.py:main / app.py __main__），
 # 避免纯 `import app` 读库写盘产生副作用。
 
-# Login management
-login_manager = LoginManager(app)
-login_manager.login_view = 'login'
-login_manager.login_message = '请先登录后再继续'
-login_manager.login_message_category = 'warning'
-login_manager.session_protection = 'basic'
+# 登录管理器必须先于蓝图和登录回调。蓝图由 mount_blueprints 按原序注册。
+login_manager = _init_login(app)
 
 # 操作保留入口的晚绑定语义。模型、角色和开关在请求期间解析。
 _route_models = ModelCalls(
@@ -682,23 +441,13 @@ ACCOUNT_LOCK_MINUTES = 30
 # 用于防单 IP 扫号；WMS_LOGIN_IP_RATE_LIMIT 可覆盖，<=0 关闭。
 LOGIN_IP_RATE_LIMIT_PER_MINUTE = int(os.environ.get('WMS_LOGIN_IP_RATE_LIMIT', '20') or 20)
 
-@app.after_request
-def apply_security_headers(response):
-    for header, value in app.config.get('SECURITY_HEADERS', {}).items():
-        response.headers.setdefault(header, value)
-    from services.material_form_policy import apply_material_script_policy
-    apply_material_script_policy(response)
+from core.request_hooks import (
+    apply_security_headers, block_location_modules_when_disabled,
+    refresh_session_lifetime, enforce_initial_password_change,
+    limit_query_string_length, enforce_read_only_role, QUERY_STRING_MAX_LENGTH,
+)
 
-    if request.path.startswith('/static/'):
-        response.headers['Cache-Control'] = 'public, max-age=31536000'
-        response.headers.pop('Pragma', None)
-        response.headers.pop('Expires', None)
-        return response
-
-    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-    response.headers['Pragma'] = 'no-cache'
-    response.headers['Expires'] = '0'
-    return response
+app.after_request(apply_security_headers)
 
 # Notifications
 notification_manager.init_app(app)
@@ -783,333 +532,37 @@ def inventory_alert_enabled():
     return _inventory_alert_enabled(app.config, get_system_setting)
 
 
-@app.context_processor
-def inject_query_helpers():
-    from services.document_edit_guard import page_revision
-    from services.document_detail import document_list_return
-
-    def filtered_detail_url(endpoint, **values):
-        source = document_list_return(request.full_path, (request.path,))
-        if source and '?' in source:
-            values['from_list'] = source
-        return url_for(endpoint, **values)
-
-    def filtered_list_return(default_url):
-        allowed = (urlparse(default_url).path,)
-        return document_list_return(request.args.get('from_list'), allowed) or default_url
-
-    def url_with_query(**updates):
-        args = request.args.to_dict(flat=True)
-        for key, value in updates.items():
-            if value is None or value == '':
-                args.pop(key, None)
-            else:
-                args[key] = value
-        query = urlencode(args)
-        return f'{request.path}?{query}' if query else request.path
-
-    def static_asset_url(filename):
-        return f"{url_for('static', filename=filename)}?v={_compute_asset_version(filename)}"
-
-    return {
-        'document_revision': page_revision(),
-        'filtered_detail_url': filtered_detail_url,
-        'filtered_list_return': filtered_list_return,
-        'url_with_query': url_with_query,
-        'static_asset_url': static_asset_url, 'static_asset_version': _compute_asset_version,
-        'other_order_navigation': _other_order_navigation,
-        'inventory_alert_enabled': inventory_alert_enabled(),
-        'location_management_enabled': location_management_enabled(),
-        'batch_management_enabled': get_system_setting_bool('batch_management_enabled'),
-        'price_dimension_enabled': price_dimension_enabled(),
-        'sales_source_required': sales_outbound_requires_order(),
-        'material_code_editable': material_code_editable(),
-        # WMS-AI-DEGRADE-001：AI 浮窗「本地规则模式」标识（大模型未配置/不可用时为 False）
-        'ai_llm_active': _ai_llm_configured(),
-        # AI-C01-FIX-ROLE-UI-001-F01: keep the existing page decision for menu visibility.
-        # Menu visibility uses the page permission decision without writing access audits.
-        'ai_menu_capabilities': {capability: _ai_capability_allowed(capability, source='page', audit=False)
-                                 for capability in ('replenishment_planning', 'replenishment_smart', 'inventory_health', 'supplier_evaluation', 'location_recommendation', 'demand_forecast')},
-        'now': datetime.now(),
-        # BUG-2026-07-28-011 修复：登录页模板用得到
-        'max_login_failures': max_login_failures,
-        'account_lock_minutes': account_lock_minutes,
-    }
-
-@app.before_request
-def block_location_modules_when_disabled():
-    """Keep core transfer/adjustment available when location control is off.
-
-    Location management controls location-level validation only; it must not
-    disable warehouse-level transfer or inventory adjustment workflows.
-    """
-    return None
-
-@app.before_request
-def refresh_session_lifetime():
-    """滑动会话过期时间：每次业务请求刷新会话，公开静态资源跳过避免触发数据库 load_user。"""
-    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
-        return None
-    if current_user.is_authenticated and session.permanent:
-        session.permanent = True  # 触发 Flask 重新计算过期时间
-
-@app.before_request
-def enforce_initial_password_change():
-    # AUD-022：收窄强制改密豁免名单，移除 17 个业务打印路由，
-    # 仅保留登录/退出/改密/CSRF 刷新/静态资源，避免未改初始弱口令时泄露单据与单价。
-    EXEMPT_ENDPOINTS = {
-        'static', 'login', 'change_own_password', 'logout', 'api_csrf_refresh',
-    }
-    if request.endpoint in EXEMPT_ENDPOINTS:
-        return None
-    if current_user.is_authenticated and getattr(current_user, 'must_change_password', False):
-        if request.path.startswith('/api/') or request.is_json:
-            return jsonify({'status': 'error', 'msg': '请先修改初始密码', 'redirect': url_for('change_own_password')}), 403
-        return redirect(url_for('change_own_password'))
-    return None
-
-# BUG-2026-07-29-007: URL 查询参数长度限制
-# 防止超长查询串（>2KB）被静默接受。Werkzeug 默认 8KB 限制太宽松，
-# 业务侧 2KB 已经足够任何合理条件组合。返回 414 URI Too Long。
-QUERY_STRING_MAX_LENGTH = 2048
-
-@app.before_request
-def limit_query_string_length():
-    if len(request.query_string) > QUERY_STRING_MAX_LENGTH:
-        return api_error(f'查询参数过长（{len(request.query_string)} > {QUERY_STRING_MAX_LENGTH} 字节）', code=414)
-    return None
-
-
+from core.template_context import _bind_query_helpers
 from core.auth import _resolve_bearer_user_silent
-
-
-# AUD-010：低权限（user/viewer）允许访问的公共/非商业只读路径前缀与端点（其余商业单据/报表/导出/打印/录入页统一拒绝）
-_LOW_PRIV_ALLOWED_ENDPOINTS = frozenset({
-    'static', 'login', 'logout', 'change_own_password', 'edit_my_profile',
-    'api_csrf_refresh', 'index', 'favicon', 'health', 'health_check',
-    'print_templates', 'download_builtin_print_template', 'create_blank_print_template',
-    'upload_print_template', 'download_print_template', 'print_template_name_action',
-    'in_order_print_template_list', 'add_in_order_print_template',
-    'out_order_print_template_list', 'add_out_order_print_template',
-    'global_print_template_editor_page', 'global_print_template_grid_read',
-    'global_print_template_grid_write', 'global_print_template_preview_data',
-    'in_order_print_template_editor_page', 'in_order_print_template_grid_read',
-    'in_order_print_template_grid_write', 'in_order_print_template_preview_data',
-    'out_order_print_template_editor_page', 'out_order_print_template_grid_read',
-    'out_order_print_template_grid_write', 'out_order_print_template_preview_data',
-    'doc_print_templates_json',
-})
-
-# AUD-010：低权限（user/viewer）严禁访问的商业数据批量导出与移动端商业单据拉库接口
-_LOW_PRIV_FORBIDDEN_EXPORT_PATHS = (
-    '/customer/export', '/supplier/export', '/employee/export',
-    '/sales/export', '/purchase_order/export', '/in_order/export',
-    '/out_order/export', '/subcontract/export', '/material/export',
-    '/api/share_pdf/', '/api/share_image/',
-    '/api/mobile/in_order/', '/api/mobile/out_order/',
-    '/api/mobile/purchase_order/', '/api/mobile/sales/', '/api/mobile/subcontract/',
-)
-
-# user（普通最低权限）额外禁访商业单价/月结财务成本报表
-_USER_FORBIDDEN_REPORT_PREFIXES = (
-    '/sales/price_analysis', '/report/view/warehouse_monthly',
-    '/report/api/warehouse_monthly', '/report/view/purchase_',
-    '/report/api/purchase_',
-)
-
-# 跨岗商业导出与采购/销售合同主路径隔离（不误伤既有只读追踪视图与下拉联想 API）
-_ROLE_FORBIDDEN_EXPORT_PREFIXES = {
-    'sales': ('/purchase_order/export', '/supplier/export', '/purchase_order'),
-    'purchase': ('/sales/export', '/customer/export'),
-    'production': ('/sales/export', '/customer/export', '/purchase_order/export', '/supplier/export'),
-}
-
-
-@app.before_request
-def enforce_read_only_role():
-    """AI-WMS-FINANCE-ROLE / AUD-010 / AUD-022：只读角色写总闸 + Bearer 只读总闸 + 商业敏感域读隔离。"""
-    if request.endpoint == 'static' and not (request.path or '').startswith('/static/uploads/print_templates/'):
-        return None
-    from flask import g
-    _bearer_resolver = globals().get('_resolve_bearer_user_silent')
-    try:
-        is_web_auth = bool(current_user and current_user.is_authenticated)
-        actor = current_user if is_web_auth else (_bearer_resolver() if callable(_bearer_resolver) else None)
-    except Exception:
-        # 兼容测试环境中 db.session.remove() 后残留的脱管 _login_user
-        if hasattr(g, '_login_user'):
-            delattr(g, '_login_user')
-        actor = _bearer_resolver() if callable(_bearer_resolver) else None
-    if actor is None:
-        return None
-    try:
-        if not getattr(actor, 'is_authenticated', True):
-            return None
-        role = getattr(actor, 'role', None)
-    except Exception:
-        role = getattr(actor, '__dict__', {}).get('role')
-    if role == 'admin':
-        return None
-    endpoint = request.endpoint or ''
-    path = request.path or ''
-
-    # 1. 登录/退出/改密/模板在线编辑等公共端点放行（注意：模板设默认与删除已移出此白名单）
-    if endpoint in READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS:
-        return None
-
-    # 2. AUD-010：商业导出、敏感报表、分享与移动端商业单据隔离
-    def _deny_response(msg):
-        if wants_json_error_response() or path.startswith(('/api/', '/mobile/api/', '/report/api/')):
-            return jsonify({'status': 'error', 'msg': msg}), 403
-        flash(msg, 'danger')
-        return redirect(url_for('index'))
-
-    is_ro = is_read_only_role(role)
-    is_write_restricted = role in WRITE_RESTRICTED_ROLES
-
-    _low_allowed = globals().get('_LOW_PRIV_ALLOWED_ENDPOINTS', ())
-    _low_forbidden_exports = globals().get('_LOW_PRIV_FORBIDDEN_EXPORT_PATHS', ())
-    _user_forbidden_reports = globals().get('_USER_FORBIDDEN_REPORT_PREFIXES', ())
-    _role_forbidden_exports = globals().get('_ROLE_FORBIDDEN_EXPORT_PREFIXES', {})
-
-    if is_write_restricted and not is_ro and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        # 普通业务请求按原角色和端点授权，不得因附带 ptoken 查询参数放宽读/导出隔离；
-        # 匿名合法打印代理在上方 actor is None 处交由 utils.print_token_or_login_required 专用验签绑定。
-        if endpoint not in _low_allowed:
-            if any(
-                path == p or path.startswith(p if p.endswith('/') else p + '/') or path.startswith(p + '_')
-                for p in _low_forbidden_exports
-            ):
-                return _deny_response('当前账号没有权限访问该业务数据')
-            if role == 'user' and any(path == p or path.startswith(p) for p in _user_forbidden_reports):
-                return _deny_response('当前账号没有权限查看商业财务报表')
-
-    if role in _role_forbidden_exports and request.method in ('GET', 'HEAD', 'OPTIONS'):
-        if not path.startswith('/api/'):
-            for forbidden in _role_forbidden_exports[role]:
-                if path == forbidden or path.startswith(forbidden + '/') or path.startswith(forbidden + '_'):
-                    if not path.endswith('/api/search'):
-                        return _deny_response('当前岗位没有权限访问该业务模块')
-
-    if not is_ro and not is_write_restricted:
-        return None
-
-    # 财务只读角色的管理类页面拒绝
-    if is_ro and read_only_path_denied():
-        return _deny_response('当前账号没有权限访问该页面')
-    # GET/HEAD/OPTIONS 不改数据，放行
-    if request.method in ('GET', 'HEAD', 'OPTIONS'):
-        return None
-    # 改自己的密码、退出登录，以及"查询/导出"这类不落库的 POST 仍然放通
-    if endpoint in READ_ONLY_ALLOWED_POST_ENDPOINTS:
-        return None
-    # viewer/user 在自带角色/能力/灰度审计门禁或非计费辅助的 AI/媒体端点交由路由自身校验与审计
-    if is_write_restricted and not is_ro and endpoint in WRITE_RESTRICTED_SELF_GATED_ENDPOINTS:
-        return None
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': READ_ONLY_DENY_MSG}), 403
-    flash(READ_ONLY_DENY_MSG, 'danger')
-    return redirect(request.referrer or url_for('index'))
-
-# Error handlers
 from core.responses import _db_safe_rollback
+from core.error_handlers import (
+    not_found, method_not_allowed, handle_csrf_error, internal_error, handle_exception,
+    unauthorized,
+)
 
-@app.errorhandler(404)
-def not_found(e):
-    """404错误处理"""
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': '请求的资源不存在'}), 404
-    return render_template('404.html'), 404
+# Resolve downstream navigation and AI policy at render time, after business binding.
+inject_query_helpers = _bind_query_helpers(
+    asset_version=_compute_asset_version,
+    navigation=lambda: _other_order_navigation,
+    inventory_alert_enabled=inventory_alert_enabled,
+    get_system_setting_bool=get_system_setting_bool,
+    llm_configured=lambda: _ai_llm_configured(),
+    capability_allowed=lambda capability, **kwargs: _ai_capability_allowed(capability, **kwargs),
+)
+app.context_processor(inject_query_helpers)
 
-@app.errorhandler(405)
-def method_not_allowed(e):
-    """405错误处理"""
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': '请求方式不被允许'}), 405
-    return render_template('405.html'), 405
+# Flask stops at the first non-None response. Keep these after timing, CSRF and route hooks.
+app.before_request(block_location_modules_when_disabled)
+app.before_request(refresh_session_lifetime)
+app.before_request(enforce_initial_password_change)
+app.before_request(limit_query_string_length)
+app.before_request(enforce_read_only_role)
 
-@app.errorhandler(CSRFError)
-def handle_csrf_error(e):
-    """CSRF 错误处理
-
-    WMS-BUG-2026-07-30-003：用户停留超过 30 分钟后点登录或提交表单，
-    旧版本直接渲染 csrf_error.html 并显示"5 秒后自动刷新"，但 5 秒倒计时结束后
-    浏览器会携带**同一个已过期的 csrftoken cookie**重新发起请求，循环失败，
-    用户无法继续操作。
-    修复：根据请求路径和 referrer 智能重定向，让浏览器拿到新 csrftoken 再操作。
-    """
-    _db_safe_rollback()
-    msg = '请求已过期或缺少安全令牌，请刷新页面后重试'
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': msg}), 400
-
-    # 业务路径智能跳转
-    try:
-        target = None
-        if request.method == 'POST':
-            path = (request.path or '').rstrip('/')
-            # 1) 登录页 POST 失败：直接重定向到 GET /login，让浏览器重新拿到 csrftoken
-            if path == '/login' or path.endswith('/login'):
-                target = url_for('login')
-            # 2) 修改密码页 POST 失败：跳到 change_own_password（保持 next）
-            elif path.endswith('/user/change_password'):
-                target = url_for('change_own_password')
-            # 3) 其他业务 POST：回首页（清掉旧 token，让下一个 GET 拿新 token）
-            else:
-                target = url_for('index')
-        if target:
-            # 用 redirect 而不是 render，避免浏览器在原 POST URL 上再次提交
-            resp = redirect(target)
-            # 强制覆盖 csrftoken cookie，使下一次 GET 拿到新 token
-            resp.set_cookie('csrf_token', '', expires=0, path='/')
-            return resp, 302
-    except Exception:
-        app.logger.exception('handle_csrf_error 智能重定向失败，回退到错误页')
-
-    try:
-        return render_template('csrf_error.html'), 400
-    except Exception:
-        return msg, 400
-
-@app.errorhandler(500)
-def internal_error(e):
-    """500错误处理"""
-    app.logger.error(f"500 Error: {str(e)}")
-    # BUG-2026-08-05-005: 连接已损坏时 rollback 可能再次抛错，异常会逃出 Flask，
-    # waitress 直接返回纯文本 "Internal Server Error"，前端 r.json() 解析失败。
-    _db_safe_rollback()
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': '服务器内部错误'}), 500
-    return '服务器内部错误，请稍后重试', 500
-
-@app.errorhandler(Exception)
-def handle_exception(e):
-    """全局异常处理"""
-    if isinstance(e, WarehouseIdentityError):
-        _db_safe_rollback()
-        return api_error(str(e))
-    if isinstance(e, HTTPException):
-        if wants_json_error_response():
-            return jsonify({'status': 'error', 'msg': e.description or e.name}), e.code
-        return e
-
-    import traceback
-    error_trace = traceback.format_exc()
-    app.logger.error(f"Exception: {str(e)}\n{error_trace}")
-    # BUG-2026-08-05-005: rollback 失败不得逃出错误处理器，否则 waitress 兜底
-    # 返回英文纯文本，前端完全看不到真实错误。
-    _db_safe_rollback()
-    if wants_json_error_response():
-        resp = {'status': 'error', 'msg': '服务器内部错误，请稍后重试'}
-        if app.config.get('DEBUG'):
-            resp['trace'] = error_trace
-        return jsonify(resp), 500
-    # BUG-2026-08-05-005: 原先 DEBUG/非 DEBUG 两个分支都返回英文
-    # "Internal Server Error" 纯文本，AJAX 调用方 r.json() 直接解析失败。
-    # 与 internal_error 对齐，非 JSON 场景返回可读的中文提示。
-    if app.config.get('DEBUG'):
-        return f"服务器内部错误，请稍后重试\n{error_trace}", 500
-    return '服务器内部错误，请稍后重试', 500
+app.register_error_handler(404, not_found)
+app.register_error_handler(405, method_not_allowed)
+app.register_error_handler(CSRFError, handle_csrf_error)
+app.register_error_handler(500, internal_error)
+app.register_error_handler(Exception, handle_exception)
 
 # ==================== 权限检查装饰器 ====================
 # ==================== Document number ====================
@@ -1479,24 +932,8 @@ def initialize_database():
     ensure_builtin_excel_doc_templates()
     ensure_material_category_tree_defaults()
     _wechat_share_default_config()
-    # 修复已有物料的空分类/单位
-    try:
-        default_unit = Unit.query.filter_by(name='个').first()
-        default_cat = MaterialCategory.query.filter_by(name='默认分类').first()
-        if default_unit:
-            cnt = Material.query.filter(db.or_(Material.unit_id.is_(None), Material.unit_id == 0)).update(
-                {Material.unit_id: default_unit.id}, synchronize_session=False)
-            if cnt:
-                app.logger.info(f'修复物料单位: {cnt} 条 → "{default_unit.name}"')
-        if default_cat:
-            cnt = Material.query.filter(db.or_(Material.category_id.is_(None), Material.category_id == 0)).update(
-                {Material.category_id: default_cat.id}, synchronize_session=False)
-            if cnt:
-                app.logger.info(f'修复物料分类: {cnt} 条 → "{default_cat.name}"')
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.warning(f'修复物料字段跳过: {e}')
+    # 各初始化步骤自行管理事务，只有末段物料修复的失败可以回滚后继续。
+    _repair_material_defaults(app, db, Unit, MaterialCategory, Material)
 
 # ==================== Login management ====================
 
@@ -1539,15 +976,7 @@ def add_login_log(status, username, user=None, fail_reason=None):
     return _add_login_log(status, username, user, fail_reason, session=db.session, request_ip=get_request_ip)
 
 
-@login_manager.unauthorized_handler
-def unauthorized():
-    if wants_json_error_response():
-        return jsonify({'status': 'error', 'msg': '未登录或登录已过期'}), 401
-    # 首页是正常登录入口，多余的警告会让桌面登录页跳过开场动画。
-    if request.path != '/':
-        flash('请先登录后再继续', 'warning')
-    next_target = get_next_target()
-    return redirect(url_for('login', next=next_target))
+login_manager.unauthorized_handler(unauthorized)
 
 
 # ==================== Permission ====================
@@ -3856,98 +3285,8 @@ BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
 
 def _prepare_startup_files():
     """服务入口准备持久化文件，普通导入和只读预检不创建文件。"""
-    global _pending_secret_key, _pending_helper_token
-    if _pending_secret_key:
-        _instance_dir = os.path.dirname(_secret_key_file)
-        _persisted_ok = False
-        try:
-            os.makedirs(_instance_dir, exist_ok=True)
-            if os.access(_instance_dir, os.W_OK):
-                with open(_secret_key_file, 'w', encoding='utf-8') as _sk_f:
-                    _sk_f.write(_new_key)
-                try:
-                    os.chmod(_secret_key_file, 0o600)
-                except OSError:
-                    pass
-                _persisted_ok = True
-                _pending_secret_key = False
-                app.logger.warning('SECRET_KEY not set. A random key was generated and persisted to instance/secret_key. Set the SECRET_KEY environment variable for explicit control.')
-            else:
-                app.logger.error(f'Instance directory {_instance_dir} is not writable. SECRET_KEY will not persist across restarts.')
-        except OSError as _sk_err:
-            app.logger.error(f'无法持久化 SECRET_KEY: {_sk_err}')
-        if env == 'production' and not _persisted_ok and not _env_flag('WMS_ALLOW_AUTO_SECRET_KEY'):
-            raise RuntimeError(
-                'SECRET_KEY is required in production. Set the SECRET_KEY environment variable, '
-                'or ensure the instance/ directory is writable for auto-persistence, '
-                'or set WMS_ALLOW_AUTO_SECRET_KEY=1 only for a controlled local/offline deployment.'
-            )
-    if _pending_helper_token:
-        try:
-            os.makedirs(os.path.dirname(_wh_token_file), exist_ok=True)
-            with open(_wh_token_file, 'w', encoding='utf-8') as _wh_f:
-                _wh_f.write(_new_wh_token)
-            try:
-                os.chmod(_wh_token_file, 0o600)
-            except OSError:
-                pass
-        except OSError as _wh_err:
-            app.logger.error(f'无法持久化 WECHAT_HELPER_TOKEN: {_wh_err}')
-        else:
-            _pending_helper_token = False
-            app.logger.warning('WECHAT_HELPER_TOKEN not set. A random token was generated and persisted to instance/wechat_helper_token.')
+    _startup_files.prepare(app, BACKUP_DIR, UPLOAD_FOLDER, migrate_legacy_material_images)
 
-# Log directory and file
-    elif _wh_token_file:
-        # BUG-2026-08-16-019：存量/历史 token 文件若由旧版本创建未设权限，读取时补 chmod 600
-        try:
-            os.chmod(_wh_token_file, 0o600)
-        except OSError:
-            pass
-
-    # 优先用显式 LOG_FOLDER；否则用 LOG_FILE 的父目录；保证 CI 等无 logs/ 环境能自愈
-    if log_folder:
-        os.makedirs(log_folder, exist_ok=True)
-    elif log_file:
-        _log_parent = os.path.dirname(log_file)
-        if _log_parent:
-            os.makedirs(_log_parent, exist_ok=True)
-    if log_file and not any(
-        isinstance(handler, logging.FileHandler)
-        and os.path.abspath(getattr(handler, 'baseFilename', '')) == os.path.abspath(log_file)
-        for handler in app.logger.handlers
-    ):
-        # Use RotatingFileHandler so logs don't grow without bound (max 10MB x 5 backups).
-        from logging.handlers import RotatingFileHandler
-        handler = RotatingFileHandler(
-            log_file,
-            maxBytes=app.config.get('LOG_MAX_BYTES', 10 * 1024 * 1024),
-            backupCount=app.config.get('LOG_BACKUP_COUNT', 5),
-            encoding='utf-8',
-        )
-        handler.setFormatter(log_formatter)
-        handler.setLevel(log_level)
-        for log_filter in app.logger.filters:
-            handler.addFilter(log_filter)
-        app.logger.addHandler(handler)
-
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-    migrated_legacy_material_images = migrate_legacy_material_images(UPLOAD_FOLDER)
-    if migrated_legacy_material_images:
-        app.logger.info('Migrated %s legacy material images to static uploads', migrated_legacy_material_images)
-
-
-def get_database_file_path():
-    uri = app.config.get('SQLALCHEMY_DATABASE_URI', '')
-    if not uri.startswith('sqlite:///') or uri == 'sqlite:///:memory:':
-        raise RuntimeError('仅支持 SQLite 文件数据库备份')
-    path = uri.replace('sqlite:///', '', 1)
-    # Flask-SQLAlchemy 将相对 sqlite:/// 路径解析到 app.instance_path 目录，
-    # 直接用 CWD 相对路径会指向错误位置导致备份失败（数据库文件不存在）。
-    if not os.path.isabs(path):
-        path = os.path.join(app.instance_path, path)
-    return path
 
 from sqlite_startup import create_sqlite_online_backup
 
@@ -4131,34 +3470,8 @@ if __name__ == '__main__':
     # 满足 A12（失败可见）。生产入口 app/run_server.py 不受影响（其导入正确）。
     try:
         scheduler = init_notification_scheduler(app, db, Material, User)
-        # F1.2：每日自动备份（AUTO_BACKUP_* 配置接入，失败 logger.exception 可见）
-        from backup_scheduler import register_backup_jobs
-        register_backup_jobs(scheduler, app)
-        scheduler.add_job(
-            lambda: run_due_wechat_share_jobs(),
-            'interval',
-            minutes=1,
-            id='wechat_share_due_check',
-            replace_existing=True,
-            max_instances=1,
-        )
-        # AUD-010：备用直启入口与 run_server.py 同步注册打印链路健康巡检。
-        def _print_health_check():
-            with app.app_context():
-                try:
-                    from routes.print_alerts import check_print_health
-                    check_print_health()
-                except Exception:
-                    app.logger.exception("Print health check failed")
-
-        scheduler.add_job(
-            _print_health_check,
-            'interval',
-            minutes=1,
-            id='print_health_check',
-            replace_existing=True,
-            max_instances=1,
-        )
+        from startup_jobs import _register_server_jobs
+        _register_server_jobs(scheduler, app, lambda: run_due_wechat_share_jobs())
         print("[OK] scheduler started")
     except Exception:
         app.logger.exception("[WARN] scheduler failed")

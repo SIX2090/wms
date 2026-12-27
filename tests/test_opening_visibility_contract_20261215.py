@@ -19,7 +19,7 @@ def _functions():
                       'read_only_path_denied', 'is_read_only_role')),
         ('services/opening_lines.py', ('_opening_stock_saved_number', '_opening_stock_preserve_validated_line')),
         ('core/settings.py', ('price_dimension_enabled',)),
-        ('app.py', ('enforce_read_only_role',)),
+        ('core/request_hooks.py', ('enforce_read_only_role',)),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf8'))
         for n in tree.body:

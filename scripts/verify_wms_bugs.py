@@ -310,12 +310,18 @@ def main() -> int:
 
     checks: list[tuple[str, bool, str]] = []
 
+    startup_files = read_text("app/startup_files.py")
+    persist = function_body(startup_files, "_persist_secret")
     checks.append((
         "CONF-001",
-        "env == 'production'" in app_py
-        and "SECRET_KEY" in app_py
-        and "WMS_ALLOW_AUTO_SECRET_KEY" in app_py
-        and "raise RuntimeError" in app_py,
+        "from startup_files import StartupFiles" in app_py
+        and "_startup_files = StartupFiles(app, env)" in app_py
+        and "_startup_files.prepare(" in function_body(app_py, "_prepare_startup_files")
+        and "self._persist_secret(app)" in function_body(startup_files, "prepare")
+        and "self.env == 'production' and not _persisted_ok" in persist
+        and "SECRET_KEY is required in production" in persist
+        and "not _env_flag('WMS_ALLOW_AUTO_SECRET_KEY')" in persist
+        and "raise RuntimeError" in persist,
         "生产环境必须强制配置 SECRET_KEY，除非显式 WMS_ALLOW_AUTO_SECRET_KEY",
     ))
 
@@ -1117,6 +1123,16 @@ def main() -> int:
         'AI orchestrator must dispatch registered tools and reject handler mismatches',
     ))
 
+    orchestrator_source = read_text('app/ai/orchestrator.py')
+    dispatcher_factory = function_body(orchestrator_source, '_build_tool_dispatchers')
+    tool_bindings = (
+        dispatcher_factory if (
+            ('ai.orchestrator', '_build_tool_dispatchers') in entry_imports
+            and 'AI_TOOL_DISPATCHERS = _build_tool_dispatchers(' in app_py
+            and 'stock_query_response=_ai_stock_query_response' in app_py
+            and 'flow_query_response=_ai_flow_query_response' in app_py
+        ) else ''
+    )
     insights = read_text("app/ai/insights.py")
     warehouse_dispatch_body = function_body(insights, '_ai_warehouse_insights_response')
     checks.append((
@@ -1126,7 +1142,7 @@ def main() -> int:
         and '_ai_exception_workbench_response' in warehouse_dispatch_body
         and '_ai_inventory_discrepancy_response' in warehouse_dispatch_body
         and '_ai_exception_explain_response' in warehouse_dispatch_body
-        and "'warehouse_insights': _ai_warehouse_insights_response" in app_py,
+        and "'warehouse_insights': _ai_warehouse_insights_response" in tool_bindings,
         'AI warehouse insight fallbacks must dispatch through the unified warehouse_insights path',
     ))
 
@@ -1137,7 +1153,7 @@ def main() -> int:
         and '_ai_supplier_profile_response' in purchase_dispatch_body
         and '_ai_supplier_followup_response' in purchase_dispatch_body
         and '_ai_purchase_workbench_response' in purchase_dispatch_body
-        and "'purchase_insights': _ai_purchase_insights_response" in app_py,
+        and "'purchase_insights': _ai_purchase_insights_response" in tool_bindings,
         'AI purchase insight fallbacks must dispatch through the unified purchase_insights path',
     ))
 
@@ -1149,7 +1165,7 @@ def main() -> int:
         and '_ai_master_data_health_response' in master_data_dispatch_body
         and '_ai_master_data_fix_list_response' in master_data_dispatch_body
         and '_ai_master_data_import_response' in master_data_dispatch_body
-        and "'master_data_insights': _ai_master_data_insights_response" in app_py,
+        and "'master_data_insights': _ai_master_data_insights_response" in tool_bindings,
         'AI master-data insight fallbacks must dispatch through the unified master_data_insights path',
     ))
 
@@ -1161,11 +1177,10 @@ def main() -> int:
         and '_ai_system_fix_list_response' in admin_dispatch_body
         and '_ai_user_permission_response' in admin_dispatch_body
         and '_ai_operation_audit_response' in admin_dispatch_body
-        and "'admin_insights': _ai_admin_insights_response" in app_py,
+        and "'admin_insights': _ai_admin_insights_response" in tool_bindings,
         'AI admin insight fallbacks must dispatch through the unified admin_insights path',
     ))
 
-    orchestrator_source = read_text('app/ai/orchestrator.py')
     dispatched_tools = re.findall(r"yield self\.dispatch\('([a-z_]+)', message, context\)", candidates)
     checks.append((
         'AI-TOOL-DISPATCH-001',
@@ -1176,10 +1191,10 @@ def main() -> int:
         and 'def _ai_dispatch_registered_tool' in function_body(orchestrator_source, '_bind_registered_tools')
         and 'return dispatch_registered_tool(tool_name, message, context, dispatchers, logger)' in function_body(
             orchestrator_source, '_ai_dispatch_registered_tool')
-        and "'warehouse_insights': _ai_warehouse_insights_response" in app_py
-        and "'purchase_insights': _ai_purchase_insights_response" in app_py
-        and "'master_data_insights': _ai_master_data_insights_response" in app_py
-        and "'admin_insights': _ai_admin_insights_response" in app_py
+        and "'warehouse_insights': _ai_warehouse_insights_response" in tool_bindings
+        and "'purchase_insights': _ai_purchase_insights_response" in tool_bindings
+        and "'master_data_insights': _ai_master_data_insights_response" in tool_bindings
+        and "'admin_insights': _ai_admin_insights_response" in tool_bindings
         and ('ai.assistant_actions', 'AssistantActions') in entry_imports
         and 'dispatch=lambda *a: _ai_dispatch_registered_tool(*a)' in app_py
         and warehouse_tools and stream_tools

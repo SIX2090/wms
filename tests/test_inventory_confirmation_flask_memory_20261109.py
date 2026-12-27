@@ -288,7 +288,14 @@ def main():
     exec(compile(ast.fix_missing_locations(ast.Module(body=role_nodes, type_ignores=[])),
                  '<synthetic-real-role-guard>', 'exec'), env)
     hook_nodes = [function('app/core/auth.py', 'wants_json_error_response'),
-                  function('app/app.py', 'enforce_read_only_role')]
+                  function('app/core/auth.py', '_resolve_bearer_user_silent'),
+                  function('app/core/request_hooks.py', 'enforce_read_only_role')]
+    policy_tree = ast.parse((root / 'app/core/request_hooks.py').read_bytes())
+    hook_nodes.extend(node for node in policy_tree.body if isinstance(node, ast.Assign)
+                      and ast.unparse(node.targets[0]) in {
+                          '_LOW_PRIV_ALLOWED_ENDPOINTS', '_LOW_PRIV_FORBIDDEN_EXPORT_PATHS',
+                          '_USER_FORBIDDEN_REPORT_PREFIXES', '_ROLE_FORBIDDEN_EXPORT_PREFIXES',
+                      })
     exec(compile(ast.fix_missing_locations(ast.Module(body=hook_nodes, type_ignores=[])),
                  '<synthetic-real-read-only-hook>', 'exec'), env)
     app.before_request(env['enforce_read_only_role'])

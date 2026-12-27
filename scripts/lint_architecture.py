@@ -163,24 +163,97 @@ def _check_sheet_bare_nav_timeouts() -> List[str]:
     return hits
 
 
+def _function_body(tree, name):
+    """Only a unique top-level implementation counts. Ignore a leading docstring."""
+    matches = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Import, ast.ImportFrom)):
+            if any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == name
+                   or isinstance(n, ast.alias) and (n.asname or n.name) == name for n in ast.walk(node)):
+                return []
+    if len(matches) != 1 or matches[0].decorator_list:
+        return []
+    fn = matches[0]
+    return fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+
+
+def _sqlite_connect_order(body):
+    # Check executable statements in the real try blocks, never comments, strings or nested definitions.
+    if len(body) != 2 or ast.unparse(body[0]) != "cursor = dbapi_connection.cursor()":
+        return False
+    protected = body[1]
+    if not isinstance(protected, ast.Try) or len(protected.body) != 4:
+        return False
+    timeout, wal, sync, foreign = protected.body
+    return (
+        ast.unparse(timeout) == "cursor.execute('PRAGMA busy_timeout=30000')"
+        and isinstance(wal, ast.Try)
+        and [ast.unparse(n) for n in wal.body] == ["cursor.execute('PRAGMA journal_mode=WAL')"]
+        and ast.unparse(sync) == "cursor.execute('PRAGMA synchronous=NORMAL')"
+        and ast.unparse(foreign) == "cursor.execute('PRAGMA foreign_keys=ON')"
+        and [ast.unparse(n) for n in protected.finalbody] == ["cursor.close()"]
+    )
+
+
+def _sqlite_listener_bound(tree):
+    body = _function_body(tree, "_register_sqlite_pragma_listener")
+    # Both early returns are intentional: another dialect or an existing listener on this engine.
+    listen = "sa_event.listens_for(target_engine, 'connect')(_set_sqlite_pragma)"
+    prefix = [
+        "global _SQLITE_PRAGMA_REGISTERED",
+        "use_default_engine = engine is None",
+        "target_engine = db.engine if use_default_engine else engine",
+        "dialect_name = getattr(getattr(target_engine, 'dialect', None), 'name', None)",
+        "if dialect_name != 'sqlite': return False",
+        "from sqlalchemy import event as sa_event",
+        "if (not use_default_engine or _SQLITE_PRAGMA_REGISTERED) and "
+        "sa_event.contains(target_engine, 'connect', _set_sqlite_pragma): return True",
+        listen,
+    ]
+    if [ast.unparse(n) for n in body[:len(prefix)]] != [ast.unparse(ast.parse(s)) for s in prefix]:
+        return False
+    if sum(isinstance(n, ast.Call) and ast.unparse(n.func) == "sa_event.listens_for"
+           for stmt in body for n in ast.walk(stmt)) != 1:
+        return False
+
+    # Both entry paths must use the same function. A call hidden behind a dead condition is not a binding.
+    fallback = _function_body(tree, "initialize_database")
+    call = "_register_sqlite_pragma_listener()"
+    if not fallback or ast.unparse(fallback[0]) != call:
+        return False
+    init = [n.lineno for n in tree.body if isinstance(n, ast.Expr) and ast.unparse(n) == "db.init_app(app)"]
+    guard = ("getattr(getattr(db.engine, 'dialect', None), 'name', None) == 'sqlite' and "
+             "getattr(getattr(db.engine, 'url', None), 'database', None) not in (None, '', ':memory:')")
+    bindings = []
+    for node in tree.body:
+        if not isinstance(node, ast.With) or len(node.items) != 1 or len(node.body) != 2:
+            continue
+        if ast.unparse(node.items[0].context_expr) != "app.app_context()":
+            continue
+        foreign, dispatch = node.body
+        if (ast.unparse(foreign) == "register_request_foreign_keys(db.engine)"
+                and isinstance(dispatch, ast.If) and ast.unparse(dispatch.test) == guard
+                and [ast.unparse(s) for s in dispatch.body] == [call] and not dispatch.orelse):
+            bindings.append(node.lineno)
+    return len(init) == len(bindings) == 1 and init[0] < bindings[0]
+
+
 def _check_sqlite_pragma_order() -> List[str]:
     hits: List[str] = []
-    app_src = (APP_DIR / "app.py").read_text(encoding="utf-8")
-    tree = ast.parse(app_src)
-    fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_set_sqlite_pragma"), None)
-    if fn is None:
-        hits.append("app/app.py: 缺少 _set_sqlite_pragma")
-    else:
-        seg = ast.get_source_segment(app_src, fn) or ""
-        i_bt = seg.find("PRAGMA busy_timeout")
-        i_wal = seg.find("PRAGMA journal_mode=WAL")
-        if i_bt < 0 or i_wal < 0 or i_bt > i_wal:
-            hits.append("app/app.py:_set_sqlite_pragma: PRAGMA busy_timeout 必须先于 PRAGMA journal_mode=WAL")
+    tree = ast.parse((APP_DIR / "app.py").read_text(encoding="utf-8"))
+    if not _sqlite_connect_order(_function_body(tree, "_set_sqlite_pragma")):
+        hits.append("app/app.py:_set_sqlite_pragma: PRAGMA busy_timeout 必须先于 PRAGMA journal_mode=WAL，且须设置同步、外键并关闭游标")
+    if not _sqlite_listener_bound(tree):
+        hits.append("app/app.py: SQLite connect 监听器、引擎装配或 initialize_database 前置注册链缺失或顺序错误")
 
     leg_src = (APP_DIR / "legacy_migrate.py").read_text(encoding="utf-8")
-    i_bt = leg_src.find("PRAGMA busy_timeout=60000")
-    i_wal = leg_src.find("PRAGMA journal_mode=WAL")
-    if i_bt < 0 or i_wal < 0 or i_bt > i_wal:
+    body = _function_body(ast.parse(leg_src), "auto_migrate_database")
+    expected = ["cursor = conn.cursor()", "cursor.execute('PRAGMA busy_timeout=60000')",
+                "cursor.execute('PRAGMA journal_mode=WAL')"]
+    blocks = [n for n in body if isinstance(n, ast.Try)]
+    statements = [ast.unparse(n) for n in blocks[0].body if isinstance(n, (ast.Assign, ast.Expr))] if blocks else []
+    if (not any(statements[i:i + 3] == expected for i in range(len(statements)))
+            or leg_src.find("PRAGMA busy_timeout=60000") > leg_src.find("PRAGMA journal_mode=WAL")):
         hits.append("app/legacy_migrate.py: PRAGMA busy_timeout 必须先于 PRAGMA journal_mode=WAL")
     return hits
 
