@@ -310,10 +310,11 @@ def main() -> int:
         "生产环境必须强制配置 SECRET_KEY，除非显式 WMS_ALLOW_AUTO_SECRET_KEY",
     ))
 
-    deduct_body = function_body(app_py, "deduct_stock")
+    deduct_body = function_body(read_text("app/services/stock_deduction.py"), "deduct_stock")
     checks.append((
         "BUG-002",
         "deduct_stock_atomic" in deduct_body
+        and "deduct_stock = _bind_deduction(lambda *a, **kw: deduct_stock_atomic(*a, **kw))" in app_py
         and not re.search(r"material\.stock\s*=\s*material\.stock\s*-", deduct_body),
         "deduct_stock() 应委托原子扣减，不能读改写扣库存",
     ))
