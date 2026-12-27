@@ -198,6 +198,39 @@ def test_inject_query_helpers(selection_case):
             assert w.inject_query_helpers()['price_dimension_enabled'] is (value == '1')
 
 
+def test_context_resolves_each_legacy_setting_at_render_time(selection_case, monkeypatch):
+    with w.app.test_request_context('/sales/dashboard'):
+        initial = w.inject_query_helpers()
+        switches = {
+            'sales_source_required': 'sales_outbound_requires_order',
+            'location_management_enabled': 'location_management_enabled',
+            'material_code_editable': 'material_code_editable',
+            'price_dimension_enabled': 'price_dimension_enabled',
+            'inventory_alert_enabled': 'inventory_alert_enabled',
+        }
+        for key, name in switches.items():
+            monkeypatch.setattr(w, name, lambda key=key: not initial[key])
+        original_bool = w.get_system_setting_bool
+
+        def read_bool(key, default=False):
+            if key == 'batch_management_enabled':
+                return not initial[key]
+            return original_bool(key, default)
+
+        monkeypatch.setattr(w, 'get_system_setting_bool', read_bool)
+        monkeypatch.setattr(w, 'max_login_failures', lambda: 9)
+        monkeypatch.setattr(w, 'account_lock_minutes', lambda: 18)
+        monkeypatch.setattr(w, '_compute_asset_version', lambda filename: 'test-revision')
+        actual = {}
+        w.app.update_template_context(actual)
+        for key in (*switches, 'batch_management_enabled'):
+            assert actual[key] is (not initial[key]), key
+        for name in ('max_login_failures', 'account_lock_minutes'):
+            assert actual[name] is getattr(w, name)
+        assert actual['static_asset_version'] is w._compute_asset_version
+        assert actual['static_asset_url']('test.js').endswith('?v=test-revision')
+
+
 def test_url_with_query(selection_case):
     with w.app.test_request_context('/purchase_order?warehouse=A&page=5&search=old'):
         link = w.inject_query_helpers()['url_with_query'](page=None, search='电机 & 线')

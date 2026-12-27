@@ -69,10 +69,18 @@ class PolicySetupInputs:
     app: Any
     get_system_setting: Any
     get_system_setting_bool: Any
+    _compute_asset_version: Any
+    account_lock_minutes: Any
+    inventory_alert_enabled: Any
+    location_management_enabled: Any
+    material_code_editable: Any
+    max_login_failures: Any
+    price_dimension_enabled: Any
+    sales_outbound_requires_order: Any
 
 
 def _assemble_policy_setup(
-    CSRFError, _compute_asset_version, add_filter, app, currency_cn, format_quantity, from_json_filter,
+    CSRFError, add_filter, app, currency_cn, format_quantity, from_json_filter,
     notification_manager, os, range_filter, sys, to_json_filter, current: Callable[[], PolicySetupInputs],
 ):
     """请求安全、配置读取和错误处理。顺序决定短路语义。"""
@@ -132,10 +140,8 @@ def _assemble_policy_setup(
 
     # Resolve downstream navigation and AI policy at render time, after business binding.
     inject_query_helpers = _bind_query_helpers(
-        asset_version=_compute_asset_version,
+        current=current,
         navigation=lambda: current()._other_order_navigation,
-        inventory_alert_enabled=inventory_alert_enabled,
-        get_system_setting_bool=get_system_setting_bool,
         llm_configured=lambda: current()._ai_llm_configured(),
         capability_allowed=lambda capability, **kwargs: current()._ai_capability_allowed(capability, **kwargs),
     )

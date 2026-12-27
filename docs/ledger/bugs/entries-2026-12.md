@@ -3442,3 +3442,10 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查与修复** 检索 tests 中实际重载入口的位置，仅 test_f3_3_schema_diff.app_module 执行。改在临时模块真实重载，退出还原设置容器、通知、数据库守卫、SQLite 维护、迁移及 AI 幂等服务引用。业务代码和权限判定不变。
 - **回归** tests/test_app_singleton_no_fork.py 检查身份，再按序执行 test_app_split_c 的授权用例、test_audit_startup_backup_debounce 及 test_f3_3_schema_diff。未修副本可复现，验收按交接 SHA 核对。
 - **生效确认** 仅隔离验证，目标 CI 待确认。
+
+### BUG-2026-12-27-033: 模板拆分后销售选单开关未读取入口当次绑定
+
+- **根因与影响** 原入口按渲染时绑定确定是否必须关联销售订单。拆分后模板处理器直接引用设置模块，导致替换旧入口后仓管和管理员仍看到直接新增。正常配置读取与业务写入权限没有修改。
+- **同类排查与修复** 对照 S 的 inject_query_helpers、模板、路由和测试替换位置。通过 PolicySetupInputs 逐次解析销售来源、关价、库存预警、库位、批次、物料编码、登录限制与静态资源版本。导航与 AI 仍走既有延迟回调，不变更 AI 决策、身份或审计。未新增业务参数。
+- **回归** tests/test_menu_document_regressions.py 的 test_sidebar_respects_required_sales_source 及 tests/test_common_request_contracts.py 的 test_context_resolves_each_legacy_setting_at_render_time 在未修副本均失败。验证真实菜单、销售工作台、出库页与上下文，不只核对 HTTP 状态。
+- **生效确认** 临时分支集成，远端 CI 和现场待确认，未发布。

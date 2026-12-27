@@ -285,13 +285,15 @@ from assembly.policy_setup import (
     SYSTEM_SETTING_DEFINITIONS, get_system_setting_bool, get_system_setting_int, get_system_setting_float,
     resolve_document_batch_no, purchase_return_requires_order, inventory_alert_enabled, inject_query_helpers,
 ) = _assemble_policy_setup(
-    CSRFError, _compute_asset_version, add_filter, app, currency_cn, format_quantity, from_json_filter,
+    CSRFError, add_filter, app, currency_cn, format_quantity, from_json_filter,
     notification_manager, os, range_filter, sys, to_json_filter,
     lambda: PolicySetupInputs(
         _ai_capability_allowed, _ai_llm_configured, _core_get_system_setting_bool,
         _core_get_system_setting_float, _core_get_system_setting_int, _core_purchase_return_requires_order,
         _core_resolve_document_batch_no, _inventory_alert_enabled, _other_order_navigation, app,
-        get_system_setting, get_system_setting_bool,
+        get_system_setting, get_system_setting_bool, _compute_asset_version, account_lock_minutes,
+        inventory_alert_enabled, location_management_enabled, material_code_editable, max_login_failures,
+        price_dimension_enabled, sales_outbound_requires_order,
     ),
 )
 
