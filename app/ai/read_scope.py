@@ -81,11 +81,19 @@ def _movement_materials(message, warehouse):
             if alias:
                 text = text.replace(alias, '')
     exact = _explicit_materials(text)
+    # 明示编码必须逐个唯一命中，不得用同时出现的品名或问句里的词取代它。
+    codes = re.findall(
+        r'(?:物料编码|物料编号|物料代码|料号|(?<!仓库)(?<!供应商)(?<!客户)(?<!合同)(?<!项目)编码)'
+        r'\s*(?:是|为|[:：=])?\s*([A-Za-z0-9][A-Za-z0-9_.-]*)', message)
+    if any(sum(m.code.casefold() == code.casefold() for m in exact) != 1 for code in codes):
+        return []
     # 已识别的编码也不能覆盖用户同时指定的其他编码、规格或品牌。
     remaining = text
     for mat in sorted(exact, key=lambda m: len(m.code), reverse=True):
         remaining = re.sub(r'(?<![a-z0-9_.-])' + re.escape(mat.code) + r'(?![a-z0-9_.-])',
                            '', remaining, flags=re.I)
+    if codes:
+        remaining = re.sub(r'库存(?:还)?(?:有|剩)?多少[？?。!！ ]*$', '', remaining)
     named = _named_materials(remaining)
     if named is not None:
         if exact:
