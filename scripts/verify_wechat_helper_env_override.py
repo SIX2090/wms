@@ -239,6 +239,26 @@ def _helper_assign(fn: ast.FunctionDef):
     return []
 
 
+def _share_config_bound(app_source):
+    tree = _tree(app_source)
+    stage = _tree(ROOT / 'app' / 'assembly' / 'route_setup.py')
+    bindings = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == '_assemble_route_setup']
+    fields = [n.target.id for cls in stage.body if isinstance(cls, ast.ClassDef)
+              and cls.name == 'RouteSetupInputs' for n in cls.body if isinstance(n, ast.AnnAssign)]
+    if len(bindings) != 1 or '_wechat_share_default_config' not in fields:
+        return False
+    provider = bindings[0].args[-1]
+    if not isinstance(provider, ast.Lambda) or not isinstance(provider.body, ast.Call):
+        return False
+    callbacks = [ast.unparse(item.value) for fn in stage.body if isinstance(fn, ast.FunctionDef)
+                 and fn.name == '_assemble_route_setup' for item in ast.walk(fn)
+                 if isinstance(item, ast.keyword) and item.arg == 'share_config']
+    return (ast.unparse(provider.body.func) == 'RouteSetupInputs'
+            and fields == [ast.unparse(arg) for arg in provider.body.args]
+            and callbacks == ['lambda: current()._wechat_share_default_config()'])
+
+
 def _static_checks(app_source: Path, route_source: Path, transport: Path = TRANSPORT) -> dict:
     results: dict = {}
     app_defs = _find_defs(transport, APP_FUNCTIONS)
@@ -315,7 +335,7 @@ def _static_checks(app_source: Path, route_source: Path, transport: Path = TRANS
         and 'config = config or _wechat_share_default_config()' in _source_text(JOBS)
         and '    _wechat_share_default_config()' in app_text
         and 'config = actions.share_config()' in print_alerts_text
-        and 'share_config=lambda: _wechat_share_default_config()' in app_text)
+        and _share_config_bound(app_source))
     results['helper_configured_flag_untouched'] = (
         "bool((config.helper_url or '').strip() or os.environ.get('WMS_WECHAT_HELPER_URL', '').strip())"
         in route_text)
