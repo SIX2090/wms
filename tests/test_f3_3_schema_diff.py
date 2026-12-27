@@ -30,6 +30,7 @@ def app_module():
     os.environ.setdefault('WMS_ALLOW_INSECURE_COOKIE', '1')
     import app as original
     from ai import draft_idempotency, idempotency
+    from assembly import entry_catalog
     from core import settings
     import legacy_migrate
     import notifications
@@ -42,7 +43,9 @@ def app_module():
     with pytest.MonkeyPatch.context() as scope:
         app_mod = importlib.util.module_from_spec(original.__spec__)
         scope.setitem(sys.modules, 'app', app_mod)
-        scope.setattr(notifications, 'notification_manager', notifications.NotificationManager())
+        temporary_notifications = notifications.NotificationManager()
+        scope.setattr(notifications, 'notification_manager', temporary_notifications)
+        scope.setattr(entry_catalog, 'notification_manager', temporary_notifications)
         # 启动会显式重绑这些跨模块服务。记住原对象，正常退出与异常退出均恢复。
         for owner, name in (
             (saved_db, 'drop_all'),
