@@ -1160,3 +1160,4 @@ def test_december_27_post_split_registrations():
 
 
 POST_SPLIT_BUGS['BUG-2026-12-27-056'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-27-057'] = 'fixed'
