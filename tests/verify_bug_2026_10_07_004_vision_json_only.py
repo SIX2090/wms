@@ -32,7 +32,7 @@ def _read_vision_parsing() -> str:
 
 def _func_source(src: str, func_name: str) -> str:
     tree = ast.parse(src)
-    for node in tree.body:
+    for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == func_name:
             return ast.get_source_segment(src, node) or ""
     return ""
@@ -44,7 +44,7 @@ def test_files_exist():
 
 
 def test_bare_json_fallback_in_vision_call():
-    src = _read()
+    src = (ROOT / "app/ai/vision_models.py").read_text(encoding="utf-8")
     body = _func_source(src, "_ai_call_llm_vision")
     assert body, "_ai_call_llm_vision not found"
     assert "if not extracted:" in body, "vision call must check empty extracted"
@@ -54,7 +54,9 @@ def test_bare_json_fallback_in_vision_call():
 
 
 def _image_branch():
-    entry = _func_source(_read(), "_ai_handle_warehouse_assistant_request")
+    source = (ROOT / "app/ai/warehouse_assistant.py").read_text(encoding="utf-8")
+    entry = _func_source(source, "_ai_handle_warehouse_assistant_request")
+    assert "_assistant_images=partial(" in _read()
     assert "return _assistant_images(" in entry
     path = ROOT / "app/ai/documents/assistant_images.py"
     body = _func_source(path.read_text(encoding="utf-8"), "_assistant_images")

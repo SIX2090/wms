@@ -22,7 +22,7 @@ import types
 from urllib.parse import urlparse
 
 ROOT = Path(r'C:\wms')
-APP_PY = ROOT / 'app' / 'app.py'
+APP_PY = ROOT / 'app/services/wechat_transport.py'
 CACHE_TEST = ROOT / 'tests' / 'verify_bug_2026_08_11_012_helper_health_cache.py'
 NO_PROXY = {'http': None, 'https': None}
 
@@ -86,7 +86,7 @@ def _synthetic_app_module():
     tree = ast.parse(APP_PY.read_text(encoding='utf-8-sig'))
     wanted = {'_wechat_share_get_helper_health', '_wechat_share_helper_health_url'}
     health_nodes = copy.deepcopy(
-        [n for n in tree.body
+        [n for n in ast.walk(tree)
          if isinstance(n, ast.FunctionDef) and n.name in wanted])
     for n in health_nodes:
         n.decorator_list = []
@@ -115,7 +115,7 @@ def main() -> int:
     glb = {
         '__builtins__': __builtins__,
         'dt': dt, 'os': os, 'sys': sys, 'types': types, 'Path': Path,
-        'ROOT': ROOT, 'app_module': app_module, 'pytest': pytest,
+        'ROOT': ROOT, 'app_module': app_module, 'wechat_transport': app_module, 'pytest': pytest,
     }
     exec(compile(ast.fix_missing_locations(
         ast.Module(body=nodes, type_ignores=[])),

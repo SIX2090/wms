@@ -81,7 +81,7 @@ def main():
     # The extracted handlers import the same request schema as the real routes.
     # The synthetic process still refuses imports of the WMS application.
     sys.path.insert(0, str(CANDIDATE / 'app'))
-    source = ast.parse((CANDIDATE / 'app/app.py').read_text(encoding='utf-8-sig'))
+    source = ast.parse((CANDIDATE / 'app/services/wechat_transport.py').read_text(encoding='utf-8-sig'))
     names = {'api_error', '_wechat_helper_task_payload', 'wechat_helper_tasks',
              'wechat_helper_task_image', 'wechat_helper_report_task'}
     responses = ast.parse((CANDIDATE / 'app/core/responses.py').read_text(encoding='utf-8-sig'))

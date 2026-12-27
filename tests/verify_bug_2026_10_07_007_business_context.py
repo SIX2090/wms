@@ -26,9 +26,9 @@ def test_business_context_function_exists():
 
 def test_business_context_called_in_chat():
     """_ai_call_llm_chat 中调用"""
-    content = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+    content = (APP_DIR / 'ai/text_models.py').read_text(encoding='utf-8')
     # 找到 _ai_call_llm_chat 函数体
-    match = re.search(r'def _ai_call_llm_chat\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
+    match = re.search(r'def _ai_call_llm_chat\(.*?\n(.*?)(?=\n    def |\Z)', content, re.DOTALL)
     assert match, '_ai_call_llm_chat function not found'
     func_body = match.group(1)
     assert 'system_prompt += _ai_business_context_text()' in func_body
@@ -36,9 +36,9 @@ def test_business_context_called_in_chat():
 
 def test_business_context_called_in_intent():
     """_ai_call_llm_intent 中调用"""
-    content = (APP_DIR / 'app.py').read_text(encoding='utf-8')
+    content = (APP_DIR / 'ai/text_models.py').read_text(encoding='utf-8')
     # 找到 _ai_call_llm_intent 函数体
-    match = re.search(r'def _ai_call_llm_intent\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
+    match = re.search(r'def _ai_call_llm_intent\(.*?\n(.*?)(?=\n    def |\Z)', content, re.DOTALL)
     assert match, '_ai_call_llm_intent function not found'
     func_body = match.group(1)
     assert 'system_prompt += _ai_business_context_text()' in func_body

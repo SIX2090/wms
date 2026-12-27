@@ -1,6 +1,6 @@
 """Offline regression lock for BUG-2026-11-10-006.
 
-Extracts the two pure helper-URL functions from app/app.py with the AST and
+Extracts the two pure helper-URL functions from app/services/wechat_transport.py with the AST and
 executes only those definitions in an isolated namespace. Never imports the
 WMS application, opens a database or issues an HTTP request.
 """
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = ROOT / 'app' / 'app.py'
+DEFAULT_SOURCE = ROOT / 'app/services/wechat_transport.py'
 FUNCTIONS = ('_wechat_share_helper_url_allowed', '_wechat_share_helper_health_url')
 
 

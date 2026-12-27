@@ -15,7 +15,7 @@ from unittest.mock import patch
 from urllib.parse import urlparse
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'app/app.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'app/services/wechat_transport.py'
 
 
 def refuse(*_args, **_kwargs):
@@ -32,8 +32,8 @@ class ReadyConfirmation(unittest.TestCase):
             self.addCleanup(guard.stop)
         tree = ast.parse(SOURCE.read_text(encoding='utf-8-sig'))
         names = {'_wechat_share_send_image', 'wechat_helper_report_task'}
-        routes = ast.parse((SOURCE.parent / 'routes/wechat_helper_api.py').read_text(encoding='utf-8-sig'))
-        functions = [n for n in (*tree.body, *ast.walk(routes))
+        routes = ast.parse((SOURCE.parents[1] / 'routes/wechat_helper_api.py').read_text(encoding='utf-8-sig'))
+        functions = [n for n in (*ast.walk(tree), *ast.walk(routes))
                      if isinstance(n, ast.FunctionDef) and n.name in names]
         self.assertEqual(len(functions), len(names))
         for function in functions:

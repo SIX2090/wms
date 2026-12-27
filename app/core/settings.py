@@ -174,10 +174,14 @@ def resolve_document_batch_no(value, previous=None, *, _get_bool=None):
     return None, '批次管理已停用，请清空批次号或先在系统设置中启用'
 
 
+def _inventory_alert_enabled(config, getter):
+    default = '1' if config.get('INVENTORY_ALERT_ENABLED', False) else '0'
+    return getter('inventory_alert_enabled', default) == '1'
+
+
 def inventory_alert_enabled():
-    flag = current_app.config.get('INVENTORY_ALERT_ENABLED', False) if has_app_context() else False
-    default = '1' if flag else '0'
-    return get_system_setting('inventory_alert_enabled', default) == '1'
+    config = current_app.config if has_app_context() else {}
+    return _inventory_alert_enabled(config, get_system_setting)
 
 
 def location_management_enabled():

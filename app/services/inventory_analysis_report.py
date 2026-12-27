@@ -236,3 +236,15 @@ def _inventory_analysis_page(filters, *, get_system_setting_int, idle_only=False
         summary['amount'] = _safe_float(sum(value_by_material.values()))
     columns, rows = _hide_report_prices(columns, rows, include_prices)
     return columns, rows, summary, total
+
+
+def _bind_analysis_builder(_sql_paged_inventory_analysis_report):
+    def _build_inventory_analysis_report(filters):
+        """REPORT_BUILDERS 门禁包装（3 元组协议）：分页/导出/打印实际均走
+        _sql_paged_inventory_analysis_report（SQL_PAGED 分支优先），本函数
+        仅保证 payload 门禁与协议表登记完整，不做内存全量路径。"""
+        columns, rows, summary, _total = \
+            _sql_paged_inventory_analysis_report(filters)
+        return columns, rows, summary
+
+    return _build_inventory_analysis_report

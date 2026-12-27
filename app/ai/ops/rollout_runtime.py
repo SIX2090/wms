@@ -92,3 +92,13 @@ def _ai_record_rollout_denied_audit(decision, source='api'):
             tool_call.source = record.source
             tool_call.user_id = decision.user_id or tool_call.user_id
             tool_call.role = decision.role or tool_call.role
+
+
+def _ai_degrade_local_only():
+    return _ai_feature_enabled('ai_degrade_local_only', False)
+
+
+def _ai_force_fallback():
+    """AI-R17-F01：Provider 紧急回滚（降级为人工流程）是否开启。"""
+    # AI_TASK: AI-R17-F01
+    return _ai_feature_enabled('ai_force_fallback', False)

@@ -39,7 +39,7 @@ def test_backend_passes_files_to_handler():
 
 def test_app_handles_images():
     """_ai_handle_warehouse_assistant_request 支持 images"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai/warehouse_assistant.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     match = re.search(r'def _ai_handle_warehouse_assistant_request\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match

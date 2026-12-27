@@ -125,6 +125,8 @@ BUG-2026-12-01-026 涉及需求预测遗漏排在其他无消耗物料之后的�
 2026-12-17 AI-C01-FIX-PRICE-20261216-001（已完成，代码 b7847fd10，未部署）：承接 AI-C01、AI-C01-FIX-TEXT-QUERIES-20261101-001 和 AI-SALES-F01。库存金额问答、分析卡片、销售草稿检查及采购建议按当前开关控制输出。保留原始计价、权限、仓库和草稿人工确认边界，未增加外部调用。
 
 <!-- AI_TASK: AI-MOB-MEDIA-FIX-20261216-001 -->
+2026-12-27 入口拆分 C 组复用本任务的移动回放权限校验。装饰器归入 app/services/native_request_idempotency.py，原入口绑定 app/routes/native_api.py 的当前权限回调。沿用原回执事务、角色和草稿边界。验证见 tests/test_native_ai_replay_permissions.py 和 tests/test_native_request_atomicity.py。本次重构待目标 CI，原验收记录保留。
+
 2026-12-16 AI-MOB-MEDIA-FIX-20261216-001（代码和目标 CI 已验收，4217d7833）：承接 AI-MOB-MEDIA-FIX-20261114-001、AI-R17-F01 与 AI-ASSISTANT-MOBILE-001-FIX-IDEMPOTENCY-20261107-001。灰度策略读取与拒绝审计移至 ai/ops/rollout_runtime.py，媒体调用与原生回执由入口提供识别和当前权限校验。未提供校验的 AI 回执入口拒绝注册。保持原角色、请求主体、人工确认、计价及草稿边界，无新外部调用。
 
 <!-- AI_TASK: AI-R15-FIX-20261216-001 -->
@@ -336,7 +338,11 @@ BUG-2026-12-01-026 涉及需求预测遗漏排在其他无消耗物料之后的�
 | AI-C15 | 运维指标、功能开关、角色灰度和降级 | `app/ai/ops/`、运维页面 | 基础完成 |
 | AI-C16 | 本地统一验证和 GitHub Actions | `verify_ai_all.py`、`verify.yml` | 基础完成 |
 
+2026-12-27 入口拆分 B 组沿用原任务。AI-C01 库存与流水问答，AI-C02 工具分派，AI-C04 页面拒绝，AI-C10 请购确认，AI-R08-F01 送货单引导，AI-C11 巡检与采购跟进，AI-C12 补货，AI-C14 产品建议，AI-C15 运维与管理任务，AI-R17-F01 灰度快照，AI-R10、AI-R11、AI-SALES-F02 分别对应仓库、采购、销售工作台。沿用现有权限、人工确认和单据事务。回归见 `tests/test_ai_split_b*.py`。本地重构待集成与目标 CI，原任务状态不变。
+
 2026-12-27 AI-C15-FIX-RUN 为 AI-C15 的子修复，关联 BUG-2026-12-26-015。普通模型调用按请求复用运行记录和消息关联。无外层请求记录的独立调用单独记一次。不得由日志提交或回滚调用方的事务。实现、隔离回归与目标提交验收按月度台账核实。
+
+2026-12-27 入口拆分 A 组（本地验证中，目标 CI 待验收）。沿用 AI-C02 模型调用和意图分派、AI-MOB-VOICE-F01 语音、AI-C15 降级、AI-C15-FIX-RUN 请求计数、AI-R17-F01 权限、AI-C12 分析、AI-C09 别名、AI-C07 抽取、AI-R08-F01 识别复核、AI-R08-F02 确认、AI-C01 普通与流式请求及历史。仅调整模块归属，验证入口为 `tests/test_split_a_requests.py`、`tests/test_app_deep_split_risks.py`、`tests/test_ai_run_accounting.py`。未登记新增能力或完成记录。
 
 ## 4. 真正待开发任务总表
 

@@ -13,7 +13,7 @@ from flask import current_app, request
 from flask_login import current_user
 
 from db import db
-from models import OperationLog
+from models import LoginLog, OperationLog
 
 
 def _resolve_bearer_user_silent():
@@ -116,3 +116,14 @@ __all__ = [
     'get_request_ip',
     'log_operation',
 ]
+
+
+def _add_login_log(status, username, user=None, fail_reason=None, *, session, request_ip):
+    session.add(LoginLog(
+        user_id=user.id if user else None,
+        username=username,
+        login_ip=request_ip(),
+        user_agent=request.headers.get('User-Agent', '')[:500],
+        status=status,
+        fail_reason=fail_reason
+    ))

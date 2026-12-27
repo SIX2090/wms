@@ -185,7 +185,7 @@ class TestG10AutoUnlockSwitch:
 
     def test_T4_bootstrap_literal_preserved(self):
         """AGENTS §一 铁律：默认密码必须是字面量 'admin'，不得随机、不得拒绝启动。"""
-        src = (APP_DIR / "app.py").read_text(encoding="utf-8")
+        src = (APP_DIR / "services/admin_bootstrap.py").read_text(encoding="utf-8")
         assert "os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'" in src, (
             "scripts/verify_wms_bugs.py 的 BUG-NEW-005 静态断言依赖此字面量"
         )

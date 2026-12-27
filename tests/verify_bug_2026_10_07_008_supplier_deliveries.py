@@ -50,10 +50,10 @@ def test_supplier_deliveries_supports_days():
 
 def test_intent_in_llm_prompt():
     """LLM prompt 包含 query_supplier_deliveries 意图"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai/text_models.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     # 找到 _ai_call_llm_intent 函数体
-    match = re.search(r'def _ai_call_llm_intent\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
+    match = re.search(r'def _ai_call_llm_intent\(.*?\n(.*?)(?=\n    def |\Z)', content, re.DOTALL)
     assert match
     func_body = match.group(1)
     assert 'query_supplier_deliveries' in func_body
@@ -62,7 +62,7 @@ def test_intent_in_llm_prompt():
 
 def test_execute_intent_branch():
     """_ai_execute_intent 有 query_supplier_deliveries 分支"""
-    app_py = Path(__file__).parent.parent / 'app' / 'app.py'
+    app_py = Path(__file__).parent.parent / 'app' / 'ai/intent_dispatch.py'
     content = app_py.read_text(encoding='utf-8', errors='replace')
     match = re.search(r'def _ai_execute_intent\(.*?\n(.*?)(?=\ndef |\Z)', content, re.DOTALL)
     assert match

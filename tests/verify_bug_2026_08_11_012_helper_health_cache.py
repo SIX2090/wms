@@ -36,6 +36,7 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["WMS_DATABASE_URI"] = "sqlite:///:memory:"
 os.environ.setdefault("WMS_DEBUG", "0")
 
+from services import wechat_transport
 import app as app_module  # noqa: E402
 
 app_module.app.config["TESTING"] = True
@@ -73,7 +74,7 @@ def _freeze_time(monkeypatch, frozen_now):
         def now(cls, tz=None):
             return frozen_now
 
-    monkeypatch.setattr(app_module, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(wechat_transport, "datetime", _FrozenDatetime)
     return _FrozenDatetime
 
 
@@ -110,11 +111,11 @@ class TestHelperHealthCache:
                 def now(cls, tz=None):
                     return t0 + dt.timedelta(seconds=31)
 
-            monkeypatch.setattr(app_module, "datetime", _LaterDatetime)
+            monkeypatch.setattr(wechat_transport, "datetime", _LaterDatetime)
             with app_module.app.app_context():
                 app_module._wechat_share_get_helper_health(_make_config())
         finally:
-            monkeypatch.setattr(app_module, "datetime", _real_datetime())
+            monkeypatch.setattr(wechat_transport, "datetime", _real_datetime())
         assert len(calls) == 2, f"超过 30s 应重新请求，实际 {len(calls)} 次"
 
     def test_t3_url_change_bypasses_cache(self, monkeypatch):

@@ -85,6 +85,7 @@ def main():
                 '_ensure_login_schema': lambda: None,
             }
             compile_into(ns, extract('app/core/audit.py', 'get_request_ip'),
+                         extract('app/core/audit.py', '_add_login_log'),
                          extract('app/app.py', 'add_login_log'),
                          extract('app/services/operation_history.py', 'log_audit'),
                          extract('app/rate_limit.py', '_prune'),

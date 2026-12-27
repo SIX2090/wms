@@ -280,3 +280,21 @@ def _sync_default_print_templates(db_path, *, logger, resolve_path, inbound, out
                 conn.close()
             except Exception:
                 pass
+
+
+def _remove_backup_with_sidecars(path):
+    """删除备份文件及其 -wal/-shm/-journal 旁文件（只删 .db 会留下孤儿 sidecar）。"""
+    from pathlib import Path
+    for candidate in (path, Path(str(path) + '-wal'), Path(str(path) + '-shm'),
+                      Path(str(path) + '-journal')):
+        try:
+            if candidate.exists():
+                candidate.unlink()
+        except OSError as exc:
+            _maintenance_logger().warning('Failed to remove startup backup file %s: %s', candidate, exc)
+
+
+def create_sqlite_online_backup(source_path, backup_path):
+    """Publish a verified snapshot; failed attempts preserve the previous backup."""
+    from sqlite_snapshot import create_snapshot
+    create_snapshot(source_path, backup_path)

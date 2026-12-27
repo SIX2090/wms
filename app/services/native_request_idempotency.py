@@ -240,3 +240,12 @@ def native_request_idempotent(endpoint, *, capability_allowed=None):
                     _release(state)
         return wrapped
     return decorator
+
+
+# AI-MOB-MEDIA-FIX-20261216-001：回放时按当前权限判断。
+def _bind_mobile_idempotency(capability_allowed):
+    def mobile_api_idempotent(endpoint):
+        """Native clients share fenced content replay and atomic business/result commits."""
+        return native_request_idempotent(endpoint, capability_allowed=capability_allowed)
+
+    return mobile_api_idempotent

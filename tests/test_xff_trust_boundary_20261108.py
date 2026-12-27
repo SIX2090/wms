@@ -95,6 +95,7 @@ class XffTrustBoundary(unittest.TestCase):
         self.namespace.update(db=db, LoginLog=login_log, OperationAudit=audit, json=json,
                               current_user=types.SimpleNamespace(is_authenticated=False),
                               app=types.SimpleNamespace(logger=MagicMock()))
+        _source_function(ROOT / 'app/core/audit.py', '_add_login_log', self.namespace)
         add_log = _source_function(ROOT / 'app' / 'app.py', 'add_login_log', self.namespace)
         audit_log = _source_function(ROOT / 'app' / 'services/operation_history.py', 'log_audit', self.namespace)
         add_log('failed', 'synthetic')

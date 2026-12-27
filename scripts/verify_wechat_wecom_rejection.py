@@ -174,7 +174,9 @@ def run_checks(source_path=None):
 
     # The producer still emits the dynamic code (app/app.py must stay untouched).
     app_text = APP_PY.read_text(encoding='utf-8-sig')
-    checks['producer_still_emits_dynamic_errcode'] = "f'wecom_{errcode}'" in app_text
+    producer_text = (ROOT / 'app/services/wechat_transport.py').read_text(encoding='utf-8-sig')
+    checks['producer_no_reclassification'] = 'wecom_rejected' not in producer_text
+    checks['producer_still_emits_dynamic_errcode'] = "f'wecom_{errcode}'" in producer_text
     checks['app_py_unchanged_by_this_fix'] = 'wecom_rejected' not in app_text
 
     # Both downstream consumers must keep iterating SAFE_FAILURE_CODES so the

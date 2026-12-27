@@ -126,11 +126,15 @@ def test_t4_smart_is_superset(seeded_report):
 def test_t5_legacy_is_thin_adapter_static():
     """T5: 静态断言 legacy 是委托适配层（防再膨胀）。"""
     src = (APP_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")
-    import re
-    m = re.search(r"^def _ai_replenishment_report\(", src, re.M)
-    rest = src[m.start():]
-    nm = re.search(r"^def \w+\(", rest[1:], re.M)
-    body = rest[:nm.start() + 1] if nm else rest
+    import ast
+    adapter, = [fn for fn in ast.parse(src).body
+                if isinstance(fn, ast.FunctionDef) and fn.name == '_ai_replenishment_report']
+    body = ast.get_source_segment(src, adapter)
+    assert len(adapter.body) == 2 and ast.get_docstring(adapter)
+    assert isinstance(adapter.body[-1], ast.Return)
+    assert isinstance(adapter.body[-1].value, ast.Call)
+    assert isinstance(adapter.body[-1].value.func, ast.Name)
+    assert adapter.body[-1].value.func.id == '_ai_smart_replenishment_report'
     assert "_ai_smart_replenishment_report(" in body
     assert "Material.query" not in body
     assert len(body.splitlines()) < 30
