@@ -33,6 +33,15 @@ def test_existing_standalone_suites_reach_their_main(name):
     assert classify(str(ROOT / 'tests' / name)) is False
 
 
+@pytest.mark.parametrize('name', [
+    'test_opening_amount_synthetic_memory_20261109.py',
+    'test_wechat_force_during_claim_memory_20261109.py',
+])
+def test_unit_shards_can_collect_nested_memory_suites(name):
+    # Unlike verify_*.py, unit shards always use pytest, never a script's main.
+    assert classify(str(ROOT / 'tests' / name)) is True
+
+
 def test_invalid_source_is_an_error_not_an_empty_success(tmp_path):
     script = tmp_path / 'verify_invalid.py'
     script.write_text('def test_invalid(:', encoding='utf-8')

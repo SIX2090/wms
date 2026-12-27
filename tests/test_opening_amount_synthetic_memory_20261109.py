@@ -4,6 +4,7 @@ import builtins
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import math
+import os
 import platform
 from pathlib import Path
 import socket
@@ -157,6 +158,14 @@ def main():
     session.remove()
     engine.dispose()
     return not result.wasSuccessful()
+
+
+def test_opening_amounts_in_synthetic_process():
+    env = {key: os.environ[key] for key in ('SYSTEMROOT', 'WINDIR') if key in os.environ}
+    result = subprocess.run([sys.executable, '-I', '-S', '-B', '-X', 'utf8', __file__],
+                            env=env, capture_output=True, text=True, encoding='utf-8', timeout=45)
+    assert result.returncode == 0, result.stderr
+    assert 'Ran 3 tests in ' in result.stderr and result.stderr.rstrip().endswith('OK'), result.stderr
 
 
 if __name__ == '__main__':

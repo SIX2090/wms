@@ -3,6 +3,7 @@ import ast
 import builtins
 import inspect
 from datetime import date, datetime, timedelta
+import os
 from pathlib import Path
 import platform
 import socket
@@ -166,6 +167,14 @@ def main():
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     engine.dispose()
     return not result.wasSuccessful()
+
+
+def test_wechat_claims_in_synthetic_process():
+    env = {key: os.environ[key] for key in ('SYSTEMROOT', 'WINDIR') if key in os.environ}
+    result = subprocess.run([sys.executable, '-I', '-S', '-B', '-X', 'utf8', __file__],
+                            env=env, capture_output=True, text=True, encoding='utf-8', timeout=45)
+    assert result.returncode == 0, result.stderr
+    assert 'Ran 4 tests in ' in result.stderr and result.stderr.rstrip().endswith('OK'), result.stderr
 
 
 if __name__ == '__main__':
