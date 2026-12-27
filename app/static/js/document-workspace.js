@@ -135,10 +135,11 @@
     }
     function trackCell(event) {
         if (event.type === 'focusin') {
-            const selector = window.WmsDocumentBrowse?.key === 'opening_stock'
-                ? 'input,textarea,select,[contenteditable=true]'
-                : quantityEditor;
-            lastField = event.target.matches?.(selector) ? event.target : null;
+            const target = event.target;
+            const inSheet = target?.closest?.('#wmsDocumentBody');
+            const isLookup = target?.closest?.('[data-document-lookup], .document-lookup-box');
+            const selector = 'input:not([type=hidden]),textarea,select,[contenteditable=true]';
+            lastField = (inSheet && !isLookup && target.matches?.(selector)) ? target : null;
         }
         const cell = event.target.closest?.('tbody td');
         if (cell && cell.closest('#wmsLookupBody,#wmsDocumentBody')) lastCell = event.target;

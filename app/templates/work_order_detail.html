@@ -135,8 +135,11 @@
     {% if loop.last and loop.index > 1 %}</details>{% endif %}
     {% endfor %}
     {% if can_manage_wo and (finish_reason or pending_req_count or pending_fg_qty) %}
-    <div class="mt-1 d-flex flex-wrap gap-3">
+    <div class="mt-1 d-flex flex-wrap gap-3 align-items-center">
       {% if bom_contract_id %}<a href="{{ url_for('project_bom_page', id=bom_contract_id, work_order=order.id) }}">查看本单用料总表与缺料{% if project_contract_id and order.status in ('released', 'in_progress') %} · 办理工单领料{% endif %}</a>{% endif %}
+      {% if not bom_contract_id and not project_contract_id and order.status in ('released', 'in_progress') and pushable_issue_lines %}
+      <button type="button" class="btn btn-sm btn-outline-primary py-0" data-wo-guide-push-issue onclick="woPostAction('{{ url_for('create_requisition_from_work_order', id=order.id) }}', '按全部剩余待领用数量生成工单领料草稿？生成后仍需人工核对完成出库。')">下推工单领料</button>
+      {% endif %}
       {% if linked_requisitions %}<a href="#woIssues">查看领料记录</a>{% endif %}
       {% if linked_in_orders %}<a href="#woReceipts">查看入库及退料记录</a>{% endif %}
       {% for doc in linked_requisitions if doc.status == 'pending' %}

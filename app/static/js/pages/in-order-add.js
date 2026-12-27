@@ -1313,8 +1313,9 @@ function restoreReceiptRowMeta(row, meta) {
             } catch (error) {
                 return { error: error.message };
             }
-            if (rows.length > grid.MAX_PASTE_ROWS + 1) {
-                return { error: '一次最多粘贴 ' + grid.MAX_PASTE_ROWS + ' 行，请分批粘贴' };
+            const effectiveMaxRows = isOtherIn ? 5000 : grid.MAX_PASTE_ROWS;
+            if (rows.length > effectiveMaxRows + 1) {
+                return { error: '一次最多粘贴 ' + effectiveMaxRows + ' 行，请分批粘贴' };
             }
             const fields = ['material_code', 'quantity', 'price'];
             const first = rows[0];

@@ -3579,6 +3579,16 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **回归** 保留历史中文、正常和异常响应、全仓目录扫描及默认配置约束。离线 27 项修后通过，隔离回退再现 7 失败，恢复再过。内存中断开模型导入、过滤器、任务目标、视觉、目录参数和配置传递共 11 处均被拦截。
 - **生效确认** 仅本地隔离验证，目标 CI 和现场待确认。
 
+## 已修复并纳入回归 · 测试磁盘管理（2026-12-27）
+
+### BUG-2026-12-27-049: Windows 隔离测试重复复制程序并在异常退出后占满工作盘
+
+- **复现与影响** 同一下午 66 份隔离目录能对应到测试任务。旧本机入口在模拟只余 9 GiB 时仍复制，准备中断后残留。组锁取固定参数位置，换序后可能锁错组。
+- **根因与同类排查** Windows 入口位于忽略目录，未强制容量检查，正常路径末尾才回收。只读工具漏计 git-runtime。核对脚本、测试、旧入口和浏览器回放消费点。Linux 容器在临时目录中导出，保留其隔离方式。历史回放、独立演练和生产回退不纳入自动删除。
+- **修复** Windows 新旧入口共用程序池、预算锁和逐文件登记。异常或取消时核验退出回执，下次启动再检查未完成任务。无回执、文件被改动或链接不安全时保留并报告。旧历史目录、数据库、备份、覆盖文件和唯一证据受保护。
+- **回归** tests/test_audit_test_capacity.py、tests/test_wms_verified_files.py、tests/test_wms_test_workspace.py 和 tests/test_ci_isolation_runner.py 覆盖进程锁、容量边界、程序复用、真实子进程中断恢复、文件身份和隔离出口。隔离回退在模拟 9 GiB 下复现原脚本创建 1 份，修复前后对照为 0、1、0。真实低余量在新旧入口均拒绝分配。
+- **生效确认** 2026-12-27 本机旧入口已转交受管脚本，拦截前后均未新增测试副本。未在低空间下启动完整 LPAC 业务测试。未改生产服务或数据库。
+
 ## 已修复并纳入回归 · 主套件漏收集（2026-12-27）
 
 ### BUG-2026-12-27-050: 期初金额与微信通知两组独立测试未被主套件执行
@@ -3588,3 +3598,36 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **修复** tests/test_opening_amount_synthetic_memory_20261109.py 和 tests/test_wechat_force_during_claim_memory_20261109.py 各新增一个 pytest 入口，隔离子进程执行原套件，同时校验退出状态、例数和成功标记。保留原内存库、禁网络、禁业务应用等限制，不发送消息。
 - **回归** tests/test_verify_dispatch_collection.py 两项参数化检查原来均失败，原相邻 10 项通过。接入后 14 项通过，仅撤销两入口后原两项再次失败，恢复后 14 项通过。7 个内部用例不重复计入 pytest 节点数。
 - **生效确认** 2026-12-27 本机独立合成进程验证通过。以推送提交的分片节点核对自动运行情况，CI 结果另记。仅测试改动，无需生产部署。
+
+## 已修复并纳入回归 · 95分达标全系统审计整改（2026-12-27）
+
+### BUG-2026-12-27-051: 员工导出与多类单据导出越权、翻单导航未默认锁仓及关价卡片残留
+
+- **复现与影响** P0（审计项 D09-14/D09-06/D09-07）。0ad6baf64 上非 admin 岗位可直接 GET /employee/<id> 与 /employee/export 获取全员手机号；user/viewer 可绕过黑名单访问 /subcontract/issue/export、/subcontract/receive/export 及多类库存单据列表/单张导出；/api/document_navigation 省略 nav_scope 时跨仓返回；关价时 /purchase_report 仍显示「采购价格分析表」卡片。
+- **根因与同类排查** employee.py 详情与导出缺 @require_role('admin')；request_hooks.py 导出黑名单漏列子路径与带 ID 单张导出；document_navigation.py 仅在显式 nav_scope=1 时按当前单仓库过滤；report.py 汇总卡片漏接 price_visibility 判定。已按既有角色测试矩阵全仓排查导出入口并保留既有合法排除项。
+- **修复** 为 employee 详情/导出加 @require_role('admin')；扩展 request_hooks.py 低权限导出路径与单张导出正则拦截；document_navigation.py 在带 current_id 且无关键词查询时默认锁定当前单仓库；report.py 用 can_expose_price(PricePurpose.REPORT_DISPLAY, ...) 过滤卡片。
+- **回归** tests/test_audit95_batch1_permissions.py（35 项）修前在 0ad6baf64 上全红复现，修后 LPAC 隔离验收全绿；同步跑通 6 套既有角色与翻单回归测试零回退。
+- **生效确认** 仅本地 LPAC 隔离验证与静态门禁通过，目标提交 CI 与生产生效待确认，未部署。
+
+### BUG-2026-12-27-052: SQLite 同请求二次加写锁静默回滚蒸发前序工单及锁序竞态
+
+- **复现与影响** P0（审计项 D02-01/D07-07）。0ad6baf64 上无 X-Idempotency-Key 时通过 POST /mrp/<id>/push_work_order 批量下推两条关联销售行工单，第 2 轮调用 _acquire_order_write_lock 触发 db.session.rollback() 蒸发第 1 张已 flush 工单，返回 200 声称生成 2 张但库内仅落 1 张（主键撞号）；work_order_release 关联销售行时二次加锁释放首锁且未重查工单草稿态；轻 MRP 委外仓匹配漏兼容仓库编码写法。
+- **根因与同类排查** stock_primitives.py::_acquire_order_write_lock 未追踪同一 SQLite 事务内前一次 BEGIN IMMEDIATE 写锁；mrp_push_work_order 在循环 flush 后加锁。R6 全仓排查 sales_equipment.py、opening_stock.py 并统一收敛至 app/services/sqlite_tx_guard.py。
+- **修复** 新增 services/sqlite_tx_guard.py 提供 ensure_sqlite_write_lock、prepare_and_lock_mrp_wo_plans 与 warehouse_matches_target；mrp_push_work_order 在 flush 前按升序预锁全部关联销售单；work_order_release、create_sales_equipment_draft 二次加锁后复核状态；opening_stock.py 统一复用写锁重入保护。
+- **回归** tests/test_audit95_batch2_locks_concurrency.py 在 0ad6baf64 上真实复现第 1 张工单蒸发与嵌套加锁丢数据，修后 LPAC 隔离全绿；10/10 架构门禁（含 arch_python_size）通过。
+- **生效确认** 仅本地 LPAC 隔离验证通过，目标提交 CI 与生产生效待确认，未部署。
+
+### BUG-2026-12-27-053: WMS_NO_DB_TOUCH=1 运行期建表旁路、健康检查缺版本与设备整台漏口
+
+- **复现与影响** P0/P1（审计项 D14-05/D14-14/D03-18/D13-19）。print_routing.py:210 在 OperationalError 时未检查 startup_db_touch_disabled() 直接调用 db.create_all()；/healthz 未输出实际加载版本号；历史存量 1.5 台领料草稿完成、委外快捷发料 1.5/1.001 台与盘点表 2.5 台可绕过或延后拦截；verify_source_encoding.py 未排除未追踪 output/ 目录。
+- **根因与同类排查** R6 全仓扫描全部 db.create_all() 调用仅 print_routing.py 存在运行期旁路；全仓扫描设备整台校验补齐 requisition_completion、subcontract_completion、subcontract 快捷发料、work_order 下推领退料、check 保存表与 bom 保存下推。
+- **修复** print_routing.py 接入 startup_db_touch_disabled() 拦截返回 503；health.py 免认证不查库输出 APP_VERSION；services/device_quantities.py 增加 device_quantity_error 并在 6 处入口统一校验；verify_source_encoding.py 排除 output/outputs。
+- **回归** tests/test_audit95_batch3_ops_device.py 修前真实复现 3/3 失败（含 1.5 台领料 200 穿透与缺表绕过），修后 LPAC 隔离全绿；scripts/verify_source_encoding.py 退出码 0。
+- **生效确认** 仅本地 LPAC 隔离验证与静态门禁通过，目标提交 CI 与生产生效待确认，未部署。
+
+### BUG-2026-12-27-054: 普通工单阻塞区缺直达领料、其他入库粘贴上限冲突与重入保焦点范围过窄
+
+- **复现与影响** P1（审计项 D05-09/D05-16/D04-15）。无 bom_contract_id 的普通工单在 #woFinishGuide 阻塞区缺少直达领料按钮；in-order-add.js 其他入库紧凑粘贴硬编码 1001 上限与 5000 配置冲突；document-workspace.js 仅追踪数量框焦点。
+- **根因与修复** work_order_detail.html 在阻塞区为普通工单复用 woPostAction 补齐下推领料按钮；in-order-add.js 改用 effectiveMaxRows；document-workspace.js 扩展聚焦追踪至 #wmsDocumentBody 全部非查找可编辑控件。
+- **回归** tests/test_audit95_batch4_ui_paste.py 修前 3/3 失败、修后 3/3 LPAC 隔离全绿；lint_no_raw_post_fetch 与全部静态门禁通过。
+- **生效确认** 仅本地 LPAC 隔离验证与静态门禁通过，目标提交 CI、真实浏览器复验与生产生效待确认，未部署。

@@ -1496,8 +1496,6 @@
 | BUG-2026-12-27-022 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-023 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-024 | bugs | entries-2026-12.md |
-| BUG-2026-12-27-025 | bugs | entries-2026-12.md |
-| BUG-2026-12-27-026 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-027 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-028 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-029 | bugs | entries-2026-12.md |
@@ -1518,9 +1516,16 @@
 | BUG-2026-12-27-044 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-045 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-046 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-025 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-026 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-047 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-048 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-049 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-050 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-051 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-052 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-053 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-054 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
