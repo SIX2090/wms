@@ -109,7 +109,7 @@ def test_business_modules_do_not_reimport_entry():
         tree = ast.parse((_APP_DIR / name).read_bytes())
         problems.extend((name, line) for line in _reverse_imports(tree))
         assert not any(isinstance(n, ast.Name) and n.id == 'globals' for n in ast.walk(tree))
-    for folder in ('ai', 'core', 'models', 'routes', 'services'):
+    for folder in ('ai', 'assembly', 'core', 'models', 'routes', 'services'):
         for path in (_APP_DIR / folder).rglob('*.py'):
             tree = ast.parse(path.read_bytes(), filename=str(path))
             relative = path.relative_to(_APP_DIR).as_posix()
@@ -120,7 +120,7 @@ def test_business_modules_do_not_reimport_entry():
 
 # 迁出时删去对应名称。单看函数数量无法拦截“迁走一项又塞入一项”。
 MAX_ENTRY_FUNCTIONS = 84
-MAX_ENTRY_LINES = 4587
+MAX_ENTRY_LINES = 4178
 _ENTRY_NAMES = frozenset("""
 _ai_replenishment_report _ai_rule_based_response _build_actual_purchase_in_by_material_report
 _build_actual_purchase_in_by_supplier_report _build_all_outbound_detail_report _build_check_report

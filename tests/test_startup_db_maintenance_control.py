@@ -143,10 +143,17 @@ def test_material_route_registration_only_passes_existing_maintenance_reference(
 
     source = Path(__file__).resolve().parents[1] / 'app' / 'app.py'
     tree = ast.parse(source.read_text(encoding='utf-8-sig'))
-    call, = [n.value for n in tree.body if isinstance(n, ast.Expr)
+    entry, = [n.value for n in tree.body if isinstance(n, ast.Expr)
+              and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+              and n.value.func.id == 'mount_catalog']
+    catalog = ast.parse((source.parent / 'assembly' / 'catalog.py').read_bytes())
+    stage, = [n for n in catalog.body if isinstance(n, ast.FunctionDef) and n.name == 'mount_catalog']
+    call, = [n.value for n in stage.body if isinstance(n, ast.Expr)
              and isinstance(n.value, ast.Call)
              and isinstance(n.value.func, ast.Name)
              and n.value.func.id == 'register_material_routes']
+    assert not any(isinstance(n, ast.Call) and ast.unparse(n.func) == 'ensure_material_dedupe_unique_index'
+                   for n in ast.walk(stage))
     events, captured = [], {}
 
     def ensure_index():
@@ -159,6 +166,12 @@ def test_material_route_registration_only_passes_existing_maintenance_reference(
     scope = dict(app=object(), register_material_routes=capture,
                  ensure_material_dedupe_unique_index=ensure_index,
                  MAX_REASONABLE_PRICE=1, MAX_REASONABLE_STOCK=1)
+    scope['mount_catalog'] = capture
+    eval(compile(ast.Expression(entry), '<actual catalog bindings>', 'eval'), scope)
+    assert events == []
+    assert captured['ensure_material_dedupe_unique_index'] is ensure_index
+    scope.update(captured)
+    captured.clear()
     eval(compile(ast.Expression(call), '<actual material registration>', 'eval'), scope)
     assert events == []
     assert captured['ensure_material_dedupe_unique_index'] is ensure_index

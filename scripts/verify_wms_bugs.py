@@ -578,13 +578,18 @@ def main() -> int:
         'AI-AUTH-001',
         'AI_CAPABILITY_ROLES' in app_py
         and 'from ai.read_answers import can_query as _ai_capability_allowed' in admin_answers
-        and "app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)" in app_py
+        and "from assembly.assistant import bind_assistant" in app_py
+        and "bind_assistant(\n    app," in app_py
+        and "ai_can_query=lambda capability: _ai_capability_allowed(capability)" in app_py
+        and "app.extensions['wms_ai_can_query'] = ai_can_query" in read_text("app/assembly/assistant.py")
         and '_ai_draft_execution_allowed(\'out_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_out_order_draft')
         and '_ai_draft_execution_allowed(\'in_order_draft\'' in function_body(read_text('app/ai/documents/receipt_issue_drafts.py'), '_ai_create_in_order_draft')
         and '_ai_capability_allowed(\'purchase_request_draft\')' in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
         and ('ai.documents.purchase_prompts', '_ai_create_purchase_request_draft_response') in entry_imports
         and "current_app.extensions['wms_extracted_draft'](" in function_body(purchase_prompts, '_ai_create_purchase_request_draft_response')
-        and "app.extensions['wms_extracted_draft'] = _ai_create_draft_from_extracted" in app_py
+        and "from assembly.assistant import bind_replenishment" in app_py
+        and "bind_replenishment(\n    app,\n    create_draft=_ai_create_draft_from_extracted," in app_py
+        and "app.extensions['wms_extracted_draft'] = create_draft" in read_text("app/assembly/assistant.py")
         and '_ai_capability_allowed(\'purchase_receive_draft\')' in function_body(document_inputs, '_ai_purchase_order_receive_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_user_permission_response')
         and '_ai_capability_allowed(\'admin_insights\')' in function_body(admin_answers, '_ai_operation_audit_response')
@@ -744,8 +749,10 @@ def main() -> int:
     ai_legacy_py = read_text('app/ai/legacy.py')
     checks.append((
         'AI-ROUTES-BLUEPRINT-001',
-        "from ai.routes import ai_bp" in app_py
-        and "app.register_blueprint(ai_bp)" in app_py
+        "from assembly.blueprints import ModelCalls, mount_blueprints" in app_py
+        and "mount_blueprints(\n    app," in app_py
+        and "from ai.routes import ai_bp" in read_text("app/assembly/blueprints.py")
+        and "app.register_blueprint(ai_bp)" in read_text("app/assembly/blueprints.py")
         and "ai_bp = Blueprint('ai', __name__, url_prefix='/api/ai')" in ai_routes_py
         and "from ai.handlers import handle_chat_stream, handle_draft_check, handle_warehouse_assistant" in ai_routes_py
         and "from app import _ai_" not in ai_routes_py
@@ -1259,7 +1266,12 @@ def main() -> int:
         and "def _ai_document_job_confirmation_payload" in confirmation_payloads
         and {"_ai_document_job_confirmation_payload", "_ai_confirmation_payload", "_ai_context_purchase_order_id"}
         <= payload_functions & payload_imports
-        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload" in app_py
+        and "mount_document_jobs(\n    app," in app_py
+        and "from assembly.documents import mount_document_jobs" in app_py
+        and "from ai.documents.confirmation_payloads import _ai_document_job_confirmation_payload"
+        in read_text("app/assembly/documents.py")
+        and "_ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload"
+        in read_text("app/assembly/documents.py")
         and "_ai_document_job_confirmation_payload(job)" in job_routes
         and "_ai_record_document_job(" in function_body(read_text('app/ai/documents/extracted_draft.py'), '_ai_create_draft_from_extracted')
         and "_ai_mark_document_job_draft_created(" in function_body(confirmation_routes, 'ai_document_confirm')

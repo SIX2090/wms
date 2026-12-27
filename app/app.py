@@ -91,109 +91,21 @@ from ai.inventory_intents import (
 )
 from ai.orchestrator import dispatch_registered_tool
 from ai.prompts import get_prompt_spec
-from ai.routes import ai_bp
+from assembly.blueprints import ModelCalls, mount_blueprints
 from ai.streaming import _ai_stream_messages, sse_event, stream_response_payload
-# 业务域 Blueprint（试点：单位域）。模块内部对 app 级依赖采用延迟导入，避免循环依赖。
-from routes.unit import unit_bp
-# 供应商域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.supplier import register_supplier_routes
-# 物料分类域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.category import register_category_routes
-# 员工域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.employee import register_employee_routes
-# 物料域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.material import register_material_routes
-# 客户域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.customer import register_customer_routes
-# 仓库域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.warehouse import register_warehouse_routes
-# 部门域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.department import register_department_routes
-# 合同域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.contract import register_contract_routes
-# 备份域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.backup import register_backup_routes
-# 审批中心域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.approval import register_approval_routes
-# 手机端扫码域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.mobile import register_mobile_routes
-# 微信分享域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.wechat_share import register_wechat_share_routes
-# 期初库存域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.opening_stock import register_opening_stock_routes
-# 标签模板/条码/二维码域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.label_barcode import register_label_barcode_routes
-# 售后出库域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.after_sale_out import register_after_sale_out_routes
-from routes.transfer import register_transfer_routes
-# 销售（sales）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.sales import register_sales_routes
-from routes.sales_quote import register_sales_quote_routes
-from routes.sales_return import register_sales_return_routes
-# 领料出库（requisition）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.requisition import register_requisition_routes
-# 销售出库（out_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.out_order import _out_order_party_label, _out_order_title, register_out_order_routes
-# 采购入库（in_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.in_order import _in_order_print_title, register_in_order_routes
-# AI-WMS-FILTER-001: universal keyword-match option source for all filter inputs
-from routes.options_api import register_options_routes
-# 委外（subcontract）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.subcontract import register_subcontract_routes
-# 物料清单（bom）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.bom import register_bom_routes
-# 生产工单（work_order）域路由注册函数（register-on-app 模式）。
-from routes.work_order import register_work_order_routes
-# 轻 MRP（mrp）算料域路由注册函数（register-on-app 模式）。
-from routes.mrp import register_mrp_routes
-# 盘点（check）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.check import register_check_routes
-# 采购订单（purchase_order）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.project_bom_operations import register_project_bom_operations
-from routes.purchase_order import purchase_order_read_required, register_purchase_order_routes
-from routes.purchase_order_lookup import register_purchase_order_lookup_routes
-# 采购申请（purchase_request）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.purchase_request import register_purchase_request_routes
-# 库存调整（adjustment）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.adjustment import register_adjustment_routes
-# 全模块单据 Excel 模板打印路由（PRINT-TEMPLATE-F03 A2，统一 /{prefix}/<id>/print_excel）。
-from routes.doc_print_excel import register_doc_print_excel_routes
-# 系统设置（system_settings）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.system_settings import SystemSettingsActions, register_system_settings_routes
-# 进程级健康检查（healthz）路由注册函数（register-on-app 模式，免认证、不查库）。
-from routes.health import register_health_routes
-# 用户/认证/管理员控制台/操作审计（user_auth）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.user_auth import register_user_auth_routes
-# 报表（report）域路由注册函数（register-on-app 模式，endpoint 名不变，避免 url_for 改动）。
-from routes.report import register_report_routes
-# 原生/移动端 API + 通用数据查询（native_api）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.native_api import register_native_api_routes
+from assembly.catalog import mount_catalog, mount_mobile
+from assembly.orders import mount_sales, mount_operations
+from assembly.assistant import bind_assistant
+from assembly.reporting import mount_reporting
+from assembly.access import mount_access
+from routes.out_order import _out_order_party_label, _out_order_title
+from routes.in_order import _in_order_print_title
+from routes.purchase_order import purchase_order_read_required
 # FIX-2026-10-10：_ai_stock_query_response / _ai_llm_parse_stock_intent 调用
 # _voice_llm_chat，但该函数定义在 routes/native_api.py，app.py 此前未导入，
 # 运行时 NameError → 查库存 500。94aa806 起 LLM 注入链路一直是坏的。
 from routes.native_api import _voice_llm_chat
 
-
-# 导出（export）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.export import register_export_routes
-# 批量导入（batch_import）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.batch_import import register_batch_import_routes
-# 库存查询（stock_query）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.stock_query import register_stock_query_routes
-# 库存预警（inventory_alert）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.inventory_alert import register_inventory_alert_routes
-# 标签打印（label）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.label import register_label_routes
-from routes.print_queue import register_print_queue_routes
-from routes.print_routing import register_print_routing_routes
-# 打印告警（print_alerts）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.print_alerts import PrintAlertActions, register_print_alert_routes
-from routes.print_template_editor import register_print_template_editor_routes
-from routes.print_template_center import register_print_template_center_routes
-# 待办单据（pending_documents）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.pending_documents import register_pending_documents_routes
-# 单位/供应商导入导出（unit_supplier_import）域路由注册函数（register-on-app 模式，endpoint 名不变）。
-from routes.unit_supplier_import import register_unit_supplier_import_routes
 from ai.tools.registry import get_ai_tool_spec
 from ai.schema_meta import get_schema_meta
 from ai.query_tools import AI_QUERY_TOOLS, build_tool_call_prompt, validate_tool_call
@@ -665,131 +577,63 @@ login_manager.login_view = 'login'
 login_manager.login_message = '请先登录后再继续'
 login_manager.login_message_category = 'warning'
 login_manager.session_protection = 'basic'
-app.register_blueprint(ai_bp)
 
-# 阶段1：AI v2 兼容层（使用新 Provider + 工具模块）
-from ai.v2_routes import register_ai_v2_routes
-register_ai_v2_routes(app, decrypt_setting=lambda stored: _secret_decrypt(stored))
-
-# 业务域 Blueprint（试点）：单位域。url_prefix='' 保持原 URL 路径不变。
-app.register_blueprint(unit_bp)
-# AI 反馈域路由：AI-FEEDBACK-LOOP-001 待修清单页（admin 只读，无 LLM）。
-from routes.ai_feedback import ai_feedback_bp
-app.register_blueprint(ai_feedback_bp)
-# 单据 OCR 导出 Excel：FEATURE-2026-10-08-EXCEL（拍照→提取→xlsx 下载）。
-from routes.ai_excel import ai_excel_bp, configure_ocr_excel_actions, OcrExcelActions
-configure_ocr_excel_actions(
-    app,
-    OcrExcelActions(
-        bearer_user=lambda: get_bearer_user(),
-        llm_configured=lambda: _ai_llm_configured(),
-        vision_enabled=lambda: _ai_llm_vision_enabled(),
-        call_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw),
-    ),
+# 操作保留入口的晚绑定语义。模型、角色和开关在请求期间解析。
+_route_models = ModelCalls(
+    configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
+    chat=lambda *a, **kw: _ai_call_llm_chat(*a, **kw),
+    vision_enabled=lambda *a, **kw: _ai_llm_vision_enabled(*a, **kw),
+    call_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw),
+    intent=lambda *a, **kw: _ai_call_llm_intent(*a, **kw),
+    model=lambda *a, **kw: _ai_llm_model(*a, **kw),
+    endpoint=lambda *a, **kw: _ai_llm_endpoint(*a, **kw),
 )
-app.register_blueprint(ai_excel_bp)
-# FEATURE-2026-10-08-EXCEL：App 原生端走 Bearer Token（无 CSRF token），
-# 豁免导出接口的 CSRF 检查；权限由 _web_or_api_role_required 独立校验。
-csrf.exempt(app.view_functions['ai_excel.api_document_ocr_excel'])
-# 供应商域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_supplier_routes(app)
-# 进程级健康检查：/healthz 免认证探活端点（F1.4），注册于最前，业务路由加载失败不影响其语义。
-register_health_routes(app)
-# 物料分类域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_category_routes(app)
-# 员工域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_employee_routes(app)
-# 物料域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_material_routes(
+mount_blueprints(
+    app,
+    csrf=csrf,
+    decrypt_setting=lambda stored: _secret_decrypt(stored),
+    bearer_user=lambda: get_bearer_user(),
+    models=_route_models,
+)
+mount_catalog(
     app,
     MAX_REASONABLE_PRICE=MAX_REASONABLE_PRICE,
     MAX_REASONABLE_STOCK=MAX_REASONABLE_STOCK,
-    _save_material_image_from_url=lambda *a, **kw: _save_material_image_from_url(*a, **kw),
-    _search_material_images_online=lambda *a, **kw: _search_material_images_online(*a, **kw),
-    # Route registration takes an operation reference; index work belongs to confirmed merge.
     ensure_material_dedupe_unique_index=ensure_material_dedupe_unique_index,
+    save_material_image_from_url=lambda *a, **kw: _save_material_image_from_url(*a, **kw),
+    search_material_images_online=lambda *a, **kw: _search_material_images_online(*a, **kw),
     find_material_dedupe_conflicts=lambda *a, **kw: find_material_dedupe_conflicts(*a, **kw),
     merge_material_duplicates=lambda *a, **kw: merge_material_duplicates(*a, **kw),
-)
-# 客户域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_customer_routes(app)
-# 仓库域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_warehouse_routes(app)
-# 部门域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_department_routes(app)
-# 合同域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_contract_routes(app)
-# 备份域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_backup_routes(
-    app,
     format_file_size=lambda size: format_file_size(size),
     create_sqlite_online_backup=lambda source, dest: create_sqlite_online_backup(source, dest),
 )
-# 审批中心域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_approval_routes(app)
-# 手机端扫码域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_mobile_routes(
+mount_mobile(
     app,
-    _ai_call_llm_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw),
-    _ai_llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
-    _ai_llm_vision_enabled=lambda *a, **kw: _ai_llm_vision_enabled(*a, **kw),
-    _asr_call_tokenhub=lambda *a, **kw: _asr_call_tokenhub(*a, **kw),
+    csrf=csrf,
+    models=_route_models,
+    asr_call_tokenhub=lambda *a, **kw: _asr_call_tokenhub(*a, **kw),
     get_android_apk_paths=lambda: ANDROID_APK_PATHS,
     get_mobile_scan_modes=lambda: MOBILE_SCAN_MODES,
-)
-
-# 这些端点接受不携带 CSRF 的 Bearer 请求，双通道鉴权会另行验证网页会话的 CSRF。
-for _endpoint in (
-    'mobile_scan_submit', 'mobile_check_scan_void', 'mobile_scan_batch_draft',
-    'mobile_scan_draft_confirm', 'mobile_recognize_material', 'mobile_asr',
-    'mobile_material_archive_upload', 'mobile_material_archive_delete_image',
-):
-    csrf.exempt(app.view_functions[_endpoint])
-# 微信分享域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_wechat_share_routes(
-    app,
-    _wechat_share_helper_url_allowed=lambda url: _wechat_share_helper_url_allowed(url),
-    _wechat_share_get_helper_health=lambda *a, **kw: _wechat_share_get_helper_health(*a, **kw),
-    _wechat_share_output_dir=lambda *a, **kw: _wechat_share_output_dir(*a, **kw),
-    _wechat_share_send_image=lambda *a, **kw: _wechat_share_send_image(*a, **kw),
-    _wechat_share_send_wecom=lambda *a, **kw: _wechat_share_send_wecom(*a, **kw),
+    wechat_share_helper_url_allowed=lambda url: _wechat_share_helper_url_allowed(url),
+    wechat_share_get_helper_health=lambda *a, **kw: _wechat_share_get_helper_health(*a, **kw),
+    wechat_share_output_dir=lambda *a, **kw: _wechat_share_output_dir(*a, **kw),
+    wechat_share_send_image=lambda *a, **kw: _wechat_share_send_image(*a, **kw),
+    wechat_share_send_wecom=lambda *a, **kw: _wechat_share_send_wecom(*a, **kw),
     format_file_size=lambda *a, **kw: format_file_size(*a, **kw),
     run_wechat_share_for_today=lambda *a, **kw: run_wechat_share_for_today(*a, **kw),
 )
-# 期初库存域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_opening_stock_routes(app)
-# 标签模板/条码/二维码域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_label_barcode_routes(app)
-# 售后出库域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_after_sale_out_routes(app)
-# 调拨（transfer）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_transfer_routes(app)
-# 销售（sales）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_sales_routes(app)
-register_sales_quote_routes(app)
-register_sales_return_routes(app)
-# 领料出库（requisition）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_requisition_routes(app)
-# 销售出库（out_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-from ai.legacy import AssistantEndpoints
-
-# AI-C01 绑定操作而非策略结果，保留每次请求的实时价格、灰度与身份检查。
-app.extensions['wms_assistant'] = AssistantEndpoints(
+mount_sales(app)
+bind_assistant(
+    app,
+    ai_prices_visible=lambda: _ai_report_prices_visible(),
+    ai_rollout_allowed=lambda capability, role, uid: _ai_capability_allowed_by_rollout(capability, role, uid),
+    ai_can_query=lambda capability: _ai_capability_allowed(capability),
+    ai_inventory_page=lambda *args, **kw: _sql_paged_inventory_analysis_report(*args, **kw),
+    ai_consumption=lambda *args, **kw: _ai_analysis_consumption_trend(*args, **kw),
+    ai_setting_int=lambda key, default: get_system_setting_int(key, default),
     check_draft=lambda message, context: _ai_draft_check_response(message, context),
     assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload),
     stream=lambda payload: _ai_handle_chat_stream_request(payload),
-)
-app.extensions['wms_ai_prices_visible'] = lambda: _ai_report_prices_visible()
-app.extensions['wms_ai_rollout_allowed'] = lambda capability, role, uid: _ai_capability_allowed_by_rollout(
-    capability, role, uid,
-)
-from ai.read_answers import ReadAnswers
-
-app.extensions['wms_ai_can_query'] = lambda capability: _ai_capability_allowed(capability)
-app.extensions['wms_ai_inventory_page'] = lambda *args, **kw: _sql_paged_inventory_analysis_report(*args, **kw)
-app.extensions['wms_ai_consumption'] = lambda *args, **kw: _ai_analysis_consumption_trend(*args, **kw)
-app.extensions['wms_ai_setting_int'] = lambda key, default: get_system_setting_int(key, default)
-app.extensions['wms_read_answers'] = ReadAnswers(
     knowledge=lambda message, context: _ai_knowledge_response(message, context),
     intent=lambda message, payload, context: _ai_execute_intent(message, payload, context),
     today=lambda: _ai_today_summary(),
@@ -801,99 +645,31 @@ app.extensions['wms_read_answers'] = ReadAnswers(
     navigation=lambda message, context: _ai_page_navigation_response(message, context),
     analysis=lambda message, context: _ai_stage4_deep_analysis_response(message, context),
 )
-app.extensions['wms_order_ai_configured'] = lambda: _ai_llm_configured()
-app.extensions['wms_order_ai_chat'] = lambda prompt: _ai_call_llm_chat(prompt)
-register_out_order_routes(app)
-# 采购入库（in_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-app.extensions['wms_share_completed_receipt'] = lambda *a, **kw: _async_wechat_share_on_complete(*a, **kw)
-register_in_order_routes(
+mount_operations(
     app,
-    _ai_call_llm_chat=lambda *a, **kw: _ai_call_llm_chat(*a, **kw),
-    _ai_llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
+    models=_route_models,
+    share_completed_receipt=lambda *a, **kw: _async_wechat_share_on_complete(*a, **kw),
 )
-# AI-WMS-FILTER-001: universal keyword-match option source
-register_options_routes(app)
-# 委外（subcontract）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_subcontract_routes(app)
-# 物料清单（bom）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_bom_routes(app)
-# 生产工单（work_order）域路由：register-on-app 模式，在此注册。
-register_work_order_routes(app)
-# 轻 MRP（mrp）域路由：register-on-app 模式，在此注册。
-register_mrp_routes(app)
-# 盘点（check）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_check_routes(app)
-# 采购订单（purchase_order）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_purchase_order_routes(app)
-# 采购申请（purchase_request）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_purchase_request_routes(app)
-# 库存调整（adjustment）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_adjustment_routes(app)
-# 全模块单据 Excel 模板打印路由：/check|transfer|requisition|purchase_order|sales|
-# adjustment|subcontract(_issue|_receive)|after_sale_out/<id>/print_excel + 模板列表 JSON。
-register_doc_print_excel_routes(app)
-# 系统设置（system_settings）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_system_settings_routes(
+mount_reporting(
     app,
-    actions=SystemSettingsActions(
-        definitions=lambda: SYSTEM_SETTING_DEFINITIONS,
-        encrypt=lambda value: _secret_encrypt(value),
-        encryption_error=lambda: SecretEncryptionError,
-        llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
-        llm_endpoint=lambda *a, **kw: _ai_llm_endpoint(*a, **kw),
-        llm_model=lambda *a, **kw: _ai_llm_model(*a, **kw),
-        llm_test_vision=lambda *a, **kw: _ai_test_llm_vision(*a, **kw),
-        llm_call_intent=lambda *a, **kw: _ai_call_llm_intent(*a, **kw),
-        init_confirm_phrase=lambda: INIT_CONFIRM_PHRASE,
-        init_business_data=lambda *a, **kw: _init_business_data_keep_users_and_settings(*a, **kw),
-    ),
-)
-# 报表（report）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_report_routes(
-    app,
-    _ai_call_llm_chat=lambda *a, **kw: _ai_call_llm_chat(*a, **kw),
-    _ai_llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
-    _build_report_excel_download=lambda *a, **kw: _build_report_excel_download(*a, **kw),
-    _build_report_filters=lambda *a, **kw: _build_report_filters(*a, **kw),
-    _build_report_payload=lambda *a, **kw: _build_report_payload(*a, **kw),
-    _collect_report_export_rows=lambda *a, **kw: _collect_report_export_rows(*a, **kw),
-    _serialize_excel_value=lambda *a, **kw: _serialize_excel_value(*a, **kw),
+    models=_route_models,
+    build_report_excel_download=lambda *a, **kw: _build_report_excel_download(*a, **kw),
+    build_report_filters=lambda *a, **kw: _build_report_filters(*a, **kw),
+    build_report_payload=lambda *a, **kw: _build_report_payload(*a, **kw),
+    collect_report_export_rows=lambda *a, **kw: _collect_report_export_rows(*a, **kw),
+    serialize_excel_value=lambda *a, **kw: _serialize_excel_value(*a, **kw),
     build_report_dashboard_context=lambda *a, **kw: build_report_dashboard_context(*a, **kw),
+    definitions=lambda: SYSTEM_SETTING_DEFINITIONS,
+    encrypt=lambda value: _secret_encrypt(value),
+    encryption_error=lambda: SecretEncryptionError,
+    llm_test_vision=lambda *a, **kw: _ai_test_llm_vision(*a, **kw),
+    init_confirm_phrase=lambda: INIT_CONFIRM_PHRASE,
+    init_business_data=lambda *a, **kw: _init_business_data_keep_users_and_settings(*a, **kw),
+    share_config=lambda: _wechat_share_default_config(),
+    share_image=lambda *a, **kw: _wechat_share_send_image(*a, **kw),
+    share_font=lambda *a, **kw: _share_image_font(*a, **kw),
+    share_output_dir=lambda: _wechat_share_output_dir(),
 )
-# 导出（export）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_export_routes(app)
-# 批量导入（batch_import）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_batch_import_routes(app)
-# 库存查询（stock_query）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_stock_query_routes(app)
-# 库存预警（inventory_alert）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_inventory_alert_routes(app)
-# 标签打印（label）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_label_routes(app)
-register_print_queue_routes(app)
-register_print_routing_routes(app)
-# 打印告警（print_alerts）域路由：PRINT-ROUTING-F01-P7，失败/滞留/离线告警与列表页。
-register_print_alert_routes(
-    app,
-    actions=PrintAlertActions(
-        share_config=lambda: _wechat_share_default_config(),
-        share_image=lambda *a, **kw: _wechat_share_send_image(*a, **kw),
-        share_font=lambda *a, **kw: _share_image_font(*a, **kw),
-        share_output_dir=lambda: _wechat_share_output_dir(),
-    ),
-)
-register_print_template_editor_routes(
-    app,
-    build_report_payload=lambda *a, **kw: _build_report_payload(*a, **kw),
-)
-register_print_template_center_routes(
-    app,
-    build_report_payload=lambda *a, **kw: _build_report_payload(*a, **kw),
-)
-# 待办单据（pending_documents）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_pending_documents_routes(app)
-# 单位/供应商导入导出（unit_supplier_import）域路由：register-on-app 模式，在此注册，endpoint 名与 app.py 原实现一致。
-register_unit_supplier_import_routes(app)
 
 
 # 备份与微信分享路由共用该展示函数，沿用启动时注册的延迟回调。
@@ -1788,38 +1564,24 @@ mobile_api_idempotent = _bind_mobile_idempotency(
     lambda user, capability, *, drafts: _native_api._mobile_capability_allowed(user, capability, drafts=drafts),
 )
 
-# 用户/认证/管理员控制台/操作审计（user_auth）域路由：register-on-app 模式，在此注册，
-# endpoint 名与 app.py 原实现一致。依赖 role_required 装饰器，须在其定义之后注册。
-register_user_auth_routes(
+# 认证装饰器和移动端幂等服务就绪后注册。
+_native_bindings = mount_access(
     app,
-    login_ip_rate_limit_per_minute=lambda: LOGIN_IP_RATE_LIMIT_PER_MINUTE,
-    add_login_log=lambda *a, **kw: add_login_log(*a, **kw),
+    login_limit=lambda: LOGIN_IP_RATE_LIMIT_PER_MINUTE,
+    login_log=lambda *a, **kw: add_login_log(*a, **kw),
     validate_password_strength=lambda *a, **kw: validate_password_strength(*a, **kw),
-)
-# 原生/移动端 API + 通用数据查询（native_api）域路由：register-on-app 模式，在此注册，
-# endpoint 名与 app.py 原实现一致。依赖 api_role_required / mobile_api_idempotent /
-# web_or_api_required 装饰器，须在其定义之后注册。
-from routes.outbound_qr_confirm import register_outbound_qr_confirm_routes
-from services.native_api_bindings import NativeApiBindings
-from services.outbound_qr_confirm import register_outbound_qr_system_settings
-
-_native_bindings = NativeApiBindings(
     ledger_row_limit=lambda: LEDGER_ROW_LIMIT,
-    login_ip_rate_limit_per_minute=lambda: LOGIN_IP_RATE_LIMIT_PER_MINUTE,
     mobile_api_page_size_default=lambda: MOBILE_API_PAGE_SIZE_DEFAULT,
     mobile_api_page_size_max=lambda: MOBILE_API_PAGE_SIZE_MAX,
     stock_compare_epsilon=lambda: STOCK_COMPARE_EPSILON,
     ai_allowed_user_ids=lambda *a, **kw: _ai_allowed_user_ids(*a, **kw),
-    ai_call_llm_intent=lambda *a, **kw: _ai_call_llm_intent(*a, **kw),
+    models=_route_models,
     ai_execute_intent=lambda *a, **kw: _ai_execute_intent(*a, **kw),
     ai_feature_enabled=lambda *a, **kw: _ai_feature_enabled(*a, **kw),
     ai_global_enabled=lambda *a, **kw: _ai_global_enabled(*a, **kw),
     ai_handle_warehouse_assistant_request=lambda *a, **kw: _ai_handle_warehouse_assistant_request(*a, **kw),
     ai_high_risk_denied_response=lambda *a, **kw: _ai_high_risk_denied_response(*a, **kw),
-    ai_llm_configured=lambda *a, **kw: _ai_llm_configured(*a, **kw),
-    ai_llm_endpoint=lambda *a, **kw: _ai_llm_endpoint(*a, **kw),
     ai_llm_headers=lambda *a, **kw: _ai_llm_headers(*a, **kw),
-    ai_llm_model=lambda: _ai_llm_model(purpose='text'),
     ai_llm_timeout_seconds=lambda *a, **kw: _ai_llm_timeout_seconds(*a, **kw),
     ai_material_alias_key=lambda *a, **kw: _ai_material_alias_key(*a, **kw),
     ai_material_match_one=lambda *a, **kw: _ai_material_match_one(*a, **kw),
@@ -1829,7 +1591,6 @@ _native_bindings = NativeApiBindings(
     collect_ledger_rows=lambda *a, **kw: _collect_ledger_rows(*a, **kw),
     ledger_out_order_labels=lambda *a, **kw: _ledger_out_order_labels(*a, **kw),
     mobile_paginate=lambda *a, **kw: _mobile_paginate(*a, **kw),
-    add_login_log=lambda *a, **kw: add_login_log(*a, **kw),
     api_role_required=api_role_required,
     csrf=csrf,
     get_bearer_user=lambda *a, **kw: get_bearer_user(*a, **kw),
@@ -1840,9 +1601,6 @@ _native_bindings = NativeApiBindings(
     web_or_api_required=web_or_api_required,
     web_or_api_role_required=web_or_api_role_required,
 )
-register_native_api_routes(app, bindings=_native_bindings)
-register_outbound_qr_system_settings()
-register_outbound_qr_confirm_routes(app, bindings=_native_bindings)
 
 # ==================== Operation ====================
 # log_operation 已抽离至零 app 依赖底座 app/core/audit.py 并在上方重导出。
@@ -2418,7 +2176,7 @@ from ai.model_usage import _ai_note_usage, _ai_llm_url_is_plaintext_remote
 
 from ai.text_models import _AI_OUTPUT_LIMIT_NOTE, _bind_text_models
 from ai.vision_models import _bind_vision_models
-from ai.speech_recognition import _bind_asr, _bind_asr_endpoint
+from assembly.assistant import bind_speech
 
 _ai_call_llm_intent, _ai_call_llm_chat = _bind_text_models(
     _model_gateway, logger=app.logger,
@@ -2426,14 +2184,12 @@ _ai_call_llm_intent, _ai_call_llm_chat = _bind_text_models(
     record_chat_run=_ai_idempotency.record_chat_run,
 )
 _ai_call_llm_vision, _ai_test_llm_vision = _bind_vision_models(_model_gateway, logger=app.logger)
-_asr_tokenhub_endpoint = _bind_asr_endpoint(
-    config=app.config,
-    get_system_setting=lambda *a, **kw: get_system_setting(*a, **kw),
+_asr_tokenhub_endpoint, _asr_call_tokenhub = bind_speech(
+    app,
+    gateway=_model_gateway,
+    get_setting=lambda *a, **kw: get_system_setting(*a, **kw),
+    current_endpoint=lambda: _asr_tokenhub_endpoint(),
 )
-_asr_call_tokenhub = _bind_asr(
-    _model_gateway, logger=app.logger, _asr_tokenhub_endpoint=lambda: _asr_tokenhub_endpoint(),
-)
-app.extensions['wms_asr_endpoint'] = _asr_tokenhub_endpoint
 
 from ai.documents.assistant_images import _ai_vision_try_create_draft
 
@@ -2705,8 +2461,6 @@ from ai.analysis.replenishment import (
 
 from ai.documents.purchase_prompts import _ai_create_purchase_request_draft_response
 
-app.extensions['wms_extracted_draft'] = _ai_create_draft_from_extracted
-
 from ai.analysis.consumption import (
     _ai_warehouse_txn_filter,
     _ai_net_consumption_by_material,
@@ -2740,9 +2494,14 @@ from ai.analysis.replenishment_answers import AI_SUGGESTION_CONFIDENCE_REVIEW_TH
 
 from ai.analysis.replenishment_answers import _ai_smart_replenishment_report
 
-app.extensions['wms_replenishment_threshold'] = lambda: AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD
-app.extensions['wms_replenishment_prices'] = lambda: price_dimension_enabled()
-app.extensions['wms_replenishment_out'] = lambda days: _ai_replenishment_out_qty_by_material(days)
+from assembly.assistant import bind_replenishment
+bind_replenishment(
+    app,
+    create_draft=_ai_create_draft_from_extracted,
+    replenishment_threshold=lambda: AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD,
+    replenishment_prices=lambda: price_dimension_enabled(),
+    replenishment_out=lambda days: _ai_replenishment_out_qty_by_material(days),
+)
 
 
 from ai.analysis.replenishment_answers import _ai_replenishment_planning_response
@@ -2774,12 +2533,11 @@ from ai.analysis.admin_answers import (
 )
 
 from ai.analysis.suggestions import _ai_product_suggestion_response
-from ai.ops.assistant_status import AssistantStatus
+from assembly.assistant import bind_status
 
-app.extensions['wms_assistant_status'] = AssistantStatus(
-    configured=lambda: _ai_llm_configured(),
-    vision_enabled=lambda: _ai_llm_vision_enabled(),
-    model=lambda **kw: _ai_llm_model(**kw),
+bind_status(
+    app,
+    models=_route_models,
     local_only=lambda: _ai_degrade_local_only(),
     backups=lambda: _ai_registered_backup_files(),
     skills=lambda: AI_LOCAL_SKILLS,
@@ -2833,13 +2591,14 @@ _ai_fast_route_response = _query_router._ai_fast_route_response
 _ai_tool_call_dispatch_response = _query_router._ai_tool_call_dispatch_response
 
 
-from ai.insights import InsightHandlers, _ai_warehouse_insights_response
+from ai.insights import _ai_warehouse_insights_response
+from assembly.assistant import bind_insights
 
-app.extensions['wms_insight_handlers'] = InsightHandlers(
+bind_insights(
+    app,
     fast_route=lambda message, context: _ai_fast_route_response(message, context),
     tool_call=lambda message, context: _ai_tool_call_dispatch_response(message, context),
-    flow=_query_router.flow,
-    stock=_query_router.stock,
+    router=_query_router,
 )
 
 from ai.insights import _ai_purchase_insights_response
@@ -3168,10 +2927,11 @@ from services.order_anomalies import _check_in_order_anomalies, _check_out_order
 
 
 
-from routes.material_lookup import MATERIAL_SEARCH_API_LIMIT, register_material_lookup_routes
-register_material_lookup_routes(
-    app, web_or_api_required=web_or_api_required, build_material_locations_map=build_material_locations_map,
-    api_material_payload=api_material_payload, validate_inventory_warehouse=validate_inventory_warehouse,
+from routes.material_lookup import MATERIAL_SEARCH_API_LIMIT
+from assembly.lookups import mount_material_lookup
+mount_material_lookup(
+    app,
+    web_or_api_required=web_or_api_required,
 )
 
 
@@ -3357,17 +3117,8 @@ from services.inventory_checks import (
 
 
 
-register_project_bom_operations(
-    app,
-    generate_order_no=generate_order_no,
-    validate_inventory_warehouse=validate_inventory_warehouse,
-)
-register_purchase_order_lookup_routes(
-    app,
-    purchase_order_read_required=purchase_order_read_required,
-    build_purchase_order_todo_summary=build_purchase_order_todo_summary,
-    purchase_order_status_label=purchase_order_status_label,
-)
+from assembly.lookups import mount_procurement
+mount_procurement(app)
 
 # ==================== Report ====================
 
@@ -3411,11 +3162,8 @@ from services.report_request import (
 )
 
 
-from routes.document_navigation import register_document_navigation_routes
-register_document_navigation_routes(
-    app, modules=DOCUMENT_NAVIGATION_MODULES, serialize_item=_serialize_document_nav_item,
-    matches=_document_nav_matches, legacy_scan_type=OUT_LEGACY_SCAN_BUSINESS_TYPE,
-)
+from assembly.lookups import mount_navigation
+mount_navigation(app)
 
 from services.out_detail_report import (
     OUT_NON_REQUISITION_BUSINESS_TYPES,
@@ -4028,14 +3776,11 @@ def _build_report_payload(report_type, filters):
 
 
 # ===== AI-R13 Agent 预算/并发/熔断/确认/重试 与 AI-R14 数据保留清理 API 端点 =====
-# 卡片 9B（第 2 批）：12 条 AI 安全护栏与数据保留管理路由及 _ai_data_retention_config 已迁出至
-# 零 app 依赖模块 app/routes/ai_ops_controls.py；此处保留辅助别名与动态回调注册。
-from routes.ai_ops_controls import (  # noqa: E402
-    _ai_data_retention_config,
-    register_ai_ops_control_routes,
-)
+# 保留历史配置别名。运维路由每次请求重新读取时间和策略。
+from routes.ai_ops_controls import _ai_data_retention_config
+from assembly.governance import mount_controls
 
-register_ai_ops_control_routes(
+mount_controls(
     app,
     get_datetime=lambda: datetime,
     acquire_lock=lambda *a, **kw: _ai_bc_acquire_lock(*a, **kw),
@@ -4053,13 +3798,6 @@ register_ai_ops_control_routes(
     retention_config_fn=lambda dry_run=True: _ai_data_retention_config(dry_run=dry_run),
 )
 
-# ===== AI-R15 业务质量指标和版本对比 API 端点 =====
-
-from routes.ai_quality import register_ai_quality_routes
-
-register_ai_quality_routes(app, query_samples=_ai_bq_query_samples,
-                           acceptance_counts=_ai_r17_acceptance_counts)
-
 
 
 # ===== AI-R17-F01 真实仅指定用户与一键回滚闭环 & AI-R17-F02 上线验收证据包 端点 =====
@@ -4069,23 +3807,14 @@ from routes.ai_rollout_acceptance import (  # noqa: E402
     _ai_r17f01_apply_snapshot,
     _ai_r17f01_record_event,
     _ai_r17f01_take_snapshot as _route_ai_r17f01_take_snapshot,
-    register_ai_rollout_acceptance_routes,
 )
 
 
-from ai.ops.page_access import _bind_rollout_snapshot
+from assembly.governance import mount_acceptance
 
-_ai_r17f01_take_snapshot = _bind_rollout_snapshot(
-    _route_ai_r17f01_take_snapshot,
-    mode=lambda: _ai_rollout_mode(),
-    allowed_users=lambda: _ai_allowed_user_ids(),
-    enabled=lambda: _ai_global_enabled(),
-    fallback=lambda: _ai_force_fallback(),
-)
-
-
-register_ai_rollout_acceptance_routes(
+_ai_r17f01_take_snapshot = mount_acceptance(
     app,
+    snapshot_source=_route_ai_r17f01_take_snapshot,
     get_datetime=lambda: datetime,
     get_daily_snapshot_model=lambda: AIAcceptanceDailySnapshot,
     get_rollout_mode=lambda: _ai_rollout_mode(),
@@ -4307,193 +4036,55 @@ app.jinja_env.globals.update(document_terms=document_terms, line_terms=line_term
 app.jinja_env.globals['document_row_revision'] = _document_row_revision
 
 # 业务路由在公共服务初始化后统一装配，不再从路由模块反向导入 app。
-from routes.home_dashboard import register_home_dashboard_routes
-register_home_dashboard_routes(
+from assembly.dashboard import mount_dashboard
+from assembly.documents import mount_document_jobs, mount_sharing, mount_ocr
+from assembly.workbenches import mount_workbenches
+
+mount_dashboard(
     app,
-    _alert_filter_warehouse=_alert_filter_warehouse,
-    _material_low_stock_filter=_material_low_stock_filter,
     build_purchase_order_todo_summary=lambda *args, **kwargs: build_purchase_order_todo_summary(*args, **kwargs),
     inventory_alert_enabled=lambda *args, **kwargs: inventory_alert_enabled(*args, **kwargs),
-)
-
-from routes.subcontract_quick import register_subcontract_quick_routes
-register_subcontract_quick_routes(
-    app,
     generate_order_no=lambda *args, **kwargs: generate_order_no(*args, **kwargs),
-    validate_inventory_warehouse=validate_inventory_warehouse,
-)
-
-from routes.ai_overview import register_ai_overview_routes
-register_ai_overview_routes(
-    app,
-    _ai_ops_metrics=_ai_ops_metrics,
-    _ai_prelaunch_checks=_ai_prelaunch_checks,
-)
-
-from routes.ai_inventory_reports import register_ai_inventory_reports_routes
-register_ai_inventory_reports_routes(
-    app,
-    _ai_call_llm_chat=lambda *args, **kwargs: _ai_call_llm_chat(*args, **kwargs),
-    _ai_capability_allowed=lambda *args, **kwargs: _ai_capability_allowed(*args, **kwargs),
-    _ai_inventory_health_report=_ai_inventory_health_report,
-    _ai_permission_denied_text=_ai_permission_denied_text,
-    _ai_replenishment_report=_ai_replenishment_report,
-    _ai_report_page=_ai_report_page,
-    _ai_smart_replenishment_report=_ai_smart_replenishment_report,
-    _resolve_optional_ai_warehouse=_resolve_optional_ai_warehouse,
+    models=_route_models,
+    ai_capability_allowed=lambda *args, **kwargs: _ai_capability_allowed(*args, **kwargs),
+    ai_inventory_health_report=_ai_inventory_health_report,
+    ai_replenishment_report=_ai_replenishment_report,
     price_dimension_enabled=lambda *args, **kwargs: price_dimension_enabled(*args, **kwargs),
 )
-
-from routes.ai_agent_tasks import register_ai_agent_tasks_routes
-register_ai_agent_tasks_routes(
+mount_document_jobs(
     app,
-    _ai_agent_task_query=_ai_agent_task_query,
-    _ai_capability_allowed=lambda *args, **kwargs: _ai_capability_allowed(*args, **kwargs),
-    _ai_run_purchase_followup_agent=_ai_run_purchase_followup_agent,
-    _ai_run_sales_followup_agent=_ai_run_sales_followup_agent,
-    _ai_run_warehouse_patrol_agent=_ai_run_warehouse_patrol_agent,
+    ai_call_llm_document_extract=lambda *args, **kwargs: _ai_call_llm_document_extract(*args, **kwargs),
+    ai_create_draft_from_extracted=_ai_create_draft_from_extracted,
+    ai_document_confirm_allowed=_ai_document_confirm_allowed,
+    models=_route_models,
+    ai_record_document_attempt=_ai_record_document_attempt,
+    ai_create_confirmed_document_draft=_ai_create_confirmed_document_draft,
+    ai_draft_idempotency=_ai_draft_idempotency,
 )
-
-from routes.ai_document_jobs import register_ai_document_jobs_routes
-register_ai_document_jobs_routes(
+mount_sharing(
     app,
-    _ai_call_llm_document_extract=lambda *args, **kwargs: _ai_call_llm_document_extract(*args, **kwargs),
-    _ai_create_draft_from_extracted=_ai_create_draft_from_extracted,
-    _ai_document_confirm_allowed=_ai_document_confirm_allowed,
-    _ai_document_job_confirmation_payload=_ai_document_job_confirmation_payload,
-    _ai_document_job_url=_ai_document_job_url,
-    _ai_extract_document_from_text=_ai_extract_document_from_text,
-    _ai_llm_configured=lambda *args, **kwargs: _ai_llm_configured(*args, **kwargs),
-    _ai_match_extracted_items=_ai_match_extracted_items,
-    _ai_record_document_attempt=_ai_record_document_attempt,
-    _ai_update_document_job=_ai_update_document_job,
-)
-
-from routes.ai_material_aliases import register_ai_material_aliases_routes
-register_ai_material_aliases_routes(
-    app,
-    _ai_learn_material_alias=_ai_learn_material_alias,
-    _clean_int=_clean_int,
-)
-
-from routes.ai_document_confirmation import register_ai_document_confirmation_routes
-register_ai_document_confirmation_routes(
-    app,
-    _ai_confirmation_material_candidates=_ai_confirmation_material_candidates,
-    _ai_create_confirmed_document_draft=_ai_create_confirmed_document_draft,
-    _ai_document_confirm_allowed=_ai_document_confirm_allowed,
-    _ai_draft_idempotency=_ai_draft_idempotency,
-    _ai_draft_url_if_exists=_ai_draft_url_if_exists,
-    _ai_find_same_content_draft=_ai_find_same_content_draft,
-    _ai_mark_document_job_draft_created=_ai_mark_document_job_draft_created,
-    _ai_prepare_new_material_suggestions=_ai_prepare_new_material_suggestions,
-    _ai_save_field_confirmations_from_form=_ai_save_field_confirmations_from_form,
-    _ai_update_document_job=_ai_update_document_job,
-    _clean_int=_clean_int,
-)
-
-from routes.document_share import register_document_share_routes
-register_document_share_routes(
-    app,
-    _build_order_share_image=lambda *args, **kwargs: _build_order_share_image(*args, **kwargs),
-    _build_order_share_pdf=_build_order_share_pdf,
-    _load_share_order=_load_share_order,
-)
-
-from routes.wechat_helper_api import register_wechat_helper_api_routes
-register_wechat_helper_api_routes(
-    app,
-    _wechat_helper_authorized=_wechat_helper_authorized,
-    _wechat_helper_task_payload=_wechat_helper_task_payload,
-    _wechat_share_output_dir=lambda *args, **kwargs: _wechat_share_output_dir(*args, **kwargs),
+    build_order_share_image=lambda *args, **kwargs: _build_order_share_image(*args, **kwargs),
+    build_order_share_pdf=_build_order_share_pdf,
+    wechat_helper_authorized=_wechat_helper_authorized,
+    wechat_share_output_dir=lambda *args, **kwargs: _wechat_share_output_dir(*args, **kwargs),
     csrf=csrf,
 )
-
-from routes.ai_document_ocr import register_ai_document_ocr_routes
-register_ai_document_ocr_routes(
+mount_ocr(
     app,
-    _ai_call_llm_vision=lambda *args, **kwargs: _ai_call_llm_vision(*args, **kwargs),
-    _ai_confirmation_action=_ai_confirmation_action,
-    _ai_dc_query_existing_drafts=_ai_dc_query_existing_drafts,
-    _ai_force_fallback=_ai_force_fallback,
-    _ai_llm_configured=lambda *args, **kwargs: _ai_llm_configured(*args, **kwargs),
-    _ai_llm_model=lambda *args, **kwargs: _ai_llm_model(*args, **kwargs),
-    _ai_llm_vision_enabled=lambda *args, **kwargs: _ai_llm_vision_enabled(*args, **kwargs),
-    _ai_match_extracted_items=_ai_match_extracted_items,
-    _ai_material_query=_ai_material_query,
-    _ai_mg_query_aliases=_ai_mg_query_aliases,
-    _ai_mg_query_materials_by_codes=_ai_mg_query_materials_by_codes,
-    _ai_mg_query_materials_by_name=_ai_mg_query_materials_by_name,
-    _ai_query_open_purchase_orders_for_delivery=_ai_query_open_purchase_orders_for_delivery,
-    _ai_query_purchase_order_by_no=_ai_query_purchase_order_by_no,
-    _ai_record_document_job=_ai_record_document_job,
+    models=_route_models,
+    ai_record_document_job=_ai_record_document_job,
     csrf=csrf,
     web_or_api_role_required=web_or_api_role_required,
 )
-
-from routes.ai_field_feedback import register_ai_field_feedback_routes
-register_ai_field_feedback_routes(
+mount_workbenches(
     app,
-    _ai_ff_query_feedback_records=_ai_ff_query_feedback_records,
-    _ai_ff_save_feedback_record=_ai_ff_save_feedback_record,
-    _ai_llm_configured=lambda *args, **kwargs: _ai_llm_configured(*args, **kwargs),
-    _ai_llm_model=lambda *args, **kwargs: _ai_llm_model(*args, **kwargs),
-    _clean_int=_clean_int,
-)
-
-from routes.ai_workbenches import register_ai_workbenches_routes
-register_ai_workbenches_routes(
-    app,
-    _ai_pf_query_delayed_arrival=_ai_pf_query_delayed_arrival,
-    _ai_pf_query_multi_order_candidates=_ai_pf_query_multi_order_candidates,
-    _ai_pf_query_over_receive=_ai_pf_query_over_receive,
-    _ai_pf_query_pending_arrival=_ai_pf_query_pending_arrival,
-    _ai_pf_query_short_delivery=_ai_pf_query_short_delivery,
-    _ai_pf_query_supplier_followup_list=_ai_pf_query_supplier_followup_list,
-    _ai_pf_query_unlinked_notices=_ai_pf_query_unlinked_notices,
-    _ai_sf_query_customer_followup_list=_ai_sf_query_customer_followup_list,
-    _ai_sf_query_customer_urgency=_ai_sf_query_customer_urgency,
-    _ai_sf_query_merge_candidates=_ai_sf_query_merge_candidates,
-    _ai_sf_query_overdue_shipment=_ai_sf_query_overdue_shipment,
-    _ai_sf_query_partial_stalled=_ai_sf_query_partial_stalled,
-    _ai_sf_query_pending_shipment=_ai_sf_query_pending_shipment,
-    _ai_sf_query_short_stock=_ai_sf_query_short_stock,
-    _ai_ww_query_abnormal_stock=_ai_ww_query_abnormal_stock,
-    _ai_ww_query_documents_pending_confirmation=_ai_ww_query_documents_pending_confirmation,
-    _ai_ww_query_failed_tasks=_ai_ww_query_failed_tasks,
-    _ai_ww_query_inventory_check_pending=_ai_ww_query_inventory_check_pending,
-    _ai_ww_query_today_inbound_pending=_ai_ww_query_today_inbound_pending,
-    _ai_ww_query_today_outbound_pending=_ai_ww_query_today_outbound_pending,
-    _ai_ww_query_unfinished_drafts=_ai_ww_query_unfinished_drafts,
     build_purchase_order_todo_summary=lambda *args, **kwargs: build_purchase_order_todo_summary(*args, **kwargs),
-)
-
-from routes.ai_advice import register_ai_advice_routes
-register_ai_advice_routes(
-    app,
-    _ai_call_llm_chat=lambda *args, **kwargs: _ai_call_llm_chat(*args, **kwargs),
-    _ai_capability_allowed=lambda *args, **kwargs: _ai_capability_allowed(*args, **kwargs),
-    _ai_page_capability_denied_response=_ai_page_capability_denied_response,
-    _ai_sales_committed_qty_by_material=_ai_sales_committed_qty_by_material,
-    _clean_int=_clean_int,
-    _resolve_optional_ai_warehouse=_resolve_optional_ai_warehouse,
-    get_purchase_in_transit_by_material=get_purchase_in_transit_by_material,
+    models=_route_models,
+    ai_capability_allowed=lambda *args, **kwargs: _ai_capability_allowed(*args, **kwargs),
     price_dimension_enabled=lambda *args, **kwargs: price_dimension_enabled(*args, **kwargs),
-)
-
-from routes.sales_order_lookup import register_sales_order_lookup_routes
-register_sales_order_lookup_routes(
-    app,
     STOCK_COMPARE_EPSILON=STOCK_COMPARE_EPSILON,
-    price_dimension_enabled=lambda *args, **kwargs: price_dimension_enabled(*args, **kwargs),
-)
-
-from routes.ai_sales_checks import register_ai_sales_checks_routes
-register_ai_sales_checks_routes(
-    app,
-    _ai_analyze_out_order_anomalies=_ai_analyze_out_order_anomalies,
-    _ai_report_prices_visible=_ai_report_prices_visible,
-    price_dimension_enabled=lambda *args, **kwargs: price_dimension_enabled(*args, **kwargs),
+    ai_analyze_out_order_anomalies=_ai_analyze_out_order_anomalies,
+    ai_report_prices_visible=_ai_report_prices_visible,
 )
 
 
