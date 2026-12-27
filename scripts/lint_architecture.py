@@ -25,6 +25,11 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from . import arch_entry
+else:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import arch_entry
 APP_DIR = ROOT / "app"
 TPL_DIR = APP_DIR / "templates"
 BASELINE_PATH = ROOT / "scripts" / "lint_architecture_baseline.json"
@@ -66,27 +71,8 @@ SHEET_MANAGED_FILES = [
 
 def _module_imports(py: Path):
     """Resolve imports relative to app/, including function-local and package imports."""
-    package = py.relative_to(ROOT).parent.parts
-    tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                yield node.lineno, alias.name, ()
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if node.level:
-                prefix = package[:len(package) - node.level + 1]
-                module = ".".join((*prefix, module)).rstrip(".")
-            names = tuple(a.name for a in node.names)
-            if module == "app" and package[:2] != ("app", "routes"):
-                # Distinguish importing a package from importing application globals.
-                for name in names:
-                    if name in {"routes", "services", "models", "ai", "core"}:
-                        yield node.lineno, "app." + name, ()
-                    else:
-                        yield node.lineno, module, (name,)
-            else:
-                yield node.lineno, module, names
+    tree = ast.parse(py.read_text(encoding="utf-8-sig"), filename=str(py))
+    yield from arch_entry.imports(py.relative_to(ROOT).as_posix(), tree)
 
 
 def _check_dependency_direction() -> Tuple[List[str], List[str], List[str], List[str], List[str]]:
@@ -240,7 +226,7 @@ def _sqlite_listener_bound(tree):
 
 def _check_sqlite_pragma_order() -> List[str]:
     hits: List[str] = []
-    tree = ast.parse((APP_DIR / "app.py").read_text(encoding="utf-8"))
+    tree = ast.parse((APP_DIR / "app.py").read_text(encoding="utf-8-sig"))
     if not _sqlite_connect_order(_function_body(tree, "_set_sqlite_pragma")):
         hits.append("app/app.py:_set_sqlite_pragma: PRAGMA busy_timeout 必须先于 PRAGMA journal_mode=WAL，且须设置同步、外键并关闭游标")
     if not _sqlite_listener_bound(tree):
@@ -311,30 +297,17 @@ def _check_python_size(limits: Dict[str, int]) -> List[str]:
     """Only historical definitions may exceed the default, up to their own recorded size."""
     failures = []
 
-    def check(name, length, threshold):
-        limit = limits.get(name, threshold)
-        if length > limit:
-            failures.append(f"{name} ({length} > {limit})")
-
-    def visit(node, parent):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            name = parent + node.name
-            if not isinstance(node, ast.ClassDef):
-                check(name, node.end_lineno - node.lineno + 1, 400)
-            parent = name + "."
-        for child in ast.iter_child_nodes(node):
-            if hasattr(child, "end_lineno") and child.end_lineno - child.lineno < 400:
-                continue
-            visit(child, parent)
-
     for path in sorted(APP_DIR.rglob("*.py")):
-        source = path.read_text(encoding="utf-8-sig")
-        lines = len(source.splitlines())
-        if lines <= 400:
-            continue
+        source = path.read_bytes().decode("utf-8-sig")
         key = path.relative_to(ROOT).as_posix()
-        check(key, lines, 1000)
-        visit(ast.parse(source, filename=key), key + ":")
+        if len(source.splitlines()) <= 400 and key not in limits:
+            continue
+        tree = ast.parse(source, filename=key)
+        for name, _, length, hard, _ in arch_entry.sizes(key, source, tree):
+            if hard:
+                limit = limits.get(name, hard)
+                if length > limit:
+                    failures.append(f"{name} ({length} > {limit})")
     return failures
 
 

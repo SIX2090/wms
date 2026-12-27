@@ -36,7 +36,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 # 空格等路径转义后导致规则范围判断失败。命令失败时不得静默放行。
 staged_file_list=$(mktemp)
 trap 'rm -f -- "$staged_file_list"' EXIT
-git diff --cached --no-renames --name-only --diff-filter=ACMTU -z > "$staged_file_list"
+git diff --cached --no-renames --name-only --diff-filter=ACDMTU -z > "$staged_file_list"
 STAGED_FILES=()
 while IFS= read -r -d '' staged_file; do
     STAGED_FILES+=("$staged_file")
@@ -45,8 +45,13 @@ rm -f -- "$staged_file_list"
 trap - EXIT
 
 RELEVANT=()
+ARCH_REQUIRED=0
 STAGED_JS=()
 for staged_file in "${STAGED_FILES[@]}"; do
+    case "$staged_file" in
+        app/app.py|scripts/lint_architecture_baseline.json|scripts/arch_entry.py|.githooks/pre-commit|.github/workflows/ci.yml)
+            ARCH_REQUIRED=1 ;;
+    esac
     # A12 扫 tests/；A13 扫 BUG 基线及月度分片。
     case "$staged_file" in
         app/*|scripts/*|tests/*|WMS_BUG_BASELINE.md|docs/ledger/bugs/*)
@@ -57,7 +62,7 @@ for staged_file in "${STAGED_FILES[@]}"; do
     esac
 done
 
-if [ ${#RELEVANT[@]} -eq 0 ]; then
+if [ ${#RELEVANT[@]} -eq 0 ] && [ "$ARCH_REQUIRED" -eq 0 ]; then
     exit 0
 fi
 
@@ -126,6 +131,19 @@ if [ -z "$WMS_PY" ]; then
     echo "[pre-commit] 提示：若 python3 指向 0 字节的 Microsoft Store 别名，请关闭"
     echo "[pre-commit]       「设置 → 应用 → 高级应用设置 → 应用执行别名」中的对应开关"
     exit 1
+fi
+
+# Git may supply a temporary index for a partial commit. Never source the working copy.
+if git cat-file -e HEAD:scripts/arch_entry.py 2>/dev/null; then
+    ARCH_SOURCE=HEAD
+elif [ "$ARCH_REQUIRED" -eq 1 ]; then
+    ARCH_SOURCE=""  # First installation only. The checker still requires HEAD evidence.
+else
+    ARCH_SOURCE=absent
+fi
+if [ "$ARCH_SOURCE" != absent ]; then
+    (set -o pipefail; git cat-file blob "$ARCH_SOURCE:scripts/arch_entry.py" |
+        "$WMS_PY" -I -S -B -X utf8 - --staged)
 fi
 
 echo "[pre-commit] WMS 多规则防 BUG 检查"

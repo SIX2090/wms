@@ -329,6 +329,17 @@ def _load_staged_index(repo_root: Path) -> Tuple[Set[str], Dict[str, Set[int]]]:
             raise RuntimeError("无法读取暂存差异")
         records, per_file = _parse_staged_raw_patch(result.stdout or b"")
         for status, source, target in records:
+            if _STAGED_SCAN_ACTIVE and status == "M" and target == "app/app.py":
+                # Git treats CRLF conversion as all lines added (including old A9 defs).
+                # Only suppress a proven encoding/EOL-only diff, never a rename or copy.
+                prior = subprocess.run(["git", "cat-file", "blob", "HEAD:" + target],
+                                       cwd=str(repo_root), capture_output=True)
+                if prior.returncode:
+                    raise RuntimeError("无法读取 HEAD 入口")
+                old = prior.stdout.decode("utf-8-sig")
+                new = _read_index_text(repo_root, repo_root / target).removeprefix("\ufeff")
+                if old.replace("\r\n", "\n").removesuffix("\n") == new.replace("\r\n", "\n").removesuffix("\n"):
+                    per_file[target] = set()
             if status.startswith("R"):
                 _STAGED_RENAMES[target] = source
                 def ledger(path):
