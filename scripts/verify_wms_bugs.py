@@ -296,6 +296,7 @@ def _assembly_sources(source):
         module = node.module.split('.')[-1]
         body = read_text('app/assembly/' + module + '.py')
         parsed = ast.parse(body)
+        sources[module] = body
         for item in parsed.body:
             if isinstance(item, ast.ImportFrom) and not item.level:
                 imports.update((item.module, a.name) for a in item.names
@@ -318,7 +319,6 @@ def _assembly_sources(source):
             fields = [ast.unparse(n.target) for n in cls.body if isinstance(n, ast.AnnAssign)]
             if fields != [ast.unparse(a) for a in record.args]:
                 raise ValueError(f'Invalid late dependencies: {fn.name}')
-            sources[module] = body
     if stages:
         raise ValueError(f'Unresolved assembly: {sorted(stages)}')
     return sources, imports

@@ -57,8 +57,17 @@ def _helpers(tmp_path, uri):
     namespace['_ensure_builtin_excel_template_file'] = _bind_builtin_excel(app)
     from startup_database import StartupDatabase
     namespace['_resolve_sqlite_db_path'] = StartupDatabase(app)._resolve_sqlite_db_path
+    from assembly.template_api import TemplateInputs
+
+    template = ast.parse((ROOT / 'app/assembly/template_api.py').read_bytes())
+    factory, = [n for n in template.body if isinstance(n, ast.FunctionDef) and n.name == '_assemble_template']
+    binding, = [n for n in APP_TREE.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == factory.name]
+    assert ast.unparse(binding.targets[0]) == ast.unparse(factory.body[-1].value)
+    namespace.update(TemplateInputs=TemplateInputs, _seed_print_templates=MagicMock())
+    namespace['current'] = eval(compile(ast.Expression(binding.value.args[-1]), '<template inputs>', 'eval'), namespace)
     wanted = set(HELPERS)
-    for tree in (APP_TREE, LEGACY_MIGRATE_TREE, *SCHEMA_TREES):
+    for tree in (APP_TREE, factory, LEGACY_MIGRATE_TREE, *SCHEMA_TREES):
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name in wanted:
                 exec(compile(ast.Module(body=[node], type_ignores=[]), '<isolated-migrations>', 'exec'), namespace)

@@ -40,6 +40,12 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
 
     app_src = APP_PY.read_text(encoding='utf-8')
     tree = ast.parse(app_src)
+    exposed = {a.name for n in tree.body if isinstance(n, ast.ImportFrom)
+               and n.module == 'assembly.assistant_api' for a in n.names if not a.asname}
+    assert {'_ai_draft_identity_extra', '_ai_commit_draft_with_idempotency',
+            '_ai_find_completed_draft_by_external_message_id', '_ai_find_same_content_draft'} <= exposed
+    assistant = (APP_DIR / 'assembly/assistant_api.py').read_text(encoding='utf-8')
+    tree.body.extend(ast.parse(assistant).body)
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     key_name = '_ai_draft_identity_extra'
     keys = ast.parse((APP_DIR / 'ai/documents/draft_keys.py').read_bytes())
@@ -52,7 +58,7 @@ def test_aud006_idempotency_cas_and_same_content_choice_contracts_ast():
     )
     commit_tree = ast.parse((APP_DIR / 'ai/documents/draft_commit.py').read_bytes())
     assert '_ai_commit_draft_with_idempotency' in {n.name for n in commit_tree.body if isinstance(n, ast.FunctionDef)}
-    assert 'from ai.documents.draft_commit import _ai_commit_draft_with_idempotency' in app_src
+    assert 'from ai.documents.draft_commit import _ai_commit_draft_with_idempotency' in assistant
     references = ast.parse((APP_DIR / 'ai/documents/draft_references.py').read_bytes())
     for name in (
         '_ai_find_completed_draft_by_external_message_id',

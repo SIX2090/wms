@@ -49,6 +49,12 @@ class OpeningContracts(unittest.TestCase):
             exports = [(node.module, alias.name) for node in entry.body
                        if isinstance(node, ast.ImportFrom) and not node.level
                        for alias in node.names if (alias.asname or alias.name) == name]
+            layer = 'assembly.policy_setup' if module == 'core.settings' else 'assembly.session_setup'
+            self.assertEqual(exports, [(layer, name)])
+            setup = ast.parse((ROOT / (layer.replace('.', '/') + '.py')).read_bytes())
+            exports = [(node.module, alias.name) for node in setup.body
+                       if isinstance(node, ast.ImportFrom) and not node.level
+                       for alias in node.names if (alias.asname or alias.name) == name]
             self.assertEqual(exports, [(module, name)])
             self.assertFalse(any(isinstance(node, ast.FunctionDef) and node.name == name
                                  for node in entry.body))

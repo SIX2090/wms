@@ -32,10 +32,14 @@ def _ops():
         if isinstance(n, ast.FunctionDef) and n.name in (
                 '_set_sqlite_pragma', '_register_sqlite_pragma_listener'):
             exec(compile(ast.Module([n], []), 'app.py', 'exec'), ns)
+    assert any(isinstance(n, ast.ImportFrom) and n.module == 'assembly.storage_api'
+               and any(a.name == '_startup_backup_interval_seconds' and not a.asname for a in n.names)
+               for n in tree.body)
+    storage = ast.parse((APP / 'assembly/storage_api.py').read_bytes())
     assert any(
         isinstance(n, ast.ImportFrom) and n.module == 'sqlite_startup'
         and any(alias.name == '_startup_backup_interval_seconds' and not alias.asname for alias in n.names)
-        for n in tree.body
+        for n in storage.body
     )
     ns['_remove_backup_with_sidecars'] = _load('sqlite_startup')._remove_backup_with_sidecars
     ns['_startup_backup_interval_seconds'] = _load('sqlite_startup')._startup_backup_interval_seconds

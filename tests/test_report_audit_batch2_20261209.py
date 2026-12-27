@@ -124,8 +124,10 @@ def test_get_warehouse_scoped_material_ids():
 
     # 库龄报表的查询随构建函数迁入服务，入口仍须将该实现注册到原报表键。
     app_src = _read_text('app/app.py')
-    assert 'from services.inventory_aging_report import _build_inventory_aging_report' in app_src
-    assert "'inventory_aging': _build_inventory_aging_report" in app_src
+    assert 'from services.inventory_aging_report import _build_inventory_aging_report' in _read_text('app/assembly/operations_api.py')
+    assert "'inventory_aging': _build_inventory_aging_report" in _read_text('app/services/report_registry.py')
+    assert 'REPORT_BUILDERS = _build_report_registry(' in _read_text('app/assembly/report_api.py')
+    assert 'REPORT_BUILDERS' in app_src
     for rel_path in ('app/routes/inventory_alert.py', 'app/routes/native_api.py', 'app/services/inventory_aging_report.py'):
         src = _read_text(rel_path)
         assert 'get_warehouse_scoped_material_ids' in src, f'{rel_path} 未接入统一本仓范围判定服务'
@@ -196,13 +198,22 @@ def test_sort_report_rows():
         ]
         assert 'sort_report_rows' in calls, f'{caller} 未调用 sort_report_rows'
         assert '_sort_rows' not in calls, f'{caller} 仍残留直接调用 _sort_rows'
-    binding, = [node.value for node in app_tree.body if isinstance(node, ast.Assign)
+    stage = ast.parse(_read_text('app/assembly/report_api.py'))
+    factory, = [f for f in stage.body if isinstance(f, ast.FunctionDef) and f.name == '_assemble_report']
+    assigned, = [n for n in app_tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                 and ast.unparse(n.value.func) == factory.name]
+    assert ast.unparse(assigned.targets[0]) == ast.unparse(factory.body[-1].value)
+    assert '_iter_report_export_batches' in [n.id for n in assigned.targets[0].elts]
+    binding, = [node.value for node in factory.body if isinstance(node, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == '_iter_report_export_batches' for t in node.targets)]
     assert binding.func.id == '_bind_export_batches'
     wrapper_names = [
         node.id for node in ast.walk(binding) if isinstance(node, ast.Name)
     ]
-    assert '_iter_report_export_batches_service' in wrapper_names and 'sort_report_rows' in wrapper_names
+    assert '_iter_report_export_batches_service' in wrapper_names
+    assert any(isinstance(n, ast.Attribute) and ast.unparse(n) == 'current().sort_report_rows'
+               for n in ast.walk(binding))
+    assert 'sort_report_rows' in [n.id for n in assigned.value.args[-1].body.args]
 
 
 def test_abc_classes_negative_stock_resilience():
@@ -304,23 +315,25 @@ def test_batch2_templates_dashboard_and_summary_contracts():
     assert "order.department.name if order.department else (order.customer or '未填写领用对象')" in idx_html
 
     app_src = _read_text('app/app.py')
-    assert "from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES" in app_src
+    assert '_assemble_report(' in app_src
+    wiring = _read_text('app/assembly/report_api.py')
+    assert "from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES" in wiring
     request_src = _read_text('app/services/report_request.py')
-    assert 'from services.report_request import' in app_src
-    assert '_build_report_filters as _service_build_report_filters' in app_src
-    assert 'return _service_build_report_filters(' in app_src
+    assert 'from services.report_request import' in wiring
+    assert '_build_report_filters as _service_build_report_filters' in wiring
+    assert 'return current()._service_build_report_filters(' in wiring
     assert "'warehouse_monthly', 'material_movement'" in request_src
     assert "raw_business_type in ('all', 'requisition')" in request_src
     out_src = _read_text('app/services/out_detail_report.py')
-    assert 'from services.out_detail_report import' in app_src
+    assert 'from services.out_detail_report import' in wiring
     assert "if out_business_type and out_business_type not in ('all', 'requisition'):" in out_src
     dashboard_src = _read_text('app/services/report_dashboard.py')
-    assert 'from services.report_dashboard import build_report_dashboard_context' in app_src
+    assert 'from services.report_dashboard import build_report_dashboard_context' in _read_text('app/assembly/operations_api.py')
     assert "abs(_safe_float(quantity)) >= STOCK_COMPARE_EPSILON" in dashboard_src
     assert "'Uncategorized'" not in dashboard_src
-    assert "'Uncategorized'" not in app_src
+    assert "'Uncategorized'" not in app_src and "'Uncategorized'" not in wiring
     summary_src = _read_text('app/services/in_out_summary_report.py')
-    assert 'from services.in_out_summary_report import' in app_src
+    assert 'from services.in_out_summary_report import' in wiring
     assert "'Uncategorized'" not in out_src and "'Uncategorized'" not in summary_src
     for key in (
         'in_quantity_total', 'out_quantity_total', 'net_quantity_total',

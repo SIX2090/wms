@@ -147,6 +147,10 @@ def test_return_quality_summary_hides_opposite_direction_breakdown():
 
 def test_app_passes_return_direction_to_summarize_return_quality_rows():
     entry = ast.parse(APP_PY.read_text(encoding="utf-8"))
+    assert any(isinstance(n, ast.ImportFrom) and n.module == 'assembly.report_api'
+               and any(a.name == '_service_build_return_quality_analysis_report' and not a.asname
+                       for a in n.names) for n in entry.body)
+    entry.body.extend(ast.parse((APP_DIR / 'assembly/report_api.py').read_bytes()).body)
     service = APP_DIR / "services" / "return_quality_report.py"
     report = ast.parse(service.read_text(encoding="utf-8"))
     assert any(

@@ -127,14 +127,22 @@ def test_t5_legacy_is_thin_adapter_static():
     """T5: 静态断言 legacy 是委托适配层（防再膨胀）。"""
     src = (APP_DIR / "app.py").read_text(encoding="utf-8", errors="ignore")
     import ast
-    adapter, = [fn for fn in ast.parse(src).body
+    stage = (APP_DIR / 'assembly/query_api.py').read_text(encoding='utf-8')
+    factory, = [fn for fn in ast.parse(stage).body
+                if isinstance(fn, ast.FunctionDef) and fn.name == '_assemble_query']
+    binding, = [n for n in ast.parse(src).body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == factory.name]
+    assert ast.unparse(binding.targets[0]) == ast.unparse(factory.body[-1].value)
+    assert '_ai_replenishment_report' in [n.id for n in binding.targets[0].elts]
+    adapter, = [fn for fn in factory.body
                 if isinstance(fn, ast.FunctionDef) and fn.name == '_ai_replenishment_report']
-    body = ast.get_source_segment(src, adapter)
+    body = ast.get_source_segment(stage, adapter)
     assert len(adapter.body) == 2 and ast.get_docstring(adapter)
     assert isinstance(adapter.body[-1], ast.Return)
     assert isinstance(adapter.body[-1].value, ast.Call)
-    assert isinstance(adapter.body[-1].value.func, ast.Name)
-    assert adapter.body[-1].value.func.id == '_ai_smart_replenishment_report'
+    assert isinstance(adapter.body[-1].value.func, ast.Attribute)
+    assert ast.unparse(adapter.body[-1].value.func.value) == 'current()'
+    assert adapter.body[-1].value.func.attr == '_ai_smart_replenishment_report'
     assert "_ai_smart_replenishment_report(" in body
     assert "Material.query" not in body
     assert len(body.splitlines()) < 30

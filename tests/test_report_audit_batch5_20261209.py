@@ -282,15 +282,18 @@ def test_batch5_source_and_template_contracts():
     # 4 套补货与 3 套健康度统一复用底层服务，不再在 API 中重写裸 Material.stock > 0 漏缺货
     consumption_src = (ROOT / 'app/ai/analysis/consumption.py').read_text(encoding='utf-8')
     functions = {n.name for n in ast.parse(consumption_src).body if isinstance(n, ast.FunctionDef)}
+    query = (ROOT / 'app/assembly/query_api.py').read_text(encoding='utf-8')
+    exposed = {a.name for n in ast.parse(app_src).body if isinstance(n, ast.ImportFrom)
+               and n.module == 'assembly.query_api' for a in n.names if not a.asname}
     imports = {
-        a.name for n in ast.parse(app_src).body
+        a.name for n in ast.parse(query).body
         if isinstance(n, ast.ImportFrom) and n.module == 'ai.analysis.consumption'
         for a in n.names if (a.asname or a.name) == a.name
     }
     assert {
         '_ai_warehouse_txn_filter', '_ai_net_consumption_by_material',
         '_ai_recent_inbound_material_ids', '_ai_sales_committed_qty_by_material',
-    } <= functions & imports
+    } <= functions & imports & exposed
     assert 'def _ai_net_consumption_by_material(' in consumption_src
     assert 'def _ai_sales_committed_qty_by_material(' in consumption_src
     assert 'Material.query.filter(Material.stock > 0)' not in consumption_src
@@ -299,10 +302,16 @@ def test_batch5_source_and_template_contracts():
     assert 'Material.query.filter(Material.stock > 0)' not in replenishment
     assert any(n.module == 'ai.analysis.replenishment' and any(
         a.name == '_ai_pending_request_qty_by_material' and not a.asname for a in n.names
-    ) for n in ast.parse(app_src).body if isinstance(n, ast.ImportFrom))
+    ) for n in ast.parse(query).body if isinstance(n, ast.ImportFrom))
+    assert '_ai_pending_request_qty_by_material' in exposed
+    assert '_assemble_model(' in app_src
+    model = (ROOT / 'app/assembly/model_api.py').read_text(encoding='utf-8')
+    assert '_bind_text_models(' in model
+    text_models = (ROOT / 'app/ai/text_models.py').read_text(encoding='utf-8')
+    assert 'Material.query.filter(Material.stock > 0)' not in query + model + text_models
     assert 'Material.query.filter(Material.stock > 0)' not in app_src
-    assert 'str(message or \'\')[:6000]' in app_src
-    assert 'AIRun(' in app_src
+    assert 'str(message or \'\')[:6000]' in text_models
+    assert 'AIRun(' in text_models
 
     # 仪表盘 AI 洞察响应灰度关闭，销售出库列表导出与日汇总边界清晰
     assert "get_system_setting('ai_feature_rollout_mode'" in report_src

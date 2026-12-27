@@ -97,6 +97,15 @@ def test_app_py_keeps_thin_reexports_for_migrated_symbols():
             imported_by_mod.setdefault(node.module, set()).update(
                 alias.asname or alias.name for alias in node.names
             )
+    for layer, exposed in list(imported_by_mod.items()):
+        if not layer.startswith('assembly.'):
+            continue
+        module = (APP_DIR / layer.replace('.', '/')).with_suffix('.py')
+        for node in ast.parse(module.read_bytes()).body:
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                imported_by_mod.setdefault(node.module, set()).update(
+                    alias.name for alias in node.names if not alias.asname and alias.name in exposed
+                )
     for mod_name, expected_names in EXPECTED_APP_REEXPORTS:
         actual = imported_by_mod.get(mod_name, set())
         missing = expected_names - actual

@@ -68,8 +68,10 @@ def test_app_py_no_longer_defines_migrated_rollout_acceptance_routes():
     top_defs = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     leftover = sorted(set(EXPECTED_ENDPOINTS) & top_defs)
     assert leftover == [], f'app/app.py 仍残留已迁出路由定义: {leftover}'
-    assert 'from assembly.governance import mount_acceptance' in source
-    assert 'mount_acceptance(\n    app,' in source
+    assert '_assemble_oversight(' in source
+    setup = (APP_FILE.parent / 'assembly/oversight_api.py').read_text(encoding='utf-8')
+    assert 'from assembly.governance import mount_acceptance' in setup
+    assert 'mount_acceptance(\n        app,' in setup
     assembly = (APP_FILE.parent / 'assembly' / 'governance.py').read_text(encoding='utf-8')
     function = next(n for n in ast.parse(assembly).body if isinstance(n, ast.FunctionDef) and n.name == 'mount_acceptance')
     assert 'register_ai_rollout_acceptance_routes(' in ast.get_source_segment(assembly, function)

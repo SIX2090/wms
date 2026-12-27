@@ -222,7 +222,9 @@ def test_sub4_source_wiring_rbac_print_and_android_contracts():
     view_html = (ROOT / 'app/templates/report_view.html').read_text(encoding='utf-8')
 
     for rtype in ('inventory_aging', 'return_quality_analysis'):
-        assert f"'{rtype}'" in app_src
+        assert 'REPORT_BUILDERS' in app_src and '_assemble_report(' in app_src
+        registry = (ROOT / 'app/services/report_registry.py').read_text(encoding='utf-8')
+        assert f"'{rtype}'" in registry
         assert rtype in report_src
         assert rtype in doc_print_src
         assert f'/report/view/{rtype}' in base_html
@@ -292,9 +294,13 @@ def test_sub4_source_wiring_rbac_print_and_android_contracts():
     assert 'private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)' in inout_vm
     assert 'price_dimension_enabled' in rpt_models and 'val amount: Double? = null' in rpt_models
     assert 'from services.stock_report_flow import is_inbound_transaction' not in app_src
-    assert 'from services.ledger_report import' in app_src
-    assert '_collect_ledger_rows as _service_collect_ledger_rows' in app_src
-    assert 'return _service_collect_ledger_rows(filters, row_limit=LEDGER_ROW_LIMIT)' in app_src
+    wiring = (ROOT / 'app/assembly/report_api.py').read_text(encoding='utf-8')
+    assert 'from services.stock_report_flow import is_inbound_transaction' not in wiring
+    assert 'REPORT_BUILDERS = _build_report_registry(' in wiring
+    assert 'return_quality_analysis=_build_return_quality_analysis_report' in wiring
+    assert 'from services.ledger_report import' in wiring
+    assert '_collect_ledger_rows as _service_collect_ledger_rows' in wiring
+    assert 'return current()._service_collect_ledger_rows(filters, row_limit=current().LEDGER_ROW_LIMIT)' in wiring
     ledger_src = _func_source(APP_DIR / 'services' / 'ledger_report.py', '_collect_ledger_rows')
     assert 'from services.stock_report_flow import is_inbound_transaction' not in ledger_src
     assert 'from services.stock_report_flow import is_opening_transaction, stock_report_flow' in ledger_src

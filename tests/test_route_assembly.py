@@ -160,11 +160,26 @@ def test_mount_workbenches():
 def test_entry_only_calls_assembly_stages():
     root = Path(w.__file__).parent
     entry = ast.parse((root / 'app.py').read_bytes())
-    imports = {a.asname or a.name: node.module for node in entry.body
-               if isinstance(node, ast.ImportFrom) and node.module.startswith('assembly.')
-               for a in node.names if a.name.startswith(('mount_', 'bind_'))}
+    from scripts.verify_wms_bugs import _assembly_sources
+
+    sources, _ = _assembly_sources((root / 'app.py').read_text(encoding='utf-8'))
+    # Only invoked phases and direct re-exports. Verify bindings, then the actual calls.
+    scopes = [entry, *(ast.parse(source) for source in sources.values())]
+    imports = {}
+    for scope in scopes:
+        for node in scope.body:
+            if isinstance(node, ast.ImportFrom) and node.module.startswith('assembly.'):
+                for item in node.names:
+                    if not item.name.startswith(('mount_', 'bind_', '_assemble_')):
+                        continue
+                    assert not item.asname
+                    if node.module in ('assembly.entry_catalog', 'assembly.operations_api'):
+                        assert scope is entry and node.module.split('.')[-1] in sources
+                        continue
+                    assert item.name not in imports
+                    imports[item.name] = node.module
     calls = []
-    for node in ast.walk(entry):
+    for node in (n for tree in scopes for n in ast.walk(tree)):
         if isinstance(node, ast.Call):
             name = ast.unparse(node.func)
             assert not (name.startswith('register_') and name.endswith('_routes'))
