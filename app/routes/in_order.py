@@ -59,7 +59,7 @@ from services.import_rows import _get_excel_cell, _read_import_sheet
 from services.in_order_completion import _active_in_order_push_lines, _source_has_active_push
 from services.incoming_links import (
     _in_order_push_history, _in_order_push_quantities, _in_order_push_source_type, _push_target_url,
-    INBOUND_PUSH_TARGETS,
+    INBOUND_PUSH_TARGETS, verified_push_target,
 )
 from services.material_payloads import serialize_material_with_stock
 from services.operation_history import get_recent_operation_logs, log_audit
@@ -1115,18 +1115,6 @@ def register_in_order_routes(
         if not request_id or len(request_id) > 100:
             return jsonify({'status': 'error', 'msg': '请求编号不能为空或过长'}), 400
 
-        existing = DocumentPushLine.query.filter_by(
-            created_by=current_user.id, source_document_id=id, request_id=request_id
-        ).filter(DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'sales_return'))).first()
-        if existing:
-            return jsonify({
-                'status': 'success', 'msg': '该请求已处理，未重复创建草稿',
-                'id': existing.target_document_id,
-                'order_no': existing.target_document_no,
-                'url': _push_target_url(existing.target_document_type, existing.target_document_id),
-                'replayed': True,
-            })
-
         raw_items = payload.get('items')
         if not isinstance(raw_items, list) or not raw_items:
             return jsonify({'status': 'error', 'msg': '请至少选择一条可下推明细'}), 400
@@ -1200,18 +1188,21 @@ def register_in_order_routes(
                     db.session.rollback()
                     return jsonify(status='error', msg=reason or '请选择补发仓库'), 400
                 outbound_warehouse = warehouse.name
-            duplicate = DocumentPushLine.query.filter_by(
-                created_by=current_user.id, source_document_type=source_type,
-                source_document_id=id, request_id=request_id,
-            ).first()
-            if duplicate:
+            # Check all rows under the source lock. A released request must not create a new draft.
+            previous = DocumentPushLine.query.filter_by(
+                created_by=current_user.id, source_document_id=id, request_id=request_id,
+            ).filter(DocumentPushLine.source_document_type.in_(
+                ('purchase_in_order', 'other_in_order', 'sales_return'))).all()
+            if previous:
+                target = verified_push_target(order, previous, target_type, requested)
+                if not target:
+                    db.session.rollback()
+                    return jsonify(status='error', msg='原下推关联已释放或明细已变化，请刷新来源单核对下推记录'), 409
+                response = dict(status='success', msg='该请求已处理，未重复创建草稿',
+                                id=target.id, order_no=target.order_no,
+                                url=_push_target_url(target_type, target.id), replayed=True)
                 db.session.rollback()
-                return jsonify({
-                    'status': 'success', 'msg': '该请求已处理，未重复创建草稿',
-                    'id': duplicate.target_document_id, 'order_no': duplicate.target_document_no,
-                    'url': _push_target_url(duplicate.target_document_type, duplicate.target_document_id),
-                    'replayed': True,
-                })
+                return jsonify(response)
 
             source_items = {item.id: item for item in order.items}
             pushed = _in_order_push_quantities(order)
@@ -3671,9 +3662,9 @@ def register_in_order_routes(
             links = DocumentPushLine.query.filter_by(source_document_type='product_in_order',
                 source_document_id=id, target_document_type='sales_out', status='active').all()
             if links:
-                target_ids = {line.target_document_id for line in links}
-                target = db.session.get(OutOrder, next(iter(target_ids))) if len(target_ids) == 1 else None
-                if target is None or target.business_type != '销售出库':
+                expected = {item.id: normalize_stock_quantity(item.quantity) for item in in_order.items}
+                target = verified_push_target(in_order, links, 'sales_out', expected)
+                if target is None:
                     db.session.rollback()
                     return api_error('关联销售出库单异常，请核对已有下游单据', 409)
                 response = dict(status='success', msg='已存在销售出库单，正在打开原单据',

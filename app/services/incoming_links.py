@@ -39,6 +39,56 @@ def _push_target_url(target_type, target_id):
     return url_for('after_sale_out_detail', id=target_id)
 
 
+def verified_push_target(order, links, target_type, requested=None):
+    """Only navigate to the live allocation. SQLite can reuse both IDs and numbers."""
+    if not links or any(row.status != 'active' or row.released_at is not None for row in links):
+        return None
+    source_type = _in_order_push_source_type(order)
+    if order.business_type == '产品入库':
+        source_type = 'product_in_order'
+        if target_type != 'sales_out':
+            return None
+    elif not source_type or target_type not in INBOUND_PUSH_TARGETS:
+        return None
+    if source_type == 'sales_return' and target_type != 'after_sale_out':
+        return None
+    model = AfterSaleOutOrder if target_type == 'after_sale_out' else OutOrder
+    target = db.session.get(model, links[0].target_document_id)
+    if not target or target.status not in ('pending', 'completed'):
+        return None
+    if model is OutOrder:
+        business = '销售出库' if target_type == 'sales_out' else INBOUND_PUSH_TARGETS[target_type]['business_type']
+        if target.business_type != business:
+            return None
+
+    sources = {item.id: item for item in order.items}
+    targets = {item.id: item for item in target.items}
+    if len(links) != len({row.source_item_id for row in links}):
+        return None
+    if len(links) != len({row.target_item_id for row in links}):
+        return None
+    if requested is not None and set(requested) != {row.source_item_id for row in links}:
+        return None
+    for row in links:
+        if ((row.source_document_type, row.source_document_id, row.source_document_no)
+                != (source_type, order.id, order.order_no)
+                or (row.target_document_type, row.target_document_id, row.target_document_no)
+                != (target_type, target.id, target.order_no)):
+            return None
+        source = sources.get(row.source_item_id)
+        item = targets.get(row.target_item_id)
+        if not source or not item:
+            return None
+        if source_type != 'sales_return' and item.material_id != source.material_id:
+            return None
+        quantity = normalize_stock_quantity(row.pushed_quantity)
+        if quantity <= 0 or quantity != normalize_stock_quantity(item.quantity):
+            return None
+        if requested is not None and requested[source.id] != quantity:
+            return None
+    return target
+
+
 def _in_order_push_history(order):
     rows = DocumentPushLine.query.filter_by(source_document_id=order.id, source_document_no=order.order_no).filter(
         DocumentPushLine.source_document_type.in_(('purchase_in_order', 'other_in_order', 'product_in_order', 'sales_return'))
@@ -47,24 +97,21 @@ def _in_order_push_history(order):
     for row in rows:
         key = (row.target_document_type, row.target_document_id, row.target_document_no,
                row.created_by, row.request_id, row.status)
-        if key not in grouped:
-            target = None
-            if row.status == 'active':
-                model = OutOrder if row.target_document_type in ('requisition', 'other_out', 'sales_out') else AfterSaleOutOrder
-                target = db.session.get(model, row.target_document_id)
-                if target and target.order_no != row.target_document_no:
-                    target = None
-            grouped[key] = {
-                'target_type': row.target_document_type,
-                'target_label': ('销售出库单' if row.target_document_type == 'sales_out' else INBOUND_PUSH_TARGETS.get(row.target_document_type, {}).get('label', row.target_document_type)),
-                'target_id': row.target_document_id,
-                'target_no': row.target_document_no,
-                'status': target.status if target else ('released' if row.status == 'released' else 'missing'),
-                'link_status': row.status,
-                'creator': row.creator,
-                'created_at': row.created_at,
-                'quantity': 0,
-                'url': _push_target_url(row.target_document_type, row.target_document_id) if target else None,
-            }
-        grouped[key]['quantity'] += row.pushed_quantity or 0
-    return list(grouped.values())
+        grouped.setdefault(key, []).append(row)
+    history = []
+    for links in grouped.values():
+        row = links[0]
+        target = verified_push_target(order, links, row.target_document_type)
+        history.append({
+            'target_type': row.target_document_type,
+            'target_label': ('销售出库单' if row.target_document_type == 'sales_out' else INBOUND_PUSH_TARGETS.get(row.target_document_type, {}).get('label', row.target_document_type)),
+            'target_id': row.target_document_id,
+            'target_no': row.target_document_no,
+            'status': target.status if target else ('released' if row.status == 'released' else 'missing'),
+            'link_status': row.status,
+            'creator': row.creator,
+            'created_at': row.created_at,
+            'quantity': sum(link.pushed_quantity or 0 for link in links),
+            'url': _push_target_url(row.target_document_type, row.target_document_id) if target else None,
+        })
+    return history
