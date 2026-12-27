@@ -3727,3 +3727,13 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查** 对照普通对话、无权限、歧义或未知编码、单仓与指定仓等入口。未改变模型超时判定、仓库授权或业务读写权限。
 - **回归** tests/test_ai_timeout_manual_stock.py 隔离撤销 3 项失败。恢复后 gvaireadall 437 项通过，gvassistfinal 541 项通过、4 项待 Linux。
 - **生效确认** 待确认。已做本地隔离验收，目标提交 CI 和现场验收单列，未部署。
+
+## 已修复并纳入回归 · AI 收货（2026-12-28）
+
+### BUG-2026-12-27-065: 送货单位不同仍能将原数量直接写入待办
+
+- **复现与影响** 识别 10 箱，每箱 12 件，物料档案为件。原页面可直接建 10 件待办，未过账。切换物料或新建档案时也可能沿用旧单位。
+- **根因与修复** app/ai/documents/matching.py、app/routes/ai_document_confirmation.py 和 app/templates/ai_document_confirm.html 展示原单位、库存单位与参考算式，由经办人按库存单位录入和确认。服务端在写档案或草稿前核对所选物料、真实单位和正数量。更换选择须重核。AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001。
+- **同类排查** 对照同单位、异单位、混合多行、新建与更换档案、重复确认、缺失及大数箱规。复用 OCR 数值解析与数量格式化，已识别总件数不重复乘，确认只建待办。错误显示行号。
+- **回归** tests/test_ai_delivery_unit_review.py、tests/test_ai_document_unit_binding.py 隔离撤销分别 4、10 项失败。补充大数和提示用例后 gvassistfinal 541 项通过，4 项待 Linux。离线 Chrome 按 320、375、414、1366 宽度验证切换物料、重填 120 和单次提交，服务端验重及库存不变另由隔离用例核对。
+- **生效确认** 待确认。已做本地隔离验收，目标提交 CI 和现场验收单列，未部署。生产需重启 WMS 服务生效。

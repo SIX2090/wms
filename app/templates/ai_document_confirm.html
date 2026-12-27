@@ -124,6 +124,14 @@
         gap: 6px;
         margin-top: 6px;
     }
+    .ai-unit-review {
+        display: block;
+        margin-top: 6px;
+        font-size: 12px;
+        color: #853c08;
+        overflow-wrap: anywhere;
+    }
+    .ai-unit-review[hidden] { display: none; }
     .ai-confirm-actions {
         display: flex;
         justify-content: flex-end;
@@ -179,6 +187,12 @@
             <span class="text-muted small">模糊搜索最多显示100条，请细化编码 / 名称 / 规格查找。</span>
         </div>
     </div>
+
+    {% if request.method == 'POST' and get_flashed_messages is defined %}
+    {% for message in get_flashed_messages(category_filter=['warning', 'danger']) %}
+    <div class="alert alert-danger" role="alert">{{ message }}</div>
+    {% endfor %}
+    {% endif %}
 
     {% if payload.image_path %}
     <div class="mb-3">
@@ -273,6 +287,7 @@
                 </thead>
                 <tbody>
                     {% for row in payload.rows %}
+                    {% set review = unit_reviews[loop.index0] %}
                     <tr class="ai-row" data-row-index="{{ loop.index0 }}">
                         <td class="text-center">
                             <input type="checkbox" class="ai-use-row" name="use_row_{{ loop.index0 }}" value="1" {% if row.material_id %}checked{% endif %}>
@@ -292,7 +307,7 @@
                                     {% if row.code %}<span class="ai-ocr-tag">编码 {{ row.code }}</span>{% endif %}
                                     {% if row.name %}<span class="ai-ocr-tag">品名 {{ row.name }}</span>{% endif %}
                                     {% if row.spec %}<span class="ai-ocr-tag">规格 {{ row.spec }}</span>{% endif %}
-                                    {% if row.unit %}<span class="ai-ocr-tag">单位 {{ row.unit }}</span>{% endif %}
+                                    {% if row.unit %}<span class="ai-ocr-tag">原单位 {{ row.unit }} · 识别数量 {{ row.quantity }}</span>{% endif %}
                                     {% if batch_management_enabled and row.batch_no %}<span class="ai-ocr-tag">批号 {{ row.batch_no }}</span>{% endif %}
                                     {% if row.barcode %}<span class="ai-ocr-tag">条码 {{ row.barcode }}</span>{% endif %}
                                     {% if row.box_count and row.pcs_per_box %}<span class="ai-ocr-tag">包装 {{ row.box_count }} × {{ row.pcs_per_box }}</span>{% endif %}
@@ -312,6 +327,8 @@
                                 <option value="">请选择物料</option>
                                 {% for material in materials %}
                                 <option value="{{ material.id }}"
+                                        data-unit="{{ material.unit.name if material.unit else '' }}"
+                                        data-unit-id="{{ material.unit_id or '' }}"
                                         data-search="{{ (material.code ~ ' ' ~ material.name ~ ' ' ~ (material.spec or '') ~ ' ' ~ (material.brand or ''))|lower }}"
                                         {% if row.material_id == material.id %}selected{% endif %}>
                                     {{ material.code }} - {{ material.name }}{% if material.spec %} / {{ material.spec }}{% endif %}{% if material.brand %} / {{ material.brand }}{% endif %}{% if material.unit %} / {{ material.unit.name }}{% endif %}
@@ -346,7 +363,15 @@
                             {% endif %}
                         </td>
                         <td>
-                            <input type="number" name="quantity_{{ loop.index0 }}" value="{{ row.quantity or '' }}" min="0" step="0.01">
+                            {% set mismatch = row.material_id and review.different %}
+                            <input type="number" name="quantity_{{ loop.index0 }}" value="{{ '' if mismatch else (row.quantity or '') }}" min="0" step="0.01"
+                                   aria-label="第 {{ loop.index }} 行库存数量" data-original="{{ row.quantity or '' }}">
+                            <label class="ai-unit-review" data-source="{{ review.source }}" {% if not mismatch %}hidden{% endif %}>
+                                <span>原单位 {{ review.source }}，库存单位 <b>{{ review.target or '未设' }}</b>。请按库存单位填写换算数量。</span>
+                                {% if review.expression %}<span class="ai-unit-formula">识别参考 {{ review.expression }}</span>{% endif %}
+                                <input type="checkbox" name="unit_review_{{ loop.index0 }}" {% if not mismatch %}disabled{% endif %}>
+                                已核对换算
+                            </label>
                         </td>
                         <td class="text-muted">
                             {{ row.reason or row.remark or '' }}
@@ -401,6 +426,8 @@
                 initialOptions.set(option.value, {
                     id: option.value,
                     label: option.textContent,
+                    unit: option.dataset.unit,
+                    unit_id: option.dataset.unitId,
                     search: option.getAttribute('data-search') || ''
                 });
             }
@@ -421,6 +448,8 @@
         const option = document.createElement('option');
         option.value = String(item.id || item.value || '');
         option.textContent = item.label || materialLabel(item);
+        option.dataset.unit = typeof item.unit === 'string' ? item.unit : (item.unit && item.unit.name || '');
+        option.dataset.unitId = item.unit_id || '';
         option.setAttribute('data-search', item.search || [item.code, item.name, item.spec].filter(Boolean).join(' ').toLowerCase());
         return option;
     }
@@ -431,6 +460,8 @@
         const selectedItem = selectedOption ? {
             id: selectedValue,
             label: selectedOption.textContent,
+            unit: selectedOption.dataset.unit,
+            unit_id: selectedOption.dataset.unitId,
             search: selectedOption.getAttribute('data-search') || ''
         } : initialOptions.get(selectedValue);
         select.innerHTML = '';
@@ -541,6 +572,37 @@
             if (toggleAll) toggleAll.checked = false;
         });
     }
+    // 物料或建档单位变化后，任何旧换算都不能转给新选择。
+    selects.forEach(function(select) {
+        const row = select.closest('tr');
+        const review = row.querySelector('.ai-unit-review');
+        const source = review.dataset.source.trim().toLowerCase();
+        if (!source) return;
+        const ack = review.querySelector('input');
+        const quantity = row.querySelector('input[name^="quantity_"]');
+        const create = row.querySelector('.ai-create-material');
+        const newUnit = row.querySelector('select[name^="new_material_unit_id_"]');
+        const formula = review.querySelector('.ai-unit-formula');
+        function updateUnit() {
+            const creating = !select.value && create && create.checked;
+            const option = (creating ? newUnit : select).selectedOptions[0];
+            const unit = creating ? (option && option.value ? option.textContent : '') : (option && option.dataset.unit || '');
+            const id = creating ? newUnit.value : (option && option.dataset.unitId || '');
+            const different = !!(select.value || creating) && source !== unit.trim().toLowerCase();
+            if (different) quantity.value = '';
+            else if (!review.hidden) quantity.value = quantity.dataset.original;
+            review.hidden = !different;
+            review.querySelector('b').textContent = unit || '未设';
+            if (formula) formula.hidden = unit !== '件';
+            ack.disabled = !different || !id;
+            ack.checked = false;
+            ack.value = (select.value || '0') + ':' + id;
+        }
+        select.addEventListener('change', updateUnit);
+        if (create) create.addEventListener('change', updateUnit);
+        if (newUnit) newUnit.addEventListener('change', updateUnit);
+        updateUnit();
+    });
 })();
 </script>
 {% endblock %}

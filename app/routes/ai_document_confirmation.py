@@ -5,11 +5,12 @@ import re
 from flask import flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
+from ai.documents.matching import _ai_unit_review
 from db import db
 from models import Material, MaterialCategory, Unit
 from models.ai import AIDraftIdempotency
 from services.material_lookup import find_material_by_name_spec_brand
-from utils import require_role
+from utils import parse_float_value, require_role, round_to_2_decimals
 
 
 def register_ai_document_confirmation_routes(app, *,
@@ -55,12 +56,16 @@ def register_ai_document_confirmation_routes(app, *,
             )
 
         def _render_confirm():
+            by_id = {m.id: m.unit for m in materials}
+            reviews = [_ai_unit_review(row, by_id.get(_clean_int(row.get('material_id'))))
+                       for row in payload.get('rows') or []]
             return render_template(
                 'ai_document_confirm.html',
                 token=token,
                 payload=payload,
                 materials=materials,
                 material_count=material_count,
+                unit_reviews=reviews,
                 units=units,
                 categories=categories,
                 same_content_draft=same_content_draft,
@@ -106,6 +111,29 @@ def register_ai_document_confirmation_routes(app, *,
                     'warning',
                 )
                 return _render_confirm()
+
+            # 以单据原文和当前档案为准，在保存字段确认及创建物料之前拦下错误换算。
+            selected = {idx: _clean_int(request.form.get(f'material_id_{idx}'))
+                        for idx in range(form.row_count) if request.form.get(f'use_row_{idx}') == '1'}
+            ids = {mid for mid in selected.values() if mid}
+            unit_map = dict(db.session.query(Material.id, Unit).join(Unit, Material.unit_id == Unit.id)
+                            .filter(Material.id.in_(ids)).all()) if ids else {}
+            for idx, mid in selected.items():
+                if mid:
+                    unit = unit_map.get(mid)
+                elif request.form.get(f'create_material_{idx}') == '1':
+                    uid = _clean_int(request.form.get(f'new_material_unit_id_{idx}'))
+                    unit = db.session.get(Unit, uid) if uid else None
+                else:
+                    continue
+                review = _ai_unit_review(payload['rows'][idx], unit)
+                if not review['different']:
+                    continue
+                qty = parse_float_value(request.form.get(f'quantity_{idx}'), 0)
+                if (not unit or request.form.get(f'unit_review_{idx}') != f'{mid or 0}:{unit.id}'
+                        or round_to_2_decimals(qty) <= 0):
+                    flash(f'第 {idx + 1} 行单位不同，请核对包装换算，按库存单位填写数量并确认。', 'danger')
+                    return _render_confirm(), 400
 
             # AI_TASK: AI-R08-F01 保存字段确认状态并执行门禁校验
             if document_job_id:

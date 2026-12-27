@@ -10,7 +10,7 @@ from models.ai import AIMaterialAlias
 from services.document_line_values import _clean_int
 from services.material_lookup import find_material_by_name_spec_brand
 from sqlalchemy.orm import joinedload
-from utils import normalize_stock_quantity
+from utils import format_quantity, normalize_stock_quantity
 from utils import parse_float_value, round_to_2_decimals
 
 
@@ -220,14 +220,35 @@ def _ai_match_extracted_items(items_raw, purchase_order_id=None):
     return matched, unmatched
 
 
+def _ai_unit_review(row, unit):
+    """AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001 只展示识别的包装算式，不能代替经办人确认。"""
+    from services.document_ocr_numbers import packaged_ocr_quantity
+
+    source = str(row.get('unit') or '').strip()
+    target = unit.name.strip() if unit and unit.name else ''
+    different = bool(source and source.casefold() != target.casefold())
+    expression = ''
+    if source == '箱' and target == '件':
+        boxes, size = row.get('box_count'), row.get('pcs_per_box')
+        product = packaged_ocr_quantity(boxes, size)
+        if product:
+            expression = f'{boxes} 箱 × {size} 件/箱 = {format_quantity(product)} 件'
+    return {'different': different, 'source': source, 'target': target, 'expression': expression}
+
+
 def _ai_match_cards(matched, unmatched):
     cards = []
     for row in matched:
         material = row['material']
-        unit_name = material.unit.name if material.unit else ''
+        review = _ai_unit_review(row.get('item') or {}, material.unit)
+        unit_name = review['target']
+        quantity = f'数量：{row["quantity"]}{unit_name}'
+        if review['different']:
+            original = review['expression'] or f'{row["quantity"]}{review["source"]}'
+            quantity = f'识别：{original}，库存单位：{unit_name or "未设"}，请人工核对换算数量'
         cards.append({
             'title': f'已匹配 {material.code} {material.name}',
-            'meta': f'数量：{row["quantity"]}{unit_name}，全系统库存：{normalize_stock_quantity(material.stock or 0)}{unit_name}（尚未按单据仓库筛选）',
+            'meta': f'{quantity}，全系统库存：{normalize_stock_quantity(material.stock or 0)}{unit_name}（尚未按单据仓库筛选）',
             'url': url_for('material_list', search=material.code or material.name or ''),
         })
     for row in unmatched:
