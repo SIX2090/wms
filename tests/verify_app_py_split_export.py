@@ -8,7 +8,7 @@ register-on-app 模式（register_export_routes(app)），endpoint 名与 URL �
 P1. 核心 endpoint 已注册，且无 export.xxx 前缀重复。
 P2. URL 路径保持不变（/export/... 与 /xxx/export 均在）。
 P3. 模板导出（/export/template/*）返回可下载的 xlsx（200）。
-P4. 数据导出（/export/in_order 等）在登录后返回 xlsx（200）。
+P4. 数据导出（/export/in_order 等）在登录且传入所选仓库后返回 xlsx（200）。
 """
 from __future__ import annotations
 
@@ -129,18 +129,34 @@ def test_template_urls_return_xlsx():
         assert "application" in resp.content_type or "octet-stream" in resp.content_type, f"{url} content_type={resp.content_type}"
 
 
+def _selected_warehouse():
+    with app_module.app.app_context():
+        return app_module.Warehouse.query.filter_by(code="WH-001").one().id
+
+
 def test_alias_urls_resolve():
     client = _setup()
+    warehouse_id = _selected_warehouse()
     for url in ALIAS_URLS:
-        resp = client.get(url)
+        if url in ("/export/in_order", "/in_order/export"):
+            for missing in ({}, {"warehouse_id": ""}):
+                rejected = client.get(url, query_string=missing)
+                assert rejected.status_code == 400, url
+                assert "请选择仓库" in rejected.get_json()["msg"]
+            resp = client.get(url, query_string={"warehouse_id": warehouse_id})
+        else:
+            resp = client.get(url)
         assert resp.status_code == 200, f"{url} -> {resp.status_code}"
 
 
 def test_export_in_order_returns_xlsx():
     client = _setup()
-    resp = client.get("/export/in_order")
+    resp = client.get("/export/in_order", query_string={"warehouse_id": _selected_warehouse()})
     assert resp.status_code == 200
     assert "octet-stream" in resp.content_type or "xlsx" in resp.content_type or "spreadsheet" in resp.content_type
+    from openpyxl import load_workbook
+    header = next(load_workbook(io.BytesIO(resp.data)).active.values)
+    assert "单据编号" in header
 
 
 def test_other_in_export_filters_business_type_and_preserves_customer_fields():
