@@ -176,10 +176,12 @@ def complete_requisition_in_tx(
             db.session.rollback()
             return False, {}, '请至少添加一条工单领料明细后再完成', 400
 
+        from services.device_quantities import check_device_quantity
         for item in requisition.items:
             if item.material:
                 try:
                     item.unit_id = require_stock_unit(item.material, item.unit_id)
+                    check_device_quantity(item.material, item.quantity)
                 except ValueError as error:
                     db.session.rollback()
                     return False, {}, str(error), 400

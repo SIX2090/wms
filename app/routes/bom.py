@@ -25,12 +25,11 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
 from flask import g, jsonify, render_template, request, send_file
 from flask_login import login_required
-
+from decimal import Decimal
 from db import db
-from services.web_document_idempotency import (web_document_idempotent,
-                                                   web_document_command_idempotent, stage_document_response)
-from utils import require_role
-from utils import round_money_product
+from services.device_quantities import check_device_quantity, device_quantity_error
+from services.web_document_idempotency import (web_document_idempotent, web_document_command_idempotent, stage_document_response)
+from utils import require_role, round_money_product
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -276,8 +275,9 @@ def _prepare_bom_items(items, *, existing_items=None, product_code=None, quantit
         known = same_unit and _bom_recorded_values_known(original)
         quantity_unchanged = same_unit and (known or quantity_only) and quantity == original.quantity
         cost_unchanged = known and cost == original.unit_cost
-        if not quantity_unchanged and quantity != round_to_2_decimals(quantity):
-            raise ValueError(f'第{index}行 BOM 用量最多两位小数，请核对原值 {raw_qty}')
+        if not quantity_unchanged:
+            check_device_quantity(material, raw_qty)
+            if quantity != round_to_2_decimals(quantity): raise ValueError(f'第{index}行 BOM 用量最多两位小数，请核对原值 {raw_qty}')
         quantity = original.quantity if quantity_unchanged else round_to_2_decimals(quantity)
         cost = original.unit_cost if cost_unchanged else round_to_2_decimals(cost)
         if quantity <= 0:
@@ -1218,11 +1218,11 @@ def register_bom_routes(app):
             db.session.add(requisition)
             db.session.flush()
             for item in prepared:
-                from decimal import Decimal
                 exact = Decimal(str(item['quantity'])) * Decimal(str(multiplier))
-                if exact != exact.quantize(Decimal('0.01')):
+                dev_err = device_quantity_error(item['material'], str(exact))
+                if dev_err or exact != exact.quantize(Decimal('0.01')):
                     db.session.rollback()
-                    return api_error(f"物料 {item['material'].code} 按套数计算的用量超过两位小数，请核对")
+                    return api_error(dev_err or f"物料 {item['material'].code} 按套数计算的用量超过两位小数，请核对", 400)
                 qty = float(exact)
                 db.session.add(ProductionRequisitionItem(
                     requisition_id=requisition.id, material_id=item['material'].id,

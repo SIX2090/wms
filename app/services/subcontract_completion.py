@@ -15,11 +15,16 @@ def post_subcontract_issue_in_transaction(issue, parent_order, *, validate_inven
     warehouse_stock = get_warehouse_stock_quantities(warehouse_obj)
     required_by_material = {}
     materials_by_id = {}
+    from services.device_quantities import check_device_quantity
     for item in issue.items:
         error = material_error(item.material, item.unit_id)
         if error:
             return error, 400
         if item.material:
+            try:
+                check_device_quantity(item.material, item.quantity)
+            except ValueError as exc:
+                return str(exc), 400
             required_by_material[item.material_id] = required_by_material.get(item.material_id, 0) + normalize_stock_quantity(item.quantity or 0)
             materials_by_id[item.material_id] = item.material
     if not allow_negative_stock():
@@ -60,10 +65,18 @@ def post_subcontract_receive_in_transaction(receive, parent_order, *, material_e
     """只按已确认的产品和数量入库，保留累计实收触发的自动完结规则。"""
     from services.subcontract_receipts import refresh_subcontract_receipts, unlisted_receipt_error
     from services.warehouse_stock_service import apply_stock_delta
+    from services.device_quantities import check_device_quantity
     for row in receive.items:
         error = material_error(row.material, row.unit_id)
         if error:
             return error
+        if row.material:
+            try:
+                check_device_quantity(row.material, row.quantity)
+                if row.scrap_quantity not in (None, '', 0):
+                    check_device_quantity(row.material, row.scrap_quantity)
+            except ValueError as exc:
+                return str(exc)
     plan_error = unlisted_receipt_error(parent_order if receive.subcontract_order_id else None, [row.material_id for row in receive.items])
     if plan_error:
         return plan_error

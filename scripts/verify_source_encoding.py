@@ -16,6 +16,8 @@ EXCLUDED_PARTS = {
     'wheelhouse',
     'dist',
     'build',
+    'output',
+    'outputs',
     '__pycache__',
     'node_modules',
 }

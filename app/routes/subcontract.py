@@ -19,15 +19,13 @@
 # - 日志复用 register_subcontract_routes(app) 传入的 app.logger（与 app.py 原实现一致）。
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明。
 from __future__ import annotations
-
 import math
-
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from flask import jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-
 from db import db
 from services import price_visibility
+from services.device_quantities import device_quantity_error
 from services.document_stock_audit import (stage_order_audit, stage_stock_document_snapshot,
                                            stock_document_audit_checkpoint)
 from services.subcontract_completion import (
@@ -1009,7 +1007,8 @@ def register_subcontract_routes(app):
         from services.warehouse_stock_service import apply_stock_delta
         order = SubcontractOrder.query.get_or_404(id)
         material_code = (request.form.get('material_code') or '').strip()
-        quantity = round_to_2_decimals(parse_float_value(request.form.get('quantity'), 0))
+        raw_quantity = request.form.get('quantity')
+        quantity = round_to_2_decimals(parse_float_value(raw_quantity, 0))
         if not material_code:
             return api_error('请输入物料编码')
         if quantity <= 0:
@@ -1036,10 +1035,9 @@ def register_subcontract_routes(app):
             if not material:
                 db.session.rollback()
                 return api_error('物料编码不存在')
-            error = _subcontract_material_error(material)
+            error = _subcontract_material_error(material) or device_quantity_error(material, raw_quantity)
             if error:
-                db.session.rollback()
-                return api_error(error)
+                db.session.rollback(); return api_error(error)
             warehouse_obj, warehouse_err = validate_inventory_warehouse(warehouse)
             if warehouse_err:
                 db.session.rollback()
@@ -2174,10 +2172,9 @@ def register_subcontract_routes(app):
             if not material:
                 return api_error(f'物料 {material_code} 不存在')
 
-            error = _subcontract_material_error(material)
+            error = _subcontract_material_error(material) or device_quantity_error(material, raw_quantity)
             if error:
-                db.session.rollback()
-                return api_error(error)
+                db.session.rollback(); return api_error(error)
             from services.device_quantities import check_device_quantity
             try:
                 check_device_quantity(material, request.form.get('quantity'))

@@ -42,3 +42,12 @@ def device_line_error(material, raw, index, *, document='', code='', name='', un
         name = getattr(material, 'name', None) or name
         return f'{document} 第{index}行，{code} {name}，数量 {raw}：{str(exc).rstrip("。")}，请修改后重新保存。'
     return None
+
+
+def device_quantity_error(material, raw, *, serialized=False, unit_hint=None):
+    """校验单个物料数量是否符合整台规则，失败返回中文错误文本，通过返回 None。"""
+    try:
+        check_device_quantity(material, raw, serialized=serialized, unit_hint=unit_hint)
+    except ValueError as exc:
+        return str(exc)
+    return None

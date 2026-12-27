@@ -9,6 +9,7 @@ import os
 from datetime import datetime
 
 from flask import jsonify, send_from_directory
+from version import __version__ as APP_VERSION
 
 
 # no-test:reason=路由注册辅助函数，能力由 tests/test_healthz_endpoint.py 覆盖
@@ -24,10 +25,12 @@ def register_health_routes(app):
             'app': True,
             'instance_dir': os.path.isdir(
                 os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'instance')),
+            'version_loaded': bool(APP_VERSION),
         }
         healthy = all(checks.values())
         return jsonify({
             'status': 'ok' if healthy else 'degraded',
+            'version': APP_VERSION,
             'checks': checks,
             'time': datetime.now().isoformat(),
         }), (200 if healthy else 503)

@@ -207,6 +207,12 @@ def register_print_routing_routes(app):
                 PrintRouteRule.business_event, PrintRouteRule.priority).all()
             warehouses = Warehouse.query.filter_by(status='active').order_by(Warehouse.code).all()
         except OperationalError:
+            from startup_controls import startup_db_touch_disabled
+            if startup_db_touch_disabled():
+                return jsonify({
+                    'status': 'error',
+                    'msg': '打印路由表尚未初始化，当前处于禁止自动建表模式（WMS_NO_DB_TOUCH=1），请先执行受控结构升级',
+                }), 503
             db.create_all()
             workstations = PrintWorkstation.query.order_by(PrintWorkstation.code).all()
             rules = PrintRouteRule.query.order_by(

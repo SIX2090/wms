@@ -28,9 +28,9 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy import String, cast
 
 from db import db
+from services.device_quantities import device_quantity_error
 from services.import_validation import InactiveMaterialImportError
-from services.web_document_idempotency import (web_document_idempotent,
-                                                   web_document_command_idempotent, stage_document_response)
+from services.web_document_idempotency import (web_document_idempotent, web_document_command_idempotent, stage_document_response)
 from utils import STOCK_COMPARE_EPSILON, require_role
 
 from core.audit import log_operation
@@ -668,9 +668,9 @@ def register_check_routes(app):
                     except (ValueError, TypeError):
                         db.session.rollback()
                         return api_error(f'物料 {material.code} 的实际库存必须是有限数字且不能为负数')
-                    if validated_actual is None:
-                        db.session.rollback()
-                        return api_error(f'物料 {material.code} 的实际库存必须是有限数字且不能为负数')
+                    dev_err = None if validated_actual is None else device_quantity_error(material, raw_actual)
+                    if validated_actual is None or dev_err:
+                        db.session.rollback(); return api_error(dev_err or f'物料 {material.code} 的实际库存必须是有限数字且不能为负数')
                     validated_actual = round_to_2_decimals(validated_actual)
                 row = None
                 if item_data.get('line_id') is not None:
