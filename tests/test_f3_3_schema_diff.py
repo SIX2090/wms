@@ -28,29 +28,41 @@ def app_module():
     os.environ.setdefault('WMS_DEBUG', '0')
     os.environ.setdefault('WMS_SKIP_AUTO_UPDATE', '1')
     os.environ.setdefault('WMS_ALLOW_INSECURE_COOKIE', '1')
-    import app as app_mod
-    # reload 会换一个全新的 Flask app，生产配置默认 TESTING=False 且 CSRF 重新打开。
-    # 同进程里其它用例在导入时改过的配置（TESTING、WTF_CSRF_ENABLED 等）都挂在旧 app 上，
-    # 不还回去的话，后面的用例要么被 drop_all 守卫拒绝，要么 POST 被 CSRF 挡掉。
-    saved_config = dict(app_mod.app.config)
-    # reload 还会把 app_mod.app / app_mod.db 换成**新对象**。其它测试模块在导入期
-    # 就已 `from app import app` 绑定了旧单例（如 test_auto_migrate_db_path.py 的
-    # flask_app），reload 后那些绑定与 app_mod.app 永久分叉：测试改旧对象的 config，
-    # 被测代码读新对象的 config，于是「改配置不生效」类断言随机变红——且红哪个文件
-    # 取决于 xdist 的分片调度，每次都不一样。
-    # 故在 finally 里把模块属性还原成 reload 前的单例，让污染不外泄。
-    saved_app, saved_db = app_mod.app, app_mod.db
-    mod = importlib.reload(app_mod)
-    try:
-        # 测试库不经过 run_server 启动路径，需显式建全量表（模拟 initialize_database 后状态）
-        with mod.app.app_context():
-            mod.db.create_all()
-        yield mod
-    finally:
-        for key, value in saved_config.items():
-            mod.app.config[key] = value
-        mod.app = saved_app
-        mod.db = saved_db
+    import app as original
+    from ai import draft_idempotency, idempotency
+    from core import settings
+    import legacy_migrate
+    import notifications
+    import sqlite_startup
+
+    # BUG-2026-12-27-032：仅还原 app/db 仍留下绑定到临时 Flask 的授权、备份与扩展。
+    # 让真实 reload 在临时模块内运行，保留其他用例已导入的整个入口和它们的配置。
+    saved_app, saved_db = original.app, original.db
+    groups, definitions = settings.SYSTEM_SETTING_GROUPS, settings.SYSTEM_SETTING_DEFINITIONS
+    with pytest.MonkeyPatch.context() as scope:
+        app_mod = importlib.util.module_from_spec(original.__spec__)
+        scope.setitem(sys.modules, 'app', app_mod)
+        scope.setattr(notifications, 'notification_manager', notifications.NotificationManager())
+        # 启动会显式重绑这些跨模块服务。记住原对象，正常退出与异常退出均恢复。
+        for owner, name in (
+            (saved_db, 'drop_all'),
+            (sqlite_startup, '_maintenance_path'), (sqlite_startup, '_logger'),
+            (legacy_migrate, '_resolve_sqlite_db_path'), (legacy_migrate, '_migration_warning'),
+            (idempotency, '_CONFIGURED_SERVICE'),
+            (draft_idempotency, '_CONFIGURED_DRAFT_SERVICE'),
+        ):
+            scope.setattr(owner, name, getattr(owner, name))
+        settings.register_system_setting_groups([], {})
+        try:
+            mod = importlib.reload(app_mod)
+            # 测试库不经过 run_server，显式建全量表模拟 initialize_database 后的状态。
+            with mod.app.app_context():
+                mod.db.create_all()
+            yield mod
+        finally:
+            app_mod.app = saved_app
+            app_mod.db = saved_db
+            settings.register_system_setting_groups(groups, definitions)
 
 
 def _verify(app_mod):

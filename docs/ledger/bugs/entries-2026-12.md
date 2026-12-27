@@ -3435,3 +3435,10 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查** 核对委外新增、表头编辑、发料收货、供应商模型及版本校验。此次复现限 edit_subcontract_header 的 JSON 及表单分支。发料和收货引用源单，不改变状态、库存或权限。
 - **回归** test_subcontract_header_supplier.py 两种提交方式各八组，十项复现。校验真实版本、拒绝后重读、库存流水及合法重试。基线 f7c5bf849，隔离用例 401d8148e，修后 f87ce0260，只撤本批实现 c2f0f419f，恢复 909cfc1dc。保留既有断言。相邻组及目标提交结果另列于本地验收包。
 - **生效确认** 仅本地合成环境。目标 CI、生产及现场均待确认。
+
+### BUG-2026-12-27-032: schema 测试重载后入口回调仍绑定到临时 Flask
+
+- **根因与影响** 仅测试进程。旧夹具退出时只还原应用和数据库。单例测试后微信授权在 S 已失败，启动数据库迁出后备份也读取了临时配置。未涉及生产配置或真实备份。
+- **同类排查与修复** 检索 tests 中实际重载入口的位置，仅 test_f3_3_schema_diff.app_module 执行。改在临时模块真实重载，退出还原设置容器、通知、数据库守卫、SQLite 维护、迁移及 AI 幂等服务引用。业务代码和权限判定不变。
+- **回归** tests/test_app_singleton_no_fork.py 检查身份，再按序执行 test_app_split_c 的授权用例、test_audit_startup_backup_debounce 及 test_f3_3_schema_diff。未修副本可复现，验收按交接 SHA 核对。
+- **生效确认** 仅隔离验证，目标 CI 待确认。
