@@ -42,10 +42,32 @@ def test_aud_tail_six_items_static_contracts():
     assert between.count('db.session.rollback()') >= 5, between
 
     # 3) AUD-010: app.py 备用入口与 run_server.py 均注册 print_health_check
-    app_tail = APP_PY.read_text(encoding='utf-8')[-4000:]
-    run_src = RUN_SERVER_PY.read_text(encoding='utf-8')
-    assert "id='print_health_check'" in app_tail and 'check_print_health()' in app_tail
-    assert 'id="print_health_check"' in run_src and 'check_print_health()' in run_src
+    jobs = ast.parse((APP_DIR / 'startup_jobs.py').read_bytes())
+    register, = [n for n in jobs.body if isinstance(n, ast.FunctionDef) and n.name == '_register_server_jobs']
+    health, = [n for n in register.body if isinstance(n, ast.FunctionDef) and n.name == '_print_health_check']
+    assert any(isinstance(n, ast.Call) and ast.unparse(n) == 'check_print_health()' for n in ast.walk(health))
+    for file, scheduler in ((APP_PY, 'scheduler'), (RUN_SERVER_PY, '_scheduler')):
+        tree = ast.parse(file.read_bytes())
+        if file == RUN_SERVER_PY:
+            phase, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main']
+        else:
+            phase, = [n for n in tree.body if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "__name__ == '__main__'"
+                      and any(isinstance(c, ast.Call) and ast.unparse(c.func) == 'serve' for c in ast.walk(n))]
+        imports = [n.module for n in ast.walk(phase) if isinstance(n, ast.ImportFrom)
+                   for alias in n.names if alias.name == '_register_server_jobs' and not alias.asname]
+        assert imports == ['startup_jobs']
+        calls = [ast.unparse(n) for n in ast.walk(phase) if isinstance(n, ast.Call)
+                 and ast.unparse(n.func) == '_register_server_jobs']
+        assert calls == [f'_register_server_jobs({scheduler}, app, lambda: run_due_wechat_share_jobs())']
+    tasks = {}
+    for node in ast.walk(register):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == 'scheduler.add_job':
+            job_id, = [ast.literal_eval(k.value) for k in node.keywords if k.arg == 'id']
+            assert job_id not in tasks
+            tasks[job_id] = ast.unparse(node.args[0])
+    assert tasks['print_health_check'] == '_print_health_check'
+    assert tasks['wechat_share_due_check'] == 'run_due_wechat_share_jobs'
 
     # 4) AUD-001b: Android daily_detail 客户端签名收紧为非空 String
     api_kt = (ANDROID_DIR / 'data' / 'api' / 'WmsApiService.kt').read_text(encoding='utf-8')

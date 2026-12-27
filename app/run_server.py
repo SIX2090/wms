@@ -278,35 +278,8 @@ def main():
     global _scheduler
     try:
         _scheduler = init_notification_scheduler(app, db, Material, User)
-        # F1.2：每日自动备份（AUTO_BACKUP_* 配置接入，失败 logger.exception 可见）
-        from backup_scheduler import register_backup_jobs
-        register_backup_jobs(_scheduler, app)
-        _scheduler.add_job(
-            lambda: run_due_wechat_share_jobs(),
-            "interval",
-            minutes=1,
-            id="wechat_share_due_check",
-            replace_existing=True,
-            max_instances=1,
-        )
-        # PRINT-ROUTING-F01-P7：打印链路健康巡检（任务滞留/工作站离线告警）。
-        # 失败不阻断调度器；告警内部独立事务且当日去重。
-        def _print_health_check():
-            with app.app_context():
-                try:
-                    from routes.print_alerts import check_print_health
-                    check_print_health()
-                except Exception:
-                    app.logger.exception("Print health check failed")
-
-        _scheduler.add_job(
-            _print_health_check,
-            "interval",
-            minutes=1,
-            id="print_health_check",
-            replace_existing=True,
-            max_instances=1,
-        )
+        from startup_jobs import _register_server_jobs
+        _register_server_jobs(_scheduler, app, lambda: run_due_wechat_share_jobs())
         app.logger.info("Notification scheduler started")
     except Exception:
         app.logger.exception("Notification scheduler failed to start")

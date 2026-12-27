@@ -2809,6 +2809,7 @@
 - **同类点已排查** 复核全部启动守卫测试（40/40 通过）、部署服务配置测试（109/109 通过）、12 类库存流转四仓/开关库位/三账恒等式及 114 项 Android 源码契约测试；不触碰生产 `launch.cmd` 与 `run_wms_task.bat`。
 - **回归** `tests/test_db_and_stock_comprehensive.py` 4/4 通过（二轮复审补齐真实缺列 `ALTER TABLE ADD COLUMN` 与调用真实 `apply_schema_upgrade` 唯一冲突整事务回滚）、`tests/test_stability_fault_injection_and_gates.py`（补齐真实 `_read_import_sheet` 坏 Excel 拒读、`log_operation` 写失败隔离与 `render_report_excel_print` 开/关价二次读回）与门禁/部署回归 109/109 通过、R8 物理回退反证全通、`scripts/lint_architecture.py` 扩覆 `ai->routes`/`models->services` 与真实 `load_schema_models()` 表集合校验（9/9 项达标）、Android 离线 Gradle `testReleaseUnitTest`（944/944）与 114 项源码契约测试回归验收。
 - **生效确认** 2026-12-23 08:47 核实目标提交 `c0e0b0383fba7cc31d4d548ea55558e0a9414964`（`2026.12.431`）三项必选 CI 全绿（WMS CI #3041、WMS AI Verification #3335、Android APK Build #1057 祖先复用，对应 `android-apk-1056-attempt-1` / `3.10.22 (148)` 正式签名包；Windows Portable Release #1057 已发布）。本机 `WMS-Warehouse` 已受控切换至 `C:\wms_releases\20261223_wms_c0e0b038`（含已验 `3.10.22 (148)` APK，PID `11348`，`identity_verified=true`，`/healthz` 与 `/login` 200），保留 `20261222_wms_38d88ae4` 可一键回退。Android 稳定自动更新通道仍为 `v144`（按既定通道规则另行晋升），真机实测待现场验收。
+- **2026-12-27 回归门禁补强** 复核 BUG-2026-12-22-023。原 `scripts/lint_architecture.py` 只比较字符串位置，入口存在说明文字、监听器未绑定或绑定其他回调时仍可能通过。合成副本的 12 种入口变体中原检查漏报 8 种。现按 AST 检查 SQLite 游标执行、真实 connect 绑定、文件引擎与显式初始化两处调用，并核对 `legacy_migrate.py` 的 60 秒超时。未改数据库操作或关闭既有门禁。回归见 `tests/test_sqlite_listener_architecture.py`，原检查回退后重现漏判，恢复后拦截全部变体及历史迁移占位语句。生效确认仅限本地验证，集成 CI 待核。
 
 ### BUG-2026-12-23-001: pypdf 6.21.4 披露 CMap 内存耗尽漏洞阻断 pip-audit 及物料搜索聚合兼容旧计数拦截
 

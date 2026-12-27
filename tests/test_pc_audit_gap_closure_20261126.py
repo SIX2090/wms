@@ -170,7 +170,7 @@ def test_bug_2026_11_26_007_read_only_roles_include_viewer_and_user():
     assert {"ai.chat_clear", "ai.conversation_create"}.issubset(
         constants.get("WRITE_RESTRICTED_SELF_GATED_ENDPOINTS", set())
     )
-    app_src = (APP_DIR / "app.py").read_text(encoding="utf-8-sig")
+    app_src = (APP_DIR / "core/request_hooks.py").read_text(encoding="utf-8-sig")
     app_tree = ast.parse(app_src)
     hook = next(
         ast.get_source_segment(app_src, n)

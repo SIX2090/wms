@@ -40,7 +40,11 @@ def startup_fixture(env=None, marker=None):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     names = {'_env_flag', 'startup_db_touch_disabled', 'startup_db_upgrade_disabled',
              '_run_startup_db_maintenance', '_run_explicit_startup_maintenance', 'initialize_database'}
-    definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    controls = ast.parse(SOURCE.with_name('startup_controls.py').read_bytes())
+    definitions = [n for n in tree.body + controls.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in definitions} == names and len(definitions) == len(names)
+    assert {a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == 'startup_controls'
+            for a in n.names if not a.asname} == names - {'initialize_database', '_run_explicit_startup_maintenance'}
     exec(compile(ast.Module(body=definitions, type_ignores=[]), str(SOURCE), 'exec'), ns)
     steps = []
     phase, = [n for n in definitions if n.name == '_run_explicit_startup_maintenance']

@@ -310,12 +310,18 @@ def main() -> int:
 
     checks: list[tuple[str, bool, str]] = []
 
+    startup_files = read_text("app/startup_files.py")
+    persist = function_body(startup_files, "_persist_secret")
     checks.append((
         "CONF-001",
-        "env == 'production'" in app_py
-        and "SECRET_KEY" in app_py
-        and "WMS_ALLOW_AUTO_SECRET_KEY" in app_py
-        and "raise RuntimeError" in app_py,
+        "from startup_files import StartupFiles" in app_py
+        and "_startup_files = StartupFiles(app, env)" in app_py
+        and "_startup_files.prepare(" in function_body(app_py, "_prepare_startup_files")
+        and "self._persist_secret(app)" in function_body(startup_files, "prepare")
+        and "self.env == 'production' and not _persisted_ok" in persist
+        and "SECRET_KEY is required in production" in persist
+        and "not _env_flag('WMS_ALLOW_AUTO_SECRET_KEY')" in persist
+        and "raise RuntimeError" in persist,
         "生产环境必须强制配置 SECRET_KEY，除非显式 WMS_ALLOW_AUTO_SECRET_KEY",
     ))
 

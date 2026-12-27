@@ -160,6 +160,7 @@ def test_release_server_database_lease(tmp_path):
 def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
     """隔离替身验证关闭、跳过、未更新、实际变更重载、依赖失败 5 场景，零碰真实仓库。"""
     shutil.copyfile(APP_DIR / 'run_server.py', tmp_path / 'run_server.py')
+    shutil.copyfile(APP_DIR / 'startup_jobs.py', tmp_path / 'startup_jobs.py')
     shutil.copyfile(APP_DIR / 'runtime_guard.py', tmp_path / 'runtime_guard.py')
     (tmp_path / 'services').mkdir()
     (tmp_path / 'services/__init__.py').write_text('', encoding='utf-8')

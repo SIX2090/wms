@@ -56,7 +56,9 @@ def _helpers(tmp_path, uri):
                 namespace[key] = ast.literal_eval(node.value)
     from services.print_template_defaults import _bind_builtin_excel
     namespace['_ensure_builtin_excel_template_file'] = _bind_builtin_excel(app)
-    wanted = set(HELPERS) | {'_resolve_sqlite_db_path'}
+    from startup_database import StartupDatabase
+    namespace['_resolve_sqlite_db_path'] = StartupDatabase(app)._resolve_sqlite_db_path
+    wanted = set(HELPERS)
     for tree in (APP_TREE, LEGACY_MIGRATE_TREE, *SCHEMA_TREES):
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name in wanted:
