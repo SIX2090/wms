@@ -438,7 +438,7 @@ def test_streaming_cross_origin_returns_error_without_leak_or_retry(monkeypatch)
 def test_all_known_application_consumers_use_safe_post():
     expected = {
         # One extra call forwards the late-bound gateway transport.
-        'app/app.py': 1, 'app/ai/chat_stream.py': 1, 'app/ai/documents/model_extraction.py': 3,
+        'app/app.py': 0, 'app/assembly/model_api.py': 1, 'app/ai/chat_stream.py': 1, 'app/ai/documents/model_extraction.py': 3,
         'app/ai/text_models.py': 3, 'app/ai/vision_models.py': 2,
         'app/ai/speech_recognition.py': 2, 'app/ai/providers.py': 3,
         'app/routes/native_api.py': 1, 'app/tencent_asr.py': 1,
@@ -447,10 +447,22 @@ def test_all_known_application_consumers_use_safe_post():
     for filename, count in expected.items():
         tree = ast.parse((root / filename).read_text(encoding='utf-8-sig'))
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-                 and isinstance(n.func, ast.Name) and n.func.id == 'safe_ai_post']
+                 and ast.unparse(n.func) in {'safe_ai_post', 'current().safe_ai_post'}]
         assert len(calls) == count, filename
         if filename == 'app/app.py':
-            gateway, = [n for n in tree.body if isinstance(n, ast.Assign)
+            assert any(n.module == 'ai.safe_http' and not n.level
+                       and any(a.name == 'post' and a.asname == 'safe_ai_post' for a in n.names)
+                       for n in tree.body if isinstance(n, ast.ImportFrom))
+            binding, = [n for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                        and ast.unparse(n.value.func) == '_assemble_model']
+            assert '_model_gateway' in [a.id for a in binding.targets[0].elts]
+            provider = binding.value.args[-1]
+            assert isinstance(provider, ast.Lambda) and ast.unparse(provider.body.func) == 'ModelInputs'
+            assert [a.id for a in provider.body.args].count('safe_ai_post') == 1
+        elif filename == 'app/assembly/model_api.py':
+            factory, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_assemble_model']
+            assert ast.unparse(calls[0].func) == 'current().safe_ai_post'
+            gateway, = [n for n in factory.body if isinstance(n, ast.Assign)
                         and isinstance(n.targets[0], ast.Name) and n.targets[0].id == '_model_gateway']
             transport, = [kw.value for kw in gateway.value.keywords if kw.arg == 'post']
             assert isinstance(transport, ast.Lambda) and transport.body in calls

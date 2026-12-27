@@ -66,7 +66,13 @@ class TestAiLlmGateRemoval:
         )
         assert m, "base.html 浮窗缺少按 ai_llm_active 条件渲染的「本地规则模式」徽章"
         src = APP_PY.read_text(encoding="utf-8")
-        assert "'ai_llm_active': _ai_llm_configured()" in src, "上下文处理器未注入 ai_llm_active"
+        setup = (APP_DIR / 'assembly/policy_setup.py').read_text(encoding='utf-8')
+        context = (APP_DIR / 'core/template_context.py').read_text(encoding='utf-8')
+        assert '_assemble_policy_setup(' in src
+        assert 'llm_configured=lambda: current()._ai_llm_configured()' in setup
+        assert 'app.context_processor(inject_query_helpers)' in setup
+        assert app_module.inject_query_helpers in app_module.app.template_context_processors[None]
+        assert "'ai_llm_active': llm_configured()" in context, "上下文处理器未注入 ai_llm_active"
 
     def test_t3_stats_endpoints_work_without_llm(self):
         """T3：未配置 LLM 时统计端点返回 success + 降级文案。"""
