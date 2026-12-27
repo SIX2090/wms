@@ -2,6 +2,7 @@
 from core.settings import location_management_enabled
 from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
 from services.stock_primitives import assert_warehouse_active, get_default_warehouse
+from services.warehouse_identity import resolve_warehouse_text
 from utils import recalculate_order_total
 
 
@@ -58,6 +59,9 @@ def post_out_order_in_transaction(
     stock_error = stock_error_for(order)
     if stock_error:
         return stock_error
+    # 在本单锁内复用已确认的仓库。历史编码仍按原文写入流水位置。
+    target = resolve_warehouse_text(order.warehouse, strict=True)
+    warehouse = target if target and target.name == order.warehouse else order.warehouse
     for item in order.items:
         if not item.material_id:
             continue
@@ -70,7 +74,7 @@ def post_out_order_in_transaction(
             transaction_type='out',
             reference_type='out_order',
             reference_id=order.id,
-            warehouse=order.warehouse,
+            warehouse=warehouse,
             location=order.location,
         )
         if not ok:

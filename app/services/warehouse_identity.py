@@ -65,6 +65,27 @@ def warehouse_id_or_legacy_text(model, warehouse):
         model.warehouse_id.is_(None), func.trim(model.warehouse).in_(warehouse_aliases(warehouse))))
 
 
+def _keyed_warehouse_deduction(material_id, warehouse_id, quantity, *, epsilon):
+    """锁内核对。仅多仓且该物料每笔流水均有仓库 ID 时，省去名称和来源回查。"""
+    from sqlalchemy import func
+    from db import db
+    from models import StockTransaction, Warehouse
+
+    txn = StockTransaction
+    scope = txn.material_id == material_id
+    all_keyed = ~select(txn.id).where(scope, txn.warehouse_id.is_(None)).exists()
+    balance = select(func.coalesce(func.sum(txn.quantity), 0)).where(
+        scope, txn.warehouse_id == warehouse_id).scalar_subquery()
+    # 空账、单仓和带历史空键的流水全部交回原有分仓判据。
+    current = db.session.execute(select(balance).where(
+        select(Warehouse.id).limit(1).offset(1).exists(),
+        select(txn.id).where(scope).exists(), all_keyed)).scalar_one_or_none()
+    if current is None:
+        return None
+    # 条件 UPDATE 仍复查分仓余额。出现未归属流水时拒绝本次扣减。
+    return float(current), [all_keyed, balance - quantity >= -epsilon]
+
+
 def legacy_warehouse_location_owners():
     """Select unambiguous owners of historical text stored in stock_transaction.location."""
     from sqlalchemy import func, union_all

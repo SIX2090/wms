@@ -2,6 +2,20 @@
 from decimal import Decimal, InvalidOperation
 
 
+def load_quantity_materials(session, values, *, by_code=False):
+    """整单装入数量校验所需的单位和分类，停用状态及是否沿用历史行仍由调用方判断。"""
+    if not values:
+        return {}
+    from sqlalchemy.orm import joinedload
+    from models.master_data import Material
+    from services.query_batches import iter_id_batches
+
+    column = Material.code if by_code else Material.id
+    query = session.query(Material).options(joinedload(Material.unit), joinedload(Material.category))
+    return {(m.code if by_code else m.id): m for batch in iter_id_batches(values)
+            for m in query.filter(column.in_(batch))}
+
+
 def check_device_quantity(material, quantity, *, serialized=False, unit_hint=None):
     """Check quantity before currency or inventory precision handling.
 

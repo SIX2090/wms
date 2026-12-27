@@ -24,6 +24,7 @@ from models import (Contract, Customer, Department, DocumentPushLine, InOrder, I
                     MobileApiRequest, OperationAudit, OperationLog, OutOrder, OutOrderItem, OutOrderPrintTemplate,
                     SalesOrder, SalesOrderItem, StockTransaction, User, Warehouse)
 from routes import out_order as outbound_routes, sales as sales_routes
+from services.warehouse_identity import _keyed_warehouse_deduction, resolve_warehouse_text
 from utils import (READ_ONLY_ALLOWED_POST_ENDPOINTS, READ_ONLY_ALWAYS_ALLOWED_ENDPOINTS, READ_ONLY_DENY_MSG,
                    STOCK_COMPARE_EPSILON, WRITE_RESTRICTED_ROLES, WRITE_RESTRICTED_SELF_GATED_ENDPOINTS,
                    is_read_only_role, is_stock_sufficient, normalize_stock_quantity, parse_date_value,
@@ -61,6 +62,7 @@ def sales_component(monkeypatch):
                          Contract=Contract, Department=Department, DocumentPushLine=DocumentPushLine,
                          InOrder=InOrder, InOrderItem=InOrderItem, LocationInventory=LocationInventory,
                          re=re, func=func, sa_update=sa_update,
+                         _keyed_warehouse_deduction=_keyed_warehouse_deduction,
                          OutOrderPrintTemplate=OutOrderPrintTemplate,
                          OperationAudit=OperationAudit, StockTransaction=StockTransaction, Warehouse=Warehouse,
                          g=g, has_request_context=has_request_context, case=sa_case,
@@ -77,7 +79,7 @@ def sales_component(monkeypatch):
                          assert_warehouse_active=lambda *_a, **_kw: (True, None),
                          get_warehouse_stock_quantities=canonical_stock, is_stock_sufficient=is_stock_sufficient,
                          normalize_stock_quantity=normalize_stock_quantity, get_request_ip=lambda: '127.0.0.1',
-                         resolve_inventory_warehouse_id=lambda name: warehouse_scope(name)[0].id,
+                         resolve_warehouse_text=resolve_warehouse_text,
                          _warehouse_location_filter_values=lambda _id, name, code: (name, code),
                          update_location_inventory=lambda *_a, **_kw: pytest.fail('测试库位管理关闭，不应写库位账'),
                          parse_date_value=parse_date_value, api_error=lambda msg, code=400: (jsonify(status='error', msg=msg), code),
@@ -107,7 +109,7 @@ def sales_component(monkeypatch):
         route.decorator_list = []
         exec(compile(ast.Module(body=[route], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)
     primitives_source = ast.parse((ROOT / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
-    for name in ('_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
+    for name in ('resolve_inventory_warehouse_id', '_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
                  'add_stock', 'deduct_stock_atomic', '_acquire_order_write_lock'):
         fn = next(node for node in primitives_source.body if isinstance(node, ast.FunctionDef) and node.name == name)
         fn.decorator_list = []
@@ -252,6 +254,7 @@ def test_manual_draft_uses_its_warehouse_and_respects_explicit_strict_mode(sales
         assert (log.target_id, log.user_id) == (response.json['id'], 1)
         movement = StockTransaction.query.filter_by(transaction_type='out').one()
         assert (movement.quantity, movement.warehouse_id) == (-3, 2)
+        assert movement.location == '乙仓'
         assert db.session.get(SalesOrderItem, 1).shipped_quantity == 1
 
 
@@ -274,6 +277,7 @@ def test_linked_draft_updates_only_its_source_row_when_posted(sales_component):
         assert (log.target_id, log.user_id) == (response.json['id'], 1)
         movement = StockTransaction.query.filter_by(transaction_type='out').one()
         assert (movement.quantity, movement.warehouse_id) == (-3, 1)
+        assert movement.location == '甲仓'
         assert db.session.get(SalesOrderItem, 1).shipped_quantity == 4
         assert db.session.get(SalesOrderItem, 2).shipped_quantity == 1
         assert db.session.get(SalesOrder, 1).shipment_status == 'partial'

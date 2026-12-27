@@ -1363,8 +1363,7 @@ class MrpRunItem(db.Model):
 @event.listens_for(Session, 'before_flush')
 def validate_equipment_lines(session, flush_context, instances):
     """Guard ORM writers including copied drafts. Never round or rewrite historical rows."""
-    from models.master_data import Material
-    from services.device_quantities import check_device_quantity
+    from services.device_quantities import check_device_quantity, load_quantity_materials
     fields = {
         **dict.fromkeys((PurchaseRequestItem, PurchaseOrderItem, OpeningStock,
                          InOrderItem, OutOrderItem, AfterSaleOutOrderItem,
@@ -1386,11 +1385,7 @@ def validate_equipment_lines(session, flush_context, instances):
             continue
         pending.append((row, field))
     ids = {row.material_id for row, _ in pending if row.material_id}
-    materials = {}
-    if ids:
-        from sqlalchemy.orm import joinedload
-        materials = {m.id: m for m in session.query(Material).options(
-            joinedload(Material.unit), joinedload(Material.category)).filter(Material.id.in_(ids))}
+    materials = load_quantity_materials(session, ids)
     for row, field in pending:
         material = materials.get(row.material_id) or getattr(row, 'material', None)
         serialized = bool(getattr(row, 'box_no', None) or getattr(row, 'sales_equipment_id', None)

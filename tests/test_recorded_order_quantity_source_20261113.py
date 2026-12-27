@@ -18,6 +18,7 @@ ns['sales_quantity']=runpy.run_path(str(root/'app/services/sales_report_analytic
 extract('app/services/sales_returns.py','sales_return_links')
 for name in ('resolve_inventory_warehouse_id','add_stock_transaction',
              '_stock_location_from_warehouse','_material_stock_unattributed','_wh_stock_guards',
+             'get_warehouse_stock_quantities_for_materials',
              'add_stock','deduct_stock_atomic','update_location_inventory','add_location_inventory_atomic',
              'deduct_location_inventory_atomic'):
     extract('app/services/stock_primitives.py',name)
@@ -36,6 +37,7 @@ for name in ('three_ledger_guard_enabled','three_ledger_guard_strict','verify_ma
 for name in ('is_detached_sales_copy','sales_outbound_revert_check','purchase_inbound_revert_check'):
     extract('app/services/document_return_guard.py',name)
 extract('app/services/warehouse_identity.py','resolve_warehouse_text')
+extract('app/services/warehouse_identity.py','_keyed_warehouse_deduction')
 for name in ('revert_in_order','batch_revert_in_order'):
     extract('app/routes/in_order.py',name)
 extract('app/routes/out_order.py','revert_out_order')

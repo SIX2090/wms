@@ -52,6 +52,7 @@ from models import (
 from services.query_batches import iter_id_batches
 from services.warehouse_identity import (
     WarehouseIdentityError,
+    _keyed_warehouse_deduction,
     _stock_lookup_aliases,
     bin_warehouse_condition,
     legacy_warehouse_location_owners,
@@ -612,6 +613,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
     if not mat:
         return False, '物料不存在', None
 
+    guards = None
     if warehouse and not location_management_enabled() and not allow_negative_stock():
         warehouse_obj = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
         if not warehouse_obj:
@@ -620,26 +622,21 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             sa_update(Material).where(Material.id == material_id).values(stock=Material.stock)
         )
         db.session.expire(mat, ['stock'])
-        _per_mat_fn = globals().get('get_warehouse_stock_quantities_for_materials')
-        available = (
-            _per_mat_fn(warehouse_obj, [material_id])
-            if callable(_per_mat_fn)
-            else get_warehouse_stock_quantities(warehouse_obj)
-        ).get(material_id, 0)
-        # BUG-2026-09-19-001（R6 同根因收口）：兜底判据与
-        # complete_after_sale_out_order / 反提交链路对齐——只要该物料库存全部
-        # 无法归属仓库（warehouse_id/location 全空的历史遗留流水），仓库级必然查
-        # 不到，回退全局口径，避免"有库存却拒绝出库/反提交"（BUG-2026-08-18-002
-        # 同类）。存在任何可归属流水时 _material_stock_unattributed 返回 False，
-        # 保持仓库级严格校验，A 仓无法掩护 B 仓（BUG-2026-08-16-009）。
-        legacy_unattributed = _material_stock_unattributed(material_id)
+        keyed = _keyed_warehouse_deduction(material_id, warehouse_id, qty, epsilon=STOCK_COMPARE_EPSILON)
+        if keyed is not None:
+            available, guards = keyed
+        else:
+            available = get_warehouse_stock_quantities_for_materials(warehouse_obj, [material_id]).get(material_id, 0)
+        # BUG-2026-09-19-001 仅在没有任何可归属流水时回退总账，不允许跨仓抵扣。
         enough = (available + STOCK_COMPARE_EPSILON >= qty if _sales_source else is_stock_sufficient(available, qty))
-        if not enough and not legacy_unattributed:
+        if not enough and not _material_stock_unattributed(material_id):
             return False, f'物料 {mat.code} 在仓库 {warehouse_obj.name} 库存不足，当前库存：{available:.2f}', mat
 
     condition = Material.id == material_id
     if not allow_negative_stock():
-        condition = db.and_(condition, Material.stock - qty >= -STOCK_COMPARE_EPSILON, *_wh_stock_guards(material_id, warehouse, qty))
+        if guards is None:
+            guards = _wh_stock_guards(material_id, warehouse, qty)
+        condition = db.and_(condition, Material.stock - qty >= -STOCK_COMPARE_EPSILON, *guards)
     rowcount = db.session.execute(
         sa_update(Material)
         .where(condition)

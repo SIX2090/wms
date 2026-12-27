@@ -65,7 +65,7 @@ from services.purchase_line_checks import (
 from services.sales_dispatch import sales_outbound_remaining_check, sync_sales_order_shipment
 from services.stock_primitives import (
     _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
-    get_warehouse_stock_quantities, get_warehouse_stock_quantities_for_materials,
+    get_warehouse_stock_quantities_for_materials,
     resolve_inventory_warehouse_id, resolve_request_warehouse,
 )
 from services.template_actions import (
@@ -216,7 +216,7 @@ def _out_order_stock_error(order):
         requirements[item.material_id] = requirements.get(item.material_id, 0) + quantity
         material_labels[item.material_id] = f'{item.material.code}({item.material.name})'
     if not allow_negative_stock():
-        stock = get_warehouse_stock_quantities(warehouse)
+        stock = get_warehouse_stock_quantities_for_materials(warehouse, requirements)
         for material_id, quantity in requirements.items():
             available = stock.get(material_id, 0)
             from utils import STOCK_COMPARE_EPSILON
@@ -1348,19 +1348,13 @@ def register_out_order_routes(app):
             original_rows = {row.id: row for row in order.items} if order_id else {}
             financial_change = not original_rows or len(original_rows) != len(submitted_items or [])
             used_lines = set()
-            if submitted_items:
-                # SALES-AUDIT-005：编辑重建明细前，按 material_id 保留
-                # source_sales_order_item_id 映射，否则重建后丢失来源关联，
-                # sync_sales_order_shipment 无法按行级来源回写 shipped_quantity。
-                existing_material_counts = Counter(item.material_id for item in order.items) if order_id else Counter()
-                source_item_by_material = {}
-                for existing_item in order.items:
-                    source_item_by_material.setdefault(existing_item.material_id, set()).add(existing_item.source_sales_order_item_id)
-                for existing_item in list(order.items):
-                    db.session.delete(existing_item)
-                db.session.flush()
-            else:
-                source_item_by_material = {}
+            # SALES-AUDIT-005 重建前逐行保留原销售来源及同料行数，禁止合并数量。
+            existing_material_counts = Counter(item.material_id for item in original_rows.values())
+            source_item_by_material = {}
+            for existing_item in list(order.items):
+                source_item_by_material.setdefault(existing_item.material_id, set()).add(existing_item.source_sales_order_item_id)
+                db.session.delete(existing_item)
+            db.session.flush()
 
             # P1-7 采购退货出库：收集本单关联到的来源采购入库单（用于单头聚合与开关联动）
             source_in_order_ids = set()
@@ -1370,9 +1364,13 @@ def register_out_order_routes(app):
                 return jsonify(status='error', msg=f'第 {number} 行 {msg}',
                                line_number=number, field=field), 400
 
+            from services.device_quantities import check_device_quantity, load_quantity_materials
+            # 同一物料可对应多条来源。只合并档案查询，仍按原行序逐行校验。
+            codes = [(row.get('code') or row.get('material_code') or '').strip() for row in submitted_items]
+            materials = load_quantity_materials(db.session, codes, by_code=True)
             for line_number, submitted_item in enumerate(submitted_items, 1):
-                material_code = (submitted_item.get('code') or submitted_item.get('material_code') or '').strip()
-                material = Material.query.filter_by(code=material_code).first()
+                material_code = codes[line_number - 1]
+                material = materials.get(material_code)
                 if not material:
                     return line_error(line_number, 'code', f'物料 {material_code} 不存在，请重新选择物料')
 
@@ -1381,7 +1379,6 @@ def register_out_order_routes(app):
                 if material.status == 'inactive':
                     existing_material_counts[material.id] -= 1
 
-                from services.device_quantities import check_device_quantity
                 try:
                     check_device_quantity(material, submitted_item.get('quantity'))
                     if 'original_quantity' in submitted_item:
@@ -2039,7 +2036,10 @@ def register_out_order_routes(app):
 
         try:
             # 加写锁并重新读取状态，避免多 worker 并发重复扣库存
-            locked, ok = _acquire_order_write_lock(OutOrder, order.id, 'pending', selectinload(OutOrder.items))
+            related = selectinload(OutOrder.items).joinedload(OutOrderItem.material)
+            locked, ok = _acquire_order_write_lock(OutOrder, order.id, 'pending', [
+                related.joinedload(Material.unit), related.joinedload(Material.category),
+            ])
             if not ok:
                 return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
             order = locked
