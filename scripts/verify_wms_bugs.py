@@ -499,7 +499,7 @@ def main() -> int:
 
     checks.append((
         "BUG-NEW-005",
-        "os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'" in app_py
+        "os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'" in read_text("app/services/admin_bootstrap.py")
         and "reset_admin_password.py" not in read_text("install.bat")
         and "admin123" not in read_text("install.bat")
         and "admin123" not in read_text("README.md")

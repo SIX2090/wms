@@ -58,6 +58,7 @@ class AlertSeedSourceContract(unittest.TestCase):
         env = dict(os=os, SEED_MATERIALS=300, app=app,
                    get_system_setting=lambda key, default='': settings.get(key, default))
         nodes = [function('scripts/perf_baseline.py', '_seed_database'),
+                 function('app/core/settings.py', '_inventory_alert_enabled'),
                  function('app/app.py', 'inventory_alert_enabled')]
         with patch.dict(sys.modules, {'app': app_module, 'perf_runtime': runtime}), \
                 patch.dict(os.environ, clear=False), patch.object(sqlite3, 'connect', deny), \

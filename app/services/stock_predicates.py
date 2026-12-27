@@ -1,7 +1,7 @@
 """库存预警与出入库流水筛选，不写库存。"""
 
 from flask import g
-from sqlalchemy import false
+from sqlalchemy import false, true
 
 from core.settings import inventory_alert_enabled
 from db import db
@@ -73,3 +73,18 @@ def _outbound_txn_condition():
             ),
         ),
     )
+
+
+def _bind_normal_stock_filter(inventory_alert_enabled):
+    def _material_normal_stock_filter():
+        if not inventory_alert_enabled():
+            return true()
+        return db.or_(
+            db.and_(Material.min_stock <= 0, Material.reorder_point <= 0),
+            db.and_(
+                Material.stock > Material.min_stock,
+                Material.stock > Material.reorder_point,
+            ),
+        )
+
+    return _material_normal_stock_filter

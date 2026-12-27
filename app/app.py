@@ -2,12 +2,11 @@ from flask import Flask, current_app, render_template, render_template_string, r
 from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
 from flask_wtf.csrf import CSRFProtect, CSRFError, generate_csrf
 from werkzeug.exceptions import HTTPException
-from werkzeug.security import generate_password_hash, check_password_hash
 from markupsafe import escape
 from functools import wraps
 from datetime import datetime, date, time, timedelta
 from urllib.parse import urlparse, urlencode
-from sqlalchemy import case, func, false, literal, true, tuple_ as sa_tuple, update as sa_update, or_, select, union_all
+from sqlalchemy import case, func, false, literal, tuple_ as sa_tuple, update as sa_update, or_, select, union_all
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import joinedload, selectinload
 import csv
@@ -611,15 +610,7 @@ guarded_drop_all._wms_original_drop_all = _original_drop_all
 # 在 db.init_app 之后导入 AI 模型,确保 db 已初始化
 from ai.models import AIConversation, AIMessage, AIFeedback, AIConfirmation
 
-def _remove_backup_with_sidecars(path):
-    """删除备份文件及其 -wal/-shm/-journal 旁文件（只删 .db 会留下孤儿 sidecar）。"""
-    for candidate in (path, Path(str(path) + '-wal'), Path(str(path) + '-shm'),
-                      Path(str(path) + '-journal')):
-        try:
-            if candidate.exists():
-                candidate.unlink()
-        except OSError as exc:
-            app.logger.warning('Failed to remove startup backup file %s: %s', candidate, exc)
+from sqlite_startup import _remove_backup_with_sidecars
 
 
 def backup_sqlite_on_startup():
@@ -976,6 +967,7 @@ from core.settings import (  # noqa: E402
     github_auto_update_enabled,
     price_dimension_enabled,
     import_max_rows,
+    _inventory_alert_enabled,
     location_available_stock_control,
     location_management_enabled,
     location_required_on_save,
@@ -1018,8 +1010,7 @@ def purchase_return_requires_order():
 
 
 def inventory_alert_enabled():
-    default = '1' if app.config.get('INVENTORY_ALERT_ENABLED', False) else '0'
-    return get_system_setting('inventory_alert_enabled', default) == '1'
+    return _inventory_alert_enabled(app.config, get_system_setting)
 
 
 @app.context_processor
@@ -1119,34 +1110,7 @@ def limit_query_string_length():
     return None
 
 
-def _resolve_bearer_user_silent():
-    """AUD-022 / AUD-037：无副作用解析 Bearer Token 对应活跃用户，供只读总闸与操作日志复用。"""
-    cached = getattr(g, '_wms_bearer_user', None)
-    if cached is not None:
-        return cached
-    auth_header = (request.headers.get('Authorization') or '').strip()
-    if not auth_header.lower().startswith('bearer '):
-        return None
-    raw_token = auth_header[7:].strip()
-    if not raw_token:
-        return None
-    try:
-        token_hash = hash_access_token(raw_token)
-        record = ApiToken.query.filter(
-            ApiToken.revoked.is_(False),
-            db.or_(ApiToken.token == token_hash, ApiToken.token == raw_token),
-        ).first()
-        if not record:
-            return None
-        if record.expires_at and record.expires_at <= datetime.now():
-            return None
-        user = db.session.get(User, record.user_id)
-        if not user or not user.is_active:
-            return None
-        g._wms_bearer_user = user
-        return user
-    except Exception:
-        return None
+from core.auth import _resolve_bearer_user_silent
 
 
 # AUD-010：低权限（user/viewer）允许访问的公共/非商业只读路径前缀与端点（其余商业单据/报表/导出/打印/录入页统一拒绝）
@@ -1278,13 +1242,7 @@ def enforce_read_only_role():
     return redirect(request.referrer or url_for('index'))
 
 # Error handlers
-def _db_safe_rollback():
-    """错误处理器专用的安全回滚：连接已损坏时 rollback 可能再次抛错，
-    绝不能让异常逃出错误处理器（waitress 会兜底返回英文纯文本 500）。"""
-    try:
-        db.session.rollback()
-    except Exception:
-        pass
+from core.responses import _db_safe_rollback
 
 @app.errorhandler(404)
 def not_found(e):
@@ -1610,30 +1568,11 @@ from services.stock_primitives import resolve_active_sales_warehouse
 
 
 
+from services.master_defaults import ensure_default_warehouses as _seed_warehouses
+
+
 def ensure_default_warehouses():
-    """Keep legacy document warehouse choices available in warehouse master data."""
-    changed = False
-    for item in DEFAULT_WAREHOUSES:
-        if Warehouse.query.filter_by(name=item['name']).first():
-            continue
-
-        code = item['code']
-        suffix = 1
-        while Warehouse.query.filter_by(code=code).first():
-            suffix += 1
-            code = f'WH{suffix:03d}'
-
-        db.session.add(Warehouse(
-            code=code,
-            name=item['name'],
-            type=item['type'],
-            status='active',
-            remark='系统默认仓库'
-        ))
-        changed = True
-
-    if changed:
-        db.session.commit()
+    return _seed_warehouses(DEFAULT_WAREHOUSES)
 
 # ensure_default_system_settings 已迁入 app/core/settings.py 并由上方重导出。
 from document_evidence import DocumentEvidence
@@ -1810,89 +1749,18 @@ for cell in DEFAULT_LABEL_CELLS:
 
 from services.print_layout_defaults import _normalize_label_template_layout
 
+from services.print_template_defaults import (
+    _bind_builtin_excel, ensure_default_print_templates as _seed_print_templates,
+)
+
+_ensure_builtin_excel_template_file = _bind_builtin_excel(app)
+
+
 def ensure_default_print_templates():
-    """Create the built-in print templates when an installation has none.
-
-    BUG-2026-08-20-003：存量库的「系统默认入库单模板」内容仍是旧样式
-    （含副标题 RECEIPT、序号列、备注列、四格签名行），用户已按样式图
-    重写 DEFAULT_IN_ORDER_HTML_TEMPLATE。此处对「系统默认」模板做内容
-    对齐：若 html_template_content 与常量不一致则覆盖更新，保证重启
-    后默认模板自动同步到新样式，同时保留用户自建模板不动。
-    """
-    changed = False
-    defaults = (
-        (InOrderPrintTemplate, '系统默认入库单模板', DEFAULT_IN_ORDER_HTML_TEMPLATE, 'excel', 'in_order_print_template'),
-        (OutOrderPrintTemplate, '系统默认领料单模板', DEFAULT_OUT_ORDER_HTML_TEMPLATE, 'excel', 'out_order_print_template'),
+    return _seed_print_templates(
+        DEFAULT_IN_ORDER_HTML_TEMPLATE, DEFAULT_OUT_ORDER_HTML_TEMPLATE,
+        ensure_excel=_ensure_builtin_excel_template_file,
     )
-    for model, name, content, template_type, table in defaults:
-        existing = model.query.filter_by(name=name).first()
-        has_default = bool(model.query.filter_by(is_default=True).first())
-        if not existing:
-            db.session.add(model(
-                name=name,
-                template_type=template_type,
-                html_template_content=content,
-                excel_template_path=_ensure_builtin_excel_template_file(table),
-                is_default=not has_default,
-            ))
-            changed = True
-        else:
-            if not has_default:
-                existing.is_default = True
-                changed = True
-            if (existing.html_template_content or '') != content:
-                existing.html_template_content = content
-                changed = True
-            if (existing.template_type or '') != template_type:
-                existing.template_type = template_type
-                changed = True
-            # BUG-2026-08-22-002：内置模板缺 Excel 文件时补静态示例副本；
-            # builtin_* 前缀为系统管理的内置副本，随内置版式升级
-            cur_path = (existing.excel_template_path or '').strip()
-            if not cur_path or cur_path.startswith('/static/uploads/print_templates/builtin_'):
-                excel_path = _ensure_builtin_excel_template_file(table)
-                if excel_path and excel_path != cur_path:
-                    existing.excel_template_path = excel_path
-                    changed = True
-
-    if changed:
-        db.session.commit()
-
-
-def _ensure_builtin_excel_template_file(table):
-    """内置默认打印模板补 Excel 模板文件（BUG-2026-08-22-002）。
-
-    「系统默认入库单模板」「系统默认领料单模板」历史只有
-    html_template_content、excel_template_path 为空，导致模板管理页
-    下载/在线编辑按钮不显示、「下载当前默认打印模板」入口隐藏、
-    Excel 填充打印只能回退内置版式。
-
-    把 static/templates 下的示例 xlsx 复制为 uploads/print_templates 下的
-    内置模板副本（在线编辑改写副本，不动静态示例原件），返回应写入
-    excel_template_path 的 /static/... URL；源文件缺失或异常返回 None。
-    """
-    sources = {
-        'in_order_print_template': ('入库单打印模板示例.xlsx', 'builtin_in_order_default_v2.xlsx'),
-        'out_order_print_template': ('领料单打印模板示例.xlsx', 'builtin_out_order_default_v2.xlsx'),
-    }
-    spec = sources.get(table)
-    if spec is None:
-        return None
-    src_name, dst_name = spec
-    try:
-        static_root = app.static_folder
-        src = os.path.join(static_root, 'templates', src_name)
-        if not os.path.exists(src):
-            return None
-        dst_dir = os.path.join(static_root, 'uploads', 'print_templates')
-        os.makedirs(dst_dir, exist_ok=True)
-        dst = os.path.join(dst_dir, dst_name)
-        if not os.path.exists(dst):
-            import shutil
-            shutil.copyfile(src, dst)
-        return '/static/uploads/print_templates/' + dst_name
-    except Exception:  # noqa: BLE001 - 补文件失败不阻断启动，下载仍按原逻辑 404
-        return None
 
 
 def _ensure_default_print_templates_unconditional(db_path=None):
@@ -1971,124 +1839,11 @@ from services.purchase_monitor import get_purchase_in_transit_by_material
 
 
 
-def ensure_bootstrap_admin_user():
-    """Create an initial admin account when the user table is empty."""
-    if User.query.count() > 0:
-        return None
+from services.admin_bootstrap import _bind_admin_recovery, _bind_bootstrap_admin
 
-    username = (os.environ.get('WMS_BOOTSTRAP_USERNAME') or 'admin').strip() or 'admin'
-    configured_password = (os.environ.get('WMS_BOOTSTRAP_PASSWORD') or '').strip()
-    is_non_prod = bool(
-        app.config.get('TESTING')
-        or app.debug
-        or os.environ.get('FLASK_ENV', '').strip().lower() in ('testing', 'development')
-        or os.environ.get('WMS_ALLOW_SYNTHETIC_TEST_DB') == '1'
-    )
-    if not configured_password and not is_non_prod:
-        raise RuntimeError(
-            'G10 安全门禁：生产环境初始化空库必须显式配置 WMS_BOOTSTRAP_PASSWORD，禁止自动创建默认弱口令 admin/admin'
-        )
-    password = os.environ.get('WMS_BOOTSTRAP_PASSWORD') or 'admin'
-    if not configured_password:
-        app.logger.warning(
-            "WMS_BOOTSTRAP_PASSWORD not set (non-production mode). Using default password 'admin'. "
-            "Please set WMS_BOOTSTRAP_PASSWORD environment variable for a secure password."
-        )
-    user = User(
-        username=username,
-        password_hash=generate_password_hash(password),
-        role='admin',
-        status='normal',
-        created_at=datetime.now(),
-        must_change_password=(password == 'admin'),
-    )
-    db.session.add(user)
-    try:
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f"Failed to create bootstrap admin user: {e}")
-        raise
-    app.logger.warning("Bootstrap admin account created: username=%s.", username)
-    return user
+ensure_bootstrap_admin_user = _bind_bootstrap_admin(app)
+ensure_admin_user_exists = _bind_admin_recovery(app, lambda key: _env_flag(key))
 
-def ensure_admin_user_exists():
-    """Ensure admin user exists; create if missing, unlock only if disabled."""
-    user = User.query.filter_by(username='admin').first()
-    if user:
-        # 已有账号按持久化口令判断，保留密码重置流程设置的强制改密标记。
-        try:
-            if not user.must_change_password and check_password_hash(user.password_hash, 'admin'):
-                user.must_change_password = True
-                db.session.commit()
-        except Exception as e:
-            db.session.rollback()
-            app.logger.error(f'Failed to sync must_change_password for admin: {e}')
-        # 仅在账号被显式 disabled 时启动期解锁；is_locked（因登录失败次数过多触发的临时锁定）
-        # 应等待 locked_until 自然到期，避免攻击者通过触发重启重置锁定计数绕过暴力破解保护。
-        #
-        # G10（2026-11-11 体检缺口）：原来这里是**无条件**解锁——"停用 admin"
-        # 这条安全动作，只要重启一次就自动失效，等于停用不了；而停用 admin 恰恰是
-        # 账号泄露时的第一处置手段。改为显式开关，**默认不解锁**：
-        #   - 现网托管入口（run_wms_task.bat / start_wms_offline.bat 设
-        #     WMS_NO_DB_TOUCH=1）下 initialize_database() 早退，本函数根本不执行，
-        #     故改默认值对现网无即时行为变化；
-        #   - 首次部署/手工初始化路径下也不再"静默解锁"，符合"停用即停用"；
-        #   - 确有误禁需要恢复时，设 WMS_AUTO_UNLOCK_DISABLED_ADMIN=1 重启一次，
-        #     解锁后立即改回 0（下方 warning 日志可作审计证据）。
-        # 不会把人锁死在门外：user_auth 的停用保护已保证不能停用自己、且至少保留
-        # 一个启用状态的管理员（_has_other_active_admin）。
-        if user.status == 'disabled' and _env_flag('WMS_AUTO_UNLOCK_DISABLED_ADMIN'):
-            user.status = 'normal'
-            try:
-                db.session.commit()
-            except Exception as e:
-                db.session.rollback()
-                app.logger.error(f"Failed to unlock admin account: {e}")
-            app.logger.warning(
-                "Admin account auto-unlocked by WMS_AUTO_UNLOCK_DISABLED_ADMIN=1 "
-                "(was disabled). Unset this variable after recovery."
-            )
-        return user
-
-    # AUD-022 / G10：库内已有其他活跃管理员时不再强行重建 admin，避免管理员更名/替换后复活默认账号
-    if User.query.filter(User.role == 'admin', ~User.status.in_(DISABLED_USER_STATUSES)).first():
-        return None
-
-    configured_bootstrap = (os.environ.get('WMS_BOOTSTRAP_PASSWORD') or '').strip()
-    is_non_prod = bool(
-        app.config.get('TESTING')
-        or app.debug
-        or os.environ.get('FLASK_ENV', '').strip().lower() in ('testing', 'development')
-        or os.environ.get('WMS_ALLOW_SYNTHETIC_TEST_DB') == '1'
-    )
-    if not configured_bootstrap and not is_non_prod:
-        raise RuntimeError(
-            'G10 安全门禁：生产环境初始化管理员必须显式配置 WMS_BOOTSTRAP_PASSWORD，禁止自动创建默认弱口令 admin/admin'
-        )
-    bootstrap_password = configured_bootstrap or 'admin'
-    if not configured_bootstrap:
-        app.logger.warning(
-            "WMS_BOOTSTRAP_PASSWORD not set (non-production mode). Using default password 'admin'. "
-            "Please set WMS_BOOTSTRAP_PASSWORD environment variable for a secure password."
-        )
-    user = User(
-        username='admin',
-        password_hash=generate_password_hash(bootstrap_password),
-        role='admin',
-        status='normal',
-        created_at=datetime.now(),
-        must_change_password=(bootstrap_password == 'admin'),
-    )
-    db.session.add(user)
-    try:
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f"Failed to create admin user: {e}")
-        raise
-    app.logger.warning("Admin user created with default password 'admin'. Please set WMS_BOOTSTRAP_PASSWORD for a secure password.")
-    return user
 
 # no-test:reason=存量函数非新增；BUG-2026-08-24-003 与卡片 6 改动行为由专项测试覆盖
 def initialize_database():
@@ -2136,28 +1891,10 @@ def initialize_database():
 
 # ==================== Login management ====================
 
-@login_manager.user_loader
-def load_user(user_id):
-    """AUD-008：校验 user_id 与 session_version，改密/重置/禁用/降权后旧 Session 与记住我立即失效。"""
-    raw = str(user_id or '').strip()
-    if not raw:
-        return None
-    if ':' in raw:
-        uid_part, ver_part = raw.split(':', 1)
-        if not uid_part.isdigit() or not ver_part.isdigit():
-            return None
-        uid, expected_ver = int(uid_part), int(ver_part)
-    elif raw.isdigit():
-        # 兼容历史纯数字测试夹具会话（所有真实登录/记住我 Cookie 均由 User.get_id() 带 :session_version 签发）
-        uid, expected_ver = int(raw), None
-    else:
-        return None
-    user = db.session.get(User, uid)
-    if not user or not user.is_active:
-        return None
-    if expected_ver is not None and int(getattr(user, 'session_version', 1) or 1) != expected_ver:
-        return None
-    return user
+from core.auth import load_user
+
+login_manager.user_loader(load_user)
+
 
 # 卡片 9A（第 4 批）：请求 IP 解析与操作日志审计已抽离至零 app 依赖底座 app/core/audit.py；
 # 此处保留原位薄重导出别名以兼容历史调用方与测试。
@@ -2186,15 +1923,11 @@ from core.auth import (  # noqa: E402
 )
 
 
+from core.audit import _add_login_log
+
+
 def add_login_log(status, username, user=None, fail_reason=None):
-    db.session.add(LoginLog(
-        user_id=user.id if user else None,
-        username=username,
-        login_ip=get_request_ip(),
-        user_agent=request.headers.get('User-Agent', '')[:500],
-        status=status,
-        fail_reason=fail_reason
-    ))
+    return _add_login_log(status, username, user, fail_reason, session=db.session, request_ip=get_request_ip)
 
 
 @login_manager.unauthorized_handler
@@ -2215,16 +1948,12 @@ web_or_api_required = make_web_or_api_required(lambda: get_bearer_user())
 web_or_api_role_required = make_web_or_api_role_required(lambda: get_bearer_user())
 
 
-def mobile_api_idempotent(endpoint):
-    """Native clients share fenced content replay and atomic business/result commits."""
-    from services.native_request_idempotency import native_request_idempotent
+from routes import native_api as _native_api
+from services.native_request_idempotency import _bind_mobile_idempotency
 
-    def _check_capability(user, capability, *, drafts):
-        # 仅回放 AI 结果时读取当前权限，普通单据注册不加载移动路由。
-        from routes.native_api import _mobile_capability_allowed
-        return _mobile_capability_allowed(user, capability, drafts=drafts)
-
-    return native_request_idempotent(endpoint, capability_allowed=_check_capability)
+mobile_api_idempotent = _bind_mobile_idempotency(
+    lambda user, capability, *, drafts: _native_api._mobile_capability_allowed(user, capability, drafts=drafts),
+)
 
 # 用户/认证/管理员控制台/操作审计（user_auth）域路由：register-on-app 模式，在此注册，
 # endpoint 名与 app.py 原实现一致。依赖 role_required 装饰器，须在其定义之后注册。
@@ -2361,16 +2090,9 @@ from services.stock_predicates import (
 # 改之前本函数只判 `stock <= min_stock`（即只有 low 档），而 /alert 页面用的
 # _material_alert_status_values() 是两级。同一套数据因此出现两套答案：
 # 首页/列表/手机端看到 N 条，/alert 页看到 N+danger 条。现在两者对齐。
-def _material_normal_stock_filter():
-    if not inventory_alert_enabled():
-        return true()
-    return db.or_(
-        db.and_(Material.min_stock <= 0, Material.reorder_point <= 0),
-        db.and_(
-            Material.stock > Material.min_stock,
-            Material.stock > Material.reorder_point,
-        ),
-    )
+from services.stock_predicates import _bind_normal_stock_filter
+
+_material_normal_stock_filter = _bind_normal_stock_filter(lambda: inventory_alert_enabled())
 
 
 from services.stock_primitives import _material_alert_status_values
@@ -2383,18 +2105,9 @@ from services.web_document_idempotency import (
     stage_document_response,
 )
 
-def validate_password_strength(password):
-    """Validate password strength rules.
+from core.auth import _bind_password_strength
 
-    策略：最小长度 6 位（可通过环境变量 PASSWORD_MIN_LENGTH 覆盖）。
-    """
-    if not password:
-        return False, '密码不能为空'
-    raw_min_length = os.environ.get('PASSWORD_MIN_LENGTH')
-    min_length = int(raw_min_length) if raw_min_length not in (None, '') else int(app.config.get('PASSWORD_MIN_LENGTH', 6))
-    if len(password) < min_length:
-        return False, f'密码长度不能少于 {min_length} 位'
-    return True, None
+validate_password_strength = _bind_password_strength(app)
 
 
 
@@ -2678,50 +2391,9 @@ from services.master_filters import (
     _apply_master_advanced_filters, _warehouse_query_from_args, _department_query_from_args,
 )
 
-def ensure_material_category_tree_defaults():
-    """Create practical root categories and attach existing flat categories once."""
-    if startup_db_upgrade_disabled():
-        return
+from services.master_defaults import _bind_category_defaults
 
-    roots = [
-        ('100', '配件/耗材'),
-        ('200', '组件配件'),
-        ('300', '整机设备'),
-        ('400', '设备成品'),
-    ]
-    root_by_code = {}
-    changed = False
-    for code, name in roots:
-        root = MaterialCategory.query.filter_by(code=code).first()
-        if not root:
-            root = MaterialCategory.query.filter_by(name=name).first()
-            if root:
-                root.code = code
-                root.parent_id = None
-                changed = True
-            else:
-                root = MaterialCategory(code=code, name=name)
-                db.session.add(root)
-                db.session.flush()
-                changed = True
-        root_by_code[code] = root
-
-    mapping = {
-        '1': root_by_code['100'].id,
-        '2': root_by_code['200'].id,
-        '3': root_by_code['300'].id,
-        '4': root_by_code['400'].id,
-    }
-    for cat in MaterialCategory.query.order_by(MaterialCategory.code.asc()).all():
-        if cat.code in root_by_code or cat.parent_id:
-            continue
-        parent_id = mapping.get((cat.code or '')[:1])
-        if parent_id and parent_id != cat.id:
-            cat.parent_id = parent_id
-            changed = True
-
-    if changed:
-        db.session.commit()
+ensure_material_category_tree_defaults = _bind_category_defaults(lambda: startup_db_upgrade_disabled())
 
 # ==================== Unit ====================
 
@@ -8264,10 +7936,7 @@ def get_database_file_path():
         path = os.path.join(app.instance_path, path)
     return path
 
-def create_sqlite_online_backup(source_path, backup_path):
-    """Publish a verified snapshot; failed attempts preserve the previous backup."""
-    from sqlite_snapshot import create_snapshot
-    create_snapshot(source_path, backup_path)
+from sqlite_startup import create_sqlite_online_backup
 
 # ==================== Export routes ====================
 
