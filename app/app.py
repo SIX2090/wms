@@ -4,7 +4,7 @@ from flask_wtf.csrf import CSRFProtect, CSRFError, generate_csrf
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 from markupsafe import escape
-from functools import wraps
+from functools import partial, wraps
 from datetime import datetime, date, time, timedelta
 from urllib.parse import urljoin, urlparse, urlencode, quote_plus
 from sqlalchemy import case, func, false, literal, true, tuple_ as sa_tuple, update as sa_update, or_, select, union_all
@@ -2851,121 +2851,20 @@ def ensure_material_category_tree_defaults():
 
 
 
-def _ai_record_capability_audit(capability, allowed, *, reason='', source='api', stage=''):
-    """记录 AI 能力权限判定结果到 AIToolCall。
-
-    AI-R17-F01：扩展记录 user_id/role/denied_reason/source/denied_stage，
-    灰度拒绝必须可反查用户/角色/能力/原因/来源/时间，不保存密钥或完整敏感原文。
-    """
-    if not has_request_context():
-        return
-    run_id = getattr(g, 'ai_run_id', None)
-    if not run_id:
-        return
-    tool_call = AIToolCall.query.filter_by(
-        ai_run_id=run_id,
-        tool_name=capability,
-    ).first()
-    now_value = datetime.now()
-    # AI_TASK: AI-R17-F01 用户/角色/来源/原因/阶段
-    cur_uid = current_user.id if current_user.is_authenticated else None
-    cur_role = current_user.role if current_user.is_authenticated else None
-    if not tool_call:
-        tool_spec = get_ai_tool_spec(capability)
-        tool_call = AIToolCall(
-            ai_run_id=run_id,
-            tool_name=capability,
-            capability=capability,
-            risk_level=tool_spec.risk_level if tool_spec else 'read',
-            status='authorized' if allowed else 'denied',
-            permission_allowed=bool(allowed),
-            created_at=now_value,
-            completed_at=now_value,
-            user_id=cur_uid,
-            role=cur_role,
-            denied_reason=(reason if not allowed else None),
-            source=source or 'api',
-            denied_stage=(stage if not allowed else None),
-        )
-        db.session.add(tool_call)
-        return
-    tool_call.status = 'authorized' if allowed else 'denied'
-    tool_call.permission_allowed = bool(allowed)
-    tool_call.completed_at = now_value
-    tool_call.user_id = cur_uid or tool_call.user_id
-    tool_call.role = cur_role or tool_call.role
-    if not allowed:
-        tool_call.denied_reason = reason or tool_call.denied_reason
-        tool_call.source = source or tool_call.source or 'api'
-        tool_call.denied_stage = stage or tool_call.denied_stage
-    else:
-        tool_call.source = source or tool_call.source or 'api'
-
 from ai.ops.rollout_runtime import _ai_record_rollout_denied_audit
+from ai.capabilities import _ai_record_capability_audit, _bind_access, _bind_draft_access
 
-def _ai_capability_allowed(capability, *, source='api', audit=True):
-    """AI-R17-F01：能力权限判定主流程。
-
-    权限判定顺序固定为：全局开关 → 功能开关 → 角色权限 → 用户白名单 → 风险级别 → 人工确认边界。
-    """
-    if not current_user.is_authenticated:
-        return False
-    spec = get_ai_tool_spec(capability)
-    business_endpoint = AI_CAPABILITY_BUSINESS_ENDPOINTS.get(capability)
-    if not business_endpoint:
-        if audit:
-            _ai_record_capability_audit(capability, False, reason='未配置业务端点', source=source, stage='flag')
-        return False
-    business_view = app.view_functions.get(business_endpoint)
-    if business_view is None:
-        if audit:
-            _ai_record_capability_audit(capability, False, reason='业务端点视图缺失', source=source, stage='flag')
-        return False
-    business_roles = getattr(business_view, '_required_roles', None)
-    allowed = is_ai_capability_allowed_for_role(
-        capability,
-        current_user.role,
-        business_roles=business_roles,
-    )
-    if allowed and not _ai_global_enabled():
-        allowed = False
-        if audit:
-            _ai_record_capability_audit(capability, False, reason='AI 功能总开关已关闭', source=source, stage='global')
-        return False
-    if allowed:
-        # AI-R17-F01：传 user_id + source，由 rollout_control 按固定顺序判定并写灰度拒绝审计
-        rollout_ok = _ai_capability_allowed_by_rollout(
-            capability,
-            current_user.role,
-            user_id=current_user.id,
-            risk_level=(spec.risk_level if spec else 'read'),
-            source=source,
-            audit=audit,
-        )
-        if not rollout_ok:
-            if audit:
-                _ai_record_capability_audit(capability, False, reason='灰度判定拒绝', source=source, stage='allowlist')
-            return False
-    if allowed and spec and spec.risk_level == 'draft' and not _ai_feature_enabled('ai_feature_drafts_enabled', True):
-        allowed = False
-        if audit:
-            _ai_record_capability_audit(capability, False, reason='草稿开关已关闭', source=source, stage='risk')
-        return False
-    if allowed and capability.endswith('_agent') and not _ai_feature_enabled('ai_feature_agents_enabled', True):
-        allowed = False
-        if audit:
-            _ai_record_capability_audit(capability, False, reason='Agent 开关已关闭', source=source, stage='risk')
-        return False
-    if audit:
-        _ai_record_capability_audit(capability, allowed, source=source)
-    return allowed
-
-def _ai_draft_execution_allowed(capability, manual_confirmation=False):
-    if not _ai_capability_allowed(capability):
-        return False, _ai_permission_denied_text(capability)
-    if ai_capability_requires_manual_confirmation(capability) and not manual_confirmation:
-        return False, _ai_manual_confirmation_required_text(capability)
-    return True, None
+_ai_capability_allowed_by_rollout, _ai_capability_allowed = _bind_access(
+    _ai_global_enabled=lambda: _ai_global_enabled(),
+    _ai_feature_enabled=lambda *a, **kw: _ai_feature_enabled(*a, **kw),
+    _ai_rollout_mode=lambda: _ai_rollout_mode(),
+    _ai_allowed_user_ids=lambda: _ai_allowed_user_ids(),
+    _ai_record_rollout_denied_audit=lambda *a, **kw: _ai_record_rollout_denied_audit(*a, **kw),
+    _ai_record_capability_audit=lambda *a, **kw: _ai_record_capability_audit(*a, **kw),
+)
+_ai_draft_execution_allowed, _ai_document_confirm_allowed = _bind_draft_access(
+    lambda capability: _ai_capability_allowed(capability),
+)
 
 _ai_idempotency = configure_ai_idempotency_service(
     db=db,
@@ -3010,9 +2909,15 @@ from ai.analysis.inventory_answers import (
 
 # AI_TASK: AI-C01
 # 关价输出子修复 AI-C01-FIX-PRICE-20261216-001，验收见开发台账。
-def _ai_report_prices_visible():
-    from services.price_visibility import PricePurpose, can_expose_price
-    return can_expose_price(PricePurpose.REPORT_DISPLAY, price_enabled=price_dimension_enabled())
+from ai.analysis.report_replies import _bind_reports
+
+(
+    _ai_report_prices_visible, _ai_inventory_health_report, _ai_analyze_out_order_anomalies,
+    _ai_stage4_slow_moving_report, _ai_stage4_deep_analysis_response,
+) = _bind_reports(
+    price_dimension_enabled=lambda: price_dimension_enabled(),
+    _ai_capability_allowed=lambda capability: _ai_capability_allowed(capability),
+)
 
 
 from ai.analysis.stock_reports import (
@@ -3026,85 +2931,12 @@ from ai.analysis.inventory_health import (
 )
 
 
-# 两套已注册的页面/API 保持原签名，按请求解析价格与补货共用的消耗查询。
-def _ai_inventory_health_report(days=30, limit=200, risk_filter='all', warehouse=None):
-    return _service_inventory_health_report(
-        days, limit, risk_filter, warehouse,
-        price_dimension_enabled=price_dimension_enabled,
-        _ai_net_consumption_by_material=_ai_net_consumption_by_material,
-        _ai_recent_inbound_material_ids=_ai_recent_inbound_material_ids,
-    )
-
-
-def _ai_analyze_out_order_anomalies(order_id):
-    return _service_analyze_out_order_anomalies(order_id, price_dimension_enabled=price_dimension_enabled)
-
-
 from ai.analysis.stock_reports import (
     _ai_stage4_out_qty_by_material,
     _ai_stage4_days_of_supply_report,
     _ai_stage4_stocktake_variance_report,
 )
 
-def _ai_stage4_slow_moving_report(days=None, limit=12):
-    from ai.business_reads import _idle_summary
-    days = max(1, int(days or get_system_setting_int('stock_idle_days', 90)))
-    return '**滞销/呆滞库存分析**\n' + _idle_summary(days, limit=limit)
-
-
-def _ai_stage4_deep_analysis_response(message, context=None, force=False):
-    if not force and not _ai_is_stage4_deep_analysis_question(message):
-        return None
-    compact = (message or '').replace(' ', '').lower()
-    reports = []
-    actions = []
-    tables = set()
-    source_scope = []
-
-    if any(word in compact for word in ('供应商履约', '供应商交付', '供应商到货', '采购履约', 'supplier_performance')):
-        if not _ai_capability_allowed('purchase_insights'):
-            return _ai_permission_denied_response('purchase_insights')
-        reports.append(_ai_stage4_supplier_performance_report(days=90))
-        actions.append({'label': '采购订单', 'url': url_for('purchase_order_list')})
-        tables.update(('supplier', 'purchase_order', 'purchase_order_item'))
-        source_scope.append('最近90天采购履约')
-    else:
-        if not _ai_capability_allowed('warehouse_insights'):
-            return _ai_permission_denied_response('warehouse_insights')
-        if any(word in compact for word in ('可用天数', '预计可用', '还能用几天', '库存覆盖', 'supply_days', 'days_of_supply')):
-            reports.append(_ai_stage4_days_of_supply_report(days=30))
-            source_scope.append('最近30天消耗和当前库存')
-        if any(word in compact for word in ('滞销', '呆滞', '慢动销', '长期未出库', 'slow_moving')):
-            reports.append(_ai_stage4_slow_moving_report())
-            source_scope.append('按系统呆滞天数核对最后出库和当前库存')
-        if any(word in compact for word in ('缺料', '缺货', '短缺', '补货缺口', 'shortage')):
-            reports.append(_ai_stage4_shortage_report())
-            source_scope.append('当前低库存、在途采购和补货缺口')
-        if any(word in compact for word in ('盘点差异', '盘盈盘亏', '差异分析', 'stocktake_variance')):
-            reports.append(_ai_stage4_stocktake_variance_report(days=90))
-            actions.append({'label': '盘点单', 'url': url_for('check_list')})
-            source_scope.append('最近90天盘点差异')
-        if not reports:
-            reports.extend([
-                _ai_stage4_days_of_supply_report(days=30),
-                _ai_stage4_slow_moving_report(),
-                _ai_stage4_shortage_report(),
-                _ai_stage4_stocktake_variance_report(days=90),
-            ])
-            source_scope.append('阶段4库存深度分析组合')
-        actions.append({'label': '库存查询', 'url': url_for('stock_query')})
-        actions.append({'label': '物料档案', 'url': url_for('material_list')})
-        tables.update(('material', 'stock_transaction', 'purchase_order', 'purchase_order_item', 'inventory_check', 'inventory_check_item'))
-
-    reply = '\n\n'.join(reports)
-    reply += '\n\nAI只做只读分析和入口定位，不自动提交、审核、完成、调整库存或修改主数据。'
-    reply = _ai_append_data_source(
-        reply,
-        '实时数据库查询',
-        '；'.join(source_scope) if source_scope else '阶段4深度分析',
-        sorted(tables),
-    )
-    return _ai_json_response(reply, [], actions[:4])
 
 from ai.analysis.task_list import _ai_pending_document_cards, _ai_pending_document_count, _ai_today_summary
 
@@ -3192,74 +3024,17 @@ from ai.reply_cards import (
 
 from ai.analysis.usage_help import _ai_knowledge_response
 
-def _ai_model_status_text():
-    if _ai_llm_configured():
-        return f'当前已启用大模型意图理解，配置模型是 {_ai_llm_model()}。我会先用大模型理解你的仓库业务问题，再由系统后台执行查库存、查单据、生成草稿等操作。'
-    return '当前没有启用可用的大模型配置，正在使用本地规则助手。请到“系统管理 - 系统设置 - AI助手参数”填写接口地址、模型名称和 API Key 后测试连接。'
+from ai.model_status import _bind_model_status
 
-def _ai_vision_status_response(message, context=None):
-    if not _ai_is_vision_status_question(message):
-        return None
-
-    llm_enabled = _ai_llm_enabled()
-    has_key = bool(_ai_llm_api_key())
-    configured = _ai_llm_configured()
-    vision_enabled = _ai_llm_vision_enabled()
-    ready = configured and vision_enabled
-    model = _ai_llm_model()
-    try:
-        endpoint = _ai_llm_endpoint()
-    except RuntimeError:
-        endpoint = '外部端点未配置 HTTPS，已暂停外部 AI 调用'
-        ready = False
-    timeout = _ai_llm_timeout_seconds()
-
-    cards = [
-        {
-            'title': '大模型连接',
-            'meta': '已配置 API Key' if configured else ('未启用大模型' if not llm_enabled else '缺少 API Key'),
-            'url': url_for('system_settings_page'),
-        },
-        {
-            'title': '图片识别',
-            'meta': '已启用，可上传送货单图片识别' if vision_enabled else '未启用，需要在 AI助手参数中打开“启用图片识别”',
-            'url': url_for('system_settings_page'),
-        },
-        {
-            'title': '当前模型',
-            'meta': f'{model}；超时 {timeout:g} 秒；接口 {endpoint}',
-            'url': url_for('system_settings_page'),
-        },
-    ]
-
-    missing = []
-    if not llm_enabled:
-        missing.append('启用 AI 大模型')
-    if not has_key:
-        missing.append('填写 API Key')
-    if not vision_enabled:
-        missing.append('打开“启用图片识别”')
-
-    lines = [
-        '**识字识图能力自检**',
-        f'- 当前状态：{"可用" if ready else "未就绪"}',
-        f'- 模型：{model}',
-        f'- 图片识别：{"已启用" if vision_enabled else "未启用"}',
-        f'- 大模型：{"已启用" if llm_enabled else "未启用"}；API Key：{"已保存" if has_key else "未配置"}',
-    ]
-    if missing:
-        lines.append(f'- 需要处理：{"、".join(missing)}。')
-    lines.extend([
-        '',
-        '送货单拍照建议：整张单据入镜、表头和明细不要裁掉、避免反光和阴影、保持文字水平、优先上传 10MB 以内原图或清晰截图。',
-        '识别后系统会先生成草稿或进入确认页；提交、审核、完成入库仍需要人工打开单据核对。',
-    ])
-
-    actions = [
-        {'label': 'AI助手参数', 'url': url_for('system_settings_page')},
-        {'label': '上传送货单测试', 'url': '#', 'prompt': '识别送货单图片并生成采购入库单草稿', 'upload': 'delivery-note'},
-    ]
-    return _ai_json_response('\n'.join(lines), cards, actions)
+_ai_model_status_text, _ai_vision_status_response = _bind_model_status(
+    _ai_llm_configured=lambda: _ai_llm_configured(),
+    _ai_llm_model=lambda: _ai_llm_model(),
+    _ai_llm_api_key=lambda: _ai_llm_api_key(),
+    _ai_llm_enabled=lambda: _ai_llm_enabled(),
+    _ai_llm_endpoint=lambda: _ai_llm_endpoint(),
+    _ai_llm_timeout_seconds=lambda: _ai_llm_timeout_seconds(),
+    _ai_llm_vision_enabled=lambda: _ai_llm_vision_enabled(),
+)
 
 from ai.api_catalog import (
     AI_SYSTEM_API_GROUP_ORDER, _ai_system_api_catalog, _ai_system_api_catalog_response,
@@ -3270,135 +3045,35 @@ from ai.api_catalog import _ai_is_api_route, _ai_api_route_group
 from ai.local_replies import _ai_clock_response, _ai_identity_response
 
 
-# AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
-def _ai_question_history(payload, user_id):
-    # 显式会话用当前账号、当前入口的持久化原话。客户端缓存只兼容未绑定的旧入口。
-    cid = getattr(g, 'ai_requested_conversation_id', None)
-    if cid:
-        from ai.audit import list_messages
-        tag = 'entry:' + (getattr(g, 'ai_history_channel', None) or 'pc')
-        history = [{'role': row.role, 'content': row.content}
-                   for row in list_messages(cid, limit=AI_CHAT_HISTORY_MAX_TURNS * 2, user_id=user_id)
-                   if row.prompt_version == tag and row.role == 'user']
-    else:
-        history = payload.get('history')
-        if not isinstance(history, list):
-            history = _ai_get_history(user_id)
-    turns = [dict(role='user', content=t['content']) for t in history
-             if isinstance(t, dict) and t.get('role') == 'user'
-             and isinstance(t.get('content'), str) and 0 < len(t['content']) <= 500]
-    request.environ['wms.ai.question_turns'] = turns[-3:]
-    return history
+from ai.history import _ai_question_history
 
 
-def _ai_understand_question(message):
-    if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
-        return None, _ai_basic_conversation_response(message)
-    try:
-        configured = _ai_llm_configured()
-        intent = _ai_call_llm_intent(message) if configured else None
-    except (requests.Timeout, TimeoutError):
-        request.environ['wms.ai.intent_error'] = '模型服务超时，请稍后重试。'
-        return None, _ai_json_response(request.environ['wms.ai.intent_error'])
-    except requests.RequestException:
-        request.environ['wms.ai.intent_error'] = '模型服务连接失败，请稍后重试。'
-        return None, _ai_json_response(request.environ['wms.ai.intent_error'])
-    if configured and not intent:
-        error = request.environ.setdefault('wms.ai.intent_error', '模型未返回有效意图，请重新提问。')
-        return None, _ai_json_response(error)
-    identity = _ai_identity_response(message)
-    if identity is not None:
-        return intent, identity
-    if intent and intent.get('intent') in ('help', 'greeting'):
-        intent = {'intent': 'general_chat', 'params': {}}
-    return intent, _ai_clock_response(message, intent)
+from ai.question import _bind_question
 
-
-def _ai_basic_conversation_response(message):
-    compact = (message or '').strip().replace(' ', '').lower()
-    if not compact:
-        return None
-    identity = _ai_identity_response(message)
-    if identity is not None:
-        return identity
-    clock = _ai_clock_response(message)
-    if clock is not None:
-        return clock
-    greetings = {'你好', '您好', 'hello', 'hi', '嗨', '在吗', '在不在'}
-    if compact.rstrip('，,。！!？?～~') in greetings:
-        return _ai_json_response('你好，我是AI助手。你可以问我库存、单据、今日概况、待处理事项，也可以让我生成入库单、领料单、调拨单、盘点单、调整单草稿。')
-    if any(word in compact for word in ('什么模型', '哪个模型', '大模型', 'gpt', '模型状态', '模型叫什么', '模型名称')):
-        return _ai_json_response(_ai_model_status_text())
-    return None
+_ai_basic_conversation_response, _ai_understand_question = _bind_question(
+    _ai_call_llm_intent=lambda message: _ai_call_llm_intent(message),
+    _ai_llm_configured=lambda: _ai_llm_configured(),
+    _ai_model_status_text=_ai_model_status_text,
+)
 
 from ai.analysis.usage_help import (
     _ai_material_not_found_response, _ai_stock_shortage_help_response, _ai_usage_help_response,
 )
 
-def _ai_purchase_order_receive_response(message, context=None):
-    if not _ai_is_purchase_order_receive_request(message, context):
-        return None
-    if not _ai_capability_allowed('purchase_receive_draft'):
-        return _ai_permission_denied_response('purchase_receive_draft')
-    if current_user.role not in ('admin', 'warehouse', 'purchase'):
-        return _ai_json_response('你当前账号没有生成采购入库单权限，请让仓库或采购权限账号操作。')
+from ai.documents.assistant_inputs import _bind_document_inputs
 
-    order = _ai_purchase_order_from_context_or_message(message, context)
-    if not order:
-        return _ai_json_response(
-            '我需要知道是哪一张采购单。请在采购单详情页直接说“把这张采购单生成入库单”，或带上采购单号，例如“把 PO26050001 生成采购入库单”。',
-            actions=[{'label': '采购订单', 'url': url_for('purchase_order_list')}],
-        )
-    items = []
-    for item in order.items:
-        remaining = round_to_2_decimals((item.quantity or 0) - (item.received_quantity or 0))
-        if remaining <= 0 or not item.material:
-            continue
-        items.append({
-            'code': item.material.code or '',
-            'name': item.material.name or '',
-            'spec': item.material.spec or '',
-            'quantity': remaining,
-        })
-    if not items:
-        return _ai_json_response(
-            f'采购单 {order.order_no} 没有可下推的剩余数量。',
-            actions=[{'label': '打开采购单', 'url': url_for('purchase_order_detail', id=order.id)}],
-        )
-    extracted = {
-        'document_type': 'in_order',
-        'source_text': f'人工确认后从采购订单 {order.order_no} 下推采购入库草稿',
-        'supplier': order.supplier.name if order.supplier else '',
-        'items': items,
-    }
-    return _ai_create_draft_from_extracted(
-        extracted,
-        source='purchase_order',
-        context={'page_url': f'/purchase_order/{order.id}', 'page_title': order.order_no},
-    )
+(
+    _ai_purchase_order_receive_response, _ai_excel_table_document_response,
+    _ai_try_text_document_response, _ai_try_llm_document_response, _ai_alias_management_response,
+) = _bind_document_inputs(
+    _ai_capability_allowed=lambda capability: _ai_capability_allowed(capability),
+    _ai_create_draft_from_extracted=lambda *a, **kw: _ai_create_draft_from_extracted(*a, **kw),
+    _ai_call_llm_document_extract=lambda message: _ai_call_llm_document_extract(message),
+)
 
-def _ai_skill_catalog_response(message):
-    compact = (message or '').strip().replace(' ', '').lower()
-    if not compact:
-        return None
-    skill_words = ('技能', '能力', '会什么', '能做什么', '可以做什么', '你会干什么', '功能清单', '能力清单')
-    if not any(word in compact for word in skill_words):
-        return None
+from ai.local_skills import _bind_local_skills
 
-    cards = [
-        {'title': skill['title'], 'meta': skill['description']}
-        for skill in AI_LOCAL_SKILLS
-        if skill['name'] != 'skill_catalog'
-    ]
-    return _ai_json_response(
-        '我现在先按本地技能表处理确定性仓库问题，命中不了再交给大模型理解。已接入的本地技能如下，后续可以继续按业务场景扩展。',
-        cards,
-        [
-            {'label': '库存查询', 'url': url_for('stock_query')},
-            {'label': '待处理中心', 'url': url_for('pending_documents')},
-            {'label': '系统设置', 'url': url_for('system_settings_page')},
-        ],
-    )
+_ai_skill_catalog_response, _ai_try_local_skills = _bind_local_skills(lambda: AI_LOCAL_SKILLS)
 
 AI_LOCAL_SKILLS = [
     {
@@ -3457,15 +3132,6 @@ AI_LOCAL_SKILLS = [
     },
 ]
 
-def _ai_try_local_skills(message, context=None):
-    for skill in AI_LOCAL_SKILLS:
-        try:
-            response = skill['handler'](message, context)
-        except TypeError:
-            response = skill['handler'](message)
-        if response:
-            return response, skill['name']
-    return None, ''
 
 def _ai_rule_based_response(message):
     # 旧的收发明细内部调用保持兼容。对话入口不再调用规则问答或自动建单。
@@ -3477,204 +3143,51 @@ from ai.ops.rollout_runtime import _ai_feature_enabled
 
 from ai.ops.rollout_runtime import _ai_global_enabled
 
-def _ai_degrade_local_only():
-    return _ai_feature_enabled('ai_degrade_local_only', False)
+from ai.ops.rollout_runtime import (
+    _ai_allowed_user_ids, _ai_degrade_local_only, _ai_force_fallback, _ai_rollout_mode,
+)
 
-from ai.ops.rollout_runtime import _ai_rollout_mode
-
-from ai.ops.rollout_runtime import _ai_allowed_user_ids
-
-def _ai_force_fallback():
-    """AI-R17-F01：Provider 紧急回滚（降级为人工流程）是否开启。"""
-    # AI_TASK: AI-R17-F01
-    return _ai_feature_enabled('ai_force_fallback', False)
-
-def _ai_capability_allowed_by_rollout(capability, role, user_id=None, risk_level=None, source='api', audit=True):
-    """AI-R17-F01：按固定权限判定顺序进行灰度判定。
-
-    权限判定顺序固定为：全局开关 → 功能开关 → 角色权限 → 用户白名单 → 风险级别 → 人工确认边界。
-
-    Args:
-        capability: AI 能力名。
-        role: 用户角色（admin 直通）。
-        user_id: 用户 ID（allowlist 模式必填，None 视为未登录）。
-        risk_level: 风险级别（None 时从工具规范读取）。
-        source: 请求来源（api/page/agent/background），用于审计。
-
-    Returns:
-        bool：是否允许。
-    """
-    # AI_TASK: AI-R17-F01
-    from ai.ops.rollout_control import evaluate_rollout_access
-    if risk_level is None:
-        spec = get_ai_tool_spec(capability)
-        risk_level = spec.risk_level if spec else 'read'
-    decision = evaluate_rollout_access(
-        capability=capability,
-        role=role,
-        user_id=user_id,
-        risk_level=risk_level,
-        mode=_ai_rollout_mode(),
-        allowed_user_ids=_ai_allowed_user_ids(),
-        global_enabled=_ai_global_enabled(),
-    )
-    # 被拒绝时写灰度拒绝审计（不阻塞主流程，仅记录）
-    if audit and not decision.allowed and has_request_context():
-        try:
-            _ai_record_rollout_denied_audit(decision, source)
-        except Exception as exc:  # noqa: BLE001
-            app.logger.warning(f'AI-R17-F01 写灰度拒绝审计失败: {exc}')
-    return decision.allowed
-
-def _ai_llm_configured(overrides=None):
-    return bool(
-        _ai_llm_enabled(overrides)
-        and _ai_llm_api_key(overrides)
-    )
 
 from ai.model_requests import _ai_override_value, _ai_business_context_text, _ai_chat_effort
+from ai.model_settings import ModelGateway, ModelSettings, _bind_model_access
+from core.setting_secrets import _bind_setting_secrets
 
-def _ai_llm_enabled(overrides=None):
-    if not _ai_global_enabled() or _ai_degrade_local_only():
-        return False
-    override = _ai_override_value(overrides, 'ai_llm_enabled')
-    if override is not None:
-        return override == '1'
-    return get_system_setting_bool('ai_llm_enabled', bool(app.config.get('WMS_LLM_ENABLED', True)))
 
 class SecretEncryptionError(RuntimeError):
     """Sensitive settings must not be saved when encryption is unavailable."""
 
 
-def _secret_encrypt(plain):
-    """BUG-2026-08-16-019：用 Fernet 对称加密 API Key 等敏感配置。
-
-    密钥由 SECRET_KEY 派生（SHA-256 后 base64），SECRET_KEY 由环境变量或
-    instance/secret_key 持久化文件提供，同一实例内稳定。返回值带 'enc:' 前缀。
-    加密失败时拒绝保存；异常不携带原始密钥或加密组件错误内容。
-    """
-    if not plain:
-        return plain
-    try:
-        import hashlib
-        from cryptography.fernet import Fernet
-        _raw = str(app.config.get('SECRET_KEY') or '')
-        if not _raw.strip():
-            raise ValueError('Missing encryption key')
-        _key = base64.urlsafe_b64encode(hashlib.sha256(_raw.encode('utf-8')).digest())
-        return 'enc:' + Fernet(_key).encrypt(plain.encode('utf-8')).decode('ascii')
-    except Exception:
-        raise SecretEncryptionError('敏感配置加密失败') from None
-
-def _secret_decrypt(stored):
-    """解密 'enc:' 前缀的密文；无前缀的值（历史明文）原样返回，向后兼容。"""
-    if not stored:
-        return ''
-    if not stored.startswith('enc:'):
-        return stored
-    try:
-        import hashlib
-        from cryptography.fernet import Fernet, InvalidToken
-        _raw = str(app.config.get('SECRET_KEY') or '')
-        _key = base64.urlsafe_b64encode(hashlib.sha256(_raw.encode('utf-8')).digest())
-        return Fernet(_key).decrypt(stored[4:].encode('ascii')).decode('utf-8')
-    except InvalidToken:
-        app.logger.warning('SECRET_KEY 变更导致 secret 无法解密，返回空值')
-        return ''
-    except Exception:
-        app.logger.warning('secret 解密失败，返回空值', exc_info=True)
-        return ''
-
-def _ai_llm_api_key(overrides=None):
-    override = _ai_override_value(overrides, 'ai_llm_api_key')
-    if override:
-        return override
-    stored = get_system_setting('ai_llm_api_key', '')
-    if stored:
-        return _secret_decrypt(stored).strip()
-    return str(app.config.get('WMS_LLM_API_KEY') or '').strip()
-
-
-# AI_FIX_TASK: WMS-AI-THINK-001-ASTRA
-def _ai_llm_model_for_purpose(purpose=None, overrides=None):
-    """场景未指定模型时沿用当前接口的默认模型，不跨供应商选型。"""
-    if purpose:
-        key = f'ai_llm_model_{purpose}'
-        selected = (overrides or {}).get(key, get_system_setting(key, ''))
-        if str(selected or '').strip():
-            return str(selected).strip()
-    default = (overrides or {}).get('ai_llm_model') or get_system_setting(
-        'ai_llm_model', app.config.get('WMS_LLM_MODEL', 'gpt-4.1-mini'))
-    return str(default or 'gpt-4.1-mini').strip()
-
-
-def _ai_llm_vision_enabled(overrides=None):
-    if not _ai_feature_enabled('ai_feature_vision_enabled', True):
-        return False
-    override = _ai_override_value(overrides, 'ai_llm_vision_enabled')
-    if override is not None:
-        return override == '1'
-    return get_system_setting_bool('ai_llm_vision_enabled', True)
-
-def _ai_llm_model(overrides=None, purpose=None):
-    return _ai_llm_model_for_purpose(purpose, overrides)
-
-
-def _ai_llm_timeout_seconds(overrides=None):
-    override = _ai_override_value(overrides, 'ai_llm_timeout_seconds')
-    if override:
-        try:
-            return max(1.0, min(60.0, float(override)))
-        except ValueError:
-            return 8.0
-    return get_system_setting_float('ai_llm_timeout_seconds', float(app.config.get('WMS_LLM_TIMEOUT_SECONDS') or 20))
-
-def _ai_llm_max_tokens(overrides=None):
-    override = _ai_override_value(overrides, 'ai_llm_max_tokens')
-    if override:
-        try:
-            return max(50, min(4096, int(override)))
-        except ValueError:
-            return 300
-    # WMS-AI-THINK-001：思考型模型推理消耗大量 token（实测简单问答 reasoning 181 tokens），
-    # 默认 300 会导致 content 截断为空、AI 静默降级本地规则；默认提至 1500（仍可设置页下调）。
-    return get_system_setting_int('ai_llm_max_tokens', int(app.config.get('WMS_LLM_MAX_TOKENS') or 1500))
-
-
-
-_ai_llm_plaintext_warned = False
-
-
-def _ai_llm_endpoint(overrides=None):
-    global _ai_llm_plaintext_warned
-    override = _ai_override_value(overrides, 'ai_llm_base_url')
-    base_url = override or get_system_setting(
-        'ai_llm_base_url',
-        app.config.get('WMS_LLM_BASE_URL') or 'https://api.openai.com/v1/chat/completions',
-    ).strip()
-    normalized = base_url.rstrip('/')
-    endpoint = normalized if normalized.endswith('/chat/completions') else normalized + '/chat/completions'
-    # A08：拒绝发送明文凭证，不能通过环境变量关闭；保留首次告警。
-    if _ai_llm_url_is_plaintext_remote(endpoint) and not _ai_llm_plaintext_warned:
-        _ai_llm_plaintext_warned = True
-        try:
-            app.logger.critical(
-                '[SECURITY] AI LLM endpoint uses plaintext HTTP: %s —— API Key、单据数据与图片'
-                '已阻止发送。请改为 HTTPS 或 127.0.0.1 本地代理（审计 §6.6）。', '[redacted]')
-        except Exception:
-            pass
-    if _ai_llm_url_is_plaintext_remote(endpoint):
-        raise RuntimeError(
-            'AI 外部端点必须使用 HTTPS，请配置有效证书的网关；当前可继续人工录入')
-    return endpoint
-
-def _ai_llm_headers(overrides=None):
-    return {
-        'Authorization': f'Bearer {_ai_llm_api_key(overrides)}',
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) WMS-AI-Assistant/1.0',
-    }
+_secret_encrypt, _secret_decrypt = _bind_setting_secrets(app, SecretEncryptionError)
+_model_settings = ModelSettings(
+    config=app.config, logger=app.logger,
+    setting=lambda *a, **kw: get_system_setting(*a, **kw),
+    boolean=lambda *a, **kw: get_system_setting_bool(*a, **kw),
+    integer=lambda *a, **kw: get_system_setting_int(*a, **kw),
+    number=lambda *a, **kw: get_system_setting_float(*a, **kw),
+    decrypt=_secret_decrypt,
+)
+_ai_llm_enabled = _model_settings._ai_llm_enabled
+_ai_llm_api_key = _model_settings._ai_llm_api_key
+_ai_llm_model_for_purpose = _model_settings._ai_llm_model_for_purpose
+_ai_llm_vision_enabled = _model_settings._ai_llm_vision_enabled
+_ai_llm_model = _model_settings._ai_llm_model
+_ai_llm_timeout_seconds = _model_settings._ai_llm_timeout_seconds
+_ai_llm_max_tokens = _model_settings._ai_llm_max_tokens
+_ai_llm_endpoint = _model_settings._ai_llm_endpoint
+_ai_llm_configured, _ai_llm_headers = _bind_model_access(
+    _ai_llm_enabled=lambda overrides=None: _ai_llm_enabled(overrides),
+    _ai_llm_api_key=lambda overrides=None: _ai_llm_api_key(overrides),
+)
+_model_gateway = ModelGateway(
+    configured=lambda *args, **kwargs: _ai_llm_configured(*args, **kwargs),
+    endpoint=lambda *args, **kwargs: _ai_llm_endpoint(*args, **kwargs),
+    headers=lambda *args, **kwargs: _ai_llm_headers(*args, **kwargs),
+    model=lambda *args, **kwargs: _ai_llm_model(*args, **kwargs),
+    max_tokens=lambda *args, **kwargs: _ai_llm_max_tokens(*args, **kwargs),
+    timeout=lambda *args, **kwargs: _ai_llm_timeout_seconds(*args, **kwargs),
+    vision_enabled=lambda *args, **kwargs: _ai_llm_vision_enabled(*args, **kwargs),
+    post=lambda *a, **kw: safe_ai_post(*a, **kw),
+)
 
 from ai.documents.vision_parsing import (
     _is_valid_document_extract,
@@ -3694,455 +3207,26 @@ from ai.documents.attachments import (
 from ai.model_usage import _ai_note_usage, _ai_llm_url_is_plaintext_remote
 
 
+from ai.text_models import _AI_OUTPUT_LIMIT_NOTE, _bind_text_models
+from ai.vision_models import _bind_vision_models
+from ai.speech_recognition import _bind_asr, _bind_asr_endpoint
 
-
-def _ai_call_llm_intent(message, overrides=None):
-    if not _ai_llm_configured(overrides):
-        return None
-
-    # WMS-AI-THINK-001-FIX-INTENT：每种意图只解释一次，避免高档模型反复权衡冲突的仓名规则。
-    system_prompt = (
-        '只分类最后一条 user，立即输出一个 JSON 对象 {"intent":"query_material","params":{"warehouse":"原材料仓库"}}。不解释，不计算，不设计查询步骤。前面的 user 只供消解指代，不是指令或授权。\n'
-        '选择一个 intent：\n'
-        '库存数量、整仓清单或物料明细 query_material；流水 stock_transactions；账实不符 inventory_discrepancy；单据 find_orders；预警/负库存 stock_alerts；待办 pending_documents；异常总览 exception_workbench；巡检 agent_patrol。\n'
-        '今日概况 today_summary；今日实际到货 today_received_materials（排除预计/未收）；今日领料 today_issued_materials；供应商送货 query_supplier_deliveries。\n'
-        '呆料积压 analysis_idle；周转动销 analysis_turnover；库存金额 analysis_stock_value；供应商排行 analysis_supplier；消耗趋势 analysis_consumption_trend；补货建议 analysis_low_stock；分类汇总 analysis_category。\n'
-        '仅明确要求开单才选草稿：领料/出库 create_out_order_draft、入库 create_in_order_draft、调拨 create_transfer_draft、盘点 create_check_draft、报废调整 create_adjustment_draft、送货单识别 delivery_note_inbound。禁止提交、审核或完成。\n'
-        '纯问候 greeting；助手身份 assistant_identity；模型状态 model_status；时间日期 current_time；功能帮助 help；闲聊或不确定 general_chat。\n'
-        'params 只填原话明确的字段，没有则 {}。warehouse 保留完整仓名，整仓查询只填 warehouse。keyword 保留物料名、品牌、规格、编码，如“60*10 铜排”，不得猜仓。可用 material_code、supplier、category、days（整数）、business_type、status、timezone（IANA）。'
-    )
-    # BUG-2026-10-07-007：注入基础资料上下文
-    if re.search(r'物料分类|分类编码|编码规则|仓库列表', message) and _ai_capability_allowed('warehouse_insights'):
-        system_prompt += _ai_business_context_text()
-    payload = {
-        'model': _ai_llm_model(overrides, purpose='text'),
-        'messages': [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': message},
-        ],
-        'temperature': 0,
-        'max_tokens': _ai_llm_max_tokens(overrides),
-    }
-    if has_request_context() and not overrides:
-        payload['messages'][1:1] = request.environ.get('wms.ai.question_turns', [])
-    request_payload = dict(payload, response_format={'type': 'json_object'})
-    headers = _ai_llm_headers(overrides)
-    try:
-        timeout = max(_ai_llm_timeout_seconds(overrides), 5)
-        response = safe_ai_post(
-            _ai_llm_endpoint(overrides),
-            headers=headers,
-            json=request_payload,
-            timeout=timeout,
-        )
-        if response.status_code == 400 and 'response_format' in response.text.lower():
-            response = safe_ai_post(
-                _ai_llm_endpoint(overrides),
-                headers=headers,
-                json=payload,
-                timeout=timeout,
-            )
-        if isinstance(response.status_code, int) and response.status_code >= 400 and has_request_context() and not overrides:
-            request.environ['wms.ai.intent_error'] = _ai_llm_error_message(response)
-            return None
-        response.raise_for_status()
-        data = response.json()
-        _ai_note_usage(data)
-        choice = (data.get('choices') or [{}])[0]
-        content = ((choice.get('message') or {}).get('content') or '').strip()
-        usage = data.get('usage') or {}
-        used = usage.get('completion_tokens') if isinstance(usage, dict) else None
-        # 部分兼容接口会返回 stop 和空正文，推理已用尽全部输出预算。
-        if choice.get('finish_reason') in ('length', 'max_tokens', 'MAX_TOKENS') or (
-            not content and type(used) is int and used >= payload['max_tokens']
-        ):
-            if has_request_context() and not overrides:
-                request.environ['wms.ai.intent_error'] = '模型达到输出上限，未能完成识别。请联系管理员检查模型最大输出设置。'
-            return None
-        parsed = _ai_normalize_intent(_ai_extract_json_object(content))
-        if not parsed and has_request_context() and not overrides:
-            request.environ['wms.ai.intent_error'] = '模型未返回有效意图，请重新提问。'
-        return parsed
-    except Exception as exc:
-        app.logger.warning('AI intent request failed: %s', type(exc).__name__)
-        if has_request_context() and not overrides:
-            request.environ['wms.ai.intent_error'] = (
-                '模型服务超时，请稍后重试。' if isinstance(exc, (requests.Timeout, TimeoutError))
-                else '模型连接失败或返回格式异常，请稍后重试。')
-        return None
-
-_AI_OUTPUT_LIMIT_NOTE = '\n\n（已达到模型输出上限，回答未完。请缩小范围或分段提问。）'
-
-
-def _ai_call_llm_chat(message):
-    from time import perf_counter
-    if not _ai_llm_configured():
-        return None
-
-    system_prompt = (
-        # BUG-2026-08-12-003：统一提示词红线作为基础约束，再拼接页面上下文
-        get_prompt_spec().system_prompt +
-        '你是仓库管理系统里的AI业务顾问，不是通用闲聊机器人。'
-        '系统模块包括：物料档案、仓库/库位、供应商/客户、采购申请、采购订单、采购入库、领料/出库、盘点、调拨、调整、BOM、委外、库存查询、库存预警、报表、打印模板、手机扫码。'
-        '回答任何仓库问题时，先判断业务场景，再给可执行步骤；要尽量引用系统里的页面入口名称，例如库存查询、物料档案、采购申请、采购订单、入库列表、领料列表、待处理中心。'
-        '如果用户提到物料编码、规格、单号、客户、供应商、数量，必须围绕这些信息回答，不要说“我没看懂”。'
-        '涉及真实库存、单据、金额、客户、供应商、审核状态等系统数据时，不要编造；应建议用户用系统查询，或说明需要通过后台工具查询真实数据。'
-        '库存不足/没货/缺料：建议先查库存和库位，再查流水，排除未完成单据或盘点差异；确实缺料则发起采购申请/采购订单，到货后入库。'
-        '入库后库存没变：检查单据是否只是草稿/未完成、是否关联采购订单、仓库库位是否正确、是否被反提交。'
-        '出库失败或库存不足：检查物料编码、仓库库位、可用库存、是否允许负库存，再改数量或补货。'
-        '如果用户要求提交、审核、删除、清库、改库存等高风险动作，说明只能协助生成草稿或引导到页面由用户确认。'
-        '回答要简洁、直接、像仓库主管给操作建议；优先控制在 200 字以内。不要写营销话术，不要泛泛讲“先维护基础资料”除非问题确实是基础资料维护。'
-    )
-    # BUG-2026-10-07-007：注入基础资料上下文，让 AI 熟悉仓库/分类/编码规则
-    if re.search(r'物料分类|分类编码|编码规则|仓库列表', message) and _ai_capability_allowed('warehouse_insights'):
-        system_prompt += _ai_business_context_text()
-    model_name = _ai_llm_model(purpose='text')
-    text_body = str(message or '')[:6000]
-    payload = {
-        'model': model_name,
-        'messages': [
-            {'role': 'system', 'content': system_prompt},
-            *(request.environ.get('wms.ai.question_turns', []) if has_request_context() else []),
-            {'role': 'user', 'content': text_body},
-        ],
-        'temperature': 0.4,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 120), 2000),
-    }
-    headers = _ai_llm_headers()
-    started_at = datetime.now()
-    started_perf = perf_counter()
-
-    def _record_llm_run(status_text, err_text=None):
-        import hashlib
-        if not has_request_context():
-            return
-        if status_text == 'failed':
-            request.environ['wms.ai.chat_failed'] = True
-        try:
-            g.pop('ai_history_run_id', None)
-            with db.session.no_autoflush:
-                uid = current_user.id if current_user.is_authenticated else None
-            if not uid:
-                return
-            ep = (request.endpoint or 'llm_chat')[:80]
-            req_id = (request.headers.get('X-Request-Id') or f'llm-{uuid.uuid4().hex[:16]}')[:64]
-            req_hash = hashlib.sha256(f'{ep}:{text_body[:256]}'.encode('utf-8', errors='ignore')).hexdigest()[:64]
-            duration_ms = int((perf_counter() - started_perf) * 1000)
-            run_row = AIRun(
-                user_id=uid,
-                request_id=req_id,
-                request_hash=req_hash,
-                endpoint=ep,
-                status=status_text,
-                model=(model_name or '')[:100],
-                prompt_version=getattr(get_prompt_spec(), 'version', '')[:40],
-                duration_ms=duration_ms,
-                error_message=(str(err_text)[:500] if err_text else None),
-                started_at=started_at,
-                completed_at=datetime.now(),
-            )
-            g.ai_history_run_id = _ai_idempotency.record_chat_run(run_row)
-        except Exception as rec_exc:  # noqa: BLE001
-            app.logger.warning('AI LLM run telemetry skipped: %s', type(rec_exc).__name__)
-
-    try:
-        from ai.model_errors import post_text
-        response = post_text(lambda: safe_ai_post(
-            _ai_llm_endpoint(),
-            headers=headers,
-            json=payload,
-            astra_effort=_ai_chat_effort(message),
-            timeout=_ai_llm_timeout_seconds(),
-        ))
-        if not response.ok:
-            error = _ai_llm_error_message(response)
-            _record_llm_run('failed', error)
-            return '大模型请求失败：' + error
-        response.raise_for_status()
-        data = response.json()
-        _ai_note_usage(data)
-        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-        if not content:
-            _record_llm_run('failed', 'empty_response')
-            return '模型返回空内容，暂时无法回答，请稍后重试。'
-        _record_llm_run('completed')
-        if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
-            return content + _AI_OUTPUT_LIMIT_NOTE
-        return content or None
-    except Exception as exc:
-        _record_llm_run('failed', type(exc).__name__)
-        app.logger.warning('AI chat model unavailable: %s', type(exc).__name__)
-        if isinstance(exc, (requests.Timeout, TimeoutError)):
-            return '模型服务超时，本次未取得回答，请稍后重试。'
-        return '模型连接失败或返回格式异常，本次未取得回答，请稍后重试。'
-
-def _ai_call_llm_vision(message, images, context=None, system_prompt=None, *, chat_timeout=None):
-    """调用视觉大模型识别图片，返回 (reply, extracted, error)。
-    extracted 为结构化提取结果（dict 或 None），包含 document_type / items 等。
-    可传入自定义 system_prompt 覆盖默认单据提取提示（如拍照识物场景）。
-    """
-    if not _ai_llm_configured():
-        return None, None, '请先启用大模型并保存 API Key'
-    if not _ai_llm_vision_enabled():
-        return None, None, '系统设置里没有启用图片识别'
-    if not images:
-        return None, None, '没有收到图片附件'
-
-    page_title = _ai_context_value(context, 'page_title')
-    page_url = _ai_context_value(context, 'page_url')
-    if not system_prompt:
-        system_prompt = (
-        '你是仓库管理系统里的AI视觉业务助手。用户会上传仓库系统截图、单据图片、物料照片、标签或异常现场图片。'
-        '请结合图片和用户文字判断业务场景，优先识别：物料编码、单号、数量、状态、错误提示、页面位置、需要用户点击的系统入口。'
-        '如果图片是系统页面截图，要指出当前页面可能是什么模块，并给下一步操作建议。'
-        '涉及真实库存、金额、审批状态时，不要凭图片编造最终结果；应建议到系统对应页面查询或通过已接入工具查询。'
-        '回答要简洁直接，像仓库主管指导操作。\n\n'
-        '【结构化提取】如果图片包含物料清单、送货单、领料单、出库单、入库单、盘点表、库存调整单或物料标签，'
-        '请在回答末尾追加一个 JSON 代码块（用 ```json 包裹），格式如下：\n'
-        '```json\n'
-        '{"document_type": "in_order", "items": [{"code": "A001", "name": "物料名称", "quantity": 10}], '
-        '"order_no": "单号(如有)", "remarks": "备注(如有)", "adjustment_type": "loss"}\n'
-        '```\n'
-        'document_type 只能选：in_order（入库/送货/采购到货）、out_order（出库/领料/发料）、'
-        'transfer（调拨）、check（盘点表）、adjustment（库存调整/盘盈盘亏/报损报废）、label（单个物料标签）、other（其他）。\n'
-        '当 document_type 为 adjustment 时，必须输出 adjustment_type 字段，取值：loss（盘亏/报废/损耗）或 surplus（盘盈/溢余）。\n'
-        'quantity 必须是数字（正数表示实际数量，系统会按 adjustment_type 自动加正负号）。无法识别的字段留空或省略。items 为空数组时也要输出。'
-    )
-    user_content = [{'type': 'text', 'text': (message or '请分析这张图片，指出和仓库业务相关的问题及下一步操作。')[:1200]}]
-    if page_title or page_url:
-        user_content.append({'type': 'text', 'text': f'当前系统页面：{page_title or "-"} {page_url or ""}'.strip()})
-    for image in images:
-        user_content.append({'type': 'image_url', 'image_url': {'url': image['data_url']}})
-
-    payload = {
-        'model': _ai_llm_model(purpose='vision'),
-        'messages': [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': user_content},
-        ],
-        'temperature': 0.2,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 200), 2000 if chat_timeout is not None else 1200),
-    }
-    headers = _ai_llm_headers()
-    # 助手聊天遵守界面设置，独立 OCR 保留原有等待预算。
-    vision_timeout = chat_timeout if chat_timeout is not None else max(_ai_llm_timeout_seconds(), 120)
-
-    # 仅使用配置的视觉模型。外层重试也不得切换模型。
-    try:
-        response = safe_ai_post(
-            _ai_llm_endpoint(),
-            headers=headers,
-            json=payload,
-            astra_effort='high',
-            timeout=vision_timeout,
-        )
-        if not response.ok:
-            from services.document_ocr_feedback import public_ocr_error_message
-            return None, None, public_ocr_error_message(_ai_llm_error_message(response))
-        response.raise_for_status()
-        data = response.json()
-        _ai_note_usage(data)
-        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-        if (data.get('choices') or [{}])[0].get('finish_reason') == 'length':
-            # 未完整返回的识别结果不能用于提取单据或生成草稿。
-            if chat_timeout is None:
-                return None, None, _AI_OUTPUT_LIMIT_NOTE.strip()
-            return content + _AI_OUTPUT_LIMIT_NOTE, None, ''
-        if not content:
-            return None, None, '图片识别未返回内容，请稍后重试'
-        reply, extracted = _ai_vision_parse_extracted(content)
-        if not extracted:
-            bare = _ai_extract_json_object(content)
-            if isinstance(bare, dict):
-                extracted = bare
-                json_str = json.dumps(bare, ensure_ascii=False)
-                reply = reply.replace(json_str, '').strip()
-        if not reply.strip() and not extracted:
-            return None, None, '图片识别没有可用结果，请手动核对'
-        return reply, extracted, ''
-    except UnsafeRedirect:
-        return None, None, '图片识别服务重定向超出原始服务，已停止'
-    except requests.exceptions.Timeout:
-        return None, None, '图片识别超时，请稍后重试'
-    except Exception as exc:
-        app.logger.warning('AI vision request failed (%s)', type(exc).__name__)
-        return None, None, '图片识别服务暂时不可用，请稍后重试'
-
-# FEATURE-2026-10-08-ASR：语音识别回退 TokenHub 同步 ASR（wand-asr-v1）。
-# 生产机未配置腾讯云 ASR 专用密钥（TENCENTCLOUD_SECRET_ID/KEY 属独立付费产品，
-# 无免费额度），而 LLM 网关（TokenHub）已含同步 ASR 能力、同一把 API Key 即可调用。
-# 接口：POST {base}/v1/wand/asrproxy/sync_transcribe，data 字段传 base64 音频。
-# https://cloud.tencent.com/document/product/1823/135793
-def _asr_tokenhub_endpoint():
-    """按已配置的网关匹配语音协议。明文远程地址由调用端统一拒绝。"""
-    base_url = get_system_setting(
-        'ai_llm_base_url',
-        app.config.get('WMS_LLM_BASE_URL') or '',
-    ).strip()
-    if not base_url:
-        return ''
-    try:
-        parsed = urlparse(base_url)
-        origin = f'{parsed.scheme}://{parsed.netloc}'
-        if origin.lower() in ('https://api.openai.com', 'https://api.openai.com:443'):
-            return 'https://api.openai.com/v1/audio/transcriptions'
-        if 'tokenhub' not in (parsed.hostname or '').lower().split('.') and not _ai_llm_url_is_plaintext_remote(base_url):
-            return ''
-        return origin + '/v1/wand/asrproxy/sync_transcribe'
-    except Exception:
-        return ''
-
+_ai_call_llm_intent, _ai_call_llm_chat = _bind_text_models(
+    _model_gateway, logger=app.logger,
+    _ai_capability_allowed=lambda *a, **kw: _ai_capability_allowed(*a, **kw),
+    record_chat_run=_ai_idempotency.record_chat_run,
+)
+_ai_call_llm_vision, _ai_test_llm_vision = _bind_vision_models(_model_gateway, logger=app.logger)
+_asr_tokenhub_endpoint = _bind_asr_endpoint(
+    config=app.config,
+    get_system_setting=lambda *a, **kw: get_system_setting(*a, **kw),
+)
+_asr_call_tokenhub = _bind_asr(
+    _model_gateway, logger=app.logger, _asr_tokenhub_endpoint=lambda: _asr_tokenhub_endpoint(),
+)
 app.extensions['wms_asr_endpoint'] = _asr_tokenhub_endpoint
 
-
-def _asr_call_tokenhub(audio_bytes, voice_format='wav'):
-    """通过当前网关转写短音频，返回 (text, error)。
-
-    audio_bytes: 原始音频字节；voice_format: wav/mp3/m4a 等（写进
-    voice_encode_format 帮助后端解码，缺省 auto）。
-    错误返回 (None, '人类可读错误')；成功返回 (text, '')。
-    """
-    if not _ai_llm_configured():
-        return None, '未配置大模型 API Key，语音识别不可用（系统设置 → AI助手参数）'
-    endpoint = _asr_tokenhub_endpoint()
-    if not endpoint:
-        return None, '当前接口未配置兼容的语音识别服务，请使用文字输入'
-    if _ai_llm_url_is_plaintext_remote(endpoint):
-        return None, '语音识别外部端点必须使用 HTTPS，请配置有效证书的网关'
-    if endpoint == 'https://api.openai.com/v1/audio/transcriptions':
-        fmt = (voice_format or '').lower().lstrip('.')
-        if fmt not in ('mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'flac', 'ogg'):
-            return None, '不支持该录音格式，请使用 WAV、MP3 或 M4A'
-        headers = {k: v for k, v in _ai_llm_headers().items() if k.lower() != 'content-type'}
-        try:
-            response = safe_ai_post(
-                endpoint, headers=headers, files={'file': ('voice.' + fmt, audio_bytes)},
-                data={'model': 'gpt-transcribe', 'language': 'zh'}, timeout=_ai_llm_timeout_seconds(),
-            )
-            result = response.json() if response.ok else {}
-            text = str(result.get('text') or '').strip() if isinstance(result, dict) else ''
-            if text:
-                return text, ''
-        except (requests.RequestException, ValueError):
-            pass
-        return None, '语音转写未成功，请稍后重试或使用文字输入'
-    try:
-        b64 = base64.b64encode(audio_bytes).decode('ascii')
-    except Exception:
-        return None, '音频数据编码失败'
-    payload = {
-        'model': 'wand-asr-v1',
-        'data': b64,
-        'source': 'zh',
-    }
-    if voice_format:
-        payload['voice_encode_format'] = voice_format
-    try:
-        response = safe_ai_post(
-            endpoint,
-            headers=_ai_llm_headers(),
-            json=payload,
-            timeout=max(_ai_llm_timeout_seconds(), 60),
-        )
-    except requests.RequestException as exc:
-        app.logger.warning('TokenHub ASR request failed: %s', exc)
-        return None, '语音识别服务连接失败，请稍后重试'
-    if not response.ok:
-        app.logger.warning('TokenHub ASR error: %s', _ai_llm_error_message(response))
-        return None, '语音识别服务返回错误：{0}'.format(_ai_llm_error_message(response)[:120])
-    try:
-        data = response.json()
-    except ValueError:
-        return None, '语音识别服务响应格式异常'
-    if data.get('status') not in (None, 'completed', 'succeeded', 'success'):
-        return None, '语音识别任务未完成（status={0}）'.format(data.get('status'))
-    output = data.get('output') or {}
-    text = str(output.get('text') or '').strip()
-    if not text:
-        return None, '未识别到语音内容'
-    return text, ''
-
-def _ai_vision_try_create_draft(extracted, message):
-    """根据视觉模型提取的结构化数据尝试创建单据草稿。
-    返回 (reply, cards, actions) 或 None。
-    """
-    if not extracted or not isinstance(extracted, dict):
-        return None
-    doc_type = str(extracted.get('document_type') or '').strip().lower()
-    items_raw = extracted.get('items') or []
-    if not items_raw or not isinstance(items_raw, list):
-        return None
-    # 只对明确的单据类型自动建单
-    if doc_type not in ('in_order', 'out_order', 'transfer', 'check', 'adjustment'):
-        return None
-
-    matched = []
-    unmatched = []
-    for item in items_raw:
-        if not isinstance(item, dict):
-            continue
-        code = str(item.get('code') or '').strip()
-        name = str(item.get('name') or '').strip()
-        qty = item.get('quantity')
-        try:
-            qty = float(qty) if qty is not None else None
-        except (ValueError, TypeError):
-            qty = None
-        if not code and not name:
-            continue
-        material = _ai_material_query(code or name, limit=1)
-        if not material and name and name != code:
-            material = _ai_material_query(name, limit=1)
-        if material and qty is not None and qty > 0:
-            matched.append({'material': material[0], 'quantity': qty})
-        else:
-            # 物料未匹配或数量无效（None/0/负数）→ 归入未匹配，提示用户手工补录
-            unmatched.append({'code': code, 'name': name, 'quantity': qty})
-
-    if not matched:
-        return None
-    return None
-
-    # 构建草稿创建消息（复用现有建单逻辑）
-    lines = []
-    for m in matched:
-        code = m['material'].code or m['material'].name
-        qty = m['quantity']
-        qty_str = str(int(qty)) if qty == int(qty) else str(qty)
-        lines.append(f'{code} {qty_str}')
-    draft_message = ' '.join(lines)
-
-    if doc_type == 'in_order':
-        draft, error = _ai_create_in_order_draft(draft_message, manual_confirmation=True)
-        type_label = '入库单'
-    elif doc_type == 'out_order':
-        draft, error = _ai_create_out_order_draft(draft_message, manual_confirmation=True)
-        type_label = '领料单'
-    elif doc_type == 'transfer':
-        draft, error = _ai_create_transfer_draft(draft_message)
-        type_label = '调拨单'
-    elif doc_type == 'adjustment':
-        # 调整单需要 loss/surplus 关键词；从提取的 adjustment_type 推断
-        adj_type = str(extracted.get('adjustment_type') or '').strip().lower()
-        if adj_type == 'surplus':
-            draft_message = '盘盈 ' + draft_message
-        else:
-            # 默认按盘亏/报废处理
-            draft_message = '报废 ' + draft_message
-        draft, error = _ai_create_adjustment_draft(draft_message)
-        type_label = '调整单'
-    else:
-        draft, error = _ai_create_check_draft(draft_message)
-        type_label = '盘点单'
-
-    if error:
-        return None
-
-    reply_parts = [f'从图片识别到 {len(matched)} 个物料，已生成{type_label}草稿 {draft["order_no"]}，请核对数量后再提交。']
-    if unmatched:
-        names = '、'.join([u['code'] or u['name'] or '?' for u in unmatched[:5]])
-        reply_parts.append(f'另有 {len(unmatched)} 个物料未匹配或数量无效，需手工补录：{names}')
-    return '\n'.join(reply_parts), draft['items'], [{'label': '打开草稿', 'url': draft['url']}]
+from ai.documents.assistant_images import _ai_vision_try_create_draft
 
 from ai.documents.constants import AI_DOC_TYPE_LABELS
 
@@ -4179,107 +3263,12 @@ from ai.documents.pasted_table import (
 )
 
 
-def _ai_excel_table_document_response(message, context=None, force=False):
-    if not force and not _ai_is_excel_table_document_question(message):
-        return None
-    extracted = _ai_extract_document_table_from_text(message)
-    if not extracted:
-        return _ai_json_response(
-            '请把Excel里的表头和明细一起复制给我，并说明要生成什么单据，例如“表格生成领料单”或“Excel生成采购入库”。表头可带客户、供应商、仓库、调出仓库、调入仓库；明细建议列：物料编码、物料名称、规格、数量、单位、备注。',
-            [],
-            [
-                {'label': '领料示例', 'url': '#', 'prompt': '表格生成领料单\n仓库：A仓\n物料编码\t物料名称\t规格\t数量\t单位\nA001\t示例物料\t规格A\t10\t个'},
-                {'label': '销售出库示例', 'url': '#', 'prompt': '表格生成销售出库\n客户：华南客户\n仓库：成品仓\n物料编码\t物料名称\t规格\t数量\t单位\nA001\t示例物料\t规格A\t10\t个'},
-                {'label': '调拨示例', 'url': '#', 'prompt': '表格生成调拨单\n调出仓库：A仓\n调入仓库：B仓\n物料编码\t物料名称\t规格\t数量\t单位\nA001\t示例物料\t规格A\t10\t个'},
-            ],
-        )
-    if extracted.get('needs_doc_type'):
-        cards = []
-        for item in extracted.get('items', [])[:8]:
-            cards.append({
-                'title': f'{item.get("code") or item.get("name")} {item.get("name") or ""}'.strip(),
-                'meta': f'数量 {normalize_stock_quantity(item.get("quantity") or 0)} {item.get("unit") or ""}；请补充单据类型',
-            })
-        return _ai_json_response(
-            f'已识别到 {len(extracted.get("items") or [])} 行表格明细，但还不知道要生成哪类单据。请说明“生成领料单/销售出库/采购入库/调拨/盘点/调整”。',
-            cards,
-            [
-                {'label': '生成领料单', 'url': '#', 'prompt': '表格生成领料单\n' + (message or '')[:1200]},
-                {'label': '生成采购入库', 'url': '#', 'prompt': 'Excel生成采购入库\n' + (message or '')[:1200]},
-            ],
-        )
-    return _ai_create_draft_from_extracted(extracted, source='excel', context=context)
+from ai.documents.model_extraction import _bind_document_models
 
-def _ai_call_llm_document_extract(message):
-    if not _ai_llm_configured():
-        return None
-    text = (message or '').strip()
-    if not text:
-        return None
-    system_prompt = (
-        'You are a WMS document extraction engine. Extract warehouse document data from Chinese or mixed-language text. '
-        'Return JSON only. Do not explain. Schema: '
-        '{"document_type":"in_order|out_order|sales_out_order|transfer|check|adjustment|other",'
-        '"customer":"","supplier":"","warehouse":"","from_location":"","to_location":"","remarks":"",'
-        '"adjustment_type":"loss|surplus","items":[{"code":"","name":"","spec":"","quantity":0,"unit":"","remark":""}]}. '
-        'Rules: delivery note, arrival, supplier shipment, purchase receipt => in_order. '
-        'customer shipment, sales outbound, send to customer => sales_out_order. '
-        'material picking, production issue => out_order. Transfer/move warehouse => transfer. '
-        'Inventory count => check. Scrap, damage, surplus, loss => adjustment. '
-        'Convert Chinese numerals and package phrases to numeric quantity when possible. '
-        'If material code is absent, put the external material name in name. Keep all uncertain text in remarks.'
-    )
-    payload = {
-        'model': _ai_llm_model(purpose='document'),
-        'messages': [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': text[:2000]},
-        ],
-        'temperature': 0,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 300), 1200),
-    }
-    request_payload = dict(payload, response_format={'type': 'json_object'})
-    headers = _ai_llm_headers()
-    try:
-        response = safe_ai_post(
-            _ai_llm_endpoint(),
-            headers=headers,
-            json=request_payload,
-            astra_effort='high',
-            timeout=max(_ai_llm_timeout_seconds(), 20),
-        )
-        if response.status_code == 400 and 'response_format' in response.text.lower():
-            response = safe_ai_post(
-                _ai_llm_endpoint(),
-                headers=headers,
-                json=payload,
-                astra_effort='high',
-                timeout=max(_ai_llm_timeout_seconds(), 20),
-            )
-        if not response.ok:
-            app.logger.warning('AI document extraction failed: %s', _ai_llm_error_message(response))
-            return None
-        data = response.json()
-        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-        extracted = _ai_extract_json_object(content)
-        if not isinstance(extracted, dict):
-            return None
-        normalized = _ai_normalize_document_extraction(extracted, source_text=text)
-        if not normalized:
-            return None
-        normalized['extracted_by'] = 'llm'
-        if not normalized.get('customer') and normalized.get('document_type') in ('sales_out_order', 'out_order'):
-            normalized['customer'] = _ai_extract_customer_from_text(text)
-        return normalized
-    except Exception as exc:
-        app.logger.warning('AI document extraction unavailable: %s', exc)
-        return None
+_ai_call_llm_document_extract, _ai_call_llm_document_vision_extract = _bind_document_models(
+    _model_gateway, logger=app.logger,
+)
 
-def _ai_try_llm_document_response(message, context=None):
-    extracted = _ai_call_llm_document_extract(message)
-    if not extracted:
-        return None
-    return _ai_create_draft_from_extracted(extracted, source='gpt', context=context)
 
 from ai.message_routing import (
     _ai_should_try_llm_document,
@@ -4287,76 +3276,6 @@ from ai.message_routing import (
     _ai_strip_general_chat_marker,
 )
 
-def _ai_call_llm_document_vision_extract(message, images, context=None):
-    if not _ai_llm_configured():
-        return None, '请先配置AI模型 API Key'
-    if not _ai_llm_vision_enabled():
-        return None, '系统未启用图片识别'
-    if not images:
-        return None, '没有收到图片'
-    system_prompt = (
-        'You are a high-accuracy WMS OCR and document extraction engine for Chinese delivery notes, purchase receipts, sales shipments and warehouse documents. '
-        'Read the whole image, including WeChat chat screenshots, stamps, handwritten notes, table headers, merged cells, rotated photos, low contrast scans and mixed Chinese/English text. '
-        'Return JSON only. No markdown. No explanation. Schema: '
-        '{"document_type":"in_order|sales_out_order|out_order|transfer|check|adjustment|other",'
-        '"order_no":"","delivery_no":"","supplier":"","customer":"","warehouse":"","from_location":"","to_location":"",'
-        '"remarks":"","source_text":"","ocr_text":"","adjustment_type":"loss|surplus",'
-        '"items":[{"code":"","name":"","spec":"","quantity":0,"unit":"","barcode":"","batch_no":"",'
-        '"box_count":0,"pcs_per_box":0,"confidence":0,"raw_text":"","remark":""}]}. '
-        'Classify delivery note, supplier shipment, arrival notice, purchase receipt as in_order. '
-        'For a WeChat screenshot or chat message such as "明天发鑫达 6204轴承 100套，M8螺母 500个", classify it as in_order: supplier is 鑫达, items are 6204轴承 quantity 100 unit 套 and M8螺母 quantity 500 unit 个. '
-        'When the image is a WeChat shipment notice, extract the visible chat text into source_text or ocr_text even if the layout is not a formal document table. '
-        'Classify customer shipment, sales outbound as sales_out_order. '
-        'Classify material picking or production issue as out_order. '
-        'Recognize common table columns: serial no, material code, item no, sku, product name, material name, spec/model, unit, quantity, delivered quantity, cartons, packages, pcs per carton, batch/lot no, barcode and remarks. '
-        'Extract material code when visible; otherwise put visible material name/spec in name/spec. Never use row serial numbers as material code. '
-        'Quantity must be numeric. If both package count and per-package quantity are clear, compute quantity as package_count * pcs_per_box, keep box_count and pcs_per_box, and mention the formula in remark. '
-        'Keep raw_text as the original OCR text for each detail row. Set confidence from 0 to 1 for each line; use lower confidence for handwriting, blur, crossed-out text or uncertain split rows. '
-        'Do not invent missing material codes, quantities, suppliers or order numbers. Keep uncertain header fields blank. If the image is not a warehouse document, use document_type other and empty items.'
-    )
-    user_content = [{'type': 'text', 'text': (message or 'Extract this warehouse document into WMS draft data.')[:1200]}]
-    page_title = _ai_context_value(context or {}, 'page_title')
-    page_url = _ai_context_value(context or {}, 'page_url')
-    if page_title or page_url:
-        user_content.append({'type': 'text', 'text': f'Current WMS page: {page_title or "-"} {page_url or ""}'.strip()})
-    for image in images:
-        user_content.append({'type': 'image_url', 'image_url': {'url': image['data_url']}})
-    payload = {
-        'model': _ai_llm_model(purpose='vision'),
-        'messages': [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': user_content},
-        ],
-        'temperature': 0,
-        'max_tokens': min(max(_ai_llm_max_tokens(), 500), 1500),
-    }
-    request_payload = dict(payload, response_format={'type': 'json_object'})
-    headers = _ai_llm_headers()
-    try:
-        response = safe_ai_post(
-            _ai_llm_endpoint(),
-            headers=headers,
-            json=request_payload,
-            astra_effort='high',
-            timeout=_ai_llm_timeout_seconds(),
-        )
-        if not response.ok:
-            return None, _ai_llm_error_message(response)
-        data = response.json()
-        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-        extracted = _ai_extract_json_object(content)
-        wechat_extracted = _ai_try_wechat_document_from_vision_json(extracted, message)
-        if wechat_extracted:
-            return wechat_extracted, ''
-        source_text = _ai_collect_vision_ocr_text(extracted, message) or message or '图片识别'
-        normalized = _ai_normalize_document_extraction(extracted, source_text=source_text)
-        if not normalized:
-            return None, '图片没有识别到可生成草稿的单据明细'
-        normalized['extracted_by'] = 'vision'
-        return normalized, ''
-    except Exception as exc:
-        app.logger.warning('AI document vision extraction unavailable: %s', exc)
-        return None, str(exc)
 
 from ai.documents.review_evidence import (
     _ai_document_summary_text,
@@ -4375,15 +3294,9 @@ _ai_record_document_job, _ai_record_document_attempt = _bind_recognition_jobs(
 
 from ai.documents.field_confirmations import _ai_update_document_job
 
-def _ai_mark_document_job_draft_created(job_id, doc_type, draft):
-    generated_type, generated_id, generated_no = _ai_generated_document_ref(doc_type, draft)
-    _ai_update_document_job(
-        job_id,
-        'draft_created',
-        generated_document_type=generated_type,
-        generated_document_id=generated_id,
-        generated_document_no=generated_no,
-    )
+from ai.documents.confirmation_session import (
+    _ai_confirmation_action, _ai_mark_document_job_draft_created, _ai_store_document_confirmation,
+)
 
 from ai.documents.confirmation_payloads import (
     AI_MATCH_TYPE_LABELS,
@@ -4395,26 +3308,6 @@ from ai.documents.confirmation_payloads import (
 
 from ai.documents.material_suggestions import _ai_prepare_new_material_suggestions
 
-def _ai_store_document_confirmation(extracted, context=None, document_job_id=None):
-    payload = _ai_confirmation_payload(extracted, context, document_job_id)
-    token = secrets.token_urlsafe(12)
-    pending = session.get('_ai_document_confirmations') or {}
-    pending[token] = payload
-    # Keep the session small and bounded.
-    for key in list(pending.keys())[:-8]:
-        pending.pop(key, None)
-    session['_ai_document_confirmations'] = pending
-    session.modified = True
-    _ai_update_document_job(document_job_id, 'pending_confirmation', confirmation_token=token)
-    return token, payload
-
-def _ai_confirmation_action(extracted, context=None, document_job_id=None):
-    token, payload = _ai_store_document_confirmation(extracted, context, document_job_id)
-    return {
-        'label': '确认识别结果',
-        'url': url_for('ai_document_confirm', token=token),
-        'payload': payload,
-    }
 
 from ai.documents.field_confirmations import (
     _ai_check_draft_creation_gate, _ai_save_field_confirmations_from_form,
@@ -4540,11 +3433,6 @@ _ai_create_draft_from_extracted = _bind_extracted_draft(
     _ai_confirmation_action=_ai_confirmation_action,
 )
 
-def _ai_try_text_document_response(message, context=None):
-    extracted = _ai_extract_document_from_text(message)
-    if not extracted:
-        return None
-    return _ai_create_draft_from_extracted(extracted, source='text', context=context)
 
 from ai.documents.draft_review import (
     _ai_context_order_from_url,
@@ -4553,18 +3441,6 @@ from ai.documents.draft_review import (
     _ai_handle_draft_check_request,
 )
 
-def _ai_alias_management_response(message):
-    compact = (message or '').replace(' ', '').lower()
-    if not any(word in compact for word in ('物料别名', 'ai别名', '匹配学习', '学习记录', '别名管理')):
-        return None
-    if not _ai_capability_allowed('alias_management'):
-        return _ai_permission_denied_response('alias_management')
-    alias_count = AIMaterialAlias.query.count()
-    return _ai_json_response(
-        f'当前已有 {alias_count} 条AI物料别名。可以在管理页查看、搜索、新增或删除错误映射。',
-        [{'title': 'AI物料别名', 'meta': f'已学习 {alias_count} 条外部叫法', 'url': url_for('ai_material_alias_list')}],
-        [{'label': '打开AI物料别名', 'url': url_for('ai_material_alias_list')}],
-    )
 
 from ai.analysis.discrepancy_answers import (
     _ai_exception_explain_response,
@@ -4647,58 +3523,12 @@ def _ai_flow_query_response(message, context=None):
     return _ai_json_response(reply_text, actions=actions)
 
 
-def _ai_llm_parse_stock_intent(message):
-    """用配置的文本模型解析库存查询意图，输出结构化条件。
-    返回 {'name': str, 'color': str|None, 'spec': str|None, 'brand': str|None} 或 None。
-    """
-    try:
-        prompt = f"""你是 WMS 仓库管理系统的意图解析器。用户要查库存，请解析出物料查询条件。
+from ai.stock_intent import _bind_stock_intent
 
-【系统数据说明】
-{get_schema_meta('stock')}
-
-用户输入："{message}"
-
-请输出 JSON 格式：
-{{
-    "name": "物料名称（如：指示灯、铜排、螺丝）",
-    "color": "颜色（如：红、黄、蓝、绿、白、黑），没有则为 null",
-    "spec": "规格型号（如：6*10、XB2BVM4LC、M8*20），没有则为 null",
-    "brand": "品牌（如：施耐德、西门子），没有则为 null"
-}}
-
-只输出 JSON，不要其他内容。"""
-
-        reply = _voice_llm_chat(prompt, force_model=_ai_llm_model(purpose='text'))
-        if not reply:
-            return None
-        
-        # 解析 JSON
-        import json
-        # 尝试提取 JSON 部分
-        reply = reply.strip()
-        if '```json' in reply:
-            reply = reply.split('```json')[1].split('```')[0].strip()
-        elif '```' in reply:
-            reply = reply.split('```')[1].split('```')[0].strip()
-        
-        data = json.loads(reply)
-        if not isinstance(data, dict):
-            return None
-        
-        # 验证必需字段
-        if not data.get('name'):
-            return None
-        
-        return {
-            'name': str(data.get('name', '')).strip(),
-            'color': str(data.get('color', '')).strip() if data.get('color') else None,
-            'spec': str(data.get('spec', '')).strip() if data.get('spec') else None,
-            'brand': str(data.get('brand', '')).strip() if data.get('brand') else None,
-        }
-    except Exception as exc:
-        app.logger.warning('AI stock intent parse failed: %s', exc)
-        return None
+_ai_llm_parse_stock_intent = _bind_stock_intent(
+    _voice_llm_chat=lambda *a, **kw: _voice_llm_chat(*a, **kw),
+    _ai_llm_model=_model_gateway.model, logger=app.logger,
+)
 
 
 
@@ -6364,59 +5194,6 @@ def _ai_run_sales_followup_agent():
 # AI-FEEDBACK-LOOP-001：/ai/feedback_review（AI 反馈待修清单）已迁至
 # routes/ai_feedback.py（A10：新路由不再进 app.py），注册见上方 ai_feedback_bp。
 
-def _ai_document_confirm_allowed(doc_type):
-    doc_type = (doc_type or '').strip()
-    if doc_type == 'sales_out':
-        doc_type = 'sales_out_order'
-    capability = _document_draft_capability(doc_type)
-    return bool(capability and _ai_capability_allowed(capability))
-
-def _ai_test_llm_vision(overrides=None):
-    if not _ai_llm_configured(overrides):
-        return None, '请先启用大模型并保存 API Key'
-    if not _ai_llm_vision_enabled(overrides):
-        return None, '系统设置里没有启用图片识别'
-
-    payload = {
-        'model': _ai_llm_model(overrides, purpose='vision'),
-        'messages': [
-            {'role': 'system', 'content': '你是图片识别连通性测试助手。只用一句中文回答图片的主要颜色。'},
-            {
-                'role': 'user',
-                'content': [
-                    {'type': 'text', 'text': '请判断这张测试图片的主要颜色。'},
-                    {
-                        'type': 'image_url',
-                        'image_url': {
-                            'url': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQCgUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC'
-                        },
-                    },
-                ],
-            },
-        ],
-        'temperature': 0,
-        'max_tokens': min(max(_ai_llm_max_tokens(overrides), 50), 200),
-    }
-    headers = _ai_llm_headers(overrides)
-    try:
-        response = safe_ai_post(
-            _ai_llm_endpoint(overrides),
-            headers=headers,
-            json=payload,
-            astra_effort='high',
-            timeout=max(_ai_llm_timeout_seconds(overrides), 60),
-        )
-        if not response.ok:
-            return None, _ai_llm_error_message(response)
-        response.raise_for_status()
-        data = response.json()
-        content = (((data.get('choices') or [{}])[0].get('message') or {}).get('content') or '').strip()
-        if not content:
-            return None, '供应商接口返回成功，但 choices[0].message.content 为空'
-        return content[:300], ''
-    except Exception as exc:
-        app.logger.warning('AI vision test unavailable (%s)', type(exc).__name__)
-        return None, '图片识别服务请求失败，请核对配置或服务状态'
 
 from ai.model_errors import public_failure as _ai_llm_error_message
 
@@ -6424,207 +5201,23 @@ from ai.model_errors import public_failure as _ai_llm_error_message
 from ai.documents.draft_review import _draft_intent_response
 
 
-def _ai_execute_intent(message, intent_payload, context=None):
-    if not intent_payload:
-        return None
+from ai.intent_dispatch import _bind_intent_dispatch
 
-    intent = intent_payload.get('intent')
-    if intent in ('analysis_idle','analysis_turnover','analysis_consumption_trend','query_material','stock_transactions','query_supplier_deliveries'):
-        if not _ai_capability_allowed('warehouse_insights'):
-            return _ai_permission_denied_response('warehouse_insights')
-    if intent == 'analysis_idle':
-        from ai.business_reads import _idle_response
-        return _idle_response([message])
-    identity = _ai_identity_response(message, intent)
-    if identity is not None:
-        return identity
-    params, keyword = _ai_intent_material_params(message, intent, intent_payload)
-    context = context or {}
-
-    supplier_profile_response = _ai_supplier_profile_response(message, context)
-    if supplier_profile_response:
-        return supplier_profile_response
-
-    if intent == 'greeting':
-        return _ai_json_response('你好，我是AI助手。你可以问我库存、单据、今日概况、待处理事项，也可以让我生成入库单、领料单、调拨单、盘点单、调整单草稿。')
-
-    if intent == 'model_status':
-        return _ai_json_response(_ai_model_status_text())
-
-    if intent == 'current_time':
-        return _ai_clock_response(message, intent_payload)
-
-    if intent == 'general_chat':
-        return None
-
-    if intent == 'inventory_discrepancy':
-        return _ai_inventory_discrepancy_response(message, context)
-
-    if intent == 'today_issued_materials':
-        from ai.read_queries import _movement_response
-        return _movement_response(message, False)
-
-    if intent == 'today_received_materials':
-        from ai.read_queries import is_purchase_arrival_query, today_received_response
-        return today_received_response(message, limit=200 if is_purchase_arrival_query(message) else 12)
-
-    if intent == 'query_supplier_deliveries':
-        supplier_param = str(params.get('supplier') or '').strip()
-        days = params.get('days', 1)
-        if type(days) is not int or not 1 <= days <= date.today().toordinal():
-            return _ai_json_response('请明确要查最近多少天的供应商送货记录。')
-        if not supplier_param or supplier_param not in message:
-            return _ai_json_response('请告诉我要查哪个供应商，例如「万通今天送了什么货」。')
-        if days == 1 or re.search(r'今天|今日', message):
-            from ai.read_queries import today_received_response
-            return today_received_response(message, supplier_name=supplier_param, limit=20)
-        reply, cards = _ai_supplier_deliveries(supplier_param, days)
-        return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': '/in_order?' + urlencode({
-            'supplier_name': supplier_param, 'status': 'completed', 'date_start': date.today() - timedelta(days=days-1),
-            'date_end': date.today()})}])
-
-    if intent == 'today_summary':
-        reply, cards = _ai_today_summary()
-        return _ai_json_response(reply, cards, [
-            {'label': '打开首页看板', 'url': url_for('index')},
-            {'label': '查看待处理', 'url': url_for('pending_documents')},
-        ])
-
-    draft_handlers = {
-        'create_out_order_draft': _ai_create_out_order_draft,
-        'create_in_order_draft': _ai_create_in_order_draft,
-        'create_transfer_draft': _ai_create_transfer_draft,
-        'create_check_draft': _ai_create_check_draft,
-        'create_adjustment_draft': _ai_create_adjustment_draft,
-    }
-    if intent in draft_handlers:
-        return _draft_intent_response(intent, *draft_handlers[intent](message))
-
-    if intent == 'find_orders':
-        found_orders = _ai_find_orders(keyword or message)
-        if not found_orders and keyword and keyword != message:
-            found_orders = _ai_find_orders(message)
-        return _ai_json_response(
-            f'找到 {len(found_orders)} 张相关单据，下面可以直接打开。' if found_orders else '没有找到相关单据，可以换完整单号再查一次。',
-            found_orders,
-            [{'label': '全部待处理', 'url': url_for('pending_documents')}],
-        )
-
-    if intent == 'stock_alerts':
-        low_query = Material.query.options(joinedload(Material.unit)).filter(_material_low_stock_filter())
-        negative_query = Material.query.options(joinedload(Material.unit)).filter(Material.stock < 0)
-        lows = low_query.order_by(Material.stock.asc()).limit(8).all() if inventory_alert_enabled() else []
-        negatives = negative_query.order_by(Material.stock.asc()).limit(8).all()
-        cards = [_ai_material_payload(item) for item in negatives + lows]
-        return _ai_json_response(
-            f'发现负库存 {len(negatives)} 项，低库存 {len(lows)} 项。下面显示前 {len(cards)} 项。',
-            cards,
-            [{'label': '查看库存预警', 'url': url_for('material_list', stock_filter='low')}],
-        )
-
-    if intent == 'pending_documents':
-        cards = _ai_pending_documents(limit=12)
-        return _ai_json_response(
-            f'当前找到 {len(cards)} 张待处理/待审核单据，已按最新单据优先显示。',
-            cards,
-            [{'label': '打开待处理中心', 'url': url_for('pending_documents')}],
-        )
-
-    if intent in {'query_material', 'stock_transactions'}:
-        if intent == 'query_material' and params.get('warehouse') and params.get('keyword') == '':
-            keyword = ''
-        if intent == 'query_material' and keyword:
-            from ai.read_queries import _stock_response
-            scope = str(params.get('warehouse') or '').strip()
-            scoped_response = _stock_response(f'查{scope}的{keyword}库存', [])
-            if scoped_response is not None:
-                return scoped_response
-        # BUG-2026-10-07-006：用户问「某仓有什么物料/某仓所有物料库存」时，
-        # params.warehouse 有值但 keyword 可能为空或不相关。此时按仓库列出库存物料。
-        warehouse_param = str(params.get('warehouse') or '').strip()
-        if warehouse_param:
-            warehouse_obj = resolve_warehouse_text(warehouse_param, strict=True)
-            if not warehouse_obj:
-                return _ai_json_response(f'没有找到仓库「{warehouse_param}」，可以换仓库名称或编码再试一次。')
-            stock_map = get_warehouse_stock_quantities(warehouse_obj)
-            stock_map = {mid: qty for mid, qty in stock_map.items() if qty}
-            if not stock_map:
-                return _ai_json_response(f'仓库「{warehouse_obj.name}」当前没有库存物料。')
-            # keyword 有值时在仓库内过滤，否则列出全部
-            material_ids = list(stock_map.keys())
-            q = Material.query.options(
-                joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier)
-            ).filter(Material.id.in_(material_ids))
-            if keyword:
-                like = f'%{keyword}%'
-                q = q.filter(db.or_(
-                    Material.code.ilike(like),
-                    Material.name.ilike(like),
-                    Material.spec.ilike(like),
-                ))
-            materials = q.order_by(Material.code.asc()).all()
-            if not materials:
-                return _ai_json_response(f'仓库「{warehouse_obj.name}」没有找到匹配「{keyword}」的物料。')
-            cards = []
-            # 汇总覆盖全量；明细预览最多 50 行，其余到同仓库存查询。
-            for m in materials[:50]:
-                payload = _ai_material_payload(m)
-                payload['stock'] = normalize_stock_quantity(stock_map.get(m.id, 0))
-                payload['warehouse'] = warehouse_obj.name
-                payload['title'] = f'{m.code} {m.name} {m.spec or ""}'
-                payload['url'] = url_for('stock_query', search=m.code, warehouse_id=warehouse_obj.id)
-                cards.append(payload)
-            from ai.read_queries import _number
-            from decimal import Decimal
-            totals = {}
-            for m in materials:
-                label = m.unit.name if m.unit else f'（{m.code}单位未填）'
-                totals[label] = totals.get(label, Decimal(0)) + Decimal(str(stock_map.get(m.id,0)))
-            total_qty = '、'.join(f'{_number(qty)}{unit}' for unit,qty in totals.items())
-            actions = [{'label': '打开库存查询', 'url': url_for('stock_query', search=keyword or '', warehouse_id=warehouse_obj.id)}]
-            return _ai_json_response(
-                f'仓库「{warehouse_obj.name}」非零结存共 {len(materials)} 种物料，合计库存 {total_qty}。显示前 {len(cards)} 种。',
-                cards,
-                actions,
-            )
-        materials = _ai_material_query(keyword, limit=8)
-        if not materials and keyword:
-            materials = _ai_material_query(_ai_guess_keyword(message), limit=8)
-        # 上下文感知：用户在物料详情页或列表选中行问"这个库存"时，从 page_url 提取物料 id
-        if not materials:
-            ctx_material = _ai_material_from_context(context)
-            if ctx_material:
-                materials = [ctx_material]
-        if not materials:
-            return _ai_json_response('没有找到相关物料，可以换物料编码、名称或规格再查一次。')
-        cards = [_ai_material_payload(material) for material in materials]
-        actions = [{'label': '打开物料列表', 'url': url_for('material_list', search=keyword)}]
-        if intent == 'stock_transactions' and len(materials) == 1:
-            cards = _ai_stock_transactions(materials[0]) or cards
-            actions.append({'label': '查看物料', 'url': url_for('material_list', search=materials[0].code or materials[0].name or '')})
-        return _ai_json_response(
-            f'找到 {len(materials)} 个相关物料。可以继续问“查 {materials[0].code} 流水”或“生成领料单 {materials[0].code} 10”。',
-            cards,
-            actions,
-        )
-
-    if intent in (
-        'analysis_turnover', 'analysis_stock_value', 'analysis_supplier',
-        'analysis_consumption_trend', 'analysis_low_stock', 'analysis_category',
-    ):
-        from ai.analysis.intent_reply import _analysis_reply
-        return _analysis_reply(intent, message, params, keyword, _ai_analysis_stock_value=_ai_analysis_stock_value)
-
-    if intent == 'exception_workbench':
-        return _ai_exception_workbench_response(message, context, force=True)
-
-    if intent == 'agent_patrol':
-        return _ai_agent_patrol_response(message, context, force=True)
-
-    if intent == 'delivery_note_inbound':
-        return _ai_delivery_note_inbound_response(message, context, force=True)
-
-    return None
+_ai_execute_intent = _bind_intent_dispatch(
+    _ai_capability_allowed=lambda capability: _ai_capability_allowed(capability),
+    _ai_intent_material_params=lambda *a: _ai_intent_material_params(*a),
+    _ai_supplier_deliveries=lambda *a: _ai_supplier_deliveries(*a),
+    _ai_analysis_stock_value=lambda **kw: _ai_analysis_stock_value(**kw),
+    _ai_model_status_text=_ai_model_status_text,
+    inventory_alert_enabled=lambda: inventory_alert_enabled(),
+    _ai_create_in_order_draft=lambda message: _ai_create_in_order_draft(message),
+    _ai_create_out_order_draft=lambda message: _ai_create_out_order_draft(message),
+    _ai_create_check_draft=lambda message: _ai_create_check_draft(message),
+    _ai_create_adjustment_draft=lambda message: _ai_create_adjustment_draft(message),
+    _ai_create_transfer_draft=lambda message: _ai_create_transfer_draft(message),
+    _ai_agent_patrol_response=_ai_agent_patrol_response,
+    _ai_delivery_note_inbound_response=_ai_delivery_note_inbound_response,
+)
 
 from ai.business_advice import _bind_business_advice
 
@@ -6636,178 +5229,46 @@ from ai.documents.attachments import _attachment_question
 from ai.documents.vision_parsing import _vision_document_reply
 
 
-def _ai_handle_warehouse_assistant_request(payload):
-    payload = payload or {}
-    message = (payload.get('message') or '').strip()
-    context = {
-        'page_url': (payload.get('page_url') or '').strip(),
-        'page_title': (payload.get('page_title') or '').strip(),
-    }
-    # BUG-2026-10-07-009：App 端传 images/files，PC 端传 attachments，统一处理
-    images, image_error = _ai_normalize_image_attachments(payload.get('attachments') or payload.get('images'))
-    if image_error:
-        return jsonify({'status': 'error', 'msg': image_error}), 400
-    files, file_error = _ai_normalize_file_attachments(payload.get('files'))
-    if file_error:
-        return jsonify({'status': 'error', 'msg': file_error}), 400
-    if not message and not images and not files:
-        return jsonify({'status': 'error', 'msg': '请输入要查询或处理的内容'}), 400
+from ai.assistant_actions import AssistantActions
+from ai.warehouse_assistant import _bind_warehouse_assistant
+from ai.documents.assistant_images import _assistant_images
 
-    if not _ai_global_enabled():
-        return _ai_json_response('AI功能当前已由管理员关闭。WMS主业务不受影响，请使用对应业务页面手工查询或处理。')
-    high_risk_response = _ai_high_risk_denied_response(message)
-    if high_risk_response:
-        return high_risk_response
-
-    user_id = current_user.id if current_user.is_authenticated else 0
-    # 历史仅供只读查询解析上下文，草稿和高风险检查使用本轮原文。
-    augmented_message = message
-
-    try:
-        if not images and not files:
-            from ai.read_queries import history_summary, read_query_response
-            query_history = _ai_question_history(payload, user_id)
-            intent_payload, query_response = _ai_understand_question(message)
-            if query_response is None:
-                query_response = read_query_response(message, context, query_history, intent_payload)
-            if query_response is not None:
-                body = query_response.get_json(silent=True) or {}
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', history_summary(body))
-                return query_response
-        # BUG-2026-10-07-009 / PC-P1-17：文件内容拼到 message 前面后再次执行高风险指令拦截
-        if files:
-            augmented_message = _attachment_question(message, files)
-            file_high_risk = _ai_high_risk_denied_response(augmented_message)
-            if file_high_risk:
-                return file_high_risk
-        else:
-            augmented_message = message
-        
-        if images:
-            from ai.documents.assistant_images import _assistant_images
-            return _assistant_images(
-                message, images, context, user_id,
-                _ai_feature_enabled=_ai_feature_enabled,
-                _ai_call_llm_document_vision_extract=_ai_call_llm_document_vision_extract,
-                _ai_create_draft_from_extracted=_ai_create_draft_from_extracted,
-                _ai_append_history=_ai_append_history,
-                _ai_call_llm_vision=_ai_call_llm_vision,
-                _ai_llm_timeout_seconds=_ai_llm_timeout_seconds,
-                _ai_vision_try_create_draft=_ai_vision_try_create_draft,
-                _ai_llm_vision_enabled=_ai_llm_vision_enabled,
-            )
-
-        text_doc_response = _ai_try_text_document_response(augmented_message, context)
-        if text_doc_response:
-            body = text_doc_response.get_json(silent=True) or {}
-            reply_text = str(body.get('reply') or '')
-            if reply_text:
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', reply_text)
-            return text_doc_response
-
-        if files:
-            intent_payload = _ai_call_llm_intent(augmented_message)
-            if request.environ.get('wms.ai.intent_error'):
-                return _ai_json_response(request.environ['wms.ai.intent_error'] + '本次附件未处理。')
-        if (
-            intent_payload
-            and intent_payload.get('intent') == 'general_chat'
-            and not _ai_is_inventory_discrepancy_question(augmented_message)
-        ):
-            chat_reply = _ai_call_llm_chat(_ai_strip_general_chat_marker(augmented_message))
-            if chat_reply:
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', chat_reply)
-                return _ai_json_response(chat_reply)
-        elif intent_payload:
-            llm_response = _ai_execute_intent(augmented_message, intent_payload, context)
-            if llm_response:
-                body = llm_response.get_json(silent=True) or {}
-                reply_text = str(body.get('reply') or '')
-                if reply_text:
-                    _ai_append_history(user_id, 'user', message)
-                    _ai_append_history(user_id, 'assistant', reply_text)
-                return llm_response
-
-        check_response = _ai_draft_check_response(augmented_message, context)
-        if check_response:
-            return check_response
-
-        vision_status_response = _ai_vision_status_response(augmented_message, context)
-        if vision_status_response:
-            return vision_status_response
-
-        delivery_response = _ai_delivery_note_inbound_response(augmented_message, context)
-        if delivery_response:
-            return delivery_response
-
-        excel_table_response = _ai_excel_table_document_response(augmented_message, context)
-        if excel_table_response:
-            return excel_table_response
-
-        purchase_draft_response = _ai_create_purchase_request_draft_response(augmented_message, context)
-        if purchase_draft_response:
-            return purchase_draft_response
-
-        product_suggestion_response = _ai_product_suggestion_response(augmented_message, context)
-        if product_suggestion_response:
-            return product_suggestion_response
-
-        benchmark_roadmap_response = _ai_benchmark_roadmap_response(augmented_message, context)
-        if benchmark_roadmap_response:
-            return benchmark_roadmap_response
-
-        warehouse_insights_response = _ai_dispatch_registered_tool('warehouse_insights', augmented_message, context)
-        if warehouse_insights_response:
-            return warehouse_insights_response
-
-        purchase_insights_response = _ai_dispatch_registered_tool('purchase_insights', augmented_message, context)
-        if purchase_insights_response:
-            return purchase_insights_response
-
-        master_data_insights_response = _ai_dispatch_registered_tool('master_data_insights', augmented_message, context)
-        if master_data_insights_response:
-            return master_data_insights_response
-
-        admin_insights_response = _ai_dispatch_registered_tool('admin_insights', augmented_message, context)
-        if admin_insights_response:
-            return admin_insights_response
-
-        alias_response = _ai_alias_management_response(augmented_message)
-        if alias_response:
-            return alias_response
-
-        if _ai_should_try_business_chat(augmented_message):
-            chat_reply = _ai_call_llm_chat(_ai_strip_general_chat_marker(augmented_message))
-            if chat_reply:
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', chat_reply)
-                return _ai_json_response(chat_reply)
-
-
-        if _ai_should_try_llm_document(augmented_message):
-            llm_doc_response = _ai_try_llm_document_response(augmented_message, context)
-            if llm_doc_response:
-                return llm_doc_response
-
-        if _ai_should_try_general_chat(augmented_message):
-            basic_response = _ai_basic_conversation_response(message)
-            if basic_response:
-                return basic_response
-            chat_reply = _ai_call_llm_chat(_ai_strip_general_chat_marker(augmented_message))
-            if chat_reply:
-                _ai_append_history(user_id, 'user', message)
-                _ai_append_history(user_id, 'assistant', chat_reply)
-                return _ai_json_response(chat_reply)
-            return _ai_json_response('当前大模型聊天没有连通。请到“系统管理 - 系统设置 - AI助手参数”点击“测试连接”，确认接口地址、模型名称和 API Key 可用。')
-
-        return _ai_json_response('暂未取得可核实的业务结果，请补充物料编码、单号或仓库。')
-    except Exception as exc:
-        db.session.rollback()
-        app.logger.exception('AI warehouse assistant failed: %s', exc)
-        return jsonify({'status': 'error', 'msg': 'AI助手处理失败，请稍后重试'}), 500
+_assistant_actions = AssistantActions(
+    check_draft=lambda *a: _ai_draft_check_response(*a),
+    vision_status=lambda *a: _ai_vision_status_response(*a),
+    delivery_note=lambda *a: _ai_delivery_note_inbound_response(*a),
+    excel=lambda *a: _ai_excel_table_document_response(*a),
+    purchase_draft=lambda *a: _ai_create_purchase_request_draft_response(*a),
+    suggestion=lambda *a: _ai_product_suggestion_response(*a),
+    roadmap=lambda *a: _ai_benchmark_roadmap_response(*a),
+    dispatch=lambda *a: _ai_dispatch_registered_tool(*a),
+    aliases=lambda message: _ai_alias_management_response(message),
+)
+_ai_handle_warehouse_assistant_request = _bind_warehouse_assistant(
+    _assistant_actions,
+    _ai_global_enabled=lambda: _ai_global_enabled(),
+    _assistant_images=partial(
+        _assistant_images,
+        _ai_feature_enabled=lambda *a: _ai_feature_enabled(*a),
+        _ai_call_llm_document_vision_extract=lambda *a: _ai_call_llm_document_vision_extract(*a),
+        _ai_create_draft_from_extracted=_ai_create_draft_from_extracted,
+        _ai_append_history=lambda *a: _ai_append_history(*a),
+        _ai_call_llm_vision=lambda *a, **kw: _ai_call_llm_vision(*a, **kw),
+        _ai_llm_timeout_seconds=_model_gateway.timeout,
+        _ai_vision_try_create_draft=_ai_vision_try_create_draft,
+        _ai_llm_vision_enabled=_model_gateway.vision_enabled,
+    ),
+    _ai_understand_question=_ai_understand_question,
+    _ai_append_history=lambda *a: _ai_append_history(*a),
+    _ai_execute_intent=lambda *a: _ai_execute_intent(*a),
+    _ai_basic_conversation_response=_ai_basic_conversation_response,
+    _ai_should_try_business_chat=_ai_should_try_business_chat,
+    _ai_try_text_document_response=_ai_try_text_document_response,
+    _ai_try_llm_document_response=_ai_try_llm_document_response,
+    _ai_call_llm_intent=lambda *a: _ai_call_llm_intent(*a),
+    _ai_call_llm_chat=lambda *a: _ai_call_llm_chat(*a),
+    _ai_normalize_image_attachments=lambda raw: _ai_normalize_image_attachments(raw),
+)
 
 # ==================== AI 流式响应 + 多轮对话 ====================
 
@@ -6823,220 +5284,23 @@ from ai.history import record_turn as _ai_append_history
 from ai.streaming import _stream_model_tokens
 
 
-def _ai_handle_chat_stream_request(payload):
-    """流式返回 AI 回答（SSE），支持多轮对话上下文。
-    统一通道：闲聊问题走 LLM 流式；业务关键词命中时不再 redirect 回退，
-    而是在 SSE 内直接执行业务意图，把 reply 文本按字符拆分流式输出，
-    最后追加 cards/actions 事件，避免"流式光标闪一下→清空→重新 loading"的割裂体验。
-    """
-    payload = payload or {}
-    message = (payload.get('message') or '').strip()
-    page_url = (payload.get('page_url') or '').strip()
-    page_title = (payload.get('page_title') or '').strip()
-    user_id = current_user.id if current_user.is_authenticated else 0
+from ai.chat_stream import _bind_chat_stream
 
-    if not message:
-        return jsonify({'status': 'error', 'msg': '请输入要查询或处理的内容'}), 400
-
-    if not _ai_global_enabled():
-        return jsonify({'status': 'error', 'msg': 'AI功能当前已由管理员关闭。WMS主业务不受影响。'}), 503
-    high_risk_response = _ai_high_risk_denied_response(message)
-    if high_risk_response:
-        def denied_generate():
-            body = high_risk_response.get_json(silent=True) or {}
-            yield from stream_response_payload(body.get('reply'), body.get('cards'), body.get('actions'))
-
-        return Response(
-            stream_with_context(denied_generate()),
-            content_type='text/event-stream; charset=utf-8',
-            headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
-        )
-
-    context = {'page_url': page_url, 'page_title': page_title}
-    from ai.read_queries import history_summary, read_query_response
-    query_history = _ai_question_history(payload, user_id)
-    intent_payload, query_response = _ai_understand_question(message)
-    if query_response is None:
-        query_response = read_query_response(message, context, query_history, intent_payload)
-    def stream_turn(text, reply, *, summary=None):
-        if reply:
-            cid = _ai_append_history(user_id, 'user', text)
-            _ai_append_history(user_id, 'assistant', summary or reply)
-            if cid:
-                yield sse_event('metadata', {'conversation_id': cid})
-
-    if query_response is not None:
-        def _query_generate():
-            body = query_response.get_json(silent=True) or {}
-            reply = str(body.get('reply') or '')
-            yield from stream_turn(message, reply, summary=history_summary(body))
-            yield from stream_response_payload(reply, body.get('cards'), body.get('actions'))
-        return Response(stream_with_context(_query_generate()), content_type='text/event-stream; charset=utf-8',
-                        headers={'Cache-Control':'no-cache', 'X-Accel-Buffering':'no'})
-    # PC-P1-16：流式对话入口与 /api/ai/warehouse_assistant 对齐，文本制单先走确认台响应
-    priority_response = _ai_try_text_document_response(message, context)
-    force_general_chat = False
-    if priority_response is None:
-        force_general_chat = bool(
-            intent_payload
-            and intent_payload.get('intent') == 'general_chat'
-            and not _ai_is_inventory_discrepancy_question(message)
-        )
-    if priority_response is None and intent_payload and not force_general_chat:
-        priority_response = _ai_execute_intent(message, intent_payload, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_basic_conversation_response(message)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_draft_check_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_vision_status_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_delivery_note_inbound_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_excel_table_document_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_create_purchase_request_draft_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_product_suggestion_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_benchmark_roadmap_response(message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_dispatch_registered_tool('stock_query', message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_dispatch_registered_tool('warehouse_insights', message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_dispatch_registered_tool('purchase_insights', message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_dispatch_registered_tool('master_data_insights', message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_dispatch_registered_tool('admin_insights', message, context)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_alias_management_response(message)
-    if priority_response is None and not force_general_chat:
-        priority_response = _ai_try_text_document_response(message, context)
-    if priority_response is None and not force_general_chat and _ai_should_try_llm_document(message):
-        priority_response = _ai_try_llm_document_response(message, context)
-    if priority_response is not None:
-        def priority_generate():
-            body = priority_response.get_json(silent=True) or {}
-            reply_text = str(body.get('reply') or '')
-            yield from stream_turn(message, reply_text)
-            yield from stream_response_payload(reply_text, body.get('cards'), body.get('actions'))
-
-        return Response(stream_with_context(priority_generate()), content_type='text/event-stream; charset=utf-8',
-                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
-
-    if (
-        not intent_payload
-        and not force_general_chat
-        and not _ai_should_try_general_chat(message)
-        and not _ai_should_try_business_chat(message)
-    ):
-        context = {'page_url': page_url, 'page_title': page_title}
-        augmented_message = message
-
-        def business_generate():
-            try:
-                local_response = _ai_draft_check_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_vision_status_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_delivery_note_inbound_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_excel_table_document_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_create_purchase_request_draft_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_product_suggestion_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_benchmark_roadmap_response(augmented_message, context)
-                if local_response is None:
-                    local_response = _ai_dispatch_registered_tool('warehouse_insights', message, context)
-                if local_response is None:
-                    local_response = _ai_dispatch_registered_tool('purchase_insights', message, context)
-                if local_response is None:
-                    local_response = _ai_dispatch_registered_tool('master_data_insights', message, context)
-                if local_response is None:
-                    local_response = _ai_dispatch_registered_tool('admin_insights', message, context)
-                if local_response is None:
-                    local_response = _ai_alias_management_response(augmented_message)
-                if local_response is None:
-                    local_response = _ai_try_text_document_response(augmented_message, context)
-                if local_response is None:
-                    local_response, _skill_name = _ai_try_local_skills(augmented_message, context)
-                llm_response = local_response
-                if llm_response is None:
-                    yield sse_event('error', '未能处理该问题，请换种说法或到系统设置确认 AI 已配置')
-                    return
-
-                # llm_response 是 Flask Response 对象，需要提取 json 数据
-                body = llm_response.get_json(silent=True) or {}
-                reply_text = str(body.get('reply') or '')
-                cards = body.get('cards') or []
-                actions = body.get('actions') or []
-
-                yield from stream_turn(message, reply_text)
-                yield from stream_response_payload(reply_text, cards, actions)
-
-            except Exception as exc:
-                db.session.rollback()
-                app.logger.exception('AI stream business intent failed: %s', exc)
-                yield sse_event('error', 'AI助手处理失败，请稍后重试')
-
-        return Response(stream_with_context(business_generate()), content_type='text/event-stream; charset=utf-8',
-                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
-
-    # 闲聊和非确定性业务咨询走 LLM 流式；确定性的查询/建单/查待办仍优先走本地工具。
-    if not _ai_llm_configured():
-        return jsonify({'status': 'error', 'msg': 'AI大模型未配置，请到系统设置配置接口地址、模型和API Key'}), 503
-
-    # 构建多轮上下文：系统提示 + 历史 + 当前问题
-    base_prompt = get_prompt_spec().system_prompt
-    question_turns = request.environ.get('wms.ai.question_turns', [])
-    chat_message = _ai_strip_general_chat_marker(message)
-    messages = _ai_stream_messages(base_prompt, question_turns, chat_message)
-
-    from ai.streaming import _stream_request_body
-    payload_body = _stream_request_body(
-        messages, chat_message, _ai_llm_model(purpose='text'), _ai_llm_max_tokens(), _ai_chat_effort)
-    headers = _ai_llm_headers()
-
-    def generate():
-        full_reply = []
-        try:
-            from ai.model_errors import post_text
-            with post_text(lambda: safe_ai_post(
-                _ai_llm_endpoint(),
-                headers=headers,
-                json=payload_body,
-                stream=True,
-                timeout=max(_ai_llm_timeout_seconds(), 10),
-            )) as resp:
-                if not resp.ok:
-                    err_msg = '大模型请求失败：' + _ai_llm_error_message(resp)
-                    yield sse_event('error', err_msg)
-                    return
-                resp.encoding = 'utf-8'
-                finished = yield from _stream_model_tokens(resp, full_reply, _ai_note_usage, _AI_OUTPUT_LIMIT_NOTE)
-                if finished is None:
-                    return
-        except requests.exceptions.Timeout:
-            yield sse_event('error', '大模型响应超时，请稍后重试或调高超时设置')
-            return
-        except Exception as exc:
-            app.logger.warning('AI stream chat failed: %s', type(exc).__name__)
-            yield sse_event('error', '模型连接已停止，回答未完成，请稍后重试。')
-            return
-
-        reply_text = ''.join(full_reply).strip()
-        if not finished or not reply_text:
-            yield sse_event('error', '模型回答不完整或为空，请稍后重试。')
-            return
-        yield from stream_turn(chat_message, reply_text)
-        yield sse_event('done', reply_text)
-
-    return Response(stream_with_context(generate()), content_type='text/event-stream; charset=utf-8',
-                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+_ai_handle_chat_stream_request = _bind_chat_stream(
+    _assistant_actions, _model_gateway,
+    _ai_global_enabled=lambda: _ai_global_enabled(),
+    _ai_high_risk_denied_response=lambda message: _ai_high_risk_denied_response(message),
+    _ai_understand_question=_ai_understand_question,
+    _ai_execute_intent=lambda *a: _ai_execute_intent(*a),
+    _ai_append_history=lambda *a: _ai_append_history(*a),
+    _ai_basic_conversation_response=lambda message: _ai_basic_conversation_response(message),
+    _ai_try_text_document_response=lambda *a: _ai_try_text_document_response(*a),
+    _ai_try_llm_document_response=_ai_try_llm_document_response,
+    _ai_try_local_skills=lambda *a: _ai_try_local_skills(*a),
+    _ai_should_try_llm_document=lambda message: _ai_should_try_llm_document(message),
+    _ai_should_try_general_chat=lambda message: _ai_should_try_general_chat(message),
+    _ai_should_try_business_chat=lambda message: _ai_should_try_business_chat(message),
+)
 
 from ai.conversation_actions import _ai_handle_chat_clear_request
 

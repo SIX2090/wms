@@ -82,7 +82,7 @@ def stream(monkeypatch):
     history = Mock(return_value=None)
     monkeypatch.setattr(wms, '_ai_global_enabled', lambda: True)
     monkeypatch.setattr(wms, '_ai_append_history', history)
-    monkeypatch.setattr(wms, 'current_user', SimpleNamespace(id=7, is_authenticated=True))
+    monkeypatch.setattr('ai.chat_stream.current_user', SimpleNamespace(id=7, is_authenticated=True))
     monkeypatch.setattr(read_queries, 'read_query_response', lambda *_: None)
     for name in (
         '_ai_high_risk_denied_response', '_ai_try_text_document_response', '_ai_call_llm_intent',

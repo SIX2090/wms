@@ -40,7 +40,7 @@ from app import db  # noqa: E402
 
 app_module.app.config["TESTING"] = True
 
-SRC = (APP_DIR / "app.py").read_text(encoding="utf-8")
+SRC = (APP_DIR / "ai/text_models.py").read_text(encoding="utf-8")
 
 
 class TestThinkingModelDefaults:
@@ -64,4 +64,4 @@ class TestThinkingModelDefaults:
         assert "WMS_LLM_TIMEOUT_SECONDS', 20)" in catalog
         m = re.search(r"思考型模型（带推理过程）会额外消耗 tokens", catalog)
         assert m, "设置页 remark 缺少思考型模型提示"
-        assert "通常 300 足够" not in SRC + catalog, "旧 remark 残留"
+        assert "通常 300 足够" not in SRC + catalog + (APP_DIR / "app.py").read_text(encoding="utf-8"), "旧 remark 残留"

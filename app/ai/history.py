@@ -251,3 +251,26 @@ def _ai_get_history(user_id, conversation_id=None):
             conv = find_entry_conversation(user_id, 'pc')
             cid = conv.id if conv is not None else None
     return get_history(user_id, cid)
+
+
+# AI_FIX_TASK: WMS-AI-THINK-001-FIX-CONTEXT
+def _ai_question_history(payload, user_id):
+    from flask import g, request
+
+    # 显式会话用当前账号、当前入口的持久化原话。客户端缓存只兼容未绑定的旧入口。
+    cid = getattr(g, 'ai_requested_conversation_id', None)
+    if cid:
+        from ai.audit import list_messages
+        tag = 'entry:' + (getattr(g, 'ai_history_channel', None) or 'pc')
+        history = [{'role': row.role, 'content': row.content}
+                   for row in list_messages(cid, limit=AI_CHAT_HISTORY_MAX_TURNS * 2, user_id=user_id)
+                   if row.prompt_version == tag and row.role == 'user']
+    else:
+        history = payload.get('history')
+        if not isinstance(history, list):
+            history = _ai_get_history(user_id)
+    turns = [dict(role='user', content=t['content']) for t in history
+             if isinstance(t, dict) and t.get('role') == 'user'
+             and isinstance(t.get('content'), str) and 0 < len(t['content']) <= 500]
+    request.environ['wms.ai.question_turns'] = turns[-3:]
+    return history
