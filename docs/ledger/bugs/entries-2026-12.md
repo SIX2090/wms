@@ -3449,3 +3449,10 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查与修复** 对照 S 的 inject_query_helpers、模板、路由和测试替换位置。通过 PolicySetupInputs 逐次解析销售来源、关价、库存预警、库位、批次、物料编码、登录限制与静态资源版本。导航与 AI 仍走既有延迟回调，不变更 AI 决策、身份或审计。未新增业务参数。
 - **回归** tests/test_menu_document_regressions.py 的 test_sidebar_respects_required_sales_source 及 tests/test_common_request_contracts.py 的 test_context_resolves_each_legacy_setting_at_render_time 在未修副本均失败。验证真实菜单、销售工作台、出库页与上下文，不只核对 HTTP 状态。
 - **生效确认** 临时分支集成，远端 CI 和现场待确认，未发布。
+
+### BUG-2026-12-27-034: AI 运行状态常量导入使功能开关注册早于扫码设置
+
+- **根因与影响** AI-R13、AI-R14 的状态常量由模板阶段首次导入 ai.ops，导致五个内存开关早于认证、移动端和扫码设置注册。对照 S 与集成中间版，实际路由未变。没有改变开关值、权限或审计规则。
+- **同类排查与修复** 核对入口及装配模块对 ai.ops 的导入，把并发锁、人工确认与清理类别随原有存储函数一起导出，恢复原阶段。保留 AI-R12-F01、AI-R13-F01 既有修复。
+- **回归** tests/test_app_split_g.py 校验入口阶段顺序及真实对象，隔离跟踪 register_flag 与 register_outbound_qr_confirm_routes 先后关系。前版跟踪可复现提前注册。
+- **生效确认** 待核对目标 CI，未发布。

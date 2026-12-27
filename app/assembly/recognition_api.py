@@ -106,6 +106,7 @@ from ai.sales_workbench_queries import (
     _ai_sf_query_customer_followup_list,
 )
 from ai.ops.agent_run_store import (
+    AI_AGENT_LOCK_STATUSES, AI_AGENT_HUMAN_CONFIRM_STATUSES,
     _ai_bc_acquire_lock,
     _ai_bc_release_lock,
     _ai_bc_query_lock,
@@ -116,6 +117,7 @@ from ai.ops.agent_run_store import (
     _ai_bc_query_human_confirmation,
 )
 from ai.ops.retention_store import (
+    AI_CLEANUP_LOG_CATEGORIES,
     _ai_dr_query_expired,
     _ai_dr_resolve_system_executor_id,
     _ai_dr_save_log,

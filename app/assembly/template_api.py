@@ -20,8 +20,6 @@ from ai.knowledge_store import (
     _ai_kv_update_status,
     _ai_kv_next_version_number,
 )
-from ai.ops.agent_run_store import AI_AGENT_LOCK_STATUSES, AI_AGENT_HUMAN_CONFIRM_STATUSES
-from ai.ops.retention_store import AI_CLEANUP_LOG_CATEGORIES
 from ai.documents.recognition_jobs import AI_DOCUMENT_JOB_STATUSES, AI_DOCUMENT_JOB_STATUS_LABELS
 from services.print_template_defaults import (
     DEFAULT_IN_ORDER_HTML_TEMPLATE,

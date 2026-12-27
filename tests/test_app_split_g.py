@@ -216,3 +216,24 @@ def test_entry_registries_keep_order_and_handler_identity():
         w._sql_paged_subcontract_report,
         w._sql_paged_inventory_analysis_report,
     ]
+
+
+def test_ai_ops_constants_are_imported_after_session_setup():
+    """AI-R13 / AI-R14 的存储模块会触发 ai.ops 初始化，不能提前到扫码设置之前。"""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / 'app'
+    entry = ast.parse((root / 'app.py').read_bytes())
+    session, = [n for n in entry.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == '_assemble_session_setup']
+    seen = set()
+    for node in entry.body:
+        if not isinstance(node, ast.ImportFrom) or not node.module.startswith('assembly.'):
+            continue
+        source = root / (node.module.replace('.', '/') + '.py')
+        for item in ast.parse(source.read_bytes()).body:
+            if isinstance(item, ast.ImportFrom) and item.module.startswith('ai.ops.'):
+                assert node.lineno > session.lineno, (node.module, item.module)
+                seen.update(a.name for a in item.names)
+    assert {'AI_AGENT_LOCK_STATUSES', 'AI_AGENT_HUMAN_CONFIRM_STATUSES', 'AI_CLEANUP_LOG_CATEGORIES'} <= seen
