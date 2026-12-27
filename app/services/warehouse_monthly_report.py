@@ -291,3 +291,12 @@ def _monthly_txn_price_map(transactions):
         if price is not None:
             prices[t.id] = price
     return prices
+
+
+def _build_warehouse_monthly_report(filters):
+    from services.report_print_preview import visible_report_data
+    columns, rows, summary = build_warehouse_monthly_report(filters)
+    if not filters.get('include_prices', True):
+        columns, rows = visible_report_data(columns, rows, include_prices=False)
+        summary.pop('amount', None)
+    return columns, rows, summary

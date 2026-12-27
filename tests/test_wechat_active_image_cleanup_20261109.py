@@ -24,9 +24,9 @@ class ActiveImageCleanupTests(unittest.TestCase):
              patch.object(socket, 'getaddrinfo', deny), patch.object(socket, 'create_connection', deny), \
              patch.object(sqlite3, 'connect', deny), patch.object(subprocess, 'Popen', deny):
             source = (Path(r'C:\Users\Administrator\AppData\Local\Temp\wms-wechat-claim-src-vky5oct6')
-                      / 'app/app.py') if '--candidate' in sys.argv else ROOT / 'app/app.py'
+                      / 'app/services/wechat_share_images.py') if '--candidate' in sys.argv else ROOT / 'app/services/wechat_share_images.py'
             tree = ast.parse(source.read_text(encoding='utf-8-sig'))
-            funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+            funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                      and n.name == '_wechat_share_cleanup_old_images']
             self.assertEqual(len(funcs), 1)
             removed = []

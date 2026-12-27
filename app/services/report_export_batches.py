@@ -114,3 +114,13 @@ def _collect_report_export_rows(
             report_type, len(rows_out), sql_paged_builders=sql_paged_builders
         )
     return columns, rows_out, truncated, raw_total
+
+
+def _bind_export_batches(iterate, *, sql_builders, builders, batch_size, sort_rows):
+    def _iter_report_export_batches(report_type, filters):
+        yield from iterate(
+            report_type, filters, sql_paged_builders=sql_builders(), report_builders=builders(),
+            batch_size=batch_size(), sort_rows_fn=sort_rows,
+        )
+
+    return _iter_report_export_batches

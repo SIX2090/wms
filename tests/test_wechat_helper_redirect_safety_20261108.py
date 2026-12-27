@@ -31,9 +31,9 @@ def deny(*_args, **_kwargs):
 
 def load_nodes(path, names, namespace):
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    if path == ROOT / 'app/app.py' and '_wechat_share_wecom_webhook_allowed' in names:
+    if path == ROOT / 'app/services/wechat_transport.py' and '_wechat_share_wecom_webhook_allowed' in names:
         tree.body.extend(ast.parse((ROOT / 'app/core/wecom.py').read_text(encoding='utf-8')).body)
-    nodes = [node for node in tree.body
+    nodes = [node for node in ast.walk(tree)
              if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     for node in nodes:
         node.decorator_list = []
@@ -107,7 +107,7 @@ class WechatRedirectSafety(unittest.TestCase):
     def direct_sender(self, session):
         request_lib = types.SimpleNamespace(post=session.post, exceptions=requests.exceptions)
         app = types.SimpleNamespace(config={'WECHAT_HELPER_TOKEN': 'synthetic-token'}, logger=mock.Mock())
-        ns = load_nodes(ROOT / 'app/app.py', {'_wechat_share_helper_url_allowed', '_wechat_share_send_image'},
+        ns = load_nodes(ROOT / 'app/services/wechat_transport.py', {'_wechat_share_helper_url_allowed', '_wechat_share_send_image'},
                         {'requests': request_lib, 'app': app, 'os': os, 'urlparse': urlparse,
                          'open': lambda *_args, **_kwargs: io.BytesIO(b'synthetic-png'),
                          '_LOOPBACK_NO_PROXY': {'http': None, 'https': None}})
@@ -119,7 +119,7 @@ class WechatRedirectSafety(unittest.TestCase):
     def wecom_sender(self, session):
         request_lib = types.SimpleNamespace(post=session.post, exceptions=requests.exceptions)
         app = types.SimpleNamespace(logger=mock.Mock())
-        ns = load_nodes(ROOT / 'app/app.py',
+        ns = load_nodes(ROOT / 'app/services/wechat_transport.py',
                         {'_wechat_share_wecom_webhook_allowed', '_wechat_share_send_wecom'},
                         {'requests': request_lib, 'app': app, 'urlparse': urlparse,
                          '_LOOPBACK_NO_PROXY': {'http': None, 'https': None},
@@ -368,7 +368,7 @@ class WechatRedirectSafety(unittest.TestCase):
         error = requests.exceptions.ConnectionError('synthetic-key in URL')
         request_lib = types.SimpleNamespace(post=mock.Mock(side_effect=error), exceptions=requests.exceptions)
         app = types.SimpleNamespace(logger=mock.Mock())
-        ns = load_nodes(ROOT / 'app/app.py',
+        ns = load_nodes(ROOT / 'app/services/wechat_transport.py',
                         {'_wechat_share_wecom_webhook_allowed', '_wechat_share_send_wecom'},
                         {'requests': request_lib, 'app': app, 'urlparse': urlparse,
                          '_LOOPBACK_NO_PROXY': {'http': None, 'https': None},
@@ -384,7 +384,7 @@ class WechatRedirectSafety(unittest.TestCase):
     def test_existing_adjacent_contracts_with_synthetic_app(self):
         app = types.SimpleNamespace(config={'WECHAT_HELPER_TOKEN': 'synthetic-token'},
                                     logger=mock.Mock(), app_context=lambda: contextlib.nullcontext())
-        scope = load_nodes(ROOT / 'app/app.py',
+        scope = load_nodes(ROOT / 'app/services/wechat_transport.py',
                            {'_wechat_share_helper_url_allowed', '_wechat_share_send_image',
                             '_wechat_share_wecom_webhook_allowed', '_wechat_share_send_wecom'},
                            {'requests': requests, 'app': app, 'os': os, 'urlparse': urlparse,

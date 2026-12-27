@@ -13,5 +13,5 @@ _SPEC.loader.exec_module(_guard)
 
 
 def test_helper_health_url_stays_on_loopback():
-    results = _guard.run_checks(ROOT / 'app' / 'app.py')
+    results = _guard.run_checks(ROOT / 'app/services/wechat_transport.py')
     assert all(results.values()), results

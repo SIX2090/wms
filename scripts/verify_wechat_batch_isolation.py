@@ -12,7 +12,7 @@
 
 本锁只读取源码，用 AST 提取真实函数在纯合成命名空间执行；不导入 WMS 应用、
 不连生产库、不访问现役服务、不发 HTTP、不写产品文件。R8 回退验证：把
-app/app.py 还原为 HEAD 后本验证器必须出现失败项，逐字节恢复后必须全绿。
+app/services/wechat_share_jobs.py 还原为 HEAD 后本验证器必须出现失败项，逐字节恢复后必须全绿。
 
 边界（有意保持不变，不属本缺陷）：
   * execute_share 自身对「可能已送达」的 uncertain 语义、force 语义不变；
@@ -26,7 +26,7 @@ import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_PY = ROOT / 'app' / 'app.py'
+APP_PY = ROOT / 'app/services/wechat_share_jobs.py'
 FUNC_NAME = 'run_wechat_share_for_today'
 
 
@@ -35,7 +35,7 @@ def _tree():
 
 
 def _func(tree, name):
-    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    nodes = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name]
     assert len(nodes) == 1, f'{name}: expected exactly 1 function, got {len(nodes)}'
     return nodes[0]
 

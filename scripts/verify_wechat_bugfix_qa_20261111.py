@@ -40,7 +40,8 @@ import tempfile
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_PY = ROOT / 'app' / 'app.py'
+APP_PY = ROOT / 'app/services/wechat_transport.py'
+IMAGES = ROOT / 'app/services/wechat_share_images.py'
 HELPER_PY = ROOT / 'app' / 'wechat_helper.py'
 ROUTES_PY = ROOT / 'app' / 'routes' / 'wechat_share.py'
 TEMPLATE = ROOT / 'app' / 'templates' / 'wechat_share.html'
@@ -92,7 +93,7 @@ class _StripImports(ast.NodeTransformer):
 
 def _extract(path: Path, names: set[str], glb: dict) -> dict:
     tree = _tree(path)
-    nodes = [n for n in tree.body
+    nodes = [n for n in ast.walk(tree)
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
              and n.name in names]
     missing = names - {n.name for n in nodes}
@@ -350,7 +351,7 @@ def _cleanup_env(impl, paused=False):
         '_wechat_share_cleanup_old_images': cleanup,
         'external_operations_paused': lambda: paused,
     }
-    env = _extract(APP_PY, {'_wechat_share_cleanup_old_images_daily'}, glb)
+    env = _extract(IMAGES, {'_wechat_share_cleanup_old_images_daily'}, glb)
     return env, state, calls, logger
 
 
@@ -389,7 +390,7 @@ def check_fix5():
     _check('fix5_cleanup_paused_short_circuit_unchanged', t_paused)
 
     def t_mark_after_try():
-        fn = _func_node(APP_PY, '_wechat_share_cleanup_old_images_daily')
+        fn = _func_node(IMAGES, '_wechat_share_cleanup_old_images_daily')
         assign_lines = [n.lineno for n in ast.walk(fn)
                         if isinstance(n, ast.Assign)
                         and isinstance(n.targets[0], ast.Subscript)

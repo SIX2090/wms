@@ -6,7 +6,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from markupsafe import escape
 from functools import wraps
 from datetime import datetime, date, time, timedelta
-from urllib.parse import urljoin, urlparse, urlencode, quote_plus
+from urllib.parse import urlparse, urlencode
 from sqlalchemy import case, func, false, literal, true, tuple_ as sa_tuple, update as sa_update, or_, select, union_all
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import joinedload, selectinload
@@ -2611,135 +2611,13 @@ from services.material_image_candidates import (
 )
 
 
-def _search_material_images_online(material, limit=12):
-    """按名称+规格搜索物料图片。
-
-    搜索方向：国内优先。首选百度图片（JSON API，结果丰富、国内速度快），
-    百度无结果或异常时 fallback 到 Bing 图片（HTML 解析）。
-    """
-    query = _material_image_search_terms(material)
-    if not query:
-        return [], ''
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                      '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
-    }
-
-    # 1) 首选：百度图片 acjson 接口（国内 JSON API）
-    try:
-        baidu_url = (
-            f'https://image.baidu.com/search/acjson?tn=resultjson_com'
-            f'&word={quote_plus(query)}&queryWord={quote_plus(query)}'
-            f'&pn=0&rn={limit}&ie=utf-8&oe=utf-8&cl=2&lm=-1&st=-1&face=0&nc=1'
-        )
-        baidu_headers = {**headers, 'Referer': 'https://image.baidu.com/'}
-        resp = requests.get(baidu_url, headers=baidu_headers, timeout=8)
-        resp.raise_for_status()
-        candidates = _extract_baidu_image_candidates(resp.json(), limit=limit)
-        if candidates:
-            return candidates, query
-        # 百度返回空结果，继续尝试 Bing
-    except Exception:
-        pass  # 百度失败不阻断，继续 fallback
-
-    # 2) Fallback：Bing 图片（HTML 解析）
-    try:
-        bing_url = f'https://www.bing.com/images/search?q={quote_plus(query)}&form=HDRSC2&first=1'
-        resp = requests.get(bing_url, headers=headers, timeout=8)
-        resp.raise_for_status()
-        return _extract_bing_image_candidates(resp.text, limit=limit), query
-    except Exception:
-        return [], query
+from services.material_image_download import _bind_image_download, _search_material_images_online
 
 from services.material_image_host import _is_private_or_loopback_host
 
-def _save_material_image_from_url(material, image_url):
-    image_url = (image_url or '').strip()
-    if not image_url.lower().startswith(('http://', 'https://')):
-        return None, '图片地址无效'
-
-    # SSRF 防护：解析 URL 主机名，拒绝指向内网/回环/私有地址的请求
-    parsed_url = urlparse(image_url)
-    hostname = parsed_url.hostname
-    if not hostname:
-        return None, '图片地址无效'
-    if _is_private_or_loopback_host(hostname):
-        return None, '不允许访问内网地址'
-
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                      '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-        'Referer': 'https://www.bing.com/',
-    }
-    # BUG-2026-08-13-003: requests.get 不接受 max_redirects 参数，改用手动逐跳跟随
-    # BUG-2026-08-13-004: 对每一跳 Location 主机重新做内网校验
-    MAX_REDIRECTS = 5
-    next_url = image_url
-    response = requests.get(next_url, headers=headers, timeout=12, stream=True, allow_redirects=False)
-    redirects = 0
-    while response.is_redirect or response.is_permanent_redirect:
-        if redirects >= MAX_REDIRECTS:
-            response.close()
-            return None, '图片地址重定向次数过多'
-        redirects += 1
-        location = response.headers.get('Location')
-        response.close()
-        if not location:
-            return None, '图片地址重定向目标缺失'
-        next_url = urljoin(next_url, location)
-        redir_parsed = urlparse(next_url)
-        if redir_parsed.scheme not in ('http', 'https'):
-            return None, '不允许的重定向协议'
-        redir_host = redir_parsed.hostname
-        if not redir_host or _is_private_or_loopback_host(redir_host):
-            return None, '不允许访问内网地址'
-        response = requests.get(next_url, headers=headers, timeout=12, stream=True, allow_redirects=False)
-    try:
-        response.raise_for_status()
-        content_type = (response.headers.get('Content-Type') or '').split(';', 1)[0].lower()
-        if content_type and not content_type.startswith('image/'):
-            response.close()
-            return None, '远程地址不是图片'
-        max_bytes = 8 * 1024 * 1024
-        image_bytes = bytearray()
-        for chunk in response.iter_content(chunk_size=65536):
-            if not chunk:
-                continue
-            image_bytes.extend(chunk)
-            if len(image_bytes) > max_bytes:
-                response.close()
-                return None, '图片文件过大'
-    finally:
-        response.close()
-
-    try:
-        from PIL import Image, ImageOps
-        with Image.open(io.BytesIO(bytes(image_bytes))) as image:
-            image = ImageOps.exif_transpose(image)
-            if image.mode not in ('RGB', 'L'):
-                if image.mode in ('RGBA', 'LA'):
-                    background = Image.new('RGB', image.size, 'white')
-                    rgba = image.convert('RGBA')
-                    background.paste(rgba, mask=rgba.split()[-1])
-                    image = background
-                else:
-                    image = image.convert('RGB')
-            elif image.mode == 'L':
-                image = image.convert('RGB')
-            if max(image.size) > 1600:
-                image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-            relative_dir = os.path.join('uploads', 'material_images')
-            absolute_dir = os.path.join(app.static_folder, relative_dir)
-            os.makedirs(absolute_dir, exist_ok=True)
-            filename = f'material_{material.id}_{uuid.uuid4().hex}.jpg'
-            absolute_path = os.path.join(absolute_dir, filename)
-            image.save(absolute_path, format='JPEG', quality=88, optimize=True)
-    except Exception as exc:
-        app.logger.warning('Material image download validation failed: %s', exc)
-        return None, '图片下载后无法识别，请换一张'
-
-    return f'uploads/material_images/{filename}', ''
+_save_material_image_from_url = _bind_image_download(
+    app, _is_private_or_loopback_host=lambda host: _is_private_or_loopback_host(host),
+)
 
 from services.material_copy import (
     _material_similarity_key, find_similar_materials, generate_material_copy_code,
@@ -7083,564 +6961,61 @@ from services.wechat_config import (
 
 
 
-def _wechat_share_output_dir():
-    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'output', 'wechat_share')
-    os.makedirs(folder, exist_ok=True)
-    return folder
+from core.wecom import (
+    _WECOM_WEBHOOK_HOST, _WECOM_WEBHOOK_PATH,
+    _wechat_share_wecom_webhook, _wechat_share_wecom_webhook_allowed,
+)
+from services.wechat_share_images import (
+    _WECHAT_SHARE_IMAGE_RETENTION_DAYS, _WECHAT_SHARE_IMAGE_NAME_RE, _WECHAT_SHARE_CLEANUP_STATE,
+    _wechat_share_output_dir, _wechat_share_safe_filename, _bind_image_cleanup, _bind_daily_cleanup,
+)
+from services.wechat_transport import (
+    _LOOPBACK_NO_PROXY, _WECOM_IMAGE_MAX_BYTES, _WECHAT_SHARE_HEALTH_CACHE,
+    _WECHAT_SHARE_HEALTH_CACHE_TTL_SECONDS, _wechat_share_wecom_image_bytes,
+    _wechat_share_helper_url_allowed, _wechat_share_helper_health_url,
+    _bind_helper_sender, _bind_wecom_sender, _bind_delivery, _bind_helper_health,
+    _bind_helper_auth, _wechat_helper_task_payload,
+)
+from services.wechat_share_jobs import (
+    _bind_completion_share, _bind_order_share, _bind_daily_share, _bind_scheduled_share,
+)
 
-def _wechat_share_safe_filename(order_no):
-    base = re.sub(r'[^0-9A-Za-z\u4e00-\u9fff_-]+', '_', _share_pdf_text(order_no, 'document')).strip('_')
-    return base or 'document'
+_wechat_share_cleanup_old_images = _bind_image_cleanup(
+    app, _wechat_share_output_dir=lambda: _wechat_share_output_dir(),
+)
+_wechat_share_cleanup_old_images_daily = _bind_daily_cleanup(
+    app, _wechat_share_cleanup_old_images=lambda: _wechat_share_cleanup_old_images(),
+)
+_wechat_share_send_image = _bind_helper_sender(app)
+_wechat_share_send_wecom = _bind_wecom_sender(app)
+_wechat_share_deliver = _bind_delivery(
+    lambda: _wechat_share_wecom_webhook(),
+    lambda *a, **kw: _wechat_share_send_wecom(*a, **kw),
+    lambda *a, **kw: _wechat_share_send_image(*a, **kw),
+)
+_wechat_share_get_helper_health = _bind_helper_health(app)
+_async_wechat_share_on_complete = _bind_completion_share(
+    _wechat_share_master_enabled=lambda: _wechat_share_master_enabled(),
+    _wechat_share_order=lambda *a, **kw: _wechat_share_order(*a, **kw),
+)
+_wechat_share_order = _bind_order_share(
+    _build_order_share_image=lambda *a: _build_order_share_image(*a),
+    _wechat_share_output_dir=lambda: _wechat_share_output_dir(),
+    _wechat_share_deliver=lambda *a, **kw: _wechat_share_deliver(*a, **kw),
+)
+run_wechat_share_for_today = _bind_daily_share(
+    app, _wechat_share_master_enabled=lambda: _wechat_share_master_enabled(),
+    _wechat_share_default_config=lambda: _wechat_share_default_config(),
+    _wechat_share_today_in_orders=lambda: _wechat_share_today_in_orders(),
+    _wechat_share_wecom_webhook=lambda: _wechat_share_wecom_webhook(),
+    _wechat_share_order=lambda *a, **kw: _wechat_share_order(*a, **kw),
+)
+run_due_wechat_share_jobs = _bind_scheduled_share(
+    app, _wechat_share_cleanup_old_images_daily=lambda: _wechat_share_cleanup_old_images_daily(),
+    _wechat_share_master_enabled=lambda: _wechat_share_master_enabled(),
+    run_wechat_share_for_today=lambda **kw: run_wechat_share_for_today(**kw),
+)
 
-# BUG-2026-08-11-013：分享图片按 30 天保留期自动清理。
-# 图片每天生成且永久累积，output/wechat_share 目录会无限膨胀；
-# 仅清理符合分享命名规则（YYYYMMDD_HHMMSS_*.png）且 mtime 超过保留期的文件，
-# 其它文件一律不动；被删文件对应的日志记录同步清空 image_path/image_size，
-# 避免列表页出现必然 404 的下载链接。
-_WECHAT_SHARE_IMAGE_RETENTION_DAYS = 30
-_WECHAT_SHARE_IMAGE_NAME_RE = re.compile(r'^\d{8}_\d{6}_.+\.png$')
-# 每日清理守卫：scheduler 每分钟触发，同一进程同一天只清理一次
-_WECHAT_SHARE_CLEANUP_STATE = {'last_run_date': None}
-
-
-def _wechat_share_cleanup_old_images(retention_days=None):
-    """清理超过保留期的分享图片，返回删除文件数。"""
-    from sqlalchemy import text
-    from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool, SingletonThreadPool
-    if db.engine.dialect.name != 'sqlite':
-        raise ValueError('当前数据库暂不支持安全清理微信图片')
-    if isinstance(db.engine.pool, (StaticPool, SingletonThreadPool)):
-        raise ValueError('数据库连接池不能证明独立连接，已停止清理')
-    caller = db.session()
-    if caller.in_transaction() or caller.new or caller.dirty or caller.deleted:
-        raise ValueError('当前有未结束的业务事务，已停止清理')
-    days = retention_days if retention_days is not None else _WECHAT_SHARE_IMAGE_RETENTION_DAYS
-    folder = _wechat_share_output_dir()
-    cutoff = datetime.now().timestamp() - days * 86400
-    deleted_paths = []
-    with Session(db.engine) as cleanup_session:
-        cleanup_session.execute(text('BEGIN IMMEDIATE'))
-        active_paths = {os.path.normcase(os.path.realpath(log.image_path)) for log in
-                        cleanup_session.query(WechatShareLog).filter(WechatShareLog.status.in_(
-                        ('pending', 'queued_v2', 'sending', 'delivery_started', 'uncertain'))).all() if log.image_path}
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            return 0
-        for name in names:
-            if not _WECHAT_SHARE_IMAGE_NAME_RE.match(name):
-                continue
-            path = os.path.join(folder, name)
-            if os.path.normcase(os.path.realpath(path)) in active_paths:
-                continue
-            try:
-                if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
-                    os.remove(path)
-                    deleted_paths.append(path)
-            except OSError:
-                continue
-        if deleted_paths:
-            logs = cleanup_session.query(WechatShareLog).filter(WechatShareLog.image_path.in_(deleted_paths)).all()
-            for log in logs:
-                log.image_path = None
-                log.image_size = None
-            cleanup_session.commit()
-            app.logger.info('微信分享图片清理：删除 %d 张超过 %d 天的图片', len(deleted_paths), days)
-    return len(deleted_paths)
-
-
-def _wechat_share_cleanup_old_images_daily():
-    """每日最多执行一次的图片清理（供每分钟 scheduler 调用）。"""
-    from services.runtime_status import external_operations_paused
-    if external_operations_paused():
-        return 0
-    today = date.today()
-    if _WECHAT_SHARE_CLEANUP_STATE['last_run_date'] == today:
-        return 0
-    try:
-        deleted = _wechat_share_cleanup_old_images()
-    except Exception:
-        # 失败当天不标记，下一次 scheduler 触发仍会重试。
-        app.logger.exception('微信分享图片每日清理失败')
-        return 0
-    _WECHAT_SHARE_CLEANUP_STATE['last_run_date'] = today
-    return deleted
-
-
-
-
-# BUG-2026-09-14-034：本机回环 HTTP 调用（WMS→微信助手 /send、/health；助手→WMS）绝不走系统/环境代理。
-# 服务器为拉取 GitHub 代码常驻代理软件，开启"系统代理"后 requests 会把 127.0.0.1 的回环请求
-# 也路由到代理监听端口（实测 10090），代理无法处理回环目标 → HTTP 502 / read timeout，
-# 这正是微信分享批量 502、健康检查超时的根因。显式传 proxies={'http': None, 'https': None}：
-# requests 合并环境代理用 setdefault，显式 None 优先生效，select_proxy 返回 None → 直连本机，与代理开关无关。
-_LOOPBACK_NO_PROXY = {'http': None, 'https': None}
-
-
-def _wechat_share_send_image(config, image_path):
-    """直推分享图片到本机微信发送助手，返回 (status, code, message)。
-
-    status 直接写入 WechatShareLog.status：sent / pending / failed / uncertain。
-    code 为机器可读结果码：ok / helper_not_configured / invalid_helper_url /
-    token_not_configured / helper_offline / helper_timeout / auth_failed /
-    send_error / http_<n>，或助手端透传码（no_receiver / clipboard_failed /
-    wechat_window_not_found / open_contact_failed / paste_failed /
-    send_key_failed / focus_lost / send_failed）。
-
-    BUG-2026-08-11-010：取代脆弱的关键词匹配状态判定。
-    2026-11-01：ConnectionError 也可能是已接收后的断连，不再自动重试；
-    Timeout 同样不重试。持久化发送占位将这些结果标记为待确认。
-    """
-    helper_url = (
-        os.environ.get('WMS_WECHAT_HELPER_URL', '').strip()  # BUG-2026-11-11-003 部署级覆盖优先
-        or (config.helper_url or '').strip()
-    )
-    if not helper_url:
-        return 'pending', 'helper_not_configured', '个人微信自动发送助手未配置，图片已生成待发送'
-    try:
-        parsed_helper_url = urlparse(helper_url)
-        helper_url_safe = (parsed_helper_url.username is None
-                           and parsed_helper_url.password is None
-                           and parsed_helper_url.port != 0)
-    except ValueError:
-        helper_url_safe = False
-    if not helper_url_safe or not _wechat_share_helper_url_allowed(helper_url):
-        return 'failed', 'invalid_helper_url', '微信发送助手地址仅允许本机回环地址（http://127.0.0.1 或 http://localhost）'
-    # BUG-2026-08-11-008：直推必须携带 helper token，否则助手端 _check_auth 一律 403。
-    helper_token = str(app.config.get('WECHAT_HELPER_TOKEN') or '').strip()
-    if not helper_token:
-        return 'failed', 'token_not_configured', 'WECHAT_HELPER_TOKEN 未配置，无法直推微信发送助手'
-
-    def _post_once():
-        with open(image_path, 'rb') as image_file:
-            files = {'image': (os.path.basename(image_path), image_file, 'image/png')}
-            data = {
-                'sender_name': config.sender_name or '',
-                'sender_wechat_id': config.sender_wechat_id or '',
-                'receiver_name': config.receiver_name or '',
-                'receiver_wechat_id': config.receiver_wechat_id or '',
-                'receiver_search_key': config.receiver_search_key or config.receiver_name or '',
-                'receiver_type': config.receiver_type or 'person',
-                'auto_send': '1' if config.auto_send else '0',
-            }
-            # 调低超时（30s→10s）：避免微信发送助手挂起时占住 Waitress 线程 30s，
-            # 导致线程池被打满、包括下推领料单在内的其它请求排队等待。
-            return requests.post(
-                helper_url,
-                data=data,
-                files=files,
-                headers={'X-Wechat-Helper-Token': helper_token},
-                timeout=10,
-                # BUG-2026-09-14-034：回环直连，禁走系统/环境代理
-                proxies=_LOOPBACK_NO_PROXY,
-                # 令牌与图片不得跟随跳转，避免跨源泄漏及重复发送。
-                allow_redirects=False,
-            )
-
-    try:
-        response = _post_once()
-    except requests.exceptions.ConnectionError as exc:
-        # ConnectionError also includes a reset *after* POST was accepted.
-        # No transport retry without a receiver idempotency contract.
-        app.logger.warning('微信发送助手连接异常，不自动重试')
-        return 'failed', 'helper_offline', '微信发送助手连接异常，发送结果待核对；不自动重试，请核对接收端后人工重发'
-    except requests.exceptions.Timeout:
-        # 读超时：请求可能已被助手接收并执行，重试会重复发送，禁止自动重试
-        app.logger.warning('微信发送助手响应超时，不做自动重试')
-        return 'failed', 'helper_timeout', '微信发送助手响应超时；为避免重复发送不做自动重试，请确认助手状态后人工重发'
-    except Exception as exc:
-        # 异常文本可能含助手地址/内部信息，不写入日志或返回消息。
-        app.logger.warning('微信发送助手调用失败（%s）', type(exc).__name__)
-        return 'failed', 'send_error', '微信发送助手调用失败，请检查本机助手状态与配置'
-
-    if 300 <= response.status_code < 400:
-        return 'failed', 'helper_redirect_refused', '微信发送助手返回重定向，请核对本机助手地址后人工确认'
-    if response.ok:
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
-        helper_status = str(payload.get('status') or '').lower()
-        helper_code = str(payload.get('code') or '').strip() or 'ok'
-        helper_msg = payload.get('msg') or payload.get('message') or '已提交本机微信发送助手'
-        if helper_status == 'sent':
-            return 'sent', helper_code, helper_msg
-        if helper_status == 'ready':
-            # 已粘贴仍需人工确认；不再作为未处理任务供轮询重复取出。
-            return 'uncertain', helper_code, helper_msg
-        return 'failed', helper_code if helper_code != 'ok' else 'send_failed', helper_msg
-    if response.status_code == 403:
-        return 'failed', 'auth_failed', '微信发送助手认证失败（token 不匹配），请检查 WECHAT_HELPER_TOKEN 配置是否一致'
-    return 'failed', f'http_{response.status_code}', f'微信发送助手返回错误：HTTP {response.status_code}'
-
-# WECOM-BOT-001（2026-09-14）：企业微信群机器人 webhook 通道。
-# 机制：POST https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=XXX，
-# image 类型直接传 base64+md5（≤2MB）即原生图，markdown 类型发文本；国内 endpoint 直连。
-# 相比本机助手：摆脱"微信窗口必须常开+不能切窗口"的结构性限制；图片内联直发不过第三方图床。
-from core.wecom import _WECOM_WEBHOOK_HOST, _WECOM_WEBHOOK_PATH
-_WECOM_IMAGE_MAX_BYTES = 2 * 1024 * 1024  # 企业微信 image 单张 ≤ 2MB
-
-
-from core.wecom import _wechat_share_wecom_webhook
-
-
-from core.wecom import _wechat_share_wecom_webhook_allowed
-
-
-def _wechat_share_wecom_image_bytes(image_path):
-    """读取分享图片字节；若超过企业微信 2MB 上限则用 Pillow 重编码/缩放至上限内。"""
-    with open(image_path, 'rb') as file_obj:
-        raw = file_obj.read()
-    if len(raw) <= _WECOM_IMAGE_MAX_BYTES:
-        return raw
-    from PIL import Image  # 延迟导入：仅超限时才需要
-    image = Image.open(image_path).convert('RGB')
-    quality = 85
-    data = raw
-    for _ in range(6):
-        buffer = io.BytesIO()
-        image.save(buffer, 'JPEG', quality=quality)
-        data = buffer.getvalue()
-        if len(data) <= _WECOM_IMAGE_MAX_BYTES:
-            return data
-        quality = max(40, quality - 15)
-        width, height = image.size
-        image = image.resize((max(1, int(width * 0.85)), max(1, int(height * 0.85))))
-    return data  # 尽力压缩后仍超限则原样返回，由企业微信侧报错
-
-
-def _wechat_share_send_wecom(webhook_url, image_path, caption=''):
-    """推送分享图片到企业微信群机器人，返回 (status, code, message)。
-
-    status: sent / pending / failed；code 机器可读：ok / wecom_not_configured /
-    invalid_wecom_webhook / wecom_offline / wecom_timeout / wecom_error / wecom_<errcode>。
-    可选 caption 以 markdown 先发（best-effort，失败不影响图片结果）。
-    """
-    import base64 as _b64
-    import hashlib as _hashlib
-
-    webhook_url = str(webhook_url or '').strip()
-    if not webhook_url:
-        return 'pending', 'wecom_not_configured', '企业微信机器人 webhook 未配置，图片已生成待发送'
-    try:
-        parsed_webhook = urlparse(webhook_url)
-        webhook_safe = (parsed_webhook.username is None and parsed_webhook.password is None
-                        and parsed_webhook.port in (None, 443))
-    except ValueError:
-        webhook_safe = False
-    if not webhook_safe or not _wechat_share_wecom_webhook_allowed(webhook_url):
-        return 'failed', 'invalid_wecom_webhook', '企业微信机器人 webhook 仅允许官方 https://qyapi.weixin.qq.com/cgi-bin/webhook/send 地址'
-
-    def _post(payload):
-        # 国内 endpoint 直连，禁走系统/环境代理（同 BUG-2026-09-14-034，防代理错误路由出境被拒）
-        return requests.post(webhook_url, json=payload, timeout=10, proxies=_LOOPBACK_NO_PROXY,
-                             allow_redirects=False)
-
-    try:
-        image_bytes = _wechat_share_wecom_image_bytes(image_path)
-        if caption:
-            try:  # 摘要 best-effort：失败不阻断图片发送
-                _post({'msgtype': 'markdown', 'markdown': {'content': caption}})
-            except Exception:
-                app.logger.warning('企业微信机器人摘要发送失败（继续发图片）')
-        payload = {'msgtype': 'image', 'image': {
-            'base64': _b64.b64encode(image_bytes).decode('ascii'),
-            'md5': _hashlib.md5(image_bytes).hexdigest(),
-        }}
-        response = _post(payload)
-    except requests.exceptions.ConnectionError as exc:
-        # 异常文本可能含 webhook 的 key 查询参数，不写入日志或返回消息。
-        app.logger.warning('企业微信机器人连接失败（%s）', type(exc).__name__)
-        return 'failed', 'wecom_offline', '企业微信机器人连接失败，请检查服务器能否访问 qyapi.weixin.qq.com'
-    except requests.exceptions.Timeout:
-        app.logger.warning('企业微信机器人响应超时')
-        return 'failed', 'wecom_timeout', '企业微信机器人响应超时，请稍后人工重发'
-    except Exception as exc:
-        app.logger.warning('企业微信机器人调用失败（%s）', type(exc).__name__)
-        return 'failed', 'wecom_error', '企业微信机器人调用失败，请检查配置及网络状态'
-
-    if 300 <= response.status_code < 400:
-        return 'failed', 'wecom_redirect_refused', '企业微信机器人返回重定向，请核对 webhook 后人工确认'
-    try:
-        result = response.json()
-    except ValueError:
-        result = {}
-    errcode = result.get('errcode')
-    if errcode == 0:
-        return 'sent', 'ok', '已推送到企业微信群'
-    errmsg = result.get('errmsg') or f'HTTP {response.status_code}'
-    return 'failed', f'wecom_{errcode}', f'企业微信机器人返回错误：{errmsg}（errcode={errcode}）'
-
-
-def _wechat_share_deliver(config, image_path, caption=''):
-    """分享发送调度：已配企业微信 webhook 则走企业微信，否则回退本机助手。"""
-    webhook_url = _wechat_share_wecom_webhook()
-    if webhook_url:
-        return _wechat_share_send_wecom(webhook_url, image_path, caption=caption)
-    return _wechat_share_send_image(config, image_path)
-
-def _wechat_share_helper_url_allowed(helper_url):
-    """微信发送助手地址仅允许本机回环地址。
-
-    直推请求会携带 WECHAT_HELPER_TOKEN 认证头；若允许配置成任意外网地址，
-    token 会随请求明文泄露给第三方主机，第三方即可借此驱动本机微信发图。
-    """
-    try:
-        parsed = urlparse(str(helper_url or '').strip())
-    except Exception:
-        return False
-    if parsed.scheme not in ('http', 'https'):
-        return False
-    return (parsed.hostname or '').lower() in {'127.0.0.1', 'localhost', '::1'}
-
-
-def _wechat_share_helper_health_url(config):
-    helper_url = (
-        os.environ.get('WMS_WECHAT_HELPER_URL', '').strip()  # BUG-2026-11-11-003 部署级覆盖优先
-        or (config.helper_url or '').strip()
-    )
-    if not helper_url:
-        return ''
-    # 健康探测同样会发起 GET；复用直推通道的白名单，环境变量也不能指向外网地址。
-    if not _wechat_share_helper_url_allowed(helper_url):
-        return ''
-    parsed = urlparse(helper_url)
-    if not parsed.scheme or not parsed.netloc:
-        return ''
-    if parsed.path.endswith('/send'):
-        return helper_url.rsplit('/send', 1)[0].rstrip('/') + '/health'
-    return helper_url.rstrip('/') + '/health'
-
-# BUG-2026-08-11-012：助手健康检查结果 30s 进程内缓存。
-# 分享页每次打开都同步 GET /health（timeout=1.5s），助手离线时每次页面加载
-# 都被卡住 1.5s；缓存后同一地址 30s 内直接命中，助手状态变化最多延迟 30s 可见。
-_WECHAT_SHARE_HEALTH_CACHE = {'url': '', 'at': None, 'health': None}
-_WECHAT_SHARE_HEALTH_CACHE_TTL_SECONDS = 30
-
-
-def _wechat_share_get_helper_health(config):
-    from services.runtime_status import external_operations_paused
-    if external_operations_paused():
-        return {'online': False, 'ok': False, 'message': '当前部署已暂停微信助手联网探测'}
-    health = {
-        'configured': bool((config.helper_url or '').strip() or os.environ.get('WMS_WECHAT_HELPER_URL', '').strip()),
-        'online': False,
-        'wechat_window_found': False,
-        'poll_enabled': False,
-        'wms_base_url': '',
-        'poll_interval': '',
-        'message': '本机微信发送助手未配置',
-        'checked_at': datetime.now(),
-    }
-    health_url = _wechat_share_helper_health_url(config)
-    if not health_url:
-        # 地址未配置时同步清掉缓存，避免换配置后命中旧地址的结果
-        _WECHAT_SHARE_HEALTH_CACHE.update({'url': '', 'at': None, 'health': None})
-        return health
-
-    cache = _WECHAT_SHARE_HEALTH_CACHE
-    now = datetime.now()
-    if (
-        cache['url'] == health_url
-        and cache['at'] is not None
-        and (now - cache['at']).total_seconds() < _WECHAT_SHARE_HEALTH_CACHE_TTL_SECONDS
-        and cache['health'] is not None
-    ):
-        return dict(cache['health'])
-
-    try:
-        import requests
-        # BUG-2026-09-14-034：回环直连，禁走系统/环境代理；健康探测同样禁止跟随跳转，
-        # 避免 3xx 目标地址的响应 JSON 被当成助手状态吸收。
-        response = requests.get(
-            health_url, timeout=1.5, proxies=_LOOPBACK_NO_PROXY, allow_redirects=False,
-        )
-        if 300 <= response.status_code < 400:
-            health['message'] = '微信发送助手返回重定向，请核对本机助手地址'
-        elif not response.ok:
-            health['message'] = f'助手返回 HTTP {response.status_code}'
-        else:
-            payload = response.json()
-            health.update({
-                'online': payload.get('status') == 'ok',
-                'wechat_window_found': bool(payload.get('wechat_window_found')),
-                'poll_enabled': bool(payload.get('poll_enabled')),
-                'wms_base_url': payload.get('wms_base_url') or '',
-                'poll_interval': payload.get('poll_interval') or '',
-                'message': '助手在线' if payload.get('status') == 'ok' else (payload.get('msg') or '助手状态异常'),
-            })
-    except Exception as exc:
-        # 异常文本可能含回环地址/内部信息，不写入日志或返回消息。
-        app.logger.warning('微信助手健康探测失败（%s）', type(exc).__name__)
-        health['message'] = '助手不可用，请检查本机微信发送助手状态'
-    health['checked_at'] = now
-    cache.update({'url': health_url, 'at': now, 'health': dict(health)})
-    return health
-
-def _async_wechat_share_on_complete(app_ref, config_id, order_id, order_no=''):
-    """在后台线程中执行微信分享，不阻塞完成入库请求。
-
-    微信分享包含图片渲染 + HTTP 请求（超时最多 10s），同步执行会让用户
-    在点"完成"后等待数秒甚至超时。改为 daemon 线程后用户立即收到完成响应，
-    分享在后台执行，失败只记日志不影响单据状态。
-    """
-    import threading
-
-    def _run():
-        with app_ref.app_context():
-            try:
-                # 总开关（2026-09-04）：整体停用时不再执行"完成入库单立即分享"
-                if not _wechat_share_master_enabled():
-                    app_ref.logger.info('异步微信分享跳过：总开关已关闭 order_id=%s', order_id)
-                    return
-                config = db.session.get(WechatShareConfig, config_id)
-                order = db.session.get(InOrder, order_id)
-                if not config or not order:
-                    app_ref.logger.warning(
-                        '异步微信分享跳过：config或order不存在 config_id=%s order_id=%s',
-                        config_id, order_id,
-                    )
-                    return
-                _wechat_share_order(config, order, trigger_type='completed', force=False)
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
-                app_ref.logger.exception(
-                    '入库单完成后异步微信分享失败: order_id=%s order_no=%s',
-                    order_id, order_no,
-                )
-
-    threading.Thread(target=_run, name='wechat-share-async', daemon=True).start()
-
-def _wechat_share_order(config, order, trigger_type='manual', force=False):
-    from services.wechat_share_dispatch import execute_share
-    from types import SimpleNamespace
-
-    def _prepare():
-        image_bytes, _ = _build_order_share_image(order, 'in_order')
-        # Different explicit attempts must not overwrite another attempt's image.
-        filename = f'{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex}_{_wechat_share_safe_filename(order.order_no)}.png'
-        image_path = os.path.join(_wechat_share_output_dir(), filename)
-        with open(image_path, 'wb') as file_obj:
-            file_obj.write(image_bytes.getvalue())
-        supplier = getattr(getattr(order, 'supplier', None), 'name', '') or '-'
-        caption = (f'**入库单 {order.order_no}**\n> 供应商：{supplier}\n'
-                   f'> 明细：{len(order.items or [])} 项　合计：¥{float(order.total_amount or 0):.2f}')
-        return {'image_path': image_path, 'image_size': os.path.getsize(image_path)}, (image_path, caption)
-
-    result = execute_share(
-        {'module_key': 'in_order', 'order_id': order.id, 'share_date': date.today()},
-        {'config_id': config.id, 'order_no': order.order_no, 'trigger_type': trigger_type,
-         'receiver_name': config.receiver_name, 'receiver_wechat_id': config.receiver_wechat_id},
-        _prepare, lambda data: _wechat_share_deliver(config, data[0], caption=data[1]), force=force,
-    )
-    # Independent receipt commits must be visible to callers with cached logs.
-    db.session.expire_all()
-    log = db.session.get(WechatShareLog, result['log_id']) if result['log_id'] else None
-    return log or SimpleNamespace(id=None, status=result['status'], message=result['message']), result['action']
-
-def run_wechat_share_for_today(trigger_type='manual', force=False, config=None):
-    # 总开关（2026-09-04）：微信分享整体停用时任何触发（含手动）都拒绝发送，
-    # 仅提示不开；避免关闭总开关后仍被各入口钻空直推。
-    if not _wechat_share_master_enabled():
-        return {'status': 'skipped', 'msg': '微信分享总开关已关闭，请先在「微信分享」页开启后使用',
-                'created': 0, 'skipped': 0}
-    config = config or _wechat_share_default_config()
-    if not config.enabled and trigger_type == 'scheduled':
-        return {'status': 'skipped', 'msg': '微信分享未启用', 'created': 0, 'skipped': 0}
-    if not config.share_in_order:
-        return {'status': 'skipped', 'msg': '未勾选入库单分享', 'created': 0, 'skipped': 0}
-
-    orders = _wechat_share_today_in_orders()
-    created = 0
-    skipped = 0
-    errors = []
-    logs = []
-    # WECOM-BOT-001：企业微信机器人每机器人限 20 条/分钟，批量推送时单与单之间节流
-    wecom_throttle = bool(_wechat_share_wecom_webhook())
-    for index, order in enumerate(orders):
-        if wecom_throttle and index:
-            import time as _time
-            _time.sleep(3)
-        # BUG-2026-11-11-001：逐单隔离。坏单记日志后继续处理其余单据，避免整批漏发；
-        # 批次结束后把首个异常交回调用方，保持 /wechat_share/run_now 的 503 语义不变。
-        try:
-            log, action = _wechat_share_order(config, order, trigger_type=trigger_type, force=force)
-        except Exception as exc:
-            errors.append(exc)
-            app.logger.exception('微信分享单张入库单异常，已跳过并继续处理其余单据: order_id=%s',
-                                getattr(order, 'id', None))
-            continue
-        logs.append(log)
-        if action == 'created':
-            created += 1
-        else:
-            skipped += 1
-    if errors:
-        raise errors[0]
-    db.session.commit()
-
-    if not orders:
-        return {'status': 'success', 'msg': '今天没有已完成入库单', 'created': 0, 'skipped': 0, 'logs': []}
-    return {
-        'status': 'success',
-        'msg': f'已处理 {len(orders)} 张今日入库单，生成 {created} 张分享图片，跳过 {skipped} 张',
-        'created': created,
-        'skipped': skipped,
-        'uncertain': sum(log.status in ('sending', 'delivery_started', 'uncertain') for log in logs),
-        'log_ids': [log.id for log in logs if getattr(log, 'id', None)],
-    }
-
-def run_due_wechat_share_jobs():
-    if not has_app_context():
-        with app.app_context():
-            return run_due_wechat_share_jobs()
-
-    now_text = datetime.now().strftime('%H:%M')
-    # BUG-2026-08-11-013：借助每分钟定时入口做图片 30 天保留清理（每日一次）
-    _wechat_share_cleanup_old_images_daily()
-    # 总开关（2026-09-04）：暂时不用微信分享时一键停用全部定时分享；
-    # 图片保留清理与分享发送无关，仍正常执行（30 天自动清理不依赖开关）。
-    if not _wechat_share_master_enabled():
-        return
-    configs = WechatShareConfig.query.filter_by(enabled=True).all()
-    for config in configs:
-        if config.share_time != now_text:
-            continue
-        # BUG-2026-08-11-011：同一分钟内 scheduler misfire 补跑或服务重启会造成
-        # 同一 config 在同一 HH:MM 被触发多次；已有今日 scheduled marker 说明
-        # 定时任务今日已执行过，直接跳过，保证每日最多执行一次。
-        already_ran = WechatShareLog.query.filter_by(
-            config_id=config.id,
-            module_key='in_order_daily',
-            share_date=date.today(),
-            trigger_type='scheduled',
-        ).first()
-        if already_ran:
-            continue
-        try:
-            # force=False：尊重“今日已有 pending/sent 分享不重复生成”的去重语义，
-            # 防止定时任务对同一入库单重复直推微信。
-            result = run_wechat_share_for_today(trigger_type='scheduled', force=False, config=config)
-            marker = WechatShareLog(
-                config_id=config.id,
-                module_key='in_order_daily',
-                order_id=0,
-                order_no=f'今日入库单 {date.today().strftime("%Y-%m-%d")}',
-                share_date=date.today(),
-                trigger_type='scheduled',
-                status='sent' if result.get('created', 0) else 'skipped',
-                message=result.get('msg', ''),
-                receiver_name=config.receiver_name,
-                receiver_wechat_id=config.receiver_wechat_id,
-            )
-            db.session.add(marker)
-            db.session.commit()
-            app.logger.info('微信分享定时任务已执行: config_id=%s time=%s', config.id, now_text)
-        except Exception:
-            db.session.rollback()
-            app.logger.exception('微信分享定时任务失败: config_id=%s', config.id)
 
 from services.document_share_queries import _share_order_labels, _load_share_order
 
@@ -7655,34 +7030,8 @@ def _build_order_share_image(order, module_key):
                                price_dimension_enabled=price_dimension_enabled, _share_image_font=_share_image_font)
 
 
-def _wechat_helper_authorized():
-    expected = str(app.config.get('WECHAT_HELPER_TOKEN') or '').strip()
-    # 仅允许通过 HTTP header 传递 token，避免 URL query 参数被访问日志/Referer/浏览器历史泄露
-    provided = (
-        request.headers.get('X-Wechat-Helper-Token')
-        or ''
-    ).strip()
-    # secrets.compare_digest 的 str 版本只接受 ASCII：非 ASCII 请求头会抛 TypeError
-    # 变成 500。这里直接判定为未授权，ASCII token 仍走原来的定时安全比较。
-    if not (expected and provided and expected.isascii() and provided.isascii()):
-        return False
-    return secrets.compare_digest(expected, provided)
+_wechat_helper_authorized = _bind_helper_auth(app)
 
-def _wechat_helper_task_payload(log):
-    return {
-        'id': log.id,
-        'module_key': log.module_key,
-        'order_id': log.order_id,
-        'order_no': log.order_no,
-        'receiver_name': log.receiver_name or '',
-        'receiver_wechat_id': log.receiver_wechat_id or '',
-        'receiver_search_key': (log.config.receiver_search_key if log.config else '') or log.receiver_name or log.receiver_wechat_id or '',
-        'receiver_type': (log.config.receiver_type if log.config else '') or 'person',
-        'auto_send': bool(log.config.auto_send if log.config else False),
-        'created_at': log.created_at.strftime('%Y-%m-%d %H:%M:%S') if log.created_at else '',
-        'image_url': url_for('wechat_helper_task_image', log_id=log.id),
-        'report_url': url_for('wechat_helper_report_task', log_id=log.id),
-    }
 
 from services.bom_values import _bom_query_from_args, calculate_bom_cost_value
 
@@ -8014,21 +7363,18 @@ from services.report_filters import (
 
 
 from services.report_export_batches import (
+    _bind_export_batches,
     _collect_report_export_rows as _collect_report_export_rows_service,
     _iter_report_export_batches as _iter_report_export_batches_service,
     _report_export_truncation as _report_export_truncation_service,
 )
 
 
-def _iter_report_export_batches(report_type, filters):
-    yield from _iter_report_export_batches_service(
-        report_type,
-        filters,
-        sql_paged_builders=SQL_PAGED_REPORT_BUILDERS,
-        report_builders=REPORT_BUILDERS,
-        batch_size=REPORT_EXPORT_BATCH_SIZE,
-        sort_rows_fn=sort_report_rows,
-    )
+_iter_report_export_batches = _bind_export_batches(
+    _iter_report_export_batches_service, sql_builders=lambda: SQL_PAGED_REPORT_BUILDERS,
+    builders=lambda: REPORT_BUILDERS, batch_size=lambda: REPORT_EXPORT_BATCH_SIZE,
+    sort_rows=lambda *a: sort_report_rows(*a),
+)
 
 
 def _report_export_truncation(report_type, written):
@@ -8098,13 +7444,11 @@ def _sql_paged_inventory_analysis_report(filters, *, idle_only=False, idle_thres
     )
 
 
-def _build_inventory_analysis_report(filters):
-    """REPORT_BUILDERS 门禁包装（3 元组协议）：分页/导出/打印实际均走
-    _sql_paged_inventory_analysis_report（SQL_PAGED 分支优先），本函数
-    仅保证 payload 门禁与协议表登记完整，不做内存全量路径。"""
-    columns, rows, summary, _total = \
-        _sql_paged_inventory_analysis_report(filters)
-    return columns, rows, summary
+from services.inventory_analysis_report import _bind_analysis_builder
+
+_build_inventory_analysis_report = _bind_analysis_builder(
+    lambda filters: _sql_paged_inventory_analysis_report(filters),
+)
 
 
 from services.in_detail_report import (
@@ -8538,14 +7882,7 @@ from services.warehouse_monthly_report import (
 )
 
 
-def _build_warehouse_monthly_report(filters):
-    from services.warehouse_monthly_report import build_warehouse_monthly_report
-    from services.report_print_preview import visible_report_data
-    columns, rows, summary = build_warehouse_monthly_report(filters)
-    if not filters.get('include_prices', True):
-        columns, rows = visible_report_data(columns, rows, include_prices=False)
-        summary.pop('amount', None)
-    return columns, rows, summary
+from services.warehouse_monthly_report import _build_warehouse_monthly_report
 
 
 def _build_purchase_order_execution_report(filters):
@@ -8713,76 +8050,12 @@ SQL_PAGED_REPORT_BUILDERS = {
 }
 
 
+from services.report_payload import _build_report_payload as _report_payload
+
+
 def _build_report_payload(report_type, filters):
-    builder = REPORT_BUILDERS.get(report_type)
-    definition = _get_report_definition(report_type, filters.get('business_type'))
-    if builder is None or definition is None:
-        raise ValueError('unsupported report type')
-
-    price_aggregate = report_type in ('summary', 'purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary')
-    if (report_type == 'in_detail' or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail'
-            or report_type in _NEW_REPORT_TYPES or report_type in ('inventory', 'inventory_analysis', 'inventory_aging', 'requisition')
-            or price_aggregate) and not filters.get('include_prices', True):
-        definition = dict(definition, **{key: {k: v for k, v in definition[key].items() if k != 'amount'}
-                                        for key in ('summary_labels', 'summary_types')})
-
-    # BUG-2026-09-07-004：已下沉 SQL 的报表走分页路径——rows 即当页数据，
-    # total 为筛选后真实总数，summary 由 SQL 聚合（与分页解耦）。
-    sql_builder = SQL_PAGED_REPORT_BUILDERS.get(report_type)
-    if sql_builder is not None:
-        columns, rows, summary, total = sql_builder(filters)
-        if price_aggregate and not filters.get('include_prices', True):
-            from services.report_print_preview import visible_report_data
-            columns, rows = visible_report_data(columns, rows, include_prices=False)
-            _, (summary,) = visible_report_data([], [summary], include_prices=False)
-        truncated = bool(filters['export'] == 'excel' and total > len(rows))
-        # 导出路径的截断已由 total > len(rows) 显式表达，
-        # g 标记读后即清，防止同一上下文二次查询串值（与内存路径一致）
-        try:
-            g._report_truncated_total = 0
-        except RuntimeError:
-            pass
-        page_size = max(int(filters.get('page_size') or 20), 1)
-        return {
-            'title': definition['title'],
-            'columns': columns,
-            'rows': rows,
-            'all_rows': rows,
-            'summary': summary,
-            'total': total,
-            'truncated': truncated,
-            'raw_total': total,
-            'total_pages': max(1, -(-total // page_size)),
-            'summary_labels': definition['summary_labels'],
-            'summary_types': definition['summary_types'],
-        }
-
-    columns, rows, summary = builder(filters)
-    rows = sort_report_rows(report_type, rows, filters['sort_field'], filters['sort_order'])
-    total = len(rows)
-    paged_rows = rows if filters['export'] == 'excel' else _paginate_rows(rows, filters['page'], filters['page_size'])
-    # BUG-2026-09-07-003：collect 层超限截断的真实行数透传给前端，
-    # 页面显式提示「结果已截断、汇总按截断数据统计」，不再静默失真。
-    truncated_total = 0
-    try:
-        truncated_total = getattr(g, '_report_truncated_total', 0) or 0
-        g._report_truncated_total = 0  # 读后即清，防止同一上下文二次查询串值
-    except RuntimeError:
-        pass
-    page_size = max(int(filters.get('page_size') or 20), 1)
-    return {
-        'title': definition['title'],
-        'columns': columns,
-        'rows': paged_rows,
-        'all_rows': rows,
-        'summary': summary,
-        'total': total,
-        'truncated': bool(truncated_total),
-        'raw_total': truncated_total or total,
-        'total_pages': max(1, -(-total // page_size)),
-        'summary_labels': definition['summary_labels'],
-        'summary_types': definition['summary_types'],
-    }
+    return _report_payload(report_type, filters, report_builders=REPORT_BUILDERS,
+                           sql_builders=SQL_PAGED_REPORT_BUILDERS)
 
 
 
