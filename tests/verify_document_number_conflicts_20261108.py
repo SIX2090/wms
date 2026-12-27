@@ -83,6 +83,7 @@ def main():
         __tablename__ = 'synthetic_in_order'
         id: Mapped[int] = mapped_column(primary_key=True)
         order_no: Mapped[str] = mapped_column(String, unique=True)
+        created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.now)
         date: Mapped[datetime.date] = mapped_column(Date)
         business_type: Mapped[str] = mapped_column(String)
         operator_id: Mapped[int] = mapped_column(Integer)
@@ -131,7 +132,7 @@ def main():
             'BOM': 'bom_no', 'ProductionRequisition': 'req_no',
             'TransferOrder': 'transfer_no', 'AdjustmentOrder': 'adjustment_no',
             'OpeningStockDoc': 'doc_no', 'WorkOrder': 'work_order_no',
-            'MrpRun': 'run_no',
+            'MrpRun': 'run_no', 'SalesQuotation': 'quote_no',
         }.items()
     }
 
@@ -158,6 +159,14 @@ def main():
     return {'status': 'success', 'id': order.id, 'order_no': order.order_no}
 ''').body[0]
     wrapper.body[0] = branch
+
+    # Bind the real target check to the same synthetic models as the allocator.
+    targets = find(web_service, '_replay_targets')
+    targets.body = [node for node in targets.body
+                    if not (isinstance(node, ast.ImportFrom) and node.module == 'models')]
+    web_receipts = compile(ast.fix_missing_locations(ast.Module(body=[
+        find(web_service, '_document_idempotent'), targets, find(web_service, 'stage_document_response')],
+        type_ignores=[])), '<synthetic-web-idempotency-source>', 'exec')
 
     class NumberingRegression(unittest.TestCase):
         def setUp(self):
@@ -329,20 +338,19 @@ def main():
                 'current_user': types.SimpleNamespace(id=1, is_authenticated=True),
                 'jsonify': lambda payload=None, **kwargs: payload if payload is not None else kwargs,
             })
-            module = ast.fix_missing_locations(ast.Module(body=[
-                find(web_service, '_document_idempotent'), find(web_service, 'stage_document_response')],
-                type_ignores=[]))
-            exec(compile(module, '<synthetic-web-idempotency-source>', 'exec'), self.env)
+            exec(web_receipts, self.env)
 
-            def business():
+            def add_in_order():
                 result = self.env['save_synthetic'](None, '', '采购入库')
                 self.env['stage_document_response'](result)
                 self.session.commit()
                 return result
 
-            decorated = self.env['_document_idempotent'](business, mobile=False)
+            decorated = self.env['_document_idempotent'](add_in_order, mobile=False)
             first = decorated()
             self.assertEqual(first['status'], 'success')
+            saved = json.loads(self.session.query(MobileApiRequest).one().response_json)
+            self.assertEqual(saved['targets'][0][:3], ['InOrder', first['id'], first['order_no']])
             replay, status = decorated()
             self.assertEqual(status, 200)
             self.assertEqual(replay, first)
@@ -365,12 +373,9 @@ def main():
                 'current_user': types.SimpleNamespace(id=1, is_authenticated=True),
                 'jsonify': lambda payload=None, **kwargs: payload if payload is not None else kwargs,
             })
-            module = ast.fix_missing_locations(ast.Module(body=[
-                find(web_service, '_document_idempotent'), find(web_service, 'stage_document_response')],
-                type_ignores=[]))
-            exec(compile(module, '<synthetic-web-idempotency-source>', 'exec'), self.env)
+            exec(web_receipts, self.env)
 
-            def business():
+            def add_in_order():
                 result = self.env['save_synthetic'](None, '', '采购入库')
                 self.env['stage_document_response'](result)
                 self.session.commit()
@@ -382,7 +387,7 @@ def main():
                     failed[0] = True
                     raise RuntimeError('synthetic receipt finalization failed')
             event.listen(self.engine, 'before_cursor_execute', inject_receipt_failure)
-            decorated = self.env['_document_idempotent'](business, mobile=False)
+            decorated = self.env['_document_idempotent'](add_in_order, mobile=False)
             try:
                 with self.assertRaisesRegex(RuntimeError, 'synthetic receipt finalization failed'):
                     decorated()

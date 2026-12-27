@@ -46,7 +46,7 @@ def main():
     platform.machine = lambda: 'synthetic'
     sys.path.append(sysconfig.get_paths()['purelib'])
     from flask import Flask, g, jsonify, request
-    from sqlalchemy import Boolean, Column, Date, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine, event, text
+    from sqlalchemy import Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine, event, text
     from sqlalchemy.exc import IntegrityError, OperationalError
     from sqlalchemy.orm import declarative_base, relationship, scoped_session, sessionmaker
 
@@ -55,6 +55,7 @@ def main():
         __tablename__ = 'synthetic_order'
         id = Column(Integer, primary_key=True)
         order_no = Column(String, unique=True, nullable=False)
+        created_at = Column(DateTime, nullable=False, default=datetime.datetime.now)
         date = Column(Date, nullable=False)
         business_type = Column(String)
         warehouse = Column(String)
@@ -215,12 +216,17 @@ db.session.flush()
     # The same namespace below loads the actual money helper from utils.py.
     stock_amounts.body = [node for node in stock_amounts.body
                           if not (isinstance(node, ast.ImportFrom) and node.module == 'utils')]
+    # Use the synthetic inbound table for lookups, keeping the real receipt check.
+    targets = find(service_tree, '_replay_targets')
+    targets.body = [node for node in targets.body
+                    if not (isinstance(node, ast.ImportFrom) and node.module == 'models')]
+    env['SalesQuotation'] = type('SalesQuotation', (), {})
     code = ast.fix_missing_locations(ast.Module(body=[find(line_helpers, '_clean_int'), find(route_tree, '_parse_item_batch_no'),
                                 find(line_helpers, 'stock_edit_quantity'), stock_amounts,
                                 RemoveImports().visit(find(route_tree, 'resolve_purchase_receipt_contract')),
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
                                 find(utils_tree, 'round_money_product'), find(service_tree, '_document_idempotent'),
-                                find(service_tree, 'stage_document_response'), route], type_ignores=[]))
+                                targets, find(service_tree, 'stage_document_response'), route], type_ignores=[]))
     exec(compile(code, '<copied-wms-route>', 'exec'), env)
     synthetic_app.add_url_rule('/in_order/add', view_func=env['_document_idempotent'](env['add_in_order'], mobile=False),
                                methods=['POST'])
@@ -335,13 +341,25 @@ db.session.flush()
             self.assertEqual(session.query(Order).count(), 0)
             self.assertEqual(session.execute(text('SELECT count(*) FROM synthetic_counter')).scalar_one(), 0)
 
-        def test_replay_after_delete_returns_receipt_and_does_not_recreate(self):
+        def test_replay_after_delete_preserves_receipt_but_blocks_navigation_and_recreation(self):
             first = self.post('a')
+            self.assertEqual(first.status_code, 200, first.json)
+            replay = self.post('a')
+            self.assertEqual(replay.status_code, 200, replay.json)
+            self.assertEqual(replay.json, first.json)
+            original = session.query(Receipt).one().response_json
+            self.assertEqual(json.loads(original)['response'], first.json)
             session.delete(session.get(Order, first.json['id']))
             session.commit()
-            replay = self.post('a')
-            self.assertEqual(replay.json, first.json)
+            blocked = self.post('a')
+            self.assertEqual(blocked.status_code, 409, blocked.json)
+            self.assertEqual(blocked.json['status'], 'error')
+            self.assertIn('核对', blocked.json['msg'])
+            self.assertNotIn('id', blocked.json)
+            self.assertNotIn('redirect_url', blocked.json)
+            self.assertEqual(session.query(Receipt).one().response_json, original)
             self.assertEqual(session.query(Order).count(), 0)
+            self.assertEqual(session.query(Item).count(), 0)
 
         def test_legacy_writer_after_counter_seed_must_not_conflict(self):
             first = self.post('a')
