@@ -858,7 +858,7 @@ def register_adjustment_routes(app):
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.unit),
         ).filter(AdjustmentOrder.status.is_distinct_from('deleted'))
         query = _apply_status_date_filters(query, AdjustmentOrder, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, allow_default=False, include_inactive=True)
         if warehouse_error:
             return api_error(warehouse_error, 400)
         query = query.filter(

@@ -216,8 +216,8 @@ def register_export_routes(app):
             contract_no_filter=contract_no_filter,
             project_name_filter=project_name_filter, item_level=True,
         )
-        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
-        if warehouse_error and request.args.get('warehouse_id'):
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, allow_default=False, include_inactive=True)
+        if warehouse_error:
             return api_error(warehouse_error, 400)
         if warehouse:
             # BUG-2026-09-22-014：兼容仓库名/编码两种历史写法（R6 同根因收敛）

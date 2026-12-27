@@ -48,7 +48,7 @@ from services.stock_primitives import (
     get_active_warehouses, get_default_warehouse, ReportFilterError, resolve_request_warehouse,
 )
 from services.warehouse_scope import _warehouse_document_match_clause
-from services.warehouse_validation import get_warehouse_query_options
+from services.warehouse_validation import _initial_warehouse_page, get_warehouse_query_options
 from utils import parse_date_value
 
 _OUT_DETAIL_REPORTS = frozenset({
@@ -222,7 +222,7 @@ def register_report_routes(
     @login_required
     def report_dashboard():
         warehouses = get_active_warehouses()
-        warehouse, error = resolve_request_warehouse(request.args)
+        warehouse, error = resolve_request_warehouse(request.args, allow_default=_initial_warehouse_page(request.args))
         stats = chart_data = None
         if warehouse:
             try:
@@ -245,7 +245,7 @@ def register_report_routes(
         rollout_mode = (get_system_setting('ai_feature_rollout_mode', 'all') or 'all').strip().lower()
         if (rollout_mode == 'off' and current_user.role != 'admin') or not business_access():
             return api_error('当前系统已关闭 AI 分析功能，请联系管理员', 403)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, allow_default=False)
         if warehouse is None:
             return api_error(warehouse_error or '请选择仓库', 400)
         if not _ai_llm_configured():
@@ -401,7 +401,7 @@ def register_report_routes(
 
         try:
             filters = _build_report_filters(require_existing_warehouse=report_type not in ('inventory', 'material_movement', 'warehouse_monthly'), report_type=report_type)
-            # P1-BUGFIX：AGENTS.md 仓库必填规则——报表查询未指定仓库且无默认仓库时拒绝返回数据
+            # 请求必须显式指定仓库。默认仓只用于页面初始选择。
             # 采购 4 表显式传 warehouse_id=0（all_warehouses=True）表示公司全口径（含未入库在途订单）。
             if not filters.get('warehouse_id') and not filters.get('all_warehouses'):
                 return api_error('请选择仓库', 400)

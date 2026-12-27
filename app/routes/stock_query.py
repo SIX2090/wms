@@ -20,6 +20,7 @@ from core.settings import inventory_alert_enabled, location_management_enabled
 from db import db
 from models import LocationInventory, Material, MaterialCategory, Supplier, Unit, Warehouse
 from services import stock_query_filters
+from services.warehouse_validation import _initial_warehouse_page
 from services.report_material_category import report_category_clause
 from services.stock_primitives import (
     _alert_status_for, get_active_warehouses, get_all_warehouses_stock_quantities,
@@ -57,16 +58,22 @@ def register_stock_query_routes(app):
         """库存查询"""
         filters = get_stock_query_filters(request.args)
         sort_by, sort_order = filters['sort'], filters['order']
-        # BUG-2026-08-02-018：库存查询仓库必填（AGENTS.md 规则），未指定时带入默认仓库。
+        # 首次进入可预选默认仓。查询、排序和翻页必须携带已选仓库。
         # P1-5（2026-09-25）：warehouse_id=0 为「全部仓库」哨兵值——逐仓汇总所有启用
         # 仓库，不回退全局 Material.stock。与 /alert 全局口径可能不同（页面上标注口径）。
         raw_wh_id = request.args.get('warehouse_id')
         all_warehouses_mode = (raw_wh_id is not None and raw_wh_id.strip() == '0')
         warehouse_id = request.args.get('warehouse_id', type=int)
-        if not all_warehouses_mode and not warehouse_id:
+        if _initial_warehouse_page(request.args):
             default_wh = get_default_warehouse()
             if default_wh:
                 warehouse_id = default_wh.id
+        elif not (raw_wh_id or '').strip():
+            return api_error('请选择仓库', 400)
+        elif not all_warehouses_mode and (
+            not raw_wh_id.strip().isdecimal() or not warehouse_id or not 0 < warehouse_id <= 2**63 - 1
+        ):
+            return api_error('仓库参数无效，请重新选择仓库', 400)
         # AI-WMS-FILTER-003：库存查询分页（默认每页 50 条，per_page 走白名单防滥用）
         page = request.args.get('page', 1, type=int)
         per_page = request.args.get('per_page', 50, type=int)
@@ -150,9 +157,8 @@ def register_stock_query_routes(app):
         if not keyword:
             return api_error('请输入搜索关键词')
 
-        # INV-AUDIT-004：仓库必填（AGENTS.md 规则），未提供时回退默认仓库；
-        # 无默认仓库则拒绝查询，避免返回全局 Material.stock。
-        warehouse, wh_error = resolve_request_warehouse(request.form)
+        # INV-AUDIT-004: retain explicit historical code/name resolution.
+        warehouse, wh_error = resolve_request_warehouse(request.form, allow_default=False)
         if wh_error:
             return api_error(wh_error, 400)
 

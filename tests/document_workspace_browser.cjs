@@ -54,6 +54,38 @@ async function delayedPolicyChange(p, fixture) {
     assert.deepEqual(observations,[{path:target,locked:[true,true]},{path:target,locked:[true,true]}]);
 }
 
+async function verifyReportSelection(page, origin) {
+    const report = 'inventory_analysis';
+    const select = page.locator('#warehouse_id');
+    for (const [id, stock] of [['1',20], ['2',5]]) {
+        const ready = page.waitForResponse(r => {
+            const url = new URL(r.url());
+            return url.pathname === '/report/api/' + report && url.searchParams.get('warehouse_id') === id;
+        });
+        if (id === '1') {
+            await page.goto(origin + '/report/view/' + report + '?embedded=1');
+        } else {
+            await select.selectOption(id);
+            await page.locator('#filterForm button[type=submit]').click();
+        }
+        const response = await ready;
+        assert.equal(response.status(), 200);
+        assert.equal(await select.inputValue(), id);
+        assert.deepEqual((await response.json()).data.map(row => Number(row.stock)), [stock]);
+        await page.waitForFunction(expected => [...document.querySelectorAll('#tableBody tr')].some(row =>
+            row.innerText.includes('SYN-M') && [...row.cells].some(cell => Number(cell.innerText) === expected)), stock);
+    }
+    await select.selectOption('');
+    assert.match(await page.locator('#tableBody').innerText(), /请先选择仓库/);
+    assert.equal(await page.locator('#tableBody').getByText('SYN-M').count(), 0);
+    for (const suffix of ['', '?warehouse_id=']) {
+        const denied = await page.request.get(origin + '/report/api/' + report + suffix);
+        assert.equal(denied.status(), 400);
+        assert.match((await denied.json()).msg, /请选择仓库/);
+    }
+    console.log('Report warehouse selection, stock 20 and 5, clear and denial passed');
+}
+
 async function verify(browser, fixture) {
     const context = await browser.newContext({viewport:{width:1366,height:768}});
     await context.route('**/*', route => route.request().url().startsWith(fixture.origin + '/') ?
@@ -82,6 +114,7 @@ async function verify(browser, fixture) {
         await wait(path);
     };
 
+    await verifyReportSelection(p, fixture.origin);
     await delayedPolicyChange(p,fixture);
     await require('./workspace_script_policy.cjs')(p,fixture.origin);
     await go('/in_order?type=product&embedded=1');

@@ -31,7 +31,22 @@ function exportCurrent(module) {
         exportVisibleTable(module);
         return;
     }
-    if (!openUrl(buildCurrentFilteredUrl(module.exportUrl), '_blank')) exportVisibleTable(module);
+    var destination = buildCurrentFilteredUrl(module.exportUrl);
+    if (destination && ['in_order', 'out_order', 'check', 'adjustment'].includes(module.key)) {
+        // The initial page can select a default without putting it in location.search.
+        var warehouse = document.querySelector('form[data-wms-query-presets] select[name="warehouse_id"]');
+        var url = new URL(destination, window.location.origin);
+        var applied = url.searchParams.get('warehouse_id');
+        if (!warehouse || !warehouse.value || (applied ? applied !== warehouse.value :
+                !warehouse.selectedOptions[0].defaultSelected)) {
+            showToast('请先选择仓库并查询，再导出清单。', 'warning');
+            if (warehouse) warehouse.focus();
+            return;
+        }
+        url.searchParams.set('warehouse_id', warehouse.value);
+        destination = url.pathname + url.search;
+    }
+    if (!openUrl(destination, '_blank')) exportVisibleTable(module);
 }
 
 function exportBomRows(module, table) {

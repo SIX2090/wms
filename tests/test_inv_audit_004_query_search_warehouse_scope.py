@@ -6,7 +6,7 @@
   全局 Material.stock，跨仓库存可见，违反 AGENTS.md "库存查询仓库必填"。
 
 修复后：
-- 仓库必填：未传 warehouse 时回退默认仓库；无默认仓库则 400。
+- 仓库必填：无论有无默认仓库，未传仓库一律 400。
 - stock 字段返回仓库级库存（get_warehouse_stock_quantities），
   不再回退全局 Material.stock。
 - 跨仓查询：A 仓库物料不会被 B 仓库的库存覆盖。
@@ -107,11 +107,13 @@ class TestApiQuerySearchWarehouseRequired:
         assert body["status"] == "error"
         assert "仓库" in body["msg"]
 
-    def test_search_falls_back_to_default_warehouse(self, client):
+    def test_search_requires_explicit_default_warehouse(self, client):
         with app_module.app.app_context():
             _seed_warehouse("W001", "默认仓", is_default=True)
             _seed_material("M001", "测试物料", stock=100)
-        resp = client.post("/api/query/search", data={"keyword": "M001"})
+        missing = client.post("/api/query/search", data={"keyword": "M001"})
+        assert missing.status_code == 400 and missing.get_json()['msg'] == '请选择仓库'
+        resp = client.post("/api/query/search", data={"keyword": "M001", "warehouse_code": "W001"})
         assert resp.status_code == 200, resp.get_data(as_text=True)
         body = resp.get_json()
         assert body["status"] == "success", body

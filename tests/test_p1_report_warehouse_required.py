@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1 回归：报表 API 查询必须将仓库作为必填条件。
 
-S15 修复：report_api_query 在解析 filters 后，若未指定仓库且无默认仓库，
+S15 修复：report_api_query 在解析 filters 后，若未提交仓库（含已配置默认仓库），
 必须返回 400 拒绝（AGENTS.md 仓库必填规则——不指定仓库时不得返回数据）。
 """
 from __future__ import annotations
@@ -65,21 +65,25 @@ def client():
 def test_report_api_query_rejects_without_warehouse(client):
     """未指定仓库且无默认仓库时，报表查询必须返回 400。"""
     # 不预置任何仓库（无默认仓库）
-    resp = client.get("/report/api/in_summary")
+    resp = client.get("/report/api/inventory_analysis")
     assert resp.status_code == 400, resp.get_data(as_text=True)
     data = resp.get_json()
     assert data.get("status") == "error", data
 
 
 def test_report_api_query_accepts_default_warehouse(client):
-    """有默认仓库时，未显式传仓库应回退默认仓库并放行（不返回 400）。"""
+    """打开页面可以预选默认仓，查询时须提交该仓。"""
     with app_module.app.app_context():
         wh = Warehouse(code="RWH0", name="默认仓", status="active", is_default=True)
         db.session.add(wh)
         db.session.commit()
-    resp = client.get("/report/api/in_summary")
-    # 有默认仓库时应通过仓库校验（可能 200 或因其它原因非 400-warehouse）
-    assert resp.status_code != 400 or "仓库" not in (resp.get_json() or {}).get("msg", "")
+        wh_id = wh.id
+    assert client.get("/report/view/inventory_analysis").status_code == 200
+    for value in ("", "?warehouse_id="):
+        denied = client.get("/report/api/inventory_analysis" + value)
+        assert denied.status_code == 400 and "请选择仓库" in denied.get_json()["msg"]
+    resp = client.get(f"/report/api/inventory_analysis?warehouse_id={wh_id}")
+    assert resp.status_code == 200 and "data" in resp.get_json()
 
 
 def test_report_api_query_accepts_explicit_warehouse(client):
@@ -89,5 +93,5 @@ def test_report_api_query_accepts_explicit_warehouse(client):
         db.session.add(wh)
         db.session.commit()
         wh_id = wh.id
-    resp = client.get(f"/report/api/in_summary?warehouse_id={wh_id}")
-    assert resp.status_code != 400 or "仓库" not in (resp.get_json() or {}).get("msg", "")
+    resp = client.get(f"/report/api/inventory_analysis?warehouse_id={wh_id}")
+    assert resp.status_code == 200 and "data" in resp.get_json()

@@ -6,6 +6,11 @@ from services.stock_primitives import resolve_active_sales_warehouse
 from services.warehouse_identity import resolve_warehouse_text
 
 
+def _initial_warehouse_page(args):
+    """Only shell navigation may preselect a warehouse. Empty filters are still a query."""
+    return set(args) <= {'embedded', 'mobile'}
+
+
 def get_warehouse_query_options():
     """Include inactive warehouses when filtering historical documents."""
     return Warehouse.query.order_by(Warehouse.code.asc(), Warehouse.id.asc()).all()

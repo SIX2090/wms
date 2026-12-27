@@ -75,7 +75,9 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None, *,
     if report_type in ('in_detail', 'purchase_in_detail', 'ledger', 'inventory_turnover', 'warehouse_monthly', 'material_movement', 'inventory_aging') or report_type in _OUT_DETAIL_REPORT_TYPES or report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _NEW_REPORT_TYPES:
         _begin_report_read()
     raw_warehouse = (request.args.get('warehouse_id') or '').strip()
-    if (report_type in ('in_detail', 'ledger', 'inventory', 'warehouse_monthly') or report_type in _OUT_DETAIL_REPORT_TYPES) and not raw_warehouse:
+    # BUG-2026-12-27-040: only report_view may preselect a warehouse.
+    # A company-wide request must explicitly submit 0 on an eligible report.
+    if not raw_warehouse:
         raise ReportFilterError('请选择仓库')
     all_warehouses = bool((report_type in _PURCHASE_ORDER_REPORT_TYPES or report_type in _OUT_DETAIL_REPORT_TYPES or report_type == 'purchase_in_detail' or report_type in _NEW_REPORT_TYPES) and raw_warehouse == '0')
     warehouse_id = 0 if all_warehouses else _parse_positive_int(raw_warehouse, 0)
@@ -101,12 +103,6 @@ def _build_report_filters(require_existing_warehouse=True, report_type=None, *,
         warehouse_id = 0
         warehouse_name = ''
         warehouse_code = ''
-    elif not warehouse_id:
-        default_wh = get_default_warehouse()
-        if default_wh:
-            warehouse_id = default_wh.id
-            warehouse_name = default_wh.name
-            warehouse_code = default_wh.code or ''
     else:
         wh = Warehouse.query.get(warehouse_id)
         if require_existing_warehouse and wh is None:

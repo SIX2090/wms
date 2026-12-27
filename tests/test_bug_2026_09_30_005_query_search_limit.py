@@ -86,7 +86,7 @@ class TestQuerySearchLimit:
     def test_t1_default_limit_100_and_has_more(self, client):
         with app_module.app.app_context():
             _seed_materials(150)
-        resp = client.post("/api/query/search", data={"keyword": "MB"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB"})
         assert resp.status_code == 200, resp.get_data(as_text=True)
         body = resp.get_json()
         assert body["status"] == "success"
@@ -97,7 +97,7 @@ class TestQuerySearchLimit:
     def test_t2_custom_limit_honored(self, client):
         with app_module.app.app_context():
             _seed_materials(150)
-        resp = client.post("/api/query/search", data={"keyword": "MB", "limit": "10"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB", "limit": "10"})
         body = resp.get_json()
         assert len(body["data"]) == 10
         assert body["limit"] == 10
@@ -106,7 +106,7 @@ class TestQuerySearchLimit:
     def test_t3_limit_capped_at_500(self, client):
         with app_module.app.app_context():
             _seed_materials(150)
-        resp = client.post("/api/query/search", data={"keyword": "MB", "limit": "9999"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB", "limit": "9999"})
         body = resp.get_json()
         assert body["limit"] == 500, "超上限必须钳到 500"
         assert len(body["data"]) == 150
@@ -115,7 +115,7 @@ class TestQuerySearchLimit:
     def test_t4_invalid_limit_falls_back(self, client):
         with app_module.app.app_context():
             _seed_materials(150)
-        resp = client.post("/api/query/search", data={"keyword": "MB", "limit": "abc"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB", "limit": "abc"})
         body = resp.get_json()
         assert body["limit"] == 100, "非法 limit 回退默认 100"
         assert len(body["data"]) == 100
@@ -123,7 +123,7 @@ class TestQuerySearchLimit:
     def test_t5_small_result_full_and_fields_intact(self, client):
         with app_module.app.app_context():
             ms = _seed_materials(3)
-        resp = client.post("/api/query/search", data={"keyword": "MB"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB"})
         body = resp.get_json()
         assert len(body["data"]) == 3
         assert body["has_more"] is False
@@ -134,7 +134,7 @@ class TestQuerySearchLimit:
     def test_t6_order_by_code_asc_first_page(self, client):
         with app_module.app.app_context():
             _seed_materials(150)
-        resp = client.post("/api/query/search", data={"keyword": "MB", "limit": "5"})
+        resp = client.post("/api/query/search", data={"warehouse_code": "WHA", "keyword": "MB", "limit": "5"})
         body = resp.get_json()
         codes = [r["code"] for r in body["data"]]
         assert codes == ["MB0000", "MB0001", "MB0002", "MB0003", "MB0004"], codes

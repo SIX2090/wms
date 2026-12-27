@@ -11,7 +11,7 @@ verify_bug_P15_P16_P21.py 中的同类已删除，避免两处维护。
 
 守卫契约（AGENTS.md 仓库必填）：
 1. 无仓库参数 + 无默认仓库 → 明确拒绝（HTTP 400「请选择仓库」），绝不返回跨仓全量；
-2. 有默认仓库且未显式传参 → 自动带入默认仓，正常出数（不误伤）；
+2. 首次页面可预选。提交选中仓库才允许返回数量；
 3. 显式传 warehouse_id → 按指定仓出数；
 4. 换一个仓查询 → 必须为空（串仓是这个系统 20+ 个多仓 BUG 的共同根因）。
 
@@ -154,18 +154,21 @@ def test_no_warehouse_and_no_default_is_rejected(client):
 
 
 def test_default_warehouse_auto_applied(client):
-    """有默认仓库且未显式传参 → 自动带入默认仓，三个报表都出数（不误伤）。"""
+    """默认仓仍可查询，但必须在业务请求中明确提交。"""
     with app_module.app.app_context():
         wh_name = _seed_base(with_default_warehouse=True)
         _seed_biz_orders(wh_name)
+        wid = app_module.Warehouse.query.filter_by(code="WHA").one().id
     _login(client)
     for report_type in REPORTS:
-        resp = client.get(f"/report/api/{report_type}")
+        missing = client.get(f"/report/api/{report_type}")
+        assert missing.status_code == 400 and missing.get_json()['msg'] == '请选择仓库'
+        resp = client.get(f"/report/api/{report_type}", query_string={'warehouse_id': wid})
         body = resp.get_json() or {}
         assert resp.status_code == 200, (report_type, body)
         assert body.get("status") == "success", (report_type, body)
         assert body.get("data") != [], (
-            f"{report_type} 有默认仓时不应被守卫拦截（自动带入默认仓）：{body}")
+            f"{report_type} 有默认仓时不应被守卫拦截（已提交默认仓）：{body}")
 
 
 def test_explicit_warehouse_returns_rows_and_isolates(client):

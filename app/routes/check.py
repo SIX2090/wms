@@ -1413,7 +1413,7 @@ def register_check_routes(app):
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material).joinedload(Material.unit)
         )
         query = _apply_status_date_filters(query, InventoryCheck, status_filter, date_start, date_end)
-        warehouse, warehouse_error = resolve_request_warehouse(request.args, include_inactive=True)
+        warehouse, warehouse_error = resolve_request_warehouse(request.args, allow_default=False, include_inactive=True)
         if warehouse_error:
             return api_error(warehouse_error, 400)
         query = query.filter(

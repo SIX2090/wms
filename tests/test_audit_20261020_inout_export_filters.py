@@ -246,3 +246,40 @@ def test_actual_toolbar_print_passes_filters_to_backend(exports, path, key, expe
     assert response.status_code == 200
     rows = _rows(load_workbook(io.BytesIO(response.data)), 'IN' if key == 'in_order' else 'OUT')
     assert [r[0] for r in rows] == ([] if path.startswith('/other_') else [key.split('_')[0].upper() + '-CODE', key.split('_')[0].upper() + '-C'])
+
+
+@pytest.mark.parametrize('key', ['in_order', 'out_order', 'check', 'adjustment'])
+def test_export_uses_only_applied_warehouse(key):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js required for toolbar integration')
+    scripts = Path(__file__).resolve().parents[1] / 'app/static/js'
+    source = (scripts / 'app.js').read_text(encoding='utf-8')
+    actions = (scripts / 'document-share-and-visits.js').read_text(encoding='utf-8')
+    script = _js_function(source, 'buildCurrentFilteredUrl') + '\n' + _js_function(actions, 'exportCurrent')
+    script += """
+const assert = require('node:assert/strict');
+const key = process.argv[1];
+const window = {location:{origin:'http://localhost',search:'?embedded=1&status=completed'}};
+const wh = {value:'1',selectedOptions:[{defaultSelected:true}],focus(){}};
+const document = {querySelector:()=>wh};
+const opened = [], warnings = [];
+function isWmsListPage(){return true;}
+function getCurrentRecordId(){return null;}
+function openUrl(url){return opened.push(url);}
+function showToast(message){warnings.push(message);}
+const run = () => exportCurrent({key,exportUrl:'/'+key+'/export'});
+run();
+wh.value = '2';
+wh.selectedOptions[0].defaultSelected = false;
+run();
+window.location.search += '&warehouse_id=2&page=8';
+run();
+wh.value = '1';
+run();
+wh.value = '';
+run();
+assert.deepEqual(opened, ['1','2'].map(id=>'/'+key+'/export?status=completed&warehouse_id='+id));
+assert.equal(warnings.length,3);
+"""
+    subprocess.run([node, '-e', script, key], check=True, timeout=15)

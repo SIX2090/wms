@@ -279,7 +279,7 @@ class TestOutOrderBatchExport:
             client = _make_client()
 
             # 领料单 /out_order/export 是 GET，无 ids 入参，按列表过滤导出全部。
-            resp = client.get("/out_order/export")
+            resp = client.get("/out_order/export", query_string={"warehouse_id": seed["wh"].id})
             wb = _read_xlsx(resp)
             ws = wb.active
             rows = list(ws.iter_rows(values_only=True))

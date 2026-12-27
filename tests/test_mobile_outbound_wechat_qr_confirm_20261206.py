@@ -1178,7 +1178,7 @@ def test_export_confirm_columns_pc_direct_filter_and_strict_outbound_whitelist(q
     assert fb_mob.status_code == 200
     fb_no = fb_mob.get_json()['data']['order_no']
 
-    exp = web.get('/out_order/export?confirm_status=direct_fallback')
+    exp = web.get('/out_order/export?confirm_status=direct_fallback&warehouse_code=WH-A')
     assert exp.status_code == 200
     sheet = load_workbook(io.BytesIO(exp.data)).active
     rows = list(sheet.values)

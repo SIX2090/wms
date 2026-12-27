@@ -133,7 +133,7 @@ class TestStockQueryRegister:
     def test_api_query_search_valid_keyword(self):
         """S5b：/api/query/search 有效 keyword 返回 success 且含物料。"""
         client = _setup()
-        resp = client.post("/api/query/search", data={"keyword": "M1"})
+        resp = client.post("/api/query/search", data={"keyword": "M1", "warehouse_code": "WH001"})
         assert resp.status_code == 200, resp.status_code
         data = resp.get_json()
         assert data["status"] == "success", data
