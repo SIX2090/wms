@@ -145,6 +145,20 @@ def isolated_env(monkeypatch):
         w.db.create_all()
 
 
+
+def _assert_blocked_workbook(client, path, wh_id):
+    query = {"warehouse_id": wh_id, "status": "pending", "search": "R&D+1"}
+    web = client.get(path, query_string=query)
+    assert web.status_code == 302 and web.location == "/"
+    xhr = client.get(path, query_string=query, headers=XHR)
+    assert xhr.status_code == 403 and xhr.json["status"] == "error"
+    assert "没有权限" in xhr.json["msg"]
+    for response in (web, xhr):
+        assert "Content-Disposition" not in response.headers
+        assert not response.data.startswith(b"PK")
+        assert not any(key in response.data for key in (b"AJ-FIX", b"CH-FIX"))
+
+
 # ------------------------------------------------------------------------------
 # 修复包 1：A-DIFF-01 及全仓同类只读列表导出按钮
 # ------------------------------------------------------------------------------
@@ -153,6 +167,7 @@ def test_a_diff_01_adjustment_and_check_readonly_export_toolbar(isolated_env, ro
     client = isolated_env["client_for"](role)
     wh_a_id = isolated_env["wh_a_id"]
     can_edit = role in ("admin", "warehouse")
+    can_export = role not in ("viewer", "user")
 
     # 1) 库存调整列表
     adj_resp = client.get(
@@ -162,19 +177,23 @@ def test_a_diff_01_adjustment_and_check_readonly_export_toolbar(isolated_env, ro
     assert adj_resp.status_code == 200
     adj_soup = BeautifulSoup(adj_resp.get_data(as_text=True), "html.parser")
     adj_export = adj_soup.select_one('.wms-entry-toolbar a[href^="/adjustment/export?"]')
-    assert adj_export is not None, f"{role} 在 /adjustment 列表看不到导出按钮"
+    assert (adj_export is not None) == can_export, f"{role} 在 /adjustment 列表导出按钮与权限不符"
     assert ("wms-read-only-actionbar" in (adj_soup.body.get("class") or [])) == (not can_edit)
     assert bool(adj_soup.select_one('.wms-entry-toolbar a[href="/adjustment/add"]')) == can_edit
     assert bool(adj_soup.select_one("#adjustmentImportFileButton")) == can_edit
     assert bool(adj_soup.select_one('.wms-entry-toolbar button[onclick="batchAdjustmentDelete()"]')) == can_edit
 
-    # 实际沿页面 href 导出工作簿，核对筛选一致（仅甲仓 AJ-FIX-A-001，不含乙仓）
-    exp_adj = client.get(adj_export["href"])
-    assert exp_adj.status_code == 200
-    wb_adj = openpyxl.load_workbook(io.BytesIO(exp_adj.data))
-    adj_text = "\n".join(str(cell) for row in wb_adj.active.iter_rows(values_only=True) for cell in row if cell is not None)
-    assert "AJ-FIX-A-001" in adj_text
-    assert "AJ-FIX-B-001" not in adj_text
+    if can_export:
+        # 实际沿页面 href 导出工作簿，核对筛选一致（仅甲仓 AJ-FIX-A-001，不含乙仓）
+        exp_adj = client.get(adj_export["href"])
+        assert exp_adj.status_code == 200
+        wb_adj = openpyxl.load_workbook(io.BytesIO(exp_adj.data))
+        adj_text = "\n".join(str(cell) for row in wb_adj.active.iter_rows(values_only=True) for cell in row if cell is not None)
+        assert "AJ-FIX-A-001" in adj_text
+        assert "AJ-FIX-B-001" not in adj_text
+        wb_adj.close()
+    else:
+        _assert_blocked_workbook(client, "/adjustment/export", wh_a_id)
 
     # 2) 库存盘点列表
     chk_resp = client.get(
@@ -184,18 +203,22 @@ def test_a_diff_01_adjustment_and_check_readonly_export_toolbar(isolated_env, ro
     assert chk_resp.status_code == 200
     chk_soup = BeautifulSoup(chk_resp.get_data(as_text=True), "html.parser")
     chk_export = chk_soup.select_one('.wms-entry-toolbar a[href^="/check/export?"]')
-    assert chk_export is not None, f"{role} 在 /check 列表看不到导出按钮"
+    assert (chk_export is not None) == can_export, f"{role} 在 /check 列表导出按钮与权限不符"
     assert ("wms-read-only-actionbar" in (chk_soup.body.get("class") or [])) == (not can_edit)
     assert bool(chk_soup.select_one('.wms-entry-toolbar button[data-bs-target="#addModal"]')) == can_edit
     assert bool(chk_soup.select_one("#checkImportFileButton")) == can_edit
     assert bool(chk_soup.select_one(".wms-entry-toolbar #batchDeleteBtn")) == can_edit
 
-    exp_chk = client.get(chk_export["href"])
-    assert exp_chk.status_code == 200
-    wb_chk = openpyxl.load_workbook(io.BytesIO(exp_chk.data))
-    chk_text = "\n".join(str(cell) for row in wb_chk.active.iter_rows(values_only=True) for cell in row if cell is not None)
-    assert "CH-FIX-A-001" in chk_text
-    assert "CH-FIX-B-001" not in chk_text
+    if can_export:
+        exp_chk = client.get(chk_export["href"])
+        assert exp_chk.status_code == 200
+        wb_chk = openpyxl.load_workbook(io.BytesIO(exp_chk.data))
+        chk_text = "\n".join(str(cell) for row in wb_chk.active.iter_rows(values_only=True) for cell in row if cell is not None)
+        assert "CH-FIX-A-001" in chk_text
+        assert "CH-FIX-B-001" not in chk_text
+        wb_chk.close()
+    else:
+        _assert_blocked_workbook(client, "/check/export", wh_a_id)
 
     # 3) 只读角色写接口仍被 403 拒绝且单据/库存零变动
     if not can_edit:
@@ -214,8 +237,9 @@ def test_a_diff_01_sibling_after_sale_and_sales_order_export_visible(isolated_en
 
     so = BeautifulSoup(client.get("/sales?embedded=1").get_data(as_text=True), "html.parser")
     export_link = so.select_one('.wms-entry-toolbar a[href^="/sales/export?"]')
-    if role in ('finance', 'viewer'):
+    if role == 'finance':
         assert export_link is not None
+        assert client.get(export_link["href"]).data.startswith(b"PK")
     else:
         assert export_link is None
         assert client.get('/sales/export', headers=XHR).status_code == 403

@@ -106,7 +106,19 @@ def test_contract_page_controls_match_single_and_batch_authorization(role_docume
     ):
         assert bool(html.select_one(selector)) == (role in CONTRACT_WRITE), (selector, role)
     assert bool(html.select_one('button[onclick="showImportModal()"]')) == (role == "admin")
-    assert html.select_one('a[href^="/contract/export"]')
+    export = html.select_one('a[href^="/contract/export"]')
+    if role in ("viewer", "user"):
+        assert export is None
+        direct = client.get("/contract/export")
+        assert direct.status_code == 302 and direct.location == "/"
+        denied = client.get("/contract/export", headers=JSON_HEADERS)
+        assert denied.status_code == 403 and "Content-Disposition" not in denied.headers
+        assert not denied.data.startswith(b"PK")
+    else:
+        assert export is not None
+        workbook_response = client.get(export["href"])
+        assert workbook_response.status_code == 200 and workbook_response.data.startswith(b"PK")
+        assert "attachment" in workbook_response.headers.get("Content-Disposition", "")
 
     add = client.post("/contract/add", data={"contract_no": "MENU-NEW", "project_name": "新增工程"},
                       headers=JSON_HEADERS)

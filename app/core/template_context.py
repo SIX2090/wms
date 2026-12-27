@@ -7,6 +7,9 @@ from flask import request, url_for
 
 def _bind_query_helpers(*, current, navigation, llm_configured, capability_allowed):
     def inject_query_helpers():
+        from flask_login import current_user
+        from core.request_hooks import _LOW_PRIV_FORBIDDEN_EXPORT_PATHS, _ROLE_FORBIDDEN_EXPORT_PREFIXES
+        from utils import WRITE_RESTRICTED_ROLES, is_read_only_role
         from services.document_edit_guard import page_revision
         from services.document_detail import document_list_return
 
@@ -35,7 +38,13 @@ def _bind_query_helpers(*, current, navigation, llm_configured, capability_allow
 
         # Obtain the current app bindings for each render, including overrides on the legacy entry.
         policy = current()
+        role = getattr(current_user, 'role', None)
+        # 工具栏沿用请求钩子的禁止路径，具体页面的岗位限制仍由原有控件和服务端执行。
+        restricted_exports = _ROLE_FORBIDDEN_EXPORT_PREFIXES.get(role, ())
+        if role in WRITE_RESTRICTED_ROLES and not is_read_only_role(role):
+            restricted_exports = _LOW_PRIV_FORBIDDEN_EXPORT_PATHS
         return {
+            'restricted_list_exports': restricted_exports,
             'document_revision': page_revision(),
             'filtered_detail_url': filtered_detail_url,
             'filtered_list_return': filtered_list_return,

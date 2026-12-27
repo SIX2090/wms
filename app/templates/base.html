@@ -439,6 +439,19 @@
 <body class="{{ self.body_class() }} mobile-app-page">
 {% endif %}
     {% if not sheet_token %}
+    {% if request.endpoint == 'index' and get_flashed_messages is defined %}
+    {% set denied = get_flashed_messages(category_filter=['danger'])|select('in', (
+        '当前账号没有权限访问该页面', '当前账号没有权限访问该业务数据',
+        '当前账号没有权限查看商业财务报表', '当前岗位没有权限访问该业务模块',
+        '当前账号没有权限执行此操作'))|list %}
+    {% if denied %}
+    <div class="alert alert-danger alert-dismissible position-fixed start-50 translate-middle-x mt-2 shadow no-print"
+         id="accessDeniedNotice" role="alert" style="top:calc(60px + env(safe-area-inset-top, 0px));z-index:1080;width:min(94vw,30rem)">
+        <span class="d-block me-5">{{ denied[-1] }}，请联系管理员核对岗位权限。</span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="关闭提示"></button>
+    </div>
+    {% endif %}
+    {% endif %}
     {% if h5_app %}{% set h5_page_title = self.mobile_title()|striptags %}{% include '_mobile_app_header.html' %}{% endif %}
     <header class="mobile-topbar no-print">
         <button type="button" class="mobile-menu-toggle" id="mobileMenuToggle" aria-label="主菜单" aria-controls="appSidebar" aria-expanded="false" {% if inline_shell_actions %}onclick="toggleMobileSidebar()"{% else %}data-material-shell-action="toggleMobileSidebar"{% endif %}>

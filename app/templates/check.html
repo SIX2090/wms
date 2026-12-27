@@ -24,9 +24,11 @@
                 <input type="file" id="checkImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('checkImportForm', 'checkImportFile')">
             </form>
             {% endif %}
-            <a href="/check/export?warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-file-earmark-excel"></i> 导出
-            </a>
+            {% if '/check/export' not in restricted_list_exports %}
+                <a href="/check/export?warehouse_id={{ filters.warehouse_id }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-file-earmark-excel"></i> 导出
+                </a>
+            {% endif %}
             {% if can_edit %}
             {% call wms_more_dropdown() %}
                 <li><button id="checkImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('checkImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>

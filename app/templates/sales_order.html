@@ -26,7 +26,9 @@
                 <li><a class="dropdown-item" href="/sales/download_template"><i class="bi bi-download"></i> 下载模板</a></li>
                 {% endif %}
                 {% if current_user.role in ['admin', 'warehouse', 'sales', 'finance', 'viewer'] %}
-                <li><a id="salesListExport" class="dropdown-item" href="/sales/export?warehouse_id={{ selected_warehouse_id or '' }}&status={{ filters.status or '' }}&shipment_status={{ filters.shipment_status or '' }}&customer_id={{ filters.customer_id or '' }}&salesperson_id={{ filters.salesperson_id or '' }}&search={{ (filters.search or '')|urlencode }}&date_start={{ filters.date_start or '' }}&date_end={{ filters.date_end or '' }}&contract_no={{ (filters.contract_no or '')|urlencode }}&project_name={{ (filters.project_name or '')|urlencode }}&sort={{ (sort_by or '')|urlencode }}&order={{ (sort_order or '')|urlencode }}"><i class="bi bi-file-earmark-excel"></i> 导出</a></li>
+                {% if '/sales/export' not in restricted_list_exports %}
+                    <li><a id="salesListExport" class="dropdown-item" href="/sales/export?warehouse_id={{ selected_warehouse_id or '' }}&status={{ filters.status or '' }}&shipment_status={{ filters.shipment_status or '' }}&customer_id={{ filters.customer_id or '' }}&salesperson_id={{ filters.salesperson_id or '' }}&search={{ (filters.search or '')|urlencode }}&date_start={{ filters.date_start or '' }}&date_end={{ filters.date_end or '' }}&contract_no={{ (filters.contract_no or '')|urlencode }}&project_name={{ (filters.project_name or '')|urlencode }}&sort={{ (sort_by or '')|urlencode }}&order={{ (sort_order or '')|urlencode }}"><i class="bi bi-file-earmark-excel"></i> 导出</a></li>
+                {% endif %}
                 <li><a class="dropdown-item" href="/sales/dashboard"><i class="bi bi-speedometer2"></i> 返回销售工作台</a></li>
                 {% endif %}
                 {% if current_user.role in ['admin', 'warehouse', 'sales'] %}

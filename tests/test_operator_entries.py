@@ -43,7 +43,11 @@ def test_sales_order_write_controls(receipt_case, role):
     page = client.get('/sales')
     assert page.status_code == 200
     assert ('href="/sales/add"' in page.get_data(as_text=True)) == allowed
-    assert ('id="salesListExport"' in page.text) == (allowed or role in ('viewer', 'finance'))
+    assert ('id="salesListExport"' in page.text) == (allowed or role == 'finance')
+    if role == 'viewer':
+        assert 'href="/sales/dashboard"' in page.text
+        blocked = client.get('/sales/export', headers={'Accept': 'application/json'})
+        assert blocked.status_code == 403 and 'Content-Disposition' not in blocked.headers
     new = client.get('/sales/add', headers={'Accept': 'application/json'})
     assert new.status_code == (200 if allowed else 403)
     if not allowed:

@@ -23,9 +23,11 @@
                 <input type="file" id="transferImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('transferImportForm', 'transferImportFile')">
             </form>
             {% endif %}
-            <a href="/transfer/export?warehouse={{ filters.warehouse|urlencode }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
-                <i class="bi bi-file-earmark-excel"></i> 导出
-            </a>
+            {% if '/transfer/export' not in restricted_list_exports %}
+                <a href="/transfer/export?warehouse={{ filters.warehouse|urlencode }}&status={{ filters.status }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-file-earmark-excel"></i> 导出
+                </a>
+            {% endif %}
             {% if can_delete %}
             {% call wms_more_dropdown() %}
                 <li><button id="transferImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('transferImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>

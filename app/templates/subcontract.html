@@ -37,9 +37,11 @@
                     <input type="file" id="subcontractImportFile" name="file" accept=".xlsx" onchange="submitDocumentImport('subcontractImportForm', 'subcontractImportFile')">
                 </form>
                 {% endif %}
-                <a href="/subcontract/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&deadline_start={{ filters.deadline_start }}&deadline_end={{ filters.deadline_end }}" class="btn btn-outline-secondary btn-sm">
-                    <i class="bi bi-download"></i> 导出
-                </a>
+                {% if '/subcontract/export' not in restricted_list_exports %}
+                    <a href="/subcontract/export?sort={{ sort_by|urlencode }}&order={{ sort_order|urlencode }}&status={{ filters.status|urlencode }}&search={{ filters.search|urlencode }}&date_start={{ filters.date_start }}&date_end={{ filters.date_end }}&deadline_start={{ filters.deadline_start }}&deadline_end={{ filters.deadline_end }}" class="btn btn-outline-secondary btn-sm">
+                        <i class="bi bi-download"></i> 导出
+                    </a>
+                {% endif %}
                 {% call wms_more_dropdown() %}
                     {% if can_manage_subcontract %}
                     <li><button id="subcontractImportFileButton" type="button" class="dropdown-item" onclick="document.getElementById('subcontractImportFile').click()"><i class="bi bi-upload"></i> 导入 Excel</button></li>

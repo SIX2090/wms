@@ -83,7 +83,19 @@ def test_customer_write_controls_and_batch_import_match_submit_permission(role_a
     assert response.status_code == 200
     page = BeautifulSoup(response.text, 'html.parser')
     assert page.select_one('#customerTable')
-    assert page.select_one('a[href^="/customer/export"]')
+    export = page.select_one('a[href^="/customer/export"]')
+    if role in ("purchase", "production"):
+        assert export is None
+        direct = client.get("/customer/export")
+        assert direct.status_code == 302 and direct.location == "/"
+        denied = client.get("/customer/export", headers={"X-Requested-With": "XMLHttpRequest"})
+        assert denied.status_code == 403 and "Content-Disposition" not in denied.headers
+        assert not denied.data.startswith(b"PK")
+    else:
+        assert export is not None
+        workbook_response = client.get(export["href"])
+        assert workbook_response.status_code == 200 and workbook_response.data.startswith(b"PK")
+        assert "attachment" in workbook_response.headers.get("Content-Disposition", "")
     assert page.select_one('a[href="/customer/download_template"]')
     allowed = role in ('admin', 'warehouse')
     batch = page.select_one('a[href="/batch_import?type=customer"]')
