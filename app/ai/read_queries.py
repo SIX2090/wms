@@ -1,6 +1,7 @@
 """Deterministic read-only answers for existing assistant queries.
 
 AI_TASK: AI-C01
+AI_FIX_TASK: AI-C01-FIX-TRANSIT-20261227-001
 AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 AI_TASK: WMS-AI-THINK-001-SCOPE
 # AI_FIX_TASK: WMS-AI-THINK-001-TRACE
@@ -18,6 +19,7 @@ from urllib.parse import urlencode
 import re
 
 from flask import current_app, url_for
+from ai.analysis.shortage import stock_demand_reply
 from ai.read_answers import can_query, read_answers
 from ai.read_scope import (
     _QUERY_PERIOD, _arrival_subject, _attributes, _canonical_spec, _explicit_materials, _mark_live_read,
@@ -342,12 +344,10 @@ def _stock_response(message, history):
     if state.get('unit_question'):
         reply += f'档案单位：{unit or "未配置"}。'
     if state.get('demand'):
-        quantity = state.get('quantity')
-        if quantity is None:
-            reply += '请明确本次需求数量，安全库存不能代替本次需求判断。'
-        else:
-            shortage = max(quantity - current, Decimal(0))
-            reply += f'本次需求 {_number(quantity)}{unit}，缺口 {_number(shortage)}{unit}，' + ('库存不足。' if shortage > 0 else '数量足够。')
+        answer = stock_demand_reply(message, material.id, warehouse, state.get('quantity'), current, unit)
+        if answer is None:
+            return _ai_permission_denied_response('purchase_insights')
+        reply += answer
     return _ai_json_response(reply, cards, [{'label':'打开库存查询','url':url_for('stock_query',warehouse_id=warehouse.id,search=material.code)}])
 
 
