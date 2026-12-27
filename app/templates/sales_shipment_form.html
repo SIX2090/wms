@@ -21,7 +21,7 @@
   <h2 class="h4 mb-0">{{ '编辑发货信息' if row else '登记发货' }}</h2>
   <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
-<form id="shipmentForm" data-pending-order="{{ row.bookings[0].order_no if row and row.bookings and row.bookings[0].active and not row.waybill else '' }}" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
+<form id="shipmentForm" data-sheet-form data-pending-order="{{ row.bookings[0].order_no if row and row.bookings and row.bookings[0].active and not row.waybill else '' }}" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
       {% if enterprise %}data-kye-id="{{ enterprise.id }}" data-destination="{{ enterprise.destination }}" data-phone="{{ enterprise.phone }}"{% endif %}
       data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
   {% if enterprise %}
@@ -39,7 +39,7 @@
       <button class="btn btn-sm btn-outline-primary" type="button" id="pickNote">选择送货单</button>
     </div>
     <div class="table-responsive">
-      <table data-wms-doc-primary-grid data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
+      <table data-sheet-lines data-wms-doc-primary-grid data-disable-auto-resize="true" class="table align-middle mb-0" style="min-width:1100px">
         <thead class="table-light"><tr><th data-column-key="column_0">送货单号</th><th data-column-key="column_1" data-field-settings-required="true">客户</th><th data-column-key="column_2">合同编号</th><th data-column-key="column_3" style="width:18%">工程名称</th><th data-column-key="column_4" data-field-settings-required="true" style="width:20%">终点</th><th data-column-key="phone">收货人电话</th><th data-column-key="column_5" data-field-settings-required="true">送货单回单</th><th data-column-key="column_6" data-field-settings-required="true">签回日期</th><th data-column-key="column_7" data-field-settings-required="true">操作</th></tr></thead>
         <tbody id="noteRows">
           {% for n in notes %}{{ note_line(n) }}{% else %}{{ note_line({}) }}{% endfor %}
@@ -49,7 +49,7 @@
     <template id="manualLine">{{ note_line({}) }}</template>
     <div class="card-footer text-muted small">一趟车可添加多张送货单，每张分别登记签回。分批发货时，可再次选择同一张送货单。</div>
   </div>
-  <div class="card mb-3">
+  <div class="card mb-3" data-sheet-fields>
     <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}">
       <strong class="me-auto">运输信息</strong>
       {% if not enterprise %}

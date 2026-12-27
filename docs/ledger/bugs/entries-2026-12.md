@@ -3631,3 +3631,10 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **根因与修复** work_order_detail.html 在阻塞区为普通工单复用 woPostAction 补齐下推领料按钮；in-order-add.js 改用 effectiveMaxRows；document-workspace.js 扩展聚焦追踪至 #wmsDocumentBody 全部非查找可编辑控件。
 - **回归** tests/test_audit95_batch4_ui_paste.py 修前 3/3 失败、修后 3/3 LPAC 隔离全绿；lint_no_raw_post_fetch 与全部静态门禁通过。
 - **生效确认** 仅本地 LPAC 隔离验证与静态门禁通过，目标提交 CI、真实浏览器复验与生产生效待确认，未部署。
+
+### BUG-2026-12-27-055: 调整、调拨、盘点、工单领料、BOM与发货信息单据缺失原位翻单标记
+
+- **复现与影响** P1（审计项 D04-15/D12-11）。adjustment_add.html、document_table_form.html（调拨/盘点/领料/BOM共用）及 sales_shipment_form.html 未标注 data-sheet-form/data-sheet-fields/data-sheet-lines，导致 document-sheet.js 同类单据连续翻单时无法原位保留表单与明细表 DOM。
+- **根因与修复** 参照 in_order_add.html 统一标注规范，为三大公共单据基模板补齐 data-sheet-form、data-sheet-fields 与 data-sheet-lines 属性，不改变原有表单 ID、样式与交互逻辑。
+- **回归** tests/test_audit95_batch5_sheet_markers.py 覆盖全部 3 个公共基模板（6 类单据）；tests/frontend_same_sheet.cjs、tests/frontend_continuous_browse.cjs、tests/frontend_document_grid_clipboard.cjs 均实测通过。
+- **生效确认** 仅本地节点验证与静态门禁通过，目标提交 CI、隔离全量复验与生产生效待确认，未部署。
