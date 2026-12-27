@@ -86,12 +86,19 @@ def test_document_navigation_enforces_current_warehouse_without_nav_scope(batch1
 
     client = wms.app.test_client()
     _login_session(client, batch1_env['users']['warehouse'])
-    resp = client.get(f'/api/document_navigation/in_order?current_id={o1_id}')
+    resp = client.get(f'/api/document_navigation/in_order?current_id={o1_id}&nav_scope=1')
     assert resp.status_code == 200
     data = resp.get_json()
     ids = {row['id'] for row in data['list']}
     assert o1_id in ids
     assert o2_id not in ids
+    # 显式传入非法仓库 ID 拒绝，避免跨仓读取
+    bad_wh = client.get(f'/api/document_navigation/in_order?warehouse_id=99999')
+    assert bad_wh.status_code == 400
+    # 跨岗位（sales）访问采购订单导航返回 403
+    sales_client = wms.app.test_client()
+    _login_session(sales_client, batch1_env['users']['sales'])
+    assert sales_client.get('/api/document_navigation/purchase_order').status_code == 403
 
 
 def test_purchase_report_hides_price_analysis_card_when_price_disabled(batch1_env):

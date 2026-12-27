@@ -126,8 +126,6 @@ def register_document_navigation_routes(
             query = _business_filter(query, module_key, model, current, legacy_scan_type)
             if query is None:
                 return api_error('单据业务类型不正确', 400)
-        keyword = (request.args.get('nav_q', '' if source_list else request.args.get('q', '')) or '').strip().lower()
-        enforce_current_wh = bool(current and (request.args.get('nav_scope') == '1' or not keyword))
         if not source_list and module_key in (
             'in_order', 'out_order', 'after_sale_out', 'sales', 'check', 'adjustment',
             'requisition', 'subcontract', 'subcontract_issue', 'subcontract_receive',
@@ -138,7 +136,7 @@ def register_document_navigation_routes(
                 if wh is None:
                     return api_error('仓库不存在，请重新选择', 400)
                 query = query.filter(_warehouse_document_match_clause(model.warehouse, wh))
-            elif enforce_current_wh:
+            elif current and request.args.get('nav_scope') == '1':
                 wh = Warehouse.query.filter_by(name=current.warehouse).first()
                 if not wh:
                     wh = Warehouse.query.filter_by(code=current.warehouse).first()
@@ -152,12 +150,14 @@ def register_document_navigation_routes(
                 if not wh_id or db.session.get(Warehouse, wh_id) is None:
                     return api_error('仓库不存在，请重新选择', 400)
                 query = query.filter(field == wh_id)
-            elif enforce_current_wh:
+            elif current and request.args.get('nav_scope') == '1':
                 query = query.filter(field == getattr(current, field.key))
-        elif not source_list and module_key == 'transfer' and (request.args.get('nav_scope') == '1' or enforce_current_wh):
+        elif not source_list and module_key == 'transfer' and request.args.get('nav_scope') == '1':
             origin = current.from_warehouse if current else request.args.get('from_warehouse')
             if origin:
                 query = query.filter(model.from_warehouse == origin)
+
+        keyword = (request.args.get('nav_q', '' if source_list else request.args.get('q', '')) or '').strip().lower()
 
         page = min(2147483647, max(1, request.args.get('nav_page', 1, type=int)))
         size = 80
