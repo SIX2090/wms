@@ -284,8 +284,9 @@ def _static_checks(app_source: Path, route_source: Path, transport: Path = TRANS
     results['send_image_keeps_timeout_10'] = (
         'timeout' in keywords and isinstance(keywords['timeout'], ast.Constant)
         and keywords['timeout'].value == 10)
+    transport_text = _source_text(transport)
     results['send_image_keeps_helper_token_header'] = (
-        'WECHAT_HELPER_TOKEN' in app_text and 'X-Wechat-Helper-Token' in app_text)
+        'WECHAT_HELPER_TOKEN' in transport_text and 'X-Wechat-Helper-Token' in transport_text)
 
     results['save_route_has_no_hardcoded_default'] = (
         "or 'http://127.0.0.1:8765/send'" not in route_text)
