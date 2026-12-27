@@ -444,8 +444,9 @@
                 renderMaterial(data.data);
                 setStatus(mode === 'query' ? '查询成功' : '物料已带出', 'success');
                 if (mode !== 'query') {
-                    quantityInput.focus();
+                    quantityInput.focus({ preventScroll: !!batchMode });
                     quantityInput.select();
+                    revealScanActions();
                 }
                 return data.data;
             })
@@ -457,6 +458,28 @@
                 setStatus((error && (error.msg || error.message)) || '查询失败', 'error');
                 return null;
             });
+    }
+
+    // Keep the quantity and actions together above the fixed navigation and soft keyboard.
+    function revealScanActions() {
+        if (!batchMode || !selectedMaterial) return;
+        var viewport = window.visualViewport;
+        var top = viewport ? viewport.offsetTop : 0;
+        var bottom = viewport ? top + viewport.height : window.innerHeight;
+        var nav = document.querySelector('.h5-app-nav');
+        if (nav && nav.getBoundingClientRect().top > 0) {
+            bottom = Math.min(bottom, nav.getBoundingClientRect().top);
+        }
+        var overflow = submitBtn.getBoundingClientRect().bottom + 8 - bottom;
+        var room = quantityInput.getBoundingClientRect().top - top - 8;
+        if (overflow > 0 && room > 0) {
+            window.scrollBy({ top: Math.ceil(Math.min(overflow, room)), behavior: 'instant' });
+        }
+    }
+    if (batchMode && window.visualViewport) {
+        window.visualViewport.addEventListener('resize', function() {
+            if (document.activeElement === quantityInput) revealScanActions();
+        });
     }
 
     function stopBarcodeScanner() {
