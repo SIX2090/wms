@@ -29,6 +29,34 @@ class StartupVerifySafety(unittest.TestCase):
                 verify(candidate, failures)
                 self.assertEqual(bool(failures), must_fail)
 
+    def test_real_setting_wiring_before_any_server_import(self):
+        from scripts import verify_startup_auto_update as verifier
+        entry = verifier.APP_PY_PATH
+        setup = ROOT / 'app/assembly/policy_setup.py'
+        settings = ROOT / 'app/core/settings.py'
+        original_read = verifier._read
+        cases = (
+            (entry, None, None),
+            (entry, ') = _assemble_policy_setup(', ') = other_setup('),
+            (entry, 'github_auto_update_enabled,', 'unrelated_switch,'),
+            (setup, 'from core.settings import (', 'from unrelated.settings import ('),
+            (setup, 'SYSTEM_SETTING_GROUPS = build_setting_groups(', 'SYSTEM_SETTING_GROUPS = other_groups('),
+            (settings, "get_system_setting_bool('github_auto_update_enabled', False)",
+             "get_system_setting_bool('github_auto_update_enabled', True)"),
+        )
+        for path, old, new in cases:
+            with self.subTest(path=path.name, mutation=old), redirect_stdout(StringIO()):
+                source = original_read(path)
+                if old is not None:
+                    self.assertIn(old, source)
+                    source = source.replace(old, new)
+                failures = []
+                with mock.patch.object(verifier, '_read', lambda p: source if p == path else original_read(p)), \
+                        mock.patch('scripts.verify_db_guard.require_isolated_test_runtime',
+                                   side_effect=SystemExit(MESSAGE)), self.assertRaisesRegex(SystemExit, MESSAGE):
+                    verifier.test_setting_default_off_and_skip_env(failures)
+                self.assertEqual(bool(failures), old is not None, failures)
+
     def test_static_checks_run_but_dynamic_import_is_blocked(self):
         tree = ast.parse(TARGET.read_text(encoding='utf-8-sig'))
         node = next(item for item in tree.body if isinstance(item, ast.FunctionDef)

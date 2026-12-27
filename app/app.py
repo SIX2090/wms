@@ -14,9 +14,7 @@ import sys
 import uuid
 import io
 import math
-import shutil
 import re
-import sqlite3
 import requests
 from ai.safe_http import post as safe_ai_post, UnsafeRedirect
 from services.import_validation import InactiveMaterialImportError
