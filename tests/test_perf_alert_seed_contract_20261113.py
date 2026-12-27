@@ -57,9 +57,24 @@ class AlertSeedSourceContract(unittest.TestCase):
         app = SimpleNamespace(app_context=nullcontext, config={})
         env = dict(os=os, SEED_MATERIALS=300, app=app,
                    get_system_setting=lambda key, default='': settings.get(key, default))
+        entry = ast.parse((ROOT / 'app/app.py').read_bytes())
+        binding, = [n for n in entry.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                    and ast.unparse(n.value.func) == '_assemble_policy_setup']
+        self.assertIn('inventory_alert_enabled', [target.id for target in binding.targets[0].elts])
+        stage = function('app/assembly/policy_setup.py', '_assemble_policy_setup')
+        self.assertEqual(ast.unparse(binding.targets[0]), ast.unparse(stage.body[-1].value))
+        alert, = [n for n in stage.body if isinstance(n, ast.FunctionDef) and n.name == 'inventory_alert_enabled']
+        inputs = binding.value.args[-1].body
+        policy = ast.parse((ROOT / 'app/assembly/policy_setup.py').read_bytes())
+        record, = [n for n in policy.body if isinstance(n, ast.ClassDef) and n.name == 'PolicySetupInputs']
+        self.assertEqual([n.target.id for n in record.body if isinstance(n, ast.AnnAssign)],
+                         [arg.id for arg in inputs.args])
+        env['current'] = lambda: SimpleNamespace(
+            app=app, get_system_setting=env['get_system_setting'],
+            _inventory_alert_enabled=env['_inventory_alert_enabled'],
+        )
         nodes = [function('scripts/perf_baseline.py', '_seed_database'),
-                 function('app/core/settings.py', '_inventory_alert_enabled'),
-                 function('app/app.py', 'inventory_alert_enabled')]
+                 function('app/core/settings.py', '_inventory_alert_enabled'), alert]
         with patch.dict(sys.modules, {'app': app_module, 'perf_runtime': runtime}), \
                 patch.dict(os.environ, clear=False), patch.object(sqlite3, 'connect', deny), \
                 patch.object(socket.socket, 'connect', deny), patch.object(socket.socket, 'bind', deny), \
