@@ -27,6 +27,8 @@ from models.print import InOrderPrintTemplate, LabelTemplate, OutOrderPrintTempl
 from models.wechat import WechatShareConfig, WechatShareDispatch, WechatShareLog
 
 
+INIT_CONFIRM_PHRASE = '初始化业务数据'
+
 INIT_BUSINESS_TABLES = [
     # 业务单据主表
     ('采购入库单', InOrder),

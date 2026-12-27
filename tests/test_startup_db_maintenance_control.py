@@ -147,7 +147,15 @@ def test_material_route_registration_only_passes_existing_maintenance_reference(
 
     source = Path(__file__).resolve().parents[1] / 'app' / 'app.py'
     tree = ast.parse(source.read_text(encoding='utf-8-sig'))
-    entry, = [n.value for n in tree.body if isinstance(n, ast.Expr)
+    startup, = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == '_assemble_route_setup']
+    setup = ast.parse((source.parent / 'assembly' / 'route_setup.py').read_bytes())
+    factory, = [n for n in setup.body if isinstance(n, ast.FunctionDef) and n.name == '_assemble_route_setup']
+    assert [a.arg for a in factory.args.args[:-1]] == [ast.unparse(a) for a in startup.args[:-1]]
+    assert 'ensure_material_dedupe_unique_index' in [a.arg for a in factory.args.args]
+    assert not any(isinstance(n, ast.Call) and ast.unparse(n.func) == 'ensure_material_dedupe_unique_index'
+                   for n in ast.walk(factory))
+    entry, = [n.value for n in factory.body if isinstance(n, ast.Expr)
               and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
               and n.value.func.id == 'mount_catalog']
     catalog = ast.parse((source.parent / 'assembly' / 'catalog.py').read_bytes())

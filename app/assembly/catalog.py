@@ -1,4 +1,24 @@
 """主档、备份与移动扫码入口。"""
+import os
+
+MOBILE_SCAN_MODES = {
+    'in': {'title': '手机入库', 'icon': 'bi-box-arrow-in-down'},
+    'out': {'title': '手机出库', 'icon': 'bi-box-arrow-up'},
+    'query': {'title': '手机查询', 'icon': 'bi-search'},
+    'check': {'title': '手机盘点', 'icon': 'bi-clipboard-check'},
+    'confirm': {'title': '待确认', 'icon': 'bi-inbox'},
+}
+
+ANDROID_APK_PATHS = (
+    # Packaged APK shipped beside the repository entrypoints.
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'app-release.apk'),
+    # Backward-compatible Android project build output.
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        'android-native-wms', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'
+    ),
+)
+
 from routes.supplier import register_supplier_routes
 from routes.category import register_category_routes
 from routes.employee import register_employee_routes
