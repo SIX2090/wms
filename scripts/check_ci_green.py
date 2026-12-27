@@ -304,9 +304,25 @@ def latest_android_ancestor_run(token: str | None, target_sha: str) -> dict | No
     )
     if history.returncode != 0:
         raise ValueError("未核实：无法枚举目标自身的Android祖先历史")
-    candidates = [full_sha(sha) for sha in history.stdout.splitlines() if sha != target_sha] + [source_sha]
-    if len(candidates) > 200:
-        raise ValueError("未核实：Android祖先查询超出200个提交的受控范围")
+    # The target was queried above. Reserve at most 200 more exact main lookups.
+    # A merge can fill the window even when the input change is close on main.
+    # First-parent distance only determines eligibility. Never use it to filter
+    # the actual candidates, which must include merged commits in topology order.
+    ordered = [full_sha(sha) for sha in history.stdout.splitlines()]
+    if not ordered or ordered[0] != target_sha:
+        raise ValueError("未核实：Android祖先列表未从目标开始")
+    candidates = ordered[1:]
+    full_window = len(candidates) == 200
+    if full_window:
+        mainline = subprocess.run(
+            ["git", "--no-replace-objects", "rev-list", "--first-parent", "--max-count=201", target_sha],
+            cwd=ROOT, capture_output=True, text=True, timeout=15,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0"},
+        )
+        if mainline.returncode != 0 or source_sha not in mainline.stdout.splitlines():
+            raise ValueError("未核实：Android祖先查询超出200个提交的受控范围")
+    else:
+        candidates.append(source_sha)
     for candidate in candidates:
         ok, detail = android_reuse_check(candidate, target_sha)
         if not ok:
@@ -316,6 +332,8 @@ def latest_android_ancestor_run(token: str | None, target_sha: str) -> dict | No
             if full_sha(run.get("head_sha")) != candidate or run.get("head_branch") != BRANCH:
                 raise ValueError("未核实：Android候选响应与查询上下文不一致")
             return run
+    if full_window:
+        raise ValueError("未核实：前200个Android祖先内未找到运行，不得跨过窗口复用旧结果")
     return None
 
 

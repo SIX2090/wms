@@ -229,3 +229,34 @@ def test_real_long_ancestor_history_is_bounded(gate, history, monkeypatch):
                                     {history.source: run_record(history.source)}, target=parent)
     assert result == 1 and payload['results'][0]['state'] == 'missing'
     assert [sha for workflow, sha in calls if workflow == ANDROID] == [parent]
+
+
+def test_merged_history_uses_only_a_proven_recent_run(gate, history, monkeypatch):
+    """Extra parents can fill the window. Never discard their runs or jump beyond it."""
+    tree = git(history.repo, 'rev-parse', history.target + '^{tree}')
+    side = history.source
+    for n in range(200):
+        side = git(history.repo, 'commit-tree', tree, '-p', side, '-m', f'integrated {n}')
+    merge = git(history.repo, 'commit-tree', tree, '-p', history.target, '-p', side, '-m', 'merge')
+    built = git(history.repo, 'commit-tree', tree, '-p', merge, '-m', 'built')
+    tip = git(history.repo, 'commit-tree', tree, '-p', built, '-m', 'target')
+    recent = {built: run_record(built), merge: run_record(merge)}
+    rc, payload, calls = invoke(gate, history, monkeypatch, recent, target=tip)
+    assert rc == 0 and payload['results'][0]['head_sha_full'] == built
+    assert [sha for wf, sha in calls if wf == ANDROID] == [tip, built]
+    for state, status, conclusion in [('pending', 'in_progress', None), ('failed', 'completed', 'failure')]:
+        runs = {**recent, built: run_record(built, status, conclusion)}
+        rc, payload, calls = invoke(gate, history, monkeypatch, runs, target=tip)
+        assert rc == 1 and payload['results'][0]['state'] == state
+        assert [sha for wf, sha in calls if wf == ANDROID] == [tip, built]
+    # The merged parent also has to be queried. Its error cannot fall through.
+    older = {history.source: run_record(history.source)}
+    error = urllib.error.HTTPError('https://example.invalid', 403, 'denied', {}, None)
+    rc, payload, calls = invoke(gate, history, monkeypatch, older, target=tip,
+                                errors={(ANDROID, side): error})
+    assert rc == 1 and payload['results'][0]['state'] == 'missing'
+    assert [sha for wf, sha in calls if wf == ANDROID][-1] == side
+    rc, payload, calls = invoke(gate, history, monkeypatch, older, target=tip)
+    assert rc == 1 and payload['results'][0]['state'] == 'missing'
+    checked = [sha for wf, sha in calls if wf == ANDROID]
+    assert checked[0] == tip and len(checked[1:]) == 200 and history.source not in checked
