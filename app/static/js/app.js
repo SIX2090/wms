@@ -405,7 +405,11 @@ function enableMultiOpenMenus() {
                 const workspace = window.WmsWorkspace;
                 const menu = workspace?.match(href) && !link.hasAttribute('data-document-new');
                 const title = link.textContent.trim();
-                if (menu) window.WmsTabs.open(workspace.menuUrl(href), title, 'menu');
+                if (menu) {
+                    // 采购入库、普通领料直接填单，只有重入判断使用查找地址。
+                    const direct = href === '/in_order/add' || href === '/out_order/add';
+                    window.WmsTabs.open(direct ? href : workspace.menuUrl(href), title, 'menu');
+                }
                 else window.WmsTabs.open(href, title);
                 return;
             }
@@ -630,7 +634,7 @@ window.WmsTabs = (function() {
 
     function dispatchDocument(tab, url, intent) {
         const child = tab.frame.contentWindow.WmsWorkspace;
-        if (intent === 'menu' && child.keepsMenu?.(url)) {
+        if (intent === 'menu' && child.keepsMenu?.(url.endsWith('/add') ? child.menuUrl(url) : url)) {
             if (tab.key === activeKey) child.refocus?.();
             return;
         }

@@ -237,3 +237,26 @@ function checkMenuIntents() {
      '/sales/outbound_selection','/sales/outbound_selection','/sales/outbound_selection']);
 }
 checkMenuIntents();
+
+// Use the real sidebar handler. An explicit lookup must still reach the list.
+{
+ const {ctx}=makeRuntime({});
+ ctx.location=ctx.window.location;
+ ctx.document.addEventListener=()=>{};
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-workspace.js'),'utf8'),ctx);
+ const clicks=[];
+ const targets=['/in_order/add','/out_order/add','/out_order?type=purchase_return'];
+ const links=targets.map(href=>{
+   const child={addEventListener(){},classList:{add(){}}};
+   return {dataset:{},classList:child.classList,querySelector:()=>child,
+     getAttribute:k=>k==='href'?href:null,hasAttribute:()=>false,setAttribute(){},
+     addEventListener(k,f){this[k]=f;},textContent:'菜单'};
+ });
+ ctx.document.querySelectorAll=()=>links;
+ ctx.document.body={classList:{contains:()=>false}};
+ ctx.isWmsEmbeddedPage=ctx.isMobileViewport=()=>false;
+ ctx.window.WmsTabs={open:(url,title,intent)=>clicks.push([url,intent])};
+ vm.runInNewContext(source.slice(source.indexOf('function enableMultiOpenMenus()'),start)+'\nenableMultiOpenMenus();',ctx);
+ for(const link of links) link.click({preventDefault(){}});
+ assert.deepStrictEqual(clicks,targets.map(url=>[url,'menu']));
+}

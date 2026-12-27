@@ -326,9 +326,14 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await run('quantity '+href,async()=>{
                     await start();
                     await menu(page,href);
-                    // A menu opens the lookup. Use its real Add link, including the CSP transition.
-                    await frame.locator('#wmsLookupBody a[href="'+href+'"]').first().click();
+                    if (href!=='/in_order/add' && href!=='/out_order/add')
+                        await frame.locator('#wmsLookupBody a[href="'+href+'"]').first().click();
                     await ready(href);
+                    if (href==='/in_order/add' || href==='/out_order/add') {
+                        assert.equal(await frame.locator('#wmsLookupPage').count(),0);
+                        assert.equal(await frame.locator('[name=business_type]').first().inputValue(),
+                            href==='/in_order/add'?'采购入库':'领料单');
+                    }
                     const qty=frame.locator('#materialTableBody .material-qty:visible').first();
                     await qty.click();
                     await qty.fill('12');
