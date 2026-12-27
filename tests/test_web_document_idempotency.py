@@ -198,6 +198,18 @@ for (const path of ['/bom/add','/bom/save_table']) {
   fail=false;await api.postRaw(path,bom);assert.equal(calls.at(-1).options.headers['X-Idempotency-Key'],firstKey);
   await api.postRaw(path,bom);assert.equal(calls.at(-1).options.headers['X-Idempotency-Key'],firstKey);
 }
+for (const action of ['create_finished_in','create_return_in','create_requisition','create_child_work_order']) {
+  const path='/work_order/7/'+action;
+  fail=true;
+  await api.postRaw(path,{quantity:4}).catch(()=>{});
+  const key=calls.at(-1).options.headers['X-Idempotency-Key'];
+  assert.ok(key, path);
+  fail=false;
+  await api.postRaw(path,{quantity:4});
+  assert.equal(calls.at(-1).options.headers['X-Idempotency-Key'],key);
+  await api.postRaw(path,{quantity:4});
+  assert.notEqual(calls.at(-1).options.headers['X-Idempotency-Key'],key);
+}
 // A new page/form may legitimately reuse a deleted preview number. It needs a new identity.
 const another={...ctx, WMS:undefined};another.window=another;vm.createContext(another);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),another);
 await another.WMS.api.postRaw('/in_order/add',data);assert.notEqual(calls.at(-1).options.headers['X-Idempotency-Key'],calls[0].options.headers['X-Idempotency-Key']);

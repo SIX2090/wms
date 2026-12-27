@@ -98,6 +98,7 @@
     var documentSavePaths = ["/work_order/add", "/bom/add", "/bom/save_table", "/in_order/add", "/out_order/add", "/adjustment/add", "/after_sale_out/add", "/check/save_table", "/check/add", "/transfer/save_table", "/transfer/add", "/purchase_request/add", "/requisition/add", "/requisition/save_table", "/purchase_order/save", "/sales/add", "/subcontract/add", "/subcontract_issue/add", "/subcontract/issue/add", "/subcontract_receive/add", "/subcontract/receive/add", "/opening_stock/save"];
     // These commands create new documents; body IDs identify sources, not edits.
     var documentCommandPaths = [
+        /^\/work_order\/[1-9]\d*\/(?:create_finished_in|create_return_in|create_requisition|create_child_work_order)$/,
         /^\/(?:after_sale_out|check|out_order|purchase_order|sales|subcontract|transfer)\/[1-9]\d*\/copy$/,
         /^\/in_order\/[1-9]\d*\/(?:copy|copy_to_out)$/,
         /^\/purchase_order\/[1-9]\d*\/create_in_order$/,
