@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from flask import g
+from sqlalchemy import inspect
 
 import app as w
 from tests.test_bug_2026_10_31_dashboard_history import dashboard_rows
@@ -49,7 +50,10 @@ def test_share_on_complete_reloads_order_inside_worker(dashboard_rows, monkeypat
     send.assert_not_called()
     worker.call_args.kwargs['target']()
     args, kwargs = send.call_args
-    assert args[0].id == cfg.id and args[1].id == order.id
+    # 工作线程已经提交并关闭独立会话，用持久化主键检查已过期对象。
+    assert args[0] is not cfg and args[1] is not order
+    assert inspect(args[0]).identity == (cfg.id,)
+    assert inspect(args[1]).identity == (order.id,)
     assert kwargs == {'trigger_type': 'completed', 'force': False}
 
 
