@@ -247,7 +247,9 @@ def test_compute_sales_order_pushable_wo_lines():
 
 def test_a2_menu_contracts_csp_and_schema_upgrade():
     app_src = _read_text('app/app.py')
-    assert 'register_work_order_routes(app)' in app_src
+    assert 'from assembly.orders import mount_sales, mount_operations' in app_src
+    assert 'mount_operations(\n    app,' in app_src
+    assert 'register_work_order_routes(app)' in _read_text('app/assembly/orders.py')
     assert "'WO': ((WorkOrder, 'work_order_no'),)" in _read_text('app/services/order_numbering.py')
     merge_preview_src = _read_text('app/services/material_merge_preview.py')
     assert "'work_order'" in merge_preview_src and "'work_order_material'" in merge_preview_src

@@ -256,11 +256,14 @@ def test_pinyin_fallback_flag_present():
 
 def test_register_options_routes():
     """A9 门禁：register_options_routes 必须真实装配，否则接口根本不存在。"""
-    assert "from routes.options_api import register_options_routes" in APP_PY, (
-        "app.py 必须导入 register_options_routes"
+    assembly = (APP_DIR / "assembly" / "orders.py").read_text(encoding="utf-8")
+    assert "from assembly.orders import mount_sales, mount_operations" in APP_PY
+    assert re.search(r"^mount_operations\(\s*app,", APP_PY, re.M)
+    assert "from routes.options_api import register_options_routes" in assembly, (
+        "订单装配必须导入 register_options_routes"
     )
-    assert re.search(r"^\s*register_options_routes\(app\)\s*$", APP_PY, re.M), (
-        "app.py 必须调用 register_options_routes(app)，否则接口不存在"
+    assert re.search(r"^\s*register_options_routes\(app\)\s*$", assembly, re.M), (
+        "订单装配必须调用 register_options_routes(app)，否则接口不存在"
     )
     # 路由真实可用（而非仅源码可见）
     rules = {r.rule for r in app_module.app.url_map.iter_rules()}

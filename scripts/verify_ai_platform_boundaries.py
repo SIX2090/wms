@@ -41,7 +41,12 @@ def main() -> int:
         if route in app_py:
             failures.append(f'monolithic app route still present: {route}')
 
-    if 'from ai.routes import ai_bp' not in app_py or 'app.register_blueprint(ai_bp)' not in app_py:
+    blueprints_py = read_text('app/assembly/blueprints.py')
+    assistant_py = read_text('app/assembly/assistant.py')
+    if ('from assembly.blueprints import ModelCalls, mount_blueprints' not in app_py
+            or 'mount_blueprints(\n    app,' not in app_py
+            or 'from ai.routes import ai_bp' not in blueprints_py
+            or 'app.register_blueprint(ai_bp)' not in blueprints_py):
         failures.append('app does not import and register ai_bp')
 
     if 'from app import _ai_' in routes_py:
@@ -78,7 +83,10 @@ def main() -> int:
     for binding in ('check_draft=lambda message, context: _ai_draft_check_response(message, context)',
                     'assistant=lambda payload: _ai_handle_warehouse_assistant_request(payload)',
                     'stream=lambda payload: _ai_handle_chat_stream_request(payload)'):
-        if binding not in app_py:
+        operation = binding.split('=', 1)[0]
+        if ('bind_assistant(\n    app,' not in app_py or binding not in app_py
+                or "app.extensions['wms_assistant'] = AssistantEndpoints(" not in assistant_py
+                or f'{operation}={operation},' not in assistant_py):
             failures.append(f'missing app binding: {binding}')
     if 'import_module(' in legacy_py or 'call_legacy_ai_function' in legacy_py:
         failures.append('legacy bridge resolves the application dynamically')

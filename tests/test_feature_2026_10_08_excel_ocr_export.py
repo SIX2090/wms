@@ -64,8 +64,13 @@ def test_excel_structure():
 
 
 def test_blueprint_registered_in_app():
-    """blueprint 必须在 app.py 注册。"""
-    body = _read(APP_PY)
+    """检查从入口到 OCR actions 和蓝图的整个调用链。"""
+    entry = _read(APP_PY)
+    assert "from assembly.blueprints import ModelCalls, mount_blueprints" in entry
+    assert "mount_blueprints(\n    app," in entry
+    assert "models=_route_models" in entry
+    body = _read(APP_PY.parent / "assembly" / "blueprints.py")
+    assert "call_vision=models.call_vision" in body
     assert "from routes.ai_excel import ai_excel_bp" in body
     assert "app.register_blueprint(ai_excel_bp)" in body
 
