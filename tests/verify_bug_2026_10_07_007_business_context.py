@@ -16,12 +16,18 @@ def test_business_context_function_exists():
     content = MODEL_REQUESTS.read_text(encoding='utf-8')
     assert 'def _ai_business_context_text():' in content
     assert 'BUG-2026-10-07-007' in content
-    imports = {
-        a.name for n in ast.parse((APP_DIR / 'app.py').read_bytes()).body
-        if isinstance(n, ast.ImportFrom) and n.module == 'ai.model_requests'
-        for a in n.names if (a.asname or a.name) == a.name
-    }
-    assert {'_ai_business_context_text', '_ai_chat_effort'} <= imports
+    required = {'_ai_business_context_text', '_ai_chat_effort'}
+    for filename, provider in (
+        ('app.py', 'assembly.model_api'),
+        ('assembly/model_api.py', 'ai.model_requests'),
+        ('ai/text_models.py', 'ai.model_requests'),
+    ):
+        imports = {
+            a.name for n in ast.parse((APP_DIR / filename).read_bytes()).body
+            if isinstance(n, ast.ImportFrom) and n.module == provider
+            for a in n.names if (a.asname or a.name) == a.name
+        }
+        assert required <= imports, (filename, provider, required - imports)
 
 
 def test_business_context_called_in_chat():

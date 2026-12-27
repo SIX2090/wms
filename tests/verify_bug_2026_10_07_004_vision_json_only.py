@@ -6,7 +6,7 @@
 2. 主链路（_ai_handle_warehouse_assistant_request 的图片分支）在 vision_reply 为空
    但 extracted 非空时，必须通过 _ai_vision_extracted_fallback_reply 生成兜底回复，
    不得直接落到「没有返回具体错误」的误导报错。
-3. _ai_vision_extracted_fallback_reply 必须存在于 app.py，且对 items 逐条渲染
+3. _ai_vision_extracted_fallback_reply 必须由 vision_parsing 定义并从入口导出，且对 items 逐条渲染
    编码/名称/规格/数量/单位。
 4. 兜底函数对空 extracted（无 items 且无单号）返回空串，主链路继续走错误分支。
 5. 修改不破坏既有路径：extracted 为空且 reply 非空时行为不变。
@@ -56,7 +56,20 @@ def test_bare_json_fallback_in_vision_call():
 def _image_branch():
     source = (ROOT / "app/ai/warehouse_assistant.py").read_text(encoding="utf-8")
     entry = _func_source(source, "_ai_handle_warehouse_assistant_request")
-    assert "_assistant_images=partial(" in _read()
+    app = _read()
+    assert "from assembly.conversation_api import (" in app and ") = _assemble_conversation(" in app
+    assert "_ai_vision_extracted_fallback_reply" in app
+    assembly = (ROOT / "app/assembly/conversation_api.py").read_text(encoding="utf-8")
+    assert "from ai.documents.assistant_images import _assistant_images" in assembly
+    binding = _func_source(assembly, "_assemble_conversation")
+    assert "_ai_handle_warehouse_assistant_request = _bind_warehouse_assistant(" in binding
+    assert "_assistant_images=partial(" in binding
+    calls = [n for n in ast.walk(ast.parse(binding)) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "_bind_warehouse_assistant"]
+    assert len(calls) == 1
+    images = next(kw.value for kw in calls[0].keywords if kw.arg == "_assistant_images")
+    assert isinstance(images, ast.Call) and ast.unparse(images.func) == "partial"
+    assert ast.unparse(images.args[0]) == "_assistant_images"
     assert "return _assistant_images(" in entry
     path = ROOT / "app/ai/documents/assistant_images.py"
     body = _func_source(path.read_text(encoding="utf-8"), "_assistant_images")

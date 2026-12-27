@@ -29,6 +29,7 @@ T2. 不得出现 `if not os.path.exists(...): os.makedirs(...)` 这种
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 from pathlib import Path
@@ -182,14 +183,19 @@ def test_t2_no_check_then_create_pattern():
 def test_t3_upload_folder_is_concurrency_safe():
     """T3：曾出事的那两处（UPLOAD_FOLDER / BACKUP_DIR）必须保持 exist_ok=True。"""
     src = (ROOT / "app" / "app.py").read_text(encoding="utf-8")
-    code = _mask_by_positions(src)
-    assert re.search(r"os\.makedirs\(UPLOAD_FOLDER,\s*exist_ok=True\)", code), (
-        "app/app.py 的 UPLOAD_FOLDER 创建又变回了不安全写法——这正是 AI-CI-GREEN-004 "
-        "CI 报错的原始位置"
-    )
-    assert re.search(r"os\.makedirs\(BACKUP_DIR,\s*exist_ok=True\)", code), (
-        "app/app.py 的 BACKUP_DIR 创建缺少 exist_ok=True"
-    )
+    entry = _mask_by_positions(src)
+    assert 'from startup_files import StartupFiles' in entry
+    assert '_startup_files = StartupFiles(app, env)' in entry
+    assert '_startup_files.prepare(app, BACKUP_DIR, UPLOAD_FOLDER, migrate_legacy_material_images)' in entry
+    stage = (ROOT / "app" / "startup_files.py").read_text(encoding="utf-8")
+    owner = next(n for n in ast.parse(stage).body if isinstance(n, ast.ClassDef) and n.name == "StartupFiles")
+    prepare = next(n for n in owner.body if isinstance(n, ast.FunctionDef) and n.name == "prepare")
+    assert [a.arg for a in prepare.args.args][2:4] == ["backup_dir", "upload_folder"]
+    code = _mask_by_positions(ast.get_source_segment(stage, prepare))
+    for directory in ("upload_folder", "backup_dir"):
+        assert re.search(rf"os\.makedirs\({directory},\s*exist_ok=True\)", code), (
+            f"AI-CI-GREEN-004 StartupFiles.prepare 的 {directory} 创建缺少 exist_ok=True"
+        )
 
 
 def test_t4_scanner_self_check():

@@ -13,6 +13,7 @@ import argparse
 import ast
 import copy
 import datetime as _dt
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -233,13 +234,21 @@ def _static_checks(found: ast.FunctionDef, source: Path) -> dict:
         and d.func.attr == 'route' for d in found.decorator_list)
 
     # R6: the other consumers of the current-config helper are untouched by this batch.
-    app_py = (ROOT / 'app' / 'app.py').read_text(encoding='utf-8')
+    # Standalone and file-based callers need the same verified provider chain.
+    spec = importlib.util.spec_from_file_location(
+        'wechat_helper_checks', ROOT / 'scripts/verify_wechat_helper_env_override.py')
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    reporting = (ROOT / 'app/assembly/reporting.py').read_text(encoding='utf-8')
     print_alerts = (ROOT / 'app' / 'routes' / 'print_alerts.py').read_text(encoding='utf-8')
     jobs = (ROOT / 'app/services/wechat_share_jobs.py').read_text(encoding='utf-8')
     results['app_py_default_config_untouched'] = 'config = config or _wechat_share_default_config()' in jobs
     results['print_alert_default_config_untouched'] = (
         'config = actions.share_config()' in print_alerts
-        and 'share_config=lambda: _wechat_share_default_config()' in app_py)
+        and helper._share_config_bound(ROOT / 'app/app.py')
+        and 'register_print_alert_routes(' in reporting
+        and 'actions=PrintAlertActions(' in reporting
+        and 'share_config=share_config,' in reporting)
     return results
 
 

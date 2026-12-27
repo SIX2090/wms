@@ -7,7 +7,7 @@ Agent 硬编码英文整句直接渲染到页面；多个单据详情页状态�
 原始值；部分打印/报表/登录页含英文标题。
 
 修复：
-1. app.py 新增 ai_agent_text / ai_agent_label / ai_doc_label 三个 Jinja
+1. 入口通过 assembly/conversation_api.py 注册 ai_agent_text / ai_agent_label / ai_doc_label 三个 Jinja
    过滤器及配套中英文映射表（固定整句 + 含数字正则句型 + 片段替换）。
 2. 三个 Agent 函数（warehouse_patrol / purchase_followup / sales_followup）
    直接以中文写入任务目标、步骤名、数据范围、结果摘要和操作标签。
@@ -52,9 +52,13 @@ def _tpl(name: str) -> str:
 
 # ---------- T1: app.py 注册三个中文化过滤器 ----------
 def test_t1_filters_registered():
-    src = _app_src()
+    entry = _app_src()
+    assert "from assembly.conversation_api import (" in entry
+    assert ") = _assemble_conversation(" in entry
+    src = _read(WORKSPACE / "app/assembly/conversation_api.py")
+    assert "def _assemble_conversation(" in src
     for fname in ("ai_agent_text", "ai_agent_label", "ai_doc_label"):
-        assert f"app.jinja_env.filters['{fname}']" in src, (
+        assert f"app.jinja_env.filters['{fname}'] = _{fname}_zh" in src, (
             f"app.py 未注册 Jinja 过滤器 {fname}；"
             "BUG-2026-08-11-007：历史英文数据需渲染层转中文"
         )
@@ -69,14 +73,20 @@ def test_t1_filters_registered():
 
 # ---------- T2: Agent 函数直接以中文创建任务 ----------
 def test_t2_agent_tasks_chinese_objectives():
-    src = _app_src()
+    entry = _app_src()
+    assembly = _read(WORKSPACE / "app/assembly/conversation_api.py")
+    assert "from ai.agents.followup_tasks import (" in assembly
+    src = _read(WORKSPACE / "app/ai/agents/followup_tasks.py")
+    for kind in ("warehouse_patrol", "purchase_followup", "sales_followup"):
+        name = f"_ai_run_{kind}_agent"
+        assert name in entry and name in assembly and f"def {name}(" in src
     for zh in ("'仓库每日巡检：库存风险、待处理单据、草稿阻塞和采购到货阻塞。'",
                "'采购跟进：逾期订单、即将到货、待处理申请和低库存补货。'",
                "'销售履约跟进：待发货、逾期订单、部分发货停滞、缺货、客户催发货和合单候选。'"):
         assert zh in src, f"Agent 任务目标未中文化：{zh}"
     # 英文 objective 不得再作为新任务硬编码写入（映射表 key 中允许存在）
     create_calls = re.findall(r"_ai_create_agent_task\(\s*'[a-z_]+',\s*'([^']+)'", src)
-    assert create_calls, "未找到 _ai_create_agent_task 调用"
+    assert len(create_calls) == 3, "必须覆盖巡检、采购和销售三个任务目标"
     for obj in create_calls:
         assert not re.search(r"[A-Za-z]{4,}", obj), (
             f"_ai_create_agent_task 仍写入英文目标：{obj}"
@@ -186,6 +196,8 @@ def test_t9_filter_runtime_behavior():
     os.environ.setdefault("WMS_SKIP_AUTO_UPDATE", "1")
     import app as app_module
 
+    for name in ("ai_agent_text", "ai_agent_label", "ai_doc_label"):
+        assert app_module.app.jinja_env.filters[name] is getattr(app_module, f"_{name}_zh")
     text_f = app_module._ai_agent_text_zh
     # 英文整句 → 中文
     assert text_f(
