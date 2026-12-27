@@ -21,7 +21,9 @@ from services.ledger_references import _report_detail_url
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery,
     _purchase_order_item_query,
+    _purchase_pending_draft_receipts_subquery,
 )
+from services.purchase_monitor import _purchase_in_transit_line_expr
 from services.report_columns import (
     _material_purchase_summary_columns,
     _purchase_order_execution_columns,
@@ -81,6 +83,7 @@ def _purchase_execution_row(
     terminated_quantity=0.0,
     commitment_posted=None,
     report_warehouse=None,
+    draft_quantity=0.0,
 ):
     """采购执行明细行映射（_collect 与 SQL 分页 builder 共用，防两份映射漂移）。
 
@@ -129,6 +132,11 @@ def _purchase_execution_row(
         'received_quantity': received_qty,
         'returned_quantity': returned_qty,
         'remaining_quantity': remaining_qty,
+        'pending_receive_quantity': round(_safe_float(draft_quantity), 4),
+        # 可下推沿用原单跨仓占用，不能用本仓未收减本仓草稿，否则可能在别仓重复下推。
+        'remaining_to_push': 0 if order.status == 'closed' else round(
+            max(order_qty - _safe_float(item.received_quantity), 0), 4
+        ),
         'price': price,
         'amount': _safe_float(item.amount) or round_money_product(order_qty, price),
         'received_amount': round_money_product(received_qty, price),
@@ -150,14 +158,18 @@ def _collect_purchase_order_execution_rows(filters, *, row_limit=None):
     # BUG-2026-09-07-003：截断信息透传前端（统一走 _report_check_row_limit）
     receipts = _purchase_completed_receipts_subquery(filters, deduct_returns=True)
     promises = _purchase_commitment_posted()
+    drafts = _purchase_pending_draft_receipts_subquery(filters=filters)
     report_wh = None if filters.get('all_warehouses') else filters.get('warehouse_id')
     item_query = _purchase_order_item_query(filters).outerjoin(
         receipts, receipts.c.item_id == PurchaseOrderItem.id,
-    ).outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id).add_columns(
+    ).outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id).outerjoin(
+        drafts, drafts.c.item_id == PurchaseOrderItem.id,
+    ).add_columns(
         func.coalesce(promises.c.posted, 0),
         func.coalesce(receipts.c.received_quantity, 0),
         func.coalesce(receipts.c.returned_quantity, 0),
         func.coalesce(receipts.c.terminated_quantity, 0),
+        func.coalesce(drafts.c.draft_quantity, 0),
     ).options(
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.purchase_request),
@@ -170,9 +182,9 @@ def _collect_purchase_order_execution_rows(filters, *, row_limit=None):
     items = _report_check_row_limit(item_query, limit, '采购执行明细').all()
     today_value = date.today()
     rows = []
-    for item, posted, received_quantity, returned_quantity, terminated_quantity in items:
+    for item, posted, received_quantity, returned_quantity, terminated_quantity, draft in items:
         row = _purchase_execution_row(
-            item, today_value, received_quantity, returned_quantity, terminated_quantity, posted, report_wh
+            item, today_value, received_quantity, returned_quantity, terminated_quantity, posted, report_wh, draft
         )
         if row is not None:
             rows.append(row)
@@ -472,8 +484,11 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
     promise = PurchaseOrderItem.confirmed_receipt_date
     original = PurchaseOrder.expected_date
     promises = _purchase_commitment_posted()
+    drafts = _purchase_pending_draft_receipts_subquery(filters=filters)
     report_wh = None if filters.get('all_warehouses') else filters.get('warehouse_id')
     base = base.outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id)
+    base = base.outerjoin(drafts, drafts.c.item_id == PurchaseOrderItem.id)
+    draft_quantity = func.coalesce(drafts.c.draft_quantity, 0)
     posted = func.coalesce(promises.c.posted, 0)
     if report_wh:
         promise = case((PurchaseOrderItem.confirmed_warehouse_id == report_wh, promise), else_=None)
@@ -498,6 +513,8 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
         received_quantity=received_quantity,
         returned_quantity=returned_quantity,
         remaining_quantity=remaining_quantity,
+        pending_receive_quantity=draft_quantity,
+        remaining_to_push=case((PurchaseOrder.status == 'closed', 0), else_=_purchase_in_transit_line_expr()),
         received_amount=received_quantity * PurchaseOrderItem.price,
         remaining_amount=remaining_quantity * PurchaseOrderItem.price,
         overdue_days=overdue_days_expr,
@@ -508,7 +525,7 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
         filters.get('sort_field'), filters.get('sort_order'),
         (PurchaseOrder.date.desc(), PurchaseOrder.order_no.desc(), PurchaseOrderItem.id.desc()),
         PurchaseOrderItem.id,
-    ).add_columns(received_quantity, returned_quantity, terminated_quantity, posted).options(
+    ).add_columns(received_quantity, returned_quantity, terminated_quantity, posted, draft_quantity).options(
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.purchase_request),
         joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
@@ -521,8 +538,8 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
         offset = (page - 1) * page_size
         items = query.offset(offset).limit(page_size).all() if offset < total else []
     rows = []
-    for item, rec_qty, ret_qty, term_qty, committed in items:
-        row = _purchase_execution_row(item, today_value, rec_qty, ret_qty, term_qty, committed, report_wh)
+    for item, rec_qty, ret_qty, term_qty, committed, draft in items:
+        row = _purchase_execution_row(item, today_value, rec_qty, ret_qty, term_qty, committed, report_wh, draft)
         if row is not None:
             rows.append(row)
     return columns, rows, summary, total

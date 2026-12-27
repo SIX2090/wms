@@ -238,7 +238,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
     return query.group_by(receipts.c.item_id).subquery()
 
 
-def _purchase_pending_draft_receipts_subquery(order_ids=None):
+def _purchase_pending_draft_receipts_subquery(order_ids=None, *, filters=None):
     """按采购订单明细统计待完成入库草稿占用数量，避免将草稿占用误算为已完成实收。"""
     q = select(
         InOrderItem.source_purchase_order_item_id.label('item_id'),
@@ -252,6 +252,8 @@ def _purchase_pending_draft_receipts_subquery(order_ids=None):
             PurchaseOrderItem,
             InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
         ).where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
+    if filters is not None and not filters.get('all_warehouses') and filters.get('purchase_scope') not in ('expected', 'unknown'):
+        q = q.where(_document_warehouse_scope(InOrder, filters))
     return q.group_by(InOrderItem.source_purchase_order_item_id).subquery()
 
 

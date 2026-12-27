@@ -173,6 +173,8 @@ def _purchase_order_execution_columns():
         {'field': 'received_quantity', 'title': '已入库数量'},
         {'field': 'returned_quantity', 'title': '已退货数量'},
         {'field': 'remaining_quantity', 'title': '未入库数量'},
+        {'field': 'pending_receive_quantity', 'title': '待办入库数量'},
+        {'field': 'remaining_to_push', 'title': '原单可下推'},
         {'field': 'price', 'title': '单价', 'type': 'money'},
         {'field': 'amount', 'title': '采购金额', 'type': 'money'},
         {'field': 'received_amount', 'title': '已入库金额', 'type': 'money'},
