@@ -61,6 +61,51 @@ def static_check(check_id: str, ok: bool, msg: str) -> tuple[str, bool, str]:
 
 
 # ==================== 静态检查 ====================
+def _sales_posts():
+    """Collect all declared sales POST rules, including stacked shipment and quote URLs."""
+    roles = {}
+    for path in (ROOT / 'app/routes').rglob('*.py'):
+        source = read_text(path.relative_to(ROOT).as_posix())
+        if '/sales' not in source:
+            continue
+        for fn in ast.walk(ast.parse(source.lstrip('\ufeff'))):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            calls = [v for v in fn.decorator_list if isinstance(v, ast.Call) and v.args]
+            protected = any(ast.unparse(v.func) == 'require_role' for v in calls)
+            for call in calls:
+                if not isinstance(call.func, ast.Attribute) or call.func.attr not in ('post', 'route'):
+                    continue
+                if not isinstance(call.args[0], ast.Constant):
+                    continue
+                rule = call.args[0].value
+                if not isinstance(rule, str) or not (rule == '/sales' or rule.startswith('/sales/')):
+                    continue
+                if call.func.attr == 'post' or any(
+                    kw.arg == 'methods' and 'POST' in ast.literal_eval(kw.value) for kw in call.keywords
+                ):
+                    roles[rule] = roles.get(rule, True) and protected
+    return roles
+
+
+def _sales_schema():
+    tree = ast.parse(read_text('app/legacy_migrate.py'))
+    migrations = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == 'auto_migrate_database']
+    columns = set()
+    for fn in migrations:
+        for call in ast.walk(fn):
+            if (isinstance(call, ast.Call) and ast.unparse(call.func) == 'cursor.execute'
+                    and call.args and isinstance(call.args[0], ast.Constant)):
+                match = re.match(r'ALTER TABLE (\w+) ADD COLUMN (\w+) (\w+)', str(call.args[0].value))
+                if match:
+                    columns.add(match.groups())
+    models = ast.parse(read_text('app/models/documents.py'))
+    fields = {(cls.name, ast.unparse(stmt.targets[0])): ast.unparse(stmt.value)
+              for cls in models.body if isinstance(cls, ast.ClassDef)
+              for stmt in cls.body if isinstance(stmt, ast.Assign)}
+    return columns, fields
+
+
 def run_static_checks() -> list[tuple[str, bool, str]]:
     app_py = read_text("app/app.py")
     dispatch = read_text("app/services/sales_dispatch.py")
@@ -69,13 +114,14 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
 
     # SALES-STC-001: auto_migrate_database 含新字段迁移
-    migrate_section = app_py.split("def auto_migrate_database()")[1].split("\ndef ")[0] if "def auto_migrate_database()" in app_py else ""
+    columns, fields = _sales_schema()
     new_order_cols = ["salesperson_id", "project_no", "currency", "settlement_method",
                       "untaxed_amount", "tax_amount", "shipped_amount", "remaining_amount"]
     new_item_cols = ["tax_rate", "untaxed_price", "untaxed_amount", "tax_amount",
                      "tax_included_amount", "batch_no", "serial_no"]
-    missing_order = [c for c in new_order_cols if f"ADD COLUMN {c}" not in migrate_section.replace('"', '').replace("'", "")]
-    missing_item = [c for c in new_item_cols if f"ADD COLUMN {c}" not in migrate_section.replace('"', '').replace("'", "")]
+    migrated = {(table, name) for table, name, _ in columns}
+    missing_order = [c for c in new_order_cols if ('sales_order', c) not in migrated]
+    missing_item = [c for c in new_item_cols if ('sales_order_item', c) not in migrated]
     ok = not missing_order and not missing_item
     detail = ""
     if missing_order:
@@ -126,8 +172,9 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
         "build_sales_outbound_draft 含重复草稿防护与未发货数量计算"))
 
     # SALES-STC-007: 行级来源必须贯穿模型、迁移、下推和回写
-    has_source_column = "source_sales_order_item_id" in app_py
-    has_source_migration = "ALTER TABLE out_order_item ADD COLUMN source_sales_order_item_id" in app_py
+    has_source_column = fields.get(('OutOrderItem', 'source_sales_order_item_id')) == (
+        "db.Column(db.Integer, db.ForeignKey('sales_order_item.id'))")
+    has_source_migration = ('out_order_item', 'source_sales_order_item_id', 'INTEGER') in columns
     has_source_write = "source_sales_order_item_id=item.id" in dispatch
     has_source_sync = "outbound_item.source_sales_order_item_id" in dispatch
     ok = has_source_column and has_source_migration and has_source_write and has_source_sync
@@ -139,40 +186,32 @@ def run_static_checks() -> list[tuple[str, bool, str]]:
     results.append(static_check("SALES-STC-008", has_selection_api and has_selection_template,
         "销售出库选单页面、查询接口和生成接口存在"))
 
-    has_warehouse_migration = "ALTER TABLE sales_order ADD COLUMN warehouse_id INTEGER" in app_py
-    has_warehouse_fk = "warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouse.id'))" in app_py
+    has_warehouse_migration = ('sales_order', 'warehouse_id', 'INTEGER') in columns
+    has_warehouse_fk = fields.get(('SalesOrder', 'warehouse_id')) == (
+        "db.Column(db.Integer, db.ForeignKey('warehouse.id'))")
     has_warehouse_validation = "def validate_sales_warehouse" in warehouse_validation and "请选择有效且启用的发货仓库" in warehouse_validation
     results.append(static_check("SALES-STC-009", has_warehouse_migration and has_warehouse_fk and has_warehouse_validation,
         "销售订单仓库外键、历史迁移和启用状态校验存在"))
 
-    has_selection_lock = "BEGIN IMMEDIATE" in app_py and "final pending-draft check" in app_py
-    results.append(static_check("SALES-STC-010", has_selection_lock,
-        "销售选单生成包含 SQLite 写锁和加锁后来源重读"))
-
-    # SALES-STC-004: 销售路由权限装饰器（扫描全部 /sales/* POST 路由）
-    # 修复任务 AI-SALES-F01-FIX-02：从仅检查 sales_order_add 扩展到全部 POST 写入路由
-    sales_post_route_pattern = re.compile(
-        r"(@app\.route\(['\"]/sales[^'\"]*['\"],\s*methods=\[(?:'|\")[^\]]*POST[^\]]*(?:'|\")\])\)"
-        r"(?:\s*\n(?:@[a-z_][^\n]*\n){0,5})\s*def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-        re.MULTILINE,
+    selections = [n for n in ast.walk(ast.parse(sales_routes))
+                  if isinstance(n, ast.FunctionDef) and n.name == 'create_sales_outbound_from_selection']
+    selection = ast.unparse(selections[0]) if len(selections) == 1 else ''
+    lock = selection.find("db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')")
+    reread = selection.find('source_items = query.options(')
+    check = selection.find('find_pending_sales_outbound_by_source_line(order)')
+    has_selection_lock = (
+        0 <= lock < selection.find('query.with_for_update()') < reread < check
+        and 'SalesOrderItem.id.in_(selected_qty_by_item_id.keys())' in selection[reread:check]
+        and 'db.session.rollback()' in selection[check:]
     )
-    sales_post_matches = list(sales_post_route_pattern.finditer(app_py))
-    sales_missing_role = []
-    for m in sales_post_matches:
-        decorator_block = m.group(0)
-        route_line = m.group(1)
-        func_name = m.group(2)
-        if "@require_role" not in decorator_block:
-            sales_missing_role.append(f"{func_name}({route_line})")
-    ok_stc004 = bool(sales_post_matches) and not sales_missing_role
-    detail_stc004 = ""
-    if not sales_post_matches:
-        detail_stc004 = " 未匹配到任何 /sales POST 路由（正则失效）"
-    elif sales_missing_role:
-        detail_stc004 = f" 缺少 @require_role: {sales_missing_role}"
-    results.append(static_check("SALES-STC-004", ok_stc004,
-        f"全部 /sales/* POST 路由使用 @require_role 权限装饰器"
-        f"（共 {len(sales_post_matches)} 个路由）" + detail_stc004))
+    results.append(static_check("SALES-STC-010", has_selection_lock,
+        "销售选单生成包含 SQLite 写锁和加锁后来源重读、草稿复查"))
+
+    # AI-SALES-F01-FIX-02: declaration checks are paired with the live URL map below.
+    rules = _sales_posts()
+    missing = [rule for rule, protected in rules.items() if not protected]
+    results.append(static_check("SALES-STC-004", bool(rules) and not missing,
+        f"全部 /sales POST 路由使用 @require_role（共 {len(rules)} 条，缺失 {missing}）"))
 
     # SALES-STC-011: 销售详情模板 POST fetch 调用必须携带 CSRF 头
     # 修复任务 AI-SALES-F01-FIX-02：审计报告 P0-3 要求增加 CSRF 头静态检查
@@ -296,7 +335,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
         else:
             from verify_db_guard import load_synthetic_test_app
         wms = load_synthetic_test_app()
-        app, db, initialize_database = wms.app, wms.db, wms.initialize_database
+        app, db = wms.app, wms.db
 
         if not app.testing or app.config['SQLALCHEMY_DATABASE_URI'] != 'sqlite:///:memory:':
             raise SystemExit('安全阻断：仅允许隔离内存库')
@@ -304,19 +343,23 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
         app.config["TESTING"] = True
 
         with app.app_context():
-            initialize_database()
-
-            # 创建测试数据
+            if str(db.engine.url) != 'sqlite:///:memory:':
+                raise RuntimeError('仅允许隔离内存库')
+            db.create_all()
             from app import (User, Customer, Material, Unit, Employee, Warehouse,
                              SalesOrder, SalesOrderItem, OutOrder)
-
-            admin = User.query.filter_by(username="admin").first()
-            if not admin:
-                raise RuntimeError("测试数据库缺少 admin 账号")
-
-            # 测试脚本只使用已有账号，不重置或生成任何密码。
-            viewer = User.query.filter_by(username="viewer_test").first()
-            db.session.commit()
+            from services.warehouse_stock_service import apply_stock_delta
+            actual = {rule.rule for rule in app.url_map.iter_rules()
+                      if 'POST' in rule.methods and (rule.rule == '/sales' or rule.rule.startswith('/sales/'))}
+            results.append(('SALES-RT-004A', bool(actual) and actual == set(_sales_posts()),
+                            f'核对实际销售写路由 {len(actual)} 条'))
+            admin = User(username='sales-fixture', role='admin', password_hash='unused', must_change_password=False)
+            viewer = User(username='viewer-fixture', role='viewer', password_hash='unused', must_change_password=False)
+            db.session.add_all([admin, viewer])
+            wms.set_system_setting('price_dimension_enabled', '1')
+            # The B001 field is part of the positive tax and batch assertion.
+            wms.set_system_setting('batch_management_enabled', '1')
+            db.session.flush()
 
             # 创建单位
             unit = Unit.query.filter_by(code="PCS").first()
@@ -344,7 +387,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             material = Material.query.filter_by(code="TEST-MAT-001").first()
             if not material:
                 material = Material(code="TEST-MAT-001", name="测试物料A",
-                                    spec="10x10", unit_id=unit.id, stock=1000,
+                                    spec="10x10", unit_id=unit.id, stock=0,
                                     price=100.0)
                 db.session.add(material)
                 db.session.flush()
@@ -352,21 +395,26 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             material2 = Material.query.filter_by(code="TEST-MAT-002").first()
             if not material2:
                 material2 = Material(code="TEST-MAT-002", name="测试物料B",
-                                     spec="20x20", unit_id=unit.id, stock=500,
+                                     spec="20x20", unit_id=unit.id, stock=0,
                                      price=200.0)
                 db.session.add(material2)
                 db.session.flush()
 
             warehouse = Warehouse.query.filter_by(code="TEST-WH-001").first()
             if not warehouse:
-                warehouse = Warehouse(code="TEST-WH-001", name="测试仓库", type="原料仓", status="active")
+                warehouse = Warehouse(code="TEST-WH-001", name="测试仓库", type="原料仓", status="active", is_default=True)
                 db.session.add(warehouse)
                 db.session.flush()
 
+            for product, amount in ((material, 1000), (material2, 500)):
+                seeded, reason = apply_stock_delta(product, amount, transaction_type='in',
+                                                   reference_type='sales_fixture', warehouse=warehouse)
+                if not seeded:
+                    raise RuntimeError(reason)
             db.session.commit()
-
-            # 保存 fixture ID 供 test_client 使用（避免 ORM 对象脱离 session）
             fixture_ids = {
+                'admin': admin.get_id(),
+                'viewer': viewer.get_id(),
                 "customer_id": customer.id,
                 "employee_id": employee.id,
                 "warehouse_id": warehouse.id,
@@ -375,14 +423,13 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
                 "material2_id": material2.id,
             }
 
-        with app.test_client() as c:
-            # 登录 admin
-            admin_password = "admin"
-            r = c.post("/login", data={"username": "admin", "password": admin_password})
-            if r.status_code not in (302, 200):
-                results.append(("SALES-RT-001", False, f"登录失败 HTTP {r.status_code}"))
-                return results
+        def client_for(role):
+            client = app.test_client()
+            with client.session_transaction() as session:
+                session.update(_user_id=fixture_ids[role], _fresh=True)
+            return client
 
+        with client_for('admin') as c:
             cid = fixture_ids["customer_id"]
             eid = fixture_ids["employee_id"]
 
@@ -407,23 +454,26 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             invalid_payload["order_no"] = f"QA-SALES-{os.getpid()}-INVALID-WAREHOUSE"
             invalid_payload["warehouse"] = "不存在的仓库"
             invalid_response = c.post("/sales/add", data=json.dumps(invalid_payload), content_type="application/json")
-            results.append(("SALES-RT-000", invalid_response.status_code == 400,
+            results.append(("SALES-RT-000", invalid_response.status_code == 400
+                and '发货仓库' in (invalid_response.get_json() or {}).get('msg', ''),
                 f"无效仓库拒绝 -> HTTP {invalid_response.status_code}"))
             invalid_outbound_response = c.post("/out_order/add", data=json.dumps({
                 "business_type": "销售出库",
                 "warehouse": "不存在的仓库",
                 "customer": "测试客户有限公司",
-                "items": [],
+                "items": [{"code": "TEST-MAT-001", "quantity": 1, "price": 100}],
             }), content_type="application/json")
-            results.append(("SALES-RT-000B", invalid_outbound_response.status_code == 400,
-                f"销售出库无效仓库拒绝 -> HTTP {invalid_outbound_response.status_code}"))
+            results.append(("SALES-RT-000B", invalid_outbound_response.status_code == 400
+                and '仓库' in (invalid_outbound_response.get_json() or {}).get('msg', ''),
+                f"销售出库无效仓库拒绝 -> HTTP {invalid_outbound_response.status_code} "
+                f"{(invalid_outbound_response.get_json() or {}).get('msg', '')}" ))
             r = c.post("/sales/add", data=json.dumps(order_payload),
                        content_type="application/json")
             resp = r.get_json(silent=True) or {}
             order_id = resp.get("id")
             ok = r.status_code == 200 and resp.get("status") == "success" and order_id
             results.append(("SALES-RT-001", ok,
-                f"创建销售订单 -> HTTP {r.status_code}, resp={resp.get('status')}"))
+                f"创建销售订单 -> HTTP {r.status_code}, resp={resp.get('status')}, {resp.get('msg', '')}"))
 
             if not ok:
                 return results  # 后续测试依赖订单创建
@@ -456,14 +506,14 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
                     f"批次={item1.batch_no}, total={total:.2f}"))
 
             # ---- SALES-RT-003: 确认销售订单 ----
-            r = c.post(f"/sales/{order_id}/confirm", content_type="application/json")
+            r = c.post(f"/sales/{order_id}/confirm", json={})
             resp = r.get_json(silent=True) or {}
             ok = r.status_code == 200 and resp.get("status") == "success"
             results.append(("SALES-RT-003", ok,
                 f"确认销售订单 -> HTTP {r.status_code}, resp={resp.get('status')}"))
 
             # ---- SALES-RT-004: 生成销售出库草稿 ----
-            r = c.post(f"/sales/{order_id}/create_outbound", content_type="application/json")
+            r = c.post(f"/sales/{order_id}/create_outbound", json={})
             resp = r.get_json(silent=True) or {}
             outbound_id = resp.get("id")
             ok = r.status_code == 200 and resp.get("status") == "success" and outbound_id
@@ -474,7 +524,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
                 return results
 
             # ---- SALES-RT-005: 重复生成出库草稿返回已存在 ----
-            r = c.post(f"/sales/{order_id}/create_outbound", content_type="application/json")
+            r = c.post(f"/sales/{order_id}/create_outbound", json={})
             resp = r.get_json(silent=True) or {}
             ok = r.status_code == 200 and resp.get("status") == "success" and resp.get("existing") == True
             results.append(("SALES-RT-005", ok,
@@ -482,7 +532,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
 
             # ---- SALES-RT-006: 完成出库单后回写已发货数量 ----
             # 需要先完成出库单（complete_out_order 需要 warehouse 角色或 admin）
-            r = c.post(f"/out_order/{outbound_id}/complete", content_type="application/json")
+            r = c.post(f"/out_order/{outbound_id}/complete", json={})
             resp = r.get_json(silent=True) or {}
             complete_ok = r.status_code == 200 and resp.get("status") == "success"
 
@@ -524,11 +574,12 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             duplicate_ok = bool(duplicate_order_id)
             duplicate_item_ids = []
             if duplicate_ok:
-                c.post(f"/sales/{duplicate_order_id}/confirm", content_type="application/json")
+                c.post(f"/sales/{duplicate_order_id}/confirm", json={})
                 with app.app_context():
                     duplicate_order = db.session.get(SalesOrder, duplicate_order_id)
                     duplicate_item_ids = [item.id for item in duplicate_order.items]
-                selectable_response = c.get(f"/api/sales_order/selectable?search=QA-SALES-{os.getpid()}-SAME-MATERIAL")
+                    generated_number = duplicate_order.order_no
+                selectable_response = c.get(f"/api/sales_order/selectable?search={generated_number}")
                 selectable_items = (selectable_response.get_json(silent=True) or {}).get("items", [])
                 r = c.post(
                     "/sales/create_outbound_from_selection",
@@ -560,9 +611,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
                 results.append(("SALES-RT-007C", duplicate_guard_ok,
                     f"并发/重复选单保护 -> HTTP {duplicate_selection_response.status_code}"))
 
-                # The test explicitly represents the warehouse user's confirmation
-                # after reviewing the anomaly warning.
-                r = c.post(f"/out_order/{duplicate_outbound_id}/complete?force=true", content_type="application/json")
+                r = c.post(f"/out_order/{duplicate_outbound_id}/complete", json={})
                 with app.app_context():
                     duplicate_order = db.session.get(SalesOrder, duplicate_order_id)
                     shipped_quantities = [float(item.shipped_quantity or 0) for item in duplicate_order.items]
@@ -580,14 +629,14 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             r = c.post("/sales/add", data=json.dumps(cancel_payload), content_type="application/json")
             cancel_order_id = (r.get_json(silent=True) or {}).get("id")
             if cancel_order_id:
-                c.post(f"/sales/{cancel_order_id}/confirm", content_type="application/json")
-                r = c.post(f"/sales/{cancel_order_id}/cancel", content_type="application/json")
+                c.post(f"/sales/{cancel_order_id}/confirm", json={})
+                r = c.post(f"/sales/{cancel_order_id}/cancel", json={})
                 resp = r.get_json(silent=True) or {}
                 with app.app_context():
                     order = db.session.get(SalesOrder, cancel_order_id)
                     ok = r.status_code == 200 and resp.get("status") == "success" and order.status == "cancelled"
                 results.append(("SALES-RT-008", ok,
-                    f"取消未发货订单 -> HTTP {r.status_code}, order_status={order.status}"))
+                    f"取消未发货订单 -> HTTP {r.status_code}, cancelled={ok}"))
             else:
                 results.append(("SALES-RT-008", False, "无法创建用于取消测试的订单"))
 
@@ -597,7 +646,7 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             r = c.post("/sales/add", data=json.dumps(delete_payload), content_type="application/json")
             delete_order_id = (r.get_json(silent=True) or {}).get("id")
             if delete_order_id:
-                r = c.post(f"/sales/{delete_order_id}/delete", content_type="application/json")
+                r = c.post(f"/sales/{delete_order_id}/delete", json={})
                 resp = r.get_json(silent=True) or {}
                 with app.app_context():
                     order = db.session.get(SalesOrder, delete_order_id)
@@ -669,35 +718,13 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             results.append(("SALES-RT-011", export_ok,
                 "Excel 导出" + ("全部成功" if export_ok else f" 失败:{export_detail}")))
 
-            ai_check = c.post(f"/api/ai/sales/{order_id}/draft_check", content_type="application/json")
+            ai_check = c.post(f"/api/ai/sales/{order_id}/draft_check", json={})
             ai_check_body = ai_check.get_json(silent=True) or {}
             ai_check_ok = ai_check.status_code == 200 and ai_check_body.get('status') == 'success' and ai_check_body.get('evidence', {}).get('needs_confirmation') is True
             results.append(("SALES-RT-011A", ai_check_ok,
                 f"AI销售草稿只读检查 -> HTTP {ai_check.status_code}"))
 
-            # ---- SALES-RT-012: 权限边界：无权限角色不能创建订单 ----
-            # 仅在环境中已有 viewer 测试账号时验证权限，不创建或设置密码。
-            if viewer:
-                c.get("/logout")
-                viewer_password = os.environ.get("WMS_TEST_VIEWER_PASSWORD", "")
-                r = c.post("/login", data={"username": "viewer_test", "password": viewer_password}) if viewer_password else None
-                viewer_login_ok = bool(r and r.status_code in (302, 200))
-                if viewer_login_ok:
-                    payload = dict(order_payload)
-                    payload["order_no"] = f"QA-SALES-{os.getpid()}-DENIED"
-                    r = c.post("/sales/add", data=json.dumps(payload), content_type="application/json")
-                    ok = r.status_code in (403, 302)
-                    results.append(("SALES-RT-012", ok,
-                        f"权限边界: viewer 创建订单 -> HTTP {r.status_code} (期望 403/302)"))
-                else:
-                    results.append(("SALES-RT-012", False, "已有 viewer 测试账号但未提供 WMS_TEST_VIEWER_PASSWORD"))
-            else:
-                results.append(("SALES-RT-012", True, "SKIP: 当前隔离测试库没有已有 viewer 账号，未创建账号或密码"))
-
             # ---- SALES-RT-013: 中文页面无乱码 ----
-            # 重新登录 admin 查看详情页中文
-            c.get("/logout")
-            c.post("/login", data={"username": "admin", "password": admin_password})
             r = c.get(f"/sales/{order_id}")
             body = r.get_data(as_text=True)
             # 检查关键中文标签是否正常显示（非乱码）
@@ -708,6 +735,20 @@ def run_runtime_tests() -> list[tuple[str, bool, str]]:
             ok = not garbled and not has_garble
             results.append(("SALES-RT-013", ok,
                 f"中文页面无乱码: 缺失={garbled}, 乱码模式={has_garble}"))
+
+        # SALES-RT-012: leave the admin context before checking a separate login.
+        # Flask-Login caches the actor on g while a test client preserves its request.
+        from flask_login import current_user
+        with app.app_context():
+            before = SalesOrder.query.count()
+        with client_for('viewer') as viewer_client:
+            denied = viewer_client.post('/sales/add', json=order_payload)
+            actor_ok = current_user.role == 'viewer' and current_user.get_id() == fixture_ids['viewer']
+        with app.app_context():
+            unchanged = SalesOrder.query.count() == before
+        ok = actor_ok and denied.status_code == 403 and unchanged
+        results.append(('SALES-RT-012', ok,
+                        f'只读用户身份匹配={actor_ok} HTTP {denied.status_code} 订单数未变={unchanged}'))
 
         return results
 

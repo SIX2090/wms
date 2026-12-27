@@ -1513,6 +1513,9 @@
 | BUG-2026-12-27-039 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-040 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-041 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-042 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-043 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-044 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-045 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-046 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |

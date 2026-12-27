@@ -166,7 +166,20 @@ def test_part_a_system_settings_price_dimension_and_shell_tab_contract():
 
     # AST 核查 SYSTEM_SETTING_GROUPS 中含 price_dimension_enabled，默认 '0'
     tree = ast.parse(app_py)
-    builder = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+    # BUG-2026-12-27-044: follow the actual entry assignment and ordered return.
+    stage = '_assemble_policy_setup'
+    assert any(isinstance(n, ast.ImportFrom) and n.module == 'assembly.policy_setup'
+               and any(a.name == stage and not a.asname for a in n.names) for n in tree.body)
+    mounted, = [n for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == stage]
+    policy = ast.parse((APP_DIR / 'assembly/policy_setup.py').read_bytes())
+    assert any(isinstance(n, ast.ImportFrom) and n.module == 'core.setting_catalog'
+               and any(a.name == 'build_setting_groups' and not a.asname for a in n.names) for n in policy.body)
+    factory, = [n for n in policy.body if isinstance(n, ast.FunctionDef) and n.name == stage]
+    assert isinstance(factory.body[-1], ast.Return)
+    assert ast.unparse(factory.body[-1].value) == ast.unparse(mounted.targets[0])
+    assert 'SYSTEM_SETTING_GROUPS' in [ast.unparse(v) for v in mounted.targets[0].elts]
+    builder = next(n.value for n in factory.body if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == 'SYSTEM_SETTING_GROUPS' for t in n.targets))
     assert isinstance(builder, ast.Call) and builder.func.id == 'build_setting_groups'
     catalog = ast.parse((APP_DIR / 'core/setting_catalog.py').read_text(encoding='utf-8'))
