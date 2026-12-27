@@ -199,6 +199,7 @@ def validate_document_json_input():
         if schema is AdjustmentSaveInput:
             return jsonify(status='error', msg='调整单参数格式不正确，请检查文本、编号和明细数量'), 400
         field = '请求内容'
+        line = {}
         if hasattr(error, 'errors'):
             detail = error.errors(include_input=False)[0]
             location = detail['loc']
@@ -206,10 +207,13 @@ def validate_document_json_input():
                 field = STOCK_FIELD_LABELS.get(location[-1], '请求内容')
                 if len(location) > 1 and location[0] == 'items' and isinstance(location[1], int):
                     field = f'第{location[1]+1}行{field}'
+                    if request.endpoint == 'add_out_order' and location[-1] in ('code', 'material_code', 'quantity', 'price'):
+                        line = {'line_number': location[1] + 1,
+                                'field': 'code' if location[-1] == 'material_code' else location[-1]}
                 if location[-1] == 'actual_stock' and detail['type'] == 'greater_than_equal':
                     return jsonify(status='error', code='INVALID_DOCUMENT_INPUT', msg=f'{field}不能为负数'), 400
         return jsonify(status='error', code='INVALID_DOCUMENT_INPUT',
-                       msg=f'字段 {field} 格式或长度不正确，请检查后重试'), 400
+                       msg=f'字段 {field} 格式或长度不正确，请检查后重试', **line), 400
     return None
 
 

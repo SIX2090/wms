@@ -1365,16 +1365,19 @@ def register_out_order_routes(app):
             # P1-7 采购退货出库：收集本单关联到的来源采购入库单（用于单头聚合与开关联动）
             source_in_order_ids = set()
 
-            for submitted_item in submitted_items:
+            def line_error(number, field, msg):
+                db.session.rollback()
+                return jsonify(status='error', msg=f'第 {number} 行 {msg}',
+                               line_number=number, field=field), 400
+
+            for line_number, submitted_item in enumerate(submitted_items, 1):
                 material_code = (submitted_item.get('code') or submitted_item.get('material_code') or '').strip()
                 material = Material.query.filter_by(code=material_code).first()
                 if not material:
-                    db.session.rollback()
-                    return api_error(f'物料 {material_code} 不存在')
+                    return line_error(line_number, 'code', f'物料 {material_code} 不存在，请重新选择物料')
 
                 if material.status == 'inactive' and not existing_material_counts[material.id]:
-                    db.session.rollback()
-                    return api_error(f'物料 {material_code} 已停用，不能用于新单据')
+                    return line_error(line_number, 'code', f'物料 {material_code} 已停用，不能用于新单据，请重新选择物料')
                 if material.status == 'inactive':
                     existing_material_counts[material.id] -= 1
 
@@ -1384,8 +1387,7 @@ def register_out_order_routes(app):
                     if 'original_quantity' in submitted_item:
                         check_device_quantity(material, submitted_item['original_quantity'])
                 except ValueError as error:
-                    db.session.rollback()
-                    return api_error(f'{material.code}：{error}')
+                    return line_error(line_number, 'quantity', f'{material.code}：{error}')
 
                 # SALES-AUDIT-005：优先用前端回传的来源，其次按 material_id 恢复
                 candidates = source_item_by_material.get(material.id, set())
@@ -1441,13 +1443,11 @@ def register_out_order_routes(app):
                         quantity = sales_entry_quantity(quantity, source.quantity, source.shipped_quantity,
                                                         original.quantity if original else None)
                     except ValueError as error:
-                        db.session.rollback()
-                        return api_error(str(error))
+                        return line_error(line_number, 'quantity', str(error))
                 else:
                     quantity = stock_edit_quantity(original, quantity, round_to_2_decimals(quantity))
                 if quantity <= 0:
-                    db.session.rollback()
-                    return api_error(f'物料 {material_code} 的数量必须大于0')
+                    return line_error(line_number, 'quantity', f'物料 {material_code} 的数量必须大于0')
 
                 raw_price = submitted_item.get('price')
                 if business_type == '销售出库' and not sales_quantity_only and 'out_order_item_id' in submitted_item:
@@ -1473,11 +1473,9 @@ def register_out_order_routes(app):
                     try:
                         parsed_price = float(raw_price)
                     except (TypeError, ValueError):
-                        db.session.rollback()
-                        return api_error(f'物料 {material_code} 的单价格式不正确')
+                        return line_error(line_number, 'price', f'物料 {material_code} 的单价格式不正确')
                     if not math.isfinite(parsed_price) or parsed_price < 0:
-                        db.session.rollback()
-                        return api_error(f'物料 {material_code} 的单价不能小于0')
+                        return line_error(line_number, 'price', f'物料 {material_code} 的单价不能小于0')
                     price = round_to_2_decimals(parsed_price)
                 # P1-7 / D-01 采购退货出库：来源采购入库行校验（表头来源单/来源行/物料一致与可退量）。
                 source_in_order_item_id = None

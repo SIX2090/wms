@@ -683,6 +683,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     }
 
     const items = [];
+    const submittedRows = [];
     let emptyQtyCount = 0;
     let firstInvalidQuantity = null;
     let largeQtyCount = 0;
@@ -728,6 +729,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             largeQtyCount++;
         }
 
+        submittedRows.push(row);
         items.push({ code, quantity: qty, ...WMS.originalQuantity?.(row.querySelector('.material-qty')),
             ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0, line_id: Number(row.dataset.outOrderItemId) || null}),
             ...(isSaleOrder && row.dataset.salesSourceId ? {source_sales_order_item_id: row.dataset.salesSourceId} : {}), contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim(), ...(isPurchaseReturn && row.querySelector('.line-source-in-item-id')?.value ? { source_in_order_item_id: row.querySelector('.line-source-in-item-id').value } : {}) });
@@ -853,7 +855,25 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
                 if (!error.status || error.status >= 500 || error.status === 408) {
                     showDocumentSaveUncertain('/out_order', data);
                 } else {
-                    showToast(error.message || '保存失败', 'danger');
+                    // 请求只含非空明细。按本次提交的行对象定位，不能用料号反查同料多行。
+                    const detail = error.data;
+                    let message = error.message || '保存失败';
+                    if (Number.isInteger(detail?.line_number)) {
+                        const offset = detail.line_number - 1;
+                        const row = submittedRows[offset];
+                        const selector = {code: '.material-code', quantity: '.material-qty', price: '.material-price'}[detail.field];
+                        const target = typeof selector === 'string' && row?.querySelector(selector);
+                        if (target?.isConnected && row.querySelector('.material-code').value.trim() === items[offset].code &&
+                            (detail.field === 'code' || Number(target.value) === items[offset][detail.field])) {
+                            const line = row.querySelector('.row-num')?.textContent.trim();
+                            if (line) message = message.replace(/第\s*\d+\s*行/, '第 ' + line + ' 行');
+                            target.scrollIntoView({block: 'center', inline: 'nearest'});
+                            target.focus();
+                        } else {
+                            message = '提交后明细已变化，请核对后再保存。' + message;
+                        }
+                    }
+                    showToast(message, 'danger');
                 }
             }
         })
