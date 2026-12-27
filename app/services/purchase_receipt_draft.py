@@ -115,7 +115,7 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
     if _web_command_receipt:
         from services.web_document_idempotency import stage_document_response
         stage_document_response({
-            'status': 'success', 'msg': '采购入库单生成成功',
+            'status': 'success', 'msg': '已生成采购入库草稿，尚未入库，请核对后办理。',
             'id': in_order.id, 'order_no': in_order.order_no,
             'redirect_url': url_for('in_order_detail', id=in_order.id),
         })

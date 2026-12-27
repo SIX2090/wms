@@ -2244,8 +2244,8 @@ function showPurchaseOrderSelectModal() {
         <div style="background:#fff;border-radius:6px;width:1260px;max-width:98vw;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,0.18);">
             <div style="padding:14px 16px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                 <div>
-                    <h5 style="margin:0;font-size:16px;font-weight:600;color:#111827;">选采购单生成入库单</h5>
-                    <div style="margin-top:4px;font-size:12px;color:#6b7280;">仅列出还能建入库单的明细。草稿占用可点单号查看。</div>
+                    <h5 style="margin:0;font-size:16px;font-weight:600;color:#111827;">从采购单带入明细</h5>
+                    <div style="margin-top:4px;font-size:12px;color:#6b7280;">只带入明细，核对并保存后办理入库。仅列出可入库的明细，草稿占用可点单号查看。</div>
                 </div>
                 <button type="button" class="btn btn-sm btn-outline-secondary" data-order-click="cancel-purchase">关闭</button>
             </div>
@@ -2330,7 +2330,7 @@ function loadPurchaseOrderSelectable() {
 
     body.innerHTML = '<tr><td colspan="15" class="text-center text-muted" style="padding:24px;">正在加载...</td></tr>';
     if (hint) {
-        hint.textContent = supplierId ? '已按当前供应商过滤' : '未选供应商时可跨供应商查询，但生成入库单只能选择同一供应商';
+        hint.textContent = supplierId ? '已按当前供应商过滤' : '可跨供应商查询，只能带入同一供应商的明细';
     }
 
     purchaseOrderSelectableMap.clear();

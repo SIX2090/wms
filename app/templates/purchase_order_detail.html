@@ -190,12 +190,13 @@
                 <input id="inRemark" class="form-control form-control-sm" value="由采购单 {{ order.order_no }} 下推生成">
             </div>
             <div class="col-md-2">
-                <button class="btn btn-primary btn-sm w-100" onclick="createInOrder({{ order.id }})">
-                    <i class="bi bi-arrow-right-square"></i> 生成入库单
+                <button class="btn btn-primary btn-sm w-100" aria-describedby="receiveDraftNotice" onclick="createInOrder({{ order.id }})">
+                    <i class="bi bi-arrow-right-square"></i> 生成入库草稿
                 </button>
             </div>
             <div class="col-md-12">
                 <span id="receiveSelectionSummary" class="small text-muted">已选 0 行</span>
+                <span id="receiveDraftNotice" class="small ms-2">生成草稿不增加库存，请核对实收数量后办理入库。</span>
             </div>
         </div>
     </div>
@@ -315,12 +316,12 @@ function createInOrder(id) {
         return;
     }
     return WMS.withActionLock('poCreateInOrder:' + id, null, function() {
-        return showConfirm('确认由此采购单生成采购入库单？', { title: '生成采购入库单' }).then(function(confirmed) {
+        return showConfirm('确认生成采购入库草稿？草稿会占用可下推数量，办理入库后才增加库存。', { title: '生成采购入库草稿' }).then(function(confirmed) {
             if (!confirmed) return;
             return WMS.api.postRaw(`/purchase_order/${id}/create_in_order`, { warehouse: warehouse, remark: remark, items: items })
             .then(data => {
                 if (data && data.status === 'success') {
-                    showToast(data.msg || '采购入库单生成成功', 'success');
+                    showToast(data.msg || '已生成采购入库草稿，尚未入库', 'success');
                     (globalThis.WmsSheet?.timeout || setTimeout)(function() {
                         window.location.href = data.redirect_url || ('/in_order/' + data.id);
                     }, 500);
