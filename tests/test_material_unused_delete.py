@@ -275,3 +275,46 @@ def test_batch_limit_and_malformed_json_never_delete(cleanup_case):
     assert client.post('/material/delete', json={'admin_password': 'fixture-only', 'ids': [ids[0]] * 1001}).status_code == 400
     assert client.post('/material/delete', data='{', content_type='application/json').status_code == 400
     assert all(db.session.get(Material, mid) is not None for mid in ids)
+
+
+def test_failed_savepoint_rollback_must_not_commit_partial_cleanup(cleanup_case):
+    """A failed DELETE must not discard auxiliary rows when SQLite denies ROLLBACK TO."""
+    import sqlite3
+    from app import db, Material, LocationInventory, OperationAudit
+
+    client, ids = cleanup_case
+    db.session.add(LocationInventory(material_id=ids[1], location='空辅助行', quantity=0))
+    db.session.execute(db.text("""
+        CREATE TRIGGER reject_second_delete BEFORE DELETE ON material
+        WHEN OLD.code='CLEAN-1' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END
+    """))
+    db.session.commit()
+    denied = []
+
+    def refuse_rollback(action, operation, name, database, caller):
+        if action == sqlite3.SQLITE_SAVEPOINT and operation == 'ROLLBACK':
+            denied.append(name)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn = db.session.connection().connection.driver_connection
+    conn.set_authorizer(refuse_rollback)
+    try:
+        result = client.post('/material/delete', json={'admin_password': 'fixture-only', 'ids': ids[:3]})
+    finally:
+        conn.set_authorizer(None)
+    db.session.remove()
+    assert len(denied) == 1
+    kept = [mid for mid in ids if db.session.get(Material, mid) is not None]
+    auxiliary = LocationInventory.query.filter_by(material_id=ids[1]).count()
+    assert result.status_code == 503, (kept, auxiliary, result.json)
+    assert '本次未删除' in result.json['msg']
+    assert kept == ids and auxiliary == 1
+    assert not OperationAudit.query.filter_by(operation='delete_material').count()
+    db.session.execute(db.text('DROP TRIGGER reject_second_delete'))
+    db.session.commit()
+    retry = client.post('/material/delete', json={'admin_password': 'fixture-only', 'ids': ids[:3]})
+    assert retry.status_code == 200 and retry.json['data']['deleted_count'] == 3
+    db.session.remove()
+    assert [mid for mid in ids if db.session.get(Material, mid)] == ids[3:]
+    assert not LocationInventory.query.filter_by(material_id=ids[1]).count()

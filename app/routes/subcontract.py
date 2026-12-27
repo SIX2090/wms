@@ -34,6 +34,7 @@ from services.subcontract_completion import (
     post_subcontract_issue_in_transaction, post_subcontract_receive_in_transaction,
 )
 from services.import_validation import InactiveMaterialImportError
+from services.subcontract_header import resolve_subcontract_supplier
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
@@ -1235,6 +1236,11 @@ def register_subcontract_routes(app):
             order, locked = _acquire_order_write_lock(SubcontractOrder, id, 'pending')
             if not locked:
                 return api_error('单据状态已变化或正在操作，请刷新后重试')
+            supplier_id, error = resolve_subcontract_supplier(data.get('supplier_id'))
+            if error:
+                return api_error(error, 400)
+            if supplier_id is not None:
+                order.supplier_id = supplier_id
             if 'warehouse_id' in data or 'warehouse' in data:
                 warehouse, error = validate_inventory_warehouse(data.get('warehouse') or '', data.get('warehouse_id'))
                 if error or warehouse is None:
@@ -1259,13 +1265,6 @@ def register_subcontract_routes(app):
                 order.phone = (data.get('phone') or '').strip() or None
             if 'remark' in data:
                 order.remark = (data.get('remark') or '').strip() or None
-            if 'supplier_id' in data and data.get('supplier_id'):
-                try:
-                    supplier_id = int(data.get('supplier_id'))
-                    if Supplier.query.get(supplier_id):
-                        order.supplier_id = supplier_id
-                except (TypeError, ValueError):
-                    pass
             db.session.commit()
             log_operation('编辑委外单', f'委外单：{order.order_no}', 'subcontract', id)
             return jsonify({'status': 'success', 'msg': '保存成功'})

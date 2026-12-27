@@ -79,18 +79,22 @@ def delete_unused_materials(ids):
             snapshot = {column.name: (getattr(material, column.name).isoformat()
                         if hasattr(getattr(material, column.name), 'isoformat')
                         else getattr(material, column.name)) for column in Material.__table__.columns}
+            savepoint = db.session.begin_nested()
             try:
-                with db.session.begin_nested():
-                    LocationInventory.query.filter_by(material_id=material_id).delete(synchronize_session=False)
-                    # Core DELETE avoids loading optional AI ORM backrefs in old databases.
-                    db.session.execute(text('DELETE FROM material WHERE id = :material_id'),
-                                       {'material_id': material_id})
-                    db.session.expunge(material)
+                LocationInventory.query.filter_by(material_id=material_id).delete(synchronize_session=False)
+                # Core DELETE avoids loading optional AI ORM backrefs in old databases.
+                db.session.execute(text('DELETE FROM material WHERE id = :material_id'),
+                                   {'material_id': material_id})
+                db.session.expunge(material)
+            except Exception:
+                # Only report retention after the auxiliary rows have been restored.
+                # A failed rollback must reach the route's whole-batch rollback.
+                savepoint.rollback()
+                item.update(status='failed', reason='删除失败，已保留，请稍后重试')
+            else:
+                savepoint.commit()
                 snapshots.append(snapshot)
                 item.update(status='deleted', reason='未使用，已删除')
-            except Exception:
-                # The savepoint restores this item's auxiliary rows without rolling back earlier successes.
-                item.update(status='failed', reason='删除失败，已保留，请稍后重试')
         items.append(item)
     db.session.commit()
     return {

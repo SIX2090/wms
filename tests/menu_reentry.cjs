@@ -167,6 +167,20 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await repeat('legacy',opening+'/list',{alias:true});
                 await repeat('again',opening);
             });
+            // Return through the real creation link after switching away. A
+            // locator action after returning would hide a lost keyboard focus.
+            await run('return-remark',async()=>{
+                await start();
+                await menu(page,opening);
+                await ready('/opening_stock/add');
+                const remark=frame.locator('#headerRemark');
+                await remark.fill('AB');
+                await page.keyboard.press('End');
+                await repeat('return-remark',opening,{otherTab:true,focus:true});
+                await page.keyboard.type('C');
+                assert.equal(await remark.inputValue(),'ABC');
+                report('continued-remark','ABC');
+            });
             await run('typed',async()=>{
                 await start();
                 await open('/opening_stock/add');
