@@ -30,6 +30,7 @@ from services.mrp_engine import (
     validate_mrp_push_items,
 )
 from utils import require_role
+from services.sqlite_tx_guard import prepare_and_lock_mrp_wo_plans, warehouse_matches_target
 from services.work_order_service import work_order_status_label
 from services.web_document_idempotency import (
     stage_document_response,
@@ -618,7 +619,7 @@ def register_mrp_routes(app):
                 .all()
             )
             for sc in open_scs:
-                if target_wh is not None and (sc.warehouse or '').strip() != target_wh.name:
+                if not warehouse_matches_target(sc.warehouse, target_wh):
                     continue
                 for mid, (planned, received) in subcontract_receipt_balances(sc).items():
                     rem_sc = max(0.0, float(planned - received))
@@ -1068,17 +1069,16 @@ def register_mrp_routes(app):
         created = []
         meta_obj = run.source_ids_json
         try:
-            for row in normalized:
-                mrp_it = items_map[row['item_id']]
-                mat = mrp_it.material
-                plans = allocate_mrp_work_order_push(
-                    mrp_it.source_breakdown_json, float(mrp_it.pushed_qty or 0), float(row['quantity']),
-                    default_bom_by_code.get((mat.code or '').strip()), by_sales_line=True,
-                )
+            planned_batches, locked_sales = prepare_and_lock_mrp_wo_plans(
+                normalized, items_map, default_bom_by_code,
+                allocate_fn=allocate_mrp_work_order_push,
+                lock_sales_fn=lambda sid: _acquire_order_write_lock(SalesOrder, sid, 'confirmed'),
+            )
+            for row, mrp_it, mat, plans in planned_batches:
                 for (bom_id, sales_id, sales_line_id), quantity in plans:
                     if sales_line_id:
-                        sale, locked = _acquire_order_write_lock(SalesOrder, sales_id, 'confirmed')
-                        if not locked or sale.shipment_status in ('shipped', 'closed'):
+                        sale = locked_sales.get(sales_id)
+                        if not sale or sale.shipment_status in ('shipped', 'closed'):
                             raise ValueError('来源销售订单已变化，请重新核对')
                         line = db.session.get(SalesOrderItem, sales_line_id, populate_existing=True)
                         if not line or line.sales_order_id != sales_id or line.material_id != mat.id:

@@ -185,8 +185,10 @@ def register_sales_equipment_routes(app):
                           409, url=url_for('out_order_detail', id=pending.id))
         if pending:
             pending, locked = _acquire_order_write_lock(OutOrder, pending.id, 'pending')
-            if not locked:
-                return _error('出库草稿已变化，请刷新后重试', 409)
+            order = db.session.get(SalesOrder, id, populate_existing=True)
+            if not locked or not order or order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
+                db.session.rollback()
+                return _error('出库草稿或销售订单已变化，请刷新后重试', 409)
         try:
             selected = save_sales_equipment(order, payload.devices, for_shipment=True,
                                             draft_id=pending.id if pending else None)

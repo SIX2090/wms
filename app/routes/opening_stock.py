@@ -785,14 +785,8 @@ def register_opening_stock_routes(app):
         """
         from sqlalchemy.exc import OperationalError
         try:
-            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
-            if _dialect is not None and _dialect.name == 'sqlite':
-                db.session.rollback()
-                conn = db.session.connection()
-                driver = getattr(conn.connection, 'driver_connection', conn.connection)
-                if not getattr(driver, 'in_transaction', False):
-                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            from services.sqlite_tx_guard import ensure_sqlite_write_lock
+            ensure_sqlite_write_lock(db)
             doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
         except OperationalError:
             db.session.rollback()
@@ -864,14 +858,8 @@ def register_opening_stock_routes(app):
 
         from sqlalchemy.exc import OperationalError
         try:
-            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
-            if _dialect is not None and _dialect.name == 'sqlite':
-                db.session.rollback()
-                conn = db.session.connection()
-                driver = getattr(conn.connection, 'driver_connection', conn.connection)
-                if not getattr(driver, 'in_transaction', False):
-                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            from services.sqlite_tx_guard import ensure_sqlite_write_lock
+            ensure_sqlite_write_lock(db)
             doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
         except OperationalError:
             db.session.rollback()
@@ -1086,14 +1074,8 @@ def register_opening_stock_routes(app):
 
         from sqlalchemy.exc import OperationalError
         try:
-            # AUD-013：SQLite 删单前显式 rollback + BEGIN IMMEDIATE，防 DEFERRED 读事务升级死锁 500
-            _dialect = getattr(getattr(db, 'engine', None), 'dialect', None)
-            if _dialect is not None and _dialect.name == 'sqlite':
-                db.session.rollback()
-                conn = db.session.connection()
-                driver = getattr(conn.connection, 'driver_connection', conn.connection)
-                if not getattr(driver, 'in_transaction', False):
-                    conn.exec_driver_sql('BEGIN IMMEDIATE')
+            from services.sqlite_tx_guard import ensure_sqlite_write_lock
+            ensure_sqlite_write_lock(db)
             doc = OpeningStockDoc.query.filter_by(id=id).with_for_update().first()
         except OperationalError:
             db.session.rollback()

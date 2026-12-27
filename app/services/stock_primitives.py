@@ -1026,12 +1026,8 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
         eager_loads = [eager_load]
     try:
         if db.engine.dialect.name == 'sqlite':
-            # Only skip BEGIN IMMEDIATE when the active session already owns a write transaction.
-            native_state = db.session().info.get('native_request')
-            native_owns_tx = bool(native_state and native_state.get('atomic'))
-            if not (native_owns_tx or (has_request_context() and (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)))):
-                db.session.rollback()
-                db.session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            from services.sqlite_tx_guard import ensure_sqlite_write_lock
+            ensure_sqlite_write_lock(db)
             order = (db.session.get(model_cls, record_id, options=eager_loads, populate_existing=True)
                      if eager_loads else db.session.get(model_cls, record_id, populate_existing=True))
         else:

@@ -31,6 +31,7 @@ from services.work_order_service import (
     work_order_status_label,
 )
 from utils import require_role
+from services.device_quantities import device_quantity_error
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
@@ -1175,11 +1176,12 @@ def register_work_order_routes(app):
 
         if wo.source_sales_order_item_id:
             sale, linked = _acquire_order_write_lock(SalesOrder, wo.source_sales_order_id, 'confirmed')
-            line = db.session.get(SalesOrderItem, wo.source_sales_order_item_id, populate_existing=True)
-            if (not linked or not line or sale.shipment_status in ('shipped', 'closed')
+            wo = db.session.get(WorkOrder, id, populate_existing=True)
+            line = db.session.get(SalesOrderItem, wo.source_sales_order_item_id, populate_existing=True) if wo else None
+            if (not wo or wo.status != 'draft' or not linked or not line or sale.shipment_status in ('shipped', 'closed')
                     or line.sales_order_id != sale.id or line.material_id != wo.material_id):
                 db.session.rollback()
-                return api_error('来源销售单已变化，不能下达，请核对来源行', 409)
+                return api_error('来源销售单或工单状态已变化，不能下达，请核对来源行', 409)
             assigned = sum((x.completed_quantity if x.status == 'closed' else x.planned_quantity) or 0
                            for x in WorkOrder.query.filter_by(source_sales_order_item_id=line.id))
             if assigned > line.quantity + 1e-6:
@@ -1710,15 +1712,12 @@ def register_work_order_routes(app):
                 return api_error('领料数量必须大于 0', 400)
             merged_lines[mid] = round_to_2_decimals(merged_lines.get(mid, 0.0) + qty)
 
-        mat_objs = {}
+        mat_objs, raw_qty_by_mid = {}, {it.material_id: it.quantity for it in (req_payload.items or ())}
         for mid in merged_lines:
             mat = db.session.get(Material, mid)
-            if not mat:
-                db.session.rollback()
-                return api_error(f'物料 {mid} 不存在', 400)
-            if mat.status != 'active':
-                db.session.rollback()
-                return api_error(f'物料 {mat.code} 已停用，不能新建领料单', 400)
+            dev_err = device_quantity_error(mat, raw_qty_by_mid.get(mid, merged_lines[mid])) if mat else None
+            if not mat or mat.status != 'active' or dev_err:
+                db.session.rollback(); return api_error(dev_err or (f'物料 {mid} 不存在' if not mat else f'物料 {mat.code} 已停用，不能新建领料单'), 400)
             mat_objs[mid] = mat
 
         final_kind = 'supplement' if (is_over_issue or req_kind == 'supplement') else 'standard'
@@ -1906,11 +1905,12 @@ def register_work_order_routes(app):
             db.session.add(in_order)
             db.session.flush()
             total_amount = 0.0
+            raw_ret_by_mid = {row.material_id: row.quantity for row in (req_payload.items or ())}
             for mid, qty in draft_lines.items():
                 mat = db.session.get(Material, mid)
-                if not mat:
-                    db.session.rollback()
-                    return api_error(f'物料 {mid} 不存在', 400)
+                dev_err = device_quantity_error(mat, raw_ret_by_mid.get(mid, qty)) if mat else None
+                if not mat or dev_err:
+                    db.session.rollback(); return api_error(dev_err or f'物料 {mid} 不存在', 400)
                 price = round_to_2_decimals(float(getattr(mat, 'price', 0) or 0))
                 amount = round_money_product(qty, price)
                 total_amount = round_to_2_decimals(total_amount + amount)
