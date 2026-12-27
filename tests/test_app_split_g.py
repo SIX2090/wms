@@ -7,6 +7,7 @@ import app as w
 
 def test_entry_default_owners():
     from core import settings, setting_secrets
+    from services.outbound_qr_confirm import OUTBOUND_QR_SETTING_DEFINITIONS, OUTBOUND_QR_SETTING_GROUP_KEY
     from services import master_defaults, print_layout_defaults, print_template_defaults, report_paging
     from ai import knowledge_store
     from ai.analysis import replenishment_answers
@@ -14,9 +15,17 @@ def test_entry_default_owners():
     from ai.ops import agent_run_store, retention_store
 
     assert w.SYSTEM_SETTING_DEFINITIONS is settings.SYSTEM_SETTING_DEFINITIONS
+    qr_keys = []
     for group in w.SYSTEM_SETTING_GROUPS:
         for item in group['settings']:
-            assert w.SYSTEM_SETTING_DEFINITIONS[item['key']] is item
+            if group['key'] == OUTBOUND_QR_SETTING_GROUP_KEY:
+                # 扫码设置在基础字典之后独立注册，两个容器各持有一份副本。
+                registered = w.SYSTEM_SETTING_DEFINITIONS[item['key']]
+                assert registered == item and registered is not item
+                qr_keys.append(item['key'])
+            else:
+                assert w.SYSTEM_SETTING_DEFINITIONS[item['key']] is item
+    assert qr_keys == [setting['key'] for setting in OUTBOUND_QR_SETTING_DEFINITIONS]
     assert w.SecretEncryptionError is setting_secrets.SecretEncryptionError
     assert w.DEFAULT_WAREHOUSES is master_defaults.DEFAULT_WAREHOUSES
     assert [row['code'] for row in w.DEFAULT_WAREHOUSES] == ['WH001', 'WH002', 'WH003']
