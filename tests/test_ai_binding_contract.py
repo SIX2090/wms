@@ -207,6 +207,7 @@ def test_shared_read_dependencies_are_one_way():
     """WMS-AI-THINK-001-FIX-REPORTS. Include function-local imports in both old cycles."""
     from ai import business_reads, read_queries, read_scope
     from services import print_report_values, report_filters, report_print_preview
+    from services import report_payload, warehouse_monthly_report
 
     for name in ('_attributes', '_canonical_spec', '_mark_live_read', '_movement_materials',
                  '_named_materials', '_number', '_warehouse', 'is_purchase_arrival_query'):
@@ -214,8 +215,12 @@ def test_shared_read_dependencies_are_one_way():
         assert getattr(business_reads, name) is getattr(read_queries, name) is shared
     assert report_filters.visible_report_data is print_report_values.visible_report_data
     assert report_print_preview.visible_report_data is print_report_values.visible_report_data
+    assert report_payload.visible_report_data is print_report_values.visible_report_data
+    assert warehouse_monthly_report.visible_report_data is print_report_values.visible_report_data
 
     forbidden = {
+        report_payload: {'services.report_print_preview', 'doc_print_excel'},
+        warehouse_monthly_report: {'services.report_print_preview', 'doc_print_excel'},
         business_reads: {'ai.read_queries'},
         read_scope: {'ai.read_queries', 'ai.business_reads'},
         report_filters: {'services.report_print_preview', 'doc_print_excel'},

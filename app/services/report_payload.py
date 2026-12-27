@@ -1,6 +1,7 @@
 """报表查询的 SQL 分页、内存分页和关价响应协议。"""
 from flask import g
 
+from services.print_report_values import visible_report_data
 from services.report_catalog import _get_report_definition
 from services.report_filters import _paginate_rows, sort_report_rows
 from services.report_request import _NEW_REPORT_TYPES, _OUT_DETAIL_REPORT_TYPES
@@ -25,7 +26,6 @@ def _build_report_payload(report_type, filters, *, report_builders, sql_builders
     if sql_builder is not None:
         columns, rows, summary, total = sql_builder(filters)
         if price_aggregate and not filters.get('include_prices', True):
-            from services.report_print_preview import visible_report_data
             columns, rows = visible_report_data(columns, rows, include_prices=False)
             _, (summary,) = visible_report_data([], [summary], include_prices=False)
         truncated = bool(filters['export'] == 'excel' and total > len(rows))

@@ -10,6 +10,7 @@ from sqlalchemy.orm import joinedload
 from db import db
 from models import AfterSaleOutOrderItem, InOrderItem, Material, OutOrderItem, StockTransaction, Warehouse
 from services.ledger_references import _ledger_document_date_map
+from services.print_report_values import visible_report_data
 from services.report_filters import _material_filter_clause, _supplier_filter_clause, _safe_float, _warehouse_scoped_txn_condition
 from services.report_material_category import report_material_scope
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, resolve_inventory_warehouse_id
@@ -294,7 +295,6 @@ def _monthly_txn_price_map(transactions):
 
 
 def _build_warehouse_monthly_report(filters):
-    from services.report_print_preview import visible_report_data
     columns, rows, summary = build_warehouse_monthly_report(filters)
     if not filters.get('include_prices', True):
         columns, rows = visible_report_data(columns, rows, include_prices=False)
