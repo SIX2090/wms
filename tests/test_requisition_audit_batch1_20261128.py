@@ -144,7 +144,11 @@ def test_p0_4_import_out_order_and_detail_excel_upload_ast():
     assert imp_body.index("'合同编号' in h") < imp_body.index("'物料编码' in h or '编码' in h")
     assert imp_body.index("'工程名称' in h") < imp_body.index("'物料名称' in h or '名称' in h")
     assert "Department.status.in_(('active', '启用'))" in imp_body
-    assert "出库日期格式不正确" in imp_body
+    _, date_guard = _get_func(ROOT / "app" / "services" / "import_rows.py", "_inventory_import_dates")
+    assert "dates, date_errors = _inventory_import_dates(" in imp_body
+    assert "col_map, '出库日期')" in imp_body and "skip_details.append(date_errors[row_idx])" in imp_body
+    assert "day = parse_import_date(value)" in date_guard and "except ValueError:" in date_guard
+    assert "第{line}行：{label}格式不正确" in date_guard
     assert "datetime.now().date()" in imp_body
     assert "resolve_item_contract(" in imp_body
     assert "contract_no=get_val('contract_no') or None" in imp_body

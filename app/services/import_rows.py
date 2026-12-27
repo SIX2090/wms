@@ -7,6 +7,7 @@ from flask import jsonify, send_file
 
 from db import db
 from models import Customer, Material, Supplier, Unit
+from services.import_headers import is_document_date_header, parse_import_date
 from services.import_validation import InactiveMaterialImportError
 from services.material_lookup import find_material_by_name_spec_brand
 from utils import parse_float_value, round_to_2_decimals, validate_excel_extension, validate_excel_size
@@ -48,22 +49,8 @@ def _parse_form_date(value, default=None):
 
 
 def _parse_excel_date(value, default=None):
-    """Parse dates from Excel cells or strings."""
-    if value in (None, ''):
-        return default or date.today()
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    text = str(value).strip()
-    if not text:
-        return default or date.today()
-    for fmt in ('%Y-%m-%d', '%Y/%m/%d', '%Y-%m-%d %H:%M:%S', '%Y/%m/%d %H:%M:%S'):
-        try:
-            return datetime.strptime(text, fmt).date()
-        except ValueError:
-            continue
-    return default or date.today()
+    """默认值仅用于未填写的日期，禁止用今天替换非法输入。"""
+    return parse_import_date(value) or default or date.today()
 
 
 def _get_excel_cell(row, col_map, key, default=''):
@@ -173,6 +160,8 @@ def _build_col_map(header_row, aliases):
         for key, patterns in aliases.items():
             if key in col_map:
                 continue
+            if key == 'date' and not is_document_date_header(label):
+                continue
             if key == 'quantity' and 'scrap_quantity' in aliases and any(
                     str(pattern).lower() in label for pattern in aliases['scrap_quantity']):
                 continue
@@ -259,3 +248,31 @@ class DocumentImportRow:
             return round_to_2_decimals(value)
         except (ValueError, TypeError):
             return 0
+
+
+def _inventory_import_dates(rows, col_map, label):
+    """按首行锁定业务日。首行日期无效的单号不能由空日期续行另起一张单。"""
+    from services.document_line_values import is_future_date
+
+    dates, errors, blocked = {}, {}, {}
+    date_col = col_map.get('date')
+    for line, row in enumerate(rows, 2):
+        number = DocumentImportRow(row, col_map).get_val('order_no')
+        if not number or number in dates:
+            continue
+        if number in blocked:
+            errors[line] = f'第{line}行：同单号{number}的第{blocked[number]}行{label}无效，请一起更正'
+            continue
+        value = row[date_col] if date_col is not None and date_col < len(row) else None
+        try:
+            day = parse_import_date(value)
+        except ValueError:
+            blocked[number] = line
+            errors[line] = f'第{line}行：{label}格式不正确，请使用 YYYY-MM-DD'
+            continue
+        if day is not None and is_future_date(day):
+            blocked[number] = line
+            errors[line] = f'第{line}行：{label}不能晚于今天'
+            continue
+        dates[number] = day
+    return dates, errors

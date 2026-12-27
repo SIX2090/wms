@@ -10,7 +10,7 @@
 # - 模块级只导入稳定依赖（flask / flask_login / db / utils），不导入 app，避免循环导入。
 # - 模型和公共服务直接引用各自实现，不从应用入口反向导入。
 #   各辅助函数 _workbook_response / validate_sales_warehouse / _read_import_sheet /
-#   _get_excel_cell / _get_excel_number / _order_no_from_row / _parse_excel_date /
+#   _get_excel_cell / _get_excel_number / _order_no_from_row /
 #   validate_excel_extension / validate_excel_size / round_to_2_decimals /
 #   parse_float_value / recalculate_sales_order / generate_sales_order_no /
 #   generate_order_no / recalculate_order_total / build_sales_outbound_draft /
@@ -56,8 +56,9 @@ from services.document_line_values import resolve_item_contract
 from services.document_print_context import (
     _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
 )
+from services.import_headers import _sales_import_dates
 from services.import_rows import (
-    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result, _parse_excel_date,
+    _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result,
     _read_import_sheet, _workbook_response,
 )
 from services.material_lookup import material_selectable_filter
@@ -356,23 +357,17 @@ def register_sales_routes(app):
                     warehouse_cache[warehouse_value] = validate_sales_warehouse(warehouse_value)
                 warehouse, warehouse_error = warehouse_cache[warehouse_value]
                 currency = _get_excel_cell(row, col_map, 'currency') or 'CNY'
-                delivery = _get_excel_cell(row, col_map, 'delivery_date')
-                ordered = _get_excel_cell(row, col_map, 'date')
-                if order_no and (customer_name or material_code):
-                    fields = {
+                order_day, delivery_day, error = _sales_import_dates(
+                    headers, order_no if customer_name or material_code else '', row_idx, {
                         '客户': customer_name, '发货仓库': warehouse.name if warehouse else warehouse_value,
-                        '币别': currency, '交期': _parse_excel_date(delivery, delivery) if delivery else '',
-                        '订单日期': _parse_excel_date(ordered, ordered) if ordered else date.today(),
+                        '币别': currency, '交期': _get_excel_cell(row, col_map, 'delivery_date'),
+                        '订单日期': _get_excel_cell(row, col_map, 'date'),
                         '项目号': _get_excel_cell(row, col_map, 'project_no'),
                         '业务员': _get_excel_cell(row, col_map, 'salesperson'),
                         '结算方式': _get_excel_cell(row, col_map, 'settlement_method'),
-                    }
-                    first, original = headers.setdefault(order_no, (row_idx, fields))
-                    conflicts = [f'{key}「{original[key]}」与「{value}」' for key, value in fields.items()
-                                 if original[key] != value]
-                    if conflicts:
-                        return jsonify(status='error', msg=f'销售订单 {order_no} 第 {first} 行与第 {row_idx} 行'
-                                       f'单头冲突：{"；".join(conflicts)}，请核对或拆分订单号'), 400
+                    })
+                if error:
+                    return jsonify(status='error', msg=error), 400
                 if not customer_name or not material_code or quantity <= 0:
                     skip += 1
                     skip_details.append(f'第 {row_idx} 行：客户、物料编码或数量无效')
@@ -426,7 +421,7 @@ def register_sales_routes(app):
                                           spec=_get_excel_cell(row, col_map, 'spec'),
                                           unit=_get_excel_cell(row, col_map, 'unit')))
                 pending.append((row_idx, row, order_no, customer_name, warehouse, currency, material_code,
-                                known_material, normalized_batch_no, quantity, round_to_2_decimals(price), contract))
+                                known_material, normalized_batch_no, quantity, round_to_2_decimals(price), contract, order_day, delivery_day))
 
             customers = {}
             for row_idx, _, _, name, *_ in pending:
@@ -457,7 +452,7 @@ def register_sales_routes(app):
 
             # 空单号沿用逐行编号，必须等前一单入库后再生成下一单号。
             for (row_idx, row, order_no, customer_name, warehouse, currency, material_code,
-                 known_material, normalized_batch_no, quantity, price, contract) in pending:
+                 known_material, normalized_batch_no, quantity, price, contract, order_day, delivery_day) in pending:
                 if not order_no:
                     order_no = _order_no_from_row(row, col_map, 'order_no', 'SO')
                     while order_no in headers:
@@ -467,7 +462,7 @@ def register_sales_routes(app):
                     customer = customers[customer_name]
                     salesperson_name = _get_excel_cell(row, col_map, 'salesperson')
                     salesperson = Employee.query.filter_by(name=salesperson_name).first() if salesperson_name else None
-                    order = SalesOrder(order_no=order_no, date=_parse_excel_date(_get_excel_cell(row, col_map, 'date'), date.today()), delivery_date=_parse_excel_date(_get_excel_cell(row, col_map, 'delivery_date'), None) if _get_excel_cell(row, col_map, 'delivery_date') else None, customer_id=customer.id, warehouse=warehouse.name, warehouse_id=warehouse.id, salesperson_id=salesperson.id if salesperson else None, project_no=_get_excel_cell(row, col_map, 'project_no'), currency=currency, settlement_method=_get_excel_cell(row, col_map, 'settlement_method'), status='draft', shipment_status='pending', remark=_get_excel_cell(row, col_map, 'remark'), operator_id=current_user.id)
+                    order = SalesOrder(order_no=order_no, date=order_day, delivery_date=delivery_day, customer_id=customer.id, warehouse=warehouse.name, warehouse_id=warehouse.id, salesperson_id=salesperson.id if salesperson else None, project_no=_get_excel_cell(row, col_map, 'project_no'), currency=currency, settlement_method=_get_excel_cell(row, col_map, 'settlement_method'), status='draft', shipment_status='pending', remark=_get_excel_cell(row, col_map, 'remark'), operator_id=current_user.id)
                     db.session.add(order)
                     db.session.flush()
                     orders_by_no[order_no] = order

@@ -22,7 +22,8 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 
 from db import db
-from services.import_rows import DocumentImportRow
+from services.import_headers import EXPIRY_LABELS, is_document_date_header, parse_import_date
+from services.import_rows import DocumentImportRow, _inventory_import_dates
 from utils import require_role, validate_excel_extension, validate_excel_size, round_to_2_decimals
 from utils import round_money_product
 
@@ -179,7 +180,7 @@ def register_batch_import_routes(app):
                     continue
                 if '单据编号' in h or '领料单号' in h or '出库单号' in h or '订单编号' in h:
                     col_map['order_no'] = idx
-                elif h == '日期' or '日期' in h:
+                elif is_document_date_header(h):
                     col_map['date'] = idx
                 elif '业务类型' in h or '出库类型' in h:
                     col_map['business_type'] = idx
@@ -241,6 +242,7 @@ def register_batch_import_routes(app):
             headers_by_no = {}
             current_order = None
             current_items = []
+            dates, date_errors = _inventory_import_dates(ws.iter_rows(min_row=2, values_only=True), col_map, '出库日期')
             for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
                 values = DocumentImportRow(row, col_map)
                 get_val, get_num = values.get_val, values.get_num
@@ -248,6 +250,10 @@ def register_batch_import_routes(app):
                 if not order_no:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：单据编号为空')
+                    continue
+                if row_idx in date_errors:
+                    skip += 1
+                    skip_details.append(date_errors[row_idx])
                     continue
                 row_error = ('物料编码不能为空' if not get_val('material_code') else
                              '数量必须大于 0' if get_num('quantity') <= 0 else None)
@@ -291,35 +297,7 @@ def register_batch_import_routes(app):
                             skip += 1
                             skip_details.append(f'第{row_idx}行：领料部门 {dept_name} 不存在或已停用')
                             continue
-                    date_str = get_val('date')
-                    raw_date = row[col_map['date']] if 'date' in col_map and col_map['date'] < len(row) else None
-                    date_val = None
-                    if date_str:
-                        try:
-                            date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
-                        except ValueError:
-                            try:
-                                date_val = datetime.strptime(date_str, '%Y/%m/%d').date()
-                            except ValueError:
-                                try:
-                                    date_val = datetime.strptime(date_str, '%Y-%m-%d %H:%M:%S').date()
-                                except ValueError:
-                                    pass
-                    if date_val is None and raw_date is not None:
-                        if hasattr(raw_date, 'date'):
-                            date_val = raw_date.date()
-                        elif hasattr(raw_date, 'year'):
-                            date_val = raw_date
-                    if date_val is None:
-                        if date_str or raw_date is not None:
-                            skip += 1
-                            skip_details.append(f'第{row_idx}行：出库日期格式不正确')
-                            continue
-                        date_val = datetime.now().date()
-                    if is_future_date(date_val):
-                        skip += 1
-                        skip_details.append(f'第{row_idx}行：出库日期不能晚于今天')
-                        continue
+                    date_val = dates[order_no] or datetime.now().date()
                     purpose = get_val('purpose')
                     if business_type == '领料单' and purpose == '生产出库':
                         purpose = '领料单'
@@ -551,7 +529,7 @@ def register_batch_import_routes(app):
                     continue
                 if '单据编号' in h or '入库单号' in h or '订单编号' in h:
                     col_map['order_no'] = idx
-                elif h == '日期' or '日期' in h:
+                elif is_document_date_header(h):
                     col_map['date'] = idx
                 elif '业务类型' in h or '入库类型' in h or '入库来源' in h:
                     col_map['business_type'] = idx
@@ -590,10 +568,10 @@ def register_batch_import_routes(app):
                 # P0 批次/有效期捕获：入库 Excel 支持行级批次号与有效期列。
                 # 该分支必须位于「备注」之前：否则「批次备注」这类表头会被
                 # '备注' in h 先吃掉，批次数据静默丢失。
+                elif any(part in h for part in EXPIRY_LABELS):
+                    col_map['expiry_date'] = idx
                 elif '批次' in h:
                     col_map['batch_no'] = idx
-                elif '有效期' in h or '失效日期' in h or '到期' in h:
-                    col_map['expiry_date'] = idx
                 elif '备注' in h:
                     col_map['remark'] = idx
             if 'order_no' not in col_map:
@@ -629,6 +607,7 @@ def register_batch_import_routes(app):
                 or request.args.get('strict_unknown_material_check') or ''
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+            dates, date_errors = _inventory_import_dates(data_rows, col_map, '入库日期')
             precheck_rows = []
             existing_order_nos = set()
             row_order_nos = {
@@ -650,7 +629,7 @@ def register_batch_import_routes(app):
                     return str(row[idx]).strip()
                 p_order_no = _pv('order_no')
                 p_code = _pv('material_code')
-                if not p_order_no or p_order_no in existing_order_nos or not p_code or len(p_code) > 50:
+                if not p_order_no or row_idx in date_errors or p_order_no in existing_order_nos or not p_code or len(p_code) > 50:
                     continue
                 p_qty_idx = col_map.get('quantity')
                 try:
@@ -676,6 +655,8 @@ def register_batch_import_routes(app):
                 payload, status_code = build_unknown_materials_confirm_response(
                     unknown_summary, label, preview_only=True, total_rows=len(precheck_rows)
                 )
+                if date_errors:
+                    payload['date_errors'] = list(date_errors.values())[:20]
                 return jsonify(payload), status_code
             need_block = (
                 (strict_unknown and unknown_summary['unknown_count'] > 0)
@@ -701,6 +682,10 @@ def register_batch_import_routes(app):
                 if not order_no:
                     skip += 1
                     skip_details.append(f'第{row_idx}行：单据编号为空')
+                    continue
+                if row_idx in date_errors:
+                    skip += 1
+                    skip_details.append(date_errors[row_idx])
                     continue
                 expiry_raw = row[col_map['expiry_date']] if 'expiry_date' in col_map and col_map['expiry_date'] < len(row) else None
                 _, expiry_error = _parse_item_expiry_date(expiry_raw)
@@ -782,30 +767,7 @@ def register_batch_import_routes(app):
                         skip += 1
                         skip_details.append(f'第{row_idx}行：单据编号{order_no}已存在')
                         continue
-                    date_str = get_val('date')
-                    date_val = None
-                    if date_str:
-                        try:
-                            date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
-                        except ValueError:
-                            try:
-                                date_val = datetime.strptime(date_str, '%Y/%m/%d').date()
-                            except ValueError:
-                                try:
-                                    date_val = datetime.strptime(date_str, '%Y-%m-%d %H:%M:%S').date()
-                                except ValueError:
-                                    pass
-                    if date_val is None and 'date' in col_map:
-                        raw_date = row[col_map['date']] if col_map['date'] < len(row) else None
-                        if raw_date is not None:
-                            if hasattr(raw_date, 'date'):
-                                date_val = raw_date.date()
-                            elif hasattr(raw_date, 'year'):
-                                date_val = raw_date
-                    if date_val is not None and is_future_date(date_val):
-                        skip += 1
-                        skip_details.append(f'第{row_idx}行：入库日期不能晚于今天')
-                        continue
+                    date_val = dates[order_no]
                     supplier = Supplier.query.filter_by(name=supplier_name).first() if supplier_name else None
                     if not supplier and supplier_name:
                         supplier = Supplier.query.filter_by(code=supplier_name).first()
@@ -1109,7 +1071,7 @@ def register_batch_import_routes(app):
                     col_map['quantity'] = idx
                 elif '单价' in h or '价格' in h:
                     col_map['price'] = idx
-                elif '日期' in h:
+                elif is_document_date_header(h):
                     col_map['date'] = idx
                 elif '备注' in h:
                     col_map['remark'] = idx
@@ -1139,22 +1101,25 @@ def register_batch_import_routes(app):
                 return row[i]
 
             def _row_date(row):
-                # 解析行日期：支持 datetime/date 对象与 YYYY-MM-DD 字符串；非法或空返回 None（回落当天）
-                import datetime as _dt
-                v = _raw(row, 'date')
-                if v is None or (isinstance(v, str) and not v.strip()):
-                    return None
-                if isinstance(v, _dt.datetime):
-                    return v.date().isoformat()
-                if isinstance(v, _dt.date):
-                    return v.isoformat()
-                s = str(v).strip()
-                for fmt in ('%Y-%m-%d', '%Y/%m/%d', '%Y.%m.%d', '%Y%m%d'):
-                    try:
-                        return _dt.datetime.strptime(s[:10] if fmt == '%Y-%m-%d' else s, fmt).date().isoformat()
-                    except (ValueError, TypeError):
-                        continue
-                return None
+                # 期初表还接受点分日期、紧凑八位日期和完整的时间戳。
+                raw = _raw(row, 'date')
+                try:
+                    day = parse_import_date(raw)
+                except ValueError:
+                    text = str(raw).strip()
+                    for fmt in ('%Y.%m.%d', '%Y%m%d', '%Y-%m-%d %H:%M', '%Y-%m-%dT%H:%M:%S'):
+                        if fmt == '%Y%m%d' and len(text) != 8:
+                            continue
+                        try:
+                            day = datetime.strptime(text, fmt).date()
+                            break
+                        except ValueError:
+                            continue
+                    else:
+                        raise ValueError('建账日期格式不正确，请使用 YYYY-MM-DD')
+                if day is not None and is_future_date(day):
+                    raise ValueError('期初建账日期不能晚于今天')
+                return day.isoformat() if day else None
 
             def _is_example_row(row):
                 # 模板示例行：物料名称含"示例"则跳过
@@ -1283,9 +1248,9 @@ def register_batch_import_routes(app):
                     quantity = normalize_stock_quantity(quantity)
                     price = round_to_2_decimals(price)
                     amount = round_money_product(quantity, price)
-                    # Only valid numeric rows reserve the file's deduplication key.
-                    seen_keys.add(dedup_key)
                     row_date = _row_date(row)
+                    # 日期错误的行不能占用后续有效行的物料和仓库。
+                    seen_keys.add(dedup_key)
 
                     # 预检：查该 (物料,仓库) 是否已有期初（跨全部单据），
                     # 告诉用户这行是"新增"还是"并入已有账"。只读查询，无副作用。

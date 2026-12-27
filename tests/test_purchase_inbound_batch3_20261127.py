@@ -66,7 +66,12 @@ def test_p1_biz_1_batch_import_guards_totals_and_audit_ast():
         _, body = _get_func(BATCH_IMPORT_PY, fn_name)
         assert "InvalidFileException" in body and "zipfile.BadZipFile" in body, f"{fn_name} missing .xls guard"
         assert "import_max_rows()" in body, f"{fn_name} missing import_max_rows limit"
-        assert "is_future_date(date_val)" in body, f"{fn_name} missing future date rejection"
+        _, date_guard = _get_func(ROOT / "app" / "services" / "import_rows.py", "_inventory_import_dates")
+        assert "dates, date_errors = _inventory_import_dates(" in body
+        assert "if row_idx in date_errors:" in body and "skip_details.append(date_errors[row_idx])" in body
+        assert body.index("if row_idx in date_errors:") < body.index("date_val = dates[order_no]")
+        assert "day is not None and is_future_date(day)" in date_guard, f"{fn_name} missing future date rejection"
+        assert "{label}不能晚于今天" in date_guard and "blocked[number] = line" in date_guard
         assert "recalculate_order_total(current_order)" in body, f"{fn_name} missing total_amount recalc"
         assert "db.session.delete(current_order)" in body, f"{fn_name} missing empty order cleanup"
         assert "log_operation(" in body and "log_audit(" in body, f"{fn_name} missing audit logging"
