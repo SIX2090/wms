@@ -139,6 +139,8 @@
 
         let saveTimer = null;
         let restoring = false;
+        let preparing = false;
+        let edits = 0;
         let clearedAfterSubmit = false;
         let userTouched = false;
         let bannerEl = null;
@@ -372,6 +374,7 @@
 
         function scheduleSave() {
             if (restoring || clearedAfterSubmit) return;
+            edits++;
             if (saveTimer) clearTimeout(saveTimer);
             saveTimer = setTimeout(() => {
                 saveTimer = null;
@@ -385,6 +388,7 @@
         }
 
         function clear() {
+            edits++;
             clearedAfterSubmit = true;
             userTouched = false;
             initialHeader = captureHeader();
@@ -399,6 +403,33 @@
 
         function restore(draft) {
             if (!draft || (context && draft.revision !== context.revision) || !matchesCurrentSource(draft)) return false;
+            if (preparing) return false;
+            const grid = body?.closest?.('table')?._wmsDocumentGridInstance;
+            const pending = draft.rowsChanged !== false && !config.headersOnly && Array.isArray(draft.rows)
+                ? grid?.prepareDraftRows?.(draft.rows) : null;
+            if (!pending) return applyDraft(draft);
+            // 查询结束前不改表单。期间改仓、输入、清除、切单或关闭均使本次恢复失效。
+            const generation = edits;
+            preparing = true;
+            const button = bannerEl?.querySelector?.('.wms-doc-draft-restore');
+            if (button) button.disabled = true;
+            return pending.then(valid => {
+                if (generation !== edits || form._wmsDocumentDraftInstance !== instance) return false;
+                if (!valid || !matchesCurrentSource(draft)) {
+                    root.showToast?.('请核对仓库及当前明细后再恢复草稿。', 'warning');
+                    return false;
+                }
+                return applyDraft(draft);
+            }, () => {
+                if (generation === edits) root.showToast?.('物料查询未完成，已保留原草稿，请稍后重试。', 'warning');
+                return false;
+            }).finally(() => {
+                preparing = false;
+                if (button) button.disabled = false;
+            });
+        }
+
+        function applyDraft(draft) {
             restoring = true;
             clearedAfterSubmit = false;
             try {
@@ -451,6 +482,7 @@
             discardBtn.className = 'btn btn-sm btn-outline-secondary wms-doc-draft-discard';
             discardBtn.textContent = '丢弃并清除';
             discardBtn.addEventListener('click', () => {
+                edits++;
                 safeStorageRemove(storage, storageKey);
                 hideBanner();
                 if (typeof root.showToast === 'function') {
@@ -528,6 +560,7 @@
             restore: () => restore(readDraft()),
             read: readDraft,
             destroy() {
+                edits++;
                 if (saveTimer) {
                     clearTimeout(saveTimer);
                     saveTimer = null;

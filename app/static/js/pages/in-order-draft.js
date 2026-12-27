@@ -16,6 +16,28 @@
     let autoSaveTimer = null;
     let isDirty = false;
 
+    // 名称不能唯一确定往来单位。只保存当前选择，其他隐藏字段仍不参与恢复。
+    function captureDraftParty() {
+        const input = document.getElementById('supplierSearch');
+        const hidden = document.getElementById('supplierIdHidden');
+        if (!input || input.readOnly || input.disabled || !hidden || hidden.disabled) return {};
+        return { receiptParty: hidden.value ? JSON.stringify([hidden.name, hidden.value, input.value]) : '' };
+    }
+
+    function restoreDraftParty(header) {
+        if (!Object.hasOwn(header, 'receiptParty')) return;
+        const input = document.getElementById('supplierSearch');
+        const hidden = document.getElementById('supplierIdHidden');
+        if (!input || input.readOnly || input.disabled || !hidden || hidden.disabled) return;
+        hidden.value = '';
+        if (!header.receiptParty) return;
+        const page = JSON.parse(document.getElementById('in-order-add-data').textContent);
+        const party = page.partyField === hidden.name && page.suppliers.find(item =>
+            item.name === input.value && JSON.stringify([page.partyField, String(item.id), item.name]) === header.receiptParty);
+        if (party) hidden.value = String(party.id);
+        else if (typeof showToast === 'function') showToast('原往来单位已变化，请重新选择。', 'warning');
+    }
+
     function hasDraftContent(formData) {
         return !!(
             (formData.rows && formData.rows.length > 0) ||
@@ -303,6 +325,8 @@
                 bodyId: 'materialTableBody',
                 readonly: !!document.querySelector('#addForm fieldset[disabled]'),
                 batchRestore: true,
+                captureHeaderExtras: captureDraftParty,
+                restoreHeaderExtras: restoreDraftParty,
                 createRow: typeof addNewRow === 'function' ? addNewRow : undefined,
                 renumberRows: typeof renumberRows === 'function' ? renumberRows : undefined,
                 captureRowMeta: row => ({...captureReceiptRowMeta(row), lineId: row.dataset.lineId || ''}),

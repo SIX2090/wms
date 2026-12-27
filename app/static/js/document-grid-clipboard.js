@@ -12,6 +12,7 @@
     const MAX_PASTE_ROWS = 1000;
     const MAX_UNDO_STEPS = 25;
     const MATERIAL_LOOKUP_BATCH = 200;
+    const draftMaterials = new WeakMap();
 
     // -------------------- 1. 纯函数工具（供 Node/CJS 直接单测） --------------------
 
@@ -2675,6 +2676,27 @@
         });
 
         const instance = {
+            prepareDraftRows(rows) {
+                // 仅标准物料表注册了当前仓缓存。产品装箱等自定义录入保持原来的恢复规则。
+                const materials = draftMaterials.get(config.lookupMaterials);
+                if (!materials) return null;
+                const known = new Set(materials.map(item => String(item?.code || '').trim().toLowerCase()));
+                const missing = [];
+                for (const row of rows) {
+                    const code = String(row?.material_code || '').trim();
+                    if (code && !known.has(code.toLowerCase())) {
+                        known.add(code.toLowerCase());
+                        missing.push(code);
+                    }
+                }
+                if (!missing.length) return null;
+                if (!isEnabled() || busyLookup || config.beforeMaterialLookup?.()) return Promise.resolve(false);
+                const snap = config.captureContext?.();
+                const start = revision;
+                return config.lookupMaterials(missing, MATERIAL_LOOKUP_BATCH).then(() =>
+                    table._wmsDocumentGridInstance === instance && start === revision && isEnabled() &&
+                    (!config.contextUnchanged || config.contextUnchanged(snap)));
+            },
             destroy() {
                 revision++;
                 activeReview?.close();
@@ -2721,7 +2743,7 @@
             typeof root.WMS.materialCache.isRefreshing === 'function' &&
             root.WMS.materialCache.isRefreshing(materials));
 
-        return {
+        const lookup = {
             beforeMaterialLookup() {
                 if (requireWarehouse && !getWarehouse()) {
                     return '请先选择仓库，再粘贴物料编码';
@@ -2774,6 +2796,8 @@
                 return found;
             }
         };
+        draftMaterials.set(lookup.lookupMaterials, materials);
+        return lookup;
     }
 
     function attachReadonly(tableOrId, extra) {

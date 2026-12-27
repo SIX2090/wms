@@ -1491,6 +1491,7 @@ function restoreReceiptRowMeta(row, meta) {
                 item.addEventListener('click', function() {
                     searchInput.value = this.querySelector('span:first-child').textContent;
                     hiddenInput.value = this.dataset.id;
+                    searchInput.dispatchEvent(new Event('change', { bubbles: true }));
                     partyQuery += 1;
                     dropdown.style.display = 'none';
                 });

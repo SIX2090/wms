@@ -723,13 +723,9 @@ function createRow(item) {
         }
     }
     bindRowEvents(row);
-    if (docType === 'check') {
-        // 新行追加到末尾，插入或重排完成后再由调用方统一编号。
-        const number = row.querySelector('.row-num');
-        if (number) number.textContent = tbody.rows.length;
-    } else {
-        renumberRows();
-    }
+    // 新行追加到末尾，插入或重排完成后再由调用方统一编号。
+    const number = row.querySelector(docType === 'bom' ? '.line-number' : '.row-num');
+    if (number) number.textContent = tbody.rows.length;
     return row;
 }
 function normalizeBomScrapRate(value) {
@@ -877,8 +873,8 @@ function calcRow(row) {
         const output = row.querySelector('.line-amount');
         if (output) output.value = amount == null ? '' : formatQty(amount);
     }
-    // 批量粘贴及撤销完成后由表格统一计算同物料实盘合计和净差异。
-    if (docType !== 'check' || !row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
+    // 批量粘贴、恢复和撤销仍逐行算金额，整表合计由调用方在结束时计算一次。
+    if (!row.closest?.('table')?.dataset?.detailSortSuspend) calcTotal();
 }
 function updateCheckTotals(rows) {
     // The warehouse change handler is shared by transfer, BOM and count forms.
@@ -1727,6 +1723,7 @@ function refreshWarehouses() {
                     : ''),
             form: 'docForm',
             bodyId: 'docTableBody',
+            batchRestore: true,
             readonly: !!(readonly || !documentRoleAllowed),
             createRow: () => createRow(null),
             captureRowMeta:row => ({id:String(row.dataset.checkLineId || row.dataset.transferLineId || row._bomOriginal?.line_id || '')}),
