@@ -102,8 +102,10 @@
             <span class="tool-sep"></span>
             <button class="tool-btn" type="button" onclick="exportRows()"><i class="bi bi-download"></i> 导出</button>
             <a class="tool-btn" href="/opening_stock/import/template" download><i class="bi bi-file-spreadsheet"></i> 导入导出模板</a>
+            {% if current_user.role == 'admin' %}
             <span class="tool-sep"></span>
             <a class="tool-btn" href="/wechat_share" title="系统管理 → 微信分享"><i class="bi bi-share"></i> 智能分享</a>
+            {% endif %}
         </div>
         <div class="toolbar-right nav-tools">
             <!-- ARCH-OS-DOC-01：真实的 首/上/下/末 单据导航（用户原话"首 上下末功能要有"）。

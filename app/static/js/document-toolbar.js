@@ -151,6 +151,8 @@
         back.classList.add('btn','btn-outline-secondary');
         back.setAttribute('aria-label','返回');
         back.replaceChildren('返回');
+        // Direct entry has no caller. Never take it to a register by default.
+        back.hidden = !window.WmsWorkspace?.source?.() && !window.WmsDocumentReturn?.hasSource?.();
         heading.prepend(back);
 
         const nativeNew = [...body.querySelectorAll('[data-doc-native-create]')].find(eligible);
@@ -198,6 +200,14 @@
             extra(jump);
         }
 
+        if (window.WmsWorkspace && window.WmsDocumentBrowse?.lookup) {
+            const batch = document.createElement('button');
+            batch.type = 'button';
+            batch.className = 'btn btn-sm btn-outline-secondary';
+            batch.textContent = '批量操作';
+            batch.addEventListener('click', () => window.WmsWorkspace.open(window.WmsDocumentBrowse.lookup()));
+            extra(batch);
+        }
         for (const name of ['settings','import','export','template','share']) extra(global(name));
         extra(global('delete'),true);
         const place = (node, rank, at) => {

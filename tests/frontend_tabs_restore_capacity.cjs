@@ -238,25 +238,29 @@ function checkMenuIntents() {
 }
 checkMenuIntents();
 
-// Use the real sidebar handler. An explicit lookup must still reach the list.
+// Exercise the real sidebar click handler, including its mobile/native href.
 {
  const {ctx}=makeRuntime({});
  ctx.location=ctx.window.location;
  ctx.document.addEventListener=()=>{};
  vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-workspace.js'),'utf8'),ctx);
- const clicks=[];
- const targets=['/in_order/add','/out_order/add','/out_order?type=purchase_return'];
- const links=targets.map(href=>{
+ const clicks=[],links=[];
+ for(const [href,create,lookup] of [['/in_order/add'],['/out_order/add'],['/transfer','/transfer/add'],
+     ['/in_order/add?type=product'],['/out_order?type=purchase_return',null,true],['/opening_stock']]){
+   const attrs={href,'data-document-create':create,'data-document-lookup':lookup};
    const child={addEventListener(){},classList:{add(){}}};
-   return {dataset:{},classList:child.classList,querySelector:()=>child,
-     getAttribute:k=>k==='href'?href:null,hasAttribute:()=>false,setAttribute(){},
-     addEventListener(k,f){this[k]=f;},textContent:'菜单'};
- });
- ctx.document.querySelectorAll=()=>links;
+   links.push({dataset:{documentCreate:create},classList:child.classList,querySelector:()=>child,
+     getAttribute:k=>attrs[k],hasAttribute:k=>!!attrs[k],setAttribute:(k,v)=>attrs[k]=v,
+     addEventListener(k,f){this[k]=f;},textContent:'菜单'});
+ }
+ ctx.document.querySelectorAll=sel=>sel.includes('[data-document-create]')?links.filter(l=>l.dataset.documentCreate):links;
  ctx.document.body={classList:{contains:()=>false}};
  ctx.isWmsEmbeddedPage=ctx.isMobileViewport=()=>false;
  ctx.window.WmsTabs={open:(url,title,intent)=>clicks.push([url,intent])};
- vm.runInNewContext(source.slice(source.indexOf('function enableMultiOpenMenus()'),start)+'\nenableMultiOpenMenus();',ctx);
+ const code=source.slice(source.indexOf('function enableMultiOpenMenus()'),start);
+ vm.runInNewContext(code+'\nprepareDocumentMenus(); enableMultiOpenMenus();',ctx);
  for(const link of links) link.click({preventDefault(){}});
- assert.deepStrictEqual(clicks,targets.map(url=>[url,'menu']));
+ assert.deepStrictEqual(clicks,[['/in_order/add','menu'],['/out_order/add','menu'],['/transfer/add','menu'],
+   ['/in_order/add?type=product','menu'],['/out_order?type=purchase_return',undefined],['/opening_stock','menu']]);
+ assert.equal(links[2].getAttribute('href'),'/transfer/add');
 }

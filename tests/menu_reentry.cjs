@@ -16,7 +16,7 @@ const entries = [
 ];
 
 async function menu(page, href) {
-    const link = page.locator('.sidebar .flyout-link[href="' + href + '"]').first();
+    const link = page.locator('.sidebar .flyout-link:is([href="' + href + '"],[data-document-list="' + href + '"])').first();
     if (!await link.isVisible()) {
         await link.locator('xpath=ancestor::li[contains(@class,"module-menu")]').locator('button.module-toggle').click();
     }
@@ -160,8 +160,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
             await run('blank',async()=>{
                 await start();
                 await menu(page,opening);
-                await frame.locator('#openingStockRegisterTable').waitFor();
-                await frame.locator('a[href="/opening_stock/add"]:visible').first().click();
                 await ready('/opening_stock/add');
                 await frame.locator('#openingGrid').waitFor();
                 await shot('blank-start');
@@ -201,9 +199,10 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 assert.equal(Number(await qty.inputValue()),13);
                 await menu(page,'/transfer');
                 await frame.locator('.wms-turn-dialog [value=discard]').click();
-                await frame.locator('#wmsLookupPage').waitFor({state:'attached'});
-                assert.equal(await frame.locator('body').evaluate(()=>location.pathname),'/transfer');
-                report('leave',['stay',13,'discard','/transfer']);
+                await ready('/transfer/add');
+                assert.equal(await frame.locator('#wmsLookupPage').count(),0);
+                await repeat('transfer-new','/transfer');
+                report('leave',['stay',13,'discard','/transfer/add']);
             });
             await page.setViewportSize({width:1540,height:880});
             await run('material',async()=>{
@@ -222,13 +221,14 @@ module.exports = async function checkMenus(browser, fixture, login) {
             await run('sales',async()=>{
                 await start();
                 await menu(page,sales);
-                await frame.locator('#manualSalesOutboundLink').click();
-                await ready('/out_order/add');
+                await ready('/out_order/add?type=sale');
                 assert.equal(await frame.locator('[name=business_type]').first().inputValue(),'销售出库');
                 await shot('sales-start');
                 await repeat('sales',sales);
                 await frame.locator('[data-wms-select-order]:visible').first().click();
                 await frame.locator('#manualSalesOutboundLink').waitFor();
+                await frame.locator('#manualSalesOutboundLink').click();
+                await ready('/out_order/add?type=sale');
                 report('selection','explicit');
             });
             for (const phase of ['pending','mounting']) await run(phase,async()=>{
@@ -301,7 +301,11 @@ module.exports = async function checkMenus(browser, fixture, login) {
             });
             await run('nested',async()=>{
                 await start();
-                await menu(page,opening);
+                await open(opening);
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                await frame.locator('a[href="/opening_stock/add"]:visible').first().click();
+                await ready('/opening_stock/add');
+                await frame.locator('a[data-wms-back]:visible').first().click();
                 await frame.locator('#openingStockRegisterTable a[href="/opening_stock/1"]:visible').first().click();
                 await ready('/opening_stock/1');
                 await frame.locator('[data-doc-create]:visible').first().click();
@@ -326,11 +330,9 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await run('quantity '+href,async()=>{
                     await start();
                     await menu(page,href);
-                    if (href!=='/in_order/add' && href!=='/out_order/add')
-                        await frame.locator('#wmsLookupBody a[href="'+href+'"]').first().click();
                     await ready(href);
+                    assert.equal(await frame.locator('#wmsLookupPage').count(),0);
                     if (href==='/in_order/add' || href==='/out_order/add') {
-                        assert.equal(await frame.locator('#wmsLookupPage').count(),0);
                         assert.equal(await frame.locator('[name=business_type]').first().inputValue(),
                             href==='/in_order/add'?'采购入库':'领料单');
                     }

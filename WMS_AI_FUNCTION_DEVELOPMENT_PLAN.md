@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: AI-R10-F03 -->
+2026-12-27 AI-R10-F03，AI-R10 仓库工作台入口子修复，关联 BUG-2026-12-27-022。本人失败调用在工作台直接展示运行编号、入口、状态和时间，修正不存在的历史地址。文档任务沿用原队列。不新增接口、权限或写入。回归入口 tests/test_ai_business_read_1221.py。目标 CI 与生产生效分别核实。
+
 <!-- AI_TASK: WMS-AI-THINK-001-FIX-STOCK-QUESTION -->
 2026-12-22 WMS-AI-THINK-001-FIX-STOCK-QUESTION，WMS-AI-THINK-001 子修复，关联 BUG-2026-12-22-014。模型把仓库有无物料误分成闲聊时，按权限核实物料与仓库库存。入口 tests/test_ai_filters_1222.py。目标 CI、生产生效和真实模型分别核实。
 

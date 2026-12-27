@@ -70,6 +70,86 @@ def soup(response):
     assert response.status_code==200,response.get_data(as_text=True)[:300]
     return BeautifulSoup(response.get_data(as_text=True),'html.parser')
 
+@pytest.mark.parametrize('role', ['admin','warehouse','purchase','sales','production','finance'])
+def test_sidebar_direct_creation_by_role(menu_documents, role):
+    clients, _ = menu_documents
+    client = clients(role)
+    home = soup(client.get('/'))
+    links = home.select('.module-menu a.flyout-link')
+    expected = set()
+    groups = [
+        (('admin','warehouse'), ['/in_order/add','/in_order/add?type=product','/other_in_order/add',
+            '/out_order/add','/out_order/add?type=purchase_return','/other_out_order/add',
+            '/out_order/add?type=sale','/sales/returns/new','/after_sale_out/add',
+            '/transfer/add','/adjustment/add','/check/add','/opening_stock/add']),
+        (('admin','purchase'), ['/purchase_request/add','/purchase_order/add']),
+        (('admin','warehouse','sales'), ['/sales/add','/sales/quotes/new','/sales/shipments/new']),
+        (('admin','warehouse','production'), ['/work_order/add','/requisition/add']),
+        (('admin','production'), ['/subcontract?mode=new','/bom/add']),
+    ]
+    for roles, paths in groups:
+        if role in roles:
+            expected.update(paths)
+    destinations = [a.get('data-document-create', a['href']) for a in links]
+    all_paths = {url for _, paths in groups for url in paths}
+    assert sorted(url for url in destinations if url in all_paths) == sorted(expected)
+    assert all(a['data-document-create'] in expected for a in links if a.has_attr('data-document-create'))
+    for url in sorted(expected):
+        page = soup(client.get(url))
+        assert len(page.select('#wmsDocumentPage')) == len(page.select('#wmsDocumentBody')) == 1, url
+        assert not page.select_one('#wmsLookupPage'), url
+    if role in ('admin','warehouse','purchase'):
+        assert home.select_one('a[data-document-lookup][href="/out_order?type=purchase_return"]')
+    if role == 'finance':
+        assert {'/sales/shipments','/work_order','/opening_stock'} <= set(destinations)
+    if role == 'warehouse':
+        assert {'/purchase_order','/bom','/subcontract'} <= set(destinations)
+    if role == 'sales':
+        assert '/sales/outbound_selection' in destinations
+    if role in ('admin','warehouse'):
+        opening = soup(client.get('/opening_stock/add'))
+        assert bool(opening.select_one('a.tool-btn[href="/wechat_share"]')) == (role == 'admin')
+    if role in ('admin','warehouse','sales'):
+        for path in ('/sales/dashboard','/sales/outbound'):
+            button = soup(client.get(path)).select_one('.wms-entry-toolbar a.btn-primary')
+            assert button['href'] == ('/sales/outbound_selection' if role=='sales' else '/out_order/add?type=sale')
+
+def test_subcontract_progress_opens_authorized_new_forms(menu_documents):
+    from models import SubcontractOrder
+    clients, _ = menu_documents
+    with w.app.app_context():
+        supplier = w.Supplier.query.filter_by(code='MENU-S').one()
+        orders = [SubcontractOrder(order_no='MENU-' + status, supplier_id=supplier.id,
+                                   warehouse='菜单乙仓', status=status)
+                  for status in ('pending', 'processing')]
+        w.db.session.add_all(orders)
+        w.db.session.commit()
+        ids = [row.id for row in orders]
+    for role in ('admin', 'warehouse', 'production', 'finance'):
+        client = clients(role)
+        page = soup(client.get('/subcontract/progress'))
+        for action, order_id in zip(('issue','receive'), ids):
+            path = '/subcontract/' + action
+            link = page.select_one(f'a[href^="{path}"]')
+            if role == 'finance':
+                assert link['href'] == path
+                continue
+            assert link['href'] == f'{path}?mode=new&subcontract_order_id={order_id}'
+            form = soup(client.get(link['href']))
+            assert form.select_one(f'#wmsDocumentBody #subcontract_order_id option[value="{order_id}"]')
+
+
+def test_sidebar_respects_required_sales_source(menu_documents, monkeypatch):
+    clients, _ = menu_documents
+    monkeypatch.setattr(w, 'sales_outbound_requires_order', lambda: True)
+    for role in ('warehouse','admin'):
+        client = clients(role)
+        home = soup(client.get('/'))
+        assert home.select_one('.flyout-link[href="/sales/outbound_selection"]:not([data-document-create])')
+        for path in ('/sales/dashboard','/sales/outbound','/out_order?type=sale'):
+            button = soup(client.get(path)).select_one('.wms-entry-toolbar a.btn-primary')
+            assert button['href'] == '/sales/outbound_selection'
+
 @pytest.mark.parametrize('parameter',['type','business_type'])
 @pytest.mark.parametrize('warehouse_index',[0,1])
 def test_sales_return_export_matches_selected_warehouse_and_type(menu_documents,parameter,warehouse_index):
@@ -127,7 +207,11 @@ def _outbound_creation_form(client, link, business):
     assert response.status_code == 200
     page = soup(response)
     if business == '销售出库':
-        assert urlsplit(link['href']).path == '/sales/outbound_selection'
+        assert link['href'] == '/out_order/add?type=sale'
+        assert page.select_one('[name=business_type]')['value'] == business
+        chooser = page.select_one('[data-wms-select-order]')
+        assert urlsplit(chooser['href']).path == '/sales/outbound_selection'
+        page = soup(client.get(chooser['href']))
         assert page.title.get_text(strip=True) == '销售单'
         assert page.select_one('#selectionTable')
         manual_link = page.select_one('#manualSalesOutboundLink')
@@ -253,9 +337,9 @@ def test_home_creation_shortcuts_follow_existing_write_permissions(menu_document
 
 
 @pytest.mark.parametrize('role,shortcuts,can_read_po,can_approve', [
-    ('admin', ['/in_order/add', '/out_order/add', '/purchase_request/add', '/purchase_order'], True, True),
+    ('admin', ['/in_order/add', '/out_order/add', '/purchase_request/add', '/purchase_order/add'], True, True),
     ('warehouse', ['/in_order/add', '/out_order/add', '/purchase_order'], True, False),
-    ('purchase', ['/purchase_request/add', '/purchase_order'], True, True),
+    ('purchase', ['/purchase_request/add', '/purchase_order/add'], True, True),
     ('sales', ['/sales/add', '/sales/dashboard'], False, False),
     ('finance', ['/purchase_order'], True, False),
     ('viewer', [], False, False),

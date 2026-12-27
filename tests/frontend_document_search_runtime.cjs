@@ -54,6 +54,21 @@ function fixture(useBootstrap=true){
 const cases=[];const add=(name,kind,run)=>cases.push({name,kind,run});
 const goodUrl=id=>'http://fixture/in_order/'+id+'?embedded=1';
 const displayed=(f,id,target=f.get('cbDocumentSearchResults'))=>target.innerHTML.includes('data-id="'+id+'"');
+add('sheet-search-requires-input-and-clears-stale-rows','control',async()=>{
+ const f=fixture();
+ f.ctx.WmsDocumentBrowse={};
+ const {results}=f.open();
+ assert.equal(f.requests.length,0,'打开查找时不得预载历史列表');
+ f.type('A001');
+ await f.reply(0,data([row(1)]));
+ assert(displayed(f,1));
+ f.type('A002');
+ f.type('   ',false);
+ await f.reply(1,data([row(2)]));
+ assert.equal(f.requests.length,2);
+ assert.equal(results.innerHTML,'');
+ assert.equal(f.opened.length,0);
+});
 
 add('normal-success-original-url-and-headers','control',async()=>{const f=fixture();f.open();await f.reply(0,data([row(10)]));assert(displayed(f,10));assert.equal(new Headers(f.requests[0].options.headers).get('X-Requested-With'),'XMLHttpRequest');assert.equal(new Headers(f.requests[0].options.headers).get('Accept'),'application/json');assert.equal(f.requests[0].url,'/api/document_navigation/in_order?current_id=9');f.click(10);assert.deepEqual(f.opened,[goodUrl(10)]);});
 add('normal-empty-result','control',async()=>{const f=fixture();f.open();await f.reply(0,data([]));assert.match(f.get('cbDocumentSearchMeta').textContent,/未找到/);assert.equal(f.opened.length,0);});

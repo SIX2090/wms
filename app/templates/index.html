@@ -410,7 +410,9 @@
             {% if can_approve_purchase_requests %}
             {{ shortcut('/purchase_request/add', '新建采购申请', 'bi-cart-plus') }}
             {% endif %}
-            {% if can_view_purchase_orders %}
+            {% if current_user.role in ['admin', 'purchase'] %}
+            {{ shortcut('/purchase_order/add', '新建采购订单', 'bi-truck') }}
+            {% elif can_view_purchase_orders %}
             {{ shortcut('/purchase_order', '采购订单', 'bi-truck') }}
             {% endif %}
             {% if current_user.role == 'sales' %}

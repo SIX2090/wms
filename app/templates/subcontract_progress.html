@@ -77,10 +77,11 @@
                             {% endif %}
                             <td data-column-key="actions">
                                 <a href="{{ url_for('subcontract_detail', id=item.order.id) }}" class="btn btn-info btn-sm" target="_blank" rel="noopener">详情</a>
+                                {% set can_move = current_user.role in ['admin', 'warehouse', 'production'] %}
                                 {% if item.order.status == 'pending' %}
-                                <a href="/subcontract/issue" class="btn btn-primary btn-sm">去发料</a>
+                                <a href="/subcontract/issue{% if can_move %}?mode=new&amp;subcontract_order_id={{ item.order.id }}{% endif %}" class="btn btn-primary btn-sm">{{ '去发料' if can_move else '查看发料' }}</a>
                                 {% elif item.order.status == 'processing' %}
-                                <a href="/subcontract/receive" class="btn btn-success btn-sm">去入库</a>
+                                <a href="/subcontract/receive{% if can_move %}?mode=new&amp;subcontract_order_id={{ item.order.id }}{% endif %}" class="btn btn-success btn-sm">{{ '去入库' if can_move else '查看收货' }}</a>
                                 {% endif %}
                             </td>
                         </tr>

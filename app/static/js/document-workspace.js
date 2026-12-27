@@ -29,8 +29,13 @@
         return other ? aliases[other[1]] || other[1] : null;
     }
 
+    // Canonical business identity for re-entry only. Never use this as the click target.
     function menuUrl(raw) {
         const url = new URL(raw, location.origin);
+        if (url.hash) return raw;
+        if (url.pathname === '/subcontract' && url.search === '?mode=new') return '/subcontract';
+        if (['/sales/quotes/new','/sales/shipments/new'].includes(url.pathname) && !url.search)
+            return url.pathname.slice(0,-4);
         if (url.pathname === '/sales/returns/new') return '/in_order?type=sales_return';
         if (url.pathname === '/out_order/add' && !url.search) return '/out_order?type=requisition';
         if (url.pathname === '/in_order/add' && !url.search) return '/in_order?type=purchase_in';
@@ -51,7 +56,7 @@
         const sheet = document.getElementById('wmsDocumentPage');
         const key = window.WmsDocumentBrowse?.key;
         if (!sheet || !key || match(raw) !== key) return false;
-        const url = new URL(raw,location.origin);
+        const url = new URL(menuUrl(raw),location.origin);
         if (url.hash || [...url.searchParams.keys()].some(name=>name !== 'type')) return false;
         if (!movements[key]) {
             const list = {sales_quote:'/sales/quotes', sales_shipment:'/sales/shipments'}[key] || '/' + key;
@@ -85,9 +90,9 @@
     }
     function repeatsMenu(link, doc) {
         const href = link.getAttribute('href');
-        if (!match(href)) return false;
+        if (!match(href) || link.hasAttribute('data-document-lookup')) return false;
         if (!link.hasAttribute('data-document-new')) {
-            return doc.defaultView.WmsWorkspace?.keepsMenu(menuUrl(href));
+            return doc.defaultView.WmsWorkspace?.keepsMenu(href);
         }
         // An explicit new order is a different action from opening its list.
         // Only the exact active new form is a repeat. Keep source and edit parameters.

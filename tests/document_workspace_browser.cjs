@@ -120,7 +120,16 @@ async function verify(browser, fixture) {
     await p.locator('.modal.show .modal-dialog').waitFor();
     await p.waitForFunction(()=>!document.querySelector('.modal.show')?.getAnimations({subtree:true})
         .some(a=>a.playState==='running' && a.effect.getTiming().iterations !== Infinity));
-    await p.getByText('展开查找与批量操作',{exact:true}).click();
+    assert.equal(await p.getByText('展开查找与批量操作',{exact:true}).count(),0);
+    assert.equal(await p.locator('.cb-doc-search-row').count(),0);
+    await p.locator('#cbDocumentSearchInput').fill('BROWSER-IN-2');
+    await p.locator('.cb-doc-search-row').filter({hasText:'BROWSER-IN-2'}).first().waitFor();
+    await p.locator('#cbDocumentSearchInput').clear();
+    assert.equal(await p.locator('.cb-doc-search-row').count(),0);
+    await p.locator('#cbDocumentSearchModal .btn-close').click();
+    await p.locator('#cbDocumentSearchModal').waitFor({state:'hidden'});
+    await p.locator('[data-doc-more] summary').click();
+    await p.getByText('批量操作',{exact:true}).click();
     await p.locator('#inOrderTable').waitFor();
     assert.equal(new URL(p.url()).searchParams.get('type'),'product_in');
 

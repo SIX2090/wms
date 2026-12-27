@@ -173,8 +173,9 @@ def _ai_ww_query_failed_tasks():
                 'id': r.id,
                 'title': f'AI运行#{r.id}',
                 'subtitle': r.endpoint or '未知入口',
-                'detail': '调用失败，请查看本人任务记录',
-                'jump_url': '/ai/history',
+                # AI-R10-F03：非文档调用没有独立历史页，只在本人队列显示运行信息。
+                'detail': '调用失败',
+                'jump_url': '',
                 'extra': {'status': 'failed', 'type': 'ai_run', 'created_at': r.started_at.isoformat() if r.started_at else ''},
             })
         count = jobs.count() + runs.count()

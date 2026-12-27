@@ -130,8 +130,8 @@ async function loadWorkbench() {
                                 <span class="fw-semibold ms-1">${escapeHtml(section.title)}</span>
                                 <span class="badge ${badgeClass} ms-2">${escapeHtml(section.count)}</span>
                             </div>
-                            <a class="btn btn-outline-secondary btn-sm" aria-label="查看全部${escapeHtml(section.title)}" href="${safeJumpUrl(section.jump_url)}" target="_blank" rel="noopener">
-                                <i class="bi bi-arrow-up-right-square"></i> 查看全部${escapeHtml(section.title)}
+                            <a class="btn btn-outline-secondary btn-sm" aria-label="查看全部${section.key === 'failed_tasks' ? '失败文档任务' : escapeHtml(section.title)}" href="${safeJumpUrl(section.jump_url)}" target="_blank" rel="noopener">
+                                <i class="bi bi-arrow-up-right-square"></i> 查看全部${section.key === 'failed_tasks' ? '失败文档任务' : escapeHtml(section.title)}
                             </a>
                         </div>
                     </div>
@@ -145,6 +145,15 @@ async function loadWorkbench() {
                             <tbody>
                 `;
                 for (const item of section.items) {
+                    if (section.key === 'failed_tasks' && item.extra?.type === 'ai_run') {
+                        html += `<tr>
+                            <td class="fw-semibold">${escapeHtml(item.title)}</td>
+                            <td>${escapeHtml(item.subtitle)}</td>
+                            <td>${escapeHtml(item.detail)}</td>
+                            <td class="text-end">${escapeHtml((item.extra.created_at || '').replace('T',' ').slice(0,19))}</td>
+                        </tr>`;
+                        continue;
+                    }
                     const severity = item.extra && item.extra.severity ? item.extra.severity : '';
                     const rowClass = severity === 'high' ? 'table-danger' : severity === 'medium' ? 'table-warning' : '';
                     html += `

@@ -93,7 +93,11 @@ def test_workbench_totals_and_owner(query_case):
     w.db.session.commit()
     with w.app.test_request_context('/'):
         login_user(user)
-        assert w._ai_ww_query_failed_tasks()[0] == 8
+        total, failures = w._ai_ww_query_failed_tasks()
+        assert total == 8
+        assert len(failures) == 5
+        assert all(row['extra']['type'] == 'ai_run' and not row['jump_url'] for row in failures)
+        assert all(row['extra']['created_at'] and '调用失败' in row['detail'] for row in failures)
         assert w._ai_ww_query_abnormal_stock()[0] == 9
 
 

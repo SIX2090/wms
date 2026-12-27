@@ -7,7 +7,7 @@
     <h2 class="h4 mb-0">销售工作台</h2>
     <div class="flex-wrap gap-2 wms-entry-toolbar wms-responsive-actions compact-list-actions">
       {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-      <a class="btn btn-primary btn-sm" href="{{ url_for('sales_outbound_selection_page') }}">销售单</a>
+      <a class="btn btn-primary btn-sm" href="{{ sales_entry_url }}">销售单</a>
       <a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_order_add_page') }}">新建销售订单</a>
       {% endif %}
       <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('sales_exceptions') }}">销售异常</a>

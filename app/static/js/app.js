@@ -403,13 +403,10 @@ function enableMultiOpenMenus() {
             if (window.WmsTabs && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 event.preventDefault();
                 const workspace = window.WmsWorkspace;
-                const menu = workspace?.match(href) && !link.hasAttribute('data-document-new');
+                const menu = workspace?.match(href) && !link.hasAttribute('data-document-new') &&
+                    !link.hasAttribute('data-document-lookup');
                 const title = link.textContent.trim();
-                if (menu) {
-                    // 采购入库、普通领料直接填单，只有重入判断使用查找地址。
-                    const direct = href === '/in_order/add' || href === '/out_order/add';
-                    window.WmsTabs.open(direct ? href : workspace.menuUrl(href), title, 'menu');
-                }
+                if (menu) window.WmsTabs.open(href, title, 'menu');
                 else window.WmsTabs.open(href, title);
                 return;
             }
@@ -418,6 +415,16 @@ function enableMultiOpenMenus() {
                 window.open(href, '_blank', 'noopener');
             }
         });
+    });
+}
+
+// Apply the server-authorized creation target to native, mobile and tab clicks alike.
+// Keep the original list address for highlighting details and historical links.
+function prepareDocumentMenus() {
+    document.querySelectorAll('.sidebar a[data-document-create]').forEach(link => {
+        if (link.dataset.documentList) return;
+        link.dataset.documentList = link.getAttribute('href');
+        link.setAttribute('href', link.dataset.documentCreate);
     });
 }
 
@@ -474,7 +481,7 @@ window.WmsTabs = (function() {
         document.querySelectorAll('.sidebar .nav-link, .sidebar .flyout-link').forEach(function(link) {
             link.classList.remove('active');
             if (link.closest('.legacy-menu')) return; // 旧版隐藏菜单不参与高亮
-            const href = link.getAttribute('href');
+            const href = link.dataset?.documentList || link.getAttribute('href');
             if (!href || href.startsWith('javascript:')) return;
             let info;
             try {
@@ -634,7 +641,7 @@ window.WmsTabs = (function() {
 
     function dispatchDocument(tab, url, intent) {
         const child = tab.frame.contentWindow.WmsWorkspace;
-        if (intent === 'menu' && child.keepsMenu?.(url.endsWith('/add') ? child.menuUrl(url) : url)) {
+        if (intent === 'menu' && child.keepsMenu?.(url)) {
             if (tab.key === activeKey) child.refocus?.();
             return;
         }
@@ -2332,6 +2339,7 @@ function renderDocumentSearchResults(container, meta, data, moduleKey) {
 }
 
 function showDocumentSearchModal(module) {
+    var requireKeyword = !!window.WmsDocumentBrowse;
     // Every entry (including a cancelled prompt) supersedes prior search intents.
     var entryGeneration = (showDocumentSearchModal.entryGeneration || 0) + 1;
     showDocumentSearchModal.entryGeneration = entryGeneration;
@@ -2341,7 +2349,7 @@ function showDocumentSearchModal(module) {
     if (!window.bootstrap) {
         var promptMsg = '请输入单号、客户、供应商、用途、物料编码、物料名称或规格';
         function runSearch(keyword) {
-            if (keyword === null) return;
+            if (keyword === null || (requireKeyword && !keyword.trim())) return;
             return fetchDocumentNavigation(module, keyword).then(function(data) {
                 if (!isCurrentEntry()) return;
                 if (!data.list.length) {
@@ -2387,18 +2395,7 @@ function showDocumentSearchModal(module) {
     var results = document.getElementById('cbDocumentSearchResults');
     var modal = new bootstrap.Modal(modalEl);
     var latestRows = [];
-    if (window.WmsWorkspace && window.WmsDocumentBrowse?.lookup) {
-        const expand = document.createElement('button');
-        expand.className = 'btn btn-outline-primary btn-sm ms-auto';
-        expand.type = 'button';
-        expand.textContent = '展开查找与批量操作';
-        expand.onclick = function() {
-            const url = window.WmsDocumentBrowse.lookup();
-            modalEl.addEventListener('hidden.bs.modal', () => window.WmsWorkspace.open(url), {once:true});
-            modal.hide();
-        };
-        modalEl.querySelector('.modal-header .btn-close').before(expand);
-    }
+    var searchHint = '输入单号或关键词查找单据';
     var timer = null;
     var alive = true;
     var queryGeneration = 0;
@@ -2458,6 +2455,10 @@ function showDocumentSearchModal(module) {
         clearTimeout(timer);
         var generation = invalidateResults();
         var keyword = input.value.trim();
+        if (requireKeyword && !keyword) {
+            meta.textContent = searchHint;
+            return;
+        }
         meta.textContent = '正在加载单据...';
         timer = setTimeout(function() {
             timer = null;
@@ -2492,7 +2493,8 @@ function showDocumentSearchModal(module) {
         input.select();
     });
     modal.show();
-    load('', queryGeneration);
+    if (requireKeyword) meta.textContent = searchHint;
+    else load('', queryGeneration);
 }
 function createDocumentNavigationGroup(module, isListPage) {
     if (!module.navigator) return null;
@@ -3009,6 +3011,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
+    prepareDocumentMenus();
     // 高亮当前菜单（统一走 WmsTabs.updateActiveMenu 的最优匹配逻辑，避免 legacy 隐藏菜单被误高亮）
     document.body.dataset.pageKey = currentPath.replace(/[^a-zA-Z0-9]+/g, '_') || 'home';
     if (window.WmsTabs && window.WmsTabs.updateActiveMenu) {

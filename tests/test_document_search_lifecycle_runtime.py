@@ -7,6 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ['normal-success-original-url-and-headers',
+ 'sheet-search-requires-input-and-clears-stale-rows',
  'normal-empty-result',
  'status-label-matches-current-document-module',
  'normal-limit80-total81-preserved',

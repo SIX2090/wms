@@ -384,7 +384,7 @@
                 btn.disabled = !destination(data,name) && !(name === 'next' && blank);
             }
             label.textContent = current ? (data.position ? '第 ' + data.position + ' / ' + data.total + ' 张' :
-                '已不在当前范围，请返回列表') : (data.total ? '共 ' + data.total + ' 张' : '暂无单据');
+                '已不在当前范围，请重新查找') : (data.total ? '共 ' + data.total + ' 张' : '暂无单据');
             if (params.get('nav_q')) label.textContent += ' · ' + params.get('nav_q');
             if (!which) return;
             const id = destination(data, which);
@@ -436,6 +436,17 @@
         if (layout === 'subcontract-new') {
             const form = body.querySelector('#addModal');
             if (form) {
+                // 进度表选中来源时，只能使用本页可选的委外单及其仓库。
+                const source = form.querySelector('select[name="subcontract_order_id"]');
+                const sourceId = params.get('subcontract_order_id');
+                if (source && sourceId && !source.value) {
+                    const option = Array.from(source.options).find(item => item.value === sourceId);
+                    if (option) {
+                        source.value = option.value;
+                        const warehouse = form.querySelector('select[name="warehouse_id"]');
+                        if (warehouse && option.dataset.warehouseId) warehouse.value = option.dataset.warehouseId;
+                    }
+                }
                 body.dataset.entry = 'subcontract';
                 body.prepend(form);
                 form.classList.remove('fade','modal');
@@ -446,7 +457,7 @@
                     const back = document.createElement('a');
                     back.href = mod.listUrl;
                     back.className = button.className;
-                    back.textContent = '返回列表';
+                    back.textContent = '返回';
                     back.dataset.wmsBack = '';
                     button.replaceWith(back);
                 });
