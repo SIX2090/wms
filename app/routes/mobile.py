@@ -558,7 +558,6 @@ def register_mobile_routes(
             })
         return jsonify({'status': 'error', 'success': False, 'msg': '物料不存在'}), 404
 
-    # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务
     @app.route('/mobile/api/scan_submit', methods=['POST'])
     @_web_or_api_role_required('warehouse')
     @mobile_document_idempotent

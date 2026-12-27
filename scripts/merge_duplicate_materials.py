@@ -136,15 +136,11 @@ def verify(conn):
         'SELECT COUNT(*) FROM material m LEFT JOIN '
         '(SELECT material_id, SUM(quantity) s FROM stock_transaction GROUP BY material_id) t '
         'ON t.material_id=m.id WHERE ABS(m.stock - COALESCE(t.s,0)) > 0.01').fetchone()[0]
-    loc_mismatch = 0
-    try:
-        loc_mismatch = conn.execute(
-            'SELECT COUNT(*) FROM (SELECT l.material_id, l.warehouse_id, SUM(l.quantity) loc, '
-            'COALESCE((SELECT SUM(quantity) FROM stock_transaction t WHERE t.material_id=l.material_id '
-            'AND t.warehouse_id=l.warehouse_id),0) txn FROM location_inventory l '
-            'GROUP BY l.material_id,l.warehouse_id HAVING ABS(loc-txn)>0.01)').fetchone()[0]
-    except sqlite3.Error:
-        pass
+    loc_mismatch = conn.execute(
+        'SELECT COUNT(*) FROM (SELECT l.material_id, l.warehouse_id, SUM(l.quantity) loc, '
+        'COALESCE((SELECT SUM(quantity) FROM stock_transaction t WHERE t.material_id=l.material_id '
+        'AND t.warehouse_id=l.warehouse_id),0) txn FROM location_inventory l '
+        'GROUP BY l.material_id,l.warehouse_id HAVING ABS(loc-txn)>0.01)').fetchone()[0]
     return {'fk_violations': len(fk), 'duplicate_groups': len(dupes),
             'stock_vs_txn_mismatch': stock_mismatch, 'location_vs_txn_mismatch': loc_mismatch}
 
@@ -203,12 +199,12 @@ def main(argv=None):
                 merge_pair(conn, loser, keeper)
             if args.create_unique_index:
                 conn.execute(INDEX_DDL)
+            report['after'] = verify(conn)
             conn.commit()
         except Exception as exc:
             conn.rollback()
             print('合并失败，已回滚：%s' % exc, file=sys.stderr)
             return 3
-        report['after'] = verify(conn)
         report['mode'] = 'applied'
         print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
         return 0 if report['after']['fk_violations'] == 0 else 1

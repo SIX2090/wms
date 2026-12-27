@@ -1326,11 +1326,9 @@ def register_batch_import_routes(app):
                 except (ArithmeticError, ValueError, OverflowError) as ve:
                     if not isinstance(ve, ValueError):
                         ve = ValueError('数量或金额超出可处理范围')
-                    try:
-                        if row_savepoint is not None:
-                            row_savepoint.rollback()
-                    except Exception:  # noqa: BLE001 保存点可能已随外层回滚失效
-                        pass
+                    if row_savepoint is not None:
+                        # 只有确认已撤销本行写入才能继续。回滚失败时由外层撤销整批。
+                        row_savepoint.rollback()
                     errors.append(f'第 {row_no} 行：{ve}')
                     skipped += 1
                     outcome.update(action='skip', reason=str(ve))

@@ -289,6 +289,7 @@ def check_budget(
 
 # ===== 并发互斥 =====
 
+# AI_TASK: AI-R13  子修复 AI-R13-F01 本地验证中
 def acquire_concurrency_lock(
     config: BudgetConfig,
     run_id: str,
@@ -317,16 +318,15 @@ def acquire_concurrency_lock(
                 if existing_until is not None and now < existing_until and existing.holder_run_id != run_id:
                     return False, existing, f'并发锁被 {existing.holder_run_id} 持有至 {existing.locked_until}'
         except Exception:
-            pass
+            return False, None, '并发锁查询失败'
 
-    # 获取锁
-    if acquire_fn is not None:
-        try:
-            ok = acquire_fn(config.concurrency_key, run_id, locked_until)
-            if not ok:
-                return False, None, '并发锁获取失败'
-        except Exception as exc:
-            return False, None, f'并发锁获取异常：{exc}'
+    if acquire_fn is None:
+        return False, None, '并发锁未配置写入方法'
+    try:
+        if not acquire_fn(config.concurrency_key, run_id, locked_until):
+            return False, None, '并发锁获取失败'
+    except Exception:
+        return False, None, '并发锁获取异常'
 
     lock = ConcurrencyLock(
         key=config.concurrency_key,

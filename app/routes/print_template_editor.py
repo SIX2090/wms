@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from flask import jsonify, render_template, request
+from flask import current_app, jsonify, render_template, request
 from flask_login import current_user, login_required
 from pydantic import Field, BaseModel, field_validator
 
@@ -223,20 +223,15 @@ class PrintTemplateGridRequest(BaseModel):
     expected_revision: str | None = None
 
 
-def _compute_template_revision(template, file_path: str) -> str:
+def _compute_template_revision(template, file_path: str, *, url_path=None) -> str:
     import hashlib
     h = hashlib.sha256()
-    h.update(str(getattr(template, 'excel_template_path', '') or '').encode('utf-8'))
+    path = url_path if url_path is not None else getattr(template, 'excel_template_path', '')
+    h.update(str(path or '').encode('utf-8'))
     h.update(b'|')
-    try:
-        with open(file_path, 'rb') as fp:
-            while True:
-                chunk = fp.read(65536)
-                if not chunk:
-                    break
-                h.update(chunk)
-    except OSError:
-        pass
+    with open(file_path, 'rb') as fp:
+        for chunk in iter(lambda: fp.read(65536), b''):
+            h.update(chunk)
     return h.hexdigest()[:16]
 
 
@@ -314,7 +309,10 @@ def _grid_read(prefix, template_id):
         grid = serialize_print_template_grid(template_path)
     except Exception as e:  # noqa: BLE001 开放异常：坏文件一律 400
         return api_error(f'模板解析失败：{e}', 400)
-    rev = _compute_template_revision(template, template_path)
+    try:
+        rev = _compute_template_revision(template, template_path)
+    except OSError:
+        return api_error('无法读取打印模板版本，请稍后重试', 503)
     return jsonify({
         'status': 'success',
         'revision': rev,
@@ -331,7 +329,6 @@ def _grid_read(prefix, template_id):
 
 def _static_folder():
     try:
-        from flask import current_app
         return current_app.static_folder
     except Exception:  # noqa: BLE001
         return None
@@ -398,7 +395,10 @@ def _grid_write(prefix, template_id):
         current_source = resolve_template_file_for_read(template, static_root)
         if not current_source or not os.path.exists(current_source):
             return api_error('打印模板文件不存在', 404)
-        current_rev = _compute_template_revision(template, current_source)
+        try:
+            current_rev = _compute_template_revision(template, current_source)
+        except OSError:
+            return api_error('无法读取打印模板版本，请稍后重试', 503)
         has_rev_key = isinstance(raw_payload, dict) and 'expected_revision' in raw_payload
         if (has_rev_key and not (req.expected_revision or '').strip()) or (req.expected_revision and req.expected_revision != current_rev):
             return api_error('该模板已被其他用户更新，请刷新后重新编辑再保存', 409)
@@ -425,6 +425,7 @@ def _grid_write(prefix, template_id):
             os.close(fd)
             with open(tmp_path, 'wb') as f:
                 f.write(apply_print_template_grid(current_source, sheets_data).read())
+            new_rev = _compute_template_revision(template, tmp_path, url_path=new_url_path)
             import gc as _gc
             import time as _time
             _replace_err = None
@@ -457,9 +458,11 @@ def _grid_write(prefix, template_id):
             template.excel_template_path = new_url_path
         template.updated_at = db.func.now()
         db.session.commit()
-        new_rev = _compute_template_revision(template, template_path)
         try:
             log_operation('编辑打印模板', f'在线编辑模板：{template.name}', f'{prefix}_print_template', template.id)
+        except Exception:
+            current_app.logger.warning('打印模板操作日志记录失败')
+        try:
             log_audit(
                 'edit_print_template', f'{prefix}_print_template', template.id,
                 target_name=template.name,
@@ -467,7 +470,7 @@ def _grid_write(prefix, template_id):
                 new_data={'revision': new_rev, 'path': template.excel_template_path},
             )
         except Exception:
-            pass
+            current_app.logger.warning('打印模板审计日志记录失败')
         return jsonify({'status': 'success', 'msg': '模板已更新', 'revision': new_rev})
 
 

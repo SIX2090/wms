@@ -32,6 +32,7 @@ def test_review_mobile_decimals():
     from services.entry_precision import review_mobile_decimals
 
     comp = Flask('test-batch5-ep')
+    comp.secret_key = 'isolated-decimal-fixture'
     with comp.test_request_context('/api/inbound', method='POST'):
         resp, status = review_mobile_decimals('扫码入库', [[1.235, 1.005]], {'quantity': 0, 'price': 1}, action='提交')
         assert status == 409

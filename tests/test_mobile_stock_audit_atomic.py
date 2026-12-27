@@ -234,3 +234,50 @@ def test_h5_sales_draft_default_warehouse_must_match_source(mobile_actors):
     assert response.status_code == 400 and '来源销售订单一致' in response.json['msg']
     with w.app.app_context():
         assert snapshot(w.OutOrder) == before
+
+
+@pytest.mark.parametrize('mode,delta', [('in', 1.24), ('out', -1.24), ('check', 0)])
+def test_mobile_scan_submit(mobile_actors, mode, delta, caplog):
+    """A failed secondary log cannot erase the receipt or cause a second posting."""
+    client, _, _, ids = mobile_actors
+    path = '/mobile/api/scan_submit'
+    body = {'mode': mode, 'code': 'DC-M1', 'warehouse_id': ids['a'],
+            'quantity': '1.235', 'request_id': 'secondary-' + mode}
+    with w.app.app_context():
+        if mode == 'check':
+            check = w.InventoryCheck(check_no='POST-LOG', warehouse=ids['names'][0], status='pending')
+            w.db.session.add(check)
+            w.db.session.flush()
+            body['check_id'] = check.id
+            w.db.session.add(w.InventoryCheckItem(inventory_check_id=check.id, material_id=ids['mats'][0],
+                                                 system_stock=20, actual_stock=20, difference=0))
+        w.db.session.execute(w.db.text("""
+            CREATE TRIGGER reject_secondary BEFORE INSERT ON operation_log
+            WHEN NEW.operation_type LIKE '手机扫码%'
+            BEGIN SELECT RAISE(ABORT, 'secondary unavailable'); END
+        """))
+        w.db.session.commit()
+        before = len(rows(w.StockTransaction))
+    preview = client.post(path, json=body)
+    assert preview.status_code == 409 and preview.json['code'] == 'DECIMAL_REVIEW'
+    assert preview.headers['X-WMS-Decimal-Review'] == '1'
+    saved = client.post(path, json=body, headers={'X-WMS-Decimal-Confirmation': preview.json['confirmation']})
+    assert saved.status_code == 200 and saved.json['success'], saved.json
+    assert 'secondary unavailable' in caplog.text
+    replay = client.post(path, json=body)
+    assert replay.status_code == 200 and replay.json == saved.json
+    with w.app.app_context():
+        assert w.MobileApiRequest.query.one().user_id == ids['user']
+        assert not w.OperationLog.query.filter(w.OperationLog.operation_type.like('手机扫码%')).count()
+        assert len(rows(w.StockTransaction)) == before + int(mode != 'check')
+        assert w.db.session.get(w.Material, ids['mats'][0]).stock == pytest.approx(30 + delta)
+        if mode == 'check':
+            assert w.InventoryCheckScan.query.one().check_no == saved.json['data']['check_no']
+            assert w.InventoryCheckItem.query.one().actual_stock == pytest.approx(1.24)
+        else:
+            order = (w.InOrder if mode == 'in' else w.OutOrder).query.one()
+            assert order.status == 'completed' and order.order_no == saved.json['data']['order_no']
+            audit = w.OperationAudit.query.filter_by(target_id=order.id).one()
+            movement = json.loads(audit.new_data)['movements'][0]
+            assert movement['quantity'] == pytest.approx(delta)
+            assert w.db.session.get(w.StockTransaction, movement['id']).warehouse_id == ids['a']

@@ -113,9 +113,25 @@ def auto_migrate_database():
 
             if _table_exists('opening_stock'):
                 # --- Step 2: 明细行加 doc_id 列 ---
-                _os_cols = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
-                if _os_cols and 'doc_id' not in _os_cols:
+                # 升级旧列必须先于唯一索引和按日归单，不能依赖出库表存在。
+                _os_cols = {name.lower() for name in _column_names(
+                    cursor.execute("PRAGMA table_info(opening_stock)"))}
+                if 'doc_id' not in _os_cols:
                     cursor.execute("ALTER TABLE opening_stock ADD COLUMN doc_id INTEGER")
+                    modified = True
+                if 'warehouse_id' not in _os_cols:
+                    cursor.execute("ALTER TABLE opening_stock ADD COLUMN warehouse_id INTEGER")
+                    cursor.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_opening_stock_warehouse "
+                        "ON opening_stock(warehouse_id)")
+                    modified = True
+                # AI-OS-APP-001 仅补从未有日期列的旧表。已有列中的空日期仍待人工核对。
+                if 'date' not in _os_cols:
+                    cursor.execute("ALTER TABLE opening_stock ADD COLUMN date DATE")
+                    cursor.execute("UPDATE opening_stock SET date = '2023-01-01' WHERE date IS NULL")
+                    modified = True
+                if 'location' not in _os_cols:
+                    cursor.execute("ALTER TABLE opening_stock ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
                     modified = True
 
                 # --- Step 3: 移除 AI-OS-MW-001 全局唯一约束（SQLite 只能重建表） ---
@@ -141,7 +157,6 @@ def auto_migrate_database():
                             f'ARCH-OS-DOC-01 期初库存表重建行数不一致 {_before} -> {_after}，已回滚迁移')
                     _log.warning('ARCH-OS-DOC-01：期初库存表重建完成，%s 行数据无丢失', _after)
                     modified = True
-                    _os_cols = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
 
                 # --- Step 4: 单据内唯一索引（替代原全局唯一） ---
                 # SQLite 的 UNIQUE 视含 NULL 的元组互不相等，故 doc_id 为 NULL 的历史
@@ -301,51 +316,15 @@ def auto_migrate_database():
             cursor.execute("ALTER TABLE out_order_item ADD COLUMN remark VARCHAR(500)")
             modified = True
 
-        # BUG-MENU-2026-07-29-A2: opening_stock 表缺 warehouse_id 字段。
-        # 旧库直接访问 /opening_stock 会因 SQLAlchemy joinedload 找不到列而 500。
-        # 旧记录允许 warehouse_id 为 NULL（历史未指定仓库），AI-OS-MW-001 的
-        # UniqueConstraint(material_id, warehouse_id) 兼容 NULL。
-        if _table_exists('opening_stock'):
-            op_columns = _column_names(cursor.execute("PRAGMA table_info(opening_stock)"))
-            if op_columns and 'warehouse_id' not in op_columns:
-                cursor.execute("ALTER TABLE opening_stock ADD COLUMN warehouse_id INTEGER")
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_opening_stock_warehouse "
-                    "ON opening_stock(warehouse_id)"
-                )
-                modified = True
-            # AI-OS-APP-001：期初建账日期；旧记录回填为 2023-01-01（建账首日）
-            # 防御：op_columns 为空时（PRAGMA 异常/表刚创建）直接补列，避免静默跳过
-            if (not op_columns) or ('date' not in op_columns):
-                try:
-                    cursor.execute("ALTER TABLE opening_stock ADD COLUMN date DATE")
-                    cursor.execute("UPDATE opening_stock SET date = '2023-01-01' WHERE date IS NULL")
-                    modified = True
-                except Exception:
-                    # 列已存在时 ALTER 报错，忽略
-                    pass
-            # BUG-2026-08-16-002：期初库位列（开启库位管理时同步库位账）
-            if (not op_columns) or ('location' not in op_columns):
-                try:
-                    cursor.execute("ALTER TABLE opening_stock ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
-                    modified = True
-                except Exception:
-                    # 列已存在时 ALTER 报错，忽略
-                    pass
-
         # BUG-2026-08-16-001：委外发料/收货单库位列（开启库位管理时同步库位账）
         for sc_table in ('subcontract_issue', 'subcontract_receive'):
             if _table_exists(sc_table):
                 cursor.execute(f"PRAGMA table_info({sc_table})")
-                sc_columns = [row[1] for row in cursor.fetchall()]
-                if (not sc_columns) or ('location' not in sc_columns):
-                    try:
-                        cursor.execute(
-                            f"ALTER TABLE {sc_table} ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
-                        modified = True
-                    except Exception:
-                        # 列已存在时 ALTER 报错，忽略
-                        pass
+                sc_columns = {row[1].lower() for row in cursor.fetchall()}
+                if 'location' not in sc_columns:
+                    cursor.execute(
+                        f"ALTER TABLE {sc_table} ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
+                    modified = True
         if out_item_columns:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_out_order_item_sales_source "
@@ -1017,20 +996,18 @@ def auto_migrate_database():
 
         # material_image 表补建：移动端物料档案多图功能依赖此表，
         # 旧版本数据库可能没有这张表，导致上传/搜索 500。
-        try:
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS material_image (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    material_id INTEGER NOT NULL,
-                    image VARCHAR(200) NOT NULL,
-                    sort_order INTEGER DEFAULT 0,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (material_id) REFERENCES material(id)
-                )
-            """)
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_material_image_material ON material_image(material_id)")
-        except Exception:
-            pass  # 表可能已存在或创建失败，跳过
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS material_image (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                material_id INTEGER NOT NULL,
+                image VARCHAR(200) NOT NULL,
+                sort_order INTEGER DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (material_id) REFERENCES material(id)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_material_image_material ON material_image(material_id)")
+
 
         # Generic inbound-to-outbound push trace. One row represents one
         # source line allocation and remains as audit evidence after release.
@@ -1126,18 +1103,24 @@ def auto_migrate_database():
                     cursor.execute("UPDATE transfer_order SET to_warehouse = to_location WHERE to_warehouse IS NULL AND to_location IS NOT NULL AND to_location != ''")
                     modified = True
 
+        def _backfill_single_warehouse(update):
+            # 新库可能还未建仓库表。其余查询及写入错误须交给外层事务回滚。
+            if not _table_exists('warehouse'):
+                return
+            row = cursor.execute(
+                "SELECT name FROM warehouse WHERE is_default = 1 AND status = 'active' "
+                "AND (SELECT COUNT(*) FROM warehouse) = 1"
+            ).fetchone()
+            if row:
+                cursor.execute(update, (row[0],))
+
         if _table_exists('inventory_check'):
             ic_cols = _column_names(cursor.execute("PRAGMA table_info(inventory_check)"))
             if ic_cols and 'warehouse' not in ic_cols:
                 cursor.execute("ALTER TABLE inventory_check ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
-                try:
-                    cursor.execute("SELECT name FROM warehouse WHERE is_default = 1 AND status = 'active' AND (SELECT COUNT(*) FROM warehouse) = 1")
-                    row = cursor.fetchone()
-                    if row:
-                        cursor.execute("UPDATE inventory_check SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''", (row[0],))
-                except Exception:
-                    pass
+                _backfill_single_warehouse(
+                    "UPDATE inventory_check SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''")
                 modified = True
 
         if _table_exists('adjustment_order'):
@@ -1145,13 +1128,8 @@ def auto_migrate_database():
             if adj_cols and 'warehouse' not in adj_cols:
                 cursor.execute("ALTER TABLE adjustment_order ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
-                try:
-                    cursor.execute("SELECT name FROM warehouse WHERE is_default = 1 AND status = 'active' AND (SELECT COUNT(*) FROM warehouse) = 1")
-                    row = cursor.fetchone()
-                    if row:
-                        cursor.execute("UPDATE adjustment_order SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''", (row[0],))
-                except Exception:
-                    pass
+                _backfill_single_warehouse(
+                    "UPDATE adjustment_order SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''")
                 modified = True
 
         # BUG-2026-08-11-021：扫码盘点单补仓库列，仅单仓时为存量数据回填默认仓库名
@@ -1160,13 +1138,8 @@ def auto_migrate_database():
             if ics_cols and 'warehouse' not in ics_cols:
                 cursor.execute("ALTER TABLE inventory_check_scan ADD COLUMN warehouse VARCHAR(100)")
                 # 仅单仓时为存量数据回填默认仓库名
-                try:
-                    cursor.execute("SELECT name FROM warehouse WHERE is_default = 1 AND status = 'active' AND (SELECT COUNT(*) FROM warehouse) = 1")
-                    row = cursor.fetchone()
-                    if row:
-                        cursor.execute("UPDATE inventory_check_scan SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''", (row[0],))
-                except Exception:
-                    pass
+                _backfill_single_warehouse(
+                    "UPDATE inventory_check_scan SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''")
                 modified = True
 
         # INV-BATCH-001-A：盘点批次化补列——批次冻结时点、行级盘点归属、
@@ -1215,13 +1188,8 @@ def auto_migrate_database():
             pr_cols = _column_names(cursor.execute("PRAGMA table_info(production_requisition)"))
             if pr_cols and 'warehouse' not in pr_cols:
                 cursor.execute("ALTER TABLE production_requisition ADD COLUMN warehouse VARCHAR(100)")
-                try:
-                    cursor.execute("SELECT name FROM warehouse WHERE is_default = 1 AND status = 'active' AND (SELECT COUNT(*) FROM warehouse) = 1")
-                    row = cursor.fetchone()
-                    if row:
-                        cursor.execute("UPDATE production_requisition SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''", (row[0],))
-                except Exception:
-                    pass
+                _backfill_single_warehouse(
+                    "UPDATE production_requisition SET warehouse = ? WHERE warehouse IS NULL OR warehouse = ''")
                 modified = True
             # 领料人字段（表头）
             if 'picker' not in pr_cols:
