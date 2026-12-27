@@ -66,6 +66,7 @@ def register_employee_routes(app):
                                sort_by=sort_by, sort_order=sort_order)
 
     @app.route('/employee/<int:employee_id>')
+    @require_role('admin')
     @login_required
     def get_employee(employee_id):
         """M-01：行级编辑 - 返回员工详情 JSON。"""
@@ -230,6 +231,7 @@ def register_employee_routes(app):
         return send_file(output, download_name='employee_template.xlsx', as_attachment=True)
 
     @app.route('/employee/export')
+    @require_role('admin')
     @login_required
     def export_employee():
         from openpyxl import Workbook

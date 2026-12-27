@@ -163,12 +163,12 @@ def register_report_routes(
                 'url': url_for('report_view', report_type='actual_purchase_in_by_supplier', **{'from': 'purchase_report'}),
                 'icon': 'bi-building-check',
             },
-            {
+            *([{
                 'title': '采购价格分析表',
                 'description': '对比物料、供应商、均价、最低价、最高价和最近采购价。',
                 'url': url_for('report_view', report_type='purchase_price_analysis', **{'from': 'purchase_report'}),
                 'icon': 'bi-currency-yen',
-            },
+            }] if can_expose_price(PricePurpose.REPORT_DISPLAY, getattr(current_user, 'role', None), price_enabled=price_dimension_enabled()) else []),
             {
                 'title': '供应商往来对账单',
                 'description': '按供应商、期间与仓库汇总采购入库与红字退货，输出本期应结净额，可打印盖章。',

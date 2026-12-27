@@ -93,10 +93,22 @@ _LOW_PRIV_ALLOWED_ENDPOINTS = frozenset({
 _LOW_PRIV_FORBIDDEN_EXPORT_PATHS = (
     '/customer/export', '/supplier/export', '/employee/export',
     '/sales/export', '/purchase_order/export', '/in_order/export',
-    '/out_order/export', '/subcontract/export', '/material/export',
+    '/out_order/export', '/subcontract/export',
+    '/subcontract/issue/export', '/subcontract_issue/export',
+    '/subcontract/receive/export', '/subcontract_receive/export',
+    '/adjustment/export', '/check/export', '/requisition/export',
+    '/transfer/export', '/opening_stock/export', '/opening_stock/progress/export',
+    '/contract/export', '/material/export',
     '/api/share_pdf/', '/api/share_image/',
     '/api/mobile/in_order/', '/api/mobile/out_order/',
     '/api/mobile/purchase_order/', '/api/mobile/sales/', '/api/mobile/subcontract/',
+)
+
+# 带单据 ID 的单张导出路径（同样禁止 user/viewer 拉取完整商业/库存明细）
+import re as _re
+_LOW_PRIV_FORBIDDEN_EXPORT_REGEX = _re.compile(
+    r'^/(?:purchase_order|check|requisition|transfer|sales|sales/quotes|subcontract|subcontract/issue|subcontract/receive)/\d+/export$'
+    r'|^/contract/\d+/project-bom/export$'
 )
 
 # user（普通最低权限）额外禁访商业单价/月结财务成本报表
@@ -158,9 +170,12 @@ def enforce_read_only_role():
         # 普通业务请求按原角色和端点授权，不得因附带 ptoken 查询参数放宽读/导出隔离；
         # 匿名合法打印代理在上方 actor is None 处交由 utils.print_token_or_login_required 专用验签绑定。
         if endpoint not in _LOW_PRIV_ALLOWED_ENDPOINTS:
-            if any(
-                path == p or path.startswith(p if p.endswith('/') else p + '/') or path.startswith(p + '_')
-                for p in _LOW_PRIV_FORBIDDEN_EXPORT_PATHS
+            if (
+                any(
+                    path == p or path.startswith(p if p.endswith('/') else p + '/') or path.startswith(p + '_')
+                    for p in _LOW_PRIV_FORBIDDEN_EXPORT_PATHS
+                )
+                or _LOW_PRIV_FORBIDDEN_EXPORT_REGEX.match(path)
             ):
                 return _deny_response('当前账号没有权限访问该业务数据')
             if role == 'user' and any(path == p or path.startswith(p) for p in _USER_FORBIDDEN_REPORT_PREFIXES):
