@@ -56,3 +56,30 @@ def _bind_registered_tools(dispatchers, logger):
         return dispatch_registered_tool(tool_name, message, context, dispatchers, logger)
 
     return _ai_dispatch_registered_tool
+
+
+def _build_tool_dispatchers(
+    *,
+    stock_query_response,
+    flow_query_response,
+):
+    """AI-C02 仅登记可执行工具。授权和人工确认仍由分派器核验。"""
+    from ai.analysis.master_data_answers import _ai_master_data_insights_response
+    from ai.analysis.replenishment_answers import _ai_replenishment_planning_response
+    from ai.insights import (
+        _ai_warehouse_insights_response,
+        _ai_purchase_insights_response,
+        _ai_sales_insights_response,
+        _ai_admin_insights_response,
+    )
+
+    return {
+        'warehouse_insights': _ai_warehouse_insights_response,
+        'purchase_insights': _ai_purchase_insights_response,
+        'sales_insights': _ai_sales_insights_response,
+        'replenishment_planning': _ai_replenishment_planning_response,
+        'master_data_insights': _ai_master_data_insights_response,
+        'admin_insights': _ai_admin_insights_response,
+        'stock_query': stock_query_response,  # 独立查库存工具
+        'stock_flow_query': flow_query_response,  # 独立流水查询工具（FIX-2026-10-10-F2）
+    }
