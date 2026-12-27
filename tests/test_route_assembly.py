@@ -179,10 +179,36 @@ def test_entry_only_calls_assembly_stages():
                     assert item.name not in imports
                     imports[item.name] = node.module
     calls = []
+    # A constants re-export can live beside a real mount. Inspect calls in
+    # every mount separately, never allow a registration in an entry factory.
+    mounts = {}
+    registrars = []
+    for path in (root / 'assembly').glob('*.py'):
+        for fn in ast.parse(path.read_bytes()).body:
+            if not isinstance(fn, ast.FunctionDef) or not fn.name.startswith(('mount_', 'bind_')):
+                continue
+            assert fn.name not in mounts
+            mounts[fn.name] = 'assembly.' + path.stem
+            registrars.extend(n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
+                              and isinstance(n.func, ast.Name) and n.func.id.startswith('register_')
+                              and n.func.id.endswith('_routes'))
+    assert len(registrars) == len(set(registrars)) == 73
+    for name, owner in mounts.items():
+        assert imports[name] == owner
+    # Keep the entire entry and every stage in scope. Only a real mount
+    # (never a sibling declaration, factory, or module body) may register.
+    registration_calls = set()
+    for scope in scopes[1:]:
+        for fn in scope.body:
+            if isinstance(fn, ast.FunctionDef) and fn.name in mounts:
+                assert not fn.decorator_list and not fn.args.defaults and not any(fn.args.kw_defaults)
+                registration_calls.update(n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                                          and ast.unparse(n.func) in registrars)
     for node in (n for tree in scopes for n in ast.walk(tree)):
         if isinstance(node, ast.Call):
             name = ast.unparse(node.func)
-            assert not (name.startswith('register_') and name.endswith('_routes'))
+            if name.startswith('register_') and name.endswith('_routes'):
+                assert node in registration_calls
             assert name not in {'app.register_blueprint', 'register_project_bom_operations'}
             if name in imports:
                 calls.append(name)

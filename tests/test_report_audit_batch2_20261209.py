@@ -319,8 +319,10 @@ def test_batch2_templates_dashboard_and_summary_contracts():
     wiring = _read_text('app/assembly/report_api.py')
     assert "from services.stock_consumption import NON_CONSUMPTION_REVERSAL_TYPES as _REVERSAL_TXN_TYPES" in wiring
     request_src = _read_text('app/services/report_request.py')
-    assert 'from services.report_request import' in wiring
-    assert '_build_report_filters as _service_build_report_filters' in wiring
+    operations = _read_text('app/assembly/operations_api.py')
+    assert 'from services.report_request import' in operations
+    assert '_build_report_filters as _service_build_report_filters' in operations
+    assert '_service_build_report_filters' in app_src
     assert 'return current()._service_build_report_filters(' in wiring
     assert "'warehouse_monthly', 'material_movement'" in request_src
     assert "raw_business_type in ('all', 'requisition')" in request_src
