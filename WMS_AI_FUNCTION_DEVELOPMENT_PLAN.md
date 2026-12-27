@@ -3,6 +3,9 @@
 <!-- AI_TASK: AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001 -->
 2026-12-28 AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001（验证中，未部署）。承接 AI-C01。查询时显式指定的物料编码须逐一唯一命中，未知编码、歧义或冲突条件交由人工核对，不按相似品名代查。使用原查询权限及仓库范围。回归入口 tests/test_ai_explicit_material.py。
 
+<!-- AI_TASK: AI-C01-FIX-MANUAL-ENTRY-20261227-001 -->
+2026-12-28 AI-C01-FIX-MANUAL-ENTRY-20261227-001（验证中，未部署）。承接 AI-C01。模型超时后仅在已有权限及唯一仓库、物料均有依据时提供库存查询链接，其他情形提示重试或人工选择。不追加查询结果，不写库。回归入口 tests/test_ai_timeout_manual_stock.py。
+
 <!-- AI_TASK: AI-C01-FIX-TRANSIT-20261227-001 -->
 2026-12-27 AI-C01-FIX-TRANSIT-20261227-001（验证中，未部署）。承接 AI-C01、AI-C01-FIX-TEXT-QUERIES-20261101-001。用户明确要求从单仓需求扣除有效在途时，按需料日核对已确认的采购余量，区分现存库存、未转订单的请购和扣减后的缺口。沿用原仓库与采购读取权限，缺少依据时提示人工复核，不建单、不改库存。回归入口 tests/test_ai_purchase_gap.py。
 

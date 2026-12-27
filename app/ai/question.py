@@ -1,10 +1,12 @@
 """AI-C01 识别当前轮问题。意图识别失败时给出原有错误，停止后续推理。"""
 import re
 import requests
-from flask import request
+from flask import request, url_for
 
 from ai.local_replies import _ai_clock_response, _ai_identity_response
 from ai.reply_cards import _ai_json_response
+from ai.read_answers import can_query
+from ai.read_scope import _explicit_materials, _movement_materials, _warehouse
 
 
 def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_text):
@@ -25,6 +27,23 @@ def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_
             return _ai_json_response(_ai_model_status_text())
         return None
 
+    def _intent_error(message, error):
+        # 只提供人工入口，缺少唯一的仓库或编码时不带筛选条件，不代查库存。
+        if ('库存' not in message or not can_query('warehouse_insights')
+                or re.search(r'保存|新建|生成|修改|调整|导入|导出|盘点|调拨|删除|下单|办理|入库|出库', message)):
+            return _ai_json_response(error)
+        warehouse, reason = _warehouse(message)
+        hint = error + ' 也可打开库存查询，先选择仓库再核对物料编码。'
+        if reason or not warehouse:
+            return _ai_json_response(hint)
+        materials = _movement_materials(message, warehouse)
+        if not materials or len(materials) != 1 or materials[0] not in _explicit_materials(message):
+            return _ai_json_response(hint)
+        return _ai_json_response(error + ' 可在库存查询中人工核对。', actions=[{
+            'label': '打开库存查询',
+            'url': url_for('stock_query', warehouse_id=warehouse.id, search=materials[0].code),
+        }])
+
     def _ai_understand_question(message):
         if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
             return None, _ai_basic_conversation_response(message)
@@ -33,13 +52,13 @@ def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_
             intent = _ai_call_llm_intent(message) if configured else None
         except (requests.Timeout, TimeoutError):
             request.environ['wms.ai.intent_error'] = '模型服务超时，请稍后重试。'
-            return None, _ai_json_response(request.environ['wms.ai.intent_error'])
+            return None, _intent_error(message, request.environ['wms.ai.intent_error'])
         except requests.RequestException:
             request.environ['wms.ai.intent_error'] = '模型服务连接失败，请稍后重试。'
-            return None, _ai_json_response(request.environ['wms.ai.intent_error'])
+            return None, _intent_error(message, request.environ['wms.ai.intent_error'])
         if configured and not intent:
             error = request.environ.setdefault('wms.ai.intent_error', '模型未返回有效意图，请重新提问。')
-            return None, _ai_json_response(error)
+            return None, _intent_error(message, error)
         identity = _ai_identity_response(message)
         if identity is not None:
             return intent, identity
