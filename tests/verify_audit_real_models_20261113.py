@@ -113,6 +113,7 @@ def main():
         extract('app/utils.py', name)
     for name in ('warehouse_aliases', '_stock_lookup_aliases', 'legacy_warehouse_location_owners', 'bin_warehouse_condition'):
         extract('app/services/warehouse_identity.py', name)
+    extract('app/services/query_batches.py', 'iter_id_batches')
     for name in ('stage_order_audit', 'snapshot_audit_row', 'stock_document_audit_checkpoint',
                  'stage_stock_document_snapshot'):
         extract('app/services/document_stock_audit.py', name)
@@ -216,6 +217,12 @@ def main():
                         b_txn = self.txn(None, 7, kind, b_doc.id)
                         self.assertEqual(ns['_ledger_source_warehouse_map']([a_txn, b_txn]),
                                          {a_txn.id: self.a.name, b_txn.id: self.b.name})
+                        if kind == 'in_order':
+                            # Missing references span two batches. The final real line belongs only to B.
+                            missing = [types.SimpleNamespace(id=-i, location='', reference_type=kind,
+                                                             reference_id=i + 10000) for i in range(1, 1001)]
+                            self.assertEqual(ns['_ledger_source_warehouse_map']([*missing, b_txn, b_txn]),
+                                             {b_txn.id: self.b.name})
             db.session.commit()
             a = ns['get_warehouse_stock_quantities'](self.a)
             b = ns['get_warehouse_stock_quantities'](self.b)

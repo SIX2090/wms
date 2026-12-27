@@ -61,6 +61,7 @@ def main():
         raise AssertionError('后端确认短语已变更，请同步本合成夹具的 PURGE_PHRASE')
     source = ast.parse((root / 'app/services/opening_lines.py').read_text(encoding='utf-8-sig'))
     stock_primitives = ast.parse((root / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
+    batches = ast.parse((root / 'app/services/query_batches.py').read_text(encoding='utf-8-sig'))
     opening_routes = ast.parse(backend)
     utils = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
     identity = ast.parse((root / 'app/services/warehouse_identity.py').read_text(encoding='utf-8-sig'))
@@ -180,6 +181,7 @@ def main():
             aliases.body = [node for node in aliases.body if not isinstance(node, ast.ImportFrom)]
             nodes = [function(utils, 'round_to_2_decimals'), function(utils, 'normalize_stock_quantity'), aliases,
                      function(opening_routes, '_opening_stock_deleted_lines_audit'),
+                     function(batches, 'iter_id_batches'),
                      function(identity, '_stock_lookup_aliases'),
                      function(identity, 'legacy_warehouse_location_owners'),
                      function(identity, 'bin_warehouse_condition'),
@@ -421,6 +423,12 @@ def main():
             lines = self.seed([(1, 10)], [(2, 7), (None, -2)])
             self.session.add(SourceDocument(id=1, warehouse_id=1))
             self.session.commit()
+            missing = [types.SimpleNamespace(id=-i, location='', reference_type='synthetic_movement',
+                                              reference_id=i + 1) for i in range(1, 1001)]
+            movement = self.session.query(StockTransaction).filter_by(
+                reference_type='synthetic_movement', warehouse_id=None).one()
+            self.assertEqual(self.ns['_ledger_source_warehouse_map']([*missing, movement]),
+                             {movement.id: '合成甲仓'})
             hints = self.reverse(lines)
             self.assertEqual(self.session.get(Material, 1).stock, 5)
             self.assertTrue(any('合成甲仓' in h and '-2' in h for h in hints), hints)
