@@ -179,6 +179,8 @@
 
 > A8/A9/A10/A11/A13/A14 是"新增代码生效"规则：仅对 `git diff --cached` 的新增行强制，存量代码不会一次性报几百条违规。其中 **A11 自 2026-09-20 起为双模式**：pre-commit 维持新增行生效，`WMS CI` 追加 `python3 scripts/lint_wms_rules.py --rule a11 --full-a11` 全量硬门禁（P0-1 存量清零后启用，违规即红）。详见 [DEVELOPMENT_RULES.md §六](./DEVELOPMENT_RULES.md)。
 
+2026-12-27 起，入口只减不增，禁止业务回填，见开发规范 §5.2。
+
 ### 修复 BUG 流程
 
 按 R6、R8 排查和验证。在 `docs/ledger/bugs/entries-<当月>.md` 登记 `### BUG-YYYY-MM-DD-NNN: <标题>` 和生效确认，更新必要索引，提交信息关联 BUG ID。用 `python scripts/query_ledger.py --task <ID>` 查记录。验证后据实更新状态。
