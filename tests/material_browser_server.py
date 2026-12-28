@@ -69,7 +69,7 @@ def main():
         suppliers = [m.Supplier(code='BS-A', name='合成供应商甲'), m.Supplier(code='BS-B', name='合成供应商乙')]
         warehouses = [m.Warehouse(code='BW-A', name='合成甲仓', status='active', is_default=True),
                       m.Warehouse(code='BW-B', name='合成乙仓', status='active')]
-        if root.name == 'scan-continuity':
+        if root.name in ('scan-continuity', 'other-clipboard'):
             warehouses.extend([m.Warehouse(code='BW-C', name='合成丙仓', status='active'),
                                m.Warehouse(code='BW-D', name='合成丁仓', status='active')])
         session.add_all([*users, *units, *suppliers, *warehouses]); session.flush()

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 // Exercise the actual paste listener. The storage-location column between code and quantity is read-only.
 module.exports = async function otherReceipt(browser, repo, server, login, capture = async () => {}) {
-    const fixture = await server(repo, 'scan-continuity');
+    const fixture = await server(repo, 'other-clipboard');
     const failures = [];
     try {
         for (const n of [1000, 1001, 5000, 5001]) {
