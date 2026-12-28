@@ -1196,7 +1196,7 @@ def register_mobile_routes(
                         amount=round_money_product(round_to_2_decimals(line.quantity), price),
                         remark=(line.target or '').strip() or None,
                     ))
-            order.total_amount = sum(item.amount or 0 for item in order.items)
+            order.total_amount = sum((item.amount or 0 for item in order.items), 0.0)
             from services.document_edit_guard import document_row_revision
             draft_family = 'in_order' if req.mode == 'in' else 'out_order'
             response = {
