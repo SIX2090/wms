@@ -1,12 +1,14 @@
 """AI-R01、AI-R08-F02 已有草稿的来源、归属和单号校验。"""
 import logging
 import json
+from urllib.parse import parse_qs, urlsplit
 from ai.contracts import _ai_normalize_source_text
 from ai.documents.review_evidence import _ai_document_generated_type
 from db import db
 from flask import url_for
 from models import AdjustmentOrder, InOrder, InventoryCheck, OutOrder, PurchaseRequest, TransferOrder
 from models.ai import AIDocumentJob, AIDraftIdempotency
+from services.document_result_links import _document_marker
 
 
 _AI_DRAFT_MODELS = {
@@ -20,55 +22,100 @@ _AI_DRAFT_MODELS = {
 }
 
 
-def _ai_draft_url_if_exists(draft_type, draft_id, expected_no=None):
-    """校验业务草稿在库中仍存在，并返回其详情 URL。"""
-    if not draft_id:
-        return None, None
+# AI-R01-FIX-LINK-20261228-001
+_AI_REVIEW_DRAFT = '原草稿已删除或不能确定是同一张，请从来源单核对。未重复建单。'
+
+
+def _ai_draft_url_if_exists(draft_type, draft_id, expected_no=None, *, completed_at=None):
+    """必须有原单号。读取时再次核对单据身份，避免点击时原单已删除。"""
     entry = _AI_DRAFT_MODELS.get(draft_type)
-    if not entry:
+    if not entry or not draft_id or not str(expected_no or '').strip():
         return None, None
     model, no_attr, endpoint = entry
     obj = db.session.get(model, int(draft_id))
-    if not obj:
+    if not obj or obj.status == 'deleted' or getattr(obj, no_attr) != expected_no:
         return None, None
-    order_no = getattr(obj, no_attr, None) or ''
-    # 旧单删除后相同主键可能已分配给另一张单，不能返回错误的链接。
-    if expected_no and expected_no != order_no:
+    if completed_at and obj.created_at and obj.created_at > completed_at:
         return None, None
-    return order_no, url_for(endpoint, id=obj.id)
+    marker = _document_marker(obj)
+    if not marker:
+        return None, None
+    return expected_no, url_for(endpoint, id=obj.id, from_result=marker)
 
 
-def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id):
-    """按原消息 ID 查找跨天稳定复用的已完成草稿（AUD-006）。"""
+def _ai_receipt_result(record):
+    """用回执的业务字段重建链接。旧地址不能覆盖单据身份，已保存的创建标记也须相符。"""
+    if not record or record.status != 'completed':
+        return None
+    try:
+        data = json.loads(record.response_snapshot or '{}')
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or ('order_no' in data and data['order_no'] != record.draft_no):
+        return None
+    try:
+        previous = parse_qs(urlsplit(data.get('url') or '').query, keep_blank_values=True)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    # 新回执直接核对原创建标记。旧回执只能使用业务字段和当时的记录时间。
+    marker = previous.get('from_result')
+    deadline = None if marker is not None else (record.completed_at or record.updated_at)
+    number, url = _ai_draft_url_if_exists(record.draft_type, record.draft_id, record.draft_no,
+                                           completed_at=deadline)
+    if not url or (marker is not None and marker != parse_qs(urlsplit(url).query)['from_result']):
+        return None
+    return {'items': [], **data, 'order_no': number, 'url': url}
+
+
+def _ai_find_completed_draft_by_external_message_id(user_id, external_message_id, *, on_unavailable=None):
+    """同一账号和原消息只能复用它的原结果，不能从失效记录退到另一张单。"""
     ext_id = str(external_message_id or '').strip()
     if not ext_id:
         return None
     records = (
         AIDraftIdempotency.query
         .filter_by(user_id=int(user_id or 0), status='completed')
+        .filter(AIDraftIdempotency.business_key.contains('"external_message_id"'))
         .order_by(AIDraftIdempotency.id.desc())
-        .limit(100)
-        .all()
+        .yield_per(100)
     )
     for rec in records:
         try:
             bk = json.loads(rec.business_key or '{}')
         except (TypeError, ValueError):
-            bk = {}
-        if str(bk.get('external_message_id') or '').strip() != ext_id:
             continue
-        order_no, url = _ai_draft_url_if_exists(rec.draft_type, rec.draft_id, rec.draft_no)
-        if not url:
-            continue
-        replay = None
-        try:
-            replay = json.loads(rec.response_snapshot or 'null')
-        except (TypeError, ValueError):
-            replay = None
-        if isinstance(replay, dict) and replay.get('order_no'):
-            return replay
-        return {'order_no': order_no or rec.draft_no or '', 'url': url, 'items': []}
+        if isinstance(bk, dict) and str(bk.get('external_message_id') or '').strip() == ext_id:
+            return _ai_receipt_result(rec) or on_unavailable
     return None
+
+
+def _ai_job_draft(job):
+    """未建单返回 None。已建单但无法确认身份时返回空单号和空链接。"""
+    if not job:
+        return None
+    recorded = (job.status == 'draft_created' or job.generated_document_type
+                or job.generated_document_id or job.generated_document_no)
+    # 只需区分零、一、多份回执。回执与草稿一起提交，任务字段可能稍后才更新。
+    receipts = (AIDraftIdempotency.query
+                .filter_by(document_job_id=job.id, status='completed')
+                .limit(2).all())
+    if len(receipts) > 1 or (receipts and receipts[0].user_id != job.user_id):
+        return None, None
+    if not receipts:
+        if not recorded:
+            return None
+        entry = job.generated_document_type or _ai_document_generated_type(job.document_type)
+        return _ai_draft_url_if_exists(entry, job.generated_document_id, job.generated_document_no,
+                                       completed_at=job.completed_at or job.updated_at)
+
+    receipt = receipts[0]
+    if recorded:
+        entry = job.generated_document_type or _ai_document_generated_type(job.document_type)
+        if (_AI_DRAFT_MODELS.get(entry) != _AI_DRAFT_MODELS.get(receipt.draft_type)
+                or job.generated_document_id != receipt.draft_id or job.generated_document_no != receipt.draft_no):
+            return None, None
+    draft = _ai_receipt_result(receipt)
+    return (draft['order_no'], draft['url']) if draft else (None, None)
 
 
 def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document_job_id=None):
@@ -81,8 +128,7 @@ def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document
         AIDocumentJob.query
         .filter_by(user_id=int(user_id or 0), status='draft_created')
         .order_by(AIDocumentJob.id.desc())
-        .limit(50)
-        .all()
+        .yield_per(50)
     )
     for job in jobs:
         if exclude_document_job_id and job.id == int(exclude_document_job_id):
@@ -92,8 +138,7 @@ def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document
             continue
         if _ai_normalize_source_text(job.source_text_summary) != norm_text:
             continue
-        order_no, url = _ai_draft_url_if_exists(
-            job.generated_document_type or jtype, job.generated_document_id, job.generated_document_no)
+        order_no, url = _ai_job_draft(job)
         if url:
             return {
                 'order_no': order_no,
@@ -173,18 +218,9 @@ def _ai_dc_query_existing_drafts(source_hash, business_key):
 
 
 def _ai_document_job_url(job):
-    if not job:
-        return ''
-    if job.generated_document_type and job.generated_document_id:
-        endpoint = {
-            'in_order': 'in_order_detail',
-            'out_order': 'out_order_detail',
-            'transfer': 'transfer_detail',
-            'adjustment': 'adjustment_detail',
-            'check': 'check_detail',
-        }.get(job.generated_document_type)
-        if endpoint:
-            return url_for(endpoint, id=job.generated_document_id)
-    if job.confirmation_token:
+    result = _ai_job_draft(job)
+    if result is not None:
+        return result[1] or ''
+    if job and job.confirmation_token:
         return url_for('ai_document_confirm', token=job.confirmation_token)
     return ''

@@ -1,6 +1,6 @@
 """调拨、盘点与调整 AI 草稿。沿用逐仓数量及库位校验。"""
 # AI_TASK: AI-R01
-from ai.documents.draft_commit import _ai_commit_draft_with_idempotency
+from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_business_key_from_items, _ai_draft_identity_extra
 from ai.documents.draft_review import _adjustment_kind
 from ai.documents.field_confirmations import _ai_check_draft_creation_gate
@@ -79,8 +79,8 @@ def _bind_stock_drafts(*,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
         )
-        if slot.is_replay and slot.replay:
-            return slot.replay, None
+        if slot.is_replay:
+            return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
 
@@ -187,8 +187,8 @@ def _bind_stock_drafts(*,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
         )
-        if slot.is_replay and slot.replay:
-            return slot.replay, None
+        if slot.is_replay:
+            return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
 
@@ -305,8 +305,8 @@ def _bind_stock_drafts(*,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
         )
-        if slot.is_replay and slot.replay:
-            return slot.replay, None
+        if slot.is_replay:
+            return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
 

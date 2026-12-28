@@ -5,17 +5,18 @@ import re
 from flask import flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
+from ai.documents.draft_references import _AI_REVIEW_DRAFT, _ai_job_draft
 from ai.documents.matching import _ai_unit_review
 from db import db
 from models import Material, MaterialCategory, Unit
-from models.ai import AIDraftIdempotency
+from models.ai import AIDocumentJob
 from services.material_lookup import find_material_by_name_spec_brand
 from utils import parse_float_value, require_role, round_to_2_decimals
 
 
 def register_ai_document_confirmation_routes(app, *,
         _ai_confirmation_material_candidates, _ai_create_confirmed_document_draft,
-        _ai_document_confirm_allowed, _ai_draft_idempotency, _ai_draft_url_if_exists,
+        _ai_document_confirm_allowed, _ai_draft_idempotency, _ai_receipt_result,
         _ai_find_same_content_draft, _ai_mark_document_job_draft_created,
         _ai_prepare_new_material_suggestions, _ai_save_field_confirmations_from_form,
         _ai_update_document_job, _clean_int,
@@ -32,11 +33,12 @@ def register_ai_document_confirmation_routes(app, *,
         if not payload:
             existing_rec = _ai_draft_idempotency().find_by_confirmation(token)
             if existing_rec and existing_rec.user_id == current_user.id and existing_rec.status == 'completed':
-                order_no, url = _ai_draft_url_if_exists(
-                    existing_rec.draft_type, existing_rec.draft_id, existing_rec.draft_no)
-                if url:
-                    flash(f'该确认已生成草稿 {order_no or existing_rec.draft_no}，已为您打开原草稿。', 'info')
-                    return redirect(url)
+                result = _ai_receipt_result(existing_rec)
+                if result:
+                    flash(f'该确认已生成草稿 {result["order_no"]}，已为您打开原草稿。', 'info')
+                    return redirect(result['url'])
+                flash(_AI_REVIEW_DRAFT, 'warning')
+                return redirect(url_for('index'))
             flash('AI识别结果已过期，请重新识别。', 'warning')
             return redirect(url_for('index'))
 
@@ -79,21 +81,21 @@ def register_ai_document_confirmation_routes(app, *,
 
             # 同一个 document_job_id 重试或隔天重开提交：若已生成草稿直接复用原草稿，绝不新建第二张
             if document_job_id:
-                existing_job_rec = (
-                    AIDraftIdempotency.query
-                    .filter_by(user_id=current_user.id, document_job_id=int(document_job_id), status='completed')
-                    .order_by(AIDraftIdempotency.id.desc())
-                    .first()
-                )
-                if existing_job_rec:
-                    order_no, url = _ai_draft_url_if_exists(
-                        existing_job_rec.draft_type, existing_job_rec.draft_id, existing_job_rec.draft_no)
+                job = db.session.get(AIDocumentJob, int(document_job_id))
+                if not job or (job.user_id != current_user.id and current_user.role != 'admin'):
+                    flash(_AI_REVIEW_DRAFT, 'warning')
+                    return redirect(url_for('index'))
+                earlier = _ai_job_draft(job)
+                if earlier is not None:
+                    pending.pop(token, None)
+                    session['_ai_document_confirmations'] = pending
+                    session.modified = True
+                    number, url = earlier
                     if url:
-                        pending.pop(token, None)
-                        session['_ai_document_confirmations'] = pending
-                        session.modified = True
-                        flash(f'该任务此前已生成草稿 {order_no or existing_job_rec.draft_no}，已为您打开原草稿。', 'info')
+                        flash(f'该任务此前已生成草稿 {number}，已为您打开原草稿。', 'info')
                         return redirect(url)
+                    flash(_AI_REVIEW_DRAFT, 'warning')
+                    return redirect(url_for('ai_document_job_detail', id=document_job_id))
 
             try:
                 form = DocumentConfirmationInput.model_validate(request.form.to_dict())

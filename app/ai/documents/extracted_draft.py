@@ -4,6 +4,7 @@ from ai.contracts import _ai_extract_external_message_id
 from ai.documents.confirmation_payloads import _ai_context_purchase_order_id
 from ai.documents.constants import AI_DOC_TYPE_LABELS, _document_draft_capability
 from ai.documents.draft_references import (
+    _AI_REVIEW_DRAFT,
     _ai_find_completed_draft_by_external_message_id,
     _ai_find_same_content_draft,
 )
@@ -30,7 +31,10 @@ def _bind_extracted_draft(*,
             return _ai_permission_denied_response(capability or 'document_draft')
         external_message_id = _ai_extract_external_message_id(context) or (extracted.get('external_message_id') or '').strip() or None
         if external_message_id:
-            replayed = _ai_find_completed_draft_by_external_message_id(current_user.id, external_message_id)
+            replayed = _ai_find_completed_draft_by_external_message_id(
+                current_user.id, external_message_id, on_unavailable=_AI_REVIEW_DRAFT)
+            if replayed == _AI_REVIEW_DRAFT:
+                return _ai_json_response(_AI_REVIEW_DRAFT, [], [])
             if replayed:
                 return _ai_json_response(
                     f'该通知（消息标识 {external_message_id}）此前已生成草稿 {replayed["order_no"]}，已为您返回原草稿，未重复建单。',

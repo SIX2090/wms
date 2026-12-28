@@ -27,8 +27,7 @@ from services.transfer_completion import post_transfer_in_transaction
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
-from utils import require_role
-from utils import round_money_product
+from services.document_result_links import _read_result
 from services.document_line_values import stock_edit_amounts, stock_edit_quantity
 
 from core.audit import log_operation
@@ -51,7 +50,7 @@ from services.stock_primitives import (
 )
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import (
-    is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
+    require_role, round_money_product, is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_to_2_decimals,
     validate_excel_extension, validate_excel_size,
 )
 
@@ -129,11 +128,11 @@ def register_transfer_routes(app):
     def transfer_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
         """库存调拨单详情"""
-        transfer = TransferOrder.query.options(
+        transfer = _read_result(TransferOrder.query.options(
             joinedload(TransferOrder.operator),
             selectinload(TransferOrder.items).joinedload(TransferOrderItem.material).joinedload(Material.unit),
             selectinload(TransferOrder.items).joinedload(TransferOrderItem.unit)
-        ).get_or_404(id)
+        ), id)
         return _render_transfer_form(transfer)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

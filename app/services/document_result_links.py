@@ -13,6 +13,7 @@ _NUMBER_FIELDS = {
     'WorkOrder': 'work_order_no', 'ProductionRequisition': 'req_no',
     'PurchaseRequest': 'request_no', 'SubcontractIssue': 'issue_no',
     'SubcontractReceive': 'receive_no',
+    'TransferOrder': 'transfer_no', 'InventoryCheck': 'check_no', 'AdjustmentOrder': 'adjustment_no',
 }
 
 
@@ -77,12 +78,12 @@ def _related_marker(doc):
     return _document_marker(doc) or 'unverified'
 
 
-def _read_result(query, doc_id):
+def _read_result(query, doc_id=None):
     """普通列表仍走原查询。对结果链接，实际读取的对象必须与当时创建的一致。"""
     refs = request.args.getlist('from_result')
     if not refs:
-        return query.get_or_404(doc_id)
-    doc = query.get(doc_id)
+        return query.get_or_404(doc_id) if doc_id is not None else query.first_or_404()
+    doc = query.get(doc_id) if doc_id is not None else query.first()
     if doc is not None and refs == [_document_marker(doc)]:
         return doc
     _stale_result()

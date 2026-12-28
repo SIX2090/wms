@@ -31,7 +31,7 @@ from db import db
 from services.device_quantities import device_quantity_error
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent, web_document_command_idempotent, stage_document_response)
-from utils import STOCK_COMPARE_EPSILON, require_role
+from services.document_result_links import _read_result
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -59,7 +59,7 @@ from services.stock_primitives import (
 from services.warehouse_scope import _warehouse_document_match_clause
 from services.warehouse_validation import get_warehouse_query_options, validate_inventory_warehouse
 from utils import (
-    normalize_stock_quantity, parse_float_value, round_to_2_decimals, validate_excel_extension,
+    STOCK_COMPARE_EPSILON, require_role, normalize_stock_quantity, parse_float_value, round_to_2_decimals, validate_excel_extension,
     validate_excel_size,
 )
 
@@ -504,11 +504,11 @@ def register_check_routes(app):
         from sqlalchemy.orm import joinedload, selectinload
         # INV-BATCH-001-D：行级盘点归属（counted_by_user）随 items 一并加载，
         # 避免 _build_check_batch_meta 逐行 lazy 查 User 造成 N+1。
-        check = InventoryCheck.query.options(
+        check = _read_result(InventoryCheck.query.options(
             joinedload(InventoryCheck.operator),
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material).joinedload(Material.unit),
             selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.counted_by_user),
-        ).get_or_404(id)
+        ), id)
         return _render_check_form(check)
 
     # pydantic:reason=存量路由从 app.py 原样迁移，保持行为不变，pydantic 迁移另行任务

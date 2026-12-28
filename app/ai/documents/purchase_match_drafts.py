@@ -6,7 +6,7 @@ from ai.documents.delivery_queries import (
     _ai_find_purchase_order_candidates_for_matches,
     _ai_purchase_match_qty_map,
 )
-from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_lost_draft_claim
+from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft, _ai_lost_draft_claim
 from ai.documents.draft_keys import _ai_draft_identity_extra
 from ai.draft_idempotency import get_ai_draft_idempotency_service as _ai_draft_idempotency
 from db import db
@@ -102,8 +102,8 @@ def _receive_purchase_draft(order, submitted, source, source_text, remark, confi
         confirmation_token=confirmation_token,
         document_job_id=document_job_id,
     )
-    if slot.is_replay and slot.replay:
-        return slot.replay, None
+    if slot.is_replay:
+        return _ai_replay_draft(slot.record)
     if not slot.acquired:
         return None, slot.conflict_reason
     try:

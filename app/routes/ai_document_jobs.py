@@ -6,6 +6,7 @@ from flask import flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.orm import joinedload, selectinload
 
+from ai.documents.draft_references import _AI_REVIEW_DRAFT, _ai_job_draft
 from db import db
 from models import Material
 from models.ai import AIDocumentFeedback, AIDocumentItem, AIDocumentJob
@@ -17,6 +18,13 @@ def register_ai_document_jobs_routes(app, *,
         _ai_extract_document_from_text, _ai_llm_configured, _ai_match_extracted_items,
         _ai_record_document_attempt, _ai_update_document_job,
 ):
+    def _open_earlier_job_result(job, url):
+        if url:
+            flash('已生成草稿，已为您打开原单。', 'info')
+            return redirect(url)
+        flash(_AI_REVIEW_DRAFT, 'warning')
+        return redirect(url_for('ai_document_job_detail', id=job.id))
+
     @app.route('/ai/document_jobs')
     @login_required
     def ai_document_job_list():
@@ -84,6 +92,9 @@ def register_ai_document_jobs_routes(app, *,
         if not _ai_document_confirm_allowed(job.document_type):
             flash('当前账号没有权限生成该类型单据草稿。', 'danger')
             return redirect(url_for('ai_document_job_detail', id=job.id))
+        earlier = _ai_job_draft(job)
+        if earlier is not None:
+            return _open_earlier_job_result(job, earlier[1])
         if not job.items:
             flash('该任务没有可确认的识别明细，无法重新打开确认页。', 'warning')
             return redirect(url_for('ai_document_job_detail', id=job.id))
@@ -118,6 +129,9 @@ def register_ai_document_jobs_routes(app, *,
         if current_user.role != 'admin':
             query = query.filter_by(user_id=current_user.id)
         job = query.filter(AIDocumentJob.id == id).first_or_404()
+        earlier = _ai_job_draft(job)
+        if earlier is not None:
+            return _open_earlier_job_result(job, earlier[1])
         text = (job.source_text_summary or '').strip()
         if not text:
             _ai_record_document_attempt(job, 'retry', 'failed', error_message='no retryable text')

@@ -1,6 +1,6 @@
 """出入库 AI 草稿。先检查人工确认、当前用户及单据门禁。"""
 # AI_TASK: AI-R01
-from ai.documents.draft_commit import _ai_commit_draft_with_idempotency
+from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_business_key_from_items, _ai_draft_identity_extra
 from ai.documents.field_confirmations import _ai_check_draft_creation_gate
 from ai.documents.message_extraction import _ai_parse_material_lines
@@ -53,8 +53,8 @@ def _bind_receipt_issue_drafts(*,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
         )
-        if slot.is_replay and slot.replay:
-            return slot.replay, None
+        if slot.is_replay:
+            return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
         try:
@@ -140,8 +140,8 @@ def _bind_receipt_issue_drafts(*,
             confirmation_token=confirmation_token,
             document_job_id=document_job_id,
         )
-        if slot.is_replay and slot.replay:
-            return slot.replay, None
+        if slot.is_replay:
+            return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
         try:

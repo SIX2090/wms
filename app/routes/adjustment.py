@@ -32,7 +32,7 @@ from services.adjustment_completion import complete_pending_adjustment
 from services.import_validation import InactiveMaterialImportError
 from services.stocktake import STOCKTAKE_SOURCES, stocktake_adjustment_history
 from services.web_document_idempotency import web_document_idempotent, stage_document_response
-from utils import require_role
+from services.document_result_links import _read_result
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -67,7 +67,7 @@ from services.stock_primitives import (
 from services.warehouse_scope import _warehouse_document_match_clause
 from services.warehouse_validation import get_warehouse_query_options, validate_inventory_warehouse
 from utils import (
-    is_stock_sufficient, normalize_stock_quantity, round_to_2_decimals, validate_excel_extension,
+    require_role, is_stock_sufficient, normalize_stock_quantity, round_to_2_decimals, validate_excel_extension,
     validate_excel_size,
 )
 
@@ -208,11 +208,11 @@ def register_adjustment_routes(app):
         """库存调整单详情和草稿编辑页面"""
         from datetime import date
         from sqlalchemy.orm import joinedload, selectinload
-        adjustment = AdjustmentOrder.query.options(
+        adjustment = _read_result(AdjustmentOrder.query.options(
             joinedload(AdjustmentOrder.operator),
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.material).joinedload(Material.unit),
             selectinload(AdjustmentOrder.items).joinedload(AdjustmentOrderItem.unit)
-        ).filter(AdjustmentOrder.id == id, AdjustmentOrder.status.is_distinct_from('deleted')).first_or_404()
+        ).filter(AdjustmentOrder.id == id, AdjustmentOrder.status.is_distinct_from('deleted')))
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         # BUG-2026-10-17-015-F07：编辑页按调整单仓库口径展示库存。
         adj_warehouse, _wh_err = validate_inventory_warehouse(adjustment.warehouse or '')

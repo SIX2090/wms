@@ -11,7 +11,7 @@ def mount_document_jobs(
     from ai.documents.confirmation_payloads import _ai_document_job_confirmation_payload
     from ai.documents.draft_references import (
         _ai_document_job_url,
-        _ai_draft_url_if_exists,
+        _ai_receipt_result,
         _ai_find_same_content_draft,
     )
     from ai.documents.message_extraction import _ai_extract_document_from_text
@@ -57,7 +57,7 @@ def mount_document_jobs(
         _ai_create_confirmed_document_draft=ai_create_confirmed_document_draft,
         _ai_document_confirm_allowed=ai_document_confirm_allowed,
         _ai_draft_idempotency=ai_draft_idempotency,
-        _ai_draft_url_if_exists=_ai_draft_url_if_exists,
+        _ai_receipt_result=_ai_receipt_result,
         _ai_find_same_content_draft=_ai_find_same_content_draft,
         _ai_mark_document_job_draft_created=_ai_mark_document_job_draft_created,
         _ai_prepare_new_material_suggestions=_ai_prepare_new_material_suggestions,

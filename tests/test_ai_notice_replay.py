@@ -1,4 +1,5 @@
 """AI document confirmation and existing draft references. Only run in the isolated test runtime."""
+import hashlib
 import json
 import sys
 from datetime import datetime, timedelta
@@ -175,7 +176,9 @@ def test_ai_generated_document_ref_and_owner_scope(arrival, kind, model, number_
         assert find(actor_id, 'check' if kind != 'check' else 'in_order', text) is None
         hit = find(actor_id, kind, text)
         assert hit['document_job_id'] == job.id and hit['draft_id'] == doc.id
-        assert hit['order_no'] == number and hit['url'] == url_for(endpoint, id=doc.id)
+        identity = [model.__name__, doc.id, number, doc.created_at.isoformat()]
+        marker = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+        assert hit['order_no'] == number and hit['url'] == url_for(endpoint, id=doc.id, from_result=marker)
         job.generated_document_no = 'SYN-OLD-DOCUMENT'
         w.db.session.commit()
         assert find(actor_id, kind, text) is None

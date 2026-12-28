@@ -1,7 +1,7 @@
 """确认台逐单种派发，外部依赖仅限已绑定的草稿写入器。"""
 # AI_TASK: AI-R08-F02
 from ai.documents.constants import AI_DOC_TYPE_LABELS
-from ai.documents.draft_commit import _ai_commit_draft_with_idempotency
+from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_identity_extra
 from ai.documents.field_confirmations import _ai_check_draft_creation_gate
 from ai.documents.matching import (
@@ -66,8 +66,8 @@ def _bind_confirmed_draft(*,
                 confirmation_token=confirmation_token,
                 document_job_id=document_job_id,
             )
-            if slot.is_replay and slot.replay:
-                return slot.replay, None
+            if slot.is_replay:
+                return _ai_replay_draft(slot.record)
             if not slot.acquired:
                 return None, slot.conflict_reason
             try:
@@ -181,8 +181,8 @@ def _bind_confirmed_draft(*,
                     confirmation_token=confirmation_token,
                     document_job_id=document_job_id,
                 )
-                if slot.is_replay and slot.replay:
-                    return slot.replay, None
+                if slot.is_replay:
+                    return _ai_replay_draft(slot.record)
                 if not slot.acquired:
                     return None, slot.conflict_reason
                 try:
