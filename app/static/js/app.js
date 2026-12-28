@@ -3831,6 +3831,11 @@ function initMobileListCards(tableToRefresh) {
             cells.forEach(function(cell, index) {
                 if (cell === titleCell || cell.querySelector('img') || /图片|图像|照片/i.test(labels[index] || '')) return;
                 cell.querySelectorAll('a[href], button').forEach(function(action) {
+                    // 菜单项已分别复制到卡片。单独复制开关会让它找不到菜单。
+                    if (action.getAttribute('data-bs-toggle') === 'dropdown') {
+                        var menu = action.nextElementSibling;
+                        if (menu?.classList.contains('dropdown-menu') && menu.querySelector('a[href], button')) return;
+                    }
                     var clone = action.cloneNode(true);
                     clone.removeAttribute('id');
                     clone.removeAttribute('onclick');

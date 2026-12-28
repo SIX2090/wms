@@ -6,6 +6,10 @@ class Ev {constructor(type,options={}){this.type=type;this.bubbles=!!options.bub
 class E {
  constructor(tag){this.tagName=tag.toUpperCase();this.nodeType=1;this.children=[];this.attrs={};this.dataset={};this.events={};this.text='';this.checked=false;this.disabled=false;this.value='';}
  get childNodes(){return this.children;}
+ get nextElementSibling(){
+  const nodes=this.parentNode?.children;
+  return nodes?.[nodes.indexOf(this)+1]||null;
+ }
  get cells(){return this.tagName==='TR'?this.children.filter(child=>child.tagName==='TH'||child.tagName==='TD'):undefined;}
  get className(){return this.attrs.class||'';}set className(v){this.attrs.class=v;}
  get classList(){return {contains:x=>this.className.split(' ').includes(x),add:x=>{if(!this.className.split(' ').includes(x))this.className+=' '+x;}};}
@@ -34,6 +38,21 @@ function fixture(image=true){
  cells[1].textContent='QA材料<&>';const badge=cells[2].appendChild(new E('span'));badge.className='badge';badge.textContent='启用';
  const calls=[];const action=(cell,title)=>{const b=cell.appendChild(new E('button'));b.setAttribute('id',title);b.setAttribute('onclick','inline-original');b.textContent=title;b.addEventListener('click',()=>calls.push(title));return b;};
  const statusAction=action(cells[2],'停用'),extra=action(cells[4],'其他操作');
+ if(scenario==='row-menu'){
+  const group=cells[4].appendChild(new E('div'));
+  group.className='btn-group wms-more-dropdown';
+  const toggle=action(group,'更多');
+  toggle.setAttribute('data-bs-toggle','dropdown');
+  const list=group.appendChild(new E('ul'));
+  list.className='dropdown-menu';
+  for(const label of ['生成领料草稿','重算成本','删除']){
+   action(list.appendChild(new E('li')),label).className='dropdown-item';
+  }
+  const link=list.appendChild(new E('li')).appendChild(new E('a'));
+  link.setAttribute('href','/orders/7');link.textContent='查看';
+  link.addEventListener('click',()=>calls.push('查看'));
+  action(cells[4],'独立菜单').setAttribute('data-bs-toggle','dropdown');
+ }
  let picture;if(image){picture=cells[3].appendChild(new E('img'));picture.setAttribute('src','/static/local.png');picture.setAttribute('id','source-image');picture.setAttribute('onclick','previewOriginal');picture.addEventListener('click',()=>calls.push('preview'));}else picture=action(cells[3],'找图');
  cells[5].textContent='<img src=x onerror=bad()> & 正常文本';
  let sourceChanges=0;table.addEventListener('change',()=>sourceChanges++);
@@ -67,6 +86,21 @@ function fixture(image=true){
  else if(scenario==='find-image'){const b=f.card.querySelectorAll('button').find(e=>e.textContent==='找图');assert(b,'image field button must remain available');b.click();assert.deepEqual(f.calls,['找图']);}
  else if(scenario==='actions'){const b=f.card.querySelectorAll('button').find(e=>e.textContent==='停用');assert(b);b.click();assert.deepEqual(f.calls,['停用']);}
  else if(scenario==='all-actions'){assert(f.card.querySelectorAll('button').some(e=>e.textContent==='其他操作'),'later action cell must not disappear');}
+ else if(scenario==='row-menu'){
+  const group=f.card.querySelector('.wms-mobile-list-card-actions');
+  assert(group);
+  const commands=group.querySelectorAll('a[href], button');
+  const labels=commands.map(b=>b.textContent);
+  assert(!labels.includes('更多'),'do not render a detached menu toggle');
+  assert(labels.includes('独立菜单'),'a control without an expanded menu must remain');
+  for(const label of ['生成领料草稿','重算成本','删除','查看']){
+   const matches=commands.filter(b=>b.textContent===label);
+   assert.equal(matches.length,1,label);
+   matches[0].click();
+  }
+  assert.deepEqual(f.calls,['生成领料草稿','重算成本','删除','查看']);
+  assert(f.table.querySelector('button[data-bs-toggle="dropdown"]').nextElementSibling.classList.contains('dropdown-menu'));
+ }
  else if(scenario==='status-once'){assert.equal(f.card.querySelectorAll('button').filter(e=>e.textContent==='停用').length,1,'status controls should appear once');}
  else if(scenario==='reinit'){f.ctx.initMobileListCards();assert.equal(f.doc.querySelectorAll('.wms-mobile-list-card').length,1);}
  else if(scenario==='text'){assert(f.card.textContent.includes('<img src=x onerror=bad()> & 正常文本'));assert.equal(f.card.querySelectorAll('img').length,1);}

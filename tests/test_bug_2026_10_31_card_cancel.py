@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
     'select', 'source-select', 'select-all', 'disabled-select',
     'image', 'image-click', 'find-image', 'actions', 'all-actions',
     'status-once', 'reinit', 'text', 'unique-ids', 'disabled-action',
-    'desktop', 'entry-grid',
+    'desktop', 'entry-grid', 'row-menu',
 ])
 def test_shared_card_and_cancel_runtime(scenario):
     result = subprocess.run(
