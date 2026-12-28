@@ -1368,7 +1368,8 @@ function restoreReceiptRowMeta(row, meta) {
             if (visibleCols[startIdx]?.key !== 'material_code' || !text.includes('\t')) return null;
             let rows;
             try {
-                rows = WMS.DocumentGrid.parseTsv(text, 5000);
+                // 这里只识别列形状。网格用映射后的列识别表头，按实际明细数统一校验整单上限。
+                rows = WMS.DocumentGrid.parseTsv(text, Infinity);
             } catch (error) {
                 return { error: error.message };
             }
