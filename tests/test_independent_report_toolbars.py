@@ -29,8 +29,7 @@ class Elements(HTMLParser):
             self.ids[attrs['id']] = (tag, attrs)
 
 
-@pytest.mark.parametrize('page', PAGES)
-def test_independent_pages_keep_tables_and_have_one_explicit_report_toolbar(page):
+def _render_report(page, role, count=None):
     env = Environment(loader=ChoiceLoader([
         DictLoader({'base.html': "<body class='{% block body_class %}{% endblock %}'>{% block content %}{% endblock %}{% block extra_js %}{% endblock %}</body>"}),
         FileSystemLoader(ROOT / 'app/templates'),
@@ -46,7 +45,25 @@ def test_independent_pages_keep_tables_and_have_one_explicit_report_toolbar(page
         total_orders=0, total_amount=0, total_untaxed=0, total_tax=0, shipped_amount=0,
         remaining_amount=0, pending_amount=0, total_quantity=0, total_shipped=0, total_rows=0,
         sort_by='code', sort_order='asc', default_warehouse=None, months_back=12)
-    html = env.get_template(page + '.html').render(**context)
+    context['current_user'] = SimpleNamespace(role=role)
+    if count is not None:
+        context['null_warehouse_txn_count'] = count
+    return env.get_template(page + '.html').render(**context)
+
+
+@pytest.mark.parametrize('role', ['admin', 'warehouse', 'sales'])
+@pytest.mark.parametrize('count', [0, 3])
+def test_stock_review_entry_in_independent_report(role, count):
+    html = _render_report('stock_query', role, count)
+    allowed = role in ('admin', 'warehouse')
+    assert html.count('核对历史仓名') == int(allowed and not count)
+    assert html.count('逐笔核对') == int(allowed and bool(count))
+    assert html.count('id="nullWarehouseTxnNotice"') == int(bool(count))
+
+
+@pytest.mark.parametrize('page', PAGES)
+def test_independent_pages_keep_tables_and_have_one_explicit_report_toolbar(page):
+    html = _render_report(page, 'sales')
     dom = Elements()
     dom.feed(html)
     assert 'wms-no-global-actionbar' in dom.body_class
