@@ -428,3 +428,47 @@ def test_customer_statement_print_layout_sequence(engineering_case, record_prope
             assert actual == titles
             assert ('待核原因' in actual) == (view == '1')
             assert ('税率(%)' in actual) == (price == '1' and view != '1')
+
+
+def test_sales_print_tax_follows_price_switch(engineering_case, record_property):
+    client, keys = engineering_case
+    _, customer, wh, _ = keys
+    _masters(keys)
+    with w.app.app_context():
+        initial = w.get_system_setting('price_dimension_enabled', '0')
+    views = []
+    try:
+        for index, price in enumerate(('1', '0', '1')):
+            with w.app.app_context():
+                w.set_system_setting('price_dimension_enabled', price)
+                w.db.session.commit()
+            if index == 0:
+                sale = _post(client, '/sales/add', dict(customer_id=customer, warehouse_id=wh,
+                             items=[dict(code='S2-FG', quantity=6, price=8, tax_rate=0.13)]), 'print-tax')
+                root = f"/sales/{sale['id']}"
+            page = client.get(root + '/print')
+            excel = client.get(root + '/print_excel')
+            assert page.status_code == excel.status_code == 200
+            html = BeautifulSoup(page.data, 'html.parser')
+            assert sale['order_no'] in html.get_text()
+            table = [[cell.get_text(strip=True) for cell in row.select('th, td')]
+                     for row in html.select('table tr')]
+            sheet = list(load_workbook(BytesIO(excel.data), data_only=True).active.values)
+            record_property('sales_print', json.dumps([sale['order_no'], price, table, sheet],
+                            ensure_ascii=False, default=str))
+            views.append((price, table, sheet))
+    finally:
+        with w.app.app_context():
+            w.set_system_setting('price_dimension_enabled', initial)
+            w.db.session.commit()
+
+    for price, table, sheet in views:
+        for rows, qty, rate in ((table, '订单数量', '税率'), (sheet, '数量', '税率%')):
+            titles, = [row for row in rows if '物料编码' in row]
+            detail, = [row for row in rows if 'S2-FG' in row]
+            assert float(detail[titles.index(qty)]) == 6
+            if price == '1':
+                assert detail[titles.index(rate)] == '13%'
+            else:
+                assert rate not in titles and '13%' not in detail
+                assert not {'单价', '金额', '含税单价', '含税金额', '未税金额', '税额'} & set(titles)
