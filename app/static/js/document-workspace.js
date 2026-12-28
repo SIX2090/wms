@@ -12,6 +12,7 @@
         let url;
         try { url = new URL(raw, location.origin); } catch (_) { return ''; }
         if (url.origin !== location.origin || url.username || url.password) return '';
+        if (url.pathname === '/sales/shipments/hll') return 'hll';
         const route = /^\/sales\/shipments\/(?:\d+\/)?kye\/(booking|track|enterprise)$/.exec(url.pathname);
         return route ? route[1] : '';
     }
@@ -281,10 +282,10 @@
         const key = match(dest);
         const source = logisticsPage(location.href);
         const next = logisticsPage(dest);
-        if (source !== next && (key || (source && next === 'enterprise')) &&
+        if (source !== next && (key || (source && ['enterprise', 'hll'].includes(next))) &&
             window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.()) {
             const url = new URL(dest, location.origin);
-            const title = {booking:'寄件',track:'查件',enterprise:'跨越企业运单'}[next] || '发货信息';
+            const title = {hll:'货拉拉企业运单',booking:'寄件',track:'查件',enterprise:'跨越企业运单'}[next] || '发货信息';
             window.parent.WmsTabs.open(url.pathname + url.search + url.hash, title);
             return true;
         }

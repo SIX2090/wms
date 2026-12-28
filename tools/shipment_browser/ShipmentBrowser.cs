@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 // Separate browser profiles for WMS and each carrier. No local HTTP listener.
-internal sealed class ShipmentBrowser : Form
+internal sealed partial class ShipmentBrowser : Form
 {
     internal const string Hll = "https://www.hllep.com/";
     private EdgeOrderPicker edge;
@@ -75,7 +75,7 @@ internal sealed class ShipmentBrowser : Form
                     var frame = ev.Frame;
                     frame.WebMessageReceived += (f, msg) => Receive(msg, frame.PostWebMessageAsJson);
                 };
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true;");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true;");
                 core.Navigate(origin + "/login");
             }
             catch (Exception)
@@ -117,6 +117,11 @@ internal sealed class ShipmentBrowser : Form
 
     private void Receive(CoreWebView2WebMessageReceivedEventArgs msg, Action<string> reply)
     {
+        if (!busy && SameServer(msg.Source) && new Uri(msg.Source).AbsolutePath == "/sales/shipments/hll")
+        {
+            HllRequest(msg.WebMessageAsJson, reply);
+            return;
+        }
         if (busy || !SameServer(msg.Source) ||
             !Regex.IsMatch(new Uri(msg.Source).AbsolutePath, @"^/sales/shipments/(new|[0-9]+)$")) return;
         var request = Regex.Match(msg.WebMessageAsJson,

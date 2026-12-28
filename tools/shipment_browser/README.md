@@ -21,3 +21,11 @@ pwsh -File tools/shipment_browser/build.ps1 -OutputDirectory "$env:TEMP\WmsShipm
 ```
 
 分发时保留整个输出目录，包括 driver、kye-edge.cjs、read-order.js、全部 DLL 和许可文件。客户端无需单独安装 Node.js 或 Python。网页格式解析测试可执行 `python -m pytest --noconftest tests/test_shipment_browser.py`。平台账号的实际联调需由使用人完成登录和选单。
+
+## 货拉拉企业版批量同步
+
+更新完整发货工作台目录，新增的脚本随 WmsShipment.exe 编译嵌入。普通 WMS.exe 仍用系统浏览器，可用文件导入。服务端数据库升级及企业配置见[销售流程](../../docs/SALES_WORKFLOW.md)。
+
+在「发货信息 → 货拉拉企业运单」选择用车日期，点「同步订单」。如需验证，请本人在官方窗口登录，回到同城货运发货单列表，必要时点「登录后继续」。同一 Windows 用户、WMS 站点和账号复用现有货拉拉 WebView2 资料目录，是否有效由官网决定。退出会清除该账号在本工作台的货拉拉本机资料，包括单笔选单，不操作手机和其他平台。
+
+核对本次导出时间、范围与数量，确认归属后再下载。只接受官方页面打开的指定文件域名、HTTPS 和 XLSX 路径，不从系统下载目录挑文件。下载在内存处理。若导出后掉线、需要额外验证、任务无法识别或超时，请先核对官方导出记录，再用「导入文件」，避免多次提交。当前自动流程待实机联调。

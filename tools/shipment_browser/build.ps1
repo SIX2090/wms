@@ -37,7 +37,8 @@ foreach ($file in @('kye-edge.cjs', 'read-order.js', 'README.md')) {
 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /optimize+ "/out:$outDir\WmsShipment.exe" `
-    /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll `
+    /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll,System.Net.Http.dll `
     "/reference:$outDir\Microsoft.Web.WebView2.Core.dll" "/reference:$outDir\Microsoft.Web.WebView2.WinForms.dll" `
+    "/resource:$PSScriptRoot\hll-export.js,hll-export.js" "$PSScriptRoot\HllSync.cs" `
     "/resource:$PSScriptRoot\read-order.js,read-order.js" "$PSScriptRoot\ShipmentBrowser.cs" "$PSScriptRoot\EdgeOrderPicker.cs"
 if ($LASTEXITCODE -ne 0) { throw 'WmsShipment compilation failed' }

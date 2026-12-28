@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}货拉拉同步记录{% endblock %}
+{% block content %}
+<div class="page-header d-flex align-items-center justify-content-between mb-3">
+  <h2 class="h4 m-0">货拉拉同步记录</h2>
+  <a href="{{ url_for('hll_enterprise') }}">返回企业运单</a>
+</div>
+<div class="card table-responsive">
+  <table class="table table-hover text-nowrap mb-0" data-disable-auto-resize="true">
+    <thead><tr>{% for label in ['时间','企业 ID','操作人','来源','用车日期','读取','新增','更新','跳过','异常','待核对','耗时 (ms)','结果'] %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for batch in page.items %}
+      {% set s = batch.stats %}
+      <tr><td>{{ batch.created.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ batch.scope }}</td><td>{{ batch.operator.username }}</td>
+      <td>{{ batch.source }}</td><td>{{ s.start }} 至 {{ s.end }}</td>
+      {% for key in ['total','added','updated','skipped','errors','review','ms'] %}<td>{{ s[key] }}</td>{% endfor %}
+      <td>{{ s.error or ('有待核对订单' if s.review else '已保存') }}</td></tr>
+    {% else %}<tr><td colspan="13">暂无同步记录</td></tr>{% endfor %}</tbody>
+  </table>
+  {% if page.pages > 1 %}<nav class="card-footer">
+    {% if page.has_prev %}<a href="?page={{ page.prev_num }}">上一页</a>{% endif %}
+    第 {{ page.page }} / {{ page.pages }} 页
+    {% if page.has_next %}<a href="?page={{ page.next_num }}">下一页</a>{% endif %}
+  </nav>{% endif %}
+</div>
+{% endblock %}

@@ -20,6 +20,7 @@ from db import db
 from models import KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote, User
 from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
 from services import kye_booking, kye_enterprise, runtime_status
+from routes.hll_enterprise import register_hll_routes, _selected as _hll_selected
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
 from services.sales_dispatch import _delivery_customer_references
@@ -90,6 +91,7 @@ class ShipmentNoteInput(BaseModel):
 
 class ShipmentInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    hll_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     kye_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     id: int | None = Field(None, gt=0, le=2147483647)
     version: int | None = Field(None, gt=0)
@@ -265,9 +267,39 @@ def _history_addresses(side, env, scope):
         h.address != '', h.person != '', h.phone != '').group_by(h.person, h.phone, h.address).subquery()
 
 
+def _shipment_form_sources(row):
+    notes = []
+    enterprise = None
+    hll = None
+    if 'hll_id' in request.args:
+        hll = _hll_selected(request.args.get('hll_id', type=int))
+        if row or not hll or 'source_id' in request.args or 'kye_id' in request.args:
+            abort(400, '请重新选择货拉拉运单')
+        if SalesShipment.query.filter_by(carrier='货拉拉', waybill=hll.waybill).first():
+            abort(409, '该订单已登记，请核对原发货信息')
+        enterprise = hll
+    if 'kye_id' in request.args:
+        enterprise = _enterprise_bill(request.args.get('kye_id', type=int))
+        if row or not enterprise or 'source_id' in request.args:
+            abort(400, '请重新选择企业运单')
+        if kye_booking._bill_taken(enterprise.waybill, KYE_NAMES) or kye_booking._blocked_bill(enterprise.waybill):
+            abort(409, '该运单已登记，请回到发货信息查看原记录')
+    if row:
+        notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
+                      contract_no=n.contract_no or '', project_name=n.project_name or '',
+                      destination=n.destination, phone=n.phone or '', returned_on=str(n.returned_on or '')) for n in row.notes]
+    elif 'source_id' in request.args:
+        order = _sources().filter_by(id=request.args.get('source_id', type=int)).first()
+        if not order:
+            abort(400, '请选取已完成的销售出库单')
+        notes = _source_rows([order])
+    return notes, enterprise, hll
+
+
 def register_sales_shipment_routes(app):
     from routes.shipment_receipts import register_shipment_receipts
     register_shipment_receipts(app)
+    register_hll_routes(app)
 
     @app.route('/sales/shipments')
     @login_required
@@ -398,26 +430,10 @@ def register_sales_shipment_routes(app):
         if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
         row = SalesShipment.query.get_or_404(id) if id is not None else None
-        notes = []
-        enterprise = None
-        if 'kye_id' in request.args:
-            enterprise = _enterprise_bill(request.args.get('kye_id', type=int))
-            if row or not enterprise or 'source_id' in request.args:
-                abort(400, '请重新选择企业运单')
-            if kye_booking._bill_taken(enterprise.waybill, KYE_NAMES) or kye_booking._blocked_bill(enterprise.waybill):
-                abort(409, '该运单已登记，请回到发货信息查看原记录')
-        if row:
-            notes = [dict(source_id=n.source_id, number=n.number, customer=n.customer,
-                          contract_no=n.contract_no or '', project_name=n.project_name or '',
-                          destination=n.destination, phone=n.phone or '', returned_on=str(n.returned_on or '')) for n in row.notes]
-        elif 'source_id' in request.args:
-            order = _sources().filter_by(id=request.args.get('source_id', type=int)).first()
-            if not order:
-                abort(400, '请选取已完成的销售出库单')
-            notes = _source_rows([order])
+        notes, enterprise, hll = _shipment_form_sources(row)
         # Keep local carrier profiles separate across WMS accounts. Never send carrier cookies to WMS.
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
-        return render_template('sales_shipment_form.html', row=row, notes=notes, enterprise=enterprise,
+        return render_template('sales_shipment_form.html', row=row, notes=notes, enterprise=enterprise, hll=hll,
                                today=date.today(), profile=profile,
                                booking_enabled=bool(booking_environment()),
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
@@ -826,6 +842,8 @@ def register_sales_shipment_routes(app):
         if 'freight' in data.model_fields_set and not price_dimension_enabled():
             return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
         try:
+            if data.hll_id and (data.kye_id or data.id or data.carrier != '货拉拉'):
+                return jsonify(status='error', msg='请重新选择货拉拉运单'), 409
             if data.kye_id:
                 snapshot = _enterprise_bill(data.kye_id)
                 if (data.id or not snapshot or _carrier_name(data.carrier) != KYE_NAMES[0]
@@ -896,6 +914,11 @@ def register_sales_shipment_routes(app):
                 raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
             row.remark = data.remark
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
+            if data.hll_id:
+                hll = _hll_selected(data.hll_id)
+                if not hll or bill != hll.waybill:
+                    db.session.rollback()
+                    return jsonify(status='error', msg='货拉拉企业运单状态或单号已变化，请重新选择'), 409
             if any(n.returned_on and not data.shipped_on <= n.returned_on <= date.today() for n in data.notes):
                 raise ValueError('签回日期不能早于发货日期或晚于今天')
             # 新写入使用统一名称，旧票不自动改名。拿到写锁后再检查历史别名。

@@ -12,6 +12,7 @@
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_logistics_track') }}">查件</a>
     {% endif %}
     {% if can_write and show_price %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-bills>跨越账单查单</button>{% endif %}
+    <a href="{{ url_for('hll_enterprise') }}" class="btn btn-outline-primary btn-sm">货拉拉企业运单</a>
     <a href="{{ url_for('sales_shipment_enterprise') }}" class="btn btn-outline-primary btn-sm">跨越企业运单</a>
     {% if can_write %}
     <a href="{{ url_for('sales_shipment_form') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-pencil"></i> 新增</a>
