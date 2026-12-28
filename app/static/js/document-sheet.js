@@ -10,6 +10,13 @@
     const reload = /\/(?:pages\/(?:in-order-add|in-order-draft|in-order-product|out-order-add|out-order-recipient|other-order-toolbar|after-sale-out-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
 
+    function setTitle(title) {
+        document.title = title;
+        document.querySelectorAll('.mobile-topbar-title small, .h5-app-page-title').forEach(label => {
+            label.textContent = title.replace(/^WMS · /, '');
+        });
+    }
+
     function listen(target, name, handler, options) {
         if (name === 'DOMContentLoaded' && ready) {
             ready.push(handler);
@@ -276,7 +283,7 @@
         body.replaceChildren(...fresh.childNodes);
         body.inert = true;
         history.replaceState(history.state,'',url.pathname + url.search);
-        if (doc.title) document.title = doc.title;
+        if (doc.title) setTitle(doc.title);
         window.WmsDocumentReturn?.changed?.();
         ready = [];
         try {
@@ -448,7 +455,7 @@
         return () => { writes--; };
     }
     window.WmsSheet = {events,listen,earlyEdits,interval,clearInterval:clearManagedInterval,
-        timeout,clearTimeout:clearManagedTimeout,channel,bind,turn,preferences,beginWrite,
+        timeout,clearTimeout:clearManagedTimeout,channel,bind,turn,preferences,beginWrite,setTitle,
         get replacing(){return replacing;},
         get writing(){return writes > 0;},get signal(){return life.signal;}};
 })();

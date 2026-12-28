@@ -182,6 +182,9 @@ async function verify(browser, fixture) {
         if (reload) await p.reload();
         assert.equal(new URL(p.url()).searchParams.get('mobile'),'1');
         assert.equal(await p.locator('body.mobile-app-page header:visible').count(),1);
+        const header = p.locator('.h5-app-page-title:visible');
+        assert.equal((await header.innerText()).trim(), (await p.title()).replace(/^WMS · /, '').trim());
+        assert.match(await header.innerText(), /BROWSER-IN-2/);
     }
     await p.locator('a[data-wms-back]:visible').first().click();
     await wait('/in_order', {lookup:true});

@@ -492,7 +492,9 @@
         }
         page.querySelector('#wmsDocumentMode').textContent = mode;
         page.dataset.mode = mode;
-        document.title = mode + ' · ' + title;
+        const pageTitle = mode + ' · ' + title;
+        if (window.WmsSheet?.setTitle) window.WmsSheet.setTitle(pageTitle);
+        else document.title = pageTitle;
         const crumb = document.querySelector('#wmsBreadcrumbList [aria-current="page"]');
         if (crumb) crumb.textContent = title;
         function changeMode(toEdit) {

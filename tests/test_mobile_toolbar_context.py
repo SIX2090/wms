@@ -113,3 +113,61 @@ assert.equal(queryUrl(new URL('/opening_stock?embedded=1', mobile), legacy, name
     result = subprocess.run([node, '--require', str(ROOT / 'tests/audit_regressions/network_guard.cjs'), '-'],
                             input=script, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_sheet_updates_visible_mobile_titles_with_the_active_document():
+    node = shutil.which('node')
+    assert node
+    script = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const src = fs.readFileSync('app/static/js/document-sheet.js','utf8');
+const start = src.indexOf('history.replaceState(history.state,\'\',url.pathname + url.search);');
+const end = src.indexOf('window.WmsDocumentReturn', start);
+assert.ok(start > 0 && end > start);
+const script = new vm.Script(src.slice(start, end));
+const browser = fs.readFileSync('app/static/js/document-browse.js','utf8');
+const setup = browser.indexOf('page.dataset.mode = mode;');
+const crumb = browser.indexOf('const crumb =', setup);
+assert.ok(setup > 0 && crumb > setup);
+const mount = new vm.Script('{' + browser.slice(setup, crumb) + '}');
+for (const mode of ['mobile-topbar-title', 'h5-app-page-title', 'desktop']) {
+    const title = {textContent:'PI-101', set innerHTML(_) { throw Error('titles must be plain text'); }};
+    const real = mode !== 'desktop';
+    const context = {
+        url: new URL('https://wms.invalid/out_order/2?from_push=previous'),
+        history: {state: {doc:1}, replaceState(state, unused, path) { this.active = path; }},
+        document: {
+            title: '产品入库单 - PI-101',
+            querySelectorAll(selector) { return real && selector.includes(mode) ? [title] : []; },
+            querySelector(selector) { return real && selector.includes(mode) ? title : null; }
+        },
+        doc: {title: ''}, page: {dataset:{}}, AbortController,
+    };
+    context.window = context;
+    vm.createContext(context);
+    vm.runInContext(src, context);
+    context.setTitle = context.WmsSheet.setTitle;
+    for (const next of ['查看 · 销售出库 · SO-102', '其他入库单 - IN-103', '仓库 <A> & B']) {
+        context.doc.title = (mode === 'h5-app-page-title' ? 'WMS · ' : '') + next;
+        script.runInContext(context);
+        assert.equal(context.history.active, '/out_order/2?from_push=previous');
+        assert.equal(context.document.title, context.doc.title);
+        assert.equal(title.textContent, real ? next : 'PI-101');
+        for (const action of ['查看', '修改', '新增']) {
+            context.mode = action;
+            const label = next.replace(/^查看 · /, '');
+            context.title = label;
+            mount.runInContext(context);
+            const heading = action + ' · ' + label;
+            assert.equal(context.page.dataset.mode, action);
+            assert.equal(context.document.title, heading);
+            assert.equal(title.textContent, real ? heading : 'PI-101');
+        }
+    }
+}
+"""
+    result = subprocess.run([node, '--require', str(ROOT / 'tests/audit_regressions/network_guard.cjs'), '-'],
+                            input=script, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=15)
+    assert result.returncode == 0, result.stderr
