@@ -7,22 +7,23 @@ from sqlalchemy import event as sa_event
 from werkzeug import security
 
 import app as w
+from scripts.verify_db_guard import validate_owned_test_file
+from tests.test_native_request_concurrent import unseeded_file_case
 from tests.test_password_token_lifecycle import OLD, NEW, RESET, _web
 
 
 @pytest.mark.parametrize('event',['self','admin'])
-def test_password_event_fences_an_already_verified_login(monkeypatch,event,request):
+def test_password_event_fences_an_already_verified_login(monkeypatch,event,request,unseeded_file_case):
     monkeypatch.setitem(w.app.config,'TESTING',True)
     monkeypatch.setitem(w.app.config,'WTF_CSRF_ENABLED',False)
     with w.app.app_context():
-        if w.db.engine.url.database==':memory:':
-            pytest.skip('requires explicitly allowlisted fresh synthetic SQLite file; not a memory concurrency claim')
+        owner, path = unseeded_file_case
+        assert w.db.engine is owner
         assert w.db.engine.url.database
-        database=Path(w.db.engine.url.database)
-        assert database.resolve().is_relative_to(Path(r'C:\Users\Administrator\Documents\Codex\2026-11-07\wms-improvement-90\lab').resolve())
-        assert database.name=='synthetic.sqlite'
+        database = Path(w.db.engine.url.database)
+        assert validate_owned_test_file(database) == path == database
+        assert database.name == 'synthetic.sqlite'
         w.db.session.remove()
-        w.db.create_all()
         username='b4-race-'+event
         user=w.User(username=username,role='warehouse',status='normal',must_change_password=False,
                     password_hash=security.generate_password_hash(OLD))

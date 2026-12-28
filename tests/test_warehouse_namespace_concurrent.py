@@ -9,20 +9,21 @@ from sqlalchemy import event
 from werkzeug.security import generate_password_hash
 
 import app as w
+from scripts.verify_db_guard import validate_owned_test_file
+from tests.test_native_request_concurrent import unseeded_file_case
 
 
 @pytest.mark.parametrize('mode', ['add_add', 'add_edit', 'edit_edit'])
-def test_lock_warehouse_namespace(monkeypatch, mode):
+def test_lock_warehouse_namespace(monkeypatch, mode, unseeded_file_case):
     monkeypatch.setitem(w.app.config, 'TESTING', True)
     monkeypatch.setitem(w.app.config, 'WTF_CSRF_ENABLED', False)
     with w.app.app_context():
-        database = w.db.engine.url.database
-        if database == ':memory:':
-            pytest.skip('Dedicated two-connection run requires its explicitly allowlisted synthetic SQLite file')
-        lab = Path(r'C:\Users\Administrator\Documents\Codex\2026-11-07\wms-improvement-90\lab')
-        assert Path(database).resolve().is_relative_to(lab.resolve())
-        assert Path(database).name == 'synthetic.sqlite'
-        w.db.create_all()
+        owner, path = unseeded_file_case
+        assert w.db.engine is owner
+        assert w.db.engine.url.database
+        database = Path(w.db.engine.url.database)
+        assert validate_owned_test_file(database) == path == database
+        assert database.name == 'synthetic.sqlite'
         user = w.User(username='namespace-' + mode, role='admin', must_change_password=False,
                       password_hash=generate_password_hash('synthetic-only'))
         w.db.session.add(user)
@@ -67,6 +68,13 @@ def test_lock_warehouse_namespace(monkeypatch, mode):
     requests = [(first_path, {'code': alias, 'name': '新甲仓-' + mode}),
                 (second_path, {'code': 'SECOND-' + mode, 'name': alias})]
 
+    for client, (path, payload) in zip(clients, requests):
+        if path.endswith('/edit'):
+            current = client.get(path.removesuffix('/edit'))
+            assert current.status_code == 200
+            payload['edit_revision'] = current.get_json()['warehouse']['edit_revision']
+            assert payload['edit_revision']
+
     def submit(index):
         try:
             path, payload = requests[index]
@@ -91,8 +99,19 @@ def test_lock_warehouse_namespace(monkeypatch, mode):
     assert len(connections) >= 2, 'The requests must actually use separate SQLite connections'
     assert sorted(code for _, code, _ in responses) == [200, 400], responses
     assert sorted(body['status'] for _, _, body in responses) == ['error', 'success']
+    assert all('跨仓重名' in body['msg'] for _, code, body in responses if code == 400), responses
+    winner, = (index for index, code, _ in responses if code == 200)
     with w.app.app_context():
         warehouses = w.Warehouse.query.all()
+        saved, = (row for row in warehouses if alias in (row.code, row.name))
+        payload = requests[winner][1]
+        assert (saved.code, saved.name) == (payload['code'], payload['name'])
+        for index, (path, _) in enumerate(requests):
+            if index != winner and path.endswith('/edit'):
+                original_id = int(path.split('/')[2])
+                original = w.db.session.get(w.Warehouse, original_id)
+                position = ids.index(original_id)
+                assert original.code == f'OLD-{mode}-{position}' and original.name == f'旧仓-{mode}-{position}'
         for left in warehouses:
             for right in warehouses:
                 if left.id != right.id:

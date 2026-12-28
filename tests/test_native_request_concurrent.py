@@ -1,5 +1,5 @@
 """B2 real connections, native HTTP races, and no writer lock during model wait."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -15,12 +15,12 @@ from scripts.verify_db_guard import require_isolated_test_runtime, validate_owne
 import app as w
 
 
-@pytest.fixture()
-def file_case(monkeypatch, request):
+@contextmanager
+def _owned_file_database(monkeypatch):
     profile = require_isolated_test_runtime()
     monkeypatch.setitem(w.app.config, 'TESTING', True)
     monkeypatch.setitem(w.app.config, 'WTF_CSRF_ENABLED', False)
-    # Keep app import on the proved memory target. Only this fixture creates a
+    # Keep app import on the proved memory target. Only this helper creates a
     # fresh file inside the OS-owned profile, then binds its own engine. No
     # inherited file URI, historical lab directory or skipped concurrency test.
     with tempfile.TemporaryDirectory(prefix='native-concurrency-', dir=profile) as directory:
@@ -39,22 +39,35 @@ def file_case(monkeypatch, request):
         try:
             with w.app.app_context():
                 w.db.create_all()
-                suffix = request.node.name.replace('[', '-').replace(']', '')
-                user = w.User(username=suffix, role='admin', password_hash='unused', must_change_password=False)
-                warehouse = w.Warehouse(code=suffix, name='合成仓-'+suffix, status='active')
-                material = w.Material(code=suffix, name='合成物料-'+suffix, stock=0, price=0)
-                w.db.session.add_all([user, warehouse, material])
-                w.db.session.commit()
-                uid, mid, warehouse_code, material_code = user.id, material.id, warehouse.code, material.code
-                w.db.session.remove()
-            monkeypatch.setattr(w, 'get_bearer_user', lambda: w.db.session.get(w.User, uid))
-            monkeypatch.setattr('routes.print_queue.enqueue_auto_print_job', lambda *a, **k: None)
-            yield engine, str(database), uid, mid, warehouse_code, material_code
+            yield engine, database
         finally:
             with w.app.app_context():
                 w.db.session.remove()
                 engines[None] = previous
             engine.dispose()
+
+
+@pytest.fixture()
+def unseeded_file_case(monkeypatch):
+    with _owned_file_database(monkeypatch) as case:
+        yield case
+
+
+@pytest.fixture()
+def file_case(monkeypatch, request):
+    with _owned_file_database(monkeypatch) as (engine, database):
+        with w.app.app_context():
+            suffix = request.node.name.replace('[', '-').replace(']', '')
+            user = w.User(username=suffix, role='admin', password_hash='unused', must_change_password=False)
+            warehouse = w.Warehouse(code=suffix, name='合成仓-'+suffix, status='active')
+            material = w.Material(code=suffix, name='合成物料-'+suffix, stock=0, price=0)
+            w.db.session.add_all([user, warehouse, material])
+            w.db.session.commit()
+            uid, mid, warehouse_code, material_code = user.id, material.id, warehouse.code, material.code
+            w.db.session.remove()
+        monkeypatch.setattr(w, 'get_bearer_user', lambda: w.db.session.get(w.User, uid))
+        monkeypatch.setattr('routes.print_queue.enqueue_auto_print_job', lambda *a, **k: None)
+        yield engine, str(database), uid, mid, warehouse_code, material_code
 
 
 @pytest.mark.parametrize('mode', ('same', 'changed', 'different_keys', 'user_isolation'))
