@@ -148,7 +148,7 @@ REPORT_DEFINITIONS = {
     },
     'summary': {
         'title': '出入库汇总报表',
-        'description': '按日期汇总普通入库单与普通出库单的单量、数量和金额；全口径收发存请使用「物料收发存汇总表」或「仓库月报」。',
+        'description': '按日期和单位汇总入库与领料的明细行数、数量和金额。查全部库存变动请看「物料收发存汇总表」或「仓库月报」。',
         'icon': 'bi-clipboard-data',
         'accent': 'warning',
         'summary_labels': {
