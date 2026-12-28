@@ -181,12 +181,13 @@ def _materials(g, plan, role, work=None):
         mat = db.session.get(Material, mid)
         name = f'{prefix}{mat.code} {mat.name}（{mat.unit.name if mat.unit else "单位待核"}）' if mat else f'物料 ID {mid}'
         text = (f"{name} 需 {row['total']:g}，实领 {row['issued']:g}，退 {row['returned']:g}，"
-                f"草稿 {row['pending_issue']:g}，待领 {row['available_to_issue']:g}")
+                f"净领 {row['net']:g}，待领 {row['still_needed']:g}，"
+                f"草稿占用 {row['pending_issue']:g}，可新增 {row['available_to_issue']:g}")
         if row['surplus'] or row['pending_issue'] + row['net'] > row['total']:
             g['issues'].add(f'{name} 超计划领料或重复占用')
-        if row['available_to_issue'] and work and work.status == 'completed':
+        if row['still_needed'] and work and work.status == 'completed':
             g['issues'].add(f'{name} 已有完工仍待领，请核对用量')
-        if (row['available_to_issue'] and work and work.status == 'completed'
+        if (row['still_needed'] and work and work.status == 'completed'
                 and work.source_sales_order_item and work.source_sales_order_item.shipped_quantity):
             g['issues'].add(f'{name} 已有发货仍待领料，请核对')
         if 'shortage' in row:

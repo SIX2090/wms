@@ -976,18 +976,10 @@ def generate_report_builtin_template(title, columns):
     return output
 
 
-
-
 _STATEMENT_PRINT_REPORT_TYPES = (
-    'supplier_reconciliation',
-    'customer_reconciliation',
-    'all_outbound_detail',
-    'actual_purchase_in_by_supplier',
-    'actual_purchase_in_by_material',
-    'subcontract_fee_reconciliation',
-    'requisition_variance',
-    'inventory_aging',
-    'return_quality_analysis',
+    'supplier_reconciliation', 'customer_reconciliation', 'all_outbound_detail',
+    'actual_purchase_in_by_supplier', 'actual_purchase_in_by_material',
+    'subcontract_fee_reconciliation', 'requisition_variance', 'inventory_aging', 'return_quality_analysis',
 )
 
 
@@ -999,30 +991,25 @@ def _dynamic_report_template(report_type, template):
             suffixes.update(('fee_v2', 'quantity'))
         elif report_type == 'inventory':
             suffixes.add('quantity')
-        return template.excel_template_path in {
-            f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx' for suffix in suffixes}
-    # 首次关价打印登记的数量版也是内置模板，开价后应按当前列重新选择。
-    if report_type == 'summary' and template.excel_template_path == (
-            f'/static/uploads/print_templates/builtin_{target}_quantity.xlsx'):
-        return True
-    if report_type in ('check', 'summary', 'requisition', 'subcontract'):
-        return template.excel_template_path in {
-            f'/static/uploads/print_templates/builtin_{target}_{suffix}.xlsx'
-            for suffix in ('default', 'pallet_v2', 'units_v3', 'v4_price', 'v4_quantity')}
-    if report_type == 'inventory_turnover':
-        return template.excel_template_path in {
-            f'/static/uploads/print_templates/builtin_{target}_{variant}.xlsx'
-            for variant in ('price', 'quantity')}
-    if report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
-        prefix = f'/static/uploads/print_templates/builtin_{target}_'
-        suffixes = ('default', 'detail_v2_price', 'detail_v2_quantity', 'detail_v3_price', 'detail_v3_quantity') if report_type == 'in_detail' else ('default', 'detail_v2_price', 'detail_v2_quantity')
-        return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in suffixes}
-    if report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
-                       'inventory', 'inventory_analysis', 'summary', 'requisition', *_STATEMENT_PRINT_REPORT_TYPES):
-        prefix = f'/static/uploads/print_templates/builtin_{target}_'
-        return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in
-                                                ('default', 'price', 'quantity', 'units_v3')}
-    return _legacy_builtin_template(target, template)
+    elif report_type in ('check', 'summary', 'requisition', 'subcontract'):
+        suffixes = {'default', 'pallet_v2', 'units_v3', 'v4_price', 'v4_quantity'}
+        if report_type == 'summary':
+            suffixes.add('quantity')
+    elif report_type == 'inventory_turnover':
+        suffixes = {'price', 'quantity'}
+    elif report_type in ('in_detail', 'purchase_in_detail', 'out_detail', 'requisition_detail', 'other_out_detail'):
+        suffixes = {'default', 'detail_v2_price', 'detail_v2_quantity'}
+        if report_type == 'in_detail':
+            suffixes.update(('detail_v3_price', 'detail_v3_quantity'))
+    elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
+                         'inventory_analysis', *_STATEMENT_PRINT_REPORT_TYPES):
+        suffixes = {'default', 'price', 'quantity', 'units_v3'}
+        if report_type == 'customer_reconciliation':
+            suffixes.update(f'v2_{scope}_{mode}' for scope in ('statement', 'review') for mode in ('price', 'quantity'))
+    else:
+        return _legacy_builtin_template(target, template)
+    prefix = f'/static/uploads/print_templates/builtin_{target}_'
+    return template.excel_template_path in {prefix + suffix + '.xlsx' for suffix in suffixes}
 
 
 def resolve_report_print_layout(report_type, raw_id, static_folder):
@@ -1081,6 +1068,10 @@ def _report_builtin_abspath(static_folder, report_type, title, columns, include_
     elif report_type in ('purchase_order_execution', 'supplier_purchase_summary', 'material_purchase_summary',
                          *_STATEMENT_PRINT_REPORT_TYPES):
         variant = 'price' if any(col.get('type') == 'money' for col in columns) else 'quantity'
+        if report_type == 'customer_reconciliation':
+            # 待核单独列示退货双方与原因，普通对账和期间发生额共用列。旧版数量模板还带税率。
+            scope = 'review' if any(col['field'] == 'review_reason' for col in columns) else 'statement'
+            variant = f'v2_{scope}_{variant}'
         filename = f'builtin_{target}_{variant}.xlsx'
     elif report_type in ('inventory', 'inventory_analysis') and not include_prices:
         filename = f'builtin_{target}_quantity.xlsx'
