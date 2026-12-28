@@ -1,4 +1,6 @@
 """BUG-2026-12-27-023. Replay must still identify this exact allocation."""
+from urllib.parse import urlsplit
+
 import pytest
 import app as w
 
@@ -48,7 +50,7 @@ def test_released_request_never_follows_recycled_target(receipt):
     first = client.post(path, json=body).json
     assert first['status'] == 'success'
     assert client.post(path, json=body).json['replayed']
-    assert document_post(client, first['url'] + '/delete').json['status'] == 'success'
+    assert document_post(client, urlsplit(first['url']).path + '/delete').json['status'] == 'success'
     gone = client.post(path, json=body)
     path2, second = create(7, 'independent')
     new = client.post(path2, json=second).json

@@ -28,8 +28,8 @@ from services.after_sale_completion import post_after_sale_in_transaction
 from services.import_validation import InactiveMaterialImportError
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
-from utils import require_role
-from utils import round_money_product
+from services.incoming_links import _read_outbound
+from utils import require_role, round_money_product
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -183,7 +183,7 @@ def register_after_sale_out_routes(app):
     def after_sale_out_detail(id):
         if request.args.get('mode') == 'edit':
             return app.view_functions['after_sale_out_edit_page'](id)
-        order = AfterSaleOutOrder.query.get_or_404(id)
+        order = _read_outbound(AfterSaleOutOrder.query, id)
         push_links = DocumentPushLine.query.filter_by(
             target_document_type='after_sale_out', target_document_id=order.id, status='active'
         ).all()
@@ -284,12 +284,12 @@ def register_after_sale_out_routes(app):
         prices_visible = price_dimension_enabled()
         from datetime import date
         from sqlalchemy.orm import joinedload
-        order = AfterSaleOutOrder.query.options(
+        order = _read_outbound(AfterSaleOutOrder.query.options(
             joinedload(AfterSaleOutOrder.items).joinedload(AfterSaleOutOrderItem.material).joinedload(Material.unit)
-        ).get_or_404(id)
+        ), id)
         if order.status != 'pending':
             flash('只有待完成的售后出库单可以编辑。', 'warning')
-            return redirect(url_for('after_sale_out_detail', id=id))
+            return redirect(url_for('after_sale_out_detail', id=id, from_push=request.args.get('from_push')))
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         _loaded_ids = {m.id for m in materials}
         _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}

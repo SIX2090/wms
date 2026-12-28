@@ -58,7 +58,7 @@ from services.document_line_values import _clean_int, is_future_date, resolve_it
 from services.import_rows import _get_excel_cell, _read_import_sheet
 from services.in_order_completion import _active_in_order_push_lines, _source_has_active_push
 from services.incoming_links import (
-    _in_order_push_history, _in_order_push_quantities, _in_order_push_source_type, _push_target_url,
+    _in_order_push_history, _in_order_push_quantities, _in_order_push_source_type, _outbound_open_url,
     INBOUND_PUSH_TARGETS, verified_push_target,
 )
 from services.material_payloads import serialize_material_with_stock
@@ -1200,7 +1200,7 @@ def register_in_order_routes(
                     return jsonify(status='error', msg='原下推关联已释放或明细已变化，请刷新来源单核对下推记录'), 409
                 response = dict(status='success', msg='该请求已处理，未重复创建草稿',
                                 id=target.id, order_no=target.order_no,
-                                url=_push_target_url(target_type, target.id), replayed=True)
+                                url=_outbound_open_url(target, previous), replayed=True)
                 db.session.rollback()
                 return jsonify(response)
 
@@ -1354,12 +1354,11 @@ def register_in_order_routes(
                 operation_content=f'{source_label} {order.order_no} 下推{target_definition["label"]} {target.order_no}（草稿）',
                 target_type=target_type, target_id=target.id, ip_address=get_request_ip(),
             ))
+            db.session.flush()
+            result = dict(status='success', msg=f'{target_definition["label"]}草稿创建成功，库存未发生变化',
+                          id=target.id, order_no=target.order_no, url=_outbound_open_url(target), replayed=False)
             db.session.commit()
-            return jsonify({
-                'status': 'success', 'msg': f'{target_definition["label"]}草稿创建成功，库存未发生变化',
-                'id': target.id, 'order_no': target.order_no,
-                'url': _push_target_url(target_type, target.id), 'replayed': False,
-            })
+            return jsonify(result)
         except Exception as exc:
             db.session.rollback()
             app.logger.exception('入库单下推失败: %s', exc)
@@ -3654,9 +3653,9 @@ def register_in_order_routes(
                     db.session.rollback()
                     return api_error(error, 409)
                 if sales_line:
-                    redirect_url = work_order_receipt_sales_url(in_order, sales_line)
+                    redirect_url, open_url = work_order_receipt_sales_url(in_order, sales_line, destinations=True)
                     db.session.rollback()
-                    return jsonify(status='success', redirect_url=redirect_url, msg='请从原销售订单发货')
+                    return jsonify(status='success', redirect_url=redirect_url, open_url=open_url, msg='请从原销售订单发货')
             # Serializing on the source also makes double clicks and two-account
             # retries open the existing target, without allocating another draft.
             links = DocumentPushLine.query.filter_by(source_document_type='product_in_order',
@@ -3668,7 +3667,8 @@ def register_in_order_routes(
                     db.session.rollback()
                     return api_error('关联销售出库单异常，请核对已有下游单据', 409)
                 response = dict(status='success', msg='已存在销售出库单，正在打开原单据',
-                                out_order_id=target.id, out_order_no=target.order_no, replayed=True)
+                                out_order_id=target.id, out_order_no=target.order_no, replayed=True,
+                                open_url=_outbound_open_url(target, links))
                 db.session.rollback()
                 return jsonify(response)
             if not in_order.customer:
@@ -3739,21 +3739,19 @@ def register_in_order_routes(
                     request_id=request_id, created_by=operator_id))
 
             out_order.total_amount = round_to_2_decimals(sum(item.amount for item in out_order.items))
-
+            db.session.flush()
+            result = dict(status='success', msg='已生成销售出库草稿，请核对后手工完成出库', out_order_id=out_order.id,
+                          out_order_no=out_order.order_no, open_url=_outbound_open_url(out_order))
+            message = f'产品入库单 {in_order.order_no} 转为销售出库单 {out_order.order_no}'
             db.session.commit()
 
             # 记录操作日志（放在commit之后，避免影响主事务）
             try:
-                log_operation('产品入库转销售出库', f'产品入库单 {in_order.order_no} 转为销售出库单 {out_order.order_no}', 'out_order', out_order.id)
+                log_operation('产品入库转销售出库', message, 'out_order', result['out_order_id'])
             except Exception as log_err:
                 app.logger.error(f'记录日志失败: {log_err}')
 
-            return jsonify({
-                'status': 'success',
-                'msg': '已生成销售出库草稿，请核对后手工完成出库',
-                'out_order_id': out_order.id,
-                'out_order_no': out_order.order_no
-            })
+            return jsonify(result)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'产品入库转销售出库失败: {e}')

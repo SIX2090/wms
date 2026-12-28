@@ -26,15 +26,19 @@ def resolve_work_order_receipt_sales_line(receipt):
     return None, '工单完工入库的销售来源待核对，请先核实原销售订单及明细。'
 
 
-def work_order_receipt_sales_url(receipt, sales_line):
+def work_order_receipt_sales_url(receipt, sales_line, *, destinations=False):
+    from services.incoming_links import _outbound_open_url
     from services.document_detail import find_pending_sales_outbound_by_source_line
 
     draft = find_pending_sales_outbound_by_source_line(sales_line.sales_order)
     if (draft and draft.business_type == '销售出库'
             and any(item.source_sales_order_item_id == sales_line.id for item in draft.items)):
-        return url_for('out_order_detail', id=draft.id)
-    return url_for('sales_order_detail', id=sales_line.sales_order_id, from_product_receipt=receipt.id,
-                   _anchor=f'sales-item-{sales_line.id}')
+        canonical = url_for('out_order_detail', id=draft.id)
+        destination = _outbound_open_url(draft)
+    else:
+        canonical = destination = url_for('sales_order_detail', id=sales_line.sales_order_id,
+                                           from_product_receipt=receipt.id, _anchor=f'sales-item-{sales_line.id}')
+    return (canonical, destination) if destinations else destination
 
 
 def check_work_order_receipt_outbound(outbound):

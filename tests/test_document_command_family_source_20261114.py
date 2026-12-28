@@ -42,6 +42,10 @@ from hashlib import sha256
 from flask import jsonify
 extract('app/services/incoming_links.py', '_in_order_push_source_type')
 extract('app/services/incoming_links.py', 'verified_push_target')
+extract('app/services/incoming_links.py', '_outbound_fingerprint')
+extract('app/services/incoming_links.py', '_outbound_open_url')
+import hashlib
+ns['hashlib'] = hashlib
 precision_source = ast.parse((root / 'app/services/entry_precision.py').read_text(encoding='utf-8'))
 fields = next(n for n in precision_source.body if isinstance(n, ast.Assign) and n.targets[0].id == '_FIELDS')
 ns.update(_FIELDS=ast.literal_eval(fields.value), Decimal=Decimal, InvalidOperation=InvalidOperation,

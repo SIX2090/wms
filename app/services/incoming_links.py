@@ -1,6 +1,9 @@
 """入库单关联下推的历史明细和导航。"""
 
-from flask import url_for
+import hashlib
+import json
+
+from flask import Response, abort, jsonify, request, url_for
 
 from db import db
 from models import AfterSaleOutOrder, DocumentPushLine, OutOrder
@@ -31,6 +34,45 @@ def _in_order_push_quantities(order):
         db.func.coalesce(db.func.sum(DocumentPushLine.pushed_quantity), 0),
     ).group_by(DocumentPushLine.source_item_id).all()
     return {item_id: normalize_stock_quantity(quantity) for item_id, quantity in rows}
+
+
+def _outbound_fingerprint(order, links=None):
+    """Bind the link to one creation and its active allocations, not to editable fields."""
+    if links is None:
+        types = ('after_sale_out',) if isinstance(order, AfterSaleOutOrder) else ('requisition', 'other_out', 'sales_out')
+        links = DocumentPushLine.query.filter_by(target_document_id=order.id, status='active').filter(
+            DocumentPushLine.target_document_type.in_(types)).all()
+    allocations = sorted((row.id, row.source_document_id, row.source_item_id, row.target_item_id)
+                         for row in links if row.released_at is None)
+    if not order.created_at and not allocations:
+        return None
+    created = order.created_at.isoformat() if order.created_at else None
+    identity = [order.__tablename__, order.id, order.order_no, created, allocations]
+    return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+
+
+def _outbound_open_url(order, links=None):
+    """Build the actual navigation URL while the creator still holds the transaction."""
+    endpoint = 'after_sale_out_detail' if isinstance(order, AfterSaleOutOrder) else 'out_order_detail'
+    return url_for(endpoint, id=order.id, from_push=_outbound_fingerprint(order, links) or 'unverified')
+
+
+def _read_outbound(query, order_id):
+    """Check the object being rendered. List navigation and manual lookup keep their URLs."""
+    refs = request.args.getlist('from_push')
+    if not refs:
+        return query.get_or_404(order_id)
+    order = query.get(order_id)
+    if order is not None and refs == [_outbound_fingerprint(order)]:
+        return order
+    message = '原单据已删除或关联已变化，请从来源单核对下推记录。未办理任何单据。'
+    if request.headers.get('X-WMS-Sheet'):
+        response = jsonify(status='error', msg=message)
+    else:
+        response = Response(message, content_type='text/plain; charset=utf-8')
+    response.status_code = 409
+    response.cache_control.no_store = True
+    abort(response)
 
 
 def _push_target_url(target_type, target_id):
@@ -112,6 +154,7 @@ def _in_order_push_history(order):
             'creator': row.creator,
             'created_at': row.created_at,
             'quantity': sum(link.pushed_quantity or 0 for link in links),
+            'open_url': _outbound_open_url(target, links) if target else None,
             'url': _push_target_url(row.target_document_type, row.target_document_id) if target else None,
         })
     return history

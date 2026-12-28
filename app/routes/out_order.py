@@ -26,7 +26,7 @@ from flask_login import login_required
 
 from db import db
 from services.sales_fulfillment import sales_delivery_identity
-from services.document_detail import document_list_return, get_out_order_box_numbers
+from services.document_detail import _release_document_push_lines, document_list_return, get_out_order_box_numbers
 from services.out_order_completion import post_out_order_in_transaction
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
 from services.web_document_idempotency import web_document_save_result
@@ -47,7 +47,7 @@ from models import (
     OutOrderItem, OutOrderPrintTemplate, SalesOrder, SalesOrderItem, StockTransaction, Supplier,
     Unit, Warehouse, WorkOrder,
 )
-from services.document_detail import _release_document_push_lines
+from services.incoming_links import _read_outbound
 from services.document_filters import (
     _apply_exact_material_filter, _exact_material_query_value,
     _apply_header_or_item_contract_filters, _apply_out_order_search, _apply_status_date_filters,
@@ -715,14 +715,14 @@ def register_out_order_routes(app):
             return app.view_functions['out_order_add_page'](editing_id=id)
         from datetime import date
         from sqlalchemy.orm import joinedload
-        order = OutOrder.query.options(
+        order = _read_outbound(OutOrder.query.options(
             joinedload(OutOrder.department),
             joinedload(OutOrder.supplier),
             joinedload(OutOrder.operator),
             joinedload(OutOrder.source_in_order),
             joinedload(OutOrder.source_sales_order),
             joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit),
-        ).get_or_404(id)
+        ), id)
         warehouse, _stock_error = validate_inventory_warehouse(order.warehouse or '')
         item_material_ids = [item.material_id for item in order.items if item.material_id]
         warehouse_stock = (
@@ -934,14 +934,14 @@ def register_out_order_routes(app):
         units = Unit.query.all()
         order = None
         if order_id:
-            order = OutOrder.query.options(
+            order = _read_outbound(OutOrder.query.options(
                 joinedload(OutOrder.supplier),
                 joinedload(OutOrder.items).joinedload(OutOrderItem.material).joinedload(Material.unit)
-            ).get_or_404(order_id)
+            ), order_id)
             if order.status != 'pending':
                 abort(409, f'只有反提交后的草稿{_out_order_title(order.business_type)}可以编辑')
             if _active_outbound_allocations(order).first():
-                return redirect(url_for('out_order_detail', id=order.id))
+                return redirect(url_for('out_order_detail', id=order.id, from_push=request.args.get('from_push')))
             _loaded_ids = {m.id for m in materials}
             for _it in (order.items or []):
                 if _it.material and _it.material.id not in _loaded_ids:

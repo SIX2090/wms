@@ -1,3 +1,7 @@
+import hashlib
+import json
+from urllib.parse import urlsplit
+
 from bs4 import BeautifulSoup
 from tests.test_auto_push_requisition import _seed, _login, _reset_db, _create_purchase_in_order, app_module
 from app import InOrder, Material, db
@@ -58,6 +62,8 @@ def test_recreated_downstream_quantity_and_revert_block():
     action = detail.find('button', onclick=f'revertOrder({receipt})')
     assert action and action.has_attr('disabled')
     assert detail.select_one('a[href="#inboundPushHistory"]')
+    original_link = detail.select_one('#inboundPushHistory').parent.select_one('tbody td a')['href']
+    assert client.get(original_link, follow_redirects=True).status_code == 200
     finished(client, f'/out_order/{first}/revert')
     assert client.post(f'/in_order/{receipt}/revert').status_code == 409
     finished(client, f'/out_order/{first}/delete')
@@ -70,8 +76,25 @@ def test_recreated_downstream_quantity_and_revert_block():
     assert len(rows) == 2
     active, released = [row.select('td') for row in rows]
     assert float(active[2].get_text()) == float(released[2].get_text()) == 5
-    assert '已完成' in active[3].get_text() and active[1].a['href'] == f'/out_order/{second}'
+    current_link = active[1].a['href']
+    assert '已完成' in active[3].get_text() and urlsplit(current_link).path == f'/out_order/{second}'
     assert released[3].get_text(strip=True) == '已释放' and released[1].a is None
     with app_module.app.app_context():
         from app import OutOrder
+        from models import DocumentPushLine
         assert sum(line.quantity for line in db.session.get(OutOrder, second).items) == 5
+        order = db.session.get(OutOrder, second)
+        number = order.order_no
+        allocation = DocumentPushLine.query.filter_by(source_document_id=receipt, target_document_id=second,
+                                                      target_document_type='requisition', status='active').one()
+        identity = [order.__tablename__, second, number, order.created_at.isoformat(),
+                    [[allocation.id, receipt, allocation.source_item_id, allocation.target_item_id]]]
+        marker = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+    assert current_link == f'/out_order/{second}?from_push={marker}'
+    assert original_link != current_link
+    for url in (current_link, f'/out_order/{second}'):
+        opened = client.get(url, follow_redirects=True)
+        assert opened.status_code == 200 and number in opened.get_data(as_text=True)
+    stale = client.get(original_link, follow_redirects=True)
+    assert stale.status_code == 409 and stale.cache_control.no_store
+    assert '来源单' in stale.get_data(as_text=True) and number not in stale.get_data(as_text=True)
