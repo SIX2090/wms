@@ -653,6 +653,11 @@ window.WmsTabs = (function() {
     }
 
     function open(url, title, intent) {
+        // 窄屏隐藏了桌面标签容器。保留单据参数，在当前可见页面打开。
+        if (isMobileViewport()) {
+            window.location.href = normalizeUrl(url);
+            return;
+        }
         const tabBar = document.getElementById('tabBar');
         const frameWrap = document.getElementById('tabFrameWrap');
         if (!tabBar || !frameWrap) {
@@ -816,7 +821,7 @@ window.WmsTabs = (function() {
         tabs.forEach(function(tab) { if (!targetWindow || (tab.frame && tab.frame.contentWindow === targetWindow)) tab.dirty = false; });
     }
     function restore() {
-        if (!document.getElementById('tabBar')) return;
+        if (isMobileViewport() || !document.getElementById('tabBar')) return;
         const currentUrl = window.location.pathname + window.location.search + window.location.hash;
         const currentTitle = (window.location.pathname === '/' ? '首页' : document.title) || '页面';
         let restored = null;

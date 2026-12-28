@@ -70,7 +70,7 @@ timers[0].fn();await first;const url=new URL(ctx.location.href,'http://fixture.t
 def test_workspace_persists_loaded_detail_and_reuses_its_current_url():
     source = (ROOT/'app/static/js/app.js').read_text(encoding='utf-8')
     start = source.index('window.WmsTabs = (function()')
-    module = source[start:source.index('\n})();',start)+6]
+    module = _function(source, 'isMobileViewport') + '\n' + source[start:source.index('\n})();',start)+6]
     program = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const frames=[],stored={};
@@ -89,6 +89,23 @@ frames[0].contentDocument.title='标题仍更新 <原样显示>';
 Object.defineProperty(frames[0],'contentWindow',{get(){throw Error('cross-origin');}});frames[0].load();assert.equal(ctx.WmsTabs.getActiveContext().url,'/check/8');
 assert.equal(ctx.WmsTabs.getActiveContext().title,'标题仍更新 <原样显示>');assert.equal(JSON.parse(stored.wms_open_tabs).tabs[0].title,'标题仍更新 <原样显示>');
 ctx.WmsTabs.open('/check/add','新增');assert.equal(frames.length,2,'new-document entry stays available after its old tab navigated to a detail');assert.equal(ctx.WmsTabs.getActiveContext().url,'/check/add');
+const beforeMobile=stored.wms_open_tabs;
+const count=frames.length;
+for (const width of [320, 390, 768]) {
+    ctx.matchMedia=rule=>({matches: rule==='(max-width: 768px)' && width<=768});
+    ctx.location.href='/in_order/1';
+    ctx.WmsTabs.open('/out_order/2?from_push=original&embedded=1#row','出库草稿');
+    assert.equal(ctx.location.href, '/out_order/2?from_push=original#row', 'the narrow page must open the visible document');
+    assert.equal(frames.length,count,'narrow pages must not add hidden frames');
+    assert.equal(stored.wms_open_tabs,beforeMobile,'mobile navigation must not overwrite the desktop workspace');
+    ctx.WmsTabs.restore();
+    assert.equal(ctx.location.href,'/out_order/2?from_push=original#row','late restore cannot replace a mobile destination');
+    assert.equal(stored.wms_open_tabs,beforeMobile);
+    assert.equal(frames.length,count);
+}
+ctx.matchMedia=()=>({matches:false});
+ctx.WmsTabs.open('/out_order/3?from_push=new','销售出库');
+assert.equal(frames.length,count+1,'the desktop still opens a document tab');
 '''
     result = subprocess.run([shutil.which('node'),'-e',program],input=module,
         capture_output=True,text=True,encoding='utf-8',timeout=15)

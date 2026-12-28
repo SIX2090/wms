@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import app as w
 import pytest
 
+from tests.test_document_action_busy import _function
 from tests.test_menu_document_regressions import menu_documents, soup
 
 
@@ -189,7 +190,7 @@ assert.deepEqual(activeLinks(), [p.menuUrl]);
 '''
     result = subprocess.run(
         [shutil.which('node'), '-e', program], input=json.dumps({
-            'script': source[start:source.index('\n})();', start) + 6],
+            'script': _function(source, 'isMobileViewport') + '\n' + source[start:source.index('\n})();', start) + 6],
             'url': url, 'menuUrl': document_menu['content'], 'links': links,
         }), capture_output=True, text=True, encoding='utf-8', timeout=15,
     )

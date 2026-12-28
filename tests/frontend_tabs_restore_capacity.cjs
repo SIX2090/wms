@@ -5,7 +5,10 @@ const source = fs.readFileSync(require('path').join(__dirname,'..','app','static
 const start = source.indexOf('window.WmsTabs = (function()');
 const end = source.indexOf('// 下拉框刷新',start);
 assert(start >= 0 && end > start);
-const script = source.slice(start,end);
+const mobileStart = source.indexOf('function isMobileViewport()');
+const mobileEnd = source.indexOf('\n}',mobileStart) + 2;
+assert(mobileStart >= 0 && mobileEnd > mobileStart && mobileEnd <= start);
+const script = source.slice(mobileStart,mobileEnd) + '\n' + source.slice(start,end);
 const urls = ['/purchase_request/add','/purchase_order/add','/in_order/add','/out_order/add?type=purchase_return','/purchase_request','/purchase_order?view=list','/in_order?type=purchase_in','/supplier','/purchase_report','/report/view/purchase_order_execution','/report/view/supplier_purchase_summary','/report/view/material_purchase_summary','/report/view/purchase_price_analysis','/report/view/in_detail','/ai/replenishment'];
 function makeRuntime(storage) {
  class Element {
@@ -19,7 +22,7 @@ function makeRuntime(storage) {
    querySelector(sel){if(sel==='.tab-close')return this.close||(this.close=new Element('button'));if(sel==='.tab-title')return this.titleNode||(this.titleNode=new Element('span'));return null;}
  }
  const nodes={tabBar:new Element('div'),tabFrameWrap:new Element('div')};
- const window={addEventListener(){},focus(){this.focusCount=(this.focusCount||0)+1;},location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
+ const window={matchMedia(query){assert.equal(query,'(max-width: 768px)');return {matches:false};},addEventListener(){},focus(){this.focusCount=(this.focusCount||0)+1;},location:{origin:'https://wms.fixture',pathname:urls[0],search:'',hash:''}};
  const ctx={window,URL,URLSearchParams,Map,Array,JSON,setTimeout(){},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v,removeItem:k=>delete storage[k]},document:{getElementById:k=>nodes[k]||null,querySelectorAll:()=>[],createElement:t=>new Element(t)}};
  vm.runInNewContext(script,ctx);
  return {tabs:window.WmsTabs,nodes,ctx};
