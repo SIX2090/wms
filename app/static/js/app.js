@@ -992,10 +992,23 @@ function setupDynamicDetailColumnControls(config) {
     table.classList.add('wms-detail-column-table');
 
     const ownKey = key => globalThis.wmsPreferenceStorageKey?.(key,table) || key;
-    const orderKey = ownKey(config.orderKey || 'wms_detail_column_order_' + (table.id || window.location.pathname));
-    const widthKey = ownKey(config.widthKey || 'wms_detail_column_widths_' + (table.id || window.location.pathname));
+    const priorOrderKey = ownKey(config.orderKey || 'wms_detail_column_order_' + (table.id || window.location.pathname));
+    const priorWidthKey = ownKey(config.widthKey || 'wms_detail_column_widths_' + (table.id || window.location.pathname));
+    // 同一账号、角色和业务类型的出入库查看、录入与编辑共用拖动结果。
+    // 首次未设置时仍读各自原来的键，其他表格和旧设置不改写。
+    const sheet = table.dataset.sheetColumns;
+    const shared = /^(in_order|out_order):./.test(sheet || '');
+    const orderKey = shared ? ownKey('wms:sheet:order:' + sheet) : priorOrderKey;
+    const widthKey = shared ? ownKey('wms:sheet:widths:' + sheet) : priorWidthKey;
     const lockedColumns = new Set(config.lockedColumns || []);
     const minWidths = config.minWidths || {};
+    // 只在手动定宽时采用两套表头中较大的下限。初次打开和恢复默认保持原布局。
+    const sharedMinimums = shared ? {
+        row_no: 50, material_code: 120, material_name: 140, brand: 90, stock: 90,
+        spec: 80, price: 80, amount: 90, quantity: 80, expiry_date: 80,
+        contract_no: 100, project_name: 100, remark: 100,
+        box_no: sheet.startsWith('in_order:') ? 160 : 140
+    } : {};
     const defaultHeaderCells = Array.from(headerRow.children);
     const initialOrder = defaultHeaderCells.map(function(cell, index) {
         const key = cell.dataset.columnKey || 'column_' + index;
@@ -1014,6 +1027,8 @@ function setupDynamicDetailColumnControls(config) {
     const readJson = function(key, fallback) {
         try {
             let raw = localStorage.getItem(key);
+            if (raw === null && shared && key === orderKey) raw = localStorage.getItem(priorOrderKey);
+            if (raw === null && shared && key === widthKey) raw = localStorage.getItem(priorWidthKey);
             if (raw === null && key === orderKey && config.legacyOrderKey && key !== config.legacyOrderKey) raw = localStorage.getItem(config.legacyOrderKey);
             if (raw === null && key === widthKey && config.legacyWidthKey && key !== config.legacyWidthKey) raw = localStorage.getItem(config.legacyWidthKey);
             const value = JSON.parse(raw || 'null');
@@ -1071,7 +1086,12 @@ function setupDynamicDetailColumnControls(config) {
     };
 
     const saveOrder = function(order) {
-        localStorage.setItem(orderKey, JSON.stringify(normalizeOrder(order)));
+        let next = normalizeOrder(order);
+        if (shared && globalThis.WmsFieldSettings?.withMissingColumns) {
+            const previous = {order: readJson(orderKey, null)};
+            next = globalThis.WmsFieldSettings.withMissingColumns({order: next, hidden: [], labels: {}}, previous).order;
+        }
+        localStorage.setItem(orderKey, JSON.stringify(next));
     };
 
     const reorderRow = function(row, order) {
@@ -1125,12 +1145,13 @@ function setupDynamicDetailColumnControls(config) {
 
     const applyWidths = function() {
         const widths = readJson(widthKey, {});
+        if (shared) table.dataset.sheetWidths = Object.keys(widths).length ? 'saved' : '';
         Array.from(headerRow.children).forEach(function(th) {
             const key = th.dataset.columnKey;
             const minWidth = getMinWidth(th);
             const width = parseFloat(widths[key]);
             if (Number.isFinite(width) && width > 0) {
-                const normalizedWidth = Math.max(minWidth, width);
+                const normalizedWidth = Math.max(minWidth, sharedMinimums[key] || 0, width);
                 th.style.width = normalizedWidth + 'px';
                 th.style.minWidth = normalizedWidth + 'px';
             } else {
@@ -1152,12 +1173,14 @@ function setupDynamicDetailColumnControls(config) {
     };
 
     const persistCurrentWidths = function() {
-        const widths = {};
+        const widths = shared ? {...readJson(widthKey, {})} : {};
         Array.from(headerRow.children).forEach(function(th) {
             const key = th.dataset.columnKey;
-            if (key) widths[key] = Math.round(th.getBoundingClientRect().width || th.offsetWidth || 0);
+            const measured = Math.round(th.getBoundingClientRect().width || th.offsetWidth || 0);
+            if (key && (!shared || measured > 0)) widths[key] = Math.max(measured, sharedMinimums[key] || 0);
         });
         localStorage.setItem(widthKey, JSON.stringify(widths));
+        if (shared) applyWidths();
     };
 
     let draggedKey = null;
@@ -1235,7 +1258,7 @@ function setupDynamicDetailColumnControls(config) {
                 if (!th || !key) return;
                 const startX = event.pageX;
                 const startWidth = th.getBoundingClientRect().width || th.offsetWidth;
-                const minWidth = getMinWidth(th);
+                const minWidth = Math.max(getMinWidth(th), sharedMinimums[key] || 0);
                 resizer.classList.add('active');
                 document.body.style.cursor = 'col-resize';
                 document.body.style.userSelect = 'none';
@@ -1316,7 +1339,7 @@ function setupDynamicDetailColumnControls(config) {
         reset: function() {
             // Persist explicit defaults so a reload cannot revive an older shared order.
             saveOrder(defaultOrder);
-            if (config.legacyWidthKey && widthKey !== config.legacyWidthKey) localStorage.setItem(widthKey, '{}');
+            if (shared || (config.legacyWidthKey && widthKey !== config.legacyWidthKey)) localStorage.setItem(widthKey, '{}');
             else localStorage.removeItem(widthKey);
             applyOrder();
         }

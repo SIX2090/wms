@@ -300,6 +300,89 @@ function documentHead(sheet, checked) {
 }
 
 function run() {
+    if (scenario.startsWith('shared-grid-')) {
+        const inbound = scenario.endsWith('-receipt');
+        const prefix = inbound ? 'in_order' : 'out_order';
+        const kind = inbound ? '采购入库' : '领料单';
+        const store = new Map();
+        const keys = ['material_code', 'brand', 'material_name', 'price', 'quantity'];
+        const actor = ['100', 'warehouse'];
+        const personal = key => 'wms:personal-layout:' + JSON.stringify([...actor, key]);
+        const oldView = prefix + '_detail_col_order_v1';
+        const oldWidths = prefix + '_detail_col_widths_v1';
+        store.set(personal(oldView), JSON.stringify([...keys].reverse()));
+        store.set(personal(oldWidths), JSON.stringify({material_code:155, price:110}));
+        const previous = [...store];
+        function page(reading, prices=true, who=actor, business=kind) {
+            const f = fixture({store, actor: who, keys: keys.filter(k => prices || k !== 'price')});
+            const {table, header, ctx} = f;
+            const sheet = {};
+            table.dataset.sheetColumns = prefix + ':' + business;
+            table.id = 'materialTable';
+            table.closest = selector => selector === '#wmsDocumentBody' ? sheet : null;
+            vm.runInContext(fn(app, 'wmsPreferenceStorageKey'), ctx);
+            const th = key => header.cells.find(h => h.dataset.columnKey === key);
+            const query = table.querySelectorAll;
+            const handle = f.cell('handle');
+            handle.closest = selector => selector === 'th' ? th('material_code') : null;
+            table.querySelectorAll = selector => selector === 'thead th .col-resize' ? [handle] : query(selector);
+            for (const h of header.cells) h.getBoundingClientRect = () => ({width: parseFloat(h.style.width) || 120});
+            const doc = ctx.document;
+            const events = new Map();
+            doc.body = {style:{}};
+            const listen = doc.addEventListener;
+            doc.addEventListener = (name, fn) => name.startsWith('mouse') ? events.set(name, fn) : listen(name, fn);
+            doc.removeEventListener = (name, fn) => {assert.equal(events.get(name), fn); events.delete(name);};
+            const controller = ctx.setupDynamicDetailColumnControls({
+                tableSelector: table, orderKey: reading ? oldView : prefix + '_col_order_v1',
+                minWidths: reading ? {material_name:120,material_code:100,brand:80} :
+                                      {material_name:140,material_code:120,brand:90},
+                widthKey: reading || inbound ? oldWidths : 'out_order_col_widths_v3'
+            });
+            function widen(n) {
+                assert.equal(handle.handlers.mousedown.length, 1);
+                handle.handlers.mousedown[0]({pageX: 42, preventDefault() {}, stopPropagation() {}});
+                events.get('mousemove')({pageX: 42 + n});
+                events.get('mouseup')();
+                assert.equal(events.size, 0);
+            }
+            return {...f, controller, widen, width: k => th(k).style.width};
+        }
+        const view = page(true);
+        assert.deepEqual(view.order(), [...keys].reverse());
+        assert.equal(view.width('material_code'), '155px');
+        view.widen(37);
+        const moved = ['material_code', 'price', 'material_name', 'quantity', 'brand'];
+        view.controller.setOrder(moved);
+        const edit = page(false, false);
+        assert.deepEqual(edit.order(), moved.filter(k => k !== 'price'));
+        assert.deepEqual(edit.bodyOrder(), edit.order());
+        assert.equal(edit.width('material_code'), '192px');
+        assert.equal(edit.width('material_name'), '140px');
+        assert.equal(view.width('material_name'), edit.width('material_name'));
+        edit.controller.setOrder(['brand','material_code','quantity','material_name']);
+        edit.widen(17);
+        const back = page(true);
+        assert.deepEqual(back.order(), ['brand','price','material_code','quantity','material_name']);
+        assert.deepEqual(back.bodyOrder(), back.order());
+        assert.equal(back.width('material_code'), '209px');
+        assert.equal(back.width('price'), '110px');
+        for (const other of [page(false,true,['101','warehouse']), page(false,true,['100','finance']),
+                             page(false,true,actor,inbound?'产品入库':'销售出库')]) {
+            assert.deepEqual(other.order(), keys);
+            assert.notEqual(other.width('material_code'), '209px');
+        }
+        for (const [key,value] of previous) assert.equal(store.get(key), value);
+        back.widen(-150);
+        assert.equal(back.width('material_code'), '120px');
+        assert.equal(page(false).width('material_code'), back.width('material_code'));
+        back.controller.reset();
+        for (const current of [page(true),page(false)]) {
+            assert.deepEqual(current.order(), keys);
+            assert.equal(current.width('material_code'), '');
+        }
+        return;
+    }
     if (scenario === 'report-shared-head') {
         const f = fixture({toolbar:true, columnContext:'report'});
         const peer = fixture({columnContext:'report',keys:['qty','price']});

@@ -1033,7 +1033,8 @@
         open(button);
     }, true);
     document.addEventListener('DOMContentLoaded', initializeTables);
-    window.WmsFieldSettings = { open: open, openAdapter: openAdapter, mountWorkbench: function(root) {
+    window.WmsFieldSettings = { open: open, openAdapter: openAdapter,
+        withMissingColumns: withMissingColumns, mountWorkbench: function(root) {
         try { initializeTables(root); }
         catch (error) { console.warn('Workbench column settings unavailable', error); }
     }, saveListOrder: saveListOrder, reconcile: reconcileTable, refresh: initializeTables, isOpen: function() { return !!activeController; } };

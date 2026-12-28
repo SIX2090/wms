@@ -7,6 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = [
+    'shared-grid-receipt', 'shared-grid-issue',
     'grouped-target-transaction', 'report-shared-head', 'document-summary-footer',
     'document-head-picking', 'document-head-purchase', 'document-head-purchase-checked',
     'toolbar-column-settings', 'external-layout-adapter-transaction', 'explicit-report-actor-isolation', 'explicit-report-preserves-unavailable-columns',

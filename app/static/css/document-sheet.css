@@ -97,6 +97,15 @@
 .wms-doc-preview :is(input,textarea,select):disabled,
 .wms-doc-preview :is(input,textarea)[readonly] { opacity:1; background:transparent; color:inherit; }
 .wms-movement-read .order-meta { margin-top:0; }
+@media screen and (min-width:768px) and (max-height:850px) {
+    body.embedded-page #wmsDocumentBody.wms-movement-read > .container-fluid.px-3 {
+        padding-inline:8px !important;
+    }
+}
+@media screen {
+    /* 查看有选单和标签列。切换到编辑时，空余宽度不分摊到已设好的列。 */
+    #wmsDocumentBody [data-sheet-lines][data-sheet-widths="saved"] { width:auto !important; }
+}
 #wmsDocumentBody[data-entry="subcontract"] > :not(#addModal):not(.modal) { display:none; }
 #wmsDocumentBody[data-entry="subcontract"] #addModal > .modal-dialog {
     margin:0;
