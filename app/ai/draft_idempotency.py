@@ -350,14 +350,25 @@ class AIDraftIdempotencyService:
             return self._decode(fresh.response_snapshot)
         return None
 
-    def fail(self, record, error_message: str) -> None:
-        """标记槽位为失败，保留原错误和运行证据，不覆盖历史记录。"""
+    def fail(self, record, error_message: str, *, expected_updated_at: datetime | None = None) -> bool:
+        """只有仍持有当前请求的处理权时才允许标记失败。"""
         if not record:
-            return
-        record.status = DRAFT_STATUS_FAILED
-        record.error_message = (error_message or '')[:500] or None
-        record.updated_at = datetime.now()
+            return False
+        expected = expected_updated_at if expected_updated_at is not None else record.updated_at
+        updated = self.db.session.query(self.draft_model).filter(
+            self.draft_model.id == record.id,
+            self.draft_model.status == DRAFT_STATUS_PROCESSING,
+            self.draft_model.updated_at == expected,
+        ).update({
+            'status': DRAFT_STATUS_FAILED,
+            'error_message': (error_message or '')[:500] or None,
+            'updated_at': datetime.now(),
+        }, synchronize_session=False)
+        if updated != 1:
+            self.db.session.rollback()
+            return False
         self.db.session.commit()
+        return True
 
     def attach_tool_call(self, record, ai_tool_call_id: int | None) -> None:
         """补关联工具调用记录（当工具调用在槽位获取之后才创建时）。"""

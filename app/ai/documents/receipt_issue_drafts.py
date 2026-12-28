@@ -100,7 +100,7 @@ def _bind_receipt_issue_drafts(*,
             return committed_resp, None
         except Exception as exc:
             db.session.rollback()
-            _ai_draft_idempotency().fail(slot.record, str(exc))
+            _ai_draft_idempotency().fail(slot.record, str(exc), expected_updated_at=slot.claim_stamp)
             raise
 
 
@@ -187,7 +187,7 @@ def _bind_receipt_issue_drafts(*,
             return committed_resp, None
         except Exception as exc:
             db.session.rollback()
-            _ai_draft_idempotency().fail(slot.record, str(exc))
+            _ai_draft_idempotency().fail(slot.record, str(exc), expected_updated_at=slot.claim_stamp)
             raise
 
     return _ai_create_out_order_draft, _ai_create_in_order_draft

@@ -127,7 +127,7 @@ def _bind_stock_drafts(*,
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'AI生成调拨单草稿失败: {e}')
-            _ai_draft_idempotency().fail(slot.record, f'创建调拨单草稿失败: {e}')
+            _ai_draft_idempotency().fail(slot.record, f'创建调拨单草稿失败: {e}', expected_updated_at=slot.claim_stamp)
             return None, '创建调拨单草稿失败，请稍后重试'
         if commit_err:
             return None, commit_err
@@ -228,7 +228,7 @@ def _bind_stock_drafts(*,
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'AI生成盘点单草稿失败: {e}')
-            _ai_draft_idempotency().fail(slot.record, f'创建盘点单草稿失败: {e}')
+            _ai_draft_idempotency().fail(slot.record, f'创建盘点单草稿失败: {e}', expected_updated_at=slot.claim_stamp)
             return None, '创建盘点单草稿失败，请稍后重试'
         if commit_err:
             return None, commit_err
@@ -350,7 +350,7 @@ def _bind_stock_drafts(*,
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'AI生成调整单草稿失败: {e}')
-            _ai_draft_idempotency().fail(slot.record, f'创建调整单草稿失败: {e}')
+            _ai_draft_idempotency().fail(slot.record, f'创建调整单草稿失败: {e}', expected_updated_at=slot.claim_stamp)
             return None, '创建调整单草稿失败，请稍后重试'
         if commit_err:
             return None, commit_err

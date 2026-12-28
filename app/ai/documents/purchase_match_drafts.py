@@ -1,13 +1,16 @@
 """确认后按采购订单匹配来源行，使用原有下推服务。"""
 # AI_TASK: AI-R01
+# AI-R01-FIX-RECEIPT-20261228-001 草稿、采购占用和办理回执必须一起生效。
 import re
 from ai.documents.delivery_queries import (
     _ai_find_purchase_order_candidates_for_matches,
     _ai_purchase_match_qty_map,
 )
+from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_lost_draft_claim
 from ai.documents.draft_keys import _ai_draft_identity_extra
 from ai.draft_idempotency import get_ai_draft_idempotency_service as _ai_draft_idempotency
-from flask import url_for
+from db import db
+from flask import current_app, url_for
 from flask_login import current_user
 from models import Material, PurchaseOrder, PurchaseOrderItem
 from services.purchase_receipt_draft import _create_in_order_from_purchase_order_core
@@ -25,60 +28,10 @@ def _ai_try_create_in_order_from_purchase_order_matches(matched, source_text='',
     order = candidate['order']
     if confirmed_supplier_id and confirmed_supplier_id != order.supplier_id:
         return None
-    business_items = sorted(
-        ((int(k), round(float(v or 0), 6)) for k, v in candidate['submitted_qty_by_id'].items()),
-        key=lambda row: (row[0], row[1]),
-    )
-    business_key = _ai_draft_identity_extra(
-        extra={'po_id': int(order.id), 'po_items': business_items},
-        external_message_id=external_message_id,
-        document_job_id=document_job_id,
-        confirmation_token=confirmation_token,
-    )
-    slot = _ai_draft_idempotency().acquire(
-        capability='purchase_receive_draft',
-        source='purchase_order_match',
-        business_fields=business_key,
-        draft_type='in_order',
-        request_snapshot={'po_id': int(order.id), 'source_text': (source_text or '')[:200]},
-        confirmation_token=confirmation_token,
-        document_job_id=document_job_id,
-    )
-    if slot.is_replay and slot.replay:
-        return slot.replay, None
-    if not slot.acquired:
-        return None, slot.conflict_reason
-    in_order, error = _create_in_order_from_purchase_order_core(
-        order,
-        remark=(source_text or f'AI识别送货单并匹配采购订单 {order.order_no}')[:200],
-        receipt_date=confirmed_date,
-        submitted_qty_by_id=candidate['submitted_qty_by_id'],
-    )
-    if error:
-        _ai_draft_idempotency().fail(slot.record, error)
-        return None, error
-    response = {
-        'order_no': in_order.order_no,
-        'url': url_for('in_order_detail', id=in_order.id),
-        'items': [
-            {
-                'code': item.material.code if item.material else '',
-                'name': item.material.name if item.material else '',
-                'quantity': item.quantity,
-            }
-            for item in in_order.items
-        ],
-        'source_purchase_order_no': order.order_no,
-    }
-    _ai_draft_idempotency().complete(
-        slot.record,
-        draft_type='in_order',
-        draft_id=in_order.id,
-        draft_no=in_order.order_no,
-        response=response,
-        expected_updated_at=slot.claim_stamp,
-    )
-    return response, None
+    return _receive_purchase_draft(
+        order, candidate['submitted_qty_by_id'], 'purchase_order_match', source_text,
+        source_text or f'AI识别送货单并匹配采购订单 {order.order_no}', confirmed_date,
+        confirmation_token, document_job_id, external_message_id)
 
 
 def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, source_text='', confirmation_token=None, document_job_id=None, external_message_id=None, confirmed_supplier_id=None, confirmed_date=None):
@@ -122,7 +75,14 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
             code = material.code if material else item.material_id
             return None, f'送货单物料 {code} 数量 {need_qty} 超过采购订单未入库数量 {normalize_stock_quantity(remain_qty)}'
         submitted[item.id] = need_qty
+    return _receive_purchase_draft(
+        order, submitted, 'context_purchase_order', source_text,
+        source_text or f'AI识别送货单并按当前采购订单 {order.order_no} 下推', confirmed_date,
+        confirmation_token, document_job_id, external_message_id)
 
+
+def _receive_purchase_draft(order, submitted, source, source_text, remark, confirmed_date,
+                            confirmation_token, document_job_id, external_message_id):
     business_items = sorted(
         ((int(k), round(float(v or 0), 6)) for k, v in submitted.items()),
         key=lambda row: (row[0], row[1]),
@@ -135,7 +95,7 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
     )
     slot = _ai_draft_idempotency().acquire(
         capability='purchase_receive_draft',
-        source='context_purchase_order',
+        source=source,
         business_fields=business_key,
         draft_type='in_order',
         request_snapshot={'po_id': int(order.id), 'source_text': (source_text or '')[:200]},
@@ -146,34 +106,33 @@ def _ai_try_create_in_order_from_context_purchase_order(matched, context=None, s
         return slot.replay, None
     if not slot.acquired:
         return None, slot.conflict_reason
-    in_order, error = _create_in_order_from_purchase_order_core(
-        order,
-        remark=(source_text or f'AI识别送货单并按当前采购订单 {order.order_no} 下推')[:200],
-        receipt_date=confirmed_date,
-        submitted_qty_by_id=submitted,
-    )
-    if error:
-        _ai_draft_idempotency().fail(slot.record, error)
-        return None, error
-    response = {
-        'order_no': in_order.order_no,
-        'url': url_for('in_order_detail', id=in_order.id),
-        'items': [
-            {
-                'code': item.material.code if item.material else '',
-                'name': item.material.name if item.material else '',
-                'quantity': item.quantity,
+    try:
+        in_order, error = _create_in_order_from_purchase_order_core(
+            order, remark=remark[:200], receipt_date=confirmed_date,
+            submitted_qty_by_id=submitted, commit=False,
+        )
+        if not error:
+            response = {
+                'order_no': in_order.order_no,
+                'url': url_for('in_order_detail', id=in_order.id),
+                'items': [
+                    {
+                        'code': item.material.code if item.material else '',
+                        'name': item.material.name if item.material else '',
+                        'quantity': item.quantity,
+                    }
+                    for item in in_order.items
+                ],
+                'source_purchase_order_no': order.order_no,
             }
-            for item in in_order.items
-        ],
-        'source_purchase_order_no': order.order_no,
-    }
-    _ai_draft_idempotency().complete(
-        slot.record,
-        draft_type='in_order',
-        draft_id=in_order.id,
-        draft_no=in_order.order_no,
-        response=response,
-        expected_updated_at=slot.claim_stamp,
-    )
-    return response, None
+            return _ai_commit_draft_with_idempotency(
+                slot, draft_type='in_order', draft_id=in_order.id,
+                draft_no=in_order.order_no, response=response,
+            )
+    except Exception:
+        current_app.logger.exception('AI 生成采购收货草稿失败')
+        error = '生成采购收货草稿失败，请核对采购单和已有草稿后重试。'
+    db.session.rollback()
+    if not _ai_draft_idempotency().fail(slot.record, error, expected_updated_at=slot.claim_stamp):
+        return _ai_lost_draft_claim(slot)
+    return None, error

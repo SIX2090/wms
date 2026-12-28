@@ -21,7 +21,7 @@ from utils import recalculate_order_total, round_money_product, round_to_2_decim
 
 
 def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', submitted_qty_by_id=None, *,
-                                              receipt_date=None, response_out=None):
+                                              receipt_date=None, response_out=None, commit=True):
     from flask import g, has_request_context
     _web_command_receipt = has_request_context() and getattr(g, 'web_document_receipt', None)
     if not purchase_order_to_in_order_enabled():
@@ -70,7 +70,7 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
         receivable_items.append((item, receive_qty))
     if not receivable_items:
         update_purchase_order_status(order)
-        if not _web_command_receipt:
+        if commit and not _web_command_receipt:
             db.session.commit()
         return None, '该采购单没有可入库数量'
 
@@ -124,5 +124,6 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
         })
         stage_document_response(payload)
     log_operation('采购单下推采购入库单', f'{order.order_no} -> {in_order.order_no}', 'in_order', in_order.id, commit=False)
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return in_order, None

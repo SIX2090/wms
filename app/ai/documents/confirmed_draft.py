@@ -135,7 +135,7 @@ def _bind_confirmed_draft(*,
                 return committed_resp, None
             except Exception as exc:
                 db.session.rollback()
-                _ai_draft_idempotency().fail(slot.record, str(exc))
+                _ai_draft_idempotency().fail(slot.record, str(exc), expected_updated_at=slot.claim_stamp)
                 raise
         if doc_type == 'in_order':
             header = header or {}
@@ -229,7 +229,7 @@ def _bind_confirmed_draft(*,
                     return committed_resp, None
                 except Exception as exc:
                     db.session.rollback()
-                    _ai_draft_idempotency().fail(slot.record, str(exc))
+                    _ai_draft_idempotency().fail(slot.record, str(exc), expected_updated_at=slot.claim_stamp)
                     app.logger.exception('AI confirmed other inbound draft failed: %s', exc)
                     return None, '其他入库草稿创建失败，请稍后重试。'
             if source_purchase_order_id:

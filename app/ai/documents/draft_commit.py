@@ -20,9 +20,13 @@ def _ai_commit_draft_with_idempotency(slot, *, draft_type, draft_id, draft_no, r
     )
     if not completed_ok:
         db.session.rollback()
-        replay = _ai_draft_idempotency().load_completed_replay(slot.record.id if slot.record else None)
-        if replay:
-            return replay, None
-        return None, '该草稿请求已被新请求接管，请勿重复提交'
+        return _ai_lost_draft_claim(slot)
     db.session.commit()
     return response, None
+
+
+def _ai_lost_draft_claim(slot):
+    replay = _ai_draft_idempotency().load_completed_replay(slot.record.id if slot.record else None)
+    if replay:
+        return replay, None
+    return None, '该草稿请求已被新请求接管，请勿重复提交'
