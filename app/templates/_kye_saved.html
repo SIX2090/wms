@@ -1,0 +1,53 @@
+<section class="p-3" id="savedOrders" {% if local_tab %}hidden{% endif %}>
+  <form method="get" class="d-flex align-items-center flex-wrap gap-2 mb-2">
+    {% if request.args.get('embedded') %}<input type="hidden" name="embedded" value="1">{% endif %}
+    <input class="form-control w-auto flex-grow-1" type="search" name="saved_q" value="{{ saved_q }}" aria-label="搜索已保存运单" placeholder="运单号、寄收件人、手机尾号或地址">
+    <button class="btn btn-primary" type="submit">查已保存运单</button>
+  </form>
+  <div id="savedResults">
+  <strong>共 {{ saved.total }} 票</strong>
+  {% include '_kye_sync_progress.html' %}
+  <p class="small text-muted mt-2">含手机、网页及系统寄件。点运单号查最新轨迹和运费。参考运费会调整，结算以最新账单为准。</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle text-nowrap" data-disable-auto-resize="true">
+      <thead><tr><th>寄件时间</th><th>运单号</th><th class="text-end">参考运费（元）</th><th class="text-end">运单总额（元）</th><th class="text-end">账单实收（元）</th><th>物流签收</th><th>回单照片 / 回寄状态</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>收件人</th><th>寄件人</th><th>寄件手机</th><th>付款方式</th></tr></thead>
+      <tbody>
+      {% for row in saved.items %}
+        {% set detail = row.tracking or {} %}
+        {% set blocked = row.waybill in restricted %}
+        {% set missing = '待核实' if blocked or row.transport=='有退回记录' else ('跨越未返回' if row.tracking else '待同步') %}
+        <tr>
+          <td>{{ row.pickup.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>{% if blocked %}{{ row.waybill }} · 归属待核{% else %}<button type="button" class="btn btn-link p-0" data-track="{{ row.waybill }}">{{ row.waybill }}</button>{% endif %}</td>
+          <td class="text-end">{{ missing if blocked else detail.reference_freight or missing }}</td>
+          <td class="text-end">{{ missing if blocked else detail.waybill_total or missing }}</td>
+          <td class="text-end">{{ missing if blocked else detail.billed or ('账单查询失败' if detail.bill_unavailable else '待核实') }}</td>
+          <td>{{ detail.delivered_at or row.transport }}</td>
+          <td>{{ detail.receipt_type or '' }} {% if not blocked %}
+            <button type="button" class="btn btn-link p-0 me-2" data-receipt="{{ row.waybill }}">查回单</button>
+            <button type="button" class="btn btn-link p-0" data-paper="{{ row.waybill }}">查回寄</button>{% endif %}
+          </td>
+          <td>{{ row.origin }}</td><td>{{ row.destination }}</td>
+          {% for phone in [row.phone, detail.mobile] %}
+          {% if loop.last %}<td>{{ row.recipient }}</td><td>{{ row.sender }}</td>{% endif %}
+          <td>{% if phone %}<details><summary>****{{ phone[-4:] }}</summary>{{ phone }}</details>{% else %}—{% endif %}</td>
+          {% endfor %}
+          <td>{{ detail.pay or '待核实' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="14" class="text-muted text-center py-4">{% if saved_q %}没有匹配的已保存运单{% else %}暂无已保存运单。可在「企业运单同步」选择寄件日期补齐历史。{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if saved.pages > 1 %}
+  <nav class="d-flex gap-3">
+    {% for num,label in [(saved.prev_num,'上一页'),(saved.next_num,'下一页')] %}
+      {% if num %}<a href="{{ url_for('sales_logistics_track',saved_q=saved_q,saved_page=num,embedded=request.args.get('embedded')) }}">{{ label }}</a>{% endif %}
+      {% if loop.first %}第 {{ saved.page }} / {{ saved.pages }} 页{% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+  </div>
+  <div id="savedWarning" role="status" class="text-danger"></div>
+</section>

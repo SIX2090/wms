@@ -7,6 +7,7 @@ ARCH-MODELS-01（2026-09-15）自 app/app.py 模型区迁入，类定义逐字�
 """
 
 from db import db
+from models.kye_waybill import KyeWaybill, KyeSyncStatus
 from datetime import datetime
 from datetime import date
 from sqlalchemy import event, inspect
@@ -1498,32 +1499,6 @@ class KyeAddress(db.Model):
     phone = db.Column(db.String(40), nullable=False)
     address = db.Column(db.String(200), nullable=False)
     company = db.Column(db.String(100), nullable=False)
-
-
-class KyeWaybill(db.Model):
-    """企业运单快照。不代替发货单，不写入账单或回单。"""
-    __tablename__ = 'kye_waybill'
-    __table_args__ = (db.UniqueConstraint('scope', 'waybill'),)
-    id = db.Column(db.Integer, primary_key=True)
-    scope = db.Column(db.String(64), nullable=False)
-    waybill = db.Column(db.String(32), nullable=False)
-    pickup = db.Column(db.DateTime, nullable=False)
-    sender = db.Column(db.String(100), nullable=False)
-    recipient = db.Column(db.String(100), nullable=False)
-    origin = db.Column(db.String(200), nullable=False)
-    destination = db.Column(db.String(200), nullable=False)
-    phone = db.Column(db.String(40), nullable=False)
-    channel = db.Column(db.String(12), nullable=False)
-    transport = db.Column(db.String(12), nullable=False)
-
-
-class KyeSyncStatus(db.Model):
-    __tablename__ = 'kye_sync_status'
-    scope = db.Column(db.String(64), primary_key=True)
-    last_success = db.Column(db.DateTime)
-    range_start = db.Column(db.Date)
-    range_end = db.Column(db.Date)
-    error = db.Column(db.String(160), nullable=False, default='')
 
 
 class ShipmentNote(db.Model):

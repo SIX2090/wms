@@ -286,6 +286,25 @@
     function openResult(result) {
         dirty = false;
         busy = false;
+        // 桌面查件会打开另一标签，已提交的预约不得留在可再次发送的状态。
+        if (window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.()) {
+            review.close();
+            form.hidden = true;
+            const done = document.createElement('div');
+            done.className = 'alert alert-info';
+            done.textContent = [result.state, result.waybill, '请在查件核对本次预约。'].filter(Boolean).join('　');
+            const link = document.createElement('a');
+            link.href = result.url;
+            link.textContent = '查看本次预约';
+            done.append(link);
+            const again = document.createElement('a');
+            again.className = 'ms-3';
+            again.href = '/sales/shipments/kye/booking';
+            again.textContent = '新寄件';
+            done.append(again);
+            form.before(done);
+            window.parent.WmsTabs.clearDirty?.(window);
+        }
         if (window.WmsWorkspace?.open(result.url,'replace')) return;
         window.location.assign(result.url);
     }

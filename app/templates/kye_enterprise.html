@@ -11,20 +11,21 @@
   <div class="card-body">
     <div class="d-flex align-items-center flex-wrap gap-3">
       <div class="me-auto">
-        <strong>{% if not env %}跨越接口尚未配置{% elif paused %}外部接口已暂停{% elif automatic %}每 30 分钟同步近 7 天{% else %}自动同步未启用{% endif %}</strong>
-        <div class="small text-muted mt-1">{% if status and status.last_success %}上次同步成功 {{ status.last_success.strftime('%Y-%m-%d %H:%M') }} · 寄件日期 {{ status.range_start }} 至 {{ status.range_end }}{% else %}暂无成功同步记录{% endif %}</div>
+        {% include '_kye_sync_progress.html' %}
+        {% if can_write %}<a href="{{ url_for('sales_logistics_track') }}">查件 · 查看已保存运单及运费</a>{% endif %}
       </div>
       {% if can_write and env and not paused %}
-      <form id="enterpriseSync" class="d-flex flex-wrap align-items-center gap-2" data-url="{{ url_for('sales_shipment_enterprise_sync') }}">
+      <form id="enterpriseSync" data-account="{{ company }}" class="d-flex flex-wrap align-items-center gap-2" data-url="{{ url_for('sales_shipment_enterprise_sync',account=company) }}">
         <label for="syncStart">寄件日期</label>
         <input id="syncStart" type="date" class="form-control form-control-sm w-auto" name="start" required value="{{ start }}" max="{{ today }}">
         至 <input type="date" class="form-control form-control-sm w-auto" aria-label="寄件截止日期" name="end" required value="{{ today }}" max="{{ today }}">
         <button class="btn btn-sm btn-primary" type="submit">立即同步</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="syncStop" hidden>暂停同步</button>
       </form>
       {% endif %}
     </div>
-    <div class="small text-muted mt-2">按企业客户编码查询授权范围内的寄件，每次最多 7 天。非系统对接可能包含手机订单。同步不会自动确认费用或纸质签回。</div>
-    <div class="text-danger mt-1" role="status" id="syncStatus">{% if status and status.error %}{{ status.error }}。已保留原记录。{% endif %}</div>
+    <div class="small text-muted mt-2">按企业客户编码查询授权范围内的寄件，支持跨年选择，系统从最近日期向前每 7 天同步一段。手机订单须在授权范围内。同步不会自动确认费用或纸质签回。</div>
+    <div class="mt-1" role="status" id="syncStatus"></div>
   </div>
 </div>
 <div class="card">

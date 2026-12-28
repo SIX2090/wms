@@ -108,6 +108,23 @@ function checkDocumentWorkspace(){
    if(fs.existsSync(file))vm.runInNewContext(fs.readFileSync(file,'utf8'),env.ctx);
    return env;
  }
+ const logistics=runtime();
+ const shipping=['/sales/shipments/kye/track','/sales/shipments/kye/booking','/sales/shipments/kye/enterprise',
+                 '/sales/shipments/3/kye/booking','/sales/shipments/kye/booking?repeat=123'];
+ const frames=[];
+ for(const url of shipping){
+   logistics.tabs.open(url,'物流');
+   frames.push(logistics.tabs.getActiveFrame());
+   assert.equal(new Set(frames).size,frames.length,url);
+ }
+ logistics.tabs.open('/sales/shipments','发货信息');
+ const general=logistics.tabs.getActiveFrame();
+ assert(!frames.includes(general));
+ shipping.forEach((url,i)=>{
+    logistics.tabs.open(url,'物流','menu');
+    assert.strictEqual(logistics.tabs.getActiveFrame(),frames[i]);
+ });
+ assert.equal(logistics.nodes.tabFrameWrap.children.length,6);
  const {tabs,nodes,ctx}=runtime();
  const menu = ctx.window.WmsWorkspace;
  assert.equal(menu.menuUrl('/in_order/add?type=product'),'/in_order?type=product_in');
@@ -138,7 +155,7 @@ function checkDocumentWorkspace(){
  const frame=tabs.getActiveFrame(), turns=[];
  frame.contentWindow={WmsWorkspace:{open:url=>turns.push(url)}};
  for(const url of ['/check','/in_order?type=product','/sales/quotes/new','/subcontract/issue/4?full=1',
-                   '/purchase_request/3/edit','/work_order/2','/mrp/1','/sales/shipments/3/kye/booking']){
+                   '/purchase_request/3/edit','/work_order/2','/mrp/1','/sales/shipments/3']){
    tabs.open(url,'单据');
    assert.equal(nodes.tabFrameWrap.children.length,1,url);
    assert.strictEqual(tabs.getActiveFrame(),frame);

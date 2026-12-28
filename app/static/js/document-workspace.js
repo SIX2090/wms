@@ -6,6 +6,15 @@
         other_in_order:'in_order', other_out_order:'out_order', 'sales/returns':'in_order',
         'sales/quotes':'sales_quote', 'sales/shipments':'sales_shipment',
         'subcontract/issue':'subcontract_issue', 'subcontract/receive':'subcontract_receive'};
+    // 寄件、查件和企业运单各保留自己的桌面标签，页内检索仍使用原工作区。
+    function logisticsPage(raw) {
+        if (!raw) return '';
+        let url;
+        try { url = new URL(raw, location.origin); } catch (_) { return ''; }
+        if (url.origin !== location.origin || url.username || url.password) return '';
+        const route = /^\/sales\/shipments\/(?:\d+\/)?kye\/(booking|track|enterprise)$/.exec(url.pathname);
+        return route ? route[1] : '';
+    }
     function match(raw) {
         if (!raw) return null;
         let url;
@@ -270,6 +279,15 @@
     function open(raw, how='follow') {
         const dest = how === 'back' && trail.length ? trail.at(-1).url : raw;
         const key = match(dest);
+        const source = logisticsPage(location.href);
+        const next = logisticsPage(dest);
+        if (source !== next && (key || (source && next === 'enterprise')) &&
+            window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.()) {
+            const url = new URL(dest, location.origin);
+            const title = {booking:'寄件',track:'查件',enterprise:'跨越企业运单'}[next] || '发货信息';
+            window.parent.WmsTabs.open(url.pathname + url.search + url.hash, title);
+            return true;
+        }
         if (!key || !active() || !window.WmsSheet) return false;
         if (loading || window.WmsSheet.writing || window.WmsDocumentBrowse?.isBusy?.()) {
             showToast('请等待当前操作完成','warning');
@@ -300,7 +318,7 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,logisticsPage,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }

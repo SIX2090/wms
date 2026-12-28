@@ -219,10 +219,11 @@ def test_track_waybill_and_paper(ledger, monkeypatch, priced, pytestconfig):
     url = URL + '/kye'
     page = c.get(url + '/track')
     assert page.status_code == 200 and soup(page).select_one('#trackPaper')
-    assert bool(soup(page).select_one('[data-waybill-fees]')) == priced
-    if priced:
-        columns = [th.get_text(strip=True) for th in soup(page).select('#historyOrders th')]
-        assert columns[1:4] == ['运单号', '参考运费（元）', '运单总额（元）']
+    # 独立查件始终可见运费。原发货登记接口及账单权限仍按商品价格开关。
+    assert soup(page).select_one('[data-waybill-fees]')
+    assert bool(soup(page).select_one('#kyeBills')) == priced
+    columns = [th.get_text(strip=True) for th in soup(page).select('#historyOrders th')]
+    assert columns[1:4] == ['运单号', '参考运费（元）', '运单总额（元）']
     responses = {'history': c.post(url + '/history', json=ARGS).json}
     for action in ('lookup', 'records', 'paper', 'receipt'):
         responses[action] = c.post(url, json=dict(action=action, waybill=bill)).json

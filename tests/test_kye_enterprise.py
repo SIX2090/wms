@@ -27,6 +27,9 @@ def enterprise(shipped, monkeypatch):
     calls = []
 
     def query(self, method, payload):
+        if method == 'open.api.standard.reconciliation':
+            assert self.key == 'fixture' and payload['pageSize'] == 100
+            return dict(rowTotal=0, esWaybills=[])
         assert method == 'open.api.openCommon.queryWaybillInfo' and self.key == 'fixture'
         calls.append(payload)
         size, page = payload['pageSize'], payload['page']
@@ -179,3 +182,196 @@ def test_scheduled_sync(enterprise, monkeypatch):
     scheduler.reset_mock()
     kye_enterprise.register_kye_sync(scheduler, w.app)
     scheduler.add_job.assert_not_called()
+
+
+def test_register_kye_history_routes(enterprise):
+    clients, _, _, calls = enterprise
+    c = clients('warehouse')
+    for path in (SYNC, URL+'/kye/history', URL+'/kye/bills'):
+        assert c.post(path, json=dict(**RANGE, scope='other')).status_code == 400
+    assert not calls
+
+
+def test_saved_waybills(enterprise, monkeypatch, pytestconfig):
+    import json
+    from pathlib import Path
+    clients, _, rows, calls = enterprise
+    c = clients('warehouse')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    rows[0].update(totalFreightAmount='0', payMode='10')
+    rows[1].update(totalFreightAmount='26.1', payMode='20')
+    rows[2].pop('totalAmount')
+    rows[3].update(totalFreightAmount='112.00', operateEndTime=f'{DAY} 12:00:00')
+    from services import kye_api
+    query = kye_api._Client._call
+
+    def answer(client, method, payload):
+        if method.endswith('.reconciliation'):
+            return dict(rowTotal=1, esWaybills=[dict(rows[3], receivableAmount='116.35')])
+        return query(client, method, payload)
+
+    monkeypatch.setattr(kye_api._Client, '_call', answer)
+    assert c.post(SYNC, json=RANGE).json['data']['added'] == 21
+    assert c.post(SYNC+'?account=stale',json=RANGE).status_code==409
+    track = URL + '/kye/track'
+    before = len(calls)
+    response = c.get(track)
+    assert response.status_code == 200
+    page = soup(response)
+    assert page.select_one('[data-panel="savedOrders"].active')
+    saved = page.select_one('#savedOrders')
+    fragment = c.get(track + '?part=saved')
+    assert 'no-store' in fragment.headers['Cache-Control'] and '116.35' in fragment.json['data']['html']
+    assert clients('finance').get(track + '?part=saved').status_code == 403
+    assert len(saved.select('tbody tr')) == 21 and len(calls) == before
+    assert '0.00' in saved.text and '26.10' in saved.text and '876.54' in saved.text
+    assert '116.35' in saved.text and '跨越未返回' in saved.text
+    assert '寄付' in saved.text and '到付' in saved.text
+    assert 'trackBill' not in response.text and 'kyeBills' not in response.text
+    assert '26.10' in clients('sales').get(track).text
+    assert '26.10' in clients('admin').get(track).text
+    assert clients('finance').get(track).status_code == 403
+    assert len(soup(c.get(track+'?saved_q=0001')).select('#savedOrders tbody tr')) == 21
+    assert soup(c.get(track+'?q=abc')).select_one('[data-panel="localOrders"].active')
+    assert soup(c.get(track+'?saved_q='+rows[1]['waybillNumber'])).select_one('#savedOrders tbody tr [data-track]')
+    hist = page.select_one('#historyOrders form')['data-url']
+    assert c.post(hist,json=RANGE).json['data']['rows'][1]['reference_freight']=='26.10'
+    assert 'reference_freight' not in c.post(URL+'/kye/history',json=RANGE).json['data']['rows'][1]
+    assert clients('finance').post(hist, json=RANGE).status_code == 403
+    log = pytestconfig.getoption('log_file')
+    if log and Path(log).parent == Path(__file__).resolve().parents[2] / 'logs':
+        monkeypatch.setenv('WMS_KYE_ORDER_ENV', 'sandbox')
+        pages = {path: c.get(path + '?embedded=1').text for path in
+                 [track, VIEW, URL, URL+'/kye/booking']}
+        Path(log).with_name('kye-saved.json').write_text(json.dumps(dict(
+            pages=pages, menu=c.get(URL).text, history=c.post(hist,json=RANGE).json,
+            second=c.post(hist,json=dict(**RANGE,page=2)).json, fragment=fragment.json),
+            ensure_ascii=False), encoding='utf8')
+    rows[1]['totalFreightAmount']='29.23'
+    assert c.post(SYNC,json=RANGE).json['data']['added']==0
+    saved=soup(c.get(track)).select_one('#savedOrders')
+    assert '29.23' in saved.text and '26.10' not in saved.text
+    assert '29.23' not in c.get(URL).text
+    with w.app.app_context():
+        assert not w.SalesShipment.query.count()
+    monkeypatch.setenv('WMS_KYE_CUSTOMER_CODE','different')
+    assert '29.23' not in c.get(track).text
+
+
+def test_backfill_kye_year(enterprise, monkeypatch):
+    from services import kye_enterprise, kye_api
+    clients, _, rows, _ = enterprise
+    scheduler = Mock()
+    kye_enterprise.register_kye_sync(scheduler, w.app)
+    jobs = {call.kwargs['id']:call.args[0] for call in scheduler.add_job.call_args_list}
+    assert 'kye_history_backfill' in jobs
+    dates = []
+    day = date(2026, 12, 28)
+    class Fixed(date):
+        @classmethod
+        def today(cls):
+            return day
+    monkeypatch.setattr(kye_enterprise, 'date', Fixed)
+    def read(client, method, payload):
+        start, end = (date.fromisoformat(payload[k][:10]) for k in ('beginTime','endTime'))
+        assert 0 <= (end-start).days <= 6
+        dates.append((start,end))
+        if len(dates) == 3:
+            raise kye_api.KyeError('incomplete segment')
+        items=[dict(rows[0],pickupTime='2026-12-18 11:20:00')] if start <= date(2026,12,18) <= end else []
+        return dict(page=1,pageSize=20,pageTotal=1,rowTotal=len(items),esWaybills=items)
+    monkeypatch.setattr(kye_api._Client,'_call',read)
+    jobs['kye_enterprise_sync']()
+    jobs['kye_history_backfill']()
+    assert len(dates)==3 and dates[0]==(date(2026,12,22),day)
+    c=clients('warehouse')
+    assert rows[0]['waybillNumber'] in c.get(VIEW).text
+    jobs['kye_history_backfill']()
+    assert dates[3]==dates[2]
+    assert dates[-1][0]==date(2026,1,1)
+    assert all(a[0]-timedelta(days=1)==b[1] for a,b in zip(dates[:2]+dates[3:],dates[1:2]+dates[3:]))
+    size=len(dates)
+    jobs['kye_history_backfill']()
+    assert len(dates)==size
+    day=date(2027,1,1)
+    jobs['kye_enterprise_sync']()
+    jobs['kye_history_backfill']()
+    assert len(dates)==size+1 and rows[0]['waybillNumber'] in c.get(VIEW).text
+
+
+def test_enterprise_sync_long_range():
+    """跨年区间逐段提交，遇错停在未完成段，刷新后继续，不重复前一段。"""
+    import subprocess
+    subprocess.run(['node', '-e', r"""
+const assert=require('node:assert/strict');
+const js=require('node:fs').readFileSync('app/static/js/pages/kye-enterprise.js','utf8');
+const store=new Map();
+global.sessionStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+let redirect;
+global.window={location:{href:'https://example.invalid/sync?embedded=1&page=3',replace:url=>redirect=url}};
+const start='2021-01-01',end='2026-12-28';
+const calls=[], day=86400000;
+global.WMS={api:{post:async(url,payload)=>{
+    assert.equal(url,'/sync');
+    calls.push(payload);
+    if (calls.length===2) throw Error('合成中断');
+    return {added:1,total:1};
+}}};
+function load(){
+    const button={}, status={}, stop={};
+    const form={elements:{start:{value:start},end:{value:end,max:end}},
+        dataset:{url:'/sync',account:'one'},querySelector:()=>button};
+    global.document={getElementById:id=>({enterpriseSync:form,syncStatus:status,syncStop:stop})[id]};
+    eval(js);
+    return {submit:()=>form.onsubmit({preventDefault(){}}),button,status,form};
+}
+(async()=>{
+    let view=load();
+    await view.submit();
+    assert.equal(calls.length,2);
+    assert.match(view.status.textContent,/合成中断/);
+    view=load();
+    assert.equal(view.button.textContent,'继续同步');
+    await view.submit();
+    assert.deepEqual(calls[1],calls[2]);
+    calls.splice(1,1);
+    assert.equal(calls.length,Math.ceil(((Date.parse(end)-Date.parse(start))/day+1)/7));
+    assert.equal(calls.at(-1).start,start);
+    assert.equal(calls[0].end,end);
+    for (let [i,part] of calls.entries()){
+        assert.ok(part.start<=part.end && Date.parse(part.end)-Date.parse(part.start)<=6*day);
+        if(i) assert.equal(Date.parse(calls[i-1].start)-Date.parse(part.end),day);
+    }
+    assert.equal(redirect,'https://example.invalid/sync?embedded=1');
+    assert.match(load().status.textContent,/2021-01-01 至 2026-12-28 同步完成/);
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""], check=True)
+
+
+def test_saved_waybill_upgrade_preserves_old_rows():
+    from contextlib import closing
+    import sqlite3
+    from sqlalchemy import MetaData, create_engine
+    from schema_upgrade import apply_schema_upgrade, plan_schema_upgrade
+    old, new = MetaData(), MetaData()
+    for name, columns in [('kye_waybill', ['tracking']), ('kye_sync_status', ['history_from', 'history_through'])]:
+        w.db.metadata.tables[name].to_metadata(new)
+        table = w.db.metadata.tables[name].to_metadata(old)
+        for column in columns:
+            table._columns.remove(table.c[column])
+    with closing(sqlite3.connect(':memory:')) as conn:
+        engine = create_engine('sqlite://', creator=lambda: conn)
+        old.create_all(engine)
+        conn.execute("""INSERT INTO kye_waybill
+            (scope,waybill,pickup,sender,recipient,origin,destination,phone,channel,transport)
+            VALUES ('fixture','KY12345678','2021-01-01','甲','乙','起点','终点','','未知','已签收')""")
+        conn.commit()
+        plan = plan_schema_upgrade(conn, new)
+        assert not plan['blocked'] and len(plan['statements']) == 3
+        assert apply_schema_upgrade(conn, new) == 3
+        assert conn.execute("SELECT waybill,transport,tracking FROM kye_waybill").fetchone() == (
+            'KY12345678', '已签收', None)
+        assert apply_schema_upgrade(conn, new) == 0
+        engine.dispose()

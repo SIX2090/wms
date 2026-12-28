@@ -652,6 +652,11 @@ window.WmsTabs = (function() {
         }
     }
 
+    function sharesDocumentTab(url) {
+        const workspace = window.WmsWorkspace;
+        return workspace?.match(url) && !workspace.logisticsPage?.(url);
+    }
+
     function open(url, title, intent) {
         // 窄屏隐藏了桌面标签容器。保留单据参数，在当前可见页面打开。
         if (isMobileViewport()) {
@@ -667,8 +672,8 @@ window.WmsTabs = (function() {
 
         const normalizedUrl = normalizeUrl(url);
         const workspace = window.WmsWorkspace;
-        if (workspace?.match(url)) {
-            const sheet = Array.from(tabs.values()).find(tab => workspace.match(tab.url));
+        if (sharesDocumentTab(url)) {
+            const sheet = Array.from(tabs.values()).find(tab => sharesDocumentTab(tab.url));
             if (sheet) {
                 activate(sheet.key);
                 if (sheet.url === normalizedUrl) {
@@ -697,7 +702,8 @@ window.WmsTabs = (function() {
 
         if (tabs.size >= MAX_TABS) {
             const replaceable = Array.from(tabs.values()).find(function(tab) {
-                return !tabIsDirty(tab);
+                return !tabIsDirty(tab) && !(tab.key === activeKey &&
+                    (workspace?.logisticsPage?.(url) || workspace?.logisticsPage?.(tab.url)));
             });
             if (!replaceable) {
                 showToast('已打开 ' + MAX_TABS + ' 个页面，请保存或关闭一个页面后再打开。', 'warning');
@@ -830,7 +836,7 @@ window.WmsTabs = (function() {
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
         const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
         const priorActive = restored?.activeUrl || savedTabs.find(tab => tab.key === restored?.activeKey)?.url;
-        const isSheet = url => !!window.WmsWorkspace?.match(url);
+        const isSheet = sharesDocumentTab;
         const preferred = reload && isSheet(priorActive) ? priorActive :
             isSheet(currentUrl) ? currentUrl : savedTabs.find(tab=>isSheet(tab.url))?.url;
         for (const {url, title} of savedTabs.slice(0, MAX_TABS)) {

@@ -1,0 +1,11 @@
+<div class="small text-muted">
+  {% if env == 'sandbox' %}<span class="badge text-bg-warning">沙盒</span>{% endif %}
+  {% if not env %}跨越接口尚未配置{% elif paused %}外部接口已暂停{% elif automatic %}每 30 分钟同步近 7 天
+    {% if status and status.history_from and status.history_through %}
+      · 自动同步已覆盖 {{ status.history_from }} 至 {{ status.history_through }}
+      {% if status.history_from <= today.replace(month=1,day=1) and status.history_through >= today %}（今年已补齐）{% else %}（今年待补齐）{% endif %}
+    {% else %} · 今年历史待补齐{% endif %}
+  {% else %}自动同步未启用{% endif %}
+  {% if status and status.last_success %} · 上次同步成功 {{ status.last_success.strftime('%Y-%m-%d %H:%M') }}，该段寄件日期 {{ status.range_start }} 至 {{ status.range_end }}{% endif %}
+  {% if status and status.error %}<div class="text-danger">{{ status.error }}。已保留原记录。</div>{% endif %}
+</div>

@@ -13,7 +13,36 @@
         }
     }
     panels.forEach(tab => { tab.onclick = () => select(tab); });
-    select(panels[0]);
+    select(panels.find(tab => tab.classList.contains('active')) || panels[0]);
+    // 仅更新本地企业运单，不关闭历史查询、送货选单或覆盖正在输入的筛选条件。
+    const saved = byId('savedOrders');
+    let refreshing = false;
+    async function refreshSaved() {
+        if (refreshing || !saved.isConnected) return;
+        refreshing = true;
+        const url = new URL(location.href);
+        url.searchParams.set('part', 'saved');
+        try {
+            const data = await WMS.api.get(url.pathname + url.search, {handlesErrors:true});
+            if (!saved.isConnected) return;
+            const next = new DOMParser().parseFromString(data.html, 'text/html').getElementById('savedResults');
+            if (!next) throw new Error('缺少已保存运单');
+            const table = saved.querySelector('.table-responsive');
+            const offset = table.scrollLeft;
+            saved.querySelector('#savedResults').replaceWith(next);
+            saved.querySelector('.table-responsive').scrollLeft = offset;
+            byId('savedWarning').textContent = '';
+        } catch {
+            if (saved.isConnected) byId('savedWarning').textContent = '已保存运单刷新失败，仍显示上次结果。';
+        } finally {
+            refreshing = false;
+        }
+    }
+    const updates = window.WmsSheet?.channel('wms_kye_saved');
+    if (updates) updates.onmessage = refreshSaved;
+    window.WmsSheet?.interval(() => {
+        if (!document.hidden && saved.getClientRects().length) refreshSaved();
+    }, 300000);
     const local = byId('localOrders');
     const dates = local.querySelector('[data-dates]');
     const period = byId('localPeriod');
@@ -135,10 +164,10 @@
             } else {
                 status.textContent = ['跨越运输', waybill, result.signed ? '已签收' : '签收待核实', result.signed_at,
                     !result.tracking.length && '未取得轨迹', result.origin, result.destination,
-                    bill && result.reference_freight && '参考运费 ' + result.reference_freight + ' 元',
-                    bill && result.waybill_total && '运单总额 ' + result.waybill_total + ' 元',
-                    bill && (result.reference_freight || result.waybill_total) && '实际费用以最新账单为准',
-                    bill && result.freight && '账单运费 ' + result.freight + ' 元'].filter(Boolean).join('　');
+                    result.reference_freight && '参考运费 ' + result.reference_freight + ' 元',
+                    result.waybill_total && '运单总额 ' + result.waybill_total + ' 元',
+                    (result.reference_freight || result.waybill_total) && '实际费用以最新账单为准',
+                    result.freight && '账单运费 ' + result.freight + ' 元'].filter(Boolean).join('　');
                 byId('kyeDetails').hidden = false;
                 details.show(result);
                 byId('kyeTimeline').open = true;
@@ -347,9 +376,10 @@
     const submit = review.querySelector('[data-commit]');
     const back = review.querySelector('[data-back]');
     const error = review.querySelector('[role=alert]');
-    let source, pending;
+    let source, pending, bindButton;
     for (const button of document.querySelectorAll('[data-bind]')) {
         button.onclick = () => {
+            bindButton = button;
             source = button.dataset;
             byId('pickNote').click();
         };
@@ -391,7 +421,10 @@
         submit.disabled = back.disabled = true;
         try {
             const result = await WMS.api.post(source.bind, {...pending, confirmed:review.querySelector('[data-reviewed]').checked}, {handlesErrors:true});
-            window.location.assign(result.url);
+            review.close();
+            bindButton.disabled = true;
+            bindButton.textContent = '已绑定';
+            if (!window.WmsWorkspace?.open(result.url)) window.location.assign(result.url);
         } catch (err) {
             error.textContent = err.message || '请刷新后核对绑定状态';
             back.disabled = false;

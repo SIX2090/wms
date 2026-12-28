@@ -377,22 +377,20 @@ def query_kye_history(start, end, page, *, sync_client=None, show_price=False):
         if not re.fullmatch(r'(?:KY)?[0-9]{6,30}', bill) or not str(start) <= pickup[:10] <= str(end):
             raise KyeError('跨越历史单号或寄件时间异常，请到平台核实')
         item = dict(waybill=bill, pickup=pickup, **_contact_fields(row))
-        if sync_client is None:
-            mobile = _text(row.get('sendMobile'))
-            if show_price and not _returned(row):
-                item.update(_waybill_fees(row))
-            item.update(receipt_type=_RECEIPT_TYPES.get(str(row.get('receiptFlag')), ''),
-                        mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
-                        recipient=_text(row.get('collectPerson'))[:100],
-                        delivered_at='' if _returned(row) else _date(row.get('operateEndTime')),
-                        returned=_returned(row),
-                        sender=_text(row.get('sendPerson'))[:100],
-                        pay={'10': '寄付', '20': '到付', '30': '第三方', '寄方付': '寄付',
-                             '收方付': '到付', '第三方付': '第三方', '寄付': '寄付', '到付': '到付'}.get(
-                            str(row.get('payMode')), '待核实'))
+        mobile = _text(row.get('sendMobile'))
+        if show_price and not _returned(row):
+            item.update(_waybill_fees(row))
+        item.update(receipt_type=_RECEIPT_TYPES.get(str(row.get('receiptFlag')), ''),
+                    mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
+                    recipient=_text(row.get('collectPerson'))[:100],
+                    delivered_at='' if _returned(row) else _date(row.get('operateEndTime')),
+                    returned=_returned(row),
+                    sender=_text(row.get('sendPerson'))[:100],
+                    pay={'10': '寄付', '20': '到付', '30': '第三方', '寄方付': '寄付',
+                         '收方付': '到付', '第三方付': '第三方', '寄付': '寄付', '到付': '到付'}.get(
+                        str(row.get('payMode')), '待核实'))
         if sync_client is not None:
-            item.update(sender=_text(row.get('sendPerson'))[:100], recipient=_text(row.get('collectPerson'))[:100],
-                        channel={'10': '系统对接', '20': '非系统对接'}.get(str(row.get('waybillSource')), '未知'),
+            item.update(channel={'10': '系统对接', '20': '非系统对接'}.get(str(row.get('waybillSource')), '未知'),
                         transport='有退回记录' if _returned(row) else (
                             '已签收' if _date(row.get('operateEndTime')) else '待核实'))
         rows.append(item)

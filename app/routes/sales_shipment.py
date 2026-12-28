@@ -35,20 +35,6 @@ def _carrier_name(value):
     return KYE_NAMES[0] if value in KYE_NAMES else value
 
 
-class SyncRange(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    start: date
-    end: date
-
-
-class HistoryQuery(SyncRange):
-    page: int = Field(1, gt=0, le=100000)
-
-
-class BillQuery(SyncRange):
-    mobile: str = Field('', pattern=r'^(?:[0-9]{4}|1[0-9]{10})?$')
-
-
 class DeliverySource(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     source_id: int = Field(gt=0, le=2147483647, strict=True)
@@ -372,25 +358,14 @@ def register_sales_shipment_routes(app):
         today = date.today()
         response = app.make_response(render_template('kye_enterprise.html', pagination=page, linked=linked,
             independent=independent, restricted=restricted,
-            q=q, pending=pending, automatic=automatic, env=env, status=status, today=today,
+            q=q, pending=pending, company=scope, automatic=automatic, env=env, status=status, today=today,
             start=today - timedelta(days=6), paused=runtime_status.external_operations_paused(),
             can_write=current_user.role in ('admin', 'warehouse', 'sales'), show_price=price_dimension_enabled()))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
-    @app.route('/sales/shipments/kye/enterprise/sync', methods=['POST'])
-    @login_required
-    @require_role('warehouse', 'sales')
-    def sales_shipment_enterprise_sync():
-        from pydantic import ValidationError
-        try:
-            period = SyncRange.model_validate(request.get_json(silent=True))
-        except ValidationError:
-            return jsonify(status='error', msg='请核对寄件日期'), 400
-        result, error, code = kye_enterprise.sync_kye_waybills(period.start, period.end)
-        if error:
-            return jsonify(status='error', msg=error), code
-        return jsonify(status='success', data=result)
+    from routes.kye_history import register_kye_history_routes
+    register_kye_history_routes(app)
 
     @app.route('/sales/shipments/sources')
     @login_required
@@ -539,6 +514,25 @@ def register_sales_shipment_routes(app):
     def sales_logistics_track():
         if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
+        company, env, automatic = kye_enterprise._settings()
+        status = db.session.get(KyeSyncStatus, company) if company else None
+        saved_q = request.args.get('saved_q', '').strip()
+        saved = KyeWaybill.query.filter_by(scope=company)
+        if saved_q:
+            saved = saved.filter(db.or_(*(col.icontains(saved_q, autoescape=True) for col in (
+                KyeWaybill.waybill, KyeWaybill.sender, KyeWaybill.recipient, KyeWaybill.phone,
+                KyeWaybill.origin, KyeWaybill.destination, KyeWaybill.tracking['mobile'].as_string()))))
+        saved = saved.order_by(KyeWaybill.pickup.desc(), KyeWaybill.id.desc()).paginate(
+            page=max(1, request.args.get('saved_page', 1, type=int)), per_page=30, error_out=False)
+        restricted = kye_booking._blocked_bills([r.waybill for r in saved.items]) if env == 'production' else set()
+        saved_context = dict(saved=saved, saved_q=saved_q, restricted=restricted, status=status,
+                             automatic=automatic, env=env, paused=runtime_status.external_operations_paused())
+        if request.args.get('part') == 'saved':
+            response = jsonify(status='success', data=dict(
+                html=render_template('_kye_saved.html', today=date.today(), **saved_context)))
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+        local_tab = any(key in request.args for key in ('q', 'period', 'state', 'page', 'role', 'scope', 'receipt', 'pay'))
         orders = _local_orders()
         q = request.args.get('q', '').strip()
         query = db.session.query(orders)
@@ -630,6 +624,7 @@ def register_sales_shipment_routes(app):
         names = {u.id: u.username for u in User.query.filter(User.id.in_({o.operator_id for o in page.items}))}
         customers = {n.shipment_id: n.customer for n in ShipmentNote.query.filter(ShipmentNote.shipment_id.in_(ids))}
         response = app.make_response(render_template('kye_track.html', operators=names,
+            local_tab=local_tab, **saved_context,
             note_customers=customers, recoverable=kye_booking._recoverable, pagination=page, q=q, today=today, period=period,
             start=start or today, end=end, states=states, state=state, services=SERVICES,
             role_filter=role, pay=pay, scope=scope, receipt=receipt, progress=progress, booking_env=booking_environment(),
@@ -772,54 +767,6 @@ def register_sales_shipment_routes(app):
         return jsonify(status='success', data=dict(state=state, waybill=row.waybill,
                        url=url_for('sales_logistics_track', q=max(row.bookings, key=lambda b: b.id).order_no)))
 
-    @app.route('/sales/shipments/kye/bills', methods=['POST'])
-    @login_required
-    @require_role('warehouse', 'sales')
-    def sales_shipment_bills():
-        from pydantic import ValidationError
-        from services import kye_api
-        if not price_dimension_enabled():
-            return jsonify(status='error', msg='价格维度已关闭，不能查询账单'), 403
-        if runtime_status.external_operations_paused():
-            return jsonify(status='error', msg='当前已暂停外部接口'), 503
-        try:
-            query = BillQuery.model_validate(request.get_json(silent=True))
-        except ValidationError:
-            return jsonify(status='error', msg='请核对报单日期，寄件手机可填完整手机号或后四位'), 400
-        if not query.start <= query.end <= date.today() or (query.end - query.start).days >= 7:
-            return jsonify(status='error', msg='单次请求限七天，截止日期不能晚于今天'), 400
-        try:
-            data = kye_api.query_kye_bills(query.start, query.end, query.mobile)
-        except kye_api.KyePermissionError as exc:
-            code = exc.business_code
-            return jsonify(status='error', msg=f'open.api.standard.reconciliation V1.1 账单查询未成功（{code}），请核对账单权限及范围'), 502
-        except kye_api.KyeError as exc:
-            return jsonify(status='error', msg=str(exc)), 502
-        response = jsonify(status='success', data=data)
-        response.headers['Cache-Control'] = 'private, no-store'
-        return response
-
-    @app.route('/sales/shipments/kye/history', methods=['POST'])
-    @login_required
-    @require_role('warehouse', 'sales')
-    def sales_shipment_history():
-        from pydantic import ValidationError
-        from services import kye_api, runtime_status
-        if runtime_status.external_operations_paused():
-            return jsonify(status='error', msg='当前已暂停外部接口'), 503
-        try:
-            query = HistoryQuery.model_validate(request.get_json(silent=True))
-            result = kye_api.query_kye_history(**query.model_dump(), show_price=price_dimension_enabled())
-        except ValidationError:
-            return jsonify(status='error', msg='请核对寄件日期及页码'), 400
-        except kye_api.KyeDateError as exc:
-            return jsonify(status='error', msg=str(exc)), 400
-        except kye_api.KyeError as exc:
-            return jsonify(status='error', msg=str(exc)), 502
-        response = jsonify(status='success', data=result)
-        response.headers['Cache-Control'] = 'private, no-store'
-        return response
-
     @app.route('/sales/shipments/kye', methods=['POST'])
     @login_required
     @require_role('warehouse', 'sales')
@@ -854,7 +801,9 @@ def register_sales_shipment_routes(app):
                 saved = db.session.get(SalesShipment, query.shipment_id) if query.shipment_id else None
                 confirmed = saved and saved.signed and saved.waybill == bill and saved.carrier in KYE_NAMES
                 try:
-                    result = kye_api.query_kye_shipment(bill, show_price=price_dimension_enabled(),
+                    tracking = (request.args.get('view') == 'track' and not query.shipment_id
+                                and current_user.role in ('admin', 'sales', 'warehouse'))
+                    result = kye_api.query_kye_shipment(bill, show_price=tracking or price_dimension_enabled(),
                                                         **({'confirmed': True} if confirmed else {}))
                 except kye_api.KyeTimeout:
                     result = kye_api.query_kye_tracking(bill)
