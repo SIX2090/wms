@@ -69,7 +69,7 @@ def main():
         suppliers = [m.Supplier(code='BS-A', name='合成供应商甲'), m.Supplier(code='BS-B', name='合成供应商乙')]
         warehouses = [m.Warehouse(code='BW-A', name='合成甲仓', status='active', is_default=True),
                       m.Warehouse(code='BW-B', name='合成乙仓', status='active')]
-        if root.name in ('scan-continuity', 'other-clipboard'):
+        if root.name in ('scan-continuity', 'other-clipboard', 's3-journey', 's3-location'):
             warehouses.extend([m.Warehouse(code='BW-C', name='合成丙仓', status='active'),
                                m.Warehouse(code='BW-D', name='合成丁仓', status='active')])
         session.add_all([*users, *units, *suppliers, *warehouses]); session.flush()
@@ -86,8 +86,20 @@ def main():
             session.add_all([inbound, outbound]); session.flush()
             session.add(m.InOrderItem(in_order_id=inbound.id, material_id=material.id, quantity=count, price=2, amount=2 * count))
             session.add(m.OutOrderItem(out_order_id=outbound.id, material_id=material.id, quantity=count, price=2, amount=2 * count))
-        session.add(m.SystemSetting(key='location_management_enabled', value='0'))
-        if root.name == 'draft-restore':
+        session.add(m.SystemSetting(key='location_management_enabled', value='1' if root.name == 's3-location' else '0'))
+        if root.name == 's3-journey':
+            from datetime import date
+            bom = m.BOM(bom_no='S3-BOM', product_code='S3-FG', product_name='合成成品', version='1.0', status='active')
+            po = m.PurchaseOrder(order_no='S3-PO', date=date.today(), status='pending', supplier_id=suppliers[0].id,
+                                 operator_id=users[0].id, total_amount=200)
+            session.add_all([m.Material(code='S3-FG', name='合成成品', stock=0, unit_id=units[0].id, status='active'),
+                             m.Material(code='S3-OLD', name='停用合成料', stock=0, unit_id=units[0].id, status='inactive'),
+                             bom, po])
+            session.flush()
+            session.add(m.BOMItem(bom_id=bom.id, material_id=material.id, quantity=2, unit_id=units[0].id, scrap_rate=0))
+            session.add(m.PurchaseOrderItem(purchase_order_id=po.id, material_id=material.id, quantity=100,
+                                            received_quantity=0, price=2, amount=200))
+        if root.name in ('draft-restore', 's3-journey'):
             session.add(m.SystemSetting(key='price_dimension_enabled', value='1'))
         session.add(m.SystemSetting(key='allow_negative_stock', value='0'))
         session.commit()
