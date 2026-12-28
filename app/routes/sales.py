@@ -1761,7 +1761,7 @@ def register_sales_routes(app):
                 ('unit', '单位', 'center'),
                 ('quantity', '订单数量', 'right'),
                 ('price', '含税单价', 'right money'),
-                ('tax_rate', '税率', 'center'),
+                *([('tax_rate', '税率', 'center')] if price_dimension_enabled() else []),
                 ('untaxed_amount', '未税金额', 'right money'),
                 ('tax_amount', '税额', 'right money'),
                 ('tax_included_amount', '含税金额', 'right money'),
