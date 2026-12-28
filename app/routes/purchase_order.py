@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
-from services.document_result_links import _read_result
+from services.document_result_links import _related_marker, _read_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
 from utils import parse_non_negative_price, require_role
 from utils import round_money_product
@@ -1028,7 +1028,7 @@ def register_purchase_order_routes(app):
             OperationAudit.operation_time.desc(), OperationAudit.id.desc(),
         ).limit(20).all()
         return render_template(
-            'purchase_order_detail.html',
+            'purchase_order_detail.html', related_marker=_related_marker,
             order=order,
             related_in_orders=related_in_orders,
             completed_receipts_by_item=completed_receipts_by_item,

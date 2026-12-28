@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
-from services.document_result_links import _read_result
+from services.document_result_links import _related_marker, _read_result
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
@@ -223,7 +223,7 @@ def register_purchase_request_routes(app):
                 if po_item.purchase_request_item_id in item_purchase_orders:
                     item_purchase_orders[po_item.purchase_request_item_id].append(po)
         return render_template(
-            'purchase_request_detail.html',
+            'purchase_request_detail.html', related_marker=_related_marker,
             order=request_order,
             valid_items=valid_items,
             related_purchase_orders=related_purchase_orders,

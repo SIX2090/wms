@@ -454,7 +454,12 @@ def test_purchase_receipt_line_trace_never_shows_draft_or_unrelated_warehouse(qu
     trace = page.select_one(f'[data-purchase-line-receipts="{po.items[0].id}"]')
     assert trace
     links = trace.select('a[data-document-origin]')
-    assert [edge['href'] for edge in links] == [f'/in_order/{receipt.id}']
+    from services.document_result_links import _result_marker
+    marker = _result_marker(['InOrder', receipt.id, 'QA-IN-1', receipt.created_at.isoformat()])
+    assert [edge['href'] for edge in links] == [f'/in_order/{receipt.id}?from_result={marker}']
+    assert links[0].get_text(strip=True) == receipt.order_no
+    assert query_case[0].get(links[0]['href']).status_code == 200
+    assert query_case[0].get(links[0]['href'] + '0').status_code == 409
     assert 'QA-IN-1' in trace.get_text() and 'QA-IN-2' not in trace.get_text()
     assert 'QA-IN-3' not in trace.get_text()
     assert '4' in trace.select_one('li').get_text()

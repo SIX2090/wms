@@ -13,6 +13,7 @@ from models.documents import DocumentPushLine, InOrder, InOrderItem, OutOrder, O
 from models.documents import SalesEquipment
 from services.document_stock_audit import stage_order_audit
 from services.sales_equipment import save_sales_equipment, shipment_device_counts, stamp_device_on_outbound
+from services.document_result_links import _related_marker
 from services.incoming_links import _outbound_open_url
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 
@@ -114,7 +115,7 @@ def register_sales_equipment_routes(app):
         from collections import Counter
         registered = Counter(device.receipt_item_id for device in prepared)
         preferred_receipt = request.args.get('from_product_receipt', type=int)
-        return render_template('sales_equipment.html', order=order, lines=list(lines.values()),
+        return render_template('sales_equipment.html', related_marker=_related_marker, order=order, lines=list(lines.values()),
                                draft=draft, prepared=[dict(
                                    **_device_data(device),
                                    used=device.id in dispatch_rows and (not draft or dispatch_rows[device.id].out_order_id != draft.id),

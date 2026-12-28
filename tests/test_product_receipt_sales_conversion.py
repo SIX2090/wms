@@ -258,7 +258,13 @@ def test_work_order_receipt_sales_url(work_order_sales_receipt):
     page = BeautifulSoup(response.text, 'html.parser')
     assert page.select_one(f'[data-item-id="{line_id}"]').get('value') == '3.0'
     assert page.select_one(f'[data-item-id="{first_id}"]').get('value') is None
-    assert page.select_one(f'a[href="/in_order/{receipt_id}"]')
+    from services.document_result_links import _result_marker
+    with w.app.app_context():
+        receipt = w.db.session.get(w.InOrder, receipt_id)
+        marker = _result_marker(['InOrder', receipt_id, receipt.order_no, receipt.created_at.isoformat()])
+    link = page.select_one(f'a[data-document-origin][href="/in_order/{receipt_id}?from_result={marker}"]')
+    assert link is not None and client.get(link['href']).status_code == 200
+    assert client.get(link['href'] + '0').status_code == 409
     with w.app.app_context():
         assert w.OutOrder.query.count() == 0 and stocks() == before
     draft = client.post(f'/sales/{order_id}/create_outbound', json={'items': [{'item_id': line_id, 'quantity': 3}]},

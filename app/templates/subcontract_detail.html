@@ -303,7 +303,7 @@
             <div class="small text-muted pb-2">
                 关联余料退回入库单：
                 {% for ret in reconciliation.related_return_orders %}
-                <a href="{{ url_for('in_order_detail', id=ret.id) }}" target="_blank" rel="noopener" class="me-2">{{ ret.order_no }}（{{ '已完成' if ret.status == 'completed' else '草稿' }}）</a>
+                <a href="{{ url_for('in_order_detail', id=ret.id, from_result=related_marker(ret)) }}" target="_blank" rel="noopener" class="me-2">{{ ret.order_no }}（{{ '已完成' if ret.status == 'completed' else '草稿' }}）</a>
                 {% endfor %}
             </div>
             {% endif %}
@@ -334,7 +334,7 @@
                     {% for issue in order.issue_orders %}
                     <tr>
                         <th colspan="7" scope="rowgroup">
-                            <a data-document-origin href="{{ url_for('subcontract_issue_detail_fragment', id=issue.id, full=1, embedded=request.args.get('embedded')) }}">{{ issue.issue_no }}</a>
+                            <a data-document-origin href="{{ url_for('subcontract_issue_detail_fragment', id=issue.id, from_result=related_marker(issue), full=1, embedded=request.args.get('embedded')) }}">{{ issue.issue_no }}</a>
                             <span class="ms-2">{{ '已发料' if issue.status == 'completed' else '待发料' }}</span>
                         </th>
                     </tr>
@@ -385,7 +385,7 @@
                     {% for receive in order.receive_orders %}
                     <tr>
                         <th colspan="7" scope="rowgroup">
-                            <a data-document-origin href="{{ url_for('subcontract_receive_detail_fragment', id=receive.id, full=1, embedded=request.args.get('embedded')) }}">{{ receive.receive_no }}</a>
+                            <a data-document-origin href="{{ url_for('subcontract_receive_detail_fragment', id=receive.id, from_result=related_marker(receive), full=1, embedded=request.args.get('embedded')) }}">{{ receive.receive_no }}</a>
                             <span class="ms-2">{{ '已入库' if receive.status == 'completed' else '待入库' }}</span>
                         </th>
                     </tr>

@@ -2374,9 +2374,11 @@ function renderPurchaseOrderSelectableRows(items) {
         purchaseOrderSelectableMap.set(String(item.purchase_order_item_id), item);
         const ordered = formatPurchaseQty(item.quantity);
         const received = formatPurchaseQty(item.completed_quantity);
-        const draftLinks = (item.drafts || []).map(draft =>
-            `<a class="d-block" href="${escapeAttr(draft.url)}" target="_blank" rel="noopener">${escapeHtml(draft.order_no)}</a>`
-        ).join('');
+        const draftLinks = (item.drafts || []).map(draft => {
+            const url = (item.draft_open_urls || {})[draft.url];
+            if (!url) return `<span class="d-block">${escapeHtml(draft.order_no)}（请重新查询）</span>`;
+            return `<a class="d-block" href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHtml(draft.order_no)}</a>`;
+        }).join('');
         const remain = formatPurchaseQty(item.remaining_quantity);
         const expectedDate = item.expected_date || '';
         const overdueStyle = item.is_overdue ? 'color:#dc2626;font-weight:600;' : '';

@@ -27,8 +27,8 @@
         <div>合同编号 {{ terms[0] }}　工程名称 {{ terms[1] }}</div>
         <div class="text-muted small">
           来源：{{ source_label }}
-          {% if order.source_sales_order %}（<a data-document-origin href="{{ url_for('sales_order_detail', id=order.source_sales_order.id) }}" class="d-inline-block text-nowrap" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>）{% endif %}
-          {% if order.parent_work_order %} · 母工单：<a data-document-origin href="{{ url_for('work_order_detail', id=order.parent_work_order.id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ order.parent_work_order.work_order_no }}</a>{% endif %}
+          {% if order.source_sales_order %}（<a data-document-origin href="{{ url_for('sales_order_detail', id=order.source_sales_order.id, from_result=related_marker(order.source_sales_order)) }}" class="d-inline-block text-nowrap" target="_blank" rel="noopener">{{ order.source_sales_order.order_no }}</a>）{% endif %}
+          {% if order.parent_work_order %} · 母工单：<a data-document-origin href="{{ url_for('work_order_detail', id=order.parent_work_order.id, from_result=related_marker(order.parent_work_order)) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ order.parent_work_order.work_order_no }}</a>{% endif %}
           · 制单人：{{ order.operator.username if order.operator else '-' }}
         </div>
       </div>
@@ -143,7 +143,7 @@
       {% if linked_requisitions %}<a href="#woIssues">查看领料记录</a>{% endif %}
       {% if linked_in_orders %}<a href="#woReceipts">查看入库及退料记录</a>{% endif %}
       {% for doc in linked_requisitions if doc.status == 'pending' %}
-      <a href="{{ url_for('requisition_detail', id=doc.id) }}" target="_blank" rel="noopener">领料草稿 {{ doc.req_no }}</a>
+      <a href="{{ url_for('requisition_detail', id=doc.id, from_result=related_marker(doc)) }}" target="_blank" rel="noopener">领料草稿 {{ doc.req_no }}</a>
       {% endfor %}
     </div>
     {% endif %}
@@ -221,7 +221,7 @@
             <tbody>
               {% for req in linked_requisitions %}
               <tr>
-                <td><a href="{{ url_for('requisition_detail', id=req.id) }}" target="_blank" rel="noopener">{{ req.req_no }}</a></td>
+                <td><a href="{{ url_for('requisition_detail', id=req.id, from_result=related_marker(req)) }}" target="_blank" rel="noopener">{{ req.req_no }}</a></td>
                 <td class="small">
                   {% if req.requisition_kind == 'supplement' %}
                   <span class="badge bg-warning text-dark">超领/补料</span>
@@ -252,7 +252,7 @@
             <tbody>
               {% for indoc in linked_in_orders %}
               <tr>
-                <td><a data-document-origin href="{{ url_for('in_order_detail', id=indoc.id) }}" target="_blank" rel="noopener">{{ indoc.order_no }}</a></td>
+                <td><a data-document-origin href="{{ url_for('in_order_detail', id=indoc.id, from_result=related_marker(indoc)) }}" target="_blank" rel="noopener">{{ indoc.order_no }}</a></td>
                 <td>{{ '生产退料' if indoc.work_order_in_kind == 'production_return' else indoc.business_type }}</td>
                 <td>{{ indoc.warehouse or '-' }}</td>
                 <td>{{ '已完成' if indoc.status == 'completed' else '待处理' }}</td>
@@ -279,7 +279,7 @@
         <tbody>
           {% for cw in child_work_orders %}
           <tr>
-            <td><a data-document-origin href="{{ url_for('work_order_detail', id=cw.id) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ cw.work_order_no }}</a></td>
+            <td><a data-document-origin href="{{ url_for('work_order_detail', id=cw.id, from_result=related_marker(cw)) }}" class="d-inline-block text-nowrap fw-semibold" target="_blank" rel="noopener">{{ cw.work_order_no }}</a></td>
             <td>{{ cw.material.code if cw.material else '-' }} {{ cw.material.name if cw.material else '' }}</td>
             <td class="text-end">{{ cw.planned_quantity|quantity }} {{ cw.material.unit.name if cw.material and cw.material.unit else '' }}</td>
             <td class="text-end">{{ cw.completed_quantity|quantity }}</td>

@@ -34,7 +34,7 @@ from services.subcontract_completion import (
 from services.import_validation import InactiveMaterialImportError
 from services.subcontract_header import resolve_subcontract_supplier
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
-from services.document_result_links import _read_result
+from services.document_result_links import _related_marker, _read_result
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
 from utils import require_role, round_money_product
@@ -439,7 +439,7 @@ def register_subcontract_routes(app):
         history = SubcontractProgress.query.filter_by(
             subcontract_order_id=id, process_type='short_close').order_by(SubcontractProgress.id.desc()).all()
         return render_template(
-            'subcontract_detail.html',
+            'subcontract_detail.html', related_marker=_related_marker,
             price_dimension_enabled=not hide_prices,
             shortages=shortages, short_history=history,
             order=order,
@@ -2860,7 +2860,7 @@ def register_subcontract_routes(app):
     def subcontract_receive_detail_fragment(id):
         from markupsafe import escape as html_escape
         from services.price_visibility import PricePurpose, can_expose_price
-        receive = SubcontractReceive.query.get_or_404(id)
+        receive = _read_result(SubcontractReceive.query, id)
         show_price = can_expose_price(PricePurpose.DOCUMENT_QUERY, price_enabled=price_dimension_enabled())
         if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
                 (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and

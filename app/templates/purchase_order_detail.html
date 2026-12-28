@@ -92,7 +92,7 @@
                     <tr>
                         <td>{{ loop.index }}</td>
                         <td><span class="badge bg-primary">下游</span></td>
-                        <td><a data-document-origin href="{{ url_for('in_order_detail', id=in_order.id) }}" target="_blank" rel="noopener">{{ in_order.order_no }}</a></td>
+                        <td><a data-document-origin href="{{ url_for('in_order_detail', id=in_order.id, from_result=related_marker(in_order)) }}" target="_blank" rel="noopener">{{ in_order.order_no }}</a></td>
                         <td>{{ in_order.date.strftime('%Y-%m-%d') if in_order.date else '-' }}</td>
                         <td>{{ in_order.warehouse or '-' }}</td>
                         {% if price_dimension_enabled %}<td class="text-end">¥{{ "%.2f"|format(in_order.total_amount or 0) }}</td>{% endif %}
@@ -149,7 +149,7 @@
                             {% if ret_order.purchase_return_disposition == 'replace' %}供应商补发
                             {% elif ret_order.purchase_return_disposition == 'terminate' %}终止该部分采购{% endif %}
                         </td>
-                        <td><a data-document-origin href="{{ url_for('out_order_detail', id=ret_order.id) }}" target="_blank" rel="noopener">{{ ret_order.order_no }}</a></td>
+                        <td><a data-document-origin href="{{ url_for('out_order_detail', id=ret_order.id, from_result=related_marker(ret_order)) }}" target="_blank" rel="noopener">{{ ret_order.order_no }}</a></td>
                         <td>{{ ret_order.date.strftime('%Y-%m-%d') if ret_order.date else '-' }}</td>
                         <td>{{ ret_order.warehouse or '-' }}</td>
                         <td class="text-end">{{ "%.2f"|format(ret_order.items|sum(attribute='quantity') if ret_order.items else 0) }}</td>
@@ -488,7 +488,7 @@ function copyPurchaseOrder(id, btn) {
                                 <summary class="text-primary" aria-label="查看本行已入库记录">{{ (_comp_qty)|quantity(2) }}</summary>
                                 <ul class="list-unstyled text-start small mb-0">
                                     {% for linked in line_receipts.values() %}
-                                    <li><a data-document-origin href="{{ url_for('in_order_detail', id=linked.order.id) }}" target="_blank" rel="noopener">{{ linked.order.order_no }}</a> · {{ linked.quantity|quantity(2) }}</li>
+                                    <li><a data-document-origin href="{{ url_for('in_order_detail', id=linked.order.id, from_result=related_marker(linked.order)) }}" target="_blank" rel="noopener">{{ linked.order.order_no }}</a> · {{ linked.quantity|quantity(2) }}</li>
                                     {% endfor %}
                                 </ul>
                             </details>

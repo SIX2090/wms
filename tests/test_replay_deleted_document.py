@@ -3,6 +3,7 @@ import json
 from datetime import date, timedelta
 
 import pytest
+from bs4 import BeautifulSoup
 from models import SalesQuotation, InventoryCheck
 from models.core import MobileApiRequest
 from routes.sales_quote import quote_revision
@@ -56,6 +57,16 @@ def ledger(mid, a, b, qa, qb):
 
 @pytest.mark.parametrize('route', ['work', 'sale'])
 def test_replay_after_delete(purchase_race, route):
+    _replay_after_delete(purchase_race, route)
+
+
+@pytest.mark.parametrize('origin', ['work', 'sale-work', 'sale', 'equipment'])
+def test_history_from_linked_documents(purchase_race, origin):
+    route = 'work' if origin in ('work', 'sale-work') else 'sale'
+    _replay_after_delete(purchase_race, route, origin)
+
+
+def _replay_after_delete(purchase_race, route, origin=None):
     _, a, _, _ = purchase_race
     admin, cid, customer, raw, fg, b = prepare(a)
     c = actor(admin)
@@ -87,8 +98,22 @@ def test_replay_after_delete(purchase_race, route):
     w.db.session.remove()
     first = post(url, body(4), 'old')
     assert post(url, body(4), 'old') == first
-    delayed = first.get('open_url') or first['redirect_url']
+
+    def open_link(result):
+        if origin is None:
+            return result.get('open_url') or result['redirect_url']
+        path = f'/work_order/{wo}' if origin == 'work' else f'/sales/{sid}'
+        if origin == 'equipment':
+            path += '/equipment'
+        page = c.get(path)
+        assert page.status_code == 200, (origin, page.status_code)
+        links = {a['href'] for a in BeautifulSoup(page.data, 'html.parser').select('a[href]')
+                 if result['order_no'] in a.get_text(strip=True) and a['href'].startswith(f'/{endpoint}/')}
+        assert len(links) == 1, (origin, result['order_no'], links)
+        return links.pop()
+
     with w.app.app_context():
+        delayed = open_link(first)
         original = c.get(delayed, follow_redirects=True)
     assert original.status_code == 200 and first['order_no'] in original.text
     if route == 'work':
@@ -117,7 +142,7 @@ def test_replay_after_delete(purchase_race, route):
     assert ledger(fg, a, b, 12, 7) == [12]
     with w.app.app_context():
         stale = c.get(delayed, follow_redirects=True)
-        current = c.get(second.get('open_url') or second['redirect_url'], follow_redirects=True)
+        current = c.get(open_link(second), follow_redirects=True)
     assert current.status_code == 200 and second['order_no'] in current.text
     displayed_other = second['order_no'] in stale.text
     assert not displayed_other, (route, first['order_no'], second['order_no'], stale.status_code)
@@ -128,6 +153,15 @@ def test_replay_after_delete(purchase_race, route):
 @pytest.mark.parametrize('selection', [False, True])
 @pytest.mark.parametrize('keyed', [False, True])
 def test_delayed_purchase_receipt_link(purchase_race, selection, keyed):
+    _check_receipt(purchase_race, selection, keyed)
+
+
+@pytest.mark.parametrize('origin', ['purchase-detail', 'selectable', 'after-posting'])
+def test_receipt_history_links_still_identify_the_draft(purchase_race, origin):
+    _check_receipt(purchase_race, selection=False, keyed=True, origin=origin)
+
+
+def _check_receipt(purchase_race, selection, keyed, origin=None):
     from tests.document_revision_client import document_post
 
     users, warehouse, source, lines = purchase_race
@@ -140,14 +174,51 @@ def test_delayed_purchase_receipt_link(purchase_race, selection, keyed):
         with w.app.app_context():
             return client.post(path, json=body, headers={'X-Idempotency-Key': key} if keyed else {})
 
+    def from_page(order, *, posted=False):
+        if origin is None:
+            return order['redirect_url']
+        if origin in ('purchase-detail', 'after-posting'):
+            detail = buyer.get(f'/purchase_order/{source}')
+            assert detail.status_code == 200
+            links = [a['href'] for a in BeautifulSoup(detail.data, 'html.parser').select('a[data-document-origin][href]')
+                     if a.get_text(strip=True) == order['order_no']]
+            assert len(links) == (2 if posted else 1)
+            assert len(set(links)) == 1, links  # 已收货时单据和行明细各有一个入口
+            return links[0]
+        response = buyer.get('/api/purchase_order/selectable', query_string={'purchase_order_id': source})
+        assert response.status_code == 200
+        line = next(row for row in response.json['items'] if row['purchase_order_item_id'] == lines[0])
+        draft, = line['drafts']
+        assert draft['order_no'] == order['order_no']
+        return line.get('draft_open_urls', {}).get(draft['url'], draft['url'])
+
     old = push(buyer, 2, 'first')
     assert old.status_code == 200 and old.json['status'] == 'success', old.json
-    delayed = old.json['redirect_url']
+    if origin == 'after-posting':
+        with w.app.app_context():
+            posted = document_post(receiver, f"/in_order/{old.json['id']}/complete?force=1")
+            assert posted.status_code == 200 and posted.json['status'] == 'success', posted.json
+        w.db.session.remove()
+        assert w.Material.query.one().stock == 2 and w.StockTransaction.query.one().quantity == 2
+    with w.app.app_context():
+        delayed = from_page(old.json, posted=origin == 'after-posting')
     if keyed:
         assert push(buyer, 2, 'first').json == old.json
     with w.app.app_context():
         page = buyer.get(delayed, follow_redirects=True)
         assert page.status_code == 200 and old.json['order_no'] in page.text
+    if origin == 'after-posting':
+        with w.app.app_context():
+            reverted = document_post(receiver, f"/in_order/{old.json['id']}/revert")
+            assert reverted.status_code == 200 and reverted.json['status'] == 'success', reverted.json
+        # 反提交先留正反两笔，删除时按既有入库单口径清除该单的成对流水。
+        w.db.session.remove()
+        rows = w.StockTransaction.query.order_by(w.StockTransaction.id).all()
+        assert [(row.warehouse_id, row.quantity) for row in rows] == [(warehouse, 2), (warehouse, -2)]
+        assert w.Material.query.one().stock == 0
+        with w.app.app_context():
+            reopened = buyer.get(delayed, follow_redirects=True)
+            assert reopened.status_code == 200 and old.json['order_no'] in reopened.text
     with w.app.app_context():
         result = document_post(receiver, f"/in_order/{old.json['id']}/delete")
         assert result.status_code == 200 and result.json['status'] == 'success', result.json
@@ -157,7 +228,9 @@ def test_delayed_purchase_receipt_link(purchase_race, selection, keyed):
     if keyed:
         assert push(buyer, 2, 'first').status_code == 409
     with w.app.app_context():
-        ok = receiver.get(new.json['redirect_url'], follow_redirects=True)
+        valid = from_page(new.json)
+    with w.app.app_context():
+        ok = receiver.get(valid, follow_redirects=True)
         assert ok.status_code == 200 and new.json['order_no'] in ok.text
     with w.app.app_context():
         stale = buyer.get(delayed, follow_redirects=True)
@@ -165,6 +238,8 @@ def test_delayed_purchase_receipt_link(purchase_race, selection, keyed):
     w.db.session.remove()
     assert w.db.session.get(w.PurchaseOrderItem, lines[0]).received_quantity == 3
     assert w.InOrder.query.one().items[0].quantity == 3 and w.StockTransaction.query.count() == 0
+    assert w.Material.query.one().stock == 0 and w.get_warehouse_stock_quantities(
+        w.db.session.get(w.Warehouse, warehouse)).get(w.Material.query.one().id, 0) == 0
     displayed_other = new.json['order_no'] in stale.text
     assert not displayed_other, (old.json['order_no'], new.json['order_no'], stale.status_code)
     assert stale.status_code == 409 and stale.cache_control.no_store and '来源单' in stale.text

@@ -3,11 +3,12 @@ from datetime import date
 
 from flask import jsonify, request, url_for
 from flask_login import login_required
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, load_only
 
 from core.settings import price_dimension_enabled
 from db import db
 from models import InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem, Supplier
+from services.document_result_links import _related_marker
 from services.purchase_execution import _purchase_completed_receipts_subquery
 from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
 
@@ -84,22 +85,26 @@ def register_purchase_order_lookup_routes(
         order_ids = [order.id for order in pagination.items]
         completed_by_item = {}
         drafts_by_item = {}
+        draft_open_urls = {}
         if order_ids:
             receipts = _purchase_completed_receipts_subquery(order_ids=order_ids, deduct_returns=True)
             completed_by_item = {item_id: (net, returned, terminated, replaced) for item_id, net, returned, terminated, replaced in
                                  db.session.query(receipts.c.item_id, receipts.c.received_quantity, receipts.c.returned_quantity,
                                                   receipts.c.terminated_quantity, receipts.c.replacement_quantity).all()}
             drafts = db.session.query(
-                PurchaseOrderItem.id, InOrder.id, InOrder.order_no,
-            ).select_from(PurchaseOrderItem).join(
+                PurchaseOrderItem.id, InOrder,
+            ).options(load_only(InOrder.id, InOrder.order_no, InOrder.status, InOrder.created_at)).select_from(PurchaseOrderItem).join(
                 InOrderItem, InOrderItem.source_purchase_order_item_id == PurchaseOrderItem.id,
             ).join(InOrder, InOrder.id == InOrderItem.in_order_id).filter(
                 PurchaseOrderItem.purchase_order_id.in_(order_ids), InOrder.status == 'pending',
             ).distinct().order_by(PurchaseOrderItem.id, InOrder.id)
-            for item_id, draft_id, draft_no in drafts:
-                drafts_by_item.setdefault(item_id, []).append({
-                    'order_no': draft_no, 'url': url_for('in_order_detail', id=draft_id),
-                })
+            for item_id, draft in drafts:
+                href = url_for('in_order_detail', id=draft.id)
+                drafts_by_item.setdefault(item_id, []).append({'order_no': draft.order_no, 'url': href})
+                # 既有接口按原路径定位草稿，页面跳转另外携带创建标识。
+                draft_open_urls.setdefault(item_id, {})[href] = url_for(
+                    'in_order_detail', id=draft.id, from_result=_related_marker(draft),
+                )
 
         orders = []
         flat_items = []
@@ -131,6 +136,7 @@ def register_purchase_order_lookup_routes(
                     'unreceived_quantity': round_to_2_decimals(max((item.quantity or 0) - net - terminated, 0)),
                     'draft_quantity': round_to_2_decimals(max((item.received_quantity or 0) - completed + replaced, 0)),
                     'drafts': drafts_by_item.get(item.id, []),
+                    'draft_open_urls': draft_open_urls.get(item.id, {}),
                     'supplier_id': order.supplier_id,
                     'supplier_name': supplier_name,
                     'date': order.date.strftime('%Y-%m-%d') if order.date else '',

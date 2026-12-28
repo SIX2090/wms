@@ -22,7 +22,9 @@ def test_subcontract_detail_links_exact_child_document(client, kind, model, numb
                       supplier_id=order.supplier_id, warehouse='主仓', status=status)
         w.db.session.add(child)
         w.db.session.flush()
+        from services.document_result_links import _result_marker
         order_id, child_id = order.id, child.id
+        marker = _result_marker([model.__name__, child_id, number, child.created_at.isoformat()])
         w.db.session.commit()
 
     parent = client.get(f'/subcontract/{order_id}?embedded=1')
@@ -32,7 +34,10 @@ def test_subcontract_detail_links_exact_child_document(client, kind, model, numb
     assert link.has_attr('data-document-origin')
     path = urlsplit(link['href'])
     assert path.path == f'/subcontract_{kind}/{child_id}'
-    assert parse_qs(path.query) == {'full': ['1'], 'embedded': ['1']}
+    assert parse_qs(path.query, keep_blank_values=True) == {
+        'full': ['1'], 'embedded': ['1'], 'from_result': [marker],
+    }
+    assert client.get(link['href'].replace(marker, marker + '0')).status_code == 409
     full = client.get(link['href'])
     assert full.status_code == 200
     body = BeautifulSoup(full.data, 'html.parser')
@@ -41,7 +46,8 @@ def test_subcontract_detail_links_exact_child_document(client, kind, model, numb
     legacy = client.get(f'/subcontract/{kind}', query_string={'search': number,
         'detail_id': child_id, 'embedded': '1'}, follow_redirects=True)
     assert len(legacy.history) == 1 and legacy.history[0].status_code == 302
-    assert urlsplit(legacy.history[0].location) == path
+    # The legacy lookup is still a direct search by ID, without an earlier receipt.
+    assert urlsplit(legacy.history[0].location) == path._replace(query='full=1&embedded=1')
     assert number in legacy.get_data(as_text=True)
     listing = client.get(f'/subcontract/{kind}', query_string={'search': number, 'embedded': '1'})
     assert listing.status_code == 200

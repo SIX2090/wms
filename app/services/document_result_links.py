@@ -12,6 +12,7 @@ _CHILD_FIELDS = ('work_orders', 'child_work_orders', 'created')
 _NUMBER_FIELDS = {
     'WorkOrder': 'work_order_no', 'ProductionRequisition': 'req_no',
     'PurchaseRequest': 'request_no', 'SubcontractIssue': 'issue_no',
+    'SubcontractReceive': 'receive_no',
 }
 
 
@@ -63,15 +64,25 @@ def _stale_result():
     abort(response)
 
 
+def _document_marker(doc):
+    if not doc.created_at:
+        return None
+    model = type(doc).__name__
+    number = getattr(doc, _NUMBER_FIELDS.get(model, 'order_no'))
+    return _result_marker([model, doc.id, number, doc.created_at.isoformat()])
+
+
+def _related_marker(doc):
+    """已完成单也可能反提交后删除，关联入口始终标明原单身份。"""
+    return _document_marker(doc) or 'unverified'
+
+
 def _read_result(query, doc_id):
     """普通列表仍走原查询。对结果链接，实际读取的对象必须与当时创建的一致。"""
     refs = request.args.getlist('from_result')
     if not refs:
         return query.get_or_404(doc_id)
     doc = query.get(doc_id)
-    if doc is not None and doc.created_at:
-        model = type(doc).__name__
-        number = getattr(doc, _NUMBER_FIELDS.get(model, 'order_no'))
-        if refs == [_result_marker([model, doc.id, number, doc.created_at.isoformat()])]:
-            return doc
+    if doc is not None and refs == [_document_marker(doc)]:
+        return doc
     _stale_result()

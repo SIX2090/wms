@@ -32,10 +32,10 @@ from flask_login import login_required
 from sqlalchemy.exc import IntegrityError
 
 from db import db
+from services.document_result_links import _read_result, _related_marker
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
-from utils import require_role
-from utils import parse_float_value, round_money_product, round_to_2_decimals
+from utils import require_role, parse_float_value, round_money_product, round_to_2_decimals
 
 
 from pydantic import BaseModel, Field
@@ -986,7 +986,7 @@ def register_sales_routes(app):
         from flask_login import current_user
         from sqlalchemy.orm import joinedload
         from services.work_order_service import compute_sales_order_pushable_wo_lines
-        order = SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
+        order = _read_result(SalesOrder.query.options(joinedload(SalesOrder.customer), joinedload(SalesOrder.salesperson), joinedload(SalesOrder.operator), joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)), id)
         from models import SalesQuotation
         source_quote = SalesQuotation.query.filter_by(sales_order_id=order.id).first()
         item_ids = [item.id for item in order.items]
@@ -1167,7 +1167,7 @@ def register_sales_routes(app):
         )
         from services.document_contracts import document_terms, line_terms
         return render_template(
-            'sales_order_detail.html', bom_choices=active_bom_by_code, wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
+            'sales_order_detail.html', related_marker=_related_marker, bom_choices=active_bom_by_code, wo_warehouses=get_active_warehouses(), contract_labels=document_terms(order), line_terms=line_terms,
             source_quote=source_quote,
             order=order,
             related_sales_out_orders=related_sales_out_orders,
@@ -1197,7 +1197,7 @@ def register_sales_routes(app):
         if current_user.role not in ('admin', 'warehouse', 'sales'):
             abort(403)
         from sqlalchemy.orm import joinedload
-        order = SalesOrder.query.options(joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)).get_or_404(id)
+        order = _read_result(SalesOrder.query.options(joinedload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit)), id)
         if order.status != 'draft':
             flash('仅草稿状态的销售订单可修改，请先反确认或新建订单', 'warning')
             return redirect(url_for('sales_order_detail', id=id))

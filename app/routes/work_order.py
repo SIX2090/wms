@@ -31,7 +31,7 @@ from services.work_order_service import (
     work_order_status_label,
 )
 from services.device_quantities import device_quantity_error
-from services.document_result_links import _read_result
+from services.document_result_links import _related_marker, _read_result
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
@@ -672,7 +672,7 @@ def register_work_order_routes(app):
             )
 
         return render_template(
-            'work_order_detail.html',
+            'work_order_detail.html', related_marker=_related_marker,
             order=wo,
             project_contract_id=project.contract_id if project else None,
             bom_contract_id=project_work_order_contract(wo),
