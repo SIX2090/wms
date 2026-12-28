@@ -2902,7 +2902,7 @@ body.cb-form-actionbar .wms-entry-header.page-header {
 
     .wms-mobile-list-card-actions {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
         gap: 8px;
         padding: 10px 12px 12px;
         border-top: 1px solid #f1f5f9;
@@ -2914,7 +2914,9 @@ body.cb-form-actionbar .wms-entry-header.page-header {
     .wms-mobile-list-card-actions a {
         min-width: 0;
         width: 100%;
-        min-height: 38px;
+        min-height: 44px;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
     .wms-mobile-line-list {

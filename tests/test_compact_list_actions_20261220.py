@@ -33,6 +33,16 @@ class TestCompactActions(unittest.TestCase):
         css = (APP / 'static/css/custom.css').read_text(encoding='utf-8')
         assert '.page-header .compact-list-actions' in css
 
+    def test_mobile_row_commands_make_room_for_long_labels(self):
+        page = source('bom')
+        assert '生成领料草稿' in page and '重算成本' in page
+        css = (APP / 'static/css/custom.css').read_text(encoding='utf-8')
+        grid = css.split('.wms-mobile-list-card-actions {', 1)[1].split('}', 1)[0]
+        controls = css.split('.wms-mobile-list-card-actions a {', 1)[1].split('}', 1)[0]
+        assert 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))' in grid
+        assert 'white-space: normal' in controls
+        assert 'overflow-wrap: anywhere' in controls
+
     def test_print_tools_can_collapse_without_losing_elements(self):
         page = source('print_template_editor')
         assert 'id="fmtToolbar"' in page and 'id="btnPreview"' in page

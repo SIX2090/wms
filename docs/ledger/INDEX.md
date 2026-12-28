@@ -1585,6 +1585,7 @@
 | BUG-2026-12-27-099 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-082 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-101 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-100 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
