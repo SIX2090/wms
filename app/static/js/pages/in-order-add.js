@@ -1362,6 +1362,31 @@ function restoreReceiptRowMeta(row, meta) {
                 }
             };
         }
+        // 其他入库的紧凑列按录入顺序映射，避免数量落到只读的存放库位列。
+        // 单列、从其他位置开始或完整矩形仍按实际列位置粘贴。
+        function resolveOtherInPaste(text, visibleCols, startIdx) {
+            if (visibleCols[startIdx]?.key !== 'material_code' || !text.includes('\t')) return null;
+            let rows;
+            try {
+                rows = WMS.DocumentGrid.parseTsv(text, 5000);
+            } catch (error) {
+                return { error: error.message };
+            }
+            if (!rows.length || !rows.every(row => row.length === 2)) return null;
+            const columns = ['material_code', 'quantity'].map(key => visibleCols.find(col => col.key === key));
+            if (columns.some(col => !col || col.readonly)) {
+                return { error: '目标栏目已隐藏或只读，请检查栏目设置。' };
+            }
+            return {
+                columns, startColIndex: 0,
+                validateTarget(row) {
+                    if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
+                        return '已有内容，请从空白行粘贴。';
+                    }
+                    return '';
+                }
+            };
+        }
         window.inOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
@@ -1385,7 +1410,8 @@ function restoreReceiptRowMeta(row, meta) {
                     return map;
                 }
                 : lookup.lookupMaterials,
-            resolvePasteColumns: receiptPage.businessType === '采购入库' ? resolvePurchasePaste : receiptPage.isProductIn
+            resolvePasteColumns: isOtherIn ? resolveOtherInPaste
+                : receiptPage.businessType === '采购入库' ? resolvePurchasePaste : receiptPage.isProductIn
                 ? (text, visibleCols, startIdx) => {
                     if (visibleCols[startIdx]?.key !== 'box_no') return null;
                     try {
