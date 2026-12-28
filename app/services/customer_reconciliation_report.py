@@ -314,9 +314,6 @@ def _build_customer_reconciliation_report(filters, *, row_limit=None):
     rows = _customer_statement_rows(filters, row_limit=row_limit)
     columns = customer_statement_columns()
     if filters.get('statement_review'):
-        generic = {'price', 'tax_rate', 'tax_amount', 'untaxed_amount', 'amount'}
-        columns = [column for column in columns if column['field'] not in generic]
-        rows = [{key: value for key, value in row.items() if key not in generic} for row in rows]
         columns.extend([
             {'field': 'recorded_customer', 'title': '退货单客户'},
             {'field': 'source_customer', 'title': '来源客户'},
@@ -338,5 +335,10 @@ def _build_customer_reconciliation_report(filters, *, row_limit=None):
         summary = summarize_contract_movements(rows, include_prices)
     else:
         summary = summarize_statement_rows(rows, include_prices)
+    # 税率是数字列，通用金额过滤不会隐藏。先按完整行汇总，再统一裁剪对账输出。
+    if filters.get('statement_review') or not include_prices:
+        generic = {'price', 'tax_rate', 'tax_amount', 'untaxed_amount', 'amount'}
+        columns = [column for column in columns if column['field'] not in generic]
+        rows = [{key: value for key, value in row.items() if key not in generic} for row in rows]
     columns, rows = _hide_report_prices(columns, rows, include_prices)
     return columns, rows, summary
