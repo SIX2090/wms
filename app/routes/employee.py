@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 
 from flask import current_app, jsonify, render_template, request, send_file
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 from core.responses import api_error
 from models import Department, Employee, SalesOrder
@@ -32,8 +32,11 @@ def register_employee_routes(app):
     @login_required
     def employee_list():
         search, status_filter, sort_by, sort_order = _get_master_list_filters('name')
-        allowed_sorts = {'id', 'code', 'name', 'position', 'phone', 'created_at'}
-        query = _apply_simple_search(Employee.query, Employee, search, ['name', 'position', 'phone', 'code'])
+        fields = ['name', 'position', 'code']
+        if current_user.role == 'admin':
+            fields.append('phone')
+        allowed_sorts = {'id', 'created_at', *fields}
+        query = _apply_simple_search(Employee.query, Employee, search, fields)
         # M-04：支持按部门筛选
         dept_filter = (request.args.get('department_id') or '').strip()
         if dept_filter:
@@ -345,16 +348,9 @@ def register_employee_routes(app):
     def employee_search():
         """员工搜索 API，供领料人等字段下拉选择使用。"""
         keyword = (request.args.get('q') or '').strip()
-        query = Employee.query
-        if keyword:
-            kw = f'%{keyword}%'
-            query = query.filter(
-                db.or_(
-                    Employee.name.like(kw),
-                    Employee.code.like(kw),
-                    Employee.phone.like(kw),
-                )
-            )
+        show_phone = current_user.role == 'admin'
+        fields = ['name', 'code', 'phone'] if show_phone else ['name', 'code']
+        query = _apply_simple_search(Employee.query, Employee, keyword, fields)
         employees = query.order_by(Employee.name.asc(), Employee.id).all()
         return jsonify({
             'status': 'success',
@@ -362,7 +358,7 @@ def register_employee_routes(app):
             'data': [
                 {'id': e.id, 'code': e.code or '', 'name': e.name,
                  'department': e.department.name if e.department else '',
-                 'phone': e.phone or ''}
+                 'phone': (e.phone or '') if show_phone else ''}
                 for e in employees
             ]
         })

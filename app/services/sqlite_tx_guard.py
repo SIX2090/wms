@@ -25,11 +25,15 @@ def ensure_sqlite_write_lock(db) -> None:
         or (has_request_context() and (getattr(g, 'web_document_receipt', None) or getattr(g, 'document_edit_guard', False)))
     ):
         return
-    db.session.rollback()
-    conn = db.session.connection()
+    # 首次进入该服务时，外层可能已经通过 BEGIN IMMEDIATE 或实际写入持锁。
+    # 先核对同一个驱动连接，不能通过回滚会话来探测是否需要开启事务。
+    conn = session.connection()
     driver = getattr(conn.connection, 'driver_connection', conn.connection)
     if not getattr(driver, 'in_transaction', False):
         conn.exec_driver_sql('BEGIN IMMEDIATE')
+        # 纯读预检可能缓存了锁前数据。保留尚未刷新的上层业务变更。
+        if not (session.new or session.dirty or session.deleted):
+            session.expire_all()
     session.info['_sqlite_write_lock_tx'] = session.get_transaction()
 
 
