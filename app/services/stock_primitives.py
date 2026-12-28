@@ -1010,10 +1010,7 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
     - ok=True：调用方继续在已加锁的事务中执行库存操作。
     - ok=False：单据已被删除、状态已被修改或锁获取失败；session 已 rollback，调用方应直接返回错误。
     """
-    if isinstance(expected_status, (list, tuple, set)):
-        expected_set = set(expected_status)
-    else:
-        expected_set = {expected_status}
+    expected_set = expected_status if isinstance(expected_status, (list, tuple, set)) else (expected_status,)
     # 统一 eager_load 为列表，支持单个选项或列表
     if eager_load is None:
         eager_loads = []
@@ -1032,15 +1029,15 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
             if eager_loads:
                 query = query.options(*eager_loads)
             order = query.get(record_id)
-        if not order:
-            db.session.rollback()
-            return None, False
-        if order.status not in expected_set:
+        if order is None or order.status not in expected_set:
             db.session.rollback()
             return order, False
         return order, True
-    except Exception:
+    except Exception as exc:
+        import logging
         db.session.rollback()
+        logging.getLogger(__name__).error(
+            '单据取锁失败，事务已回滚 model=%s error=%s', model_cls.__name__, type(exc).__name__)
         return None, False
 
 
