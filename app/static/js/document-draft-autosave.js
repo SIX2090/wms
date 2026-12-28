@@ -514,7 +514,17 @@
             userTouched = true;
             scheduleSave();
         });
-        on(form, 'change', () => {
+        on(form, 'change', event => {
+            // The navigator applies a validated URL default after some forms attach.
+            // Keep other edits and any unresolved recovery banner intact.
+            const field = event.target;
+            if (!event.isTrusted && event.detail?.wmsWarehousePreset && !context?.existing &&
+                field?.tagName === 'SELECT' && ['warehouse_id','from_warehouse','issue_warehouse_id'].includes(field.name) &&
+                isHeaderControl(field)) {
+                const key = headerKey(field);
+                if (Object.hasOwn(initialHeader, key)) initialHeader[key] = field.value;
+                return;
+            }
             clearedAfterSubmit = false;
             userTouched = true;
             scheduleSave();
