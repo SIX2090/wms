@@ -108,7 +108,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         )
         linked_query = select(
             InOrderItem.source_purchase_order_item_id.label('item_id'),
-            InOrder.warehouse.label('warehouse'),
+            InOrder.id.label('receipt_order_id'),
             func.sum(net_in_qty).label('received_quantity'),
             func.sum(ret_col).label('returned_quantity'),
             func.sum(func.coalesce(returned_by_in_item.c.terminated_quantity, 0)).label('terminated_quantity'),
@@ -125,7 +125,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         returned_by_in_item = None
         linked_query = select(
             InOrderItem.source_purchase_order_item_id.label('item_id'),
-            InOrder.warehouse.label('warehouse'),
+            InOrder.id.label('receipt_order_id'),
             func.sum(InOrderItem.quantity).label('received_quantity'),
             literal(0.0).label('returned_quantity'),
             literal(0.0).label('terminated_quantity'),
@@ -138,7 +138,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         )
     if order_ids is not None:
         linked_query = linked_query.where(PurchaseOrderItem.purchase_order_id.in_(order_ids))
-    linked = linked_query.group_by(InOrderItem.source_purchase_order_item_id, InOrder.warehouse).cte()
+    linked = linked_query.group_by(InOrderItem.source_purchase_order_item_id, InOrder.id).cte()
     direct = select(linked.c.item_id, func.sum(linked.c.received_quantity).label('quantity')).group_by(linked.c.item_id).cte()
     available = func.coalesce(PurchaseOrderItem.quantity, 0) - func.coalesce(direct.c.quantity, 0)
     capacity_query = select(
@@ -166,7 +166,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         )
         legacy_query = select(
             InOrderItem.id.label('receipt_id'), InOrder.source_purchase_order_id.label('order_id'),
-            InOrderItem.material_id.label('material_id'), InOrder.warehouse.label('warehouse'),
+            InOrderItem.material_id.label('material_id'), InOrder.id.label('receipt_order_id'),
             legacy_net.label('quantity'),
             legacy_ret.label('returned_quantity'),
         ).join(InOrder, InOrderItem.in_order_id == InOrder.id).outerjoin(
@@ -179,7 +179,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
     else:
         legacy_query = select(
             InOrderItem.id.label('receipt_id'), InOrder.source_purchase_order_id.label('order_id'),
-            InOrderItem.material_id.label('material_id'), InOrder.warehouse.label('warehouse'),
+            InOrderItem.material_id.label('material_id'), InOrder.id.label('receipt_order_id'),
             InOrderItem.quantity.label('quantity'),
             literal(0.0).label('returned_quantity'),
         ).join(InOrder, InOrderItem.in_order_id == InOrder.id).where(
@@ -208,7 +208,7 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         else_=0.0,
     )
     allocated = select(
-        ranges.c.item_id, legacy_ranges.c.warehouse,
+        ranges.c.item_id, legacy_ranges.c.receipt_order_id,
         func.sum(allocated_qty).label('received_quantity'),
         func.sum(allocated_ret).label('returned_quantity'),
         literal(0.0).label('terminated_quantity'),
@@ -220,9 +220,9 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
             upper > lower,
             db.and_(legacy_ranges.c.quantity <= 0, legacy_ranges.c.returned_quantity > 0, ranges.c.reverse_row == 1),
         )
-    ).group_by(ranges.c.item_id, legacy_ranges.c.warehouse)
+    ).group_by(ranges.c.item_id, legacy_ranges.c.receipt_order_id)
     receipts = union_all(
-        select(linked.c.item_id, linked.c.warehouse, linked.c.received_quantity, linked.c.returned_quantity,
+        select(linked.c.item_id, linked.c.receipt_order_id, linked.c.received_quantity, linked.c.returned_quantity,
                linked.c.terminated_quantity, linked.c.replacement_quantity),
         allocated,
     ).subquery()
@@ -234,7 +234,10 @@ def _purchase_completed_receipts_subquery(filters=None, order_ids=None, deduct_r
         func.round(func.sum(receipts.c.replacement_quantity), 4).label('replacement_quantity'),
     )
     if filters is not None and not filters.get('all_warehouses') and filters.get('purchase_scope') not in ('expected', 'unknown'):
-        query = query.where(_document_warehouse_scope(receipts.c, filters))
+        # 历史同名入库可属于不同仓。跨仓分摊完后才按原入库单核对本次过账仓。
+        scope = _document_warehouse_scope(InOrder, filters)
+        if scope is not None:
+            query = query.join(InOrder, InOrder.id == receipts.c.receipt_order_id).where(scope)
     return query.group_by(receipts.c.item_id).subquery()
 
 

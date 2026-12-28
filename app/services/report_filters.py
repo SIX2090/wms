@@ -43,16 +43,32 @@ def _document_warehouse_scope(model, filters):
     返回 SQLAlchemy 条件；无条件时返回 None，调用方须跳过过滤
     （不得改成 filter(True) 之类的等价写法，以免语义漂移）。
     """
-    from services.warehouse_scope import document_warehouse_filter
-    if filters.get('warehouse_id'):
+    from services.warehouse_scope import _posted_order_warehouse_clause, document_warehouse_filter
+
+    posted_order = getattr(model, '__tablename__', None) in ('in_order', 'out_order')
+    warehouse_id = filters.get('warehouse_id')
+    warehouse = None
+    if warehouse_id:
         warehouse = db.session.execute(
             select(Warehouse.id, Warehouse.name, Warehouse.code)
-            .where(Warehouse.id == filters['warehouse_id'])).one_or_none()
+            .where(Warehouse.id == warehouse_id)).one_or_none()
         if warehouse is None:
             return db.false()
+    elif posted_order:
+        # 只读助手仍有使用名称、编码的旧入口。没有档案时沿用历史文本查询。
+        keys = {v.strip() for v in (filters.get('warehouse'), filters.get('warehouse_code')) if v and v.strip()}
+        if keys:
+            matches = db.session.execute(select(Warehouse.id, Warehouse.name, Warehouse.code).where(
+                db.or_(Warehouse.name.in_(keys), Warehouse.code.in_(keys)))).all()
+            if len(matches) > 1:
+                raise ReportFilterError('仓库名称与编码归属待核，请先核对仓库档案')
+            warehouse = matches[0] if matches else None
+    if warehouse is not None:
         aliases = warehouse_aliases(warehouse)
         if set(aliases) != {v.strip() for v in (warehouse.name, warehouse.code) if v and v.strip()}:
             raise ReportFilterError('仓库名称与其他仓库编码重名，历史单据归属待核，请先核对仓库档案')
+        if posted_order:
+            return _posted_order_warehouse_clause(model, warehouse.id, aliases)
         return model.warehouse.in_(aliases)
     return document_warehouse_filter(
         model, filters.get('warehouse'), filters.get('warehouse_code'))

@@ -141,7 +141,7 @@ def _build_batch_in_order_select_all_query(payload, *, forced_status=None):
         return None, '多仓库模式下禁止无仓库条件全选批量操作，请先筛选仓库或明确勾选单据'
 
     if wh_obj is not None:
-        query = query.filter(_warehouse_document_match_clause(InOrder.warehouse, wh_obj))
+        query = query.filter(_warehouse_document_match_clause(InOrder.warehouse, wh_obj, require_header=True))
 
     status_filter = forced_status or (payload.get('status') or '').strip()
     if status_filter:

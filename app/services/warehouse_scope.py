@@ -11,13 +11,8 @@
 # 本模块把「单据表（InOrder/OutOrder/InventoryCheck/SubcontractOrder/
 # ProductionRequisition 等）」的仓库过滤收口到唯一函数，杜绝「修一处漏一处」。
 #
-# 判据演进（分阶段，不夹带）：
-# - 阶段一（本文件当前实现）：单据表尚无 warehouse_id 外键，函数内只做
-#   仓库名/编码字符串匹配，行为与既有 7 处调用点逐字一致（零行为变更）。
-# - 阶段二（待专项评估）：照抄 OpeningStock / SalesOrder 已完成的改造模式
-#   （加 warehouse_id 列 + 写入端落 ID + 启动幂等回填），届时仅需修改本
-#   函数内部实现，即可全报表生效为 C 判据（ID 优先 + location 兜底）。
-#   回填不了的历史行保留 NULL，不猜（INVENTORY_TRUTH.md §3.2）。
+# 已完成入出库按本次有效过账仓核对，保留没有仓库 ID 的旧单名和编码匹配。
+# 其他单据及无仓库档案的文本查询保留原规则。只读判断，不回填原单或流水。
 #
 # 注意：本文件顶部不用多行 """docstring""" 作为模块说明（lint 折叠行号偏移问题，
 # 见 routes/adjustment.py 与 services/warehouse_stock_service.py 同注）。
@@ -56,9 +51,42 @@ def document_warehouse_filter(model, warehouse_name=None, warehouse_code=None):
     return db.or_(*match_any)
 
 
+def _posted_order_warehouse_clause(model, warehouse_id, aliases, *, require_header=False):
+    """同单最后一次反提交后的有效流水必须一致。批量写入不扩大原筛选范围。"""
+    from sqlalchemy import and_, case, func, or_, select
+    from models import StockTransaction as txn, Warehouse
+
+    kind = model.__tablename__
+    if kind == 'in_order':
+        posted, reversal = ('in', 'add_in_item', 'adjust_in_item', 'delete_in_item'), 'revert_in'
+    elif kind == 'out_order':
+        posted, reversal = ('out',), 'revert_out'
+    else:
+        raise ValueError('仅支持入库单和出库单')
+
+    # 按来源类型和单号做关联子查询，不把流水直接联到明细行上，以免放大汇总。
+    source = and_(txn.reference_type == kind, txn.reference_id == model.id)
+    last = (select(func.coalesce(func.max(txn.id), 0))
+            .where(source, txn.transaction_type == reversal).correlate(model).scalar_subquery())
+    title = func.trim(model.warehouse)
+    by_header = title.in_(aliases)
+    other_owner = select(Warehouse.id).where(
+        Warehouse.id != warehouse_id, or_(Warehouse.name == title, Warehouse.code == title),
+    ).correlate(model).exists()
+    matches = and_(func.min(txn.warehouse_id) == warehouse_id,
+                   func.max(txn.warehouse_id) == warehouse_id)
+    current = (select(case((func.count(txn.warehouse_id) == 0, by_header), else_=matches))
+               .where(source, txn.id > last, txn.transaction_type.in_(posted))
+               .correlate(model).scalar_subquery())
+    # 明确属于别仓的单据先排除。避免为每张无关单据加载整个过账周期。
+    verified = case((other_owner, False), else_=current)
+    clause = case((model.status == 'completed', verified), else_=by_header)
+    return and_(model.warehouse.in_(aliases), clause) if require_header else clause
+
+
 def _warehouse_document_match_clause(column, warehouse=None,
-                                     warehouse_name=None, warehouse_code=None):
-    """单据类表 warehouse 字段的「仓库名 OR 仓库编码」匹配条件（单一事实源）。"""
+                                     warehouse_name=None, warehouse_code=None, *, require_header=False):
+    """有仓库档案的入出库单同时核实过账仓，其他单据使用有效名称和编码。"""
     from db import db
     from services.warehouse_identity import warehouse_aliases
 
@@ -68,6 +96,9 @@ def _warehouse_document_match_clause(column, warehouse=None,
             v = (v or '').strip()
             if v and v not in values:
                 values.append(v)
+        model = getattr(column, 'class_', None)
+        if getattr(model, '__tablename__', None) in ('in_order', 'out_order') and warehouse.id is not None:
+            return _posted_order_warehouse_clause(model, warehouse.id, values, require_header=require_header)
     for v in (warehouse_name, warehouse_code):
         v = (v or '').strip()
         if v and v not in values:
