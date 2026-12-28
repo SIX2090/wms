@@ -142,7 +142,7 @@ def test_new_warehouse_draft_scope(engineering_case, record_property):
                 url = base + route + ('&' if '?' in route else '?') + f'{key}={value}&embedded=1'
                 assert page.goto(url).status == 200
                 field = 'issue_warehouse_id' if route == '/work_order/add' else key
-                selector = f'#wmsDocumentPage select[name="{field}"]'
+                selector = f'select[name="{field}"]'
                 page.wait_for_function("() => !!window.WmsDocumentBrowse", timeout=6000)
                 result = page.evaluate("""selector => {
                     const field = document.querySelector(selector);

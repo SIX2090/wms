@@ -152,6 +152,33 @@ function buildTestPage() {
     assert.equal(draftMod.hasMeaningfulDraft({ rows: [{ material_code: '', quantity: '0' }] }), false);
     assert.equal(draftMod.hasMeaningfulDraft({ rows: [{ material_code: 'M001', quantity: '2' }] }), true);
 
+    // F36：仅翻单预选仓是初值。真实切回原默认仓、其他合成联动仍需防丢。
+    for (const name of ['warehouse_id', 'from_warehouse', 'issue_warehouse_id']) {
+        const page = buildTestPage();
+        const wh = makeNode('select');
+        wh.name = name;
+        wh.value = '1';
+        page.form.appendChild(wh);
+        const draft = draftMod.attach({document:page.doc, form:page.form, bodyId:'testBody',
+            scope:'warehouse:' + name, storage:makeStorage()});
+        wh.value = '2';
+        wh.dispatchEvent({type:'change', target:wh, bubbles:true, detail:{wmsWarehousePreset:true}});
+        assert.equal(draft.isDirty(),false,name);
+        assert.equal(draft.saveNow(),false,name);
+        wh.value = '1';
+        wh.dispatchEvent({type:'change', target:wh, bubbles:true, isTrusted:true});
+        assert.equal(draft.isDirty(),true,name);
+        wh.value = '2';
+        wh.dispatchEvent(new Event('change',{bubbles:true}));
+        assert.equal(draft.isDirty(),false,name);
+        page.remark.value = '合成备注';
+        page.remark.dispatchEvent(new Event('change',{bubbles:true}));
+        assert.equal(draft.isDirty(),true,name);
+        assert.equal(draft.saveNow(),true,name);
+        assert.deepEqual(draft.read().header,{'#headerRemark':'合成备注'});
+        draft.destroy();
+    }
+
     // 2. 只读表单不挂载
     const pRo = buildTestPage();
     assert.equal(draftMod.attach({ document: pRo.doc, form: 'testForm', bodyId: 'testBody', scope: 'ro:1', readonly: true, storage: makeStorage() }), null);
