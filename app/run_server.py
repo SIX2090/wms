@@ -69,6 +69,8 @@ def _log_level():
 
 
 def _configure_console_logging():
+    from ai.security import SafeLogFilter
+
     level = _log_level()
     formatter = logging.Formatter(LOG_FORMAT)
 
@@ -81,6 +83,7 @@ def _configure_console_logging():
         handler = logging.StreamHandler(sys.stdout)
         handler.setLevel(level)
         handler.setFormatter(formatter)
+        handler.addFilter(SafeLogFilter())
         logger.addHandler(handler)
 
 

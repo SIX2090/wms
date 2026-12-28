@@ -163,6 +163,9 @@ def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
     shutil.copyfile(APP_DIR / 'run_server.py', tmp_path / 'run_server.py')
     shutil.copyfile(APP_DIR / 'startup_jobs.py', tmp_path / 'startup_jobs.py')
     shutil.copyfile(APP_DIR / 'runtime_guard.py', tmp_path / 'runtime_guard.py')
+    (tmp_path / 'ai').mkdir()
+    for name in ('__init__.py', 'security.py'):
+        shutil.copyfile(APP_DIR / 'ai' / name, tmp_path / 'ai' / name)
     (tmp_path / 'services').mkdir()
     (tmp_path / 'services/__init__.py').write_text('', encoding='utf-8')
     (tmp_path / 'services/runtime_status.py').write_text('def preflight_runtime_identity(_p): return None\n', encoding='utf-8')
@@ -179,6 +182,8 @@ def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
     (tmp_path / 'waitress.py').write_text(
         'import json, os, pathlib\n'
         'def serve(app, host, port, threads):\n'
+        '    import logging\n'
+        '    logging.getLogger("waitress.error").warning("startup-check token=%s", "DEMO_STARTUP_MARKER")\n'
         f'    pathlib.Path({str(marker)!r}).write_text(json.dumps({{"ver": app.config["CODE_VER"], "reloaded": os.environ.get("WMS_AUTO_UPDATE_RELOADED", "")}}), encoding="utf-8")\n',
         encoding='utf-8',
     )
@@ -249,6 +254,8 @@ def test_run_server_startup_auto_update_four_paths_isolated(tmp_path):
         }
         r = subprocess.run([sys.executable, '-B', str(launcher)], cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
         assert r.returncode == 0, r.stdout + r.stderr
+        assert "startup-check token=***" in r.stdout
+        assert "DEMO_STARTUP_MARKER" not in r.stdout + r.stderr
         calls = len(calls_file.read_text(encoding='utf-8').splitlines()) if calls_file.exists() else 0
         return json.loads(marker.read_text(encoding='utf-8')), calls, r.stdout
 

@@ -518,19 +518,47 @@ def sanitize_markdown(text: str, allowed_domains: Optional[set[str]] = None) -> 
 
 # ---- 6. 日志安全 ----
 
+# AI-R14-FIX-LOG-20261228-001。区分凭据字段与 token_count、password_changed 等统计字段。
+_CREDENTIAL_FIELD = (
+    r'(?:(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?key|password|passwd|pwd|'
+    r'(?:access|refresh|csrf|auth|app|id|api|session|bearer)?[_-]?token|'
+    r'(?:api|app|client)?[_-]?secret(?:[_-]?key)?|authorization|signature|cookie|'
+    r'session(?:[_-]?(?:id|cookie))?|database[_-]?url|dsn)|密码|密钥)'
+)
+_LOG_SECRET_NAME = re.compile(_CREDENTIAL_FIELD, re.IGNORECASE)
+# A cookie header can contain multiple assignments with arbitrary names.
+_LOG_COOKIE = re.compile(r"""(?<![\w-])((?:set[-_])?cookie["']?[ \t]*[:=：][ \t]*)(?![\s"'])[^\r\n]+""",
+                         re.IGNORECASE)
+_LOG_SECRET = re.compile(
+    rf"""(?<![a-z0-9_-])(?P<label>{_CREDENTIAL_FIELD}["']?[ \t]*[:=：][ \t]*)"""
+    r'(?P<scheme>(?:Bearer|Basic|Token)[ \t]+)?'
+    r'''(?P<value>"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&,;}'"\]]+)''',
+    re.IGNORECASE,
+)
+_LOG_URI = re.compile(r'(\b[a-z][\w+.-]{0,24}://)[^/\s?#]+@', re.IGNORECASE)
+_LOG_KEY = re.compile(r'(?<!\w)sk-[a-z0-9_*+-]{8,}', re.IGNORECASE)
+_LOG_BEARER = re.compile(r"""\bBearer[ \t]+[^\s,;'"&}\]]+""", re.IGNORECASE)
+_LOG_PERSONAL_NUMBER = re.compile(r'(?<![a-zA-Z0-9_])(?:\d{17}[\dXx]|1[3-9]\d{9})(?![a-zA-Z0-9_])')
+
+
 def sanitize_log_message(message: str) -> str:
-    """清理日志消息中的敏感信息。"""
-    # 移除 API Key（sk- 开头或 api_key= 赋值）
-    message = re.sub(r'sk-[a-zA-Z0-9]{8,}', 'sk-***', message)
-    message = re.sub(r'((?:api[_-]?key|apikey)["\']?\s*[=:]\s*["\']?)([a-zA-Z0-9_.+/=-]{8,})',
-                     r'\1***', message, flags=re.IGNORECASE)
-    # 移除 Base64 图片（通常很长）
-    message = re.sub(r'data:image/[a-z]+;base64,[A-Za-z0-9+/=]{100,}',
-                     '[BASE64_IMAGE_REDACTED]', message)
-    # 移除 Bearer token
-    message = re.sub(r'Bearer\s+[a-zA-Z0-9._-]{8,}',
-                     'Bearer ***', message, flags=re.IGNORECASE)
-    return message
+    """对最终日志文本脱敏。保留业务上下文，不使用原文作为失败原因。"""
+    def replace_value(match):
+        value = match['value']
+        quote = value[0] if value.startswith(('"', "'")) else ''
+        marker = 'sk-***' if value.lstrip('"\'').lower().startswith('sk-') else '***'
+        return match['label'] + (match['scheme'] or '') + quote + marker + quote
+
+    message = re.sub(r'data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]+',
+                     '[BASE64_IMAGE_REDACTED]', message, flags=re.IGNORECASE)
+    message = _LOG_COOKIE.sub(r'\1***', message)
+    message = _LOG_SECRET.sub(replace_value, message)
+    message = _LOG_URI.sub(r'\1***@', message)
+    message = _LOG_BEARER.sub('Bearer ***', message)
+    message = _LOG_KEY.sub('sk-***', message)
+    message = _LOG_PERSONAL_NUMBER.sub(
+        lambda m: mask_phone(m[0]) if len(m[0]) == 11 else m[0][:6] + '********' + m[0][-4:], message)
+    return mask_email(message) if '@' in message else message
 
 
 class SafeLogFilter(logging.Filter):
@@ -551,19 +579,15 @@ class SafeLogFilter(logging.Filter):
             except Exception:
                 record.exc_text = '[exception details redacted]'
             record.exc_info = None
+        if record.stack_info:
+            record.stack_info = sanitize_log_message(record.stack_info)
         try:
             full_msg = record.getMessage()
             record.msg = sanitize_log_message(full_msg)
             record.args = ()
-        except Exception:  # noqa: BLE001 - 异常日志场景兜底，至少脱敏 msg
-            if isinstance(record.msg, str):
-                record.msg = sanitize_log_message(record.msg)
-            if record.args:
-                args = record.args if isinstance(record.args, tuple) else (record.args,)
-                record.args = tuple(
-                    sanitize_log_message(a) if isinstance(a, str) else a
-                    for a in args
-                )
+        except Exception:  # 不能让 Formatter 再次格式化失败并把原始参数交给错误处理器。
+            record.msg = '[invalid log format]'
+            record.args = ()
         return True
 
 

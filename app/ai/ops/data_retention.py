@@ -65,7 +65,8 @@ SENSITIVE_FIELDS = (
     'id_card', 'id_number',
     'email',
     'api_key', 'apikey', 'token', 'secret', 'password',
-    'contact_phone', 'contact_name',
+    'contact_phone', 'contact_name', 'authorization', 'cookie', 'session', 'dsn',
+    'access_key', 'signature', 'database_url', 'passwd', 'pwd', '密码', '密钥',
 )
 
 
@@ -465,69 +466,43 @@ def execute_cleanup(
 # ===== 脱敏（验收2：日志和导出不得泄露密钥或完整敏感原文） =====
 
 def mask_sensitive_value(field_name: str, value: Any) -> Any:
-    """脱敏字段值（复用 security.py 的脱敏逻辑）。
+    """递归处理诊断值，保留非敏感统计、类型与原始记录。"""
+    from ai.security import _LOG_SECRET_NAME
 
-    - phone/mobile/tel/contact_phone：手机号脱敏（前3后4）
-    - id_card/id_number：身份证脱敏（前6后4）
-    - email：邮箱脱敏
-    - api_key/apikey/token/secret/password：整体返回 ***（密钥类整体脱敏）
-    - 其他：原值返回
-    """
     if value is None:
         return None
-    name_lower = (field_name or '').lower()
-    # 密钥类整体脱敏
-    if any(kw in name_lower for kw in ('api_key', 'apikey', 'token', 'secret', 'password')):
+    key = str(field_name or '').strip().lower().replace('-', '_')
+    # 字段名可带业务前后缀，统计与开关仅保留非字符串值。
+    if (isinstance(value, (bool, int, float))
+            and key in {'token_count', 'tokens', 'password_changed', 'api_key_configured'}):
+        return value
+    if (_LOG_SECRET_NAME.fullmatch(key)
+            or any(part in key for part in ('api_key', 'apikey', 'token', 'secret', 'password', 'contact_name'))):
         return '***'
-    # 空值不处理
+    if isinstance(value, dict):
+        return sanitize_export_record(value)
+    if isinstance(value, (tuple, list)):
+        return type(value)(mask_sensitive_value(key, part) for part in value)
     if not value:
         return value
-    str_value = str(value)
-    # 手机号脱敏
-    if any(kw in name_lower for kw in ('phone', 'mobile', 'tel', 'contact_phone')):
-        return _mask_phone_local(str_value)
-    # 身份证脱敏
-    if any(kw in name_lower for kw in ('id_card', 'id_number')):
-        return _mask_id_card_local(str_value)
-    # 邮箱脱敏
-    if 'email' in name_lower:
-        return _mask_email_local(str_value)
-    return value
+    if any(part in key for part in ('phone', 'mobile', 'tel')):
+        return _mask_phone_local(str(value))
+    if 'id_card' in key or 'id_number' in key:
+        return _mask_id_card_local(str(value))
+    if 'email' in key:
+        return _mask_email_local(str(value))
+    return sanitize_log_text(value) if isinstance(value, str) else value
 
 
 def sanitize_export_record(record: dict[str, Any]) -> dict[str, Any]:
-    """脱敏导出记录（验收2）。
-
-    遍历记录字段，对敏感字段进行脱敏。
-    """
-    sanitized = {}
-    for key, value in record.items():
-        if any(sensitive in key.lower() for sensitive in SENSITIVE_FIELDS):
-            sanitized[key] = mask_sensitive_value(key, value)
-        else:
-            sanitized[key] = value
-    return sanitized
+    """脱敏导出记录，包括消息、嵌套上下文和请求头。"""
+    return {key: mask_sensitive_value(key, value) for key, value in record.items()}
 
 
 def sanitize_log_text(text: str) -> str:
-    """脱敏日志文本（验收2：日志不得泄露密钥或完整敏感原文）。
-
-    复用 security.py 的 sanitize_log_message，但本模块独立实现避免循环依赖。
-    """
-    if not text:
-        return ''
-    result = text
-    # API key / Bearer token
-    import re
-    result = re.sub(r'(sk-[A-Za-z0-9]{8,})', 'sk-***', result)
-    result = re.sub(r'(Bearer\s+)[A-Za-z0-9\-_\.]+', r'\1***', result, flags=re.IGNORECASE)
-    # 手机号
-    result = re.sub(r'1[3-9]\d{9}', lambda m: m.group()[:3] + '****' + m.group()[-4:], result)
-    # 身份证
-    result = re.sub(r'\d{17}[\dXx]', lambda m: m.group()[:6] + '********' + m.group()[-4:], result)
-    # 邮箱
-    result = re.sub(r'[\w\.\-]+@[\w\.\-]+\.\w+', lambda m: m.group()[:2] + '***' + m.group()[-4:] if len(m.group()) > 6 else '***', result)
-    return result
+    """与应用、轮转文件和服务端控制台使用同一脱敏规则。"""
+    from ai.security import sanitize_log_message
+    return sanitize_log_message(text or '')
 
 
 # ===== 校验函数 =====
@@ -548,56 +523,20 @@ def validate_no_business_data_deleted(
     return True, '业务数据保护校验通过'
 
 
-def validate_export_sanitized(
-    records: list[dict[str, Any]],
-) -> tuple[bool, str]:
-    """校验导出脱敏（验收2）。
-
-    检查导出记录中敏感字段已脱敏。
-    """
+def validate_export_sanitized(records: list[dict[str, Any]]) -> tuple[bool, str]:
+    """敏感值再次过滤不应发生变化。失败原因不携带原字段或原值。"""
     for record in records:
-        for key, value in record.items():
-            if any(sensitive in key.lower() for sensitive in SENSITIVE_FIELDS):
-                if value is None:
-                    continue
-                str_value = str(value)
-                # 密钥类应为 ***
-                if any(kw in key.lower() for kw in ('api_key', 'apikey', 'token', 'secret', 'password')):
-                    if str_value != '***':
-                        return False, f'字段 {key} 未脱敏（值不为 ***）：{str_value[:20]}'
-                # 手机号应含 ****
-                elif any(kw in key.lower() for kw in ('phone', 'mobile', 'tel', 'contact_phone')):
-                    if len(str_value) >= 7 and '****' not in str_value:
-                        return False, f'字段 {key} 未脱敏（手机号未打码）：{str_value[:20]}'
-                # 身份证应含 ********
-                elif any(kw in key.lower() for kw in ('id_card', 'id_number')):
-                    if len(str_value) >= 10 and '********' not in str_value:
-                        return False, f'字段 {key} 未脱敏（身份证未打码）：{str_value[:20]}'
-                # 邮箱应含 ***
-                elif 'email' in key.lower():
-                    if '@' in str_value and '***' not in str_value:
-                        return False, f'字段 {key} 未脱敏（邮箱未打码）：{str_value[:20]}'
+        if sanitize_export_record(record) != record:
+            return False, '导出含未脱敏的凭据或个人信息'
     return True, '导出脱敏校验通过'
 
 
 def validate_log_sanitized(text: str) -> tuple[bool, str]:
-    """校验日志脱敏（验收2）。"""
+    """逐项检查，已打码的字段不能掩盖后面未打码的内容。"""
     if not text:
         return True, '空文本'
-    # 检查是否含未脱敏的敏感信息
-    import re
-    # 完整 API key（sk- 后跟 8 位以上字母数字）
-    if re.search(r'sk-[A-Za-z0-9]{8,}', text):
-        return False, '日志含未脱敏的 API key'
-    # Bearer token
-    if re.search(r'Bearer\s+[A-Za-z0-9\-_\.]{8,}', text, re.IGNORECASE):
-        return False, '日志含未脱敏的 Bearer token'
-    # 完整手机号
-    if re.search(r'1[3-9]\d{9}', text) and '****' not in text:
-        return False, '日志含未脱敏的手机号'
-    # 完整身份证
-    if re.search(r'\d{17}[\dXx]', text) and '********' not in text:
-        return False, '日志含未脱敏的身份证号'
+    if sanitize_log_text(text) != text:
+        return False, '日志含未脱敏的凭据或个人信息'
     return True, '日志脱敏校验通过'
 
 
@@ -646,6 +585,8 @@ def _mask_email_local(email: str) -> str:
     if '@' not in email:
         return email
     local, domain = email.rsplit('@', 1)
+    if local.endswith('***') and len(local) <= 5:
+        return email
     if len(local) > 2:
         return local[:2] + '***@' + domain
     return '***@' + domain
