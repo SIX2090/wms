@@ -221,7 +221,7 @@ def _ai_match_extracted_items(items_raw, purchase_order_id=None):
 
 
 def _ai_unit_review(row, unit):
-    """AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001 只展示识别的包装算式，不能代替经办人确认。"""
+    """AI_TASK: AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001 只展示识别的包装算式，不能代替经办人确认。"""
     from services.document_ocr_numbers import packaged_ocr_quantity
 
     source = str(row.get('unit') or '').strip()

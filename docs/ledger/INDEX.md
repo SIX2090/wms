@@ -8,6 +8,7 @@
 | AI-R14 | ai | completions-2026-07.md |
 | AI-R01 | ai | completions-2026-07.md |
 | AI-SEC-F01 | ai | completions-2026-07.md |
+| AI-SEC-F01-DEPLOY-20260723-001 | ai | completions-2026-07.md |
 | UX-F01 | ai | completions-2026-07.md |
 | AI-R02 | ai | completions-2026-07.md |
 | AI-R03 | ai | completions-2026-07.md |
@@ -227,6 +228,15 @@
 | WMS-AI-THINK-001-FIX-FILTER | ai | completions-2026-12.md |
 | WMS-AI-THINK-001-FIX-STOCK-QUESTION | ai | completions-2026-12.md |
 | AI-C15-FIX-RUN | ai | completions-2026-12.md |
+| AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001 | ai | completions-2026-12.md |
+| AI-C01-FIX-MANUAL-ENTRY-20261227-001 | ai | completions-2026-12.md |
+| AI-R07-F01-FIX-DELIVERY-UNIT-20261227-001 | ai | completions-2026-12.md |
+| AI-C01-FIX-TRANSIT-20261227-001 | ai | completions-2026-12.md |
+| AI-C13-LOCATION-FIX-20261228-001 | ai | completions-2026-12.md |
+| AI-R14-FIX-LOG-20261228-001 | ai | completions-2026-12.md |
+| AI-R01-FIX-RECEIPT-20261228-001 | ai | completions-2026-12.md |
+| AI-R01-FIX-LINK-20261228-001 | ai | completions-2026-12.md |
+| AI-C12-FIX-CUTOFF-20261228-001 | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |
@@ -1572,6 +1582,7 @@
 | BUG-2026-12-27-092 | bugs | entries-2026-12.md |
 | BUG-2026-12-28-002 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-094 | bugs | entries-2026-12.md |
+| BUG-2026-12-27-099 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

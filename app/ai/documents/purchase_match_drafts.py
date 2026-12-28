@@ -1,6 +1,6 @@
 """确认后按采购订单匹配来源行，使用原有下推服务。"""
 # AI_TASK: AI-R01
-# AI-R01-FIX-RECEIPT-20261228-001 草稿、采购占用和办理回执必须一起生效。
+# AI_TASK: AI-R01-FIX-RECEIPT-20261228-001 草稿、采购占用和办理回执必须一起生效。
 import re
 from ai.documents.delivery_queries import (
     _ai_find_purchase_order_candidates_for_matches,

@@ -22,7 +22,7 @@ _AI_DRAFT_MODELS = {
 }
 
 
-# AI-R01-FIX-LINK-20261228-001
+# AI_TASK: AI-R01-FIX-LINK-20261228-001
 _AI_REVIEW_DRAFT = '原草稿已删除或不能确定是同一张，请从来源单核对。未重复建单。'
 
 

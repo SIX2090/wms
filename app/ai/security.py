@@ -518,7 +518,7 @@ def sanitize_markdown(text: str, allowed_domains: Optional[set[str]] = None) -> 
 
 # ---- 6. 日志安全 ----
 
-# AI-R14-FIX-LOG-20261228-001。区分凭据字段与 token_count、password_changed 等统计字段。
+# AI_TASK: AI-R14-FIX-LOG-20261228-001。区分凭据字段与 token_count、password_changed 等统计字段。
 _CREDENTIAL_FIELD = (
     r'(?:(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?key|password|passwd|pwd|'
     r'(?:access|refresh|csrf|auth|app|id|api|session|bearer)?[_-]?token|'
