@@ -207,9 +207,20 @@ class TestApplyTransferPairDirect:
         assert abs(_ledger(mid) - 10) <= TOL, _ledger(mid)
         # ③ 回到只有 opening 的 10
         assert abs(_txn_sum(mid) - 10) <= TOL, _txn_sum(mid)
-        assert _txn_pairs(mid) == [('transfer_in', -4.0), ('transfer_in', 4.0),
-                                   ('transfer_out', -4.0), ('transfer_out', 4.0),
-                                   ('opening', 10.0)] or True  # 顺序无关，只看净额
+        # 仅核对净额无法发现反向写入同仓、遗漏两条流水或引用错单。
+        with app_module.app.app_context():
+            warehouses = {row.name: row.id for row in Warehouse.query.all()}
+            rows = StockTransaction.query.filter_by(material_id=mid).order_by(StockTransaction.id).all()
+            actual = [(row.transaction_type, row.warehouse_id, float(row.quantity)) for row in rows]
+            a, b = warehouses['仓库A'], warehouses['仓库B']
+            assert actual == [
+                ('opening', a, 10.0),
+                ('transfer_out', a, -4.0), ('transfer_in', b, 4.0),
+                ('transfer_out', b, -4.0), ('transfer_in', a, 4.0),
+            ], f'调拨流水方向或数量不正确，实际为 {actual}'
+            assert [(row.reference_type, row.reference_id) for row in rows[1:]] == [
+                ('transfer', 1)
+            ] * 4, '调拨流水的来源单不一致'
         assert abs(_txn_sum(mid) - _ledger(mid)) <= TOL
 
     def test_insufficient_source_location_rejected(self):
