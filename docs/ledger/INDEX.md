@@ -237,6 +237,7 @@
 | AI-R01-FIX-RECEIPT-20261228-001 | ai | completions-2026-12.md |
 | AI-R01-FIX-LINK-20261228-001 | ai | completions-2026-12.md |
 | AI-C12-FIX-CUTOFF-20261228-001 | ai | completions-2026-12.md |
+| AI-C01-FIX-LATENCY-20261228-001 | ai | completions-2026-12.md |
 | SM-P6-FIX-02 | ai | records-2026-07.md |
 | AUDIT-FIX-2026-07-27 | ai | records-2026-07.md |
 | IO-AUDIT-2026-07-27 | ai | records-2026-07.md |

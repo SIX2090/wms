@@ -1,7 +1,7 @@
 # WMS AI 唯一开发台账
 
 <!-- AI_TASK: AI-C01-FIX-LATENCY-20261228-001 -->
-2026-12-28 AI-C01-FIX-LATENCY-20261228-001（验证中，未部署）。承接 AI-C01，关联 BUG-2026-12-28-003。Astra 独立问候和明确的简单咨询由文本模型一次回答。业务问题先理解原话，数量仍从当前账号获准查询的单据实时取得。按品名问当天发了多少，按已完成生产领料分规格和单位统计。操作咨询补充有权读取的内置规程。回归入口 tests/test_ai_response_latency.py、tests/test_ai_issue_by_name.py。
+2026-12-28 AI-C01-FIX-LATENCY-20261228-001（代码和 CI 已验收，未部署）。承接 AI-C01，关联 BUG-2026-12-28-003。Astra 独立问候和明确的简单咨询由文本模型一次回答。业务问题先理解原话，数量仍从当前账号获准查询的单据实时取得。按品名问当天发了多少，按已完成生产领料分规格和单位统计。操作咨询补充有权读取的内置规程。回归入口 tests/test_ai_response_latency.py、tests/test_ai_issue_by_name.py。
 
 <!-- AI_TASK: AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001 -->
 2026-12-28 AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001（代码和 CI 已验收，未部署）。承接 AI-C01。查询时显式指定的物料编码须逐一唯一命中，未知编码、歧义或冲突条件交由人工核对，不按相似品名代查。使用原查询权限及仓库范围。回归入口 tests/test_ai_explicit_material.py。
