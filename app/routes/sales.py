@@ -64,7 +64,7 @@ from services.import_rows import (
 from services.material_lookup import material_selectable_filter
 from services.material_payloads import serialize_material_without_stock
 from services.order_numbering import _order_no_from_row, generate_order_no, generate_sales_order_no
-from services.sales_dispatch import _sales_push_shortages, build_sales_outbound_draft
+from services.sales_dispatch import _sales_draft_result, _sales_push_shortages, build_sales_outbound_draft
 from services.sales_fulfillment import recalculate_sales_order
 from services.sales_report_print import (
     _require_report_warehouse, sales_shipment_status_label, sales_status_label,
@@ -1564,11 +1564,10 @@ def register_sales_routes(app):
             if result == 'completed':
                 db.session.commit()
                 return jsonify({'status': 'error', 'msg': '销售订单已全部发货'}), 400
-            if result == 'created':
-                outbound.location = location.strip()
+            response, description = _sales_draft_result(order, outbound, result, location)
             db.session.commit()
-            log_operation('生成销售出库草稿', f'{order.order_no} -> {outbound.order_no}', 'out_order', outbound.id)
-            return jsonify({'status': 'success', 'id': outbound.id, 'order_no': outbound.order_no, 'url': url_for('out_order_detail', id=outbound.id), 'existing': result == 'existing'})
+            log_operation('生成销售出库草稿', description, 'out_order', response['id'])
+            return jsonify(response)
         except Exception:
             db.session.rollback()
             app.logger.exception('生成销售出库草稿失败')

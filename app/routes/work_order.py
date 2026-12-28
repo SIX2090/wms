@@ -30,8 +30,8 @@ from services.work_order_service import (
     validate_work_order_issue_request,
     work_order_status_label,
 )
-from utils import require_role
 from services.device_quantities import device_quantity_error
+from services.document_result_links import _read_result
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
@@ -51,7 +51,7 @@ from services.stock_primitives import (
     _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
 )
 from services.sales_report_analytics import sales_entry_quantity
-from utils import round_money_product, round_to_2_decimals
+from utils import require_role, round_money_product, round_to_2_decimals
 
 
 class WorkOrderSaveRequest(BaseModel):
@@ -504,7 +504,7 @@ def register_work_order_routes(app):
     def work_order_detail(id):
         from sqlalchemy.orm import joinedload, selectinload
 
-        wo = WorkOrder.query.options(
+        wo = _read_result(WorkOrder.query.options(
             joinedload(WorkOrder.material).joinedload(Material.unit),
             joinedload(WorkOrder.bom),
             joinedload(WorkOrder.source_sales_order),
@@ -516,7 +516,7 @@ def register_work_order_routes(app):
             joinedload(WorkOrder.operator),
             joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.material).joinedload(Material.unit),
             joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
-        ).get_or_404(id)
+        ), id)
 
         bom_nodes = None
         bom_warning = ''

@@ -35,8 +35,9 @@ async function submitBomRequisition(event) {
     try {
         const result = await WMS.api.post('/bom/' + bomId + '/create_requisition', payload);
         if (!result.id) throw new Error('未返回领料草稿编号，请刷新列表确认');
-        window.location.href = '/requisition/' + encodeURIComponent(result.id) +
-            (new URLSearchParams(window.location.search).get('embedded') === '1' ? '?embedded=1' : '');
+        const target = result.redirect_url || '/requisition/' + encodeURIComponent(result.id);
+        const embedded = new URLSearchParams(window.location.search).get('embedded') === '1';
+        window.location.href = target + (embedded ? (target.includes('?') ? '&' : '?') + 'embedded=1' : '');
     } catch (error) {
         showToast(error.message || '生成失败，请稍后重试', 'danger');
     } finally {

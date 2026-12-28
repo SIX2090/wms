@@ -26,9 +26,9 @@ from pydantic import BaseModel, Field
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
+from services.document_result_links import _read_result
 from services.web_document_idempotency import (web_document_idempotent,
                                                web_document_command_idempotent, stage_document_response)
-from utils import require_role
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -54,7 +54,7 @@ from services.stock_primitives import (
 from services.warehouse_validation import validate_inventory_warehouse
 from utils import (
     is_stock_sufficient, normalize_stock_quantity, parse_float_value, round_money_product, round_to_2_decimals,
-    validate_excel_extension, validate_excel_size,
+    require_role, validate_excel_extension, validate_excel_size,
 )
 
 
@@ -151,12 +151,12 @@ def register_requisition_routes(app):
     def requisition_detail(id):
         from flask import g
         from sqlalchemy.orm import joinedload, selectinload
-        requisition = ProductionRequisition.query.options(
+        requisition = _read_result(ProductionRequisition.query.options(
             joinedload(ProductionRequisition.operator),
             joinedload(ProductionRequisition.bom),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.material).joinedload(Material.unit),
             selectinload(ProductionRequisition.items).joinedload(ProductionRequisitionItem.unit)
-        ).get_or_404(id)
+        ), id)
         if getattr(requisition, 'project_bom_revision_id', None) or (
             requisition.status == 'pending' and getattr(requisition, 'work_order_id', None)
         ):

@@ -19,6 +19,8 @@ sys.modules['document_evidence'] = evidence_module
 duplicate = runpy.run_path(str(root/'app/services/document_duplicate.py'))
 ns.update({name: duplicate[name] for name in ('new_document_duplicate_warnings', 'duplicate_warnings_confirmed')})
 ns['url_for']=url_for
+result_links=runpy.run_path(str(root/'app/services/document_result_links.py'))
+ns['_bind_result_links']=result_links['_bind_result_links']
 app.add_url_rule('/synthetic/in_order/<int:id>',endpoint='in_order_detail',view_func=lambda id:'synthetic')
 ns['purchase_in_order_requires_order']=lambda:False
 ns['purchase_receipt_strict_order']=lambda:True

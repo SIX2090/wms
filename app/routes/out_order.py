@@ -47,7 +47,7 @@ from models import (
     OutOrderItem, OutOrderPrintTemplate, SalesOrder, SalesOrderItem, StockTransaction, Supplier,
     Unit, Warehouse, WorkOrder,
 )
-from services.incoming_links import _read_outbound
+from services.incoming_links import _outbound_redirect, _read_outbound
 from services.document_filters import (
     _apply_exact_material_filter, _exact_material_query_value,
     _apply_header_or_item_contract_filters, _apply_out_order_search, _apply_status_date_filters,
@@ -941,7 +941,7 @@ def register_out_order_routes(app):
             if order.status != 'pending':
                 abort(409, f'只有反提交后的草稿{_out_order_title(order.business_type)}可以编辑')
             if _active_outbound_allocations(order).first():
-                return redirect(url_for('out_order_detail', id=order.id, from_push=request.args.get('from_push')))
+                return _outbound_redirect(order)
             _loaded_ids = {m.id for m in materials}
             for _it in (order.items or []):
                 if _it.material and _it.material.id not in _loaded_ids:

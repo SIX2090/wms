@@ -20,7 +20,8 @@ from services.warehouse_validation import validate_inventory_warehouse
 from utils import recalculate_order_total, round_money_product, round_to_2_decimals
 
 
-def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', submitted_qty_by_id=None, *, receipt_date=None):
+def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', submitted_qty_by_id=None, *,
+                                              receipt_date=None, response_out=None):
     from flask import g, has_request_context
     _web_command_receipt = has_request_context() and getattr(g, 'web_document_receipt', None)
     if not purchase_order_to_in_order_enabled():
@@ -112,13 +113,16 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
 
     recalculate_order_total(in_order)
     update_purchase_order_status(order)
-    if _web_command_receipt:
+    if _web_command_receipt or response_out is not None:
         from services.web_document_idempotency import stage_document_response
-        stage_document_response({
+        # 单张采购下推的首次响应与重复请求都必须使用提交前的入库单身份。
+        payload = response_out if response_out is not None else {}
+        payload.update({
             'status': 'success', 'msg': '已生成采购入库草稿，尚未入库，请核对后办理。',
             'id': in_order.id, 'order_no': in_order.order_no,
             'redirect_url': url_for('in_order_detail', id=in_order.id),
         })
+        stage_document_response(payload)
     log_operation('采购单下推采购入库单', f'{order.order_no} -> {in_order.order_no}', 'in_order', in_order.id, commit=False)
     db.session.commit()
     return in_order, None

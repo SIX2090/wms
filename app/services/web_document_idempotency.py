@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from db import db
 from models.core import MobileApiRequest
 from services.document_edit_guard import document_row_revision
+from services.document_result_links import _bind_result_links
 
 
 def web_document_idempotent(view):
@@ -92,6 +93,7 @@ def _document_idempotent(view, *, mobile, command=False):
             targets = _replay_targets(endpoint, saved['response'])
             if targets is not None and (not targets or targets != saved.get('targets')):
                 return jsonify(status='error', msg='无法确认原单据，请返回来源单核对单号、仓库和数量，勿重复办理'), 409
+            _bind_result_links(endpoint, saved['response'], targets)
             return jsonify(saved['response']), existing.status_code
         except OperationalError:
             db.session.rollback()
@@ -227,6 +229,10 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
         payload['revision'] = document_row_revision(stock_family, stock_document)
     pending = getattr(g, 'web_document_receipt', None)
     if pending is None:
+        if getattr(request, 'endpoint', None) and any(key in payload for key in (
+                'redirect_url', 'detail_url', 'edit_url', 'url', 'work_orders', 'child_work_orders', 'created')):
+            endpoint = 'web:' + request.endpoint
+            _bind_result_links(endpoint, payload, _replay_targets(endpoint, payload))
         return
     receipt, fingerprint = pending
     receipt.status_code = 200
@@ -235,6 +241,7 @@ def stage_document_response(payload, *, stock_family=None, stock_document=None):
         targets = _replay_targets(receipt.endpoint, payload)
         if targets is not None:
             saved['targets'] = targets
+            _bind_result_links(receipt.endpoint, payload, targets)
     receipt.response_json = json.dumps(saved, ensure_ascii=False)
 
 

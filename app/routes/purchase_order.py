@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
+from services.document_result_links import _read_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response
 from utils import parse_non_negative_price, require_role
 from utils import round_money_product
@@ -610,13 +611,13 @@ def register_purchase_order_routes(app):
     def purchase_order_edit_page(id):
         from datetime import datetime
         from sqlalchemy.orm import joinedload
-        order = PurchaseOrder.query.options(
+        order = _read_result(PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
-        ).get_or_404(id)
+        ), id)
         if order.status != 'pending':
             flash('只有未入库的采购单可以编辑。', 'warning')
-            return redirect(url_for('purchase_order_detail', id=id))
+            return redirect(url_for('purchase_order_detail', id=id, from_result=request.args.get('from_result')))
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc(), Material.id.asc()).limit(500).all()
         _loaded_ids = {m.id for m in materials}
         _need_ids = {it.material_id for it in (order.items or []) if it.material_id and it.material_id not in _loaded_ids}
@@ -929,11 +930,11 @@ def register_purchase_order_routes(app):
         if request.args.get('mode') == 'edit':
             return app.view_functions['purchase_order_edit_page'](id)
         from sqlalchemy.orm import joinedload
-        order = PurchaseOrder.query.options(
+        order = _read_result(PurchaseOrder.query.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.purchase_request),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material).joinedload(Material.unit),
-        ).get_or_404(id)
+        ), id)
         item_ids = [item.id for item in order.items]
         related_query = InOrder.query.options(
             joinedload(InOrder.items),
@@ -1369,21 +1370,17 @@ def register_purchase_order_routes(app):
                 submitted_qty_by_id = _aggregate_submitted_qty_by_item_id(submitted_items, keep_single=True)
                 if not submitted_qty_by_id:
                     return api_error('请选择要下推入库的采购明细')
-            in_order, error = _create_in_order_from_purchase_order_core(
+            response = {}
+            _, error = _create_in_order_from_purchase_order_core(
                 order,
                 warehouse=warehouse,
                 remark=remark,
                 submitted_qty_by_id=submitted_qty_by_id,
+                response_out=response,
             )
             if error:
                 return api_error(error)
-            return jsonify({
-                'status': 'success',
-                'msg': '已生成采购入库草稿，尚未入库，请核对后办理。',
-                'id': in_order.id,
-                'order_no': in_order.order_no,
-                'redirect_url': url_for('in_order_detail', id=in_order.id)
-            })
+            return jsonify(response)
         except Exception as e:
             db.session.rollback()
             app.logger.error(f'采购单下推入库单失败: {e}')

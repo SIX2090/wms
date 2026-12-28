@@ -40,9 +40,12 @@ before loading dependencies. It is not the complete WMS application/HTTP middlew
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from flask import jsonify
+# The BOM command builds this registered detail URL. The route itself is exercised by the Flask client.
+app.add_url_rule('/requisition/<int:id>', endpoint='requisition_detail', build_only=True)
 extract('app/services/incoming_links.py', '_in_order_push_source_type')
 extract('app/services/incoming_links.py', 'verified_push_target')
 extract('app/services/incoming_links.py', '_outbound_fingerprint')
+extract('app/services/incoming_links.py', '_outbound_endpoint')
 extract('app/services/incoming_links.py', '_outbound_open_url')
 import hashlib
 ns['hashlib'] = hashlib

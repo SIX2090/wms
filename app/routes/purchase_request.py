@@ -32,13 +32,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from db import db
 from services.import_validation import InactiveMaterialImportError
+from services.document_result_links import _read_result
 from services.web_document_idempotency import (
     stage_document_response,
     web_document_command_idempotent,
     web_document_idempotent,
 )
-from utils import parse_non_negative_price, require_role
-from utils import round_money_product
+from utils import parse_non_negative_price, require_role, round_money_product
 
 from core.audit import log_operation
 from core.responses import api_error
@@ -213,7 +213,7 @@ def register_purchase_request_routes(app):
     def purchase_request_detail(id):
         if request.args.get('mode') == 'edit':
             return app.view_functions['purchase_request_edit_page'](id)
-        request_order = PurchaseRequest.query.get_or_404(id)
+        request_order = _read_result(PurchaseRequest.query, id)
         valid_items = [item for item in request_order.items if purchase_request_item_has_material(item)]
         related_purchase_orders = PurchaseOrder.query.filter_by(purchase_request_id=request_order.id).order_by(PurchaseOrder.id.asc()).all()
         item_execution = build_purchase_request_execution(valid_items, request_order)
@@ -367,14 +367,14 @@ def register_purchase_request_routes(app):
                 if existing_orders:
                     existing = existing_orders[0]
                     response_payload = {
-                        'status': 'success',
-                        'msg': '该采购申请已全部下推',
+                        'status': 'success', 'msg': '该采购申请已全部下推',
                         'id': existing.id,
                         'order_no': existing.order_no,
                         'ids': [order.id for order in existing_orders],
                         'order_nos': [order.order_no for order in existing_orders],
                         'redirect_url': url_for('purchase_order_detail', id=existing.id)
                     }
+                    stage_document_response(response_payload)
                     db.session.rollback()
                     return jsonify(response_payload)
                 db.session.rollback()
@@ -537,14 +537,14 @@ def register_purchase_request_routes(app):
     def purchase_request_edit_page(id):
         from datetime import date
         from sqlalchemy.orm import joinedload
-        request_order = PurchaseRequest.query.options(
+        request_order = _read_result(PurchaseRequest.query.options(
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.material).joinedload(Material.unit),
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.unit),
             joinedload(PurchaseRequest.items).joinedload(PurchaseRequestItem.supplier),
-        ).get_or_404(id)
+        ), id)
         if request_order.status != 'pending':
             flash('只有待审批的采购申请单可以编辑。', 'warning')
-            return redirect(url_for('purchase_request_detail', id=id))
+            return redirect(url_for('purchase_request_detail', id=id, from_result=request.args.get('from_result')))
         materials = Material.query.options(joinedload(Material.unit)).order_by(Material.code.asc()).limit(500).all()
         _loaded_ids = {m.id for m in materials}
         _need_ids = {it.material_id for it in (request_order.items or []) if it.material_id and it.material_id not in _loaded_ids}

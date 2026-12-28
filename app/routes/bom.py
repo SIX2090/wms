@@ -23,7 +23,7 @@ import math
 from zipfile import BadZipFile
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
-from flask import g, jsonify, render_template, request, send_file
+from flask import g, jsonify, render_template, request, send_file, url_for
 from flask_login import login_required
 from decimal import Decimal
 from db import db
@@ -1205,8 +1205,7 @@ def register_bom_routes(app):
         requisition = ProductionRequisition(
             req_no=req_no,
             bom_id=bom_id,
-            warehouse=warehouse.name,
-            location=location,
+            warehouse=warehouse.name, location=location,
             production_order=str(data.get('production_order') or '').strip()[:50],
             purpose=str(data.get('purpose') or '').strip()[:200],
             picker=str(data.get('picker') or '').strip()[:50],
@@ -1227,7 +1226,8 @@ def register_bom_routes(app):
                 db.session.add(ProductionRequisitionItem(
                     requisition_id=requisition.id, material_id=item['material'].id,
                     quantity=qty, unit_id=item['unit_id']))
-            response_payload = {'status': 'success', 'id': requisition.id}
+            response_payload = {'status': 'success', 'id': requisition.id,
+                                'redirect_url': url_for('requisition_detail', id=requisition.id)}
             stage_document_response(response_payload)
             db.session.commit()
         except Exception as e:

@@ -312,6 +312,14 @@ async function runCase(setsValue, orderValue, expectedData) {
   await ctx.submitBomRequisition({ preventDefault: () => {} });
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ url: '/bom/12/create_requisition', data: expectedData }]);
   assert.equal(ctx.window.location.href, '/requisition/99');
+
+  const link = '/requisition/99?from_result=checked';
+  ctx.WMS.api.post = async () => ({id:99, redirect_url:link});
+  await ctx.submitBomRequisition({ preventDefault: () => {} });
+  assert.equal(ctx.window.location.href, link);
+  ctx.window.location.search = '?embedded=1';
+  await ctx.submitBomRequisition({ preventDefault: () => {} });
+  assert.equal(ctx.window.location.href, link + '&embedded=1');
 }
 
 (async () => {

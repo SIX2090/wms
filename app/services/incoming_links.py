@@ -3,10 +3,11 @@
 import hashlib
 import json
 
-from flask import Response, abort, jsonify, request, url_for
+from flask import redirect, request, url_for
 
 from db import db
 from models import AfterSaleOutOrder, DocumentPushLine, OutOrder
+from services.document_result_links import _read_result, _stale_result
 from services.in_order_completion import _active_in_order_push_lines
 from utils import normalize_stock_quantity
 
@@ -51,28 +52,32 @@ def _outbound_fingerprint(order, links=None):
     return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
 
 
+def _outbound_endpoint(order):
+    return 'after_sale_out_detail' if isinstance(order, AfterSaleOutOrder) else 'out_order_detail'
+
+
+def _outbound_redirect(order):
+    """编辑页转到查看页时保留刚核验过的链接标记。"""
+    return redirect(url_for(_outbound_endpoint(order), id=order.id, from_push=request.args.get('from_push'),
+                            from_result=request.args.get('from_result')))
+
+
 def _outbound_open_url(order, links=None):
     """Build the actual navigation URL while the creator still holds the transaction."""
-    endpoint = 'after_sale_out_detail' if isinstance(order, AfterSaleOutOrder) else 'out_order_detail'
-    return url_for(endpoint, id=order.id, from_push=_outbound_fingerprint(order, links) or 'unverified')
+    return url_for(_outbound_endpoint(order), id=order.id, from_push=_outbound_fingerprint(order, links) or 'unverified')
 
 
 def _read_outbound(query, order_id):
     """Check the object being rendered. List navigation and manual lookup keep their URLs."""
     refs = request.args.getlist('from_push')
     if not refs:
-        return query.get_or_404(order_id)
+        return _read_result(query, order_id)
+    if 'from_result' in request.args:
+        _stale_result()
     order = query.get(order_id)
     if order is not None and refs == [_outbound_fingerprint(order)]:
         return order
-    message = '原单据已删除或关联已变化，请从来源单核对下推记录。未办理任何单据。'
-    if request.headers.get('X-WMS-Sheet'):
-        response = jsonify(status='error', msg=message)
-    else:
-        response = Response(message, content_type='text/plain; charset=utf-8')
-    response.status_code = 409
-    response.cache_control.no_store = True
-    abort(response)
+    _stale_result()
 
 
 def _push_target_url(target_type, target_id):

@@ -13,6 +13,7 @@ from services.document_detail import (
     _sales_returned_quantity_by_source_item, find_pending_sales_outbound_by_source_line,
 )
 from services.document_line_values import resolve_item_contract
+from services.incoming_links import _outbound_open_url
 from services.order_numbering import generate_order_no
 from services.sales_fulfillment import recalculate_sales_order
 from utils import format_quantity, recalculate_order_total, round_money_product, STOCK_COMPARE_EPSILON
@@ -351,6 +352,17 @@ def build_sales_outbound_draft(order, selected_qty_by_item_id=None):
     order.shipment_order_no = outbound.order_no
     recalculate_sales_order(order, recalculate_amounts=False)
     return outbound, 'created'
+
+
+def _sales_draft_result(order, outbound, result, location):
+    """只给新草稿设置库位，在调用方提交前保存返回信息和操作记录所需的单号。"""
+    if result == 'created':
+        outbound.location = location.strip()
+    response = {
+        'status': 'success', 'id': outbound.id, 'order_no': outbound.order_no,
+        'url': _outbound_open_url(outbound), 'existing': result == 'existing',
+    }
+    return response, f'{order.order_no} -> {outbound.order_no}'
 
 
 def _sales_push_shortages(warehouse, qty_by_material_id, *, order_id, dispatch=None):

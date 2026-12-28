@@ -266,3 +266,47 @@ def test_bom_alternate_unit_is_rejected_without_replacing_material_unit(bom_case
     assert db.session.get(Material, ids['material']).unit_id == ids['unit']
     html = client.get(f"/bom/{ids['bom']}").get_data(as_text=True)
     assert '箱' in html or '\\u7bb1' in html
+
+@pytest.mark.parametrize('keyed', [False, True])
+def test_deleted_bom_requisition_result_does_not_open_next_draft(bom_case, keyed):
+    """A retained URL from the first confirmation must not resolve to somebody else's draft."""
+    from models import StockTransaction
+
+    client, ids = bom_case
+    wh = warehouse()
+    alternate = warehouse('W-B', False)
+    path = f"/bom/{ids['bom']}/create_requisition"
+
+    def create(which, count, tag):
+        return client.post(path, json={'warehouse_id': which, 'sets': count, 'purpose': tag},
+                           headers={'X-Idempotency-Key': tag} if keyed else {})
+
+    original = create(wh, 2, 'BOM-FIRST')
+    assert original.status_code == 200
+    doc_id = original.json['id']
+    bare = f"/requisition/{doc_id}"
+    link = original.json.get('redirect_url') or bare
+    db.session.remove()
+    first = db.session.get(ProductionRequisition, doc_id)
+    assert first.items[0].quantity == 4 and first.warehouse == 'W-A'
+    assert 'BOM-FIRST' in client.get(link).text
+    if keyed:
+        assert create(wh, 2, 'BOM-FIRST').json == original.json
+    assert document_post(client, bare + '/delete').status_code == 200
+    missing = client.get(link)
+    second = create(alternate, 4, 'BOM-SECOND')
+    assert second.status_code == 200 and second.json['id'] == doc_id
+    if keyed:
+        assert create(wh, 2, 'BOM-FIRST').status_code == 409
+    current = client.get(second.json.get('redirect_url') or bare)
+    stale = client.get(link)
+    db.session.remove()
+    draft = ProductionRequisition.query.one()
+    assert draft.status == 'pending' and draft.warehouse == 'W-B' and draft.items[0].quantity == 8
+    assert 'BOM-SECOND' in current.text and current.status_code == 200
+    assert not StockTransaction.query.filter_by(reference_type='requisition', reference_id=doc_id).count()
+    assert db.session.get(Material, ids['material']).stock == 10
+    assert stale.status_code == 409 and 'BOM-SECOND' not in stale.text, (
+        stale.status_code, 'BOM-SECOND' in stale.text, draft.warehouse, draft.items[0].quantity)
+    assert '来源单' in stale.text and stale.cache_control.no_store and missing.status_code == 409
+    assert 'BOM-SECOND' in client.get(bare).text

@@ -13,6 +13,7 @@ from models.documents import DocumentPushLine, InOrder, InOrderItem, OutOrder, O
 from models.documents import SalesEquipment
 from services.document_stock_audit import stage_order_audit
 from services.sales_equipment import save_sales_equipment, shipment_device_counts, stamp_device_on_outbound
+from services.incoming_links import _outbound_open_url
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 
 from services.document_detail import (
@@ -180,9 +181,9 @@ def register_sales_equipment_routes(app):
         pending = find_pending_sales_outbound_by_source_line(order)
         if pending and (pending.source_sales_order_id != order.id
                         or not all(row.sales_equipment_id for row in pending.items)):
+            original_url = _outbound_open_url(pending)
             db.session.rollback()
-            return _error('本订单已有普通或跨单出库草稿，请先处理原草稿',
-                          409, url=url_for('out_order_detail', id=pending.id))
+            return _error('本订单已有普通或跨单出库草稿，请先处理原草稿', 409, url=original_url)
         if pending:
             pending, locked = _acquire_order_write_lock(OutOrder, pending.id, 'pending')
             order = db.session.get(SalesOrder, id, populate_existing=True)

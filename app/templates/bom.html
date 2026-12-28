@@ -196,7 +196,7 @@ async function performBomAction(button) {
   button.disabled = true;
   try {
     const result = await WMS.api.post('/bom/' + encodeURIComponent(button.dataset.id) + '/' + action, {});
-    if (action === 'create_requisition') window.location.href = '/requisition/' + result.id;
+    if (action === 'create_requisition') window.location.href = result.redirect_url || '/requisition/' + encodeURIComponent(result.id);
     else window.location.reload();
   } catch (error) { showToast(error.message || '操作失败，请稍后重试', 'danger'); }
   finally { button.disabled = false; }
@@ -345,7 +345,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
         const res = await WMS.api.post('/bom/' + encodeURIComponent(currentKittingBom.id) + '/create_requisition', payload);
         if (!res.id) throw new Error('未返回领料草稿编号');
         redirected = true;
-        window.location.href = '/requisition/' + encodeURIComponent(res.id);
+        window.location.href = res.redirect_url || '/requisition/' + encodeURIComponent(res.id);
       } catch (error) {
         showToast(error.message || '生成领料草稿失败', 'danger');
       } finally {

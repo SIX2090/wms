@@ -34,10 +34,10 @@ from services.subcontract_completion import (
 from services.import_validation import InactiveMaterialImportError
 from services.subcontract_header import resolve_subcontract_supplier
 from services.subcontract_receipts import refresh_subcontract_receipts, subcontract_receipt_balances
+from services.document_result_links import _read_result
 from services.web_document_idempotency import (web_document_idempotent,
                                                    web_document_command_idempotent, stage_document_response)
-from utils import require_role
-from utils import round_money_product
+from utils import require_role, round_money_product
 
 from core.audit import get_request_ip, log_operation
 from core.responses import api_error
@@ -409,7 +409,7 @@ def register_subcontract_routes(app):
         from sqlalchemy.orm import joinedload, selectinload
         # F2.16：详情页预加载，消除 order.items / issue_orders / receive_orders
         # 三重懒加载 N+1（对齐同文件 print_subcontract 的 .options 写法）。
-        order = SubcontractOrder.query.options(
+        order = _read_result(SubcontractOrder.query.options(
             joinedload(SubcontractOrder.supplier),
             joinedload(SubcontractOrder.operator),
             selectinload(SubcontractOrder.items).joinedload(SubcontractItem.material).joinedload(Material.unit),
@@ -418,7 +418,7 @@ def register_subcontract_routes(app):
             selectinload(SubcontractOrder.issue_orders).joinedload(SubcontractIssue.items).joinedload(SubcontractIssueItem.material).joinedload(Material.unit),
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.operator),
             selectinload(SubcontractOrder.receive_orders).joinedload(SubcontractReceive.items).joinedload(SubcontractReceiveItem.material).joinedload(Material.unit),
-        ).get_or_404(id)
+        ), id)
         materials = Material.query.filter(material_selectable_filter()).options(joinedload(Material.unit)).order_by(Material.code.asc()).all()
         units = Unit.query.all()
         suppliers = Supplier.query.order_by(Supplier.name.asc()).all()
@@ -2075,7 +2075,7 @@ def register_subcontract_routes(app):
     @login_required
     def subcontract_issue_detail_fragment(id):
         from markupsafe import escape as html_escape
-        issue = SubcontractIssue.query.get_or_404(id)
+        issue = _read_result(SubcontractIssue.query, id)
         if (request.args.get('full') == '1' or request.headers.get('X-WMS-Sheet') or
                 (request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') and
                  request.headers.get('X-Requested-With') != 'XMLHttpRequest')):

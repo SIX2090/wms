@@ -1,6 +1,6 @@
 """Guard against redirecting to a different document after a physical draft deletion."""
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from models import SalesQuotation, InventoryCheck
@@ -87,6 +87,10 @@ def test_replay_after_delete(purchase_race, route):
     w.db.session.remove()
     first = post(url, body(4), 'old')
     assert post(url, body(4), 'old') == first
+    delayed = first.get('open_url') or first['redirect_url']
+    with w.app.app_context():
+        original = c.get(delayed, follow_redirects=True)
+    assert original.status_code == 200 and first['order_no'] in original.text
     if route == 'work':
         from services.work_order_sync import work_order_finished_receipt_remaining
         order = w.db.session.get(w.WorkOrder, wo)
@@ -111,6 +115,97 @@ def test_replay_after_delete(purchase_race, route):
     assert post(url, body(7), 'new') == second
     assert model.query.count() == 1
     assert ledger(fg, a, b, 12, 7) == [12]
+    with w.app.app_context():
+        stale = c.get(delayed, follow_redirects=True)
+        current = c.get(second.get('open_url') or second['redirect_url'], follow_redirects=True)
+    assert current.status_code == 200 and second['order_no'] in current.text
+    displayed_other = second['order_no'] in stale.text
+    assert not displayed_other, (route, first['order_no'], second['order_no'], stale.status_code)
+    assert stale.status_code == 409 and '来源单' in stale.text and stale.cache_control.no_store
+    assert ledger(fg, a, b, 12, 7) == [12]
+
+
+@pytest.mark.parametrize('selection', [False, True])
+@pytest.mark.parametrize('keyed', [False, True])
+def test_delayed_purchase_receipt_link(purchase_race, selection, keyed):
+    from tests.document_revision_client import document_post
+
+    users, warehouse, source, lines = purchase_race
+    buyer, receiver = map(actor, users)
+    path = '/purchase_order/create_in_order_from_selection' if selection else f'/purchase_order/{source}/create_in_order'
+
+    def push(client, qty, key):
+        field = 'purchase_order_item_id' if selection else 'item_id'
+        body = {'warehouse_id': warehouse, 'items': [{field: lines[0], 'quantity': qty}]}
+        with w.app.app_context():
+            return client.post(path, json=body, headers={'X-Idempotency-Key': key} if keyed else {})
+
+    old = push(buyer, 2, 'first')
+    assert old.status_code == 200 and old.json['status'] == 'success', old.json
+    delayed = old.json['redirect_url']
+    if keyed:
+        assert push(buyer, 2, 'first').json == old.json
+    with w.app.app_context():
+        page = buyer.get(delayed, follow_redirects=True)
+        assert page.status_code == 200 and old.json['order_no'] in page.text
+    with w.app.app_context():
+        result = document_post(receiver, f"/in_order/{old.json['id']}/delete")
+        assert result.status_code == 200 and result.json['status'] == 'success', result.json
+    new = push(receiver, 3, 'next')
+    assert new.status_code == 200 and new.json['id'] == old.json['id']
+    assert old.json['order_no'] != new.json['order_no']
+    if keyed:
+        assert push(buyer, 2, 'first').status_code == 409
+    with w.app.app_context():
+        ok = receiver.get(new.json['redirect_url'], follow_redirects=True)
+        assert ok.status_code == 200 and new.json['order_no'] in ok.text
+    with w.app.app_context():
+        stale = buyer.get(delayed, follow_redirects=True)
+        conflict = buyer.get(delayed, headers={'X-WMS-Sheet': 'a' * 32}, follow_redirects=True)
+    w.db.session.remove()
+    assert w.db.session.get(w.PurchaseOrderItem, lines[0]).received_quantity == 3
+    assert w.InOrder.query.one().items[0].quantity == 3 and w.StockTransaction.query.count() == 0
+    displayed_other = new.json['order_no'] in stale.text
+    assert not displayed_other, (old.json['order_no'], new.json['order_no'], stale.status_code)
+    assert stale.status_code == 409 and stale.cache_control.no_store and '来源单' in stale.text
+    assert conflict.status_code == 409 and conflict.is_json and conflict.json['msg'] == stale.text
+
+
+def test_delayed_manual_sale_push_uses_original_draft(purchase_race):
+    from tests.test_document_edit_conflicts import revision
+
+    _, warehouse, _, _ = purchase_race
+    uid, contract, customer, _, finished, other = prepare(warehouse)
+    client = actor(uid)
+    with w.app.app_context():
+        sid = _post(client, '/sales/add', dict(customer_id=customer, contract_id=contract,
+                    warehouse_id=warehouse, items=[dict(code='FIN', quantity=10, price=100)]), 'add')['id']
+        _post(client, f'/sales/{sid}/confirm', {}, 'confirm')
+        line_id = w.db.session.get(w.SalesOrder, sid).items[0].id
+
+    def push(qty):
+        path = f'/sales/{sid}'
+        with w.app.app_context():
+            result = client.post(path + '/create_outbound', json={'items': [{'item_id': line_id, 'quantity': qty}]},
+                                 headers={'X-WMS-Document-Revision': revision(client, path)})
+        assert result.status_code == 200 and result.json['status'] == 'success', result.json
+        return result.json
+
+    first = push(4)
+    with w.app.app_context():
+        assert first['order_no'] in client.get(first['url']).text
+        _post(client, f"/out_order/{first['id']}/delete", {}, 'delete')
+    other_draft = push(7)
+    assert first['id'] == other_draft['id'] and first['order_no'] != other_draft['order_no']
+    with w.app.app_context():
+        old_page = client.get(first['url'], follow_redirects=True)
+        new_page = client.get(other_draft['url'], follow_redirects=True)
+    assert new_page.status_code == 200 and other_draft['order_no'] in new_page.text
+    assert old_page.status_code == 409 and other_draft['order_no'] not in old_page.text
+    assert '来源单' in old_page.text and old_page.cache_control.no_store
+    w.db.session.remove()
+    assert w.OutOrder.query.one().items[0].quantity == 7
+    assert ledger(finished, warehouse, other, 12, 7) == [12]
 
 
 def run(c, path, body, key):
@@ -122,6 +217,37 @@ def good(c, path, body, key):
     res = run(c, path, body, key)
     assert res.status_code == 200 and res.json['status'] == 'success', (path, res.status_code, res.json)
     return res.json
+
+
+def test_unmarked_receipt_with_verified_identity_keeps_original_target(purchase_race):
+    """A validated pre-upgrade receipt must not hand out a bare reusable id on retry."""
+    users, warehouse, source, lines = purchase_race
+    buyer, receiver = map(actor, users)
+    url = f'/purchase_order/{source}/create_in_order'
+    body = {'warehouse_id': warehouse, 'items': [{'item_id': lines[0], 'quantity': 2}]}
+    first = good(buyer, url, body, 'before-upgrade')
+    with w.app.app_context():
+        rec = MobileApiRequest.query.filter_by(user_id=users[0], request_key='before-upgrade').one()
+        raw = json.loads(rec.response_json)
+        assert raw['targets'][0][1:3] == [first['id'], first['order_no']]
+        bare = f"/in_order/{first['id']}"
+        raw['response']['redirect_url'] = bare
+        original = rec.response_json = json.dumps(raw)
+        w.db.session.commit()
+    after = good(buyer, url, body, 'before-upgrade')
+    with w.app.app_context():
+        assert MobileApiRequest.query.filter_by(request_key='before-upgrade').one().response_json == original
+        assert first['order_no'] in receiver.get(after['redirect_url']).text
+        order = w.db.session.get(w.InOrder, first['id'])
+        # Same database id and printed number. Only the creation time can distinguish them.
+        order.created_at += timedelta(microseconds=1)
+        w.db.session.commit()
+        reply = receiver.get(after['redirect_url'])
+        assert reply.status_code == 409 and first['order_no'] not in reply.text
+        assert '来源单' in reply.text and reply.cache_control.no_store
+        assert receiver.get(bare).status_code == 200
+        assert w.InOrder.query.count() == 1 and w.StockTransaction.query.count() == 0
+    assert run(buyer, url, body, 'before-upgrade').status_code == 409
 
 
 def test_quote_conversion_does_not_invalidate_original_quote(purchase_race):

@@ -28,10 +28,10 @@ from flask_login import current_user, login_required
 from db import db
 from services.document_detail import document_list_return
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
+from services.document_result_links import _read_result
 from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, stage_saved_inbound_response
-from utils import format_quantity, print_token_or_login_required, require_role
-from utils import round_money_product
+from utils import format_quantity, print_token_or_login_required, require_role, round_money_product
 from services.document_line_values import stock_edit_amounts, stock_edit_quantity
 
 from core.audit import get_request_ip, log_operation
@@ -977,7 +977,7 @@ def register_in_order_routes(
             return app.view_functions['in_order_add_page'](editing_id=id)
         from datetime import date
         from sqlalchemy.orm import joinedload
-        order = InOrder.query.options(
+        order = _read_result(InOrder.query.options(
             joinedload(InOrder.supplier),
             joinedload(InOrder.customer),
             joinedload(InOrder.operator),
@@ -986,7 +986,7 @@ def register_in_order_routes(
             joinedload(InOrder.source_purchase_order).joinedload(PurchaseOrder.supplier),
             joinedload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit),
             joinedload(InOrder.items).joinedload(InOrderItem.source_purchase_order_item).joinedload(PurchaseOrderItem.purchase_order),
-        ).get_or_404(id)
+        ), id)
         purchase_order_execution = _receipt_execution(order)
         return_shipment_lines = {}
         if order.business_type == '销售退货入库':
@@ -1491,9 +1491,9 @@ def register_in_order_routes(
         order_id = editing_id if editing_id is not None else request.args.get('order_id', type=int)
         order = None
         if order_id:
-            order = InOrder.query.options(
+            order = _read_result(InOrder.query.options(
                 joinedload(InOrder.items).joinedload(InOrderItem.material).joinedload(Material.unit)
-            ).get_or_404(order_id)
+            ), order_id)
             if order.status != 'pending':
                 abort(409, '只有反提交后的草稿入库单可以编辑')
 
