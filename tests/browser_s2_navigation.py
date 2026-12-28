@@ -119,9 +119,21 @@ def test_blank_warehouse_navigation(engineering_case, record_property):
 def test_new_warehouse_draft_scope(engineering_case, record_property):
     """同一预选逻辑的其他表单。按入口验证预填不可冒充编辑。"""
     client, keys = engineering_case
-    *_, second = _masters(keys)
+    _, materials, _, _, second = _masters(keys)
+    cid, customer, first, _ = keys
+    _post(client, '/opening_stock/save', dict(warehouse_id=first, date=str(date.today()), items=[
+        dict(material_id=materials['A'], warehouse_id=first, quantity=10, price=1)]), 'return-opening')
+    sale = _post(client, '/sales/add', dict(customer_id=customer, contract_id=cid, warehouse_id=first,
+                 items=[dict(code='S2-A', quantity=2, price=2)]), 'return-sale')['id']
+    _post(client, f'/sales/{sale}/confirm', {}, 'return-confirm')
+    with w.app.app_context():
+        line = w.SalesOrderItem.query.one().id
+    shipment = _post(client, '/sales/create_outbound_from_selection', dict(items=[
+        dict(sales_order_item_id=line, quantity=2)]), 'return-out')['id']
+    _post(client, f'/out_order/{shipment}/complete', {}, 'return-complete')
+    before = _snapshot()
     routes = ('/in_order/add?type=product', '/out_order/add?type=purchase_return',
-              '/sales/returns/new', '/after_sale_out/add', '/sales/add', '/work_order/add',
+              f'/sales/returns/new?shipment_id={shipment}', '/after_sale_out/add', '/sales/add', '/work_order/add',
               '/transfer/add', '/adjustment/add', '/check/add', '/requisition/add',
               '/subcontract_issue?mode=new', '/subcontract_receive?mode=new')
     server = make_server('127.0.0.1', 0, w.app)
@@ -159,6 +171,7 @@ def test_new_warehouse_draft_scope(engineering_case, record_property):
         server.shutdown()
         thread.join()
         server.server_close()
+    assert before == _snapshot()
     assert not failures, failures
 
 
