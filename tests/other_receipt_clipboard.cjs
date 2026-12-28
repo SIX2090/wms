@@ -6,7 +6,9 @@ module.exports = async function otherReceipt(browser, repo, server, login, captu
     const fixture = await server(repo, 'other-clipboard');
     const failures = [];
     try {
-        for (const n of [1000, 1001, 5000, 5001]) {
+        for (const count of [1000, 1001, 5000, 5001, '5000-header']) {
+            const header = count === '5000-header';
+            const n = header ? 5000 : count;
             const context = await browser.newContext({viewport: {width: 1920, height: 1080}});
             try {
                 await context.route('**/*', r => r.request().url().startsWith(fixture.origin + '/') ?
@@ -18,8 +20,9 @@ module.exports = async function otherReceipt(browser, repo, server, login, captu
                 assert.equal(await page.locator('[name=business_type]').first().inputValue(), '其他入库');
                 const cell = page.locator('#materialTableBody .material-code:visible').first();
                 await cell.click();
-                await page.evaluate(count => navigator.clipboard.writeText(
-                    Array.from({length: count}, (_, i) => 'SYN-M\t' + (i % 9 + 1)).join('\n')), n);
+                await page.evaluate(({count, header}) => navigator.clipboard.writeText(
+                    (header ? '物料编码\t数量\n' : '') +
+                    Array.from({length: count}, (_, i) => 'SYN-M\t' + (i % 9 + 1)).join('\n')), {count:n, header});
                 const start = Date.now();
                 await page.keyboard.press('Control+v');
                 await page.waitForFunction(() => document.querySelectorAll('#materialTableBody tr').length > 500 ||
@@ -33,8 +36,8 @@ module.exports = async function otherReceipt(browser, repo, server, login, captu
                         mismatch: values.filter(([code, qty], i) => code !== 'SYN-M' || Number(qty) !== i % 9 + 1).length,
                         notice: document.body.innerText.split('\n').filter(s => /粘贴/.test(s)).slice(-2)};
                 });
-                console.log('PASTE', n, Date.now() - start, JSON.stringify(data));
-                await capture(page, 'other-' + n);
+                console.log('PASTE', count, Date.now() - start, JSON.stringify(data));
+                await capture(page, 'other-' + count);
                 if (data.rows !== (n > 5000 ? 0 : n) || data.mismatch ||
                     (n > 5000 && !data.notice.join('').includes('5000'))) failures.push([n, data]);
             } finally {

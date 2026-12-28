@@ -36,7 +36,13 @@ module.exports = async function scanContinuity(browser, repo, server, login, cap
             await page.locator('[data-mobile-tab=home]').click();
             await page.locator('[data-scan-tab=' + mode + ']').click();
             await warehouse.waitFor();
-            return warehouse.inputValue();
+            // The select precedes the scanner script. Record both parse-time and initialized values.
+            const early = await warehouse.evaluate(el => [document.readyState, el.value]);
+            await page.waitForLoadState('domcontentloaded');
+            const ready = await warehouse.inputValue();
+            console.log('WAREHOUSE_READY', mode, JSON.stringify({early, ready}));
+            if (early[0] !== 'loading') assert.equal(early[1], ready);
+            return ready;
         };
         for (const [width, height] of [[320,740],[375,740],[414,740],[360,800],[390,844],[430,932],[768,1024]]) {
             await page.setViewportSize({width, height});
