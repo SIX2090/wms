@@ -161,7 +161,10 @@ def source(tmp_path):
     book.active.append(['{item.material.code}', '{item.quantity}'])
     book.save(root / template)
     book.close()
+    require_isolated_test_runtime()
     with app.app_context():
+        assert app.testing and app.config['SQLALCHEMY_DATABASE_URI'] == 'sqlite:///:memory:'
+        assert str(db.engine.url) == 'sqlite:///:memory:'
         db.session.remove()
         db.drop_all()
         db.create_all()
@@ -263,6 +266,30 @@ def test_joint_recovery_rejects_invalid_sets(source, tmp_path, monkeypatch):
 
 
 def _read_restored_documents(w, target):
+    """Keep the restored copy separate from the fixture and its SQLite temp schema."""
+    from sqlalchemy import create_engine
+
+    require_isolated_test_runtime()
+    db = w.db
+    assert w.app.testing and w.app.config['SQLALCHEMY_DATABASE_URI'] == 'sqlite:///:memory:'
+    with w.app.app_context():
+        assert str(db.engine.url) == 'sqlite:///:memory:'
+        db.session.remove()
+        engines = db.engines
+
+    reader = create_engine('sqlite:///:memory:')
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setitem(engines, None, reader)
+            # Flask's test client can reuse an outer app context. Close its
+            # scoped session while the temporary reader is still alive.
+            with w.app.app_context():
+                _read_and_check_documents(w, target)
+    finally:
+        reader.dispose()
+
+
+def _read_and_check_documents(w, target):
     """Use the recovered files with an isolated in-memory DB. Never start a server or printer."""
     from document_evidence import DocumentEvidence
     from models import ExcelPrintTemplate
@@ -346,6 +373,42 @@ def test_joint_recovery_document_readback(source, tmp_path, record_property):
     assert _inventory(target) == before
     record_property('readback_seconds', monotonic() - start)
     record_property('batch', manifest['batch'])
+
+
+def test_readback_preserves_existing_memory_connection(source, tmp_path):
+    """A preceding test can initialize SQLite temp. The recovered DB must start clean."""
+    from sqlalchemy import create_engine
+    import app as w
+
+    require_isolated_test_runtime()
+    db = w.db
+    with w.app.app_context():
+        assert w.app.testing and str(db.engine.url) == 'sqlite:///:memory:'
+        db.session.remove()
+        original = db.engine
+        prior = create_engine('sqlite:///:memory:')
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setitem(db.engines, None, prior)
+                with prior.begin() as handle:
+                    handle.exec_driver_sql('CREATE TABLE readback_guard (value INTEGER)')
+                    handle.exec_driver_sql('INSERT INTO readback_guard VALUES (42)')
+                    handle.exec_driver_sql('CREATE TEMP TABLE prior_work (value INTEGER)')
+                    handle.exec_driver_sql('INSERT INTO prior_work VALUES (17)')
+                bundle, target = tmp_path / 'transport', tmp_path / 'restored'
+                checksum = _capture(source, bundle, {'AUTO_BACKUP_ENABLED': False})
+                _recover(bundle, checksum, target, credentials_ready=True)
+                before = _inventory(target)
+                _read_restored_documents(w, target)
+                assert _inventory(target) == before
+                assert db.engine is prior
+                with prior.connect() as handle:
+                    assert handle.exec_driver_sql('SELECT value FROM readback_guard').scalar_one() == 42
+                    assert handle.exec_driver_sql('SELECT value FROM prior_work').scalar_one() == 17
+            assert db.engine is original
+        finally:
+            db.session.remove()
+            prior.dispose()
 
 
 if __name__ == '__main__':
