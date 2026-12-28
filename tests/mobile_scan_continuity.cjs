@@ -102,7 +102,7 @@ module.exports = async function scanContinuity(browser, repo, server, login, cap
         assert.deepEqual(errors, []);
         assert.deepEqual(writes, []);
         await page.locator('[data-mobile-tab=me]').click();
-        await page.getByText('退出登录').click();
+        await page.locator('.h5-profile a[href="/logout"]').click();
         await page.waitForURL(url => url.pathname === '/login');
         await login(context, fixture, 'browser-b', '管理员', page);
         await go('in');

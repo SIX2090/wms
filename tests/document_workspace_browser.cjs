@@ -204,6 +204,7 @@ async function verify(browser, fixture) {
         await require('./menu_reentry.cjs')(browser,fixture,login);
         await verify(browser,fixture);
         await require('./mobile_scan_continuity.cjs')(browser, repo, server, login);
+        await require('./other_receipt_clipboard.cjs')(browser, repo, server, login);
         console.log('Single workspace browser checks passed');
     } finally {
         if (fixture) await fixture.close();
