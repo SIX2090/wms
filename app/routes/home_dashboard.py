@@ -3,11 +3,11 @@
 from datetime import date
 
 from flask import render_template, request, url_for
-from flask_login import login_required
+from flask_login import current_user, login_required
 from sqlalchemy.orm import joinedload
 
 from db import db
-from models import InOrder, Material, OutOrder, PurchaseRequest
+from models import InOrder, Material, Notification, OutOrder, PurchaseRequest
 from services.stock_primitives import (
     _material_alert_status_values, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities,
@@ -148,7 +148,14 @@ def register_home_dashboard_routes(app, *,
         recent_work_items.sort(key=lambda item: item['date'] or date.min, reverse=True)
         recent_work_items = recent_work_items[:6]
 
+        # 先取最近一次巡检，再判断是否恢复，避免重新显示往日未读告警。
+        readiness = None
+        if current_user.role == 'admin':
+            readiness = (Notification.query.filter_by(type='operations_readiness')
+                         .order_by(Notification.created_at.desc(), Notification.id.desc()).first())
+
         return render_template('index.html',
+                             readiness=readiness,
                              total_materials=total_materials,
                              low_stock=low_stock,
                              alert_warehouses=get_active_warehouses(),
