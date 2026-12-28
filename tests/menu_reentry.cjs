@@ -385,6 +385,17 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await page.keyboard.type('3');
                 assert.equal(await field.inputValue(),'123',selector);
             });
+            await run('visible receipt date', async()=>{
+                await start();
+                await menu(page,'/in_order/add');
+                await ready('/in_order/add');
+                const field = frame.locator('#wmsDocumentBody input[name=date] + input:visible').first();
+                await field.click();
+                const date = await field.inputValue();
+                assert.ok(date);
+                await repeat('receipt date','/in_order/add',{focus:true});
+                assert.equal(await field.inputValue(),date);
+            });
             for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
                 await start();
                 readingSubcontract = true;
