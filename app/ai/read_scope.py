@@ -2,6 +2,7 @@
 import re
 from decimal import Decimal
 
+from ai.material_lookup import _materials_sharing_name
 from db import db
 from models import Material
 from services.stock_primitives import get_active_warehouses
@@ -122,15 +123,15 @@ def _issue_materials(message, warehouse):
         by_code = Material.query.filter(db.func.lower(Material.code) == code.lower()).limit(2).all()
         if by_code or code != subject:
             return by_code if len(by_code) == 1 else []
-    exact = Material.query.filter(Material.name == subject).order_by(Material.code).all()
+    exact = _materials_sharing_name(subject)
     if exact:
         return exact
     # 明确指定规格时比较完整规格，保留原有的乘号规范化。
-    parts = re.fullmatch(r'(.+?)\s*(\d+(?:\.\d+)?(?:\*\d+(?:\.\d+)?)+)', _canonical_spec(subject))
+    parts = re.fullmatch(r'(.+?)\s*(\d+(?:\.\d+)?(?:\s*[×xX乘*]\s*\d+(?:\.\d+)?)+)', subject)
     if not parts:
         return []
-    return [m for m in Material.query.filter(db.func.lower(Material.name) == parts[1]).order_by(Material.code)
-            if _canonical_spec(m.spec or '') == parts[2]]
+    spec = _canonical_spec(parts[2])
+    return [m for m in _materials_sharing_name(parts[1]) if _canonical_spec(m.spec or '') == spec]
 
 
 def _movement_materials(message, warehouse):
