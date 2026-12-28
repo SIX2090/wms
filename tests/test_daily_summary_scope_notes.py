@@ -83,7 +83,7 @@ def test_daily_summary_keeps_issue_detail_scope_for_mixed_documents(reports):
     ("purchase_order_execution", ("订单日期", "草稿", "占用", "实收")),
     ("subcontract", ("委外订单", "发料单日期", "收货单日期", "已完成")),
     ("subcontract_fee_reconciliation", ("收货单日期", "已完成", "已取消", "委外订单")),
-    ("requisition", ("领料单日期", "退料", "入库单日期", "已完成")),
+    ("requisition", ("领料单日期", "退料", "入库单日期", "已完成", "仅统计已完成工单领料单", "不要求工单完工")),
     ("requisition_variance", ("领料单日期", "退料", "入库单日期", "已完成", "本期")),
 ])
 def test_report_states_its_date_and_document_scope_before_query(reports, kind, words):

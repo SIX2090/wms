@@ -29,7 +29,7 @@
             {% elif report_type == 'out_detail' %}
             <div class="text-muted">按出库单日期查询，默认显示已完成的全部出库单（含领料单、其他出库、销售出库、采购退货出库，汇总同步提供分业务类型小计与净额）；不含独立的工单领料、委外发料和售后出库（请至对应专项报表查看）。</div>
             {% elif report_type == 'requisition' %}
-            <div class="text-muted">按工单领料单日期查询，默认只看已完成领料单，工单可未完工。退料按已完成的生产退料入库单日期筛选。{% if price_dimension_enabled %}金额按物料当前参考价估算。{% else %}当前未启用价格维度，仅展示数量信息。{% endif %}</div>
+            <div class="text-muted">按工单领料单日期查询，默认仅统计已完成工单领料单，不要求工单完工。退料按已完成的生产退料入库单日期筛选。{% if price_dimension_enabled %}金额按物料当前参考价估算。{% else %}当前未启用价格维度，仅展示数量信息。{% endif %}</div>
             {% elif report_type == 'inventory_turnover' %}
             <div class="text-muted">按完整自然月统计已过账流水。平均库存取期初、期末数量的平均值。周转率＝本期发出量÷平均库存，实际周转天数＝期间天数÷周转率。发出量含调拨出、调整减少等库存减少。差异为实际天数减标准天数，正数表示慢于标准。平均库存非正时周转率留空，无发出或平均库存非正时实际天数留空。{% if price_dimension_enabled %}期末库存金额按物料当前参考价估算。{% endif %}</div>
             {% elif report_type == 'subcontract' %}
