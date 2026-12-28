@@ -77,13 +77,13 @@
 - 2026-12-15，价格可见性策略统一收口到 [price_visibility.py](../../app/services/price_visibility.py)（首批接入期初、报表、导出）：`OPENING_MAINTENANCE` 保留管理员与仓管在关价时维护期初计价，`DOCUMENT_QUERY` / `REPORT_DISPLAY` / `EXPORT_CSV_EXCEL` / `PRINT_PREVIEW` 在关价时一律隐价，禁止将两类合法用途合并为单一布尔值。
 - 销售退货和仓库必填的通用要求见 [项目规则](../../AGENTS.md) §一、§二。没有真实凭证不得补猜历史关联。
 
-### 单据状态参考表（2026-10-03 依据 `app/models/documents.py` @ `d2f0fad` 整理，盘点按 2026-12-12 确认口径更新）
+### 单据状态参考表（2026-10-03 依据 `app/models/documents.py` @ `d2f0fad` 整理，盘点按 2026-12-12 确认口径更新，调拨于 2026-12-28 复核）
 
 | 单据 | status 取值 | 反提交 | 草稿可删 | 备注 |
 |---|---|---|---|---|
 | 入库单 InOrder | pending / completed | ✅ `revert_in_order` | ✅（completed 须先反提交） | business_type 4 种 |
 | 出库单 OutOrder | pending / completed | ✅ `revert_out_order` | ✅（同上） | business_type 4 种 |
-| 调拨单 Transfer | pending / completed / cancelled | — | ✅ | cancelled 为软终态 |
+| 调拨单 TransferOrder | pending / completed | ✅ [revert_transfer](../../app/routes/transfer.py)，仅限已完成 | ✅ 仅草稿 | 反提交成功后回到 pending。现行流程不写入 cancelled |
 | 调整单 Adjustment | pending / completed / cancelled | ✅（对称回退，`adjustment.py:505`） | ✅ | 差异来源于盘点 |
 | 盘点单 InventoryCheck | pending / completed | ✅（须其调整单未提交，`check.py:634`） | ✅ | 差异生成调整单并随完成盘点一起过账，反提交前先撤销库存调整 |
 | 扫码盘点 Scan | pending / completed / void | — | — | void 作废留痕（INV-REVERT-001） |
@@ -95,6 +95,8 @@
 | 销售订单 SalesOrder | draft / confirmed | — | — | 另有 shipment_status：pending/partial/shipped |
 | 销售报价 SalesQuotation | draft / confirmed / superseded / converted | — | — | 确认后修订留版，可转一张销售订单草稿 |
 | 委外订单 Subcontract | pending / processing / completed | — | — | 发料/收料单为 pending/completed |
+
+2026-12-28 核对调拨反提交。具备调拨权限的经办人只能对已完成的调拨单操作。锁定后再次核实状态，按原调入仓扣回、原调出仓加回，两侧变动成对入账，全仓合计不变。关闭库位时要核对调入仓可回退量，开启时还须按原库位及现行负库存规则核对。涉及历史精度时先核实原单和对应流水，不能确认时保留原单并提示核对。任一侧失败须整笔回滚。反提交后方可按草稿规则删除，重复反提交不会再次写入流水。见[调拨库存服务](../../app/services/warehouse_stock_service.py)和[两人并发回归](../../tests/test_transfer_account_handoff.py)。
 
 > 本表的状态取值以 `app/models/documents.py` 为依据；反提交、删除等操作能力还须核对对应路由及测试（2026-10-21 修订）。模型或操作能力变更时同步回填，不能只凭列注释断言接口行为。
 
