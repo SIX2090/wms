@@ -1567,6 +1567,10 @@
 | BUG-2026-12-27-096 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-097 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-098 | bugs | entries-2026-12.md |
+| BUG-2026-12-28-002 | bugs | entries-2026-12.md |
+| BUG-2026-12-28-003 | bugs | entries-2026-12.md |
+| BUG-2026-12-28-004 | bugs | entries-2026-12.md |
+| BUG-2026-12-28-005 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

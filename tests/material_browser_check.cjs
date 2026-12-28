@@ -74,8 +74,8 @@ async function server(source,label){
  }).catch(error=>{child.kill();throw error;});
  return {origin:'http://127.0.0.1:'+port,instance,root,async close(){if(child.exitCode===null){child.kill();await new Promise(resolve=>{child.once('exit',resolve);setTimeout(resolve,5000);});}log.end();}};
 }
-async function login(context,fixture,username,tab='管理员'){
- const page=await context.newPage();const response=await page.goto(fixture.origin+'/login');
+async function login(context,fixture,username,tab='管理员',existingPage=null){
+ const page=existingPage || await context.newPage();const response=await page.goto(fixture.origin+'/login');
  check(await response.headerValue('x-wms-isolated-test')===fixture.instance,'Wrong server;refusing credentials');
  await page.getByRole('tab',{name:tab,exact:true}).click();
  await page.getByRole('textbox',{name:'用户名',exact:true}).fill(username);

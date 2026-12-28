@@ -385,6 +385,17 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await page.keyboard.type('3');
                 assert.equal(await field.inputValue(),'123',selector);
             });
+            await run('visible receipt date', async()=>{
+                await start();
+                await menu(page,'/in_order/add');
+                await ready('/in_order/add');
+                const field = frame.locator('#wmsDocumentBody input[name=date] + input:visible').first();
+                await field.click();
+                const date = await field.inputValue();
+                assert.ok(date);
+                await repeat('receipt date','/in_order/add',{focus:true});
+                assert.equal(await field.inputValue(),date);
+            });
             for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
                 await start();
                 readingSubcontract = true;
@@ -428,6 +439,35 @@ module.exports = async function checkMenus(browser, fixture, login) {
         await run(role+'-network',async()=>assert.deepEqual(errors,[]));
         await context.close();
     }
+    // A narrow home page must let the operator read a server denial before entering H5.
+    await run('phone-denial',async()=>{
+        const denied = await browser.newContext({viewport:{width:375,height:740},hasTouch:true});
+        try {
+            await denied.route('**/*',r=>r.request().url().startsWith(fixture.origin+'/') ? r.continue() : r.abort());
+            const page = await login(denied,fixture,'browser-finance','业务账号');
+            await page.waitForLoadState('networkidle');
+            for (const path of ['/employee/export','/user','/ai/inventory_health']) {
+                const result = await page.goto(fixture.origin+path,{waitUntil:'networkidle'});
+                assert.equal(await result.headerValue('x-lab-role'),'finance');
+                assert.equal(await result.headerValue('x-wms-isolated-test'),fixture.instance);
+                const refusal = await result.request().redirectedFrom().response();
+                assert.equal(refusal.status(),302);
+                const notice = page.locator('#accessDeniedNotice');
+                assert.ok(await notice.isVisible(),path);
+                assert.match(await notice.innerText(),/没有权限.*管理员/);
+                const direct = await page.request.get(fixture.origin+path,
+                    {headers:{'X-Requested-With':'XMLHttpRequest'},maxRedirects:0});
+                assert.equal(direct.status(),403);
+                assert.match((await direct.json()).msg,/没有权限/);
+                await notice.locator('button').tap();
+                await page.waitForURL(u=>u.pathname==='/mobile');
+                assert.equal(await notice.count(),0);
+                report('phone-denial',path);
+            }
+        } finally {
+            await denied.close();
+        }
+    });
     const touch = await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
     await touch.route('**/*', r=>r.request().url().startsWith(fixture.origin+'/') ? r.continue() : r.abort());
     const signedIn = await login(touch,fixture,'browser-a');
