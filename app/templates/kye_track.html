@@ -10,17 +10,17 @@
   <form id="trackWaybill" data-url="{{ url_for('sales_shipment_kye') }}" class="d-flex flex-wrap gap-2 align-items-center">
     <label for="trackNumber" class="fw-bold">运单号</label>
     <input id="trackNumber" name="waybill" class="form-control w-auto flex-grow-1" placeholder="输入完整跨越运单号" maxlength="32" required>
-    <button class="btn btn-primary" type="submit">查件与轨迹</button>
+    <button class="btn btn-primary" type="submit">查件与轨迹{% if show_price %} / 运费{% endif %}</button>
     <button class="btn btn-outline-primary" type="button" id="trackAll">轨迹和回单一起查</button>
     <button class="btn btn-outline-primary" type="button" id="trackReceipt">回单照片</button>
-    <button class="btn btn-outline-primary" type="button" id="trackPaper">纸质回单路由</button>
+    <button class="btn btn-outline-primary" type="button" id="trackPaper">查回寄状态</button>
     {% if show_price %}<button class="btn btn-outline-primary" type="button" id="trackBill">查本票账单</button>{% endif %}
     <button class="btn btn-outline-secondary" type="button" id="trackLocal">仅查本地</button>
   </form>
   <div id="trackRecords" class="mt-2 text-break" role="status" hidden></div>
   <div id="trackStatus" class="text-break mt-2" role="status"></div>
   {% include '_kye_details.html' %}
-  <div id="paperStatus" class="text-break" role="status"></div>
+  <div id="paperStatus" class="text-break mt-2 fw-semibold" role="status"></div>
   <ol id="paperEvents" class="small mb-0"></ol>
   {% if show_price %}<div id="trackBillResult" class="text-break" role="status"></div>{% endif %}
 </section>
@@ -71,7 +71,7 @@
     {% if receipt=='missing' %}<p>仅列已绑定送货单、要求原件或照片、尚无归档文件的有效预约。</p>{% endif %}
     <div class="table-responsive">
       <table class="table table-hover text-nowrap align-middle" data-disable-auto-resize="true">
-        <thead><tr><th>下单时间</th><th>预约状态</th><th>运单号</th><th>送货单</th><th>送货单签回</th><th>回单要求</th><th>回单路由</th><th>回单照片</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>寄件人</th><th>收件人</th><th>下单人</th><th>取货联系人</th><th>付款方式</th><th>货物</th><th>件数</th><th>客户订单号</th><th>货好时间</th><th>服务方式</th><th>下单重量（kg）</th><th>下单体积（m³）</th><th>司机留言</th></tr></thead>
+        <thead><tr><th>下单时间</th><th>预约状态</th><th>运单号</th><th>送货单</th><th>送货单签回</th><th>回单要求</th><th>回寄状态</th><th>回单照片</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>寄件人</th><th>收件人</th><th>下单人</th><th>取货联系人</th><th>付款方式</th><th>货物</th><th>件数</th><th>客户订单号</th><th>货好时间</th><th>服务方式</th><th>下单重量（kg）</th><th>下单体积（m³）</th><th>司机留言</th></tr></thead>
         <tbody>
         {% for order in pagination.items %}
           {% set item = order.details %}{% set sender = item.preWaybillDelivery %}{% set recipient = item.preWaybillPickup %}
@@ -134,13 +134,13 @@
       <button class="btn btn-primary" type="submit">查询</button>
       <span class="text-muted" data-range></span>
     </form>
-    <p class="small text-muted">按跨越授权范围查询。寄件手机与下单人手机可能不同，寄付不代表已结清。</p>
+    <p class="small text-muted">按跨越授权范围查询。寄件手机与下单人手机可能不同，寄付不代表已结清。{% if show_price %}运单金额仅供参考，实际费用以最新账单为准。{% endif %}</p>
     <div role="status" class="my-2"></div>
     <button data-stop type="button" class="btn btn-sm btn-outline-secondary mb-2" hidden>停止查询</button>
     {% if show_price %}<button id="historyToBills" type="button" class="btn btn-outline-primary btn-sm mb-2" hidden>沿用条件查企业账单（仅已出账）</button>{% endif %}
     <div class="table-responsive" hidden>
       <table class="table text-nowrap align-middle" data-disable-auto-resize="true">
-        <thead><tr><th>寄件时间</th><th>运单号</th><th>物流签收</th><th>回单照片 / 路由</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>收件人</th><th>寄件人</th><th>寄件手机</th><th>付款方式</th></tr></thead>
+        <thead><tr><th>寄件时间</th><th>运单号</th>{% if show_price %}<th data-waybill-fees>参考运费（元）</th><th>运单总额（元）</th>{% endif %}<th>物流签收</th><th>回单照片 / 回寄状态</th><th>发货地址</th><th>收货地址</th><th>收件电话</th><th>收件人</th><th>寄件人</th><th>寄件手机</th><th>付款方式</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>

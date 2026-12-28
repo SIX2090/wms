@@ -91,6 +91,30 @@ def test_query_kye_shipment(carrier):
     assert calls.count('token') == calls.count(FEE) == 1
 
 
+def test_waybill_reference_is_not_receivable(carrier):
+    api, calls, replies = carrier
+    row = replies[BASE]['data']['esWaybills'][0]
+    row.update(totalFreightAmount='0', totalAmount='98.7')
+    data = api.query_kye_shipment(BILL, show_price=True)
+    assert data['reference_freight'] == '0.00' and data['waybill_total'] == '98.70'
+    assert data['freight'] == '106.75'
+    route = replies[ROUTE]['data']['esWaybill'][0]
+    route['exteriorRouteList'].pop(0)
+    row.update(totalFreightAmount='52.1', totalAmount='NaN')
+    pending = api.query_kye_shipment(BILL, show_price=True)
+    assert pending['reference_freight'] == '52.10' and 'freight' not in pending
+    assert 'waybill_total' not in pending and calls.count(FEE) == 1
+    for value in (None, '-1', '0.005', 'Infinity', '未知', '10000000000'):
+        row['totalFreightAmount'] = value
+        assert 'reference_freight' not in api.query_kye_shipment(BILL, show_price=True)
+    row.update(totalFreightAmount='42', totalAmount='43')
+    hidden = api.query_kye_shipment(BILL, show_price=False)
+    assert not {'reference_freight', 'waybill_total', 'freight'}.intersection(hidden)
+    row['returnFlag'] = 10
+    conflict = api.query_kye_shipment(BILL, show_price=True)
+    assert conflict['delivery_issue'] and not {'reference_freight', 'waybill_total', 'freight'}.intersection(conflict)
+
+
 def test_kye_no_flag_or_auth(carrier, monkeypatch):
     api, calls, replies = carrier
     monkeypatch.delenv('WMS_KYE_PLATFORM_FLAG')
@@ -198,11 +222,17 @@ def test_query_kye_history(carrier, monkeypatch):
     assert 'phone' not in result['rows'][0] and 'freight' not in result['rows'][0]
     base['esWaybills'][0].update(sendMobile='13900007777', payMode='10', collectPerson='测试收件人',
                                 operateEndTime='2026-12-13 11:00:00')
+    base['esWaybills'][0].update(totalFreightAmount='13', totalAmount='14')
+    priced = api.query_kye_history(day, day, 1, show_price=True)['rows'][0]
+    assert priced['reference_freight'] == '13.00' and priced['waybill_total'] == '14.00'
+    assert priced['receipt_type'] == '纸质原件' and 'freight' not in priced
     outbound = api.query_kye_history(day, day, 1)['rows'][0]
+    assert not {'reference_freight', 'waybill_total'}.intersection(outbound)
     assert outbound['pay'] == '寄付' and outbound['mobile'] == '13900007777'
     assert outbound['recipient'] == '测试收件人' and outbound['delivered_at'] == '2026-12-13 11:00:00'
     base['esWaybills'][0]['returnFlag'] = 10
-    returned = api.query_kye_history(day, day, 1)['rows'][0]
+    returned = api.query_kye_history(day, day, 1, show_price=True)['rows'][0]
+    assert not {'reference_freight', 'waybill_total'}.intersection(returned)
     assert returned['returned'] and not returned['delivered_at']
     base['esWaybills'][0].update(sendMobile='139****7777', payMode='unknown')
     unknown = api.query_kye_history(day, day, 1)['rows'][0]

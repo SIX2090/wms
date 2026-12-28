@@ -223,13 +223,27 @@ def _freight(client, bill, order):
 
 
 def _receivable(row):
+    return _money(row.get('receivableAmount'))
+
+
+def _money(value):
     try:
-        amount = Decimal(str(row.get('receivableAmount')))
+        amount = Decimal(str(value))
         if amount.is_finite() and 0 <= amount < 10**10 and amount == amount.quantize(Decimal('0.01')):
             return format(amount, '.2f')
     except InvalidOperation:
         pass
     return ''
+
+
+def _waybill_fees(row):
+    # 运单价会调整，不能写到发货信息使用的账单 freight 字段。
+    fees = {}
+    for key, field in [('reference_freight', 'totalFreightAmount'), ('waybill_total', 'totalAmount')]:
+        amount = _money(row.get(field))
+        if amount:
+            fees[key] = amount
+    return fees
 
 
 def _contact_fields(base):
@@ -334,7 +348,10 @@ def query_kye_bills(start, end, mobile):
                 unknown_mobile=unknown, sandbox=client.env == 'sandbox')
 
 
-def query_kye_history(start, end, page, *, sync_client=None):
+_RECEIPT_TYPES = {'10': '纸质原件', '20': '无需回单', '30': '仅回单照片', '40': '电子回单'}
+
+
+def query_kye_history(start, end, page, *, sync_client=None, show_price=False):
     if start > end:
         raise KyeDateError('寄件开始日期不能晚于结束日期')
     if (end - start).days > 6:
@@ -362,7 +379,10 @@ def query_kye_history(start, end, page, *, sync_client=None):
         item = dict(waybill=bill, pickup=pickup, **_contact_fields(row))
         if sync_client is None:
             mobile = _text(row.get('sendMobile'))
-            item.update(mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
+            if show_price and not _returned(row):
+                item.update(_waybill_fees(row))
+            item.update(receipt_type=_RECEIPT_TYPES.get(str(row.get('receiptFlag')), ''),
+                        mobile=mobile if re.fullmatch(r'1[0-9]{10}', mobile) else '',
                         recipient=_text(row.get('collectPerson'))[:100],
                         delivered_at='' if _returned(row) else _date(row.get('operateEndTime')),
                         returned=_returned(row),
@@ -427,7 +447,7 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
     if client.flag:
         returned = _read_route(client, bill, order, stamps) or returned
     else:
-        warnings.append('未配置 platformFlag，暂不能查询轨迹' + ('及费用。' if show_price else '。'))
+        warnings.append('未配置 platformFlag，暂不能查询轨迹' + ('及账单。' if show_price else '。'))
     if returned or len(stamps) > 1:
         order.pop('signed', None)
         order['delivery_issue'] = ('该单有退回记录' if returned else '签收时间不一致') + '，请到跨越核实后手工登记。'
@@ -435,6 +455,8 @@ def query_kye_shipment(bill, *, show_price, confirmed=False):
         return order
     if stamps:
         order.update(signed='1', signed_at=stamps.pop())
+    if show_price and base:
+        order.update(_waybill_fees(base))
     if show_price and client.flag:
         if not (order.get('signed') or confirmed):
             warnings.append('尚未确认签收，实际运费待补。订单完成后请再次查单。')
@@ -494,10 +516,10 @@ def query_kye_paper(bill):
     row = _match([client._call('open.api.openCommon.getReceiptAreaAndHandler',
                                dict(waybillNumber=bill))], bill)
     flag = str(row.get('receiptFlag'))
-    status = {'10': '尚无回寄单号', '20': '无需回单', '30': '仅回单照片', '40': '电子回单'}
-    if flag not in status:
+    if flag not in _RECEIPT_TYPES:
         raise KyeError('回单类型不明，请到跨越核对')
-    result = dict(waybill=bill, sandbox=client.env == 'sandbox', number='', status=status[flag],
+    status = '纸质原件，暂未查到回寄单号' if flag == '10' else _RECEIPT_TYPES[flag]
+    result = dict(waybill=bill, sandbox=client.env == 'sandbox', number='', status=status,
                   events=[], signed_at='')
     number = _text(row.get('receiptWaybillNumber')).upper()
     if flag != '10' or not number:

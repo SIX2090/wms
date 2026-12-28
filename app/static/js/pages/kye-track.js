@@ -124,7 +124,7 @@
                     result.fee_notice, result.preview_only ? '缺少总页数，仅供参考，不能自动填入' : '',
                     result.amount ? '账单金额 ' + result.amount + ' 元，收回单时请复核。' : '金额待核实'].filter(Boolean).join('　');
             } else if (action === 'paper') {
-                paper.textContent = [result.sandbox ? '沙盒预览' : '', '原运单 ' + waybill,
+                paper.textContent = [result.sandbox ? '沙盒预览' : '', '回寄状态', '原运单 ' + waybill,
                     result.number && '回寄单号 ' + result.number, result.status, result.signed_at,
                     '仅供核对，不自动登记送货单签回。'].filter(Boolean).join('　');
                 for (const text of result.events) {
@@ -135,7 +135,10 @@
             } else {
                 status.textContent = ['跨越运输', waybill, result.signed ? '已签收' : '签收待核实', result.signed_at,
                     !result.tracking.length && '未取得轨迹', result.origin, result.destination,
-                    result.freight && '账单运费 ' + result.freight + ' 元'].filter(Boolean).join('　');
+                    bill && result.reference_freight && '参考运费 ' + result.reference_freight + ' 元',
+                    bill && result.waybill_total && '运单总额 ' + result.waybill_total + ' 元',
+                    bill && (result.reference_freight || result.waybill_total) && '实际费用以最新账单为准',
+                    bill && result.freight && '账单运费 ' + result.freight + ' 元'].filter(Boolean).join('　');
                 byId('kyeDetails').hidden = false;
                 details.show(result);
                 byId('kyeTimeline').open = true;
@@ -162,7 +165,10 @@
     form.onsubmit = event => { event.preventDefault(); lookup('lookup'); };
     byId('trackAll').onclick = () => {
         lookup('lookup');
-        if (active) details.receipt(active);
+        if (active) {
+            query(active, 'paper');
+            details.receipt(active);
+        }
     };
     byId('trackReceipt').onclick = () => lookup('receipt');
     byId('trackPaper').onclick = () => lookup('paper');

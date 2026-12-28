@@ -1560,6 +1560,7 @@
 | BUG-2026-12-27-089 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-081 | bugs | entries-2026-12.md |
 | BUG-2026-12-27-083 | bugs | entries-2026-12.md |
+| BUG-2026-12-28-001 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

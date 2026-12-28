@@ -187,6 +187,69 @@ def test_bill_single_page_example_and_incomplete_pages(ledger, monkeypatch):
     assert c.post(BILLS, json=ARGS).status_code == 502
 
 
+@pytest.mark.parametrize('priced', [True, False])
+def test_track_waybill_and_paper(ledger, monkeypatch, priced, pytestconfig):
+    import json
+    from services import kye_api
+    clients, rows, _ = ledger
+    c = clients('warehouse')
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1' if priced else '0')
+        w.db.session.commit()
+    returned_at = f'{TODAY - timedelta(days=1)} 11:22:33'
+    row = dict(rows[0], pickupTime=f'{TODAY - timedelta(days=4)} 08:00:00', payMode=10,
+               operateEndTime=f'{TODAY - timedelta(days=3)} 10:00:00',
+               totalFreightAmount='16.8', totalAmount='19.90')
+    bill = row['waybillNumber']
+    event = dict(id=100, routeStep='签收完毕', uploadDate=row['operateEndTime'])
+    paper = dict(waybillNumber=bill, receiptFlag=10, receiptWaybillNumber='KY99887766',
+                 exteriorRouteList=[dict(event, uploadDate=returned_at)])
+
+    def read(client, method, payload, **kwargs):
+        if method.endswith('.getReceiptAreaAndHandler'):
+            return paper
+        if method.endswith('.queryPublicRoute'):
+            return dict(esWaybill=[dict(waybillNumber=bill, exteriorRouteList=[event])])
+        if method.endswith('.queryWaybillPicture'):
+            return dict(waybillNumber=bill, filePictureInfoRes=[])
+        assert method.endswith('.queryWaybillInfo') or (priced and method.endswith('.reconciliation'))
+        return dict(page=1, pageSize=payload['pageSize'], pageTotal=1, rowTotal=1, esWaybills=[row])
+
+    monkeypatch.setattr(kye_api._Client, '_call', read)
+    url = URL + '/kye'
+    page = c.get(url + '/track')
+    assert page.status_code == 200 and soup(page).select_one('#trackPaper')
+    assert bool(soup(page).select_one('[data-waybill-fees]')) == priced
+    if priced:
+        columns = [th.get_text(strip=True) for th in soup(page).select('#historyOrders th')]
+        assert columns[1:4] == ['运单号', '参考运费（元）', '运单总额（元）']
+    responses = {'history': c.post(url + '/history', json=ARGS).json}
+    for action in ('lookup', 'records', 'paper', 'receipt'):
+        responses[action] = c.post(url, json=dict(action=action, waybill=bill)).json
+    result = responses['lookup']['data']
+    history = responses['history']['data']['rows'][0]
+    assert history['receipt_type'] == '纸质原件'
+    assert responses['paper']['data']['signed_at'] == returned_at
+    assert result['signed_at'] == row['operateEndTime']
+    assert responses['receipt']['data']['entries'] == []
+    if priced:
+        assert result['freight'] == '18.60'
+        assert history['reference_freight'] == result['reference_freight'] == '16.80'
+        assert history['waybill_total'] == result['waybill_total'] == '19.90'
+    else:
+        for item in (history, result):
+            assert not {'reference_freight', 'waybill_total', 'freight'}.intersection(item)
+    paper['receiptWaybillNumber'] = ''
+    responses['pending'] = c.post(url, json=dict(action='paper', waybill=bill)).json
+    pending = responses['pending']['data']
+    assert '暂未查到回寄单号' in pending['status'] and not pending['signed_at'] and not pending['events']
+    # 为隔离浏览器回放保留本用例的合成页面及只读响应。
+    log = pytestconfig.getoption('log_file')
+    if log and Path(log).parent == Path(__file__).resolve().parents[2] / 'logs':
+        Path(log).with_name(f'kye-track-{int(priced)}.json').write_text(
+            json.dumps(dict(page=page.text, responses=responses), ensure_ascii=False), encoding='utf-8')
+
+
 def test_track_latest_amount_only():
     """同一运单交叉查账、查轨迹时，旧账单或慢响应不应与新警告并列。"""
     subprocess.run(['node', '-e', r"""
@@ -200,6 +263,10 @@ const byId=id=>els[id], details={show:order=>{els.kyeNotice.textContent=order.wa
 const WMS={api:{}}, waybill='KY123456789';
 const query=eval('('+src.slice(start,src.indexOf('function lookup(',start)).trim()+')');
 (async()=>{
+    WMS.api.post=async()=>({waybill,reference_freight:'0.00',waybill_total:'90.00',tracking:[],warnings:[]});
+    await query(waybill,'lookup');
+    assert.match(status.textContent,/参考运费 0\.00 元.*运单总额 90\.00 元.*账单为准/);
+    assert.doesNotMatch(status.textContent,/账单运费/);
     for (const [first,next] of [['bill','lookup'],['lookup','bill']]) {
         const late={waybill,freight:'85.00',amount:'85.00',tracking:[],warnings:['预览 85.00']};
         WMS.api.post=async()=>late;

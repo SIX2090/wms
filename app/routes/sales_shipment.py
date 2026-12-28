@@ -809,7 +809,7 @@ def register_sales_shipment_routes(app):
             return jsonify(status='error', msg='当前已暂停外部接口'), 503
         try:
             query = HistoryQuery.model_validate(request.get_json(silent=True))
-            result = kye_api.query_kye_history(query.start, query.end, query.page)
+            result = kye_api.query_kye_history(**query.model_dump(), show_price=price_dimension_enabled())
         except ValidationError:
             return jsonify(status='error', msg='请核对寄件日期及页码'), 400
         except kye_api.KyeDateError as exc:

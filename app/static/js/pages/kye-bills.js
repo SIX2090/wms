@@ -99,9 +99,14 @@
                     bill.append(link);
                 } else bill.append(item.waybill);
                 const cell = value => { tr.insertCell().textContent = value || '—'; };
+                if (isHistory && find('[data-waybill-fees]')) {
+                    cell(item.reference_freight);
+                    cell(item.waybill_total);
+                }
                 if (isHistory) cell(item.returned ? '有退回记录' : item.delivered_at || '待核实');
                 if (dialog.tagName === 'SECTION') {
                     const links = tr.insertCell();
+                    if (isHistory && item.receipt_type) links.append(item.receipt_type + ' · ');
                     for (const [key, label] of [['receipt','查回单'],['paper','查回寄']]) {
                         const button = document.createElement('button');
                         button.type = 'button';

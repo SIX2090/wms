@@ -3,6 +3,45 @@ import subprocess
 from pathlib import Path
 
 
+def test_track_all_checks_return_separately():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const src = require('node:fs').readFileSync('app/static/js/pages/kye-track.js','utf8');
+const start = src.indexOf("const records = byId('trackRecords')");
+const end = src.indexOf("const verify = byId('verifyBooking')", start);
+assert.ok(start > 0 && end > start);
+const els = {}, calls = [], pending = [], photos = [];
+const byId = id => els[id] ??= {replaceChildren(){}, addEventListener(){}};
+const form = {dataset:{}}, number = {}, status = {};
+const details = {clear(){}, receipt(id){photos.push(id);}};
+const WMS = {api:{post(url, {action,waybill}){
+    calls.push([action,waybill]);
+    return new Promise(resolve=>{if (action==='paper') pending.push(resolve);});
+}}};
+eval(src.slice(start,end));
+(async()=>{
+    for(const id of ['KY1000001','KY1000002']){
+        number.value = id;
+        number.oninput();
+        els.trackAll.onclick();
+        assert.deepEqual(calls.splice(0), [['records',id],['lookup',id],['paper',id]]);
+        assert.equal(photos.pop(),id);
+    }
+    pending[1]({waybill:'KY1000002', status:'仅回单照片',events:[]});
+    await Promise.resolve();
+    pending[0]({waybill:'KY1000001', number:'KY9999999',status:'回寄件已签收',events:[]});
+    await Promise.resolve();
+    assert.match(els.paperStatus.textContent,/KY1000002.*仅回单照片/);
+    assert.doesNotMatch(els.paperStatus.textContent,/KY9999999|已签收/);
+    number.value = '';
+    els.trackAll.onclick();
+    assert.equal(els.paperStatus.textContent,'');
+    assert.equal(calls.length,0);
+    assert.equal(photos.length,0);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
+
+
 def test_booking_proof_dialog():
     subprocess.run(['node', '-e', r"""
 const assert = require('node:assert/strict');

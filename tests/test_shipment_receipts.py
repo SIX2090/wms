@@ -244,7 +244,8 @@ def test_sales_shipment_history(trip,monkeypatch):
     clients, doc, path = trip
     endpoint=URL+'/kye/history'
     monkeypatch.setattr(runtime_status,'external_operations_paused',lambda:False)
-    def denied(start,end,page):
+    def denied(start,end,page,*,show_price):
+        assert isinstance(show_price, bool)
         raise kye_api.KyePermissionError('无查询权限（10108）')
     monkeypatch.setattr(kye_api,'query_kye_history',denied)
     query=dict(start=doc['shipped_on'],end=doc['shipped_on'])
