@@ -276,3 +276,47 @@ def _inventory_import_dates(rows, col_map, label):
             continue
         dates[number] = day
     return dates, errors
+
+
+def inbound_date_columns(headers, rows, col_map, dates, errors):
+    """整单采购导入在预览和创建主数据前，校验列归属及每行日期。"""
+    from openpyxl.utils import get_column_letter
+    from services.batch_expiry import _parse_item_expiry_date
+    from services.import_headers import EXPIRY_LABELS
+
+    columns = {}
+    for index, raw in enumerate(headers):
+        name = raw.split('（')[0].split('(')[0].strip(' *＊')
+        cell = get_column_letter(index + 1) + '1'
+        if name in ('日期', '单据日期', '业务日期', '入库日期', '采购入库日期'):
+            key = 'date'
+        elif name in EXPIRY_LABELS + ('到期日', '到期日期', '批次有效期', '有效期至', '有效期截止日期'):
+            key = 'expiry_date'
+        elif name in ('生产日期', '制造日期'):
+            key = 'made'
+        elif '日期' in raw or any(part in raw for part in EXPIRY_LABELS):
+            return f'{cell}：无法识别日期列，请明确入库日期、有效期或生产日期'
+        else:
+            continue
+        if key in columns:
+            return f'{cell}：日期列重复，请核对表头'
+        columns[key] = index
+    for line, row in enumerate(rows, 2):
+        number = DocumentImportRow(row, col_map).get_val('order_no')
+        for key, column in columns.items():
+            value = row[column] if column < len(row) else None
+            cell = f'{get_column_letter(column + 1)}{line}'
+            if key == 'expiry_date':
+                _, error = _parse_item_expiry_date(value)
+                if error:
+                    return f'{cell}：{error}'
+                continue
+            if key == 'date' and line in errors:
+                return f'{cell}：{errors[line]}'
+            try:
+                day = parse_import_date(value)
+            except ValueError:
+                return f'{cell}：{headers[column]}格式不正确，请使用 YYYY-MM-DD'
+            if key == 'date' and day and number in dates and day != dates[number]:
+                return f'{cell}：同单入库日期与首行不一致'
+    return None
