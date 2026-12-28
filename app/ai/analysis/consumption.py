@@ -18,13 +18,13 @@ def _ai_warehouse_txn_filter(query, warehouse):
     return query.filter(db.or_(*clauses))
 
 
-def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
+def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None, *, as_of=None):
     """按真实业务消耗口径聚合净出库量（排除调拨出、盘亏、采购退货与入库冲回，并净扣反提交冲回）。"""
     from services.stock_consumption import REAL_CONSUMPTION_TXN_TYPES
 
     offset_days = max(int(offset_days or 0), 0)
     days = max(int(days or 30), 1)
-    end_cutoff = datetime.now() - timedelta(days=offset_days)
+    end_cutoff = (as_of or datetime.now()) - timedelta(days=offset_days)
     start_cutoff = end_cutoff - timedelta(days=days)
     real_out_types = set(REAL_CONSUMPTION_TXN_TYPES)
     reversal_types = {
@@ -42,7 +42,8 @@ def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
         StockTransaction.reference_id,
     ).filter(
         StockTransaction.created_at >= start_cutoff,
-        StockTransaction.created_at < end_cutoff,
+        # 当前查询包含与数据库提交同刻的流水。上期仍不含本期起点，避免重复。
+        (StockTransaction.created_at < end_cutoff if offset_days else StockTransaction.created_at <= end_cutoff),
         StockTransaction.transaction_type.in_(list(real_out_types | reversal_types)),
     )
     query = _ai_warehouse_txn_filter(query, warehouse)
@@ -85,9 +86,9 @@ def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None):
     return {mid: round_to_2_decimals(val) for mid, val in totals.items()}
 
 
-def _ai_recent_inbound_material_ids(days=90, warehouse=None):
+def _ai_recent_inbound_material_ids(days=90, warehouse=None, *, as_of=None):
     """返回近 N 天内存在真实正向入库流水的物料 ID 集合（防止刚入库的新货当天误判呆滞）。"""
-    cutoff = datetime.now() - timedelta(days=max(int(days or 90), 1))
+    cutoff = (as_of or datetime.now()) - timedelta(days=max(int(days or 90), 1))
     query = db.session.query(StockTransaction.material_id).filter(
         StockTransaction.created_at >= cutoff,
         StockTransaction.quantity > 0,
@@ -128,5 +129,5 @@ def _ai_sales_committed_qty_by_material(material_ids, warehouse=None):
     return result
 
 
-def _ai_replenishment_out_qty_by_material(days=30, warehouse=None):
-    return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+def _ai_replenishment_out_qty_by_material(days=30, warehouse=None, *, as_of=None):
+    return _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse, as_of=as_of)

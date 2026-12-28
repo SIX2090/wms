@@ -59,11 +59,12 @@ def _ai_inventory_health_report(days=30, limit=200, risk_filter='all', warehouse
         }
 
     wh_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse is not None else None
-    out_qty_map = _ai_net_consumption_by_material(days=days, warehouse=warehouse)
-    out_qty_90_map = _ai_net_consumption_by_material(days=90, warehouse=warehouse)
-    out_qty_60_map = _ai_net_consumption_by_material(days=60, warehouse=warehouse)
-    recent_in_90_ids = _ai_recent_inbound_material_ids(days=90, warehouse=warehouse)
-    recent_in_60_ids = _ai_recent_inbound_material_ids(days=60, warehouse=warehouse)
+    as_of = datetime.now()
+    out_qty_map = _ai_net_consumption_by_material(days=days, warehouse=warehouse, as_of=as_of)
+    out_qty_90_map = _ai_net_consumption_by_material(days=90, warehouse=warehouse, as_of=as_of)
+    out_qty_60_map = _ai_net_consumption_by_material(days=60, warehouse=warehouse, as_of=as_of)
+    recent_in_90_ids = _ai_recent_inbound_material_ids(days=90, warehouse=warehouse, as_of=as_of)
+    recent_in_60_ids = _ai_recent_inbound_material_ids(days=60, warehouse=warehouse, as_of=as_of)
 
     rows = []
     total_stock_value = 0.0
@@ -175,7 +176,7 @@ def _ai_inventory_health_report(days=30, limit=200, risk_filter='all', warehouse
         'days': days,
         'warehouse_name': warehouse.name if warehouse else '全部仓库',
         'price_enabled': include_prices,
-        'generated_at': datetime.now(),
+        'generated_at': as_of,
     }
 
     return {'rows': rows, 'summary': summary}

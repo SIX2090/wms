@@ -151,7 +151,7 @@ def _assemble_query(
         create_draft=_ai_create_draft_from_extracted,
         replenishment_threshold=lambda: current().AI_SUGGESTION_CONFIDENCE_REVIEW_THRESHOLD,
         replenishment_prices=lambda: current().price_dimension_enabled(),
-        replenishment_out=lambda days: current()._ai_replenishment_out_qty_by_material(days),
+        replenishment_out=lambda days, **kw: current()._ai_replenishment_out_qty_by_material(days, **kw),
     )
     bind_status(
         app,

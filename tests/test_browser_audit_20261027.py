@@ -60,12 +60,20 @@ def test_full_csv_and_last_page(case, path):
 
 def test_replenishment_precision_and_summary(case, monkeypatch):
     mid = wms.Material.query.order_by(wms.Material.code).first().id
-    monkeypatch.setattr(wms, '_ai_replenishment_out_qty_by_material', lambda days: {mid: 1000})
+    observations = []
+
+    def demand(days, *, as_of=None):
+        observations.append((days, as_of))
+        return {mid: 1000}
+
+    monkeypatch.setattr(wms, '_ai_replenishment_out_qty_by_material', demand)
     report = wms._ai_smart_replenishment_report(days=30, coverage_days=30, limit=1)
     assert report['summary']['total'] == 505
     assert report['rows'][0]['coverage_stock'] == 1000
     assert report['rows'][0]['suggested_qty'] == 1000
     assert report['rows'][0]['avg_daily'] == 33.33
+    assert isinstance(report['summary']['generated_at'], datetime)
+    assert observations == [(30, report['summary']['generated_at'])]
 
 
 def test_prelaunch_instance_db(case, tmp_path, monkeypatch):

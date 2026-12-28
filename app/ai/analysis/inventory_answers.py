@@ -209,14 +209,15 @@ def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None):
     unit = mat.unit.name if mat.unit else '（单位未设置）'
     stocks = get_warehouse_stock_quantities(wh) if wh else get_all_warehouses_stock_quantities()
     stock = stocks.get(mat.id, 0)
-    total = _ai_net_consumption_by_material(days=days,warehouse=wh).get(mat.id, 0)
+    as_of = datetime.now()
+    total = _ai_net_consumption_by_material(days=days, warehouse=wh, as_of=as_of).get(mat.id, 0)
     avg = total / days
     lines = [f'{wh.name if wh else "全仓"} {mat.code} {mat.name} {mat.spec or ""} 近{days}天净消耗 {_number(total)}{unit}，当前库存 {_number(stock)}{unit}。']
     if avg > 0:
         lines.append(f'日均 {avg:.4f}{unit}，按此速度约可用 {max(0,stock)/avg:.1f} 天。')
     if days >= 14:
-        recent = _ai_net_consumption_by_material(days=7, warehouse=wh).get(mat.id,0)
-        previous = _ai_net_consumption_by_material(days=7,offset_days=7,warehouse=wh).get(mat.id,0)
+        recent = _ai_net_consumption_by_material(days=7, warehouse=wh, as_of=as_of).get(mat.id, 0)
+        previous = _ai_net_consumption_by_material(days=7, offset_days=7, warehouse=wh, as_of=as_of).get(mat.id, 0)
         lines.append(f'近7天净消耗 {_number(recent)}{unit}，前7天 {_number(previous)}{unit}。')
     return '\n'.join(lines)
 

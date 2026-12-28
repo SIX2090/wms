@@ -37,14 +37,16 @@ def _ai_smart_replenishment_report(
     ).order_by(Material.code.asc()).all()
     material_ids = [material.id for material in materials]
     wh_stock_map = get_warehouse_stock_quantities(warehouse) if warehouse is not None else None
+    # AI-C12-FIX-CUTOFF-20261228-001 一张报表共用同一分界，避免前后两期重叠。
+    as_of = datetime.now()
     out_qty = (
-        _ai_replenishment_out_qty_by_material(days)
+        _ai_replenishment_out_qty_by_material(days, as_of=as_of)
         if warehouse is None
-        else _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse)
+        else _ai_net_consumption_by_material(days=days, offset_days=0, warehouse=warehouse, as_of=as_of)
     )
     trend_half = max(min(days // 2, 15), 3)
-    recent_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=0, warehouse=warehouse)
-    prior_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=trend_half, warehouse=warehouse)
+    recent_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=0, warehouse=warehouse, as_of=as_of)
+    prior_out_qty = _ai_net_consumption_by_material(days=trend_half, offset_days=trend_half, warehouse=warehouse, as_of=as_of)
     # WMS-AI-THINK-001-FIX-SUPPLY：与库存预警共用逐行未收、未转单余量及仓库归属。
     from services.inventory_replenishment import get_material_in_transit_quantities
     supply = get_material_in_transit_quantities(material_ids, warehouse=warehouse)
@@ -144,7 +146,7 @@ def _ai_smart_replenishment_report(
         'coverage_days': coverage_days,
         'warehouse_name': warehouse.name if warehouse else '全部仓库',
         'price_enabled': include_prices,
-        'generated_at': datetime.now(),
+        'generated_at': as_of,
     }
     return {'rows': rows[:limit], 'summary': summary}
 
