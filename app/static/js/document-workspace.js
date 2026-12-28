@@ -89,9 +89,17 @@
     const quantityEditor = 'tbody td[data-column-key="quantity"] input[type="number"],tbody input.material-qty';
     // Reopening the current menu must not move the caret, commit a partial
     // number on blur, or rerun a lookup by blurring then focusing its input.
+    // Flatpickr's visible date picker is readonly to prevent manual typing.
+    // Keep focus only for the live picker's display field, never for a locked source date.
+    function menuEditorEnabled(field) {
+        if (!field || field.disabled) return false;
+        if (!field.readOnly) return true;
+        const source = field.previousElementSibling;
+        return source?._flatpickr?.altInput === field && !source.readOnly && !source.disabled;
+    }
     function editingSheet(doc) {
         const field = doc.activeElement;
-        if (!doc.hasFocus() || !field || field.disabled || field.readOnly) return false;
+        if (!doc.hasFocus() || !menuEditorEnabled(field)) return false;
         if (field.matches(quantityEditor)) return true;
         return field.closest('#wmsDocumentBody:not([inert])') &&
             (field.isContentEditable || field.matches('textarea,select') ||
@@ -136,7 +144,7 @@
         // Only a same-kind menu in the foreground reaches this point. Do not
         // refocus lookup controls: their focus handlers issue new requests.
         if (lastField?.isConnected && lastField.closest('#wmsDocumentBody:not([inert])') &&
-                !lastField.disabled && !lastField.readOnly && lastField.getClientRects().length) {
+                menuEditorEnabled(lastField) && lastField.getClientRects().length) {
             restoringFocus = true;
             try { lastField.focus({preventScroll:true}); }
             finally { restoringFocus = false; }

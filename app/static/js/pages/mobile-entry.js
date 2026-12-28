@@ -11,5 +11,13 @@
     }
     if (current.pathname !== '/') return;
     if (Array.from(current.searchParams.keys()).some(function (key) { return key !== 'mobile'; })) return;
+    // Let the user read a server-side denial before leaving the home page.
+    var notice = document.querySelector('#accessDeniedNotice');
+    if (notice) {
+        notice.addEventListener('closed.bs.alert', function () {
+            window.location.replace('/mobile');
+        }, {once: true});
+        return;
+    }
     window.location.replace('/mobile');
 })();

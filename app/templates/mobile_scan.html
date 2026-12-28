@@ -155,10 +155,10 @@
 
             <div class="mobile-scan-field warehouse-field">
                 <label class="mobile-scan-label" for="warehouseInput">仓库</label>
-                <select id="warehouseInput" class="form-select" required value="{{ default_warehouse.name if default_warehouse else '' }}">
+                <select id="warehouseInput" class="form-select" required hidden value="{{ default_warehouse.name if default_warehouse else '' }}">
                     <option value="">请选择仓库</option>
                     {% for warehouse in warehouses %}
-                    <option value="{{ warehouse.name }}" {% if default_warehouse and warehouse.id == default_warehouse.id %}selected{% endif %}>{{ warehouse.code }} {{ warehouse.name }}</option>
+                    <option value="{{ warehouse.name }}" data-warehouse-id="{{ warehouse.id }}" {% if default_warehouse and warehouse.id == default_warehouse.id %}selected{% endif %}>{{ warehouse.code }} {{ warehouse.name }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -351,6 +351,40 @@
         var num = Number(value || 0);
         return Number.isInteger(num) ? String(num) : num.toFixed(2);
     }
+
+    // Only an explicit user selection is remembered. A source link keeps its server-selected warehouse.
+    function rememberScanWarehouse() {
+        var actor = document.querySelector('meta[name=wms-preference-actor]');
+        if (!warehouseInput || !actor?.content || !actor.dataset?.role) return;
+        var key = 'wms:scan-warehouse:' + JSON.stringify([actor.content, actor.dataset.role, mode]);
+        function unavailable() {
+            setStatus('浏览器无法记住仓库，重进时请重新核对。', 'warning');
+        }
+        if (!new URLSearchParams(window.location.search).has('warehouse') && !scanCode.value) {
+            try {
+                var saved = sessionStorage.getItem(key);
+                if (saved) {
+                    var option = Array.from(warehouseInput.options).find(item => item.dataset.warehouseId === saved);
+                    warehouseInput.value = option ? option.value : '';
+                    if (!option) setStatus('上次选择的仓库不可用，请重新选择。', 'warning');
+                }
+            } catch (error) {
+                unavailable();
+            }
+        }
+        warehouseInput.addEventListener('change', function() {
+            var id = warehouseInput.selectedOptions[0]?.dataset.warehouseId;
+            try {
+                if (id) sessionStorage.setItem(key, id);
+                else sessionStorage.removeItem(key);
+            } catch (error) {
+                unavailable();
+            }
+        });
+    }
+    rememberScanWarehouse();
+    // Do not expose the default while the remembered choice is still loading.
+    if (warehouseInput) warehouseInput.hidden = false;
 
     function renderMaterial(material) {
         selectedMaterial = material;
@@ -752,7 +786,9 @@
         batchList.innerHTML = '';
         // 仅提示同码合计。不同用途的原行必须分别保留，超过两位时交由原确认流程处理。
         var totals = new Map();
-        batchQueue.forEach(function(line, index) {
+        // 分组累计不改变原始行。同码合计沿用精度及单位核对，异常数量不显示推算值。
+        var running = new Map();
+        var cumulative = batchQueue.map(function(line, index) {
             var sum = totals.get(line.code) || {count: 0, cents: 0, unit: line.unit, valid: true};
             var qty = String(line.quantity).trim();
             var parts = qty.split('.');
@@ -763,6 +799,11 @@
             sum.cents += cents;
             sum.last = index;
             totals.set(line.code, sum);
+            var group = JSON.stringify([line.code, line.warehouse, line.location, line.target,
+                line.batch_no, line.source_order_id, line.source_line_id]);
+            var total = (running.get(group) || 0) + cents;
+            running.set(group, total);
+            return sum.valid ? ' · 同码累计 ' + (total / 100) : '';
         });
         var latest = '';
         batchQueue.forEach(function(line, index) {
@@ -771,7 +812,7 @@
             row.innerHTML = '<span class="mobile-batch-row-index"></span><strong></strong><span></span><button type="button" class="btn-close-sm" title="移除"><i class="bi bi-x-lg"></i></button>';
             row.querySelector('.mobile-batch-row-index').textContent = String(index + 1);
             row.querySelector('strong').textContent = line.code;
-            row.querySelector('span:nth-of-type(2)').textContent = '数量 ' + line.quantity;
+            row.querySelector('span:nth-of-type(2)').textContent = '数量 ' + line.quantity + cumulative[index];
             var removeBtn = row.querySelector('button');
             removeBtn.disabled = batchSubmitting;
             removeBtn.setAttribute('aria-label', '移除第 ' + (index + 1) + ' 行 ' + line.code);
