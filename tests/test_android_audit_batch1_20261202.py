@@ -18,7 +18,7 @@
      b) 模拟“确认框打开后才改数”：先取到弹窗前旧 revision，再改数，点击确认携带旧 revision 仍返 409；
      c) 乙刷新拿新 revision 后提交返 200，准确按 30 过账；
      d) 空串/伪造/他人账号的 document_revision 均返 409 拒绝；
-   - 打印基线定位：解除 external_operations_paused 后，手机网页确认入/出库草稿可正常创建 PrintJob。
+   - 打印队列：只测合成内存库的入库确认，核对允许、设置关闭及外部操作暂停三种状态。
 """
 from __future__ import annotations
 
@@ -469,14 +469,42 @@ def test_and_def_03_mobile_draft_confirm_revision_guard_in_and_out():
         assert get_warehouse_stock_quantities(wh_a).get(mat.id, 0.0) == 40.0
 
 
-def test_mobile_confirm_print_job_when_external_ops_not_paused(monkeypatch):
-    """定位既有基线 2 项打印断言失败：仅因 LPAC 沙箱设 WMS_EXTERNAL_OPERATIONS_PAUSED=1 暂停外部打印；解除暂停后正常创建 PrintJob。"""
-    from app import PrintJob, app as flask_app
+def _mobile_print_case(monkeypatch, *, configured, paused=False):
+    """只核实内存库排队。外部暂停状态只允许收紧，既不放开设备也不启动消费者。"""
+    from app import PrintJob, StockTransaction, SystemSetting, app as flask_app, db
+    from core.settings import get_system_setting_bool
+    from scripts.verify_db_guard import require_isolated_test_runtime
+    from services import print_dispatch, print_submit_policy
+    from services.runtime_status import external_operations_paused
+    from app import get_warehouse_stock_quantities
 
+    require_isolated_test_runtime()
     with flask_app.app_context():
-        app_inst, _, mat, u_wh1, _, _ = _setup_isolated_env()
-        # 临时解除沙箱的外部操作暂停标记，验证业务逻辑本身会创建 PrintJob
-        monkeypatch.setattr("routes.print_queue.auto_print_on_submit_enabled", lambda: True)
+        assert flask_app.testing and str(db.engine.url) == "sqlite:///:memory:"
+        app_inst, wh, mat, u_wh1, _, _ = _setup_isolated_env()
+        if configured is not None:
+            db.session.add(SystemSetting(key="auto_print_on_submit", value=str(int(configured))))
+            db.session.commit()
+        assert get_system_setting_bool("auto_print_on_submit", True) is (configured is not False)
+        observed = []
+        if paused:
+            state = flask_app.extensions.get("wms_runtime_status", {})
+            monkeypatch.setitem(flask_app.extensions, "wms_runtime_status", dict(state, paused=True))
+            assert external_operations_paused() and not print_submit_policy.auto_print_on_submit_enabled()
+        else:
+            def queue_setting():
+                # 只模拟内存队列可用。仍然核对原开关、暂停保护及配置表实际值。
+                assert flask_app.testing and str(db.engine.url) == "sqlite:///:memory:"
+                enabled = get_system_setting_bool("auto_print_on_submit", True)
+                actual = print_submit_policy.auto_print_on_submit_enabled()
+                assert actual is (enabled and not external_operations_paused())
+                observed.append(enabled)
+                return enabled
+
+            monkeypatch.setattr(print_dispatch, "auto_print_on_submit_enabled", queue_setting)
+        assert PrintJob.query.count() == 0
+        assert get_warehouse_stock_quantities(wh)[mat.id] == 10
+        before = StockTransaction.query.count()
         client = app_inst.test_client()
         tok = _api_token(client, u_wh1.username)
         r_draft = client.post(
@@ -487,11 +515,35 @@ def test_mobile_confirm_print_job_when_external_ops_not_paused(monkeypatch):
         assert r_draft.status_code == 200
         d = r_draft.get_json()["data"]
         assert d.get("document_revision")
+        assert PrintJob.query.count() == 0
+        assert StockTransaction.query.count() == before
         r_conf = client.post(
             f"/mobile/api/scan_draft_confirm/{d['order_id']}",
             json={"order_type": "in", "document_revision": d["document_revision"]},
             headers={"Authorization": f"Bearer {tok}"},
         )
         assert r_conf.status_code == 200
-        job = PrintJob.query.filter_by(job_type="in_order", target_id=d["order_id"]).first()
+        assert get_warehouse_stock_quantities(wh)[mat.id] == 14
+        assert StockTransaction.query.count() == before + 1
+        queued = PrintJob.query.filter_by(job_type="in_order", target_id=d["order_id"])
+        if paused or configured is False:
+            assert PrintJob.query.count() == 0
+            assert observed == ([] if paused else [False])
+            return
+        job = queued.one_or_none()
         assert job is not None
+        assert PrintJob.query.count() == 1
+        assert (job.status, job.source_event, job.created_by) == ("pending", "scan_draft_confirm_in", u_wh1.id)
+        assert observed == [True]
+
+
+def test_mobile_confirm_print_job_when_external_ops_not_paused(monkeypatch):
+    _mobile_print_case(monkeypatch, configured=None)
+
+
+def test_mobile_confirm_print_job_setting_off(monkeypatch):
+    _mobile_print_case(monkeypatch, configured=False)
+
+
+def test_mobile_confirm_print_job_paused(monkeypatch):
+    _mobile_print_case(monkeypatch, configured=True, paused=True)
