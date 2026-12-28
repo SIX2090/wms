@@ -32,7 +32,6 @@ from app import (  # noqa: E402
     OutOrderItem,
     User,
     Warehouse,
-    add_stock,
     db,
     set_system_setting,
 )
@@ -87,7 +86,12 @@ class TestWarehouseStockStatusAndLegacyExports:
             set_system_setting("inventory_alert_enabled", "1")
             set_system_setting("location_management_enabled", "0")
             with app_module.app.test_request_context():
-                add_stock(material, 10, "in", "in_order", 1, warehouse=warehouse_b)
+                from services.warehouse_stock_service import apply_opening_balance
+
+                # 这里给乙仓准备库存，不能把来源写成随后创建的甲仓首张入库单。
+                ok, message = apply_opening_balance(material, 10, warehouse=warehouse_b,
+                                                    reference_type="material_initial", reference_id=material.id)
+                assert ok, message
             db.session.add_all([
                 InOrder(order_no="IN-A", warehouse=warehouse_a.name, date=date.today(), status="completed"),
                 InOrder(order_no="IN-B", warehouse=warehouse_b.name, date=date.today(), status="completed"),
@@ -136,3 +140,39 @@ class TestWarehouseStockStatusAndLegacyExports:
                 if "check/export" in url or "adjustment/export" in url:
                     warehouse_index = header.index("仓库")
                     assert {row[warehouse_index] for row in rows} == {warehouse_a.name}
+
+            # 反向验证乙仓和库存来源，不能只断言甲仓查不到其他仓。
+            _, inbound_b = _read_rows(client.get(f"/in_order/export?warehouse_id={warehouse_b.id}"))
+            values_b = [value for row in inbound_b for value in row]
+            assert "IN-B" in values_b and "IN-A" not in values_b
+            transaction = app_module.StockTransaction.query.one()
+            assert (transaction.reference_type, transaction.reference_id) == ("material_initial", material.id)
+            assert (transaction.warehouse_id, transaction.quantity) == (warehouse_b.id, 10)
+
+    def test_inbound_export_does_not_assign_a_conflicting_header_to_either_warehouse(self):
+        """同号流水与单头仓相反时，保留原单，不能放入任意一仓的已核对结果。"""
+        from services.warehouse_stock_service import apply_stock_delta
+
+        with app_module.app.app_context():
+            _reset_db()
+            a, b, part = _seed_warehouses_and_material()
+            set_system_setting("location_management_enabled", "0")
+            with app_module.app.test_request_context():
+                ok, message = apply_stock_delta(part, 10, warehouse=b, transaction_type="in",
+                                                reference_type="in_order", reference_id=1)
+                assert ok, message
+            document = InOrder(order_no="IN-CONFLICT", warehouse=a.name, date=date.today(), status="completed")
+            db.session.add(document)
+            db.session.flush()
+            assert document.id == 1
+            db.session.add(InOrderItem(in_order_id=document.id, material_id=part.id, quantity=1, price=10, amount=10))
+            db.session.commit()
+            client = app_module.app.test_client()
+            _login(client)
+            for warehouse in (a, b):
+                _, exported = _read_rows(client.get(f"/in_order/export?warehouse_id={warehouse.id}"))
+                assert "IN-CONFLICT" not in [value for row in exported for value in row]
+            current = InOrder.query.one()
+            movement = app_module.StockTransaction.query.one()
+            assert current.warehouse == a.name and current.items[0].quantity == 1
+            assert movement.reference_id == current.id and movement.warehouse_id == b.id and movement.quantity == 10
