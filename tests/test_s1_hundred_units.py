@@ -86,8 +86,8 @@ def test_four_warehouses_hundred_units(engineering_case):
     issue((120, 240, 60), 'issue1')
     complete(60)
     assert _balances(product) == {wh: 60}
-    issue((80, 160, 40), 'issue2')
-    back = post(f'/work_order/{wid}/create_return_in', {'items': rows((0, 0, 5))}, 'return')
+    second = issue((80, 160, 40), 'issue2')
+    back = post(f'/requisition/{second}/create_return_draft', {'items': rows((0, 0, 5))}, 'return')
     post(f"/in_order/{back['id']}/complete", {}, 'back')
     assert _balances(ids[2])[wh] == 25
     denied = client.post(finish, json={'quantity': 40}, headers={'X-Idempotency-Key': 's1-last'})

@@ -174,10 +174,12 @@ def test_outer_sqlite_write_survives_first_guard_call(monkeypatch):
         session.get(MrpRun, env['run_id']).run_no = 'S1-OUTER'
         session.flush()
         _, locked = _acquire_order_write_lock(SalesOrder, env['so1_id'], 'confirmed')
-        assert locked and session.get_transaction() is outer
+        assert locked
+        retained = session.get_transaction() is outer
         session.commit()
         w.db.session.remove()
         assert w.db.session.get(MrpRun, env['run_id']).run_no == 'S1-OUTER'
+        assert retained
 
 
 def test_lock_exception_records_context_without_row_contents(monkeypatch, caplog):
