@@ -41,7 +41,7 @@ module.exports = async function scanContinuity(browser, repo, server, login, cap
             await page.waitForLoadState('domcontentloaded');
             const ready = await warehouse.inputValue();
             console.log('WAREHOUSE_READY', mode, JSON.stringify({early, ready}));
-            if (early[0] !== 'loading') assert.equal(early[1], ready);
+            assert.equal(early[1], ready, '首次显示的仓库必须与初始化结果一致');
             return ready;
         };
         for (const [width, height] of [[320,740],[375,740],[414,740],[360,800],[390,844],[430,932],[768,1024]]) {

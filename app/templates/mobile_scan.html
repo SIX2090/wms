@@ -156,7 +156,7 @@
 
             <div class="mobile-scan-field warehouse-field">
                 <label class="mobile-scan-label" for="warehouseInput">仓库</label>
-                <select id="warehouseInput" class="form-select" required value="{{ default_warehouse.name if default_warehouse else '' }}">
+                <select id="warehouseInput" class="form-select" required hidden value="{{ default_warehouse.name if default_warehouse else '' }}">
                     <option value="">请选择仓库</option>
                     {% for warehouse in warehouses %}
                     <option value="{{ warehouse.name }}" data-warehouse-id="{{ warehouse.id }}" {% if default_warehouse and warehouse.id == default_warehouse.id %}selected{% endif %}>{{ warehouse.code }} {{ warehouse.name }}</option>
@@ -384,6 +384,8 @@
         });
     }
     rememberScanWarehouse();
+    // Do not expose the default while the remembered choice is still loading.
+    if (warehouseInput) warehouseInput.hidden = false;
 
     function renderMaterial(material) {
         selectedMaterial = material;
