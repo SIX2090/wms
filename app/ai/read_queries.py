@@ -22,6 +22,7 @@ from flask import current_app, url_for
 from ai.analysis.shortage import stock_demand_reply
 from ai.read_answers import can_query, read_answers
 from ai.read_scope import (
+    _is_issue_quantity, _issue_materials, _named_requisition_picker,
     _QUERY_PERIOD, _arrival_subject, _attributes, _canonical_spec, _explicit_materials, _mark_live_read,
     _movement_materials, _named_materials, _number, _warehouse, is_purchase_arrival_query,
 )
@@ -593,26 +594,6 @@ def _material_title(material):
     return ' '.join(str(s) for s in (material.code, material.name, material.spec, material.brand) if s)
 
 
-def _named_requisition_picker(message, warehouse):
-    # Do not silently answer a named picker question with a warehouse total.
-    compact = re.sub(r'\s+', '', message)
-    if warehouse:
-        compact = compact.replace(warehouse.name, '').replace(warehouse.code or '', '')
-    compact = re.sub(r'^(?:请问|麻烦|请查询|查询|查看)+', '', compact).strip('，,：:')
-    day = r'(?:今天|今日|昨天|昨日|本周|上周|本月|上月)'
-    verb = r'(?:领了|领用|领走|领料|领取)'
-    name_chars = r'[\u4e00-\u9fff·]{2,8}'
-    match = (re.search(r'(?:领料人|领用人)(?:为|是|叫|：|:)\s*(' + name_chars + r')(?=[，,。?？]|$|' + day + ')', compact)
-             or re.match(r'^(' + name_chars + r')' + day + verb, compact)
-             or re.match(r'^' + day + r'(' + name_chars + r')' + verb, compact))
-    if not match:
-        return None
-    candidate = match[1]
-    if candidate in {'实际','完成','所有','已经','已经完成','一共','总共','多少','哪些人','是谁','有哪些人','我们','他们'}:
-        return None
-    return candidate
-
-
 def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     if limit is None:
         limit = 12 if inbound else 200
@@ -624,7 +605,12 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     warehouse, error = _warehouse(message)
     if error:
         return _ai_json_response(error)
+    issue = not inbound and _is_issue_quantity(message)
     included, excluded, kinds = _movement_types(message, inbound)
+    if issue:
+        if len(set(_QUERY_PERIOD.findall(message))) > 1 or re.search('明天|明日', message):
+            return _ai_json_response('检测到多个时间段，请按日期分别查询。')
+        included = {'领料单'}
     if len(included) > 1 or len(excluded) == len(kinds):
         return _ai_json_response('请指定一种入库类型分别查询。' if inbound else '请指定一种出库类型分别查询。')
     kind = next(iter(included), None)
@@ -640,7 +626,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     filters = [order.date.between(start, end), order.status == status]
     if not inbound and kind == '领料单':
         filters.append(order.requisition_filter())
-        picker = _named_requisition_picker(message, warehouse)
+        picker = None if issue else _named_requisition_picker(message, warehouse)
         if picker:
             if any(sep in picker for sep in ('以及','或者','和','与')):
                 return _ai_json_response('请每次指定一位领料人的姓名。')
@@ -682,10 +668,13 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
             params['supplier_id'] = supplier.id
             scope += f'，供应商「{supplier.name}」'
             message = message.replace(supplier.name or '', '').replace(supplier.code or '', '')
-    materials = _movement_materials(message, warehouse)
+    materials = _issue_materials(message, warehouse) if issue else _movement_materials(message, warehouse)
     if materials is not None:
         broad = (inbound and len(materials) > 1 and is_purchase_arrival_query(message)
                  and not re.search(r'和|以及|各自|、|分别', message))
+        if issue and len(materials) > 1 and len({m.name for m in materials}) == 1:
+            broad = True
+            scope += f'，品名「{materials[0].name}」'
         if len(materials) != 1 and not broad:
             return _ai_json_response('请用物料编码指定一项，核对规格和品牌后重查。' if materials else '未找到指定物料，请核对编码。',
                                        [{'title': _material_title(m), 'meta': '请按编码重查'} for m in materials[:12]])
@@ -708,7 +697,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     rank = re.search(r'前\s*(\d{1,3})\s*(?:名|种|项)?', message)
     if total and (rank or is_purchase_arrival_query(message) or re.search('多少|合计|汇总|最多|排名|排行|总量', message)):
         summed = fn.round(fn.sum(item.quantity), 4)
-        groups = (q.with_entities(Material, summed)
+        groups = (q.with_entities(Material, summed).options(joinedload(Material.unit))
                   .group_by(Material.id).order_by(summed.desc(), Material.code).all())
         quantities, ranking = {}, {}
         for mat, qty in groups:
@@ -716,6 +705,10 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
             quantities[unit] = quantities.get(unit, Decimal(0)) + Decimal(str(qty or 0))
             ranking.setdefault(unit, []).append((mat, qty))
         reply += '数量合计：' + '、'.join(f'{_number(q)}{u}' for u, q in quantities.items()) + '。'
+        if issue and materials and len(materials) > 1:
+            for unit, rows in ranking.items():
+                for mat, qty in rows:
+                    reply += f'\n{_material_title(mat)}：{_number(qty)}{unit}'
         if rank or re.search('最多|排名|排行', message):
             top = int(rank[1]) if rank else (1 if '最多' in message else 10)
             if not 1 <= top <= 50:
@@ -821,6 +814,8 @@ def read_query_response(message, context=None, history=None, intent_payload=None
         source = read_answers().knowledge(message, context)
         if source is not None:
             return source
+    if intent_payload and _is_issue_quantity(message):
+        return _movement_response(message, False)
     if (intent_payload or {}).get('intent') == 'query_material' and '库存' in message:
         if not can_query('warehouse_insights'):
             return _ai_permission_denied_response('warehouse_insights')

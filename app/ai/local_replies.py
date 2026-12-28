@@ -46,15 +46,19 @@ def _ai_clock_response(message, intent=None):
 
 
 # AI_FIX_TASK: WMS-AI-THINK-001-IDENTITY
-def _ai_identity_response(message, intent=None):
+def is_identity_question(message):
     # 本地只匹配完整的自称问题，避免截断“物料叫什么名字”等业务请求。
     text = re.sub(r'\s+', '', message or '')
-    if intent == 'assistant_identity' or re.fullmatch(
+    return re.fullmatch(
         r'(?:(?:你好|您好|嗨|请问|请问一下|请告诉我|请|hello|hi)[，,。！!：:]*)*'
         r'(?:[你您](?:是谁|叫什么(?:名(?:字)?)?|的?名字(?:是什么|叫什么)?|怎么称呼)'
         r'|(?:我(?:应该|该|可以|能)?|应该)?(?:怎么|如何)称呼[你您]'
         r'|(?:简单)?(?:介绍一下[你您]自己|自我介绍(?:一下)?))'
         r'[吗呢呀啊吧，,。！!？?～~]*', text, re.I,
-    ):
+    ) is not None
+
+
+def _ai_identity_response(message, intent=None):
+    if intent == 'assistant_identity' or is_identity_question(message):
         return _ai_json_response('你好，我是 WMS AI 助手。')
     return None

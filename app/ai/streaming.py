@@ -2,14 +2,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from time import perf_counter
 from typing import Any
+
+from flask import has_request_context, request
+
+from ai.knowledge import search_knowledge_entries
+from ai.read_answers import can_query
 
 
 def sse_event(event_type: str, content: Any) -> str:
+    if event_type == 'token' and content and has_request_context():
+        if 'wms.ai.first_token' not in request.environ:
+            request.environ['wms.ai.first_token'] = perf_counter()
     return f'data: {json.dumps({"type": event_type, "content": content}, ensure_ascii=False)}\n\n'
 
 
-def stream_response_payload(reply_text: str, cards=None, actions=None, *, chunk_size: int = 3) -> Iterable[str]:
+def stream_response_payload(reply_text: str, cards=None, actions=None, *, chunk_size: int = 128) -> Iterable[str]:
     reply_text = reply_text or ''
     for index in range(0, len(reply_text), chunk_size):
         yield sse_event('token', reply_text[index:index + chunk_size])
@@ -24,14 +33,21 @@ def _ai_stream_messages(base_prompt, question_turns, chat_message):
     system_prompt = (
         # BUG-2026-08-12-003：统一提示词红线作为基础约束，再拼接页面上下文
         base_prompt +
-        '你是仓库管理系统里的AI业务顾问，不是通用闲聊机器人。'
-        '系统模块包括：物料档案、仓库/库位、供应商/客户、采购申请、采购订单、采购入库、领料/出库、盘点、调拨、调整、BOM、委外、库存查询、库存预警、报表、手机扫码。'
-        '回答仓库相关问题时，先判断具体业务场景，再给可执行步骤；尽量引用系统里的页面入口名称，例如库存查询、物料档案、采购申请、采购订单、入库列表、领料列表、盘点列表、库存调整、待处理中心。'
-        '涉及真实库存、单据、金额、客户、供应商、审核状态等系统数据时，不要编造；应建议用户到系统查询，或说明需要通过后台工具查询真实数据。'
-        '不要泛泛回答“先维护基础资料、再做采购申请”，除非用户明确问基础资料或系统总体使用流程。'
-        '如果用户问异常处理，要先给排查顺序，再给按原因处理的分支；如果用户问操作流程，要指出保存/完成/审核哪个步骤才影响库存。'
-        '回答要简洁直接，像仓库主管给操作建议，优先控制在 200 字以内。支持 Markdown 格式输出，可以使用列表、表格、加粗等。'
+        '你是 WMS AI 助手，服务于仓库操作员。只回答本轮问题，历史问题仅用于理解指代，不能当作实时数据或授权。'
+        '区分操作咨询和查账。没有本次授权查询的结果，不要编造库存、金额、单号、状态或操作成功的结论。'
+        '先说结论，结合用户提供的仓库、物料编码、规格、单据和数量给出依据。缺少关键条件先问清，不猜测。'
+        '操作问题说明入口、权限、步骤及库存何时变化。简单问题简答，复杂问题说清前提、原因、例外和核对方法。'
+        '有完成权限的经办人手工办理入库、出库、调拨、调整时，人工整单保存成功即完成过账。'
+        'AI 和下推生成的待办草稿不动库存。盘点可分次保存，完成盘点时才通过关联调整过账差异。'
+        '库存不足或数量异常，先核对库存查询所选仓库和物料，再查库存流水、入库列表、领料列表及反提交记录，'
+        '核实在途和实际缺口后再建议采购。不要凭空增加审批步骤。'
     )
+    # 只补充本轮匹配且角色可见的内置规程，不发送库存、单据或其他用户的问答。
+    if has_request_context():
+        entries = search_knowledge_entries(chat_message, limit=2)
+        if entries and can_query('knowledge_base'):
+            for entry in entries:
+                system_prompt += f'\n{entry.title}。{entry.summary}{entry.rule}'
     messages = [{'role': 'system', 'content': system_prompt}]
     messages.extend(question_turns)
     messages.append({'role': 'user', 'content': chat_message})
@@ -41,7 +57,9 @@ def _ai_stream_messages(base_prompt, question_turns, chat_message):
 def _stream_model_tokens(resp, full_reply, note_usage, limit_note):
     """Yield inside the caller's response context. None means an error was already sent."""
     finished = False
-    for line in resp.iter_lines(decode_unicode=True):
+    # 分块传输按原有网络块读取。其余长连接不能等满 requests 默认的 512 字节才交出第一行。
+    chunk_size = 512 if getattr(getattr(resp, 'raw', None), 'chunked', False) else 1
+    for line in resp.iter_lines(chunk_size=chunk_size, decode_unicode=True):
         if not line:
             continue
         if line.startswith('data: '):

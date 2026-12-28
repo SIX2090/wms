@@ -1,4 +1,5 @@
 """Keep sensitive POST redirects on the configured HTTP origin."""
+from threading import local
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -22,6 +23,9 @@ def _origin(url):
 
 # 只有已验证要求使用 max_completion_tokens 的模型才转换参数。
 _COMPLETION_MODELS = frozenset({'gpt-6.3-astra'})
+# AI_FIX_TASK: AI-C01-FIX-LATENCY-20261228-001
+# 同一工作线程保留官方接口的连接池，不留 Session、Cookie、请求头和业务内容。
+_transport = local()
 
 
 def post(url, *, astra_effort='low', **kwargs):
@@ -66,4 +70,16 @@ def post(url, *, astra_effort='low', **kwargs):
             body.setdefault('max_completion_tokens', max(limit, 4096 if effort == 'high' else 2048))
         kwargs['json'] = body
     kwargs['hooks'] = {'response': check_redirect}
+    if (original == ('https', 'api.openai.com', 443)
+            and urlsplit(url).path == '/v1/chat/completions'
+            and kwargs.get('verify', True) is True and not kwargs.get('cert')):
+        if not hasattr(_transport, 'adapter'):
+            _transport.adapter = requests.adapters.HTTPAdapter(pool_connections=1, pool_maxsize=1)
+        with requests.Session() as session:
+            session.mount('https://', _transport.adapter)
+            try:
+                return session.post(url, **kwargs)
+            finally:
+                # Session 退出时只关闭本次创建的资源，流式响应仍由消费方关闭。
+                session.adapters.pop('https://')
     return requests.post(url, **kwargs)

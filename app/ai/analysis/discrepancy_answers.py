@@ -53,6 +53,13 @@ def _ai_exception_explain_response(message, context=None):
     return _ai_json_response(reply, cards, [{'label': '查看物料', 'url': url_for('material_list', search=material.code or material.name or '')}])
 
 
+_CORRECTION = (
+    '先核实原因，漏单补单，错单由有权限的经办人核对原单能否反提交。'
+    '确认账实差异后录入盘点，可分次保存，完成盘点时自动过账差异，不要重复调整。'
+    '如需单独办理库存调整，由有完成权限的经办人整单保存过账。'
+)
+
+
 def _ai_inventory_discrepancy_response(message, context=None):
     if not _ai_is_inventory_discrepancy_question(message):
         return None
@@ -79,9 +86,9 @@ def _ai_inventory_discrepancy_response(message, context=None):
             '1. 先冻结或标记差异物料、仓库/库位，暂停继续收发，避免差异扩大。\n'
             '2. 按物料编码、批次/规格、仓库/库位重新实盘，确认是少货、溢余，还是库位放错。\n'
             '3. 到库存查询看系统库存，再查库存流水，重点核对入库、领料/出库、调拨、盘点、调整和反提交记录。\n'
-            '4. 查待处理中心和相关草稿单据：草稿、待审核、未完成单据通常不会影响正式库存。\n'
+            '4. 查待处理中心和相关草稿单据：入库、领料和调整草稿不影响正式库存。\n'
             '5. 对照扫码/PDA记录和手工单据，排查漏提交、重复提交、扫错物料、选错仓库/库位。\n'
-            '6. 确认原因后再处理：漏单就补单；错单先反提交/作废后重做；确认为实物差异时，走盘点单或库存调整单草稿，人工审核后提交。\n\n'
+            f'6. {_CORRECTION}\n\n'
             '如果你告诉我具体物料编码或在物料详情页提问，我可以把当前库存、最近流水和未完成单据一起列出来。'
         )
         return _ai_json_response(reply, actions=actions)
@@ -118,7 +125,7 @@ def _ai_inventory_discrepancy_response(message, context=None):
         f'{material.code} {material.name} 当前系统库存 {normalize_stock_quantity(material.stock or 0)}{unit_name}。\n'
         '账物不一致建议这样查：\n'
         + '\n'.join(f'- {item}' for item in checks)
-        + '\n- 处理时不要直接改正式库存：漏单补单，错单反提交/作废后重做，确认为实物差异再走盘点单或库存调整单草稿，审核后提交。'
+        + f'\n- 处理时不要直接改正式库存。{_CORRECTION}'
     )
     cards = [_ai_material_payload(material)] + [{
         'title': f'流水 {txn.transaction_type}',

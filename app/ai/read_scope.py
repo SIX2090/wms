@@ -73,6 +73,66 @@ def is_purchase_arrival_query(message):
                 and re.search(r'(?<![查找看听])到了|收到', text))
 
 
+def _named_requisition_picker(message, warehouse):
+    # Do not silently answer a named picker question with a warehouse total.
+    compact = re.sub(r'\s+', '', message)
+    if warehouse:
+        compact = compact.replace(warehouse.name, '').replace(warehouse.code or '', '')
+    compact = re.sub(r'^(?:请问|麻烦|请查询|查询|查看)+', '', compact).strip('，,：:')
+    day = r'(?:今天|今日|昨天|昨日|本周|上周|本月|上月)'
+    verb = r'(?:领了|领用|领走|领料|领取)'
+    name_chars = r'[\u4e00-\u9fff·]{2,8}'
+    match = (re.search(r'(?:领料人|领用人)(?:为|是|叫|：|:)\s*(' + name_chars + r')(?=[，,。?？]|$|' + day + ')', compact)
+             or re.match(r'^(' + name_chars + r')' + day + verb, compact)
+             or re.match(r'^' + day + r'(' + name_chars + r')' + verb, compact))
+    if not match:
+        return None
+    candidate = match[1]
+    if candidate in {'实际','完成','所有','已经','已经完成','一共','总共','多少','哪些人','是谁','有哪些人','我们','他们'}:
+        return None
+    return candidate
+
+
+# AI_FIX_TASK: AI-C01-FIX-LATENCY-20261228-001
+def _is_issue_quantity(message):
+    """只认明确的领料数量问句，避免把发货通知、销售、询价或操作咨询当成生产实发。"""
+    return (_QUERY_PERIOD.search(message) is not None
+            and re.search(r'(?:发了|(?:生产)?领料出库了?)\s*多少(?!钱)', message) is not None
+            and not re.search(r'供应商|送货|销售|客户|退货|订单|其他出库|发货|通知|计划|预计|草稿|未完成|'
+                              r'领料人|领用人|怎么|如何|为什么|生成|创建|新增|操作|金额|单价|入库', message))
+
+
+def _issue_materials(message, warehouse):
+    text = message.strip(' ，,。？！?!')
+    if warehouse:
+        for alias in (warehouse.name, warehouse.code):
+            if alias and alias in text:
+                text = text.replace(alias, '', 1)
+                break
+    text = _QUERY_PERIOD.sub('', text)
+    text = re.sub(r'^(?:请问|请|帮我|查一下|查询|查看|统计|全部仓库|所有仓库)+', '', text)
+    subject = re.sub(r'(?:一共|总共|共)?(?:发了|(?:生产)?领料出库了?)\s*多少', '', text).strip(' ，,')
+    if not subject:
+        return None
+    # 品名要精确匹配。即使所有同名规格都无领料，也不能改查名称中含该词的其他物料。
+    code = re.sub(r'^(?:物料编码|编码|料号)\s*[:：]?\s*', '', subject)
+    if not code:
+        return []
+    if code != subject or re.fullmatch(r'[A-Za-z0-9_.-]+', code):
+        by_code = Material.query.filter(db.func.lower(Material.code) == code.lower()).limit(2).all()
+        if by_code or code != subject:
+            return by_code if len(by_code) == 1 else []
+    exact = Material.query.filter(Material.name == subject).order_by(Material.code).all()
+    if exact:
+        return exact
+    # 明确指定规格时比较完整规格，保留原有的乘号规范化。
+    parts = re.fullmatch(r'(.+?)\s*(\d+(?:\.\d+)?(?:\*\d+(?:\.\d+)?)+)', _canonical_spec(subject))
+    if not parts:
+        return []
+    return [m for m in Material.query.filter(db.func.lower(Material.name) == parts[1]).order_by(Material.code)
+            if _canonical_spec(m.spec or '') == parts[2]]
+
+
 def _movement_materials(message, warehouse):
     """只在明确提到物料时限定范围，不把未知编码当成全部物料。"""
     text = message

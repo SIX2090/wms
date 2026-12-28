@@ -1,15 +1,26 @@
 """AI-C01 识别当前轮问题。意图识别失败时给出原有错误，停止后续推理。"""
 import re
+from time import perf_counter
 import requests
 from flask import request, url_for
 
-from ai.local_replies import _ai_clock_response, _ai_identity_response
+from ai.local_replies import _ai_clock_response, _ai_identity_response, is_identity_question
 from ai.reply_cards import _ai_json_response
 from ai.read_answers import can_query
 from ai.read_scope import _explicit_materials, _movement_materials, _warehouse
 
 
-def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_text):
+# AI_FIX_TASK: AI-C01-FIX-LATENCY-20261228-001
+# 只省去无业务参数的独立咨询的分类请求。整句匹配，答复仍来自配置的文本模型。
+_DIRECT_CHAT = re.compile(
+    r'(?:(?:你好|您好|请问)[，,！! ]*)?(?:你好|您好|hello|hi|嗨|在吗|在不在|谢谢(?:你)?|'
+    r'你能做什么|你会什么|你有哪些功能|'
+    r'(?:如何|怎么)(?:安排|整理|规划|布置|优化)(?:货架|库位|仓库布局)|'
+    r'(?:请)?介绍一下(?:高效)?整理货架的方法)[，,。！!？?～~]*', re.I,
+)
+
+
+def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_text, text_model):
     def _ai_basic_conversation_response(message):
         compact = (message or '').strip().replace(' ', '').lower()
         if not compact:
@@ -45,11 +56,20 @@ def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_
         }])
 
     def _ai_understand_question(message):
-        if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
-            return None, _ai_basic_conversation_response(message)
         try:
             configured = _ai_llm_configured()
-            intent = _ai_call_llm_intent(message) if configured else None
+            if (configured and (_DIRECT_CHAT.fullmatch(message.strip()) or is_identity_question(message))
+                    and text_model() == 'gpt-6.3-astra'):
+                return {'intent': 'general_chat', 'params': {}}, None
+            if re.fullmatch(r'(?:你好|您好|hello|hi|嗨|在吗|在不在)[，,。！!？?～~]*', message.strip(), re.I):
+                return None, _ai_basic_conversation_response(message)
+            intent = None
+            if configured:
+                start = perf_counter()
+                try:
+                    intent = _ai_call_llm_intent(message)
+                finally:
+                    request.environ['wms.ai.intent_ms'] = round((perf_counter() - start) * 1000)
         except (requests.Timeout, TimeoutError):
             request.environ['wms.ai.intent_error'] = '模型服务超时，请稍后重试。'
             return None, _intent_error(message, request.environ['wms.ai.intent_error'])

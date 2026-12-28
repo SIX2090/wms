@@ -187,6 +187,7 @@ def _assemble_assistant(
         _ai_call_llm_intent=lambda message: current()._ai_call_llm_intent(message),
         _ai_llm_configured=lambda: current()._ai_llm_configured(),
         _ai_model_status_text=_ai_model_status_text,
+        text_model=lambda: current()._ai_llm_model(purpose='text'),
     )
     (
         _ai_purchase_order_receive_response, _ai_excel_table_document_response,

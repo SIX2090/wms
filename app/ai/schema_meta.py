@@ -42,9 +42,9 @@ STOCK_TRANSACTION_SCHEMA = """【库存流水表 stock_transaction】（只增�
 # 单据表（简要）
 # ---------------------------------------------------------------------------
 ORDER_SCHEMA = """【单据表】
-- in_order / in_order_item: 入库单及明细（status: 草稿→待审核→已完成）
+- in_order / in_order_item: 入库单及明细（status: pending 草稿、completed 已完成，无独立审核环节）
 - out_order / out_order_item: 出库/领料单及明细（含 picker 领料人、location 库位）
-- adjustment_order / inventory_check: 库存调整单、盘点单（草稿不扣库存，提交后才生效）"""
+- adjustment_order / inventory_check: 库存调整单、盘点单（草稿不动库存，人工调整整单保存成功过账，盘点完成时过账差异）"""
 
 SCHEMA_BY_QUERY_TYPE = {
     'stock': MATERIAL_SCHEMA,

@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
+from time import perf_counter
 from typing import Callable
 
 from flask import Response, current_app, g, jsonify, request, stream_with_context
@@ -258,6 +259,7 @@ class AIIdempotencyService:
                 return self.error('该 AI 请求已被接收，请勿重复提交')
 
             record_id = record.id
+            started = perf_counter()
             g.ai_run_id = run.id
             request.environ['wms.ai.request_run'] = (run.user_id, run.id)
             g.pop('ai_history_run_id', None)
@@ -272,6 +274,7 @@ class AIIdempotencyService:
             if getattr(g, 'ai_bound_conversation_id', None):
                 response.headers['X-AI-Conversation-Id'] = str(g.ai_bound_conversation_id)
             if response.is_streamed:
+                run_id = g.ai_run_id
                 original_iterator = response.response
                 response_status = response.status_code
                 content_type = response.content_type
@@ -294,6 +297,13 @@ class AIIdempotencyService:
                     except BaseException as exc:
                         self.fail_request(record_id, type(exc).__name__)
                         raise
+                    first = request.environ.get('wms.ai.first_token')
+                    current_app.logger.info(
+                        'AI stream run=%s intent_ms=%s first_token_ms=%s total_ms=%s',
+                        run_id, request.environ.get('wms.ai.intent_ms'),
+                        round((first - started) * 1000) if first is not None else None,
+                        round((perf_counter() - started) * 1000),
+                    )
 
                 response.response = stream_with_context(record_stream())
                 return response
