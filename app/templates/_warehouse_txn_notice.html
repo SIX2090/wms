@@ -1,0 +1,13 @@
+{% if null_warehouse_txn_count|default(0) > 0 %}
+<div class="alert alert-warning py-2 px-3 mb-3 small" id="nullWarehouseTxnNotice" role="note">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    {% if all_missing_warehouse_clues %}
+    存在 warehouse_id 为空的历史流水，按仓统计不包含这部分（共 {{ null_warehouse_txn_count }} 条）。没有可核实的来源或位置。
+    {% else %}
+    全仓有 {{ null_warehouse_txn_count }} 条流水未记录仓库编号。能从来源单据或原位置确定仓库的记录可能已计入分仓，请勿重复补录。
+    {% endif %}
+    {% if current_user.role in ('admin', 'warehouse') %}
+    <a class="alert-link ms-1" href="{{ url_for('stock_query', warehouse_id=0, review='warehouse') }}">逐笔核对</a>
+    {% endif %}
+</div>
+{% endif %}

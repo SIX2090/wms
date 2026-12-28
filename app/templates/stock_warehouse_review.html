@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}历史流水分仓核对{% endblock %}
+{% block body_class %}{{ super() }} wms-no-global-actionbar{% endblock %}
+{% block content %}
+<section id="warehouseReview" aria-labelledby="warehouseReviewTitle">
+    <div class="page-header">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h2 id="warehouseReviewTitle" class="mb-0">历史流水分仓核对</h2>
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('stock_query', warehouse_id=0) }}">返回库存查询</a>
+        </div>
+        <p class="text-muted mb-0 mt-2">全仓只读。列出仓库编号缺失、原名称或位置与现档案不符的流水。按流水编号从新到旧排列。</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <div class="btn-group btn-group-sm" role="group" aria-label="核对范围">
+            <a class="btn {{ 'btn-primary' if not pending else 'btn-outline-primary' }}"
+               href="{{ url_for('stock_query', warehouse_id=0, review='warehouse') }}">全部线索</a>
+            <a class="btn {{ 'btn-primary' if pending else 'btn-outline-primary' }}"
+               href="{{ url_for('stock_query', warehouse_id=0, review='warehouse', pending=1) }}">只看待核</a>
+        </div>
+        <span class="small text-muted">有编号时保留流水上的仓库。待核的请按原始凭证核实。此页不修改库存。</span>
+    </div>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead><tr class="text-nowrap">
+                    <th scope="col">流水 / 日期</th><th scope="col">物料</th>
+                    <th scope="col" class="text-end">变动数量</th><th scope="col">来源单据</th>
+                    <th scope="col">原仓名 / 位置</th><th scope="col">现仓库</th><th scope="col">判断依据</th>
+                </tr></thead>
+                <tbody>
+                {% for row in rows %}
+                <tr data-transaction-id="{{ row.id }}" data-material-id="{{ row.material_id }}"
+                    data-warehouse-id="{{ row.warehouse_id or '' }}" data-quantity="{{ row.quantity }}">
+                    <td class="text-nowrap">#{{ row.id }} · {{ row.operation }}
+                        <div class="text-muted small">{{ row.date.strftime('%Y-%m-%d %H:%M') if row.date else '无日期' }}</div></td>
+                    <td>{{ row.code or '档案缺失' }} <div class="small text-muted">{{ row.name or '' }}</div></td>
+                    <td class="text-end text-nowrap">{{ '+' if row.quantity > 0 else '' }}{{ row.quantity|quantity }} {{ row.unit or '' }}</td>
+                    <td>{{ row.reference }} <div class="text-muted small">{{ row.number or '' }}</div></td>
+                    <td>{{ row.source or '无' }} <div class="small text-muted">{{ row.location or '无位置' }}</div></td>
+                    <td>{{ row.warehouse or '未确定' }}
+                        <div class="small text-muted">流水仓库编号 {{ row.original_id or '无' }}</div></td>
+                    <td>{% if row.pending %}<strong class="badge text-bg-warning">待核</strong> {% endif %}{{ row.reason }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-4">{{ '没有待核流水' if pending else '没有符合条件的历史流水' }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer d-flex justify-content-between align-items-center">
+            <span class="small text-muted">本页 {{ rows|length }} 条</span>
+            <div class="d-flex gap-2">
+                {% if before %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('stock_query', warehouse_id=0, review='warehouse', pending=pending|int) }}">回到首条</a>{% endif %}
+                {% if cursor %}<a rel="next" class="btn btn-sm btn-outline-primary" href="{{ url_for('stock_query', warehouse_id=0, review='warehouse', pending=pending|int, before=cursor) }}">下一页</a>{% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

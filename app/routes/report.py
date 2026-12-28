@@ -358,10 +358,10 @@ def register_report_routes(
         if report_type == 'warehouse_monthly' and current_user.role in ('admin', 'warehouse'):
             reconciliation = Notification.query.filter_by(type='inventory_reconciliation').order_by(
                 Notification.created_at.desc(), Notification.id.desc()).first()
-        null_warehouse_txn_count = 0
+        warehouse_notice = {'null_warehouse_txn_count': 0}
         if report_type in ('inventory', 'warehouse_monthly', 'material_movement', 'ledger'):
-            from services.warehouse_stock_service import count_null_warehouse_transactions
-            null_warehouse_txn_count = count_null_warehouse_transactions()
+            from services.warehouse_review import _warehouse_review_notice
+            warehouse_notice = _warehouse_review_notice()
         # BUG-2026-08-02-014：报表筛选器加仓库下拉框，传 warehouses / default_warehouse 给模板
         return render_template(
             'report_view.html',
@@ -369,7 +369,7 @@ def register_report_routes(
             title=('其他入库明细报表' if report_type == 'in_detail' and request.args.get('scope') == 'other_in'
                    else definition['title']),
             reconciliation=reconciliation,
-            null_warehouse_txn_count=null_warehouse_txn_count,
+            **warehouse_notice,
             category_rows=category_rows,
             warehouses=warehouses,
             departments=departments,

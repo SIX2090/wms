@@ -506,11 +506,7 @@
 <div class="small text-muted mb-3" id="openingScopeComparisonNotice">期初建账口径对照：「物料收发存」、「仓库月报」与「库存台账」三表已统一口径：所选期间内录入的期初建账及期初差额（opening）统一归入“期初”列，不重复计入本期入库/出库；可追溯的出入库与领料反提交冲销按原业务方向抵销，三者期初、本期发生与期末结存严格一致。</div>
 </details>
 {% endif %}
-{% if null_warehouse_txn_count|default(0) > 0 %}
-<div class="alert alert-warning py-2 px-3 mb-3 small" id="nullWarehouseTxnNotice" role="note">
-    <i class="bi bi-exclamation-triangle me-1"></i>存在 warehouse_id 为空的历史流水，按仓统计不包含这部分（共 {{ null_warehouse_txn_count }} 条）。
-</div>
-{% endif %}
+{% include "_warehouse_txn_notice.html" %}
 
 {% if report_type not in ('in_detail', 'out_detail', 'requisition_detail', 'other_out_detail') %}
 <section class="row g-3 mb-3" id="summaryCards"{% if report_type in ('material_movement', 'warehouse_monthly') %} hidden{% endif %}>

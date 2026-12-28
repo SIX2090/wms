@@ -12,8 +12,8 @@
 # strip_py_comments 把多行字符串折叠成一行、导致行号偏移、豁免注释检测失效。
 from __future__ import annotations
 
-from flask import jsonify, render_template, request
-from flask_login import login_required
+from flask import jsonify, make_response, render_template, request
+from flask_login import current_user, login_required
 
 from core.responses import api_error
 from core.settings import inventory_alert_enabled, location_management_enabled
@@ -56,6 +56,24 @@ def register_stock_query_routes(app):
     @login_required
     def stock_query():
         """库存查询"""
+        if request.args.get('review') == 'warehouse':
+            if current_user.role not in ('admin', 'warehouse'):
+                return api_error('仅管理员和仓管可核对历史流水', 403)
+            if request.args.getlist('warehouse_id') != ['0']:
+                return api_error('请明确选择全部仓库后逐笔核对', 400)
+            pending = request.args.get('pending', '0')
+            before = request.args.get('before')
+            if pending not in ('0', '1') or (before is not None and (
+                    not 1 <= len(before) <= 19 or not before.isdecimal() or not 0 < int(before) < 2**63)):
+                return api_error('核对范围或翻页参数无效', 400)
+            from services.warehouse_review import stock_transaction_warehouse_review
+            rows, cursor = stock_transaction_warehouse_review(
+                before=int(before) if before else None, pending=pending == '1')
+            response = make_response(render_template(
+                'stock_warehouse_review.html', rows=rows, cursor=cursor, pending=pending == '1', before=before))
+            response.cache_control.no_store = True
+            return response
+
         filters = get_stock_query_filters(request.args)
         sort_by, sort_order = filters['sort'], filters['order']
         # 首次进入可预选默认仓。查询、排序和翻页必须携带已选仓库。
@@ -137,10 +155,10 @@ def register_stock_query_routes(app):
                     location_map.setdefault(row.material_id, []).append(row)
         categories = MaterialCategory.query.order_by(MaterialCategory.code.asc(), MaterialCategory.name.asc()).all()
         filters.update(warehouse_id=0 if all_warehouses_mode else (warehouse_id or ''), per_page=per_page)
-        from services.warehouse_stock_service import count_null_warehouse_transactions
+        from services.warehouse_review import _warehouse_review_notice
         return render_template('stock_query.html', materials=materials, categories=categories, filters=filters, sort_by=sort_by, sort_order=sort_order, location_map=location_map, warehouse_stock_map=warehouse_stock_map, warehouses=get_active_warehouses(), default_warehouse=get_default_warehouse(),
                                    all_warehouses_mode=all_warehouses_mode,
-                                   null_warehouse_txn_count=count_null_warehouse_transactions(),
+                                   **_warehouse_review_notice(),
                                    pagination=pagination, page=page, per_page=per_page)
 
     @app.route('/api/query/search', methods=['POST'])
