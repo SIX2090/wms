@@ -356,7 +356,12 @@ class NotificationManager:
         key = {'type': 'operations_readiness', 'target_id': int(now.strftime('%Y%m%d'))}
         has_issue = bool(issues)
         title = '运维巡检告警：备份或磁盘状态异常' if has_issue else '每日运维就绪度巡检正常'
-        content = '；'.join(MESSAGES.get(code, code) for code in issues) if has_issue else '数据库、自动备份与磁盘空间状态正常'
+        messages = MESSAGES
+        if 'space_low' in issues:
+            threshold = int(minimum_free_bytes)
+            space = (f'{threshold // 1024**2} MiB' if threshold % 1024**2 == 0 else f'{threshold} 字节')
+            messages = dict(MESSAGES, space_low=f'磁盘可用空间低于 {space}，请核对剩余容量')
+        content = '；'.join(messages.get(code, code) for code in issues) if has_issue else '数据库、自动备份与磁盘空间状态正常'
         try:
             existing = Notification.query.filter_by(**key).update({
                 Notification.title: title,

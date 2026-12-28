@@ -1075,8 +1075,14 @@
     {# AI_TASK: AI-C01-FIX-ROLE-UI-001 #}
     {% if current_user.is_authenticated and current_user.role in ['admin', 'warehouse', 'purchase', 'production', 'sales'] %}
     {% if current_user.role in ['admin', 'warehouse'] %}
-    <a href="/print_alerts" class="print-alert-bell no-print {% if print_alert_unread_count %}has-unread{% endif %}" title="打印告警" aria-label="打印告警">
+    {% set ops_alert = current_user.role == 'admin' and operations_readiness is defined and operations_readiness and not operations_readiness.is_read %}
+    {% set alert_label = '打印告警与运维巡检异常' if ops_alert else '打印告警' %}
+    <a href="/print_alerts" class="print-alert-bell no-print {% if print_alert_unread_count %}has-unread{% endif %}{% if ops_alert %} bg-danger text-white{% endif %}" title="{{ alert_label }}" aria-label="{{ alert_label }}">
+        {% if ops_alert %}
+        <i class="bi bi-exclamation-triangle-fill" id="operationsReadinessIndicator" aria-hidden="true"></i>
+        {% else %}
         <i class="bi bi-bell"></i>
+        {% endif %}
         {% if print_alert_unread_count %}
         <span class="print-alert-badge">{{ print_alert_unread_count if print_alert_unread_count <= 99 else '99+' }}</span>
         {% endif %}

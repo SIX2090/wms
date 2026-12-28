@@ -19,6 +19,17 @@
         </div>
     </div>
 
+    {% if current_user.role == 'admin' and operations_readiness is defined and operations_readiness %}
+    <section id="operationsReadiness" class="alert {{ 'alert-success' if operations_readiness.is_read else 'alert-warning' }} py-2" {% if not operations_readiness.is_read %}role="alert"{% endif %}>
+        <strong>最近一次运维巡检{{ '正常' if operations_readiness.is_read else '异常' }}</strong>
+        <span class="ms-1">{{ operations_readiness.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+        {% if not operations_readiness.is_read %}
+        <div>{{ operations_readiness.content }}</div>
+        <div class="small">请核对对应的巡检项目。下次巡检正常后，提醒会自动消失。标记打印告警已读不影响巡检。</div>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <div class="alert alert-info py-2 small">
         <i class="bi bi-info-circle"></i>
         无人值守打印的异常感知：打印失败、任务滞留超时、工作站离线且仍有定向任务时会在这里产生通知。

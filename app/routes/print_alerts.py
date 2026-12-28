@@ -479,8 +479,15 @@ def register_print_alert_routes(app, *, actions: PrintAlertActions):
                 Notification.is_read.is_(False),
                 Notification.created_at >= window,
             ).count()
-            return {'print_alert_unread_count': count}
+            data = {'print_alert_unread_count': count}
+            if current_user.role == 'admin':
+                data['operations_readiness'] = (
+                    Notification.query.filter_by(type='operations_readiness')
+                    .order_by(Notification.target_id.desc(), Notification.id.desc()).first()
+                )
+            return data
         except Exception:
+            current_app.logger.debug('暂时无法读取管理员巡检或打印告警')
             return {}
 
     @app.route('/print_alerts')
