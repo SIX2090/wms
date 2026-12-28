@@ -114,3 +114,91 @@ def test_blank_warehouse_navigation(engineering_case, record_property):
         server.server_close()
     assert before == (state(), _snapshot())
     assert not failures, failures
+
+
+def test_new_warehouse_draft_scope(engineering_case, record_property):
+    """同一预选逻辑的其他表单。按入口验证预填不可冒充编辑。"""
+    client, keys = engineering_case
+    *_, second = _masters(keys)
+    routes = ('/in_order/add?type=product', '/out_order/add?type=purchase_return',
+              '/sales/returns/new', '/after_sale_out/add', '/sales/add', '/work_order/add',
+              '/transfer/add', '/adjustment/add', '/check/add', '/requisition/add',
+              '/subcontract_issue?mode=new', '/subcontract_receive?mode=new')
+    server = make_server('127.0.0.1', 0, w.app)
+    base = f'http://127.0.0.1:{server.server_port}'
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    failures = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True)
+            cookie = w.app.config['SESSION_COOKIE_NAME']
+            for route in routes:
+                ctx = browser.new_context(locale='zh-CN')
+                ctx.add_cookies([dict(name=cookie, value=client.get_cookie(cookie).value, url=base)])
+                page = ctx.new_page()
+                key = 'from_warehouse' if route == '/transfer/add' else 'warehouse_id'
+                value = '乙仓' if key == 'from_warehouse' else str(second)
+                url = base + route + ('&' if '?' in route else '?') + f'{key}={value}&embedded=1'
+                assert page.goto(url).status == 200
+                field = 'issue_warehouse_id' if route == '/work_order/add' else key
+                selector = f'#wmsDocumentPage select[name="{field}"]'
+                page.wait_for_function("() => !!window.WmsDocumentBrowse", timeout=6000)
+                result = page.evaluate("""selector => {
+                    const field = document.querySelector(selector);
+                    return {warehouse:field?.value, locked:field?.matches(':disabled'),
+                        dirty:WmsDocumentBrowse.hasUnsavedChanges(), draft:WMS.activeDocumentDraft?.isDirty()};
+                }""", selector)
+                print('F36 adjacent', route, result, flush=True)
+                record_property('F36-' + route, json.dumps(result))
+                if not result.get('locked') and (result.get('warehouse') != value or result['dirty']):
+                    failures.append((route, result))
+                ctx.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    assert not failures, failures
+
+
+def test_preselected_warehouse_does_not_replace_unresolved_draft(engineering_case, record_property):
+    client, keys = engineering_case
+    *_, second = _masters(keys)
+    server = make_server('127.0.0.1', 0, w.app)
+    base = f'http://127.0.0.1:{server.server_port}'
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True)
+            ctx = browser.new_context(locale='zh-CN')
+            cookie = w.app.config['SESSION_COOKIE_NAME']
+            ctx.add_cookies([dict(name=cookie, value=client.get_cookie(cookie).value, url=base)])
+            page = ctx.new_page()
+            page.set_default_timeout(8000)
+            page.on('dialog', lambda dialog: dialog.accept())
+            assert page.goto(f'{base}/in_order/add?warehouse_id={second}&embedded=1').status == 200
+            remark = page.locator('#addForm textarea[name="remark"]:visible').first
+            warehouse = page.locator('#addForm select[name="warehouse_id"]')
+            expect(warehouse).to_have_value(str(second))
+            remark.fill('保留合成备注')
+            page.wait_for_function("""() => Object.values(WMS.activeDocumentDraft.read()?.header || {})
+                .includes('保留合成备注')""")
+            restore = page.locator('.wms-doc-draft-restore')
+            # 第二次刷新验证超过自动保存等待时间后仍能找回原输入。
+            for _ in range(2):
+                page.reload()
+                expect(restore).to_be_visible()
+                expect(remark).to_have_value('')
+                page.wait_for_timeout(700)
+            restore.click()
+            expect(remark).to_have_value('保留合成备注')
+            expect(warehouse).to_have_value(str(second))
+            assert page.evaluate('WmsDocumentBrowse.hasUnsavedChanges()')
+            record_property('screenshot-restored', base64.b64encode(page.screenshot()).decode())
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
