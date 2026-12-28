@@ -304,6 +304,7 @@ def test_backfill_kye_year(enterprise, monkeypatch):
 def test_enterprise_sync_long_range():
     """跨年区间逐段提交，遇错停在未完成段，刷新后继续，不重复前一段。"""
     import subprocess
+    from pathlib import Path
     subprocess.run(['node', '-e', r"""
 const assert=require('node:assert/strict');
 const js=require('node:fs').readFileSync('app/static/js/pages/kye-enterprise.js','utf8');
@@ -347,7 +348,7 @@ function load(){
     assert.equal(redirect,'https://example.invalid/sync?embedded=1');
     assert.match(load().status.textContent,/2021-01-01 至 2026-12-28 同步完成/);
 })().catch(err=>{console.error(err);process.exitCode=1});
-"""], check=True)
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_saved_waybill_upgrade_preserves_old_rows():
