@@ -20,6 +20,7 @@ def main():
     import platform
     import secrets
     import re
+    import runpy
     import socket
     import sqlite3
     import sysconfig
@@ -58,6 +59,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     order_numbers = ast.parse((root / 'app/services/order_numbering.py').read_text(encoding='utf-8-sig'))
     route = ast.parse((root / 'app/routes/in_order.py').read_text(encoding='utf-8-sig'))
+    links = runpy.run_path(str(root / 'app/services/document_result_links.py'))
     web_service = ast.parse((root / 'app/services/web_document_idempotency.py').read_text(encoding='utf-8-sig'))
     native_service = ast.parse((root / 'app/services/native_request_idempotency.py').read_text(encoding='utf-8-sig'))
     session_source = ast.parse((root / 'app/db.py').read_text(encoding='utf-8-sig'))
@@ -190,6 +192,7 @@ def main():
             self.native_app = Flask('synthetic_numbering_native')
             self.env = {
                 **other_models,
+                '_bind_result_links': links['_bind_result_links'],
                 'InOrder': InOrder, 'OutOrder': OutOrder, 'SalesOrder': SalesOrder,
                 'MobileApiRequest': MobileApiRequest, 'json': json, 'wraps': wraps,
                 'db': types.SimpleNamespace(session=self.session, cast=cast, Integer=Integer, func=func),
@@ -340,6 +343,7 @@ def main():
 
             def add_in_order():
                 result = self.env['save_synthetic'](None, '', '采购入库')
+                result['detail_url'] = f"/in_order/{result['id']}?embedded=1"
                 self.env['stage_document_response'](result)
                 self.session.commit()
                 return result
@@ -349,6 +353,12 @@ def main():
             self.assertEqual(first['status'], 'success')
             saved = json.loads(self.session.query(MobileApiRequest).one().response_json)
             self.assertEqual(saved['targets'][0][:3], ['InOrder', first['id'], first['order_no']])
+            order = self.session.get(InOrder, first['id'])
+            identity = ['InOrder', order.id, order.order_no, order.created_at.isoformat()]
+            self.assertEqual(saved['targets'], [identity])
+            marker = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+            self.assertEqual(first['detail_url'], f"/in_order/{order.id}?embedded=1&from_result={marker}")
+            self.assertEqual(saved['response'], first)
             replay, status = decorated()
             self.assertEqual(status, 200)
             self.assertEqual(replay, first)

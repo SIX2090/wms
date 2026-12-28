@@ -206,6 +206,8 @@ db.session.flush()
            '_parse_item_expiry_date': lambda _value: (None, ''),
            'resolve_product_receipt_materials': lambda items: items}
     import runpy
+    links = runpy.run_path(str(root / 'app/services/document_result_links.py'))
+    env['_bind_result_links'] = links['_bind_result_links']
     device_rules = runpy.run_path(str(root / 'app/services/device_quantities.py'))
     env['check_device_quantity'] = device_rules['check_device_quantity']
     env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
@@ -253,6 +255,11 @@ db.session.flush()
             self.body['items'][0].update(contract_no='HD261103', project_name='合成工程')
             first = self.post('k1')
             self.assertEqual(first.status_code, 200, first.get_json())
+            created = session.get(Order, first.json['id'])
+            saved = json.loads(session.query(Receipt).one().response_json)
+            self.assertEqual(saved['targets'], [
+                [Order.__name__, created.id, created.order_no, created.created_at.isoformat()]])
+            self.assertEqual(saved['response'], first.json)
             replay = self.post('k1')
             self.assertEqual(replay.get_json(), first.get_json())
             changed = self.post('k1', dict(self.body, remark='changed'))
