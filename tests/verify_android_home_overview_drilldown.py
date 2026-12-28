@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -118,9 +119,14 @@ def test_backend_order_payload_field_names():
     # 告警口径（AI-CI-GREEN-005-F04 起改为两级）：low = <= 最低库存，
     # danger = <= 安全库存，等于也算（是有意设计，不是 bug）。判定必须复用
     # _material_alert_status_values()，不得在这里另写一套比较（R6）。
-    alert = re.search(r"def mobile_api_alert_list\(\):([\s\S]*?)\n    @app\.route", src)
-    assert alert is None or True  # 端点本身在 native_api.py，下面单独查
-    na = _read(ROOT / "app" / "routes" / "native_api.py")
+    assert not any(isinstance(node, ast.FunctionDef) and node.name == 'mobile_api_alert_list'
+                   for node in ast.walk(ast.parse(src))), "告警接口不应在单据载荷模块重复定义"
+    native = ast.parse(_read(ROOT / "app" / "routes" / "native_api.py"))
+    alerts = [node for node in ast.walk(native) if isinstance(node, ast.FunctionDef)
+              and node.name == 'mobile_api_alert_list']
+    assert len(alerts) == 1, "告警列表接口必须有且仅有一个实现"
+    # 只检查此函数执行的表达式，其他端点或注释里的同名片段不能使断言通过。
+    na = ast.unparse(alerts[0])
     assert "_material_alert_status_values(m, stock=qty)" in na, (
         "告警判定没走统一状态函数——手机端会与 PC 首页/列表算出不同的数"
     )
