@@ -70,7 +70,9 @@ const document={getElementById:id=>nodes[id],querySelector:s=>s.startsWith('meta
 const ctx={outDetailConfig:p.config,document,FormData,Headers,Promise,console,parseFloat,encodeURIComponent,Object,URL,URLSearchParams,
 _showToast:(m,t)=>messages.push({m,t}),_showConfirm:()=>{confirms++;return Promise.resolve(p.scenario!=='cancel');},confirm:()=>{sessionPrompts++;return false;},setTimeout:(fn,ms)=>{if(ms!==5000)fn();},location:{origin:'http://fixture',search:p.embedded?'?embedded=1':'',href:'original',reload(){reloads++;}},
 fetch:(url,options)=>{requests.push({url,options});const nullResponse=responseScenario==='null'||(responseScenario==='mixed_null'&&requests.length%2===0);const status=responseScenario==='http'?409:responseScenario==='html'?503:responseScenario==='expired401'?401:responseScenario==='expired419'?419:200;return responseScenario==='network'?Promise.reject(Error('offline')):Promise.resolve({status,ok:status===200,json:()=>['html','malformed'].includes(responseScenario)?Promise.reject(SyntaxError('invalid JSON')):Promise.resolve(nullResponse?null:{status:['business','http'].includes(responseScenario)?'error':'success',msg:'fixture explanation',data:{status:'error',msg:'do not unwrap'},id:17,order_no:'OUT-17',redirect_url:responseScenario==='success_fallback'?undefined:'/out_order/17?copied=1'})});}};
-ctx.window=ctx;if(p.scenario==='success_parent')ctx.parent={WmsTabs:{open:(u,t)=>opened.push({u,t})}};vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.navigation,ctx);vm.runInContext('var handler='+p.handler+';',ctx);
+ctx.window=ctx;if(p.scenario==='success_parent')ctx.parent={WmsTabs:{open:(u,t)=>opened.push({u,t})}};vm.createContext(ctx);vm.runInContext(p.api,ctx);
+if (p.action === 'cell') vm.runInContext(p.excel,ctx);
+vm.runInContext(p.navigation,ctx);vm.runInContext('var handler='+p.handler+';',ctx);
 function assertDeleteNavigation(){
  assert.equal(opened.length,0,'deleting a detail keeps navigation in the existing tab');
  assert.equal(ctx.location.href,p.embedded?'http://fixture/out_order?type=sale&embedded=1':'/out_order?type=sale');
@@ -81,14 +83,14 @@ async function invoke(){cellError=null;if(p.action==='cell'){try{cellResult=awai
 if(['cancel','empty'].includes(p.scenario)){assert.equal(requests.length,0);assert.equal(reloads,0);assert.equal(button.disabled,false);return;}
 const count=a==='batch'?2:1;assert.equal(requests.length,count);
 const {url,options}=requests[0];assert.equal(options.method,'POST');assert.equal(options.credentials,'same-origin');assert.equal(options.headers['X-CSRFToken'],'fixture-token');assert.equal(options.headers['X-Requested-With'],'XMLHttpRequest');
-if(['inline','add','cell'].includes(a)){assert(options.body instanceof FormData);assert.equal(options.headers['Content-Type'],undefined);if(a==='cell'){assert.equal(options.body,cellForm);assert.equal(options.body.get('value'),'新备注&A');}else{assert.equal(options.body.get('material_code'),'中文&M/1');assert.equal(options.body.get('quantity'),'2.5');assert.equal(options.body.get('price'),'3.2');if(a==='inline')assert.equal(options.body.get('remark'),'备注&A/东');}}
+if(['inline','add','cell'].includes(a)){assert(options.body instanceof FormData);assert.equal(options.headers['Content-Type'],undefined);if(a==='cell'){assert.equal(url,'/out_order/item/update');assert.equal(options.body,cellForm);assert.equal(options.body.get('value'),'新备注&A');}else{assert.equal(options.body.get('material_code'),'中文&M/1');assert.equal(options.body.get('quantity'),'2.5');assert.equal(options.body.get('price'),'3.2');if(a==='inline')assert.equal(options.body.get('remark'),'备注&A/东');}}
 if(['header','paste','copyOrder'].includes(a)){const data=JSON.parse(options.body);assert.equal(options.headers['Content-Type'],'application/json');assert.deepEqual(data,a==='header'?header:a==='paste'?{content:'中文&M/1\t2.5\t备注'}:{});}
 if(a==='batch'){assert(requests[0].url.endsWith('/7'));assert(requests[1].url.endsWith('/8'));}
 if(CONFIRMED.has(a))assert.equal(confirms,1);
 if(['null','mixed_null'].includes(p.scenario)){assert.equal(messages.length,1,'batch completion must fire exactly once');assert.equal(messages[0].t,'warning','null is a failed item, not a second completion');assert.equal(reloads,1);responseScenario='success';await invoke();assert.equal(requests.length,4);assert.equal(messages.at(-1).t,'success');assert.equal(reloads,2);return;}
 if(p.scenario.startsWith('success')){if(a==='cell'){assert.equal(cellResult.status,'success');assert.equal(cellResult.data.status,'error');}else{assert(messages.some(m=>m.t==='success'));if(a==='deleteOrder')assertDeleteNavigation();else if(a==='copyOrder'){if(p.scenario==='success_parent')assert.equal(opened.length,1);else assert.equal(ctx.location.href,p.scenario==='success_fallback'?'/out_order/17':'/out_order/17?copied=1');}else assert.equal(reloads,1);}}
 else {if(a==='cell'){if(p.scenario==='business')assert.equal(cellResult.status,'error');else assert(cellError);}else{assert(messages.some(m=>['danger','warning'].includes(m.t)));if(a!=='batch'){assert.equal(reloads,0);if(['business','http'].includes(p.scenario))assert(messages.some(m=>m.m.includes('fixture explanation')));}assert.equal(ctx.location.href,'original');if(a==='inline')assert.equal(button.disabled,false);}if(p.scenario.startsWith('expired'))assert.equal(sessionPrompts,1);
-responseScenario='success';await invoke();assert.equal(requests.length,count*2,'errors must leave action available for retry');if(a==='cell')assert.equal(cellResult.status,'success');else assert.equal(messages.at(-1).t,'success');if(a==='deleteOrder')assertDeleteNavigation();}
+responseScenario='success';await invoke();assert.equal(requests.length,count*2,'errors must leave action available for retry');if(a==='cell'){assert.equal(requests[1].url,url);assert.equal(requests[1].options.body,cellForm);assert.equal(cellResult.status,'success');}else assert.equal(messages.at(-1).t,'success');if(a==='deleteOrder')assertDeleteNavigation();}
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     program = program.replace('CONFIRMED.has(a)', 'new Set(' + json.dumps(CONFIRMED) + ').has(a)')
@@ -100,6 +102,7 @@ responseScenario='success';await invoke();assert.equal(requests.length,count*2,'
         navigation = '\n'.join(function(shared, name) for name in ('withEmbeddedParam', 'preserveEmbeddedUrl'))
     result = subprocess.run([node,'--max-old-space-size=64','-e',program],
                             input=json.dumps(dict(config=_detail_config(), action=action,scenario=scenario,handler=handler_for(action),back=back,
+                                excel=(ROOT/'app/static/js/excel-table.js').read_text(encoding='utf-8') if action=='cell' else '',
                                 navigation=navigation,embedded=embedded,api=(ROOT/'app/static/js/api.js').read_text(encoding='utf-8'))),
                             capture_output=True,text=True,encoding='utf-8',timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -108,7 +111,14 @@ responseScenario='success';await invoke();assert.equal(requests.length,count*2,'
 def test_outbound_only_non_get_requests_migrated():
     source=(ROOT/'app/templates/out_order_detail.html').read_text(encoding='utf-8')
     assert 'csrfFetch(' not in source
-    assert source.count('WMS.api.postRaw(')==12  # 11 migrated plus existing completion.
+    # Exactly 12 sends: 11 direct and one cell update through the shared table.
+    via_table = "ExcelTable.saveItem('/out_order/item/update', formData)"
+    assert handler_for('cell').count(via_table) == source.count(via_table) == 1
+    assert source.count('WMS.api.postRaw(') + source.count(via_table) == 12
+    table = (ROOT / 'app/static/js/excel-table.js').read_text(encoding='utf-8')
+    send = table.split('static saveItem(url, formData)', 1)[1].split('defaultSave(formData)', 1)[0]
+    assert send.count('return window.WMS.api.postRaw(url, formData)') == 1
+    assert not re.search(r'\b(?:csrfFetch|fetch)\s*\(', send)
     # Material lookup now shares HTTP/session validation; the endpoint stays unchanged.
     assert "WMS.api.getRaw('/api/material/search?kw='" in source
     assert "fetch('/api/material/search?kw='" not in source

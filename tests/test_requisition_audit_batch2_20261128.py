@@ -144,7 +144,11 @@ def test_p1_2_out_order_detail_layout_controls_and_header_guards():
     assert "（已停用，请重选）</option>" in html
     assert "alert(msg)" not in html
     assert "if (saveHeader._busy) return;" in html
-    assert html.count("WMS.api.postRaw(") == 12
+    item_update = "return ExcelTable.saveItem('/out_order/item/update', formData);"
+    assert html.count(item_update) == 1
+    assert html.count("WMS.api.postRaw(") + html.count(item_update) == 12
+    table = (ROOT / "app/static/js/excel-table.js").read_text(encoding="utf-8")
+    assert table.count("return window.WMS.api.postRaw(url, formData);") == 1
 
 
 def test_p1_3_out_order_list_template_and_js_runtime():

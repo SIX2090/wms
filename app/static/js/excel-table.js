@@ -301,7 +301,8 @@ class ExcelTable {
             .catch(err => {
                 this.showError(err.message || '保存失败');
                 this.cancelEdit(cell, originalContent, originalValue);
-                if (err.code === 'DOCUMENT_EDIT_CONFLICT' || err.data?.code === 'DOCUMENT_EDIT_CONFLICT') {
+                if (err.code === 'SAVE_COMPONENT_UNAVAILABLE' || err.code === 'DOCUMENT_EDIT_CONFLICT' ||
+                    err.data?.code === 'DOCUMENT_EDIT_CONFLICT') {
                     // Keep the pending value available to copy/check before refresh.
                     // Dataset and totals still represent the last accepted value.
                     this.startEdit(cell, String(newValue));
@@ -313,27 +314,19 @@ class ExcelTable {
     }
 
     /**
-     * 默认保存方法（优先走统一传输层 WMS.api.postRaw，独立测试无 WMS.api 时降级 csrfFetch）
+     * 请求组件尚未就绪时保留用户输入，禁止绕过统一保存逻辑。
      */
-    defaultSave(formData) {
+    static saveItem(url, formData) {
         if (typeof window !== 'undefined' && window.WMS && window.WMS.api && typeof window.WMS.api.postRaw === 'function') {
-            return window.WMS.api.postRaw('/in_order/item/update', formData);
+            return window.WMS.api.postRaw(url, formData);
         }
-        return csrfFetch('/in_order/item/update', {
-            method: 'POST',
-            body: formData
-        }).then(r => {
-            if (!r.ok) {
-                return r.json().catch(() => ({})).then(err => {
-                    const msg = (err && err.msg) || ('保存失败 (' + r.status + ')');
-                    const error = new Error(msg);
-                    if (err && err.code) error.code = err.code;
-                    error.data = err;
-                    throw error;
-                });
-            }
-            return r.json();
-        });
+        const error = new Error('保存组件尚未加载，修改未保存。请保留输入，稍后重试。');
+        error.code = 'SAVE_COMPONENT_UNAVAILABLE';
+        return Promise.reject(error);
+    }
+
+    defaultSave(formData) {
+        return ExcelTable.saveItem('/in_order/item/update', formData);
     }
 
     /**

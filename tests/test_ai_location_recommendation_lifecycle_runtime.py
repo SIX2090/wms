@@ -47,8 +47,13 @@ const ctx = {
     }),
 };
 ctx.window = ctx;
+let bypasses = 0;
+ctx.csrfFetch = () => { bypasses++; return Promise.reject(new Error('legacy')); };
 vm.createContext(ctx);
-vm.runInContext(payload.escape + '\n' + payload.api + '\n' + payload.script, ctx);
+vm.runInContext(payload.escape + '\n' + payload.api, ctx);
+const api = ctx.WMS.api;
+if (payload.scenario === 'component_missing') delete ctx.WMS.api;
+vm.runInContext(payload.script, ctx);
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function respond(request, body) {
@@ -78,6 +83,26 @@ function expectResult(code) {
 }
 
 (async () => {
+    if (payload.scenario === 'component_missing') {
+        await flush();
+        assert.equal(requests.length, 0);
+        assert.equal(bypasses, 0);
+        assert.equal(toasts.length, 1);
+        assert.match(toasts[0][0], /刷新/);
+        choose(7);
+        ctx.generateRecommendation();
+        await flush();
+        assert.equal(field('#loadingArea').visible, false);
+        assert.equal(field('#resultArea').visible, false);
+        assert.equal(toasts.length, 2);
+        assert.match(toasts[1][0], /刷新/);
+        assert.equal(bypasses, 0);
+        assert.equal(requests.length, 0);
+        ctx.WMS.api = api;
+        await respond(generate(7), recommendation('M7'));
+        expectResult('M7');
+        return;
+    }
     const initial = requests.shift();
     assert.deepEqual(initial.body, {});
     await respond(initial, {status: 'success', materials: []});
@@ -165,7 +190,7 @@ function expectResult(code) {
 @pytest.mark.parametrize('scenario', [
     'normal', 'same_bin_in_two_warehouses', 'switch_after_success', 'switch_pending', 'clear_pending',
     'late_success', 'late_business_error', 'late_network_error',
-    'same_material_reselected', 'same_material_requested_again', 'failure_then_retry',
+    'same_material_reselected', 'same_material_requested_again', 'failure_then_retry', 'component_missing',
 ])
 def test_location_recommendation_request_lifecycle(scenario):
     node = shutil.which('node')

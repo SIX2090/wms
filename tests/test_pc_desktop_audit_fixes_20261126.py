@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1234,9 +1235,16 @@ def test_pc_frontend_xss_csrf_and_script_static_contracts():
         block = app_js[idx:idx + 500]
         assert "tableId: 'dataTable'" in block, f"{key} missing tableId"
 
-    # PC-P2-08: excel-table.js 校验 r.ok 与 data-total
+    # PC-P2-08: 明细表经 postRaw 校验 HTTP 状态，表格保留 data-total
     excel_js = (APP_DIR / "static" / "js" / "excel-table.js").read_text(encoding="utf-8")
-    assert "if (!r.ok)" in excel_js
+    assert "return ExcelTable.saveItem('/in_order/item/update', formData)" in excel_js
+    assert "return window.WMS.api.postRaw(url, formData)" in excel_js
+    assert not re.search(r"\b(?:csrfFetch|fetch)\s*\(", excel_js)
+    post_raw = api_js.split("postRaw: function", 1)[1].split("},", 1)[0]
+    assert "return request('POST', url, options, true)" in post_raw
+    request = api_js.split("function request(", 1)[1].split("return response.json();", 1)[0]
+    assert "if (!response.ok)" in request
+    assert "status: response.status" in request.split("if (!response.ok)", 1)[1]
     assert "data-total" in excel_js
 
     # PC-P1-13: 入库打印模板快捷键跳过输入元素
@@ -1593,3 +1601,54 @@ def test_bug_2026_11_26_008_csrf_refresh_profile_and_order_detail_totals():
         html = client.get(url).get_data(as_text=True)
         assert 'data-total="quantity"' in html, url
         assert 'data-total="amount"' in html, url
+
+
+def test_pc_excel_default_save_checks_http_status_before_success_body():
+    """PC-P2-08；用实际的表格和 HTTP 客户端验证错误分支。"""
+    scripts = {
+        name: (APP_DIR / "static" / "js" / (name + ".js")).read_text(encoding="utf-8")
+        for name in ("api", "excel-table")
+    }
+    program = r"""
+const vm = require('vm'), assert = require('assert/strict');
+const scripts = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const data = new FormData();
+data.set('quantity', '3');
+let reply;
+const calls = [];
+const ctx = {
+    FormData, Headers, setTimeout, location: {href: 'http://fixture/in_order/1'},
+    document: {querySelector: () => ({content: 'test-csrf'})},
+    fetch(url, opts) {
+        calls.push({url, opts});
+        return Promise.resolve(reply);
+    }
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(scripts.api, ctx);
+vm.runInContext(scripts['excel-table'], ctx);
+const table = Object.create(ctx.ExcelTable.prototype);
+const save = () => table.defaultSave(data);
+(async () => {
+    const success = {status: 'success', data: {quantity: 3}};
+    reply = {ok: false, status: 503, json: async () => success};
+    await assert.rejects(save(), e => e.status === 503 && e.code === 'HTTP_ERROR' && e.data === success);
+    reply = {ok: false, status: 503, json: async () => JSON.parse('<html>Unavailable</html>')};
+    await assert.rejects(save(), e => e.status === 503 && e.code === 'HTTP_ERROR');
+    const conflict = {status: 'error', code: 'DOCUMENT_EDIT_CONFLICT', msg: 'changed'};
+    reply = {ok: false, status: 409, json: async () => conflict};
+    await assert.rejects(save(), e => e.status === 409 && e.code === conflict.code && e.data === conflict);
+    reply = {ok: true, status: 200, json: async () => success};
+    assert.equal(await save(), success);
+    assert.equal(calls.length, 4);
+    for (const {url, opts} of calls) {
+        assert.equal(url, '/in_order/item/update');
+        assert.equal(opts.method, 'POST');
+        assert.equal(opts.body, data);
+        assert.equal(opts.headers['X-CSRFToken'], 'test-csrf');
+    }
+})().catch(e => {process.stderr.write(String(e.stack || e)); process.exitCode = 1;});
+"""
+    result = subprocess.run(["node", "-e", program], input=json.dumps(scripts), capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

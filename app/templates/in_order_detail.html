@@ -1492,8 +1492,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
         enableKeyboard: true,
         enableCopyPaste: true,
         onSave: function(itemId, field, newValue, formData) {
-            // 使用默认保存方法
-            return WMS.api.postRaw('/in_order/item/update', formData);
+            return ExcelTable.saveItem('/in_order/item/update', formData);
         }
     });
     }

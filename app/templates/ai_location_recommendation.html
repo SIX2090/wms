@@ -232,11 +232,7 @@ $(document).ready(function() {
 function loadMaterials() {
     const req = (window.WMS && WMS.api && typeof WMS.api.postRaw === 'function')
         ? WMS.api.postRaw('/api/ai/recommend_location', {})
-        : csrfFetch('/api/ai/recommend_location', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({})
-        }).then(r => r.json());
+        : Promise.reject(new Error('页面组件尚未加载，请刷新后重试'));
     req
     .then(data => {
         if (data && data.status === 'success' && data.materials) {
@@ -334,11 +330,7 @@ function generateRecommendation() {
     
     const req = (window.WMS && WMS.api && typeof WMS.api.postRaw === 'function')
         ? WMS.api.postRaw('/api/ai/recommend_location', {material_id: selectedMaterialId})
-        : csrfFetch('/api/ai/recommend_location', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({material_id: selectedMaterialId})
-        }).then(r => r.json());
+        : Promise.reject(new Error('页面组件尚未加载，请刷新后重试'));
     req
     .then(data => {
         if (requestSeq !== recommendationRequestSeq) return;

@@ -71,7 +71,7 @@ def test_page_feedback_behavior(page, name, mode):
     if page == 'print_routing' and name == 'addWs':
         payload['source'] = function(page, 'copyRoutingText') + '\n' + payload['source']
     program = r'''
-const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(process.argv[1]);
+const assert=require('node:assert/strict'),vm=require('node:vm'),p=JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const messages=[],events=[],calls=[],timers=[],elements=[];
 const marker='<img src=x onerror="throw 1"> & fixture';
 const fields=new Proxy({}, {get:(o,k)=>o[k]||(o[k]={value:p.mode==='guard'?'':'1',checked:true,style:{},classList:{add(){},remove(){}}})});
@@ -102,7 +102,8 @@ if(p.page==='ai_demand_forecast'||p.page==='ai_location_recommendation'){
   };
   vm.runInContext(p.escape,ctx);
 }
-if(p.page==='ai_business_quality'||p.page==='approval'||p.page==='wechat_share'||p.page==='ai_demand_forecast'){
+if(p.page==='ai_business_quality'||p.page==='approval'||p.page==='wechat_share'||
+    p.page==='ai_demand_forecast'||p.page==='ai_location_recommendation'){
   ctx.WMS={};doc.querySelector=()=>({content:'fixture-csrf'});
   if(p.page==='wechat_share')doc.querySelectorAll=()=>[];
   vm.runInContext(p.api,ctx);
@@ -136,11 +137,13 @@ vm.runInContext(p.source,ctx);
     assert.equal(calls.length,2,'location page initializes then submits one recommendation');
     assert.equal(calls[1].url,'/api/ai/recommend_location');assert.equal(calls[1].opts.method,'POST');
     assert.deepEqual(JSON.parse(calls[1].opts.body),{material_id:7});
+    assert.equal(calls[1].opts.headers['X-CSRFToken'],'fixture-csrf');
     assert.equal(fields.loadingArea.style.display,'none');assert.equal(fields.resultArea.style.display,'none');
   }
   if(p.mode==='guard'){assert.equal(calls.length,0);return;}
   if(!['deleteTemplate','setDefault'].includes(p.name)||p.mode==='network')assert.ok(messages[0].m.includes(marker),'preserve original error text');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 '''
-    result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True, text=True, timeout=20)
+    result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True,
+                            text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

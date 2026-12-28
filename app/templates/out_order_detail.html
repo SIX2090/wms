@@ -1526,7 +1526,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
         enableKeyboard: true,
         enableCopyPaste: true,
         onSave: function(itemId, field, newValue, formData) {
-            return WMS.api.postRaw('/out_order/item/update', formData);
+            return ExcelTable.saveItem('/out_order/item/update', formData);
         }
     });
 
