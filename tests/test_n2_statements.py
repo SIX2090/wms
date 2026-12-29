@@ -30,8 +30,18 @@ def _posted(client, keys, vendor, stores, kind):
                 rows.append((order.order_no, warehouse, qty, qty*price))
                 return line.id
 
-        receipt = _receive(client, vendor, wid, 30+i)
         if kind == 'supplier':
+            with w.app.app_context():
+                mid = w.Material.query.filter_by(code='S2-A').one().id
+            po = post('/purchase_order/save', supplier_id=vendor, date=str(date.today()),
+                      items=[dict(code='S2-A', material_id=mid, quantity=30+i, price=2)])['id']
+            with w.app.app_context():
+                line = w.db.session.get(w.PurchaseOrder, po).items[0].id
+            receipt = post(f'/purchase_order/{po}/create_in_order', warehouse_id=wid,
+                           items=[dict(item_id=line, quantity=30+i)])['id']
+            post(f'/in_order/{receipt}/complete')
+            with w.app.app_context():
+                assert w.db.session.get(w.InOrder, receipt).items[0].source_purchase_order_item_id == line
             origin = add(w.InOrder, receipt, name, 30+i, 2)
             back = post('/out_order/add', warehouse_id=wid, business_type='采购退货出库',
                         supplier_id=vendor, source_in_order_id=receipt, purchase_return_disposition='replace',
@@ -40,7 +50,9 @@ def _posted(client, keys, vendor, stores, kind):
             post(f'/out_order/{back}/revert')
             post(f'/out_order/{back}/complete')
             add(w.OutOrder, back, name, -2, 2)
-        elif kind == 'customer':
+            continue
+        _receive(client, vendor, wid, 30+i)
+        if kind == 'customer':
             sale = post('/sales/add', customer_id=keys[1], contract_id=keys[0], warehouse_id=wid,
                         items=[dict(code='S2-A', quantity=10+i, price=3)])['id']
             post(f'/sales/{sale}/confirm')
