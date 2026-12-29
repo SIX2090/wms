@@ -1,5 +1,6 @@
 """N1 D15. Offline roles, authenticated requests and persisted business outcomes."""
 from datetime import date
+from uuid import uuid4
 
 import pytest
 from flask_login import login_user
@@ -43,7 +44,8 @@ def test_sales_knowledge_gate(query_case, stream, mode, enabled, listed, permit)
     _configure(query_case, mode, enabled, listed)
     before = _snapshot()
     if stream and not enabled:
-        response = query_case[0].post('/api/ai/chat/stream', json={'message': '采购入库SOP怎么操作'})
+        response = query_case[0].post('/api/ai/chat/stream', json={
+            'request_id': str(uuid4()), 'message': '采购入库SOP怎么操作', 'history': [], 'page_url': '/stock_query'}))
         assert response.status_code == 503 and response.json['status'] == 'error'
         assert '关闭' in response.json['msg'] and '知识库命中' not in response.json['msg']
         assert _snapshot() == before

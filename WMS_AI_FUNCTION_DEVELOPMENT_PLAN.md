@@ -1,5 +1,8 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: AI-C01-FIX-SALES-KB-20261229-001 -->
+2026-12-29 AI-C01-FIX-SALES-KB-20261229-001（待验收，未部署）。承接 AI-C01，关联 BUG-2026-12-29-101。销售仅增加只读知识库，保留总开关、灰度、业务权限和人工确认限制。回归见 tests/test_n1_ai_permissions.py，目标 CI 待验。
+
 <!-- AI_TASK: AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001 -->
 2026-12-28 AI-C01-FIX-EXPLICIT-MATERIAL-20261227-001（代码和 CI 已验收，未部署）。承接 AI-C01。查询时显式指定的物料编码须逐一唯一命中，未知编码、歧义或冲突条件交由人工核对，不按相似品名代查。使用原查询权限及仓库范围。回归入口 tests/test_ai_explicit_material.py。
 
