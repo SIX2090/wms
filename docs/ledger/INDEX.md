@@ -1606,6 +1606,8 @@
 | BUG-2026-12-29-301 | bugs | entries-2026-12.md |
 | BUG-2026-12-29-302 | bugs | entries-2026-12.md |
 | BUG-2026-12-29-303 | bugs | entries-2026-12.md |
+| BUG-2026-12-29-401 | bugs | entries-2026-12.md |
+| BUG-2026-12-29-402 | bugs | entries-2026-12.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

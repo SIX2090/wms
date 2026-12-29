@@ -16,6 +16,8 @@ ns.update(g=g,has_request_context=has_request_context,re=re,case=case,LEDGER_EPS
 ns['current_user'].username='synthetic'
 ns['sales_quantity']=runpy.run_path(str(root/'app/services/sales_report_analytics.py'))['sales_quantity']
 extract('app/services/sales_returns.py','sales_return_links')
+extract('app/services/stock_deduction.py','_deduction_statement')
+extract('app/services/stock_deduction.py','_out_order_deduction_statement')
 for name in ('resolve_inventory_warehouse_id','add_stock_transaction',
              '_stock_location_from_warehouse','_material_stock_unattributed','_wh_stock_guards',
              'get_warehouse_stock_quantities_for_materials',
@@ -454,7 +456,7 @@ def main():
                 and 'services.warehouse_stock_service' in [value.value for value in node.elts]):
             node.elts.extend(ast.Constant(value=name) for name in
                              ('services.document_return_guard','services.warehouse_identity',
-                              'services.sales_report_analytics','utils'))
+                              'services.sales_report_analytics','services.stock_deduction','utils'))
     suite=next(node for node in original.body if isinstance(node,ast.ClassDef) and node.name=='RealModelBoundaries')
     original.body[original.body.index(suite):original.body.index(suite)]=ast.parse(SETUP).body
     extra=ast.parse(CASES).body
