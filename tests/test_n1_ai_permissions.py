@@ -42,6 +42,12 @@ def test_sales_knowledge_gate(query_case, stream, mode, enabled, listed, permit)
     """D15-19. The sales read grant is narrow and never bypasses rollout."""
     _configure(query_case, mode, enabled, listed)
     before = _snapshot()
+    if stream and not enabled:
+        response = query_case[0].post('/api/ai/chat/stream', json={'message': '采购入库SOP怎么操作'})
+        assert response.status_code == 503 and response.json['status'] == 'error'
+        assert '关闭' in response.json['msg'] and '知识库命中' not in response.json['msg']
+        assert _snapshot() == before
+        return
     body = ask(query_case, '采购入库SOP怎么操作', stream)
     if permit:
         assert 'WMS知识库命中' in body['reply'] and '采购入库' in body['reply'], body
@@ -91,7 +97,8 @@ def test_learned_alias_points_to_one_material(query_case):
     with w.app.test_request_context('/'):
         login_user(query_case[1])
         assert w._ai_capability_allowed('alias_management')
-        _ai_learn_material_alias(alias, query_case[4].id)
+        link = _ai_learn_material_alias(alias, query_case[4].id)
+        assert link.use_count == 1
         w.db.session.commit()
         w.db.session.expire_all()
         good, bad = _ai_match_extracted_items([row])
@@ -100,7 +107,7 @@ def test_learned_alias_points_to_one_material(query_case):
         assert (item['match_type'], item['material'].id, item['material'].code) == (
             'learned_alias', query_case[4].id, 'A001')
         link = AIMaterialAlias.query.filter_by(alias=alias).one()
-        assert link.use_count == 1
+        assert link.use_count == 2
         link.disabled = True
         w.db.session.commit()
         good, bad = _ai_match_extracted_items([row])
@@ -117,7 +124,7 @@ def test_large_completed_answer_excludes_pending_and_other_warehouses(query_case
                           warehouse=wh.name, supplier_id=supplier.id, business_type='采购入库')
         w.db.session.add(order)
         w.db.session.flush()
-        w.db.session.add(w.InOrderItem(in_order_id=order.id, material_id=mat.id, quantity=1))
+        w.db.session.add(w.InOrderItem(in_order_id=order.id, material_id=mat.id, quantity=1, price=1, amount=1))
     w.db.session.commit()
     rows = w.InOrder.query.filter_by(warehouse=wh.name, status='completed').all()
     assert len(rows) == 108
