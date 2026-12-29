@@ -354,3 +354,18 @@ def test_warehouse_stock_service_and_scope_work_without_importing_app(isolated_s
     db.session.commit()
     ids, err_ids = sp._opening_stock_line_transaction_ids(opening)
     assert ids == [] and err_ids == ''
+
+
+def test_regular_receipt_does_not_require_maintenance(isolated_stock_env, monkeypatch):
+    import sys
+    warehouse, _, _, material = _seed_two_warehouses_and_material()
+    before = material.stock or 0
+    monkeypatch.setitem(sys.modules, 'services.stock_maintenance', None)
+    ok, reason = wss.apply_stock_delta(
+        material, 3, transaction_type='in', reference_type='in_order', reference_id=1,
+        warehouse=warehouse, location='A-01',
+    )
+    assert ok, reason
+    db.session.flush()
+    db.session.refresh(material)
+    assert material.stock == before + 3

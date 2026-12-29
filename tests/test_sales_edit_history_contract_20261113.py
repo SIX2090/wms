@@ -60,12 +60,13 @@ class SalesEditHistoryContract(unittest.TestCase):
                        log_operation=lambda *args: None, _sales_stock_shortage_warnings=lambda *args, **kwargs: [])
         nodes = functions('app/utils.py', ('parse_float_value', 'round_to_2_decimals', 'round_money_product'))
         cls.env['get_system_setting_bool'] = lambda key: key == 'batch_management_enabled'
-        nodes += functions('app/services/sales_fulfillment.py', ('recalculate_sales_order', '_sales_edit_financial_values'))
+        nodes += functions('app/services/sales_fulfillment.py', ('recalculate_sales_order', '_sales_edit_financial_values', '_line_delivery'))
         nodes += functions('app/core/settings.py', ('resolve_document_batch_no',))
         nodes += functions('app/routes/sales.py', ('_sales_edit_line_id', '_sales_edit_number_unchanged',
                            'sales_order_edit'))
         # Price-edit cases execute the real on/off policy with a synthetic setting.
         import runpy
+        cls.env['parse_import_date'] = runpy.run_path(str(ROOT / 'app/services/import_headers.py'))['parse_import_date']
         cls.env['sales_quantity'] = runpy.run_path(str(ROOT / 'app/services/sales_report_analytics.py'))['sales_quantity']
         cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
         cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
@@ -73,8 +74,8 @@ class SalesEditHistoryContract(unittest.TestCase):
         for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
             if isinstance(getattr(node, 'body', None), list):
                 node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
-                             and stmt.module in ('app', 'services.device_quantities')
-                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity') for alias in stmt.names))]
+                             and stmt.module in ('app', 'services.device_quantities', 'services.import_headers')
+                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity', 'parse_import_date') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-sales-edit-source-with-fake-ORM>', 'exec'), cls.env)
 
@@ -100,7 +101,7 @@ class SalesEditHistoryContract(unittest.TestCase):
             self.addCleanup(guard.stop)
 
     def case(self, amount=Decimal('4.02'), quantity=1.2345, price=3.56789, total=Decimal('9.99')):
-        row = SimpleNamespace(id=10, sales_order_id=1, material_id=3, quantity=quantity, price=price,
+        row = SimpleNamespace(id=10, sales_order_id=1, delivery_date=None, material_id=3, quantity=quantity, price=price,
                               tax_rate=.13, shipped_quantity=0, amount=amount, tax_included_amount=amount,
                               untaxed_amount=Decimal('3.50'), tax_amount=Decimal('.52'), untaxed_price=3.0435,
                               batch_no='B', serial_no=None, remark='line note', contract_id=None,

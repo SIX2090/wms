@@ -299,9 +299,13 @@ def _active_projects(warehouse_id):
             for plan in active:
                 plan['due'] = entry.due
         elif not _bom_works(cid):
-            delivery = db.session.query(db.func.min(db.func.coalesce(SalesOrderItem.delivery_date, SalesOrder.delivery_date))).join(SalesOrderItem).filter(
-                SalesOrder.status == 'confirmed', db.func.coalesce(SalesOrderItem.contract_id,
-                                                                  SalesOrder.contract_id) == cid).scalar()
+            due = db.func.coalesce(SalesOrderItem.delivery_date, SalesOrder.delivery_date)
+            delivery = (db.session.query(db.func.min(due))
+                        .select_from(SalesOrder)
+                        .join(SalesOrderItem, SalesOrderItem.sales_order_id == SalesOrder.id)
+                        .filter(SalesOrder.status == 'confirmed',
+                                db.func.coalesce(SalesOrderItem.contract_id, SalesOrder.contract_id) == cid)
+                        .scalar())
             projects[(cid, None)] = dict(number=contract.contract_no, delivery=delivery, due=entry.due)
     return projects
 

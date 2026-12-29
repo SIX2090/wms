@@ -167,7 +167,8 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
+        [sys.executable, "-c", "import os, sys; sys.path.insert(0, os.getcwd()); "
+         "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,
@@ -190,3 +191,17 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
         assert conn.execute(
             "SELECT COUNT(*) FROM in_order WHERE status = 'pending'"
         ).fetchone()[0] == 1
+
+
+def test_sales_line_delivery_maintenance_preserves_history(tmp_path):
+    from app import ensure_sales_return_source_columns
+    path = tmp_path / "orders.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE sales_order_item(id INTEGER PRIMARY KEY, quantity INTEGER)")
+        conn.execute("INSERT INTO sales_order_item VALUES(1, 7)")
+    for _ in range(2):
+        ensure_sales_return_source_columns(db_path=str(path))
+        with sqlite3.connect(path) as conn:
+            fields = conn.execute("PRAGMA table_info(sales_order_item)").fetchall()
+            assert [(c[2], c[3]) for c in fields if c[1] == "delivery_date"] == [("DATE", 0)]
+            assert conn.execute("SELECT * FROM sales_order_item").fetchall() == [(1, 7, None)]

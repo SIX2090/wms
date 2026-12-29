@@ -843,9 +843,9 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
                                            add_stock, deduct_stock_atomic,
                                            update_location_inventory)
 
-    from services.stock_maintenance import StockMaintenance, _merge_stock_facts
-    # 枚举仅供人工维护服务内部使用。普通请求字符串不能进入，成功返回维护统计。
-    if isinstance(transaction_type, StockMaintenance):
+    # 普通出入库使用字符串，不依赖人工维护模块。
+    if not isinstance(transaction_type, str):
+        from services.stock_maintenance import StockMaintenance, _merge_stock_facts
         if any(v is not None for v in (warehouse, location, operator_id, reference_type)) or remark:
             return False, '库存维护不能混用收发参数'
         from db import db
@@ -856,8 +856,8 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
             if any(model.query.first() is not None for model in (OpeningStock, LocationInventory, StockTransaction)):
                 return False, '期初、库位或库存流水尚未清空'
             return True, Material.query.update({Material.stock: 0}, synchronize_session='fetch')
-        source = db.session.get(Material, reference_id) if reference_id else None
-        if (transaction_type is not StockMaintenance.MERGE or not source or not material
+        source = db.session.get(Material, reference_id) if transaction_type is StockMaintenance.MERGE and reference_id else None
+        if (not source or not material
                 or source.id == material.id or delta != float(source.stock or 0)):
             return False, '合并来源或余量不符'
         moved = _merge_stock_facts(material, source)

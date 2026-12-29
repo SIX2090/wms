@@ -44,7 +44,11 @@ def ensure_sales_return_source_columns(db_path: str | None = None):
         cur.execute('PRAGMA journal_mode=WAL')
         cur.execute('PRAGMA busy_timeout=60000')
 
+        # 显式销售表维护。WMS_NO_DB_TOUCH 下不派发，生产升级仍须离线预检。
         _sales_return_column_migrations = (
+            ('sales_order_item', 'PRAGMA table_info(sales_order_item)', (
+                ('delivery_date', 'ALTER TABLE sales_order_item ADD COLUMN delivery_date DATE'),
+            )),
             ('in_order', 'PRAGMA table_info(in_order)', (
                 ('source_sales_order_id',
                  'ALTER TABLE in_order ADD COLUMN source_sales_order_id INTEGER'),
@@ -77,8 +81,12 @@ def ensure_sales_return_source_columns(db_path: str | None = None):
                 added_cols.append(f'{_tbl}.{_col}')
         if added_cols:
             conn.commit()
-            _maintenance_logger().info(
-                '[DB] 销售退货入库已补缺列（BUG-2026-09-12）: %s' % ', '.join(added_cols))
+            if 'sales_order_item.delivery_date' in added_cols:
+                _maintenance_logger().info('[DB] 销售明细已补缺列: sales_order_item.delivery_date')
+                added_cols.remove('sales_order_item.delivery_date')
+            if added_cols:
+                _maintenance_logger().info(
+                    '[DB] 销售退货入库已补缺列（BUG-2026-09-12）: %s' % ', '.join(added_cols))
     except Exception as e:
         try:
             _maintenance_logger().error(
