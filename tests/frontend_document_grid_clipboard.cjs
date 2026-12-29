@@ -905,7 +905,8 @@ async function runAuditRegressionTests() {
 
     // BUG-2026-12-29-304: 严格校验器不自动放宽，只有经办人确认过的整块可以写入。
     {
-        require('../app/static/js/money.js');
+        const moneySource = require('node:fs').readFileSync(path.join(ROOT, 'app/static/js/money.js'), 'utf8');
+        require('node:vm').runInNewContext(moneySource, { window: global });
         const table = makeElement('table', doc);
         const body = makeElement('tbody', doc);
         body.id = 'precisionRows';
