@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}工程 BOM 工作台 · {{ contract.contract_no }}{% endblock %}
+{% block title %}{% if data.workNo %}{{ data.workNo }} · {% endif %}工程 BOM 工作台 · {{ contract.contract_no }}{% endblock %}
 {% block body_class %}wms-no-global-actionbar{% endblock %}
 {% block extra_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/project-bom-workbench.css') }}?v={{ static_asset_version('css/project-bom-workbench.css') if static_asset_version is defined else config.get('STATIC_VERSION') }}">

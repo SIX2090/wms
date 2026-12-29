@@ -851,8 +851,10 @@ window.WmsTabs = (function() {
             if (!saved || typeof saved.url !== 'string' || !saved.url.startsWith('/') || !saved.title) continue;
             if (/^\/[\/\\]/.test(saved.url)) continue;
             const url = new URL(saved.url,window.location.origin);
-            if (url.origin !== window.location.origin || (!reload && url.pathname === '/contract/progress')) continue;
-            open(saved.url,saved.title);
+            // Resume a live report on F5, but never reopen the hidden progress entry on a fresh visit.
+            if (url.origin === window.location.origin && (reload || url.pathname !== '/contract/progress')) {
+                open(saved.url,saved.title);
+            }
         }
         const active = priorActive && findTab(priorActive);
         if (reload && active) activate(active.key);

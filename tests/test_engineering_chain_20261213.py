@@ -39,6 +39,47 @@ def _stock(keys):
         w.db.session.commit()
 
 
+@pytest.mark.parametrize('surface', ['sheet', 'workbench', 'requisition'])
+def test_project_tabs_identify_order_and_revision(engineering_case, surface):
+    from bs4 import BeautifulSoup
+    from models.documents import WorkOrder
+
+    client, root, body, ids = _case(engineering_case, 2)
+    with w.app.app_context():
+        orders = [w.db.session.get(WorkOrder, wid).work_order_no for wid in ids]
+
+    def page(path):
+        response = client.get(path)
+        assert response.status_code == 200
+        return BeautifulSoup(response.data, 'html.parser', from_encoding='utf-8')
+
+    first = root + f'?work_order={ids[0]}'
+    if surface == 'requisition':
+        _release(client, ids)
+        doc = _post(client, root + '/requisition', body, 'tabs-req')
+        _post(client, root + f'/save?work_order={ids[0]}', {
+            'revision_id': body['revision_id'], 'mode': 'patch',
+            'items': [{'code': 'RETRY', 'quantity': 8}]}, 'tabs-revised')
+        req = page(f"/requisition/{doc['id']}")
+        links = [a['href'] for a in req.select('a[href]') if '工程 BOM 版本' in a.get_text()]
+        assert links == [first + f"&version={body['revision_id']}", first]
+        for version, href in enumerate(links, 1):
+            sheet = page(href)
+            assert orders[0] in sheet.title.text and f'V{version}' in sheet.title.text
+            assert sheet.select_one('#projectBom p strong').text == orders[0]
+        return
+
+    _post(client, root + f'/save?work_order={ids[1]}', {'mode': 'replace', 'items': [
+        {'code': 'RETRY', 'quantity': 2}]}, 'tabs-second')
+    for version, (wid, number) in enumerate(zip(ids, orders), 1):
+        url = root + ('/workbench' if surface == 'workbench' else '') + f'?work_order={wid}'
+        doc = page(url)
+        assert number in doc.title.text and '工程 BOM' in doc.title.text
+        if surface == 'sheet':
+            assert f'V{version}' in doc.title.text
+            assert doc.select_one('[aria-label="工程 BOM 版本"] a.btn-primary')['href'] == url
+
+
 def test_two_work_orders_use_separate_boms_and_issue_balances(engineering_case):
     from services.work_order_sync import work_order_net_materials
 

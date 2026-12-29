@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% set uses_date_picker = true %}
-{% block title %}工程 BOM - {{ contract.contract_no }}{% endblock %}
+{% block title %}{% if work_order %}{{ work_order.work_order_no }} · {% endif %}{% if selected %}V{{ selected.number }} · {% endif %}工程 BOM - {{ contract.contract_no }}{% endblock %}
 {% block extra_css %}
 <style>
     #bomGrid { max-height: 55vh; overflow: auto; }
@@ -58,7 +58,7 @@
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3" aria-label="工程 BOM 版本">
         {% for version in versions %}
         <a class="btn btn-sm {{ 'btn-primary' if selected and selected.id == version.id else 'btn-outline-secondary' }}"
-           href="{{ url_for('project_bom_page', id=contract.id, work_order=work_order.id if work_order else None, version=version.id) }}">版本 {{ version.number }}{% if version.id == current.id %} · 当前{% endif %}</a>
+           href="{{ url_for('project_bom_page', id=contract.id, work_order=work_order.id if work_order else None, version=version.id if version.id != current.id else None) }}">版本 {{ version.number }}{% if version.id == current.id %} · 当前{% endif %}</a>
         {% endfor %}
     </div>
     {% endif %}
