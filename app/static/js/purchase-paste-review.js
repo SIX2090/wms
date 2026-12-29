@@ -13,8 +13,9 @@
 
         const dialog = document.createElement('dialog');
         dialog.className = 'purchase-paste-review';
-        dialog.setAttribute('aria-label', '核对采购入库明细');
-        add(dialog, 'h2', '核对采购入库明细');
+        const title = options.title || '核对采购入库明细';
+        dialog.setAttribute('aria-label', title);
+        add(dialog, 'h2', title);
         const status = add(dialog, 'p');
         status.setAttribute('role', 'status');
         const scroll = add(dialog, 'div', null, 'review-scroll');

@@ -1378,8 +1378,13 @@ function restoreReceiptRowMeta(row, meta) {
             if (columns.some(col => !col || col.readonly)) {
                 return { error: '目标栏目已隐藏或只读，请检查栏目设置。' };
             }
+            const headerRows = WMS.DocumentGrid.isHeaderRow(rows[0], columns) ? 1 : 0;
+            if (rows.length === headerRows) return { error: '仅复制了表头行，请包含明细数据后再粘贴' };
+            columns[0] = { ...columns[0], validate: value => value ? null : '不能为空' };
             return {
                 columns, startColIndex: 0,
+                reviewRows: rows.slice(headerRows), headerRows,
+                openReview: options => WMS.showPurchasePasteReview({ ...options, title: '核对其他入库明细' }),
                 validateTarget(row) {
                     if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
                         return '已有内容，请从空白行粘贴。';
