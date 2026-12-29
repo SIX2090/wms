@@ -40,7 +40,7 @@ class BomHistoryContract(unittest.TestCase):
             log_operation=lambda *args:None,stage_document_response=lambda *args:None,
             generate_order_no=lambda *args:'BOM-SYN-NEW',selectinload=lambda *args:None)
         nodes=extract('app/utils.py',('round_to_2_decimals','round_money_product'))
-        nodes+=extract('app/services/device_quantities.py',('check_device_quantity',))
+        nodes+=extract('app/services/device_quantities.py',('requires_whole_quantity','check_device_quantity'))
         nodes+=extract('app/services/bom_values.py',('calculate_bom_cost_value','_bom_recorded_values_known'))
         nodes+=extract('app/services/document_line_values.py',('_clean_int',))
         nodes+=extract('app/core/settings.py',('price_dimension_enabled',))

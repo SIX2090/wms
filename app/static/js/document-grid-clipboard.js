@@ -116,6 +116,20 @@
         return { ok: true, value: cleaned };
     }
 
+    // 只暂存新录量价的十进制原文。公式、税率、BOM 用量沿用各自校验。
+    const quantityKeys = new Set(['quantity', 'actual_stock', 'adjust_qty', 'scrap_quantity']);
+    function needsReview(col, value) {
+        return col.type === 'number' &&
+            (quantityKeys.has(col.key) || ['price', 'estimated_price', 'amount', 'unit_cost'].includes(col.key)) &&
+            /^-?\d+\.\d{3,}$/.test(value);
+    }
+
+    function planNumber(raw, col, review) {
+        const cleaned = cleanNumericText(raw);
+        const digits = review && needsReview(col, cleaned) ? cleaned.length : col.maxDecimals;
+        return validateNumber(raw, col.numberRule || 'positive', digits);
+    }
+
     function cleanTaxRateText(raw) {
         const half = toHalfWidth(raw).trim();
         if (!half) return { ok: true, value: '' };
@@ -460,7 +474,7 @@
                 }
 
                 if (colDef.type === 'number') {
-                    const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                    const check = planNumber(processed, colDef, params.reviewNumbers && !String(rawCell).trim().startsWith('='));
                     if (!check.ok) {
                         const negative = params.inputRows && /^-\d+(?:\.\d+)?$/.test(cleanNumericText(processed));
                         const reason = negative ? (colDef.numberRule === 'positive' ? '须大于 0' : '不能小于 0') : check.error;
@@ -544,7 +558,9 @@
                     }
                 }
 
-                rowPatch.cells.push({ colIndex: absCol, colDef, value: processed });
+                const cell = { colIndex: absCol, colDef, value: processed };
+                if (String(rawCell).trim().startsWith('=')) cell.formula = true;
+                rowPatch.cells.push(cell);
                 editableWrittenCount++;
             }
             if (rowPatch.cells.length) patches.push(rowPatch);
@@ -1205,6 +1221,77 @@
             return { ok: true, map: normalizedMap };
         }
 
+        // 仅改本次临时计划，纠错重试从原输入重建。整块确认前不增行、不派发输入事件。
+        async function reviewNumbers(patches, rows, map, action) {
+            const pending = [];
+            const missing = new Set();
+            for (const {rowIndex, cells} of patches) {
+                for (const cell of cells) {
+                    if (cell.formula || !needsReview(cell.colDef, cell.value)) continue;
+                    const row = rows[rowIndex];
+                    const read = key => cells.find(c => c.colDef.key === key)?.value ??
+                        (row && colMap.has(key) ? readCellValue(row, colMap.get(key)) : '');
+                    const quantity = quantityKeys.has(cell.colDef.key);
+                    const code = quantity ? read('material_code').trim() : '';
+                    const material = lookupMaterialFromMap(map, code);
+                    if (code && material?.whole_quantity == null) missing.add(code);
+                    pending.push({rowIndex, row, cell, quantity, code, material, read});
+                }
+            }
+            if (!pending.length) return { ok: true };
+            // 仅填数量时物料可能来自原行，按编码去重后补查，禁用价格。
+            const extra = missing.size ? await createMaterialLookup({
+                requireWarehouse: false, quantityOnly: true
+            }).lookupMaterials([...missing]) : null;
+            const errors = [];
+            const changes = [];
+            for (const {rowIndex, row, cell, quantity, code, material, read} of pending) {
+                const {value, colDef, colIndex} = cell;
+                const col = colDef.label || colDef.key;
+                const prefix = '第 ' + (rowIndex + 1) + ' 行「' + col + '」';
+                const reject = reason => errors.push({row: rowIndex + 1, colIndex, col, message: prefix + reason});
+                if (row?.dataset.savedState === 'saved' || (quantity && (row?.dataset.salesSourceId ||
+                    row?.dataset.sourcePurchaseOrderItemId || row?.querySelector('[data-legacy-quantity]') ||
+                    row?.querySelector('.line-source-in-item-id')?.value))) {
+                    reject('请按来源明细核对，不自动舍入');
+                    continue;
+                }
+                if (quantity) {
+                    const whole = material?.whole_quantity ?? lookupMaterialFromMap(extra, code)?.whole_quantity;
+                    const box = read('box_no').trim();
+                    if (code && whole == null && !config.allowUnknownMaterialCode) {
+                        reject('无法核实物料，请重新选料');
+                        continue;
+                    }
+                    if (((whole || box || read('unit').trim() === '台') && /\.\d*[1-9]/.test(value)) ||
+                        (box && Number(value) !== 1)) {
+                        reject('设备必须整台，每个箱号只能有一台');
+                        continue;
+                    }
+                }
+                let rounded;
+                try {
+                    rounded = root.WMSMoney.round(value).toFixed(2);
+                } catch (err) {
+                    if (!(err instanceof RangeError)) throw err;
+                    reject(err.message);
+                    continue;
+                }
+                const check = validateNumber(rounded, colDef.numberRule || 'positive', 2);
+                const detail = value + ' → ' + rounded;
+                if (!check.ok) {
+                    reject(detail + '，' + check.error);
+                    continue;
+                }
+                changes.push(prefix + detail);
+                if (quantity) cell.originalQuantity = value;
+                cell.value = rounded;
+            }
+            if (errors.length) return {ok: false, errors};
+            const message = '以下数值将按两位小数四舍五入，确认后才填入单据。\n' + changes.join('\n');
+            return {ok: await root.WMS.confirmDecimalReview(message, action)};
+        }
+
         function applyPatchesToDom(patches, materialMap) {
             const snapshot = captureSnapshot();
             let maxRowIndex = 0;
@@ -1272,6 +1359,7 @@
                             row.dataset.counted = String(c.value !== '');
                         }
                         ctrl.dispatchEvent(new Event('input', { bubbles: !config.batchInput }));
+                        if (c.originalQuantity) root.WMS.rememberQuantity?.(ctrl, c.originalQuantity, c.value);
                     });
                     if (typeof config.afterRowPatch === 'function') {
                         config.afterRowPatch(row, rp.cells);
@@ -1371,7 +1459,7 @@
                 const stale = '页面状态或仓库已变化，请核对后重新粘贴';
                 if (inputRows && !contextValid()) return warn(stale);
                 const plan = planMatrixPaste({
-                    text, inputRows,
+                    text, inputRows, reviewNumbers: true,
                     visibleColumns: effectiveCols,
                     startColIndex: effectiveStartCol,
                     startRowIndex: startRowIdx,
@@ -1413,6 +1501,16 @@
                         }
                         return false;
                     }
+                    const review = await reviewNumbers(plan.patches, rows, lookup.map, '粘贴');
+                    if (!contextValid()) return warn(stale);
+                    if (!targetsValid(plan.targetRows)) return false;
+                    if (review.errors) {
+                        if (inputRows && custom.openReview) return reviewErrors(review.errors, '');
+                        const error = review.errors[0];
+                        highlightErrorCell(error.row - 1, effectiveCols[error.colIndex].key);
+                        return warn(error.message);
+                    }
+                    if (!review.ok) return false;
                     applyPatchesToDom(plan.patches, lookup.map);
                     // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
                     const currentRows = getRows();
@@ -1505,7 +1603,7 @@
         function validateValueForFill(rawVal, colDef, rowIdx) {
             let processed = String(rawVal == null ? '' : rawVal).trim();
             if (colDef.type === 'number') {
-                const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                const check = planNumber(processed, colDef, true);
                 if (!check.ok) return { ok: false, error: check.error };
                 processed = check.value;
             } else if (colDef.type === 'tax_rate') {
@@ -1613,6 +1711,14 @@
                     if (lookup.firstError) {
                         highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
                     }
+                    return false;
+                }
+                const review = await reviewNumbers(patches, rows, lookup.map, '填充');
+                if (review.errors) notify(review.errors[0].message, 'warning');
+                if (!review.ok) return false;
+                if (!body.isConnected || revision !== ticket || !isEnabled() ||
+                    (typeof config.contextUnchanged === 'function' && !config.contextUnchanged(contextSnapshot))) {
+                    notify('页面状态或仓库已变化，请核对后重新填充', 'warning');
                     return false;
                 }
                 applyPatchesToDom(patches, lookup.map);
