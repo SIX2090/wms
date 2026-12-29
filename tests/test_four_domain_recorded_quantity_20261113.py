@@ -258,7 +258,7 @@ def main():
     for node in ast.walk(original):
         if (isinstance(node,ast.Tuple) and all(isinstance(value,ast.Constant) for value in node.elts)
                 and 'services.warehouse_stock_service' in [value.value for value in node.elts]):
-            node.elts.extend(ast.Constant(value=name) for name in ('services.document_return_guard','services.warehouse_identity',
+            node.elts.extend(ast.Constant(value=name) for name in ('services.document_return_guard','services.warehouse_identity','services.stock_deduction',
                                                                     'services.work_order_sync','services.subcontract_returns','models'))
     suite=next(n for n in original.body if isinstance(n,ast.ClassDef) and n.name=='RealModelBoundaries')
     original.body[original.body.index(suite):original.body.index(suite)]=ast.parse(setup+EXTRA_SETUP).body

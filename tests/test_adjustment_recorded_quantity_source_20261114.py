@@ -272,7 +272,7 @@ def main():
     setup=next(ast.literal_eval(n.value) for n in prior.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='SETUP' for t in n.targets))
     for n in ast.walk(original):
         if isinstance(n,ast.Tuple) and all(isinstance(x,ast.Constant) for x in n.elts) and 'services.warehouse_stock_service' in [x.value for x in n.elts]:
-            n.elts.extend(ast.Constant(value=x) for x in('services.document_return_guard','services.warehouse_identity'))
+            n.elts.extend(ast.Constant(value=x) for x in('services.document_return_guard','services.warehouse_identity','services.stock_deduction'))
     suite=next(n for n in original.body if isinstance(n,ast.ClassDef) and n.name=='RealModelBoundaries')
     original.body[original.body.index(suite):original.body.index(suite)]=ast.parse(setup+SETUP).body
     suite.body=[n for n in suite.body if isinstance(n,ast.FunctionDef) and n.name in('setUp','tearDown','txn')]
