@@ -45,7 +45,44 @@ module.exports = async function otherReceipt(browser, repo, server, login, captu
             }
         }
         assert.deepEqual(failures, []);
+        await correctOtherReceipt(browser, fixture, login);
     } finally {
         await fixture.close();
     }
 };
+
+// Keep the grid untouched until all source rows pass the second validation.
+async function correctOtherReceipt(browser, fixture, login) {
+    const context = await browser.newContext({viewport: {width: 1366, height: 768}});
+    try {
+        await context.route('**/*', r => r.request().url().startsWith(fixture.origin + '/') ?
+            r.continue() : r.abort());
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: fixture.origin});
+        const page = await login(context, fixture, 'browser-a');
+        await page.goto(fixture.origin + '/other_in_order/add?embedded=1', {waitUntil: 'networkidle'});
+        const text = '编码\t数量\n' + Array.from({length: 101}, (_, i) =>
+            (i === 100 ? 'N3-MISSING' : 'SYN-M') + '\t' + (i + 1)).join('\n');
+        const rows = page.locator('#materialTableBody tr');
+        await rows.locator('.material-code:visible').first().click();
+        await page.evaluate(s => navigator.clipboard.writeText(s), text);
+        await page.keyboard.press('Control+v');
+        const review = page.getByRole('dialog', {name: '核对其他入库明细'});
+        await review.waitFor({timeout: 6000});
+        assert.equal(await review.locator('tbody tr').count(), 101);
+        assert.equal(await rows.locator('.material-code').first().inputValue(), '');
+        const bad = review.getByLabel('源行 102 物料编码', {exact: true});
+        assert.equal(await bad.inputValue(), 'N3-MISSING');
+        assert.equal(await bad.evaluate(el => el === document.activeElement), true);
+        await bad.fill('SYN-M');
+        await review.getByText('重新校验并填入').click();
+        await review.waitFor({state: 'detached'});
+        const data = await rows.evaluateAll(rs => rs.map(row => [
+            row.querySelector('.material-code').value, Number(row.querySelector('.material-qty').value)
+        ]).filter(([code]) => code));
+        assert.deepEqual(data, Array.from({length: 101}, (_, i) => ['SYN-M', i + 1]));
+    } finally {
+        await context.close();
+    }
+}
+
+module.exports.correctOtherReceipt = correctOtherReceipt;

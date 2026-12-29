@@ -183,7 +183,7 @@
                         <td data-column-key="row_no">{{ loop.index + (pagination.page - 1) * pagination.per_page }}</td>
                         <td data-column-key="order_no"><a href="{{ filtered_detail_url('sales_order_detail', id=order.id) }}" target="_blank" rel="noopener">{{ order.order_no }}</a>
                             {% if filters.search %}{% for line in order.items if line.material and (filters.search|lower in (line.material.spec or '')|lower or filters.search|lower in (line.material.code or '')|lower or filters.search|lower in (line.material.name or '')|lower) %}
-                            <div class="small text-muted">{{ line.material.code }} · {{ line.material.spec }} · {{ line.contract_no or order.contract_no or '' }}</div>
+                            <div class="small text-muted">{{ line.material.code }} · {{ line.material.spec or '-' }} · {{ line.contract_no or order.contract_no or '' }}</div>
                             {% endfor %}{% endif %}</td>
                         <td data-column-key="date">{{ order.date.strftime('%Y-%m-%d') if order.date else '-' }}</td>
                         <td data-column-key="customer">{{ order.customer.name if order.customer else '-' }}</td>
