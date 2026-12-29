@@ -18,6 +18,7 @@ _prior_sys_path = sys.path[:]
 try:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
     from ai import providers, safe_http
+    from ai.reply_cards import _ai_high_risk_denied_response
     from ai.ops import fallback
     from ai.ops.fallback import FallbackChain, FallbackLevel
     import tencent_asr
@@ -193,6 +194,7 @@ def test_v2_redirect_returns_controlled_error_without_remote_retry(monkeypatch, 
     module = ast.fix_missing_locations(ast.Module(body=[route], type_ignores=[]))
     env = {
         'request': request, 'jsonify': jsonify, '_get_llm_config': lambda: config,
+        '_ai_high_risk_denied_response': _ai_high_risk_denied_response,
         '_resolve_debug_system_prompt': lambda payload, default: default,
         'call_llm_chat': providers.call_llm_chat, 'call_llm_intent': providers.call_llm_intent,
         'UnsafeLLMRedirect': providers.UnsafeLLMRedirect,
