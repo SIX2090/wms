@@ -2,11 +2,13 @@
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import request, url_for
+from flask import current_app, request, url_for
+from flask_login import current_user
 from sqlalchemy import func
 
 from db import db
-from models import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, SalesOrderItem
+from models import DocumentPushLine, InOrder, InOrderItem, OutOrder, OutOrderItem, ProductionRequisition, SalesOrderItem
+from services.warehouse_validation import validate_inventory_warehouse
 from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
@@ -204,3 +206,30 @@ def _other_order_navigation(mode, current_id=None):
     return {key: url_for(endpoint, id=row.id, embedded=request.args.get('embedded') or None)
             if row and row.id != current_id else None
             for key, row in [('first', first), ('prev', previous), ('next', following), ('last', last)]}
+
+
+def _return_source_work_order(order):
+    """只展示经原领料单和退料单共同确认的来源，不从用途、合同反推。"""
+    if (not order or order.business_type != '其他入库' or order.work_order_in_kind != 'production_return'
+            or not order.source_project_requisition_id or not order.source_work_order_id
+            or order.source_purchase_order_id or order.source_sales_order_id):
+        return None
+    view = current_app.view_functions.get('work_order_detail')
+    roles = getattr(view, '_required_roles', ())
+    if not roles or (current_user.role != 'admin' and current_user.role not in roles):
+        return None
+    source = db.session.get(ProductionRequisition, order.source_project_requisition_id)
+    work = order.source_work_order
+    if (not source or source.status != 'completed' or not work or not work.created_at
+            or work.id != order.source_work_order_id or source.work_order_id != work.id):
+        return None
+    # 退回原发料仓。成品收货仓可能不同。
+    warehouse, _ = validate_inventory_warehouse(order.warehouse)
+    issued, _ = validate_inventory_warehouse(source.warehouse)
+    if not warehouse or not issued or warehouse.id != issued.id or issued.id != work.issue_warehouse_id:
+        return None
+    materials = {row.material_id for row in source.items}
+    if not order.items or any(row.source_purchase_order_item_id or row.source_sales_order_item_id
+                              or row.material_id not in materials for row in order.items):
+        return None
+    return work
