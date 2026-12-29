@@ -4385,5 +4385,5 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **复现与根因** D03-17、D07-17 共因。其他入库粘贴两行数量 2.555、4，严格小数校验先于查料及核对，第一行只报最多两位。取消无写入。批量查料缺少分类整台判据，不能直接按单位舍入。
 - **修复位置** 网页共用 document-grid-clipboard.js 的矩阵粘贴、纠错重试和填充，先校验原文、来源与整台，再用 money.js 核算两位并复验正负和零值。调用 entry-precision.js 逐行列出原值与结果，经办人确认且上下文未变才整块填入。material.py 的 by_codes 复用 device_quantities.py 整台条件，不改变价格开关与可选料过滤。
 - **同类排查** 出入库、调拨、盘点、调整、期初、订单等共用表格只处理新录数量和量价列。BOM 用量、公式、税率、历史来源锁定沿用原规则。采购入库整批走独立解析器。移动、Android、AI、报表、打印和文件导入不经此表格写入，未改库存、权限或事务。
-- **回归** tests/test_document_grid_clipboard.py 的 Node 交互和 tests/test_receipt_paste_validation.py 的整台、停用与隐藏价格。修前隔离 Chromium 复现。修后、撤修和重放以本批独立记录为准，未逐类实测所有入口。
+- **回归** tests/test_document_grid_clipboard.py 的 Node 交互和 tests/test_receipt_paste_validation.py 的整台、停用与隐藏价格。修前隔离 Chromium 复现。首轮修后五组浏览器通过，BOM 历史测试单独抽取校验函数缺整台依赖，5 项 NameError；补取真实判据，保留断言。完整复跑、撤修和重放见本批独立记录，未逐类实测所有入口。
 - **生效确认** 待确认。仅限本地隔离，目标 CI、生产和现场未验。
