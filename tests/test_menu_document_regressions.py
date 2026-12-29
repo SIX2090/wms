@@ -188,11 +188,12 @@ def test_sales_order_recent_outbound_link_reaches_the_same_sales_document(menu_d
 def test_document_navigation_stays_with_current_business_type(menu_documents,kind,types):
     clients,ids=menu_documents;c=clients()
     for business in types:
-        expected=ids[kind][business];current=expected[-1]
+        # 2026-12-29：旧 current_id 同样限本仓，每个业务在甲乙各一张。
+        expected=ids[kind][business][-1:];current=expected[-1]
         data=c.get('/api/document_navigation/'+kind,query_string={'current_id':current}).json
         assert data['status']=='success' and data['total']==len(expected)
         assert [x['id'] for x in data['list']]==expected
-        assert data['next_id'] is None and data['prev_id']==expected[0]
+        assert data['next_id'] is None and data['prev_id'] is None
         assert data['first_id']==expected[0] and data['last_id']==current
 
 @pytest.mark.parametrize('kind,business',[('in_order','产品入库'),('in_order','销售退货入库'),('out_order','销售出库'),('out_order','采购退货出库')])
@@ -468,7 +469,7 @@ def test_inbound_navigation_keeps_legacy_null_type_in_purchase_scope(menu_docume
         order=w.InOrder(order_no='MENU-LEGACY-IN',business_type=None,warehouse='菜单甲仓',date=date.today())
         w.db.session.add(order);w.db.session.commit();oid=order.id
     result=clients().get('/api/document_navigation/in_order',query_string={'current_id':oid}).json
-    assert {row['id'] for row in result['list']}==set(ids['in_order']['采购入库']+[oid])
+    assert {row['id'] for row in result['list']}==set(ids['in_order']['采购入库'][:1]+[oid])
 
 @pytest.mark.parametrize('legacy',[None,'','Android扫码出库','生产出库'])
 def test_outbound_navigation_keeps_legacy_requisition_types(menu_documents,legacy):
@@ -477,7 +478,7 @@ def test_outbound_navigation_keeps_legacy_requisition_types(menu_documents,legac
         order=w.OutOrder(order_no='MENU-LEGACY-OUT',business_type=legacy,warehouse='菜单甲仓',date=date.today())
         w.db.session.add(order);w.db.session.commit();oid=order.id
     result=clients().get('/api/document_navigation/out_order',query_string={'current_id':oid}).json
-    assert {row['id'] for row in result['list']}==set(ids['out_order']['领料单']+[oid])
+    assert {row['id'] for row in result['list']}==set(ids['out_order']['领料单'][:1]+[oid])
 
 
 @pytest.mark.parametrize('kind,business',[('in_order','产品入库'),('out_order','销售出库')])
@@ -486,7 +487,7 @@ def test_navigation_current_document_cannot_be_switched_by_conflicting_type(menu
     response=clients().get('/api/document_navigation/'+kind,query_string={
         'current_id':ids[kind][business][0],'business_type':'采购入库' if kind=='in_order' else '领料单'})
     assert response.status_code==200
-    assert {x['id'] for x in response.json['list']}==set(ids[kind][business])
+    assert {x['id'] for x in response.json['list']}==set(ids[kind][business][:1])
 
 @pytest.mark.parametrize('kind',['in_order','out_order'])
 def test_navigation_rejects_unknown_explicit_business_type(menu_documents,kind):
