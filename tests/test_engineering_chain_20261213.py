@@ -80,6 +80,38 @@ def test_project_tabs_identify_order_and_revision(engineering_case, surface):
             assert doc.select_one('[aria-label="工程 BOM 版本"] a.btn-primary')['href'] == url
 
 
+@pytest.mark.parametrize('view', ['versions', 'edit'])
+def test_workbench_displays_contract_revision_numbers(engineering_case, view):
+    """Contract numbering can skip values within each work order."""
+    import json
+    import subprocess
+    from pathlib import Path
+    from bs4 import BeautifulSoup
+
+    client, root, body, ids = _case(engineering_case, 2)
+
+    def sheet(wid, expected):
+        response = client.get(root + f'/workbench?work_order={wid}')
+        assert response.status_code == 200
+        html = BeautifulSoup(response.get_data(as_text=True), 'html.parser')
+        data = json.loads(html.select_one('#sheetData').string)
+        assert data['workId'] == wid
+        assert [v['number'] for v in data['versions']] == expected
+        return data
+
+    empty = sheet(ids[1], [])
+    _post(client, root + f'/save?work_order={ids[1]}', {
+        'mode': 'replace', 'items': [{'code': 'RETRY', 'quantity': 2}]}, 'second-order')
+    _post(client, root + f'/save?work_order={ids[0]}', {
+        'mode': 'patch', 'revision_id': body['revision_id'],
+        'items': [{'code': 'RETRY', 'quantity': 8}]}, 'first-revised')
+    cases = [sheet(ids[1], [2]), sheet(ids[0], [1, 3]), empty]
+    script = Path(__file__).with_name('frontend_project_bom_versions.cjs')
+    result = subprocess.run(['node', str(script), view], input=json.dumps(cases), capture_output=True,
+                            encoding='utf-8', timeout=20)
+    assert result.returncode == 0, result.stderr
+
+
 def test_two_work_orders_use_separate_boms_and_issue_balances(engineering_case):
     from services.work_order_sync import work_order_net_materials
 
