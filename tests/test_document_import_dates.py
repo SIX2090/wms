@@ -333,3 +333,87 @@ def test_invalid_date_preview_does_not_recommend_creating_master_data(import_env
     with w.app.app_context():
         assert w.Supplier.query.count() == w.Material.query.count() == 1
         assert w.InOrder.query.count() == w.StockTransaction.query.count() == 0
+
+
+def test_line_delivery_import(import_env):
+    client, ids = import_env
+    with w.app.app_context():
+        w.db.session.add(w.Customer(code='D', name='客户甲'))
+        w.db.session.commit()
+    header = ['订单号', '客户', '物料编码', '订单日期', '数量', '仓库', '行交期', '交期']
+    rows = [['S-1', '客户甲', 'B3-MAT-OK', '2026-01-01', qty, ids['wh_name'], day, '2026-01-30']
+            for qty, day in [(4, '2026-01-10'), (6, '2026-02-30')]]
+    invalid = _upload(client, '/sales/import', header, rows)
+    assert invalid.status_code == 400 and '行交期' in invalid.json['msg'], invalid.json
+    with w.app.app_context():
+        assert w.SalesOrder.query.count() == w.SalesOrderItem.query.count() == 0
+    rows[-1][-2] = '2026-01-25'
+    saved = _upload(client, '/sales/import', header, rows)
+    assert saved.status_code == 200, saved.json
+    with w.app.app_context():
+        order = w.SalesOrder.query.one()
+        assert order.delivery_date == date(2026, 1, 30)
+        assert sorted((i.quantity, i.delivery_date) for i in order.items) == [
+            (4, date(2026, 1, 10)), (6, date(2026, 1, 25))]
+
+
+def test_line_delivery_form(import_env):
+    from tests.document_revision_client import document_post
+    client, ids = import_env
+    c = client()
+    with w.app.app_context():
+        buyer = w.Customer(code='D', name='客户甲')
+        w.db.session.add(buyer)
+        w.db.session.commit()
+        payload = dict(customer_id=buyer.id, warehouse_id=w.Warehouse.query.filter_by(code='A').one().id,
+                       warehouse=ids['wh_name'], date='2026-01-01', delivery_date='2026-01-30',
+                       items=[dict(code='B3-MAT-OK', quantity=q, price=10, delivery_date=d)
+                              for q, d in [(4, '2026-01-10'), (6, '2026-01-25')]])
+    saved = c.post('/sales/add', json=payload)
+    assert saved.status_code == 200, saved.json
+    with w.app.app_context():
+        order = w.SalesOrder.query.one()
+        path = f'/sales/{order.id}'
+        first, second = sorted(order.items, key=lambda i: i.quantity)
+        assert (first.delivery_date, second.delivery_date) == (date(2026, 1, 10), date(2026, 1, 25))
+        for data, line in zip(payload['items'], (first, second)):
+            data['line_id'] = line.id
+    for url in (path, path + '/edit'):
+        page = c.get(url)
+        assert page.status_code == 200 and all(d in page.text for d in ('2026-01-10', '2026-01-25'))
+    payload['items'][1]['delivery_date'] = '2025-12-31'
+    refused = document_post(c, path + '/edit', json=payload)
+    assert refused.status_code == 400 and '交期' in refused.json['msg'], refused.json
+    with w.app.app_context():
+        assert w.db.session.get(w.SalesOrderItem, payload['items'][1]['line_id']).delivery_date == date(2026, 1, 25)
+    payload['items'][1]['delivery_date'] = '2026-01-26'
+    payload['items'][0].pop('delivery_date')
+    updated = document_post(c, path + '/edit', json=payload)
+    assert updated.status_code == 200, updated.json
+    for url, body in [('/confirm', {}), ('/amend', dict(reason='改第二行交期', items=[
+            dict(id=payload['items'][1]['line_id'], quantity=6, delivery_date='2026-01-27')]))]:
+        response = document_post(c, path + url, json=body)
+        assert response.status_code == 200, response.json
+    with w.app.app_context():
+        assert sorted((i.quantity, i.delivery_date) for i in w.SalesOrder.query.one().items) == [
+            (4, date(2026, 1, 10)), (6, date(2026, 1, 27))]
+    from services.warehouse_stock_service import apply_stock_delta
+    with w.app.app_context():
+        material = w.db.session.get(w.Material, ids['m_ok'])
+        wh = w.Warehouse.query.filter_by(code='A').one()
+        ok, msg = apply_stock_delta(material, 10, transaction_type='in', warehouse=wh.name)
+        assert ok, msg
+        w.db.session.commit()
+    for index, amount, expected in [(1, 6, [0, 6]), (0, 4, [4, 6])]:
+        source = payload['items'][index]['line_id']
+        draft = document_post(c, path + '/create_outbound', json={
+            'items': [dict(sales_order_item_id=source, quantity=amount)]})
+        assert draft.status_code == 200, draft.json
+        done = document_post(c, f"/out_order/{draft.json['id']}/complete", json={})
+        assert done.status_code == 200, done.json
+        with w.app.app_context():
+            lines = w.SalesOrderItem.query.order_by(w.SalesOrderItem.id).all()
+            assert [row.shipped_quantity for row in lines] == expected
+            assert [row.delivery_date.day for row in lines] == [10, 27]
+            assert w.db.session.get(w.Material, ids['m_ok']).stock == 10 - sum(expected)
+            assert w.db.session.get(w.OutOrder, draft.json['id']).items[0].source_sales_order_item_id == source

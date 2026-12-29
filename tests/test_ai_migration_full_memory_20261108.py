@@ -219,6 +219,18 @@ class FullMigrationMemory(unittest.TestCase):
         self.assertTrue(all(not row[2] for row in self.db.execute('PRAGMA database_list')))
         return proxy, logger
 
+    def test_sales_line_delivery_upgrade_keeps_historical_row(self):
+        self.db.execute("ALTER TABLE sales_order_item DROP COLUMN delivery_date")
+        self.db.execute("INSERT INTO sales_order_item (id, quantity, tax_included_amount) VALUES (7, '3', '12')")
+        self.db.commit()
+        for _ in range(2):
+            self.exercise(deny_performance_indexes=False)
+            columns = list(self.db.execute("PRAGMA table_info(sales_order_item)"))
+            self.assertEqual([(c[2], c[3]) for c in columns if c[1] == "delivery_date"], [("DATE", 0)])
+            self.assertEqual(self.db.execute(
+                "SELECT quantity, tax_included_amount, delivery_date FROM sales_order_item WHERE id=7"
+            ).fetchone(), ("3", "12", None))
+
     def test_normal_synthetic_schema_creates_ai_index(self):
         proxy, _logger = self.exercise(deny_performance_indexes=False)
         self.assertGreater(proxy.commits, 0)

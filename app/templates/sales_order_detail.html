@@ -632,6 +632,7 @@ function showAiAnomalyAnalysis() {
             {% set cid, number, project = line_terms(item, order) if line_terms is defined else (item.contract_id, item.contract_no, item.project_name) %}
             <td data-column-key="contract_no">{{ number or '-' }}</td>
             <td data-column-key="project_name">{{ project or '-' }}{% if cid and cid != order.contract_id %} <a href="{{ url_for('project_bom_page', id=cid) }}">工程 BOM</a>{% endif %}</td>
+            <td data-column-key="line_delivery">{{ item.delivery_date or order.delivery_date or '-' }}</td>
             <td data-column-key="remark">{{ item.remark or '' }}</td>
             {% set _ret_qty = (returned_qty_by_item.get(item.id, 0) if returned_qty_by_item is defined else 0) %}
             {% set _ship_qty = (item.shipped_quantity or 0) %}

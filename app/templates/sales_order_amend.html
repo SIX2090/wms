@@ -18,13 +18,14 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm align-middle">
-        <thead><tr><th>订单行</th><th>物料</th><th>合同</th><th>已实发</th><th>变更后订单量</th>{% if allow_price %}<th>含税单价</th>{% endif %}</tr></thead>
+        <thead><tr><th>订单行</th><th>物料</th><th>合同</th><th>已实发</th><th>变更后订单量</th><th>行交期（空则沿用单头）</th>{% if allow_price %}<th>含税单价</th>{% endif %}</tr></thead>
         <tbody>
         {% for line in order.items|sort(attribute='id') %}
           <tr data-line="{{ line.id }}">
             <td>{{ line.id }}</td><td>{{ line.material.code }} {{ line.material.name }}</td>
             <td>{{ line.contract_no or order.contract_no or '待核' }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td>
             <td><input aria-label="明细 {{ line.id }} 变更后订单量" class="form-control" type="number" step="{{ 1 if line.material and line.material.unit and line.material.unit.name == '台' else 'any' }}" min="{{ 1 if line.material and line.material.unit and line.material.unit.name == '台' else '0.0001' }}" required data-amend-qty value="{{ line.quantity }}"></td>
+            <td><input type="date" class="form-control" aria-label="明细 {{ line.id }} 行交期" data-amend-due data-original="{{ line.delivery_date or '' }}" value="{{ line.delivery_date or '' }}"></td>
             {% if allow_price %}<td><input aria-label="明细 {{ line.id }} 含税单价" class="form-control" type="number" step="any" min="0" required data-amend-price value="{{ line.price or 0 }}"></td>{% endif %}
           </tr>
         {% endfor %}
@@ -42,11 +43,11 @@
     <div class="mt-2">承诺交期 {{ old.delivery_date or '未指定' }} → {{ new.delivery_date or '未指定' }}</div>
     <div class="table-responsive">
       <table class="table table-sm mb-0">
-        <thead><tr><th>版本</th><th>行号</th><th>合同</th><th>订单量</th><th>当时已发</th>{% if allow_price %}<th>含税单价</th><th>含税金额</th>{% endif %}</tr></thead>
+        <thead><tr><th>版本</th><th>行号</th><th>合同</th><th>订单量</th><th>当时已发</th><th>行交期</th>{% if allow_price %}<th>含税单价</th><th>含税金额</th>{% endif %}</tr></thead>
         <tbody>
         {% for label, snapshot in [('变更前', old), ('变更后', new)] %}
           {% for line in snapshot['items'] %}
-          <tr><td>{{ label }}</td><td>{{ line.id }}</td><td>{{ line.contract_no or '待核' }}</td><td>{{ line.quantity|quantity }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td>{% if allow_price %}<td>{{ line.price }}</td><td>{{ line.amount }}</td>{% endif %}</tr>
+          <tr><td>{{ label }}</td><td>{{ line.id }}</td><td>{{ line.contract_no or '待核' }}</td><td>{{ line.quantity|quantity }}</td><td>{{ (line.shipped_quantity or 0)|quantity }}</td><td>{{ line.delivery_date or snapshot.delivery_date or '未指定' }}</td>{% if allow_price %}<td>{{ line.price }}</td><td>{{ line.amount }}</td>{% endif %}</tr>
           {% endfor %}
         {% endfor %}
         </tbody>
@@ -64,8 +65,10 @@ document.getElementById('salesAmendment')?.addEventListener('submit', async func
     const items = Array.from(this.querySelectorAll('[data-line]')).flatMap(row => {
         const qty = row.querySelector('[data-amend-qty]');
         const price = row.querySelector('[data-amend-price]');
-        if (qty.value === qty.defaultValue && (!price || price.value === price.defaultValue)) return [];
+        const due = row.querySelector('[data-amend-due]');
+        if (due.value === due.dataset.original && qty.value === qty.defaultValue && (!price || price.value === price.defaultValue)) return [];
         const payload = {id: row.dataset.line, quantity: qty.value};
+        if (due.value !== due.dataset.original) payload.delivery_date = due.value || null;
         if (price && price.value !== price.defaultValue) payload.price = price.value;
         return [payload];
     });

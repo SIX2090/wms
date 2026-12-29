@@ -50,13 +50,21 @@ def register_sales_order_lookup_routes(app, *,
                 SalesOrder.customer.has(db.func.lower(Customer.name).contains(search, autoescape=True)),
                 SalesOrder.items.any(SalesOrderItem.material.has(material_text.contains(search, autoescape=True))),
             ))
-        orders = query.order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc()).limit(limit + 1).all()
+        # 先按每单最早待发行确定选单上限，再在单内按交期、原行号展开。
+        earliest = (db.session.query(db.func.min(db.func.coalesce(SalesOrderItem.delivery_date,
+                                                                   SalesOrder.delivery_date)))
+                    .filter(SalesOrderItem.sales_order_id == SalesOrder.id,
+                            SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
+                            > STOCK_COMPARE_EPSILON)
+                    .correlate(SalesOrder).scalar_subquery())
+        orders = query.order_by(earliest.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc()).limit(limit + 1).all()
 
         items = []
         for order in orders[:limit]:
             customer_name = order.customer.name if order.customer else ''
             order_match = not search or search in (order.order_no or '').lower() or search in customer_name.lower()
-            for item in order.items:
+            for item in sorted(order.items, key=lambda i: (i.delivery_date or order.delivery_date or date.max, i.id)):
+                due = item.delivery_date or order.delivery_date
                 remaining = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
                 if remaining <= STOCK_COMPARE_EPSILON:
                     continue
@@ -77,8 +85,8 @@ def register_sales_order_lookup_routes(app, *,
                     'warehouse': order.warehouse or '',
                     'salesperson_id': order.salesperson_id,
                     'date': order.date.strftime('%Y-%m-%d') if order.date else '',
-                    'delivery_date': order.delivery_date.strftime('%Y-%m-%d') if order.delivery_date else '',
-                    'is_overdue': bool(order.delivery_date and order.delivery_date < date.today()),
+                    'delivery_date': due.isoformat() if due else '',
+                    'is_overdue': bool(due and due < date.today()),
                     'material_id': item.material_id,
                     'material_code': material_code,
                     'material_name': material_name,

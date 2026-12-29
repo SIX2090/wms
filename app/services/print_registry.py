@@ -162,7 +162,7 @@ PRINT_DOC_SPECS = {
         'columns': [('物料编码', 'material.code', 12), ('品牌', 'material.brand', 10),
                     ('物料名称', 'material.name', 20), ('规格', 'material.spec', 14),
                     ('单位', 'material.unit.name', 6), ('数量', 'quantity', 8),
-                    ('已发货', 'shipped_quantity', 8), ('单价', 'price', 10),
+                    ('已发货', 'shipped_quantity', 8), ('单价', 'price', 10), ('行交期', 'delivery_date', 12),
                     ('金额', 'amount', 10), ('税率%', 'tax_rate', 8),
                     ('合同编号', 'contract_no', 12), ('备注', 'remark', 12)],
         'totals': ('quantity', 'amount'),

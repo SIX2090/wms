@@ -160,6 +160,8 @@ def _build_col_map(header_row, aliases):
         for key, patterns in aliases.items():
             if key in col_map:
                 continue
+            if key == 'delivery_date' and any(alias in label for alias in aliases.get('line_delivery', ())):
+                continue
             if key == 'date' and not is_document_date_header(label):
                 continue
             if key == 'quantity' and 'scrap_quantity' in aliases and any(

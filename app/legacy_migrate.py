@@ -656,9 +656,11 @@ def auto_migrate_database():
                 cursor.execute("ALTER TABLE sales_order ADD COLUMN remaining_amount FLOAT DEFAULT 0")
                 modified = True
 
-        # sales_order_item 字段扩展：税率、未税单价/未税金额/税额/含税金额、批次号、序列号
         sales_item_cols = _column_names(cursor.execute("PRAGMA table_info(sales_order_item)"))
         if sales_item_cols:
+            if 'delivery_date' not in sales_item_cols:
+                cursor.execute("ALTER TABLE sales_order_item ADD COLUMN delivery_date DATE")
+                modified = True
             if 'tax_rate' not in sales_item_cols:
                 cursor.execute("ALTER TABLE sales_order_item ADD COLUMN tax_rate FLOAT DEFAULT 0.13")
                 modified = True
@@ -737,8 +739,7 @@ def auto_migrate_database():
         # 2. 合同/工程属于单据明细行；表头字段仅保留用于兼容旧数据。
         # 冗余文本字段保证合同档案后续编辑或停用时历史单据保留原始值
         for _tbl in ('in_order', 'out_order', 'purchase_order', 'sales_order'):
-            cursor.execute(f"PRAGMA table_info({_tbl})")
-            _existing = [row[1] for row in cursor.fetchall()]
+            _existing = _column_names(cursor.execute(f"PRAGMA table_info({_tbl})"))
             if not _existing:
                 continue
             if 'contract_id' not in _existing:
@@ -762,8 +763,7 @@ def auto_migrate_database():
             cursor.execute("ALTER TABLE in_order ADD COLUMN location VARCHAR(100) NOT NULL DEFAULT ''")
             modified = True
         for _tbl in ('in_order_item', 'out_order_item', 'purchase_order_item', 'sales_order_item'):
-            cursor.execute(f"PRAGMA table_info({_tbl})")
-            _existing = [row[1] for row in cursor.fetchall()]
+            _existing = _column_names(cursor.execute(f"PRAGMA table_info({_tbl})"))
             if not _existing:
                 continue
             for _column, _definition in (

@@ -281,7 +281,7 @@ def _active_projects(warehouse_id):
         if not contract or contract.status != 'active' or (number and contract.contract_no != number):
             continue
         projects[(cid, work.id)] = dict(number=contract.contract_no, wid=work.id,
-                                        due=work.planned_start_date, delivery=order.delivery_date)
+                                        due=work.planned_start_date, delivery=(line and line.delivery_date) or order.delivery_date)
     # An explicit pre-production material date is local to the chosen issue warehouse.
     seen = set()
     for entry in ProjectFollowUp.query.filter_by(stage='备料').order_by(ProjectFollowUp.id.desc()):
@@ -299,7 +299,7 @@ def _active_projects(warehouse_id):
             for plan in active:
                 plan['due'] = entry.due
         elif not _bom_works(cid):
-            delivery = db.session.query(db.func.min(SalesOrder.delivery_date)).join(SalesOrderItem).filter(
+            delivery = db.session.query(db.func.min(db.func.coalesce(SalesOrderItem.delivery_date, SalesOrder.delivery_date))).join(SalesOrderItem).filter(
                 SalesOrder.status == 'confirmed', db.func.coalesce(SalesOrderItem.contract_id,
                                                                   SalesOrder.contract_id) == cid).scalar()
             projects[(cid, None)] = dict(number=contract.contract_no, delivery=delivery, due=entry.due)

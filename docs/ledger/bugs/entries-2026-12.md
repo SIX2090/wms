@@ -4531,3 +4531,11 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类核对** 网页、流式、移动、语音、V2 的七个入口，另核附件与伪造模型意图，核对业务表前后不变。
 - **回归** tests/test_ai_delete_scope.py 的 test_delete_audit_phrases、test_delete_before_model、test_unrequested_model_delete_is_not_an_operation。修复前和撤修复现，恢复后通过。各测试独立计数容器，实际限流器及拒绝断言保留。
 - **生效确认** 待确认。待正式 CI、发布与现场验收。
+
+### BUG-2026-12-29-503: 同料销售明细无法独立承诺交期
+
+- **复现** 1bd70dd17。同料 4 件和 6 件回读均显示单头交期，选单、算料及分配也只能使用单头。
+- **原因与修复** sales_order_item 缺少可空行交期。新增、修改、变更及复制保留行身份和日期，留空沿用订单交期。Excel 单头交期冲突仍拒绝，行交期独立校验。销售选单按最早可办行排序并逐行标逾期。
+- **同类核对** 合同履约、销售打印、MRP 两种需求、工程供给和销售可用量分配按来源行处理。整单交货日期字段仍保留。新增空列不回填存量。
+- **回归** tests/test_document_import_dates.py 的 test_line_delivery_import、test_line_delivery_form，tests/test_sales_fulfillment_20261210.py 的 test_line_delivery_independent，tests/test_inventory_query_batches.py 的 test_sales_dispatch_splits_by_line_due_date，tests/test_sales_entry_component_20261211.py 的 test_selectable_line_dates。先发第二行 6 件再发第一行 4 件，核对来源、累计及库存。
+- **生效确认** 待确认。生产需重启 WMS 服务生效。升级前另行核准 sales_order_item.delivery_date，未授权不得执行生产结构变更。上线后复查新增、变更、选单和履约。

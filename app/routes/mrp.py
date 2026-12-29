@@ -392,7 +392,7 @@ def register_mrp_routes(app):
                     demands.append({
                         'material_id': it.material_id,
                         'quantity': rem,
-                        'required_date': so.delivery_date,
+                        'required_date': it.delivery_date or so.delivery_date,
                         'source_type': 'sales_order',
                         'source_id': so.id,
                         'sales_line_id': it.id,
@@ -489,7 +489,7 @@ def register_mrp_routes(app):
                     demands.append({
                         'material_id': it.material_id,
                         'quantity': rem,
-                        'required_date': so.delivery_date,
+                        'required_date': it.delivery_date or so.delivery_date,
                         'source_type': 'sales_order',
                         'source_id': so.id,
                         'sales_line_id': it.id,

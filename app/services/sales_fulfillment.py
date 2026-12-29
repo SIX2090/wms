@@ -65,6 +65,17 @@ def _order_shipments(order):
     return by_line, missing
 
 
+def _line_delivery(raw, order_date):
+    from services.import_headers import parse_import_date
+    try:
+        due = parse_import_date(raw)
+    except ValueError as exc:
+        raise ValueError('行交期格式不正确，请使用 YYYY-MM-DD') from exc
+    if due and order_date and due < order_date:
+        raise ValueError('行交期不能早于订单日期')
+    return due
+
+
 def _amendment_snapshot(order):
     return {
         'delivery_date': order.delivery_date,
@@ -73,7 +84,7 @@ def _amendment_snapshot(order):
         'total_amount': order.total_amount,
         'items': [{
             'id': line.id, 'material_id': line.material_id, 'quantity': line.quantity,
-            'shipped_quantity': line.shipped_quantity, 'price': line.price,
+            'shipped_quantity': line.shipped_quantity, 'price': line.price, 'delivery_date': line.delivery_date,
             'contract_no': line.contract_no or order.contract_no, 'amount': line.amount,
             'untaxed_amount': line.untaxed_amount, 'tax_amount': line.tax_amount,
         } for line in sorted(order.items, key=lambda item: item.id)],
@@ -99,7 +110,7 @@ def sales_production_dependencies(order):
     return jobs, sales_work_reservations(order.items, jobs)
 
 
-def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
+def amend_confirmed_sale(order, delivery_date, requested, price_enabled, *, line_dates=None):
     """Amend in the caller's locked transaction and return the audit snapshots."""
 
     if order.status != 'confirmed' or order.shipment_status in ('shipped', 'closed'):
@@ -109,7 +120,8 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
     by_line, missing = _order_shipments(order)
     original = _amendment_snapshot(order)
     lines = {item.id: item for item in order.items}
-    if set(requested) - lines.keys():
+    line_dates = line_dates or {}
+    if set(requested) - lines.keys() or set(line_dates) - requested.keys():
         raise ValueError('销售订单明细已变化，请刷新后核对')
     if delivery_date != order.delivery_date and delivery_date and order.date and delivery_date < order.date:
         raise ValueError('交付日期不能早于销售订单日期')
@@ -128,7 +140,8 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
         change_price = price is not None and price != float(line.price or 0)
         if change_price and not price_enabled:
             raise ValueError('当前未启用销售价格变更')
-        if quantity == line.quantity and not change_price:
+        due = _line_delivery(line_dates[line_id], order.date) if line_id in line_dates else line.delivery_date
+        if quantity == line.quantity and not change_price and due == line.delivery_date:
             continue
         work_qty = reserved.get(line_id, 0)
         if any(job.source_sales_order_item_id not in lines for job in jobs):
@@ -159,18 +172,20 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
             raise ValueError(f'明细 #{line_id} 没有可改价的未发数量')
         if quantity <= STOCK_COMPARE_EPSILON and not shipped:
             raise ValueError(f'明细 #{line_id} 变更后的数量必须大于零')
-        planned.append((line, quantity, price if change_price else None, shipped))
+        if due != line.delivery_date and shipped >= quantity:
+            raise ValueError(f'明细 #{line_id} 已无待发量，不能变更行交期')
+        planned.append((line, quantity, price if change_price else None, shipped, due))
     if not planned and delivery_date == order.delivery_date:
         raise ValueError('交付日期、数量及单价均无变更')
 
     order.delivery_date = delivery_date
     totals = {'total_amount': 'tax_included_amount', 'untaxed_amount': 'untaxed_amount', 'tax_amount': 'tax_amount'}
-    for line, quantity, price, shipped in planned:
+    for line, quantity, price, shipped, due in planned:
         previous = {field: _amount_value(line, field) for field in totals.values()}
         updated = [line]
         if price is not None and shipped:
             future = SalesOrderItem(
-                sales_order=order, material_id=line.material_id,
+                sales_order=order, material_id=line.material_id, delivery_date=due,
                 quantity=sales_quantity(quantity - shipped), shipped_quantity=0, price=price,
                 tax_rate=line.tax_rate, batch_no=line.batch_no, serial_no=line.serial_no,
                 remark=line.remark, contract_id=line.contract_id, contract_no=line.contract_no,
@@ -180,6 +195,9 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled):
             updated.append(future)
             line.quantity = shipped
         else:
+            line.delivery_date = due
+            if line.quantity == quantity and price is None:
+                continue
             line.quantity = quantity
             if price is not None:
                 line.price = price
@@ -211,7 +229,8 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
         else:
             stock = get_warehouse_stock_quantities(warehouse)
     remaining = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
-    demands_q = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, db.func.sum(remaining))
+    due = db.func.coalesce(SalesOrderItem.delivery_date, SalesOrder.delivery_date)
+    demands_q = (db.session.query(SalesOrder.id, SalesOrderItem.material_id, SalesOrderItem.id, remaining)
                  .join(SalesOrderItem).filter(SalesOrder.status == 'confirmed',
                       SalesOrder.shipment_status.in_(('pending', 'partial')), remaining > 0,
                       warehouse_id_or_legacy_text(SalesOrder, warehouse)))
@@ -222,32 +241,30 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
         return [row for ids in iter_id_batches(scoped_ids)
                 for row in query.filter(SalesOrderItem.material_id.in_(ids)).all()]
 
-    demands = material_rows(demands_q
-                            .group_by(SalesOrder.id, SalesOrder.delivery_date, SalesOrderItem.material_id)
-                            .order_by(SalesOrder.delivery_date.asc().nullslast(), SalesOrder.id.asc()))
-    pending_q = (db.session.query(SalesOrderItem.sales_order_id, OutOrderItem.material_id, db.func.sum(OutOrderItem.quantity))
+    demands = material_rows(demands_q.order_by(due.asc().nullslast(), SalesOrder.id, SalesOrderItem.id))
+    pending_q = (db.session.query(SalesOrderItem.id, db.func.sum(OutOrderItem.quantity))
                  .select_from(OutOrderItem).join(OutOrder, OutOrder.id == OutOrderItem.out_order_id)
                  .join(SalesOrderItem, SalesOrderItem.id == OutOrderItem.source_sales_order_item_id)
                  .filter(OutOrder.status == 'pending', OutOrder.business_type == '销售出库',
                          OutOrder.warehouse.in_(warehouse_aliases(warehouse)),
                          OutOrderItem.material_id == SalesOrderItem.material_id))
-    pending = material_rows(pending_q.group_by(SalesOrderItem.sales_order_id, OutOrderItem.material_id))
-    demand_by_source = {(order_id, material_id): quantity for order_id, material_id, quantity in demands}
-    held = {key: min(demand_by_source[key], max(0, quantity))
-            for order_id, material_id, quantity in pending
-            if (key := (order_id, material_id)) in demand_by_source}
-    reserved = defaultdict(float)
-    for (_, material_id), quantity in held.items():
-        reserved[material_id] += quantity
-    available = {}
-    ahead = {}
-    for order_id, material_id, quantity in demands:
-        own_held = held.get((order_id, material_id), 0)
-        ahead[order_id, material_id] = reserved[material_id] - own_held
-        remaining_stock = max(0, stock.get(material_id, 0) - reserved[material_id])
-        available[order_id, material_id] = sales_quantity(
-            min(max(0, stock.get(material_id, 0)), own_held + remaining_stock))
-        reserved[material_id] += max(0, quantity - own_held)
+    pending = dict(material_rows(pending_q.group_by(SalesOrderItem.id)))
+    held = {lid: min(qty, max(0, pending.get(lid, 0))) for _, _, lid, qty in demands}
+    reserved, own = defaultdict(float), defaultdict(float)
+    for oid, mid, lid, _ in demands:
+        reserved[mid] += held[lid]
+        own[oid, mid] += held[lid]
+    available, ahead = {}, {}
+    # 按来源行分配，再还原原有的（订单、物料）接口。较晚行不能抢占中间交期。
+    allocated = defaultdict(float)
+    for oid, mid, lid, qty in demands:
+        key = oid, mid
+        ahead.setdefault(key, sales_quantity(reserved[mid] - own[key]))
+        free = max(0, stock.get(mid, 0) - reserved[mid])
+        available[key] = sales_quantity(min(max(0, stock.get(mid, 0)), own[key] + allocated[key] + free))
+        unheld = max(0, qty - held[lid])
+        allocated[key] += min(free, unheld)
+        reserved[mid] += unheld
     return stock, available, ahead
 
 
@@ -387,7 +404,7 @@ def contract_fulfillment_rows(query, warehouse, *, contract='', project='', mate
             continue
         rows.append({
             'order_id': order.id, 'line_id': line.id, 'order_no': order.order_no, 'date': order.date,
-            'delivery_date': order.delivery_date, 'warehouse': warehouse.name, 'contract': number,
+            'delivery_date': line.delivery_date or order.delivery_date, 'warehouse': warehouse.name, 'contract': number,
             'project': name, 'customer': order.customer.name if order.customer else '',
             'customer_id': order.customer_id, 'material': item_text,
             'unit': item.unit.name if item and item.unit else '',

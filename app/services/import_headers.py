@@ -2,6 +2,31 @@
 from datetime import date, datetime
 
 
+SALES_ORDER_HEADERS = {
+    'order_no': ['销售订单号', '订单号', '单据编号'],
+    'date': ['订单日期'],
+    'customer': ['客户名称', '客户'],
+    'delivery_date': ['交货日期', '交期'],
+    'line_delivery': ['行交期', '明细交期', '明细交货日期'],
+    'warehouse': ['发货仓库', '仓库'],
+    'salesperson': ['业务员', '业务员名称'],
+    'project_no': ['项目号', '项目编号'],
+    'contract_no': ['合同编号', '合同单号', '合同号'],
+    'project_name': ['工程名称'],
+    'currency': ['币别', '币种'],
+    'settlement_method': ['结算方式', '结算'],
+    'material_code': ['物料编码', '物料代码'],
+    'material_name': ['物料名称'],
+    'spec': ['规格', '规格型号'],
+    'unit': ['单位'],
+    'quantity': ['数量', '订单数量'],
+    'price': ['含税单价', '单价', '价格'],
+    'tax_rate': ['税率'],
+    'batch_no': ['批次号', '批次'],
+    'serial_no': ['序列号', '序列号/批号'],
+    'remark': ['备注'],
+}
+
 EXPIRY_LABELS = ("有效期", "有效日期", "失效日期", "到期", "有效截止日期")
 
 

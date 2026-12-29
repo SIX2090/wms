@@ -25,6 +25,7 @@ from services.warehouse_validation import validate_sales_warehouse
 
 class AmendmentLine(BaseModel):
     id: int = Field(gt=0, lt=2**63)
+    delivery_date: date | None = None
     quantity: Decimal = Field(gt=0, lt=10**14, allow_inf_nan=False)
     price: Decimal | None = Field(default=None, ge=0, lt=10**14, allow_inf_nan=False)
 
@@ -121,7 +122,8 @@ def register_sales_fulfillment_routes(app):
             requested = {line.id: (float(line.quantity), float(line.price) if line.price is not None else None)
                          for line in payload.items}
             delivery_date = payload.delivery_date if 'delivery_date' in payload.model_fields_set else order.delivery_date
-            before, after = amend_confirmed_sale(order, delivery_date, requested, price_dimension_enabled())
+            dates = {line.id: line.delivery_date for line in payload.items if 'delivery_date' in line.model_fields_set}
+            before, after = amend_confirmed_sale(order, delivery_date, requested, price_dimension_enabled(), line_dates=dates)
         except ValidationError:
             db.session.rollback()
             return jsonify(status='error', msg='请核对变更原因、日期、数量和单价'), 400

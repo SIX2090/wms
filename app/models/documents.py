@@ -1093,7 +1093,6 @@ class SalesOrder(db.Model):
 
 
 class SalesOrderItem(db.Model):
-    """Sales order detail row."""
     __tablename__ = 'sales_order_item'
     __table_args__ = (
         db.Index('idx_so_item_order', 'sales_order_id'),
@@ -1105,6 +1104,7 @@ class SalesOrderItem(db.Model):
     material_id = db.Column(db.Integer, db.ForeignKey('material.id'), nullable=False)
     quantity = db.Column(db.Float, nullable=False)
     shipped_quantity = db.Column(db.Float, default=0)
+    delivery_date = db.Column(db.Date)  # 空值继承单头，不回填历史订单
     price = db.Column(db.Float, default=0)  # 含税单价
     amount = db.Column(db.Numeric(18, 2), default=0)  # 含税金额（兼容旧逻辑）
     # 税务字段

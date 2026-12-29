@@ -197,6 +197,7 @@
                             <th data-column-key="serial_no" style="width:140px;">序列号<span class="col-resize"></span></th>
                             <th data-column-key="contract_no" style="width:140px;">合同编号<span class="col-resize"></span></th>
                             <th data-column-key="project_name" style="width:180px;">工程名称<span class="col-resize"></span></th>
+                            <th data-column-key="line_delivery" style="width:155px;" title="留空沿用订单交货日期">行交期<span class="col-resize"></span></th>
                             <th data-column-key="remark" style="width:180px;">备注<span class="col-resize"></span></th>
                         {% block line_columns %}{% endblock %}
                         </tr>
@@ -222,6 +223,7 @@
                             <td data-column-key="serial_no"></td>
                             <td data-column-key="contract_no"></td>
                             <td data-column-key="project_name"></td>
+                            <td data-column-key="line_delivery"></td>
                             <td data-column-key="remark"></td>
                         </tr>
                     </tfoot>
@@ -448,6 +450,7 @@
             '<td data-column-key="serial_no"><input class="form-control serial-no"></td>' +
             '<td data-column-key="contract_no"><input class="form-control line-contract-no" data-sales-contract="1" maxlength="50"></td>' +
             '<td data-column-key="project_name"><input class="form-control line-project-name" maxlength="200"></td>' +
+            '<td data-column-key="line_delivery"><input type="date" aria-label="行交期" title="留空沿用订单交货日期" class="form-control line-delivery"></td>' +
             '<td data-column-key="remark"><input class="form-control line-remark"></td>';
         body.appendChild(row);
 
@@ -465,7 +468,7 @@
 
         if (copyFrom) {
             codeInput.value = copyFrom.querySelector('.material-code').value;
-            ['qty','price','tax-rate','batch-no','serial-no','line-contract-no','line-project-name','line-remark'].forEach(function(cls) { row.querySelector('.' + cls).value = copyFrom.querySelector('.' + cls).value; });
+            ['qty','price','tax-rate','batch-no','serial-no','line-contract-no','line-project-name','line-delivery','line-remark'].forEach(function(cls) { row.querySelector('.' + cls).value = copyFrom.querySelector('.' + cls).value; });
             if (row.querySelector('.price').value !== '') {
                 row.querySelector('.price').value = String(window.WMSMoney.round(row.querySelector('.price').value));
             }
@@ -494,7 +497,7 @@
                 serial_no: row.querySelector('.serial-no').value,
                 contract_no: row.querySelector('.line-contract-no').value.trim(),
                 project_name: row.querySelector('.line-project-name').value.trim(),
-                remark: row.querySelector('.line-remark').value
+                delivery_date: row.querySelector('.line-delivery').value, remark: row.querySelector('.line-remark').value
             };
             var archive = row.querySelector('.line-contract-no').dataset;
             if (archive && archive.archiveContractId && archive.archiveContractNo === item.contract_no) {
@@ -502,7 +505,7 @@
             }
             // BUG-2026-10-25-002：空白行可跳过，缺编码的半填行必须由用户补全或删除。
             var hasContent = item.code || [item.quantity, item.price, item.tax_rate,
-                item.batch_no, item.serial_no, item.contract_no, item.project_name, item.remark
+                item.batch_no, item.serial_no, item.contract_no, item.project_name, item.delivery_date, item.remark
             ].some(function(value) { return String(value).trim() !== ''; });
             var hasInvalidNumber = ['.qty', '.price', '.tax-rate'].some(function(selector) {
                 var input = row.querySelector(selector);
@@ -592,6 +595,7 @@
             blankTarget.querySelector('.tax-rate').value = lastFilled.querySelector('.tax-rate').value;
             blankTarget.querySelector('.batch-no').value = lastFilled.querySelector('.batch-no').value;
             blankTarget.querySelector('.serial-no').value = lastFilled.querySelector('.serial-no').value;
+            blankTarget.querySelector('.line-delivery').value = lastFilled.querySelector('.line-delivery').value;
             blankTarget.querySelector('.line-remark').value = lastFilled.querySelector('.line-remark').value;
             blankTarget.querySelector('.line-contract-no').value = lastFilled.querySelector('.line-contract-no').value;
             blankTarget.querySelector('.line-project-name').value = lastFilled.querySelector('.line-project-name').value;
@@ -743,6 +747,7 @@
             row.querySelector('.serial-no').value = item.serial_no || '';
             row.querySelector('.line-contract-no').value = item.contract_no || '';
             row.querySelector('.line-project-name').value = item.project_name || '';
+            row.querySelector('.line-delivery').value = item.delivery_date || '';
             row.querySelector('.line-remark').value = item.remark || '';
             fillRow(row, findMaterial(item.code));
         });

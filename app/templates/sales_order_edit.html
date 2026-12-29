@@ -344,6 +344,7 @@
             '<td data-column-key="serial_no"><input class="form-control serial-no" value="' + escAttr(existing.serial_no || '') + '"></td>' +
             '<td data-column-key="contract_no"><input class="form-control line-contract-no" data-sales-contract="1" maxlength="50" value="' + escAttr(existing.contract_no || '') + '"></td>' +
             '<td data-column-key="project_name"><input class="form-control line-project-name" maxlength="200" value="' + escAttr(existing.project_name || '') + '"></td>' +
+            '<td data-column-key="line_delivery"><input type="date" aria-label="行交期" title="留空沿用订单交货日期" class="form-control line-delivery" value="' + escAttr(existing.delivery_date || '') + '"></td>' +
             '<td data-column-key="remark"><input class="form-control line-remark" value="' + escAttr(existing.remark || '') + '"></td>';
         body.appendChild(row);
 
@@ -390,7 +391,7 @@
                 serial_no: row.querySelector('.serial-no').value,
                 contract_no: row.querySelector('.line-contract-no').value.trim(),
                 project_name: row.querySelector('.line-project-name').value.trim(),
-                remark: row.querySelector('.line-remark').value
+                delivery_date: row.querySelector('.line-delivery').value, remark: row.querySelector('.line-remark').value
             };
             var archive = row.querySelector('.line-contract-no').dataset;
             if (archive && archive.archiveContractId && archive.archiveContractNo === item.contract_no) {
@@ -398,7 +399,7 @@
             }
             // BUG-2026-10-25-002：填充行的默认数量/税率不是录入内容，显式零价仍是内容。
             var hasContent = item.code || [item.price, item.batch_no, item.serial_no,
-                item.contract_no, item.project_name, item.remark
+                item.contract_no, item.project_name, item.delivery_date, item.remark
             ].some(function(value) { return String(value).trim() !== ''; }) ||
                 (String(item.quantity).trim() !== '' && Number(item.quantity) !== 1) ||
                 (String(item.tax_rate).trim() !== '' && Number(item.tax_rate) !== Number(defaultTaxRate));
@@ -490,6 +491,7 @@
             serial_no: last.querySelector('.serial-no').value,
             contract_no: last.querySelector('.line-contract-no').value,
             project_name: last.querySelector('.line-project-name').value,
+            delivery_date: last.querySelector('.line-delivery').value,
             remark: last.querySelector('.line-remark').value
         });
         if (window.WMS?.activeDocumentDraft && typeof window.WMS?.activeDocumentDraft.scheduleSave === 'function') {
@@ -648,7 +650,7 @@
                 serial_no: item.serial_no || '',
                 contract_no: item.contract_no || '',
                 project_name: item.project_name || '',
-                remark: item.remark || ''
+                delivery_date: item.delivery_date || '', remark: item.remark || ''
             });
         });
         ensureBlankRows(15);
@@ -791,7 +793,7 @@
                     serial_no: row.querySelector('.serial-no').value,
                     contract_no: row.querySelector('.line-contract-no').value,
                     project_name: row.querySelector('.line-project-name').value,
-                    remark: row.querySelector('.line-remark').value
+                    delivery_date: row.querySelector('.line-delivery').value, remark: row.querySelector('.line-remark').value
                 });
                 if (row.nextElementSibling && body.contains(row.nextElementSibling)) {
                     body.insertBefore(newRow, row.nextElementSibling);

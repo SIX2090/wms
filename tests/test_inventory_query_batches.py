@@ -153,3 +153,21 @@ def test_material_rows(warehouses):
         assert actual == stock
         assert available == {(1, mid): stock[mid] for mid in expected}
         assert ahead == {(1, mid): 0 for mid in expected}
+
+
+def test_sales_dispatch_splits_by_line_due_date(warehouses):
+    a, _ = warehouses
+    db.session.add_all([Customer(id=1, name="客户", code="C"), Material(id=1, code="M", name="物料")])
+    for key, due in [(1, 30), (2, 15)]:
+        order = SalesOrder(id=key, order_no=f"S{key}", warehouse_id=a.id, warehouse=a.name, customer_id=1,
+                           status="confirmed", shipment_status="pending", delivery_date=date(2026, 12, due))
+        for day, qty in ([(25, 6), (10, 4)] if key == 1 else [(None, 3)]):
+            line = SalesOrderItem(sales_order=order, material_id=1, quantity=qty, price=1)
+            line.delivery_date = date(2026, 12, day) if day else None
+            db.session.add(line)
+    db.session.commit()
+    db.session.expire_all()
+    # 可用七件，10日先分四件，15日单头分三件，25日不再有余量。
+    _, available, ahead = sales_dispatch_snapshot(a, stock={1: 7})
+    assert available == {(1, 1): 4, (2, 1): 3}
+    assert ahead[(2, 1)] == 4

@@ -355,3 +355,25 @@ def test_amend_quantity_preserves_unset_delivery_date(fulfillment_component):
         db.session.commit()
     html = client.get(path).get_data(as_text=True)
     assert '部分发货后改价' not in html and '含税单价' not in html
+
+
+def test_line_delivery_independent(fulfillment_component):
+    with fulfillment_component.app_context():
+        order = SalesOrder(id=2, order_no='SO-DATES', customer_id=1, warehouse='A仓', warehouse_id=1,
+                           delivery_date=date(2027, 1, 1), status='confirmed', contract_no='HT-DATES')
+        first = SalesOrderItem(id=2, sales_order=order, quantity=4, shipped_quantity=0, material_id=1, price=5)
+        second = SalesOrderItem(id=3, sales_order=order, quantity=6, shipped_quantity=6, material_id=1, price=5)
+        first.delivery_date, second.delivery_date = date(2027, 1, 10), date(2027, 1, 25)
+        shipment = OutOrder(order_no='SHIP-6', source_sales_order_id=2, warehouse='A仓',
+                            status='completed', business_type='销售出库')
+        db.session.add_all([order, first, second, shipment])
+        db.session.flush()
+        db.session.add(OutOrderItem(out_order=shipment, material_id=1, quantity=6, price=5, amount=30,
+                                    source_sales_order_item_id=3))
+        db.session.commit()
+        db.session.remove()
+        rows = contract_fulfillment_rows(SalesOrder.query, db.session.get(Warehouse, 1), contract='HT-DATES')
+        assert sorted((r['line_id'], r['delivery_date'], r['shipped']) for r in rows) == [
+            (2, date(2027, 1, 10), 0), (3, date(2027, 1, 25), 6)]
+        assert db.session.get(SalesOrderItem, 2).delivery_date == date(2027, 1, 10)
+        assert db.session.get(SalesOrderItem, 3).delivery_date == date(2027, 1, 25)

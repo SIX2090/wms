@@ -38,7 +38,7 @@ def test_sales_actual_save_entrypoints(action, scenario):
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),p=JSON.parse(fs.readFileSync(0,'utf8'));
 let mode=p.scenario,resolveRequest,href='original',collectRound=0;const sent=[],timers=[],messages=[],handlers={},recent=[];
 const fields={order_no:'SO-FIXTURE',date:'2026-10-23',customer_id:'2',delivery_date:'2026-11-01',warehouse_id:'3',salesperson_id:'4',project_no:'project fixture',currency:'CNY',settlement_method:'fixture settlement',remark:'fixture header'};
-const lines={'.material-code':' MAT-1 ','.qty':'2.00','.price':'0','.tax-rate':'0','.batch-no':'batch fixture','.serial-no':'serial fixture','.line-contract-no':' contract fixture ','.line-project-name':' project line ','.line-remark':'line remark'};
+const lines={'.material-code':' MAT-1 ','.qty':'2.00','.price':'0','.tax-rate':'0','.batch-no':'batch fixture','.serial-no':'serial fixture','.line-contract-no':' contract fixture ','.line-project-name':' project line ','.line-delivery':'2026-10-30','.line-remark':'line remark'};
 const editing=p.action.startsWith('edit');
 const row={dataset:{salesLineId:p.action==='edit'?'17':''},querySelector:s=>{if(s==='.material-code')collectRound++;if(mode==='collect_error'&&(p.action!=='add'||collectRound>1))throw Error('fixture collection failure');return {value:lines[s]};}};
 const buttons={saveBtn:{disabled:false,addEventListener:(e,fn)=>handlers.saveBtn=fn},saveNewBtn:{disabled:editing,addEventListener:(e,fn)=>handlers.saveNewBtn=fn}};
@@ -66,7 +66,7 @@ const click=()=>handlers[p.action==='new'?'saveNewBtn':'saveBtn'](),flush=()=>ne
  }
  assert.equal(sent.length,1);assert(buttons.saveBtn.disabled);click();await ctx.submitForm();assert.equal(sent.length,1,'DOM and global toolbar share the lock');
  const req=sent[0],h=new Headers(req.o.headers);assert.equal(req.u,editing?'/sales/7/edit':'/sales/add');assert.equal(req.o.method,'POST');assert.equal(req.o.credentials,'same-origin');assert.equal(h.get('X-CSRFToken'),'fixture-csrf');assert.equal(h.get('Content-Type'),'application/json');assert.equal(h.get('X-Requested-With'),'XMLHttpRequest');
- assert.deepEqual(JSON.parse(req.o.body),{...fields,items:[{...(editing?{line_id:p.action==='edit'?'17':null}:{}),code:'MAT-1',quantity:'2.00',price:'0',tax_rate:'0',batch_no:'batch fixture',serial_no:'serial fixture',contract_no:'contract fixture',project_name:'project line',remark:'line remark'}]});
+ assert.deepEqual(JSON.parse(req.o.body),{...fields,items:[{...(editing?{line_id:p.action==='edit'?'17':null}:{}),code:'MAT-1',quantity:'2.00',price:'0',tax_rate:'0',batch_no:'batch fixture',serial_no:'serial fixture',contract_no:'contract fixture',project_name:'project line',delivery_date:'2026-10-30',remark:'line remark'}]});
  resolveRequest();await flush();await flush();
  const target=p.action==='new'?'/sales/add':'/sales/9';
  if(['success','warnings'].includes(mode)){

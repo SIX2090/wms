@@ -319,3 +319,23 @@ def test_custom_outbound_print_omits_prices_but_keeps_quantity(sales_component, 
     hidden = workbook_rows()
     assert hidden[0][0] == visible[0][0] and float(hidden[1][0]) == 2
     assert all(v in (None, '') for row in hidden[:2] for v in row[1:])
+
+
+def test_selectable_line_dates(sales_component):
+    from datetime import timedelta
+    app, settings = sales_component
+    with app.app_context():
+        order = db.session.get(SalesOrder, 1)
+        order.delivery_date = date.today() + timedelta(days=5)
+        later = SalesOrderItem(id=5, sales_order=order, material_id=1, quantity=4, price=9)
+        later.delivery_date = date.today() - timedelta(days=1)
+        db.session.add(later)
+        db.session.commit()
+    client = client_for(app)
+    for price in (True, False):
+        settings['price'] = price
+        rows = client.get('/api/sales_order/selectable?search=AUDIT-1').json['items']
+        assert [(r['sales_order_item_id'], r['delivery_date'], r['is_overdue']) for r in rows] == [
+            (5, (date.today() - timedelta(days=1)).isoformat(), True),
+            (1, (date.today() + timedelta(days=5)).isoformat(), False)]
+        assert all(('price' in r) == price for r in rows)
