@@ -317,3 +317,26 @@ def test_purchase_request_master_rename_sync_and_both_delete_guards_keep_manual_
         assert response.get_json()['status'] == 'error' and '采购申请' in response.get_json()['msg']
     with w.app.app_context():
         assert w.db.session.get(w.Contract, contract_id) is not None
+
+
+def test_purchase_request_optional_spec_display(case):
+    from bs4 import BeautifulSoup
+
+    client, ids = case
+    body = payload(ids)
+    body['items'][1]['spec'] = '<b>申请行</b>'
+    request_id = save(client, body)
+
+    def visible_specs():
+        response = client.get(f'/purchase_request/{request_id}')
+        assert response.status_code == 200
+        page = BeautifulSoup(response.data, 'html.parser')
+        cells = page.select('td[data-column-key="spec"]')
+        assert all(cell.find('b') is None for cell in cells)
+        return [cell.get_text(strip=True) for cell in cells]
+
+    assert visible_specs() == ['-', '<b>申请行</b>']
+    with w.app.app_context():
+        w.db.session.get(w.Material, ids['material']).spec = '<b>主档</b>'
+        w.db.session.commit()
+    assert visible_specs() == ['<b>主档</b>', '<b>申请行</b>']
