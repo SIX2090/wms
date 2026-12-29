@@ -1,7 +1,8 @@
 param(
     [string]$RootDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path,
     [string]$DistDir = '',
-    [switch]$PauseExternalOperations
+    [switch]$PauseExternalOperations,
+    [switch]$IncludeShipmentWorkbench
 )
 
 $ErrorActionPreference = 'Stop'
@@ -233,6 +234,15 @@ try {
     $codeProvider.Dispose()
 }
 
+if ($IncludeShipmentWorkbench) {
+    # Build from the committed export. The existing WebView2 and driver pins
+    # are checked by the workbench builder, never copied from a live client.
+    & (Join-Path $dist 'tools\shipment_browser\build.ps1') -OutputDirectory (Join-Path $dist 'shipment')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $dist 'shipment\WmsShipment.exe'))) {
+        throw 'Shipment workbench build failed.'
+    }
+}
+
 Write-Host "[6/6] Smoke testing embedded runtime..."
 & $pythonExe -m py_compile (Join-Path $dist 'app\app.py') (Join-Path $dist 'app\config.py') (Join-Path $dist 'app\utils.py')
 if ($LASTEXITCODE -ne 0) {
@@ -249,6 +259,7 @@ foreach ($entry in @('app', 'tools', 'python', 'README.txt', 'WMS.bat', $startNa
     $releaseArgs += @('--include', $entry)
 }
 if (Test-Path (Join-Path $dist 'WMS.exe')) { $releaseArgs += @('--include', 'WMS.exe') }
+if ($IncludeShipmentWorkbench) { $releaseArgs += @('--include', 'shipment') }
 if ($PauseExternalOperations) { $releaseArgs += '--external-operations-paused' }
 & $pythonExe @releaseArgs
 if ($LASTEXITCODE -ne 0) { throw 'Complete release identity could not be sealed.' }

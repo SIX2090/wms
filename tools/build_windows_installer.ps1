@@ -106,7 +106,14 @@ try {
             if ($proc.ExitCode -ne 0) {
                 throw "Silent install failed with exit code $($proc.ExitCode)"
             }
-            foreach ($req in @('WMS.exe', 'python\python.exe', 'app\app.py', 'wms-release.json')) {
+            $requiredFiles = @('WMS.exe', 'python\python.exe', 'app\app.py', 'wms-release.json')
+            if (Test-Path -LiteralPath (Join-Path $pkg 'shipment')) {
+                $requiredFiles += @('shipment\WmsShipment.exe', 'shipment\driver\node.exe',
+                    'shipment\driver\package\index.js', 'shipment\WebView2Loader.dll',
+                    'shipment\Microsoft.Web.WebView2.Core.dll', 'shipment\Microsoft.Web.WebView2.WinForms.dll',
+                    'shipment\kye-edge.cjs', 'shipment\read-order.js')
+            }
+            foreach ($req in $requiredFiles) {
                 if (-not (Test-Path -LiteralPath (Join-Path $verifyDir $req))) {
                     throw "Silent install missing expected file: $req"
                 }

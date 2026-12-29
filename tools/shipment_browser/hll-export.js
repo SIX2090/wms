@@ -2,12 +2,18 @@
 (function startExport(scope, start, end) {
     'use strict';
     if (window.wmsHllTask || location.href !== 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list') return false;
-    const task = window.wmsHllTask = {message:'正在查询订单'};
+    const task = window.wmsHllTask = {message:'正在查询订单', code:'query_failed'};
+    // Only our own fixed messages may leave the portal. A browser exception
+    // can contain a private download address or a fragment of the page.
+    class CheckFailed extends Error {}
     const all = (selector, parent=document) => Array.from(parent.querySelectorAll(selector)).filter(e => e.getClientRects().length);
     const text = e => e.innerText.trim();
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-    function check(ok, message='未能确认网页内容，请改用文件导入。') {
-        if (!ok) throw Error(message);
+    function check(ok, message='未能确认网页内容，请改用文件导入。', code=task.code) {
+        if (!ok) {
+            task.code = code;
+            throw new CheckFailed(message);
+        }
     }
     function only(items) {
         check(items.length === 1);
@@ -23,7 +29,7 @@
             if (value) return value;
             await delay(180);
         }
-        throw Error('页面响应超时，请核对导出记录。');
+        throw new CheckFailed('页面响应超时，请核对导出记录。');
     }
     const dialog = () => all('[role=dialog]').find(e => text(e).includes('导出记录'));
     const ready = () => !all('.ant-spin-spinning').length;
@@ -51,7 +57,7 @@
             press(nav);
             await wait(() => all('td.ant-picker-cell-in-view[title]')[0]?.title !== first);
         }
-        throw Error('日期跨度过大，请分段导入。');
+        throw new CheckFailed('日期跨度过大，请分段导入。');
     }
     function checkFilters() {
         check(text(only(all('[role=tab][aria-selected=true]'))) === '同城货运');
@@ -68,33 +74,50 @@
         const result = [];
         for (const row of all('tbody tr.ant-table-row', table)) {
             const field = label => text(row.cells[heads.indexOf(label)]);
-            check(field('企业ID') === scope, '企业 ID 不一致，已停止同步。');
+            check(field('企业ID') === scope, '企业 ID 不一致，已停止同步。', 'company_mismatch');
             const id = field('订单号'), date = field('用车时间').slice(0,10);
-            check(/^\d{19}$/.test(id) && date >= start && date <= end, '请检查订单号及用车日期。');
+            check(/^\d{19}$/.test(id) && /^\d{4}-\d\d-\d\d$/.test(date) &&
+                date >= start && date <= end, '请检查订单号及用车日期。');
             result.push(id);
         }
         check(result.length, '未读取到订单，请核对日期、企业和列表栏目。');
         return result;
     }
+    const current = () => only(all('li.ant-pagination-item-active')).title;
+    const nextPage = () => only(all('li[title="下一页"]'));
+    const isLast = next => next.classList.contains('ant-pagination-disabled');
+    function orderCount() {
+        const labels = all('.ant-pagination-total-text');
+        const match = labels.length === 1 && text(labels[0]).match(/共\s*([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*条/);
+        const count = match && Number(match[1].replaceAll(',', ''));
+        check(Number.isSafeInteger(count), '无法确认订单总数，请核对列表或使用文件导入。');
+        return count;
+    }
     async function readList() {
         const seen = new Set();
+        let total;
         for (let page=1; page<=1000; page++) {
             await delay(450);
             await wait(ready);
-            const current = () => all('li.ant-pagination-item-active')[0]?.title;
             check(current() === String(page), '无法确认订单页码，未导出。');
+            const count = orderCount();
+            check(total === undefined || total === count, '订单总数发生变化，请重新查询。');
+            total = count;
             const ids = readPage();
             for (const id of ids) {
                 check(!seen.has(id), '翻页时订单发生变化，请重新核对。');
                 seen.add(id);
             }
             check(seen.size <= 10000, '订单过多，请缩短日期范围。');
-            const next = only(all('li[title="下一页"]'));
-            if (next.classList.contains('ant-pagination-disabled')) return [...seen];
+            const next = nextPage();
+            if (isLast(next)) {
+                check(total === seen.size, '列表单号与订单总数不符，未导出。');
+                return {ids:[...seen], last:ids.join(','), page:String(page)};
+            }
             next.click();
             await wait(() => current() === String(page+1) && ready());
         }
-        throw Error('无法确认末页，请缩短日期范围。');
+        throw new CheckFailed('无法确认末页，请缩短日期范围。');
     }
     function records(d) {
         check(text(d).includes('导出时间') && text(d).includes('状态'));
@@ -124,14 +147,20 @@
         checkFilters();
         button('查询').click();
         await delay(900);
-        const ids = await readList();
+        const {ids, last, page} = await readList();
+        const unchanged = () => ready() && current() === page && orderCount() === ids.length &&
+            isLast(nextPage()) && readPage().join(',') === last;
         const d = await history();
         const before = new Set(records(d).map(r => r.time));
         await close(d);
-        checkFilters();
+        check(unchanged(), '导出前企业或订单列表变化，未导出。');
+        const trigger = button('导出');
+        check(trigger, '未找到可用的导出按钮，请核对权限和日期。');
         const since = Date.now();
         task.message = '正在生成导出文件';
-        button('导出').click();
+        // Once the click has been attempted, never retry it on a missing reply.
+        task.code = 'export_unknown';
+        trigger.click();
         const view = await wait(() => button('查看导出记录'));
         view.click();
         for (let retry=0; retry<12; retry++) {
@@ -139,34 +168,42 @@
             await delay(1100);
             await wait(ready);
             const fresh = records(modal).filter(r => !before.has(r.time));
-            check(fresh.length <= 1, '同时出现多个导出任务，请人工核对。');
+            check(fresh.length <= 1, '同时出现多个导出任务，请人工核对。', 'owner_unknown');
             if (fresh.length) {
                 const record = fresh[0];
                 const at = Date.parse(record.time.replace(' ', 'T') + '+08:00');
                 check(at >= since-5000 && at <= Date.now()+5000 && (!task.time || task.time === record.time),
-                    '无法确认导出任务归属，请人工核对。');
+                    '无法确认导出任务归属，请人工核对。', 'owner_unknown');
                 task.time = record.time;
                 if (record.state === '已完成' && button('下载', record.row)) {
                     task.expected = ids.join(',');
                     task.message = '等待人工验证导出归属';
+                    task.code = 'owner_unknown';
+                    let used = false;
                     task.download = () => {
+                        if (used || dialog() !== modal || !ready()) return false;
+                        used = true;
                         const freshNow = records(modal).filter(r => !before.has(r.time));
                         if (freshNow.length !== 1 || freshNow[0].time !== task.time ||
-                            freshNow[0].state !== '已完成' || !ready()) return false;
-                        button('下载', freshNow[0].row).click();
+                            freshNow[0].row !== record.row || freshNow[0].state !== '已完成' ||
+                            !unchanged()) return false;
+                        const link = button('下载', record.row);
+                        if (!link) return false;
+                        link.click();
                         return true;
                     };
                     return;
                 }
-                check(!record.state.includes('失败'), '平台导出失败，请核对导出记录。');
+                check(!record.state.includes('失败'), '平台导出失败，请核对导出记录。', 'export_failed');
             }
             await close(modal);
             await delay(2500);
         }
-        throw Error('导出尚未完成，请稍后查看导出记录，不必重复提交。');
+        throw new CheckFailed('导出尚未完成，请稍后查看导出记录，不必重复提交。');
     }
     run().catch(error => {
-        task.error = error instanceof TypeError ? '页面结构变化，请使用文件导入。' : error.message;
+        task.error = error instanceof CheckFailed ? error.message :
+            '页面响应异常，请先核对官方导出记录，勿重复提交。';
     });
     return true;
 })

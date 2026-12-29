@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -65,17 +66,22 @@ internal sealed partial class ShipmentBrowser : Form
             try
             {
                 var core = await CreateView(this, "wms");
-                core.NavigationStarting += (sender, ev) => { ev.Cancel = !SameServer(ev.Uri); };
+                core.NavigationStarting += (sender, ev) => {
+                    ev.Cancel = !SameServer(ev.Uri);
+                    if (!ev.Cancel) CancelHllCheck(core);
+                };
                 core.NewWindowRequested += (sender, ev) => {
                     ev.Handled = true;
                     if (SameServer(ev.Uri)) core.Navigate(ev.Uri);
                 };
-                core.WebMessageReceived += (sender, msg) => Receive(msg, core.PostWebMessageAsJson);
+                core.WebMessageReceived += (sender, msg) => Receive(core, msg, core.PostWebMessageAsJson);
                 core.FrameCreated += (sender, ev) => {
                     var frame = ev.Frame;
-                    frame.WebMessageReceived += (f, msg) => Receive(msg, frame.PostWebMessageAsJson);
+                    frame.NavigationStarting += (f, e2) => CancelHllCheck(frame);
+                    frame.Destroyed += (f, e2) => CancelHllCheck(frame);
+                    frame.WebMessageReceived += (f, msg) => Receive(frame, msg, frame.PostWebMessageAsJson);
                 };
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true;");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true;");
                 core.Navigate(origin + "/login");
             }
             catch (Exception)
@@ -115,26 +121,91 @@ internal sealed partial class ShipmentBrowser : Form
         return Array.Exists(domains, d => uri.IdnHost == d || uri.IdnHost.EndsWith("." + d, StringComparison.Ordinal));
     }
 
-    private void Receive(CoreWebView2WebMessageReceivedEventArgs msg, Action<string> reply)
+    // Keep the payload in this process until the initiating WMS page has
+    // rechecked its session. Neither a sibling frame nor a new document can answer.
+    private sealed class HllCheck
     {
-        if (!busy && SameServer(msg.Source) && new Uri(msg.Source).AbsolutePath == "/sales/shipments/hll")
+        internal object Sender;
+        internal string Source, Request;
+        internal Stopwatch Clock;
+        internal TaskCompletionSource<bool> Answer;
+        internal bool Cancelled;
+    }
+
+    private HllCheck hllCheck;
+
+    private void CancelHllCheck(object sender)
+    {
+        var check = hllCheck;
+        if (check == null || !ReferenceEquals(check.Sender, sender)) return;
+        check.Cancelled = true;
+        if (check.Answer != null) check.Answer.TrySetResult(false);
+    }
+
+    private async Task<string> CheckHllReply(string request, Action<string> reply)
+    {
+        var check = hllCheck;
+        if (check == null || check.Cancelled || check.Answer != null) return "account_changed";
+        check.Request = request;
+        check.Answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        check.Clock = Stopwatch.StartNew();
+        reply(new JavaScriptSerializer().Serialize(new {request, check=true, carrier="hll"}));
+        var first = await Task.WhenAny(check.Answer.Task, Task.Delay(15000));
+        if (check.Cancelled) return "account_changed";
+        if (first != check.Answer.Task || check.Clock.ElapsedMilliseconds >= 15000) return "network";
+        return check.Answer.Task.Result ? null : "account_changed";
+    }
+
+    private static string HllCheckMessage(string code)
+    {
+        return code == "network" ? "权限复查超时，未回传数据。请先核对官方记录，勿重复导出。" :
+            "账号、企业或权限已变化，未回传数据。请重新打开页面，先核对官方记录。";
+    }
+
+    private void Receive(object sender, CoreWebView2WebMessageReceivedEventArgs msg, Action<string> reply)
+    {
+        if (!SameServer(msg.Source)) return;
+        if (busy)
         {
-            HllRequest(msg.WebMessageAsJson, reply);
+            var check = hllCheck;
+            if (check == null || check.Answer == null || check.Cancelled) return;
+            var response = Regex.Match(msg.WebMessageAsJson, "^\"hll-check:([a-f0-9]{32}):(0|1)\"$");
+            if (response.Success && ReferenceEquals(check.Sender, sender) &&
+                check.Source == msg.Source && check.Request == response.Groups[1].Value &&
+                check.Clock.ElapsedMilliseconds < 15000)
+                check.Answer.TrySetResult(response.Groups[2].Value == "1");
             return;
         }
-        if (busy || !SameServer(msg.Source) ||
-            !Regex.IsMatch(new Uri(msg.Source).AbsolutePath, @"^/sales/shipments/(new|[0-9]+)$")) return;
+        if (new Uri(msg.Source).AbsolutePath == "/sales/shipments/hll")
+        {
+            HllRequest(sender, msg.Source, msg.WebMessageAsJson, reply);
+            return;
+        }
+        if (!Regex.IsMatch(new Uri(msg.Source).AbsolutePath, @"^/sales/shipments/(new|[0-9]+)$")) return;
         var request = Regex.Match(msg.WebMessageAsJson,
-            "^\"shipment:(hll|kye):([a-f0-9]{64}):([a-f0-9]{32}):(0|1)\"$");
-        if (!request.Success) return;
+            "^\"shipment:(hll|kye):([a-f0-9]{64}):([a-f0-9]{32}):(0|1)(:check)?\"$");
+        if (!request.Success || (request.Groups[5].Success && request.Groups[1].Value != "hll")) return;
+        if (request.Groups[5].Success) hllCheck = new HllCheck {Sender=sender, Source=msg.Source};
         busy = true;
         // Leave the WebView2 callback before showing a modal window.
-        BeginInvoke(new Action(() => {
+        BeginInvoke(new Action(async () => {
             try
             {
                 string carrier = request.Groups[1].Value;
                 var result = PickOrder(carrier, request.Groups[2].Value);
                 if (result != null && request.Groups[4].Value == "0") result.Remove("freight");
+                if (result != null && carrier == "hll" && request.Groups[5].Success)
+                {
+                    var code = await CheckHllReply(request.Groups[3].Value, reply);
+                    if (code != null)
+                    {
+                        reply(new JavaScriptSerializer().Serialize(new {
+                            request = request.Groups[3].Value, carrier, order = (object)null,
+                            code, message=HllCheckMessage(code), done=true
+                        }));
+                        return;
+                    }
+                }
                 reply(new JavaScriptSerializer().Serialize(new {
                     request = request.Groups[3].Value, carrier = carrier, order = result
                 }));
@@ -143,7 +214,7 @@ internal sealed partial class ShipmentBrowser : Form
             {
                 MessageBox.Show(this, "选单窗口已失效，请回到原发货单重新选择。");
             }
-            finally { busy = false; }
+            finally { hllCheck = null; busy = false; }
         }));
     }
 

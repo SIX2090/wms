@@ -99,6 +99,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{autodesktop}\WMS仓库管理系统"; Filename: "{app}\WMS.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Comment: "双击启动 WMS 仓库管理系统并自动打开浏览器"
 Name: "{group}\WMS仓库管理系统"; Filename: "{app}\WMS.exe"; WorkingDir: "{app}"
+#if FileExists(SourceDir + "\shipment\WmsShipment.exe")
+Name: "{group}\WMS 发货工作台"; Filename: "{app}\shipment\WmsShipment.exe"; WorkingDir: "{app}\shipment"; Comment: "货拉拉企业运单、货拉拉与跨越速运选单"
+#endif
 Name: "{group}\打开登录页面"; Filename: "{app}\open_login.bat"; WorkingDir: "{app}"
 Name: "{group}\安全停止 WMS 服务"; Filename: "{app}\stop_wms.bat"; WorkingDir: "{app}"
 Name: "{group}\卸载 WMS仓库管理系统"; Filename: "{uninstallexe}"
