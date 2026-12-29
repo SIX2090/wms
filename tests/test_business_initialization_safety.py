@@ -249,3 +249,12 @@ def test_file_database_backup_holds_write_lock_and_does_not_touch_another_databa
     finally:
         db.session.remove()
         engine.dispose()
+
+
+def test_maintenance_reset_gate(case):
+    """上游删流水未成功时，即使直接调用清理函数也必须拒绝归零。"""
+    with pytest.raises(RuntimeError, match='尚未清空'):
+        wms._zero_all_material_stock()
+    db.session.remove()
+    assert wms.Material.query.one().stock == 7
+    assert wms.StockTransaction.query.one().quantity == 7

@@ -1,31 +1,14 @@
 # -*- coding: utf-8 -*-
 # 库存三账写入唯一入口（P2-3 收敛，2026-09-20）。
 #
-# 背景（INVENTORY_TRUTH.md §2.1）：add_stock / deduct_stock_atomic 只写
-# ①总账 + ③流水，②库位账必须由调用方再调 update_location_inventory
-# （「新代码必须两层同时写」）。历史上漏写导致 BUG-2026-09-20-008 型
-# 静默账实分裂（①减②不变、无任何报错）。本模块把「总账 + 流水 + 库位账」
-# 收敛为一次调用，业务路径只允许经此入口写库存。
-#
-# 设计约束（纯重构，不改行为）：
-# - 内部原样调用 app.py 既有原语，保留全部既有修复（原子条件扣减、
-#   BUG-2026-09-19-001 未归属兜底、BUG-2026-08-04-002 无库位记录显式报错）。
-# - 库位键口径 location or warehouse，与存量 22 处双写定式逐字一致。
-# - 失败语义与底层一致：返回 (False, msg)，由调用方负责 db.session.rollback()。
-# 注意：本文件顶部不用多行 """docstring""" 作为模块说明（lint 折叠行号偏移问题，
-# 见 routes/adjustment.py 同注）。
-
+# INVENTORY_TRUTH.md §2.1：统一写总账、流水和库位账，避免分裂。
+# 库位键沿用 location or warehouse。所有事务由调用方统一提交或回滚。
 from __future__ import annotations
 
 from services.inventory_reconciliation_precision import LEDGER_EPS, LEDGER_QUANTITY_DECIMALS
 
-# P2b（2026-09-25）：三账恒等式运行时校验。
-#   为什么不做数据库级约束（CHECK/触发器）：
-#     - CHECK 不能跨表、不能写子查询聚合，而恒等式是跨表聚合，根本表达不出来；
-#     - 触发器能做到，但每次写入都触发一次 SUM()，且本库历史上修过 100 多次
-#       库存问题、存量脏数据未知——一上线就会把整库写入锁死。
-#   故降级为：入口内可开关的运行时断言（测试默认开、生产默认关）+ 既有
-#   scripts/verify_inventory_identity.py 的 CI 全库恒等式判据。
+# CHECK 无法跨表，逐笔触发 SUM 代价过高。测试默认开启三账运行时断言，
+# 生产默认关闭，全库恒等式另由 scripts/verify_inventory_identity.py 核对。
 
 
 def _recorded_quantity_matches(actual, expected, *operands):
@@ -860,6 +843,26 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
                                            add_stock, deduct_stock_atomic,
                                            update_location_inventory)
 
+    from services.stock_maintenance import StockMaintenance, _merge_stock_facts
+    # 枚举仅供人工维护服务内部使用。普通请求字符串不能进入，成功返回维护统计。
+    if isinstance(transaction_type, StockMaintenance):
+        if any(v is not None for v in (warehouse, location, operator_id, reference_type)) or remark:
+            return False, '库存维护不能混用收发参数'
+        from db import db
+        from models import LocationInventory, Material, OpeningStock, StockTransaction
+        if transaction_type is StockMaintenance.RESET:
+            if material is not None or delta != 0 or reference_id is not None:
+                return False, '清空参数不符'
+            if any(model.query.first() is not None for model in (OpeningStock, LocationInventory, StockTransaction)):
+                return False, '期初、库位或库存流水尚未清空'
+            return True, Material.query.update({Material.stock: 0}, synchronize_session='fetch')
+        source = db.session.get(Material, reference_id) if reference_id else None
+        if (transaction_type is not StockMaintenance.MERGE or not source or not material
+                or source.id == material.id or delta != float(source.stock or 0)):
+            return False, '合并来源或余量不符'
+        moved = _merge_stock_facts(material, source)
+        material.stock = float(material.stock or 0) + delta
+        return True, moved
     if not material:
         return False, '物料不存在'
     delta = delta or 0
@@ -1306,15 +1309,8 @@ def apply_opening_balance(material, quantity, *, warehouse=None, location=None,
                           reference_id=None, remark='', sync_location=True, operator_id=None):
     """建账专用库存入口：只写 ③流水 + ②库位账，**①总账不动**。
 
-    与另两个入口的语义边界（P1-7③，2026-09-25）：
-      - apply_stock_delta   入/出库：**改 ①** + ③ + ②
-      - apply_transfer_pair 调拨：① 不动 + 双向 ③ + ②
-      - apply_opening_balance 建账：① **由调用方自己定**（物料新增时构造赋值、
-        期初单据里 sa_update 改），入口只负责把 ① 的成因补记成 ③、并同步 ②。
-
-    **为什么建账不能复用 apply_stock_delta**：新增物料时 Material.stock 已经在
-    构造时赋成 initial_stock；若再走 apply_stock_delta 的 add_stock，① 会
-    **再涨一次 → 初始库存翻倍**。期初同理（① 由 sa_update 自己加减差额）。
+    建账总账已由物料构造或期初差额更新，再走普通收发会重复入账。
+    调拨则保持总账不变并成对写入流水和库位。
 
     参数：
         quantity: 有符号数量；>0 建账、<0 调减（期初改单的差额可为负）；

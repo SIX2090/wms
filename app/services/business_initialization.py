@@ -231,7 +231,12 @@ def _bind_initialization_cleanup(app):
     def _zero_all_material_stock():
         """把所有物料的 stock 设为 0；失败必须抛出，不能静默留下 ①≠③。"""
         try:
-            return Material.query.update({Material.stock: 0}, synchronize_session=False)
+            from services.stock_maintenance import StockMaintenance
+            from services.warehouse_stock_service import apply_stock_delta
+            ok, count = apply_stock_delta(None, 0, transaction_type=StockMaintenance.RESET)
+            if not ok:
+                raise ValueError(count)
+            return count
         except Exception as exc:
             app.logger.error('zero stock failed: %s', exc)
             raise RuntimeError(f'物料总账归零失败: {exc}') from exc

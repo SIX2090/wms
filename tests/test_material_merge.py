@@ -525,3 +525,30 @@ def test_merge_invokes_index_only_after_authorized_commit_and_not_on_rollback(mo
         assert 'commit' in commits and source_gone and stock == 30
     finally:
         event.remove(session_cls, 'after_commit', record_commit)
+
+
+def test_maintenance_merge_gate(monkeypatch):
+    """两仓各自迁移，集中入口拒绝后所有改指可整体回退。"""
+    import pytest
+    from services import warehouse_stock_service as stock
+    _reset()
+    with app_module.app.app_context():
+        from models import StockTransaction
+        a, b = _seed('QA-M1', stock=28), _seed('QA-M2', stock=2)
+        for mid, wid, qty in [(a, 1, 28), (b, 2, 2)]:
+            db.session.add(StockTransaction(material_id=mid, warehouse_id=wid, transaction_type='in', quantity=qty))
+        db.session.commit()
+        with monkeypatch.context() as m:
+            def refuse(*args, **kw):
+                raise RuntimeError('maintenance rejected')
+            m.setattr(stock, 'apply_stock_delta', refuse)
+            with pytest.raises(RuntimeError, match='maintenance rejected'):
+                app_module.merge_material_duplicates(a, b, keep_alias=False)
+            db.session.rollback()
+        assert [db.session.get(Material, k).stock for k in (a, b)] == [28, 2]
+        assert StockTransaction.query.filter_by(material_id=b).one().warehouse_id == 2
+        app_module.merge_material_duplicates(a, b, keep_alias=False)
+        db.session.commit()
+        assert db.session.get(Material, a).stock == 30 and db.session.get(Material, b) is None
+        assert sorted((r.material_id, r.warehouse_id, r.quantity) for r in StockTransaction.query) == [
+            (a, 1, 28), (a, 2, 2)]
