@@ -876,6 +876,12 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     const location = locationInput ? locationInput.value.trim() : '';
     const errors = [];
     const items = [];
+    // 提交时会略过空行。只在本次保存提示中还原页面序号，不写入单据。
+    const formRows = [];
+    function receiptError(message) {
+        return String(message).replace(/^第 (\d+) 行(?=物料 .+ 已停用，不能新增明细$)/, (prefix, line) =>
+            formRows[line - 1] ? '第 ' + formRows[line - 1] + ' 行' : prefix);
+    }
     let largeQtyCount = 0;
     let validLineCount = 0;
 
@@ -981,6 +987,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         if (sourceItemId) item.source_purchase_order_item_id = sourceItemId;
         if (receiptPage.pricesVisible === false) delete item.price;
         items.push(item);
+        formRows.push(rowIndex + 1);
     });
 
     if (businessType === '其他入库' && !supplierId && items.some(item => item.is_customer_supplied)) {
@@ -1042,7 +1049,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             return;
         }
         if (data.status !== 'success') {
-            showToast('保存失败：' + (data.msg || '未知错误'), 'danger');
+            showToast('保存失败：' + receiptError(data.msg || '未知错误'), 'danger');
             return;
         }
 
@@ -1087,7 +1094,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             if (!error.status || error.status >= 500 || error.status === 408) {
                 showDocumentSaveUncertain('/in_order', data);
             } else {
-                showToast(error.message || '保存失败', 'danger');
+                showToast(receiptError(error.message || '保存失败'), 'danger');
             }
         }
     })

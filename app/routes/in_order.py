@@ -1939,7 +1939,7 @@ def register_in_order_routes(
                     if not material:
                         return fail(f'物料 {material_code} 不存在', 400)
                     if material.status == 'inactive' and not existing_material_counts[material.id]:
-                        return fail(f'物料 {material_code} 已停用，不能新增明细', 400)
+                        return fail(f'第 {index} 行物料 {material_code} 已停用，不能新增明细', 400)
                     if material.status == 'inactive':
                         existing_material_counts[material.id] -= 1
                     line_key = str(item_data.get('line_id') or '')
@@ -3113,7 +3113,7 @@ def register_in_order_routes(
                     financial_change = True
 
             # 2. Modify detail rows
-            for item_data in items_data:
+            for index, item_data in enumerate(items_data, 1):
                 item_id = item_data.get('id')
                 is_new = item_data.get('is_new', False)
 
@@ -3127,7 +3127,7 @@ def register_in_order_routes(
                         return fail(f'物料 {material_code} 不存在')
 
                     if material.status == 'inactive':
-                        return fail(f'物料 {material_code} 已停用，不能新增明细')
+                        return fail(f'第 {index} 行物料 {material_code} 已停用，不能新增明细')
 
                     try:
                         check_device_quantity(material, item_data['quantity'], serialized=bool(item_data.get('box_no')))
