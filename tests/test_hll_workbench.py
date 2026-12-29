@@ -14,6 +14,9 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'ambiguous', 'replaced', 'timeout', 'failed', 'unexpected_error',
     'missing_total', 'pre_export_total', 'pre_export_page', 'pre_export_next',
     'pre_download_total', 'pre_download_page', 'pre_download_next',
+    'query_only', 'history_pages', 'changed_while_checking', 'permission_lost_after_review',
+    'approval_replaced', 'approval_new_history', 'approval_changed_first',
+    'approval_route', 'approval_roundtrip', 'download_route', 'download_other_task',
 ])
 def test_hll_workbench_export(scenario):
     # The page clock and all DOM elements are local fixtures. Simulating timers
@@ -66,7 +69,7 @@ const document = {
     },
     querySelectorAll(sel) {
         if(sel==='button') return [
-            button('重置',()=>{}),button('查询',()=>{}),
+            button('重置',()=>{}),button('查询',()=>{page=1;}),
             button('导出记录',()=>{open=true;inspected=true;}),
             button('导出',()=>{
                 counters.exports++;
@@ -81,7 +84,8 @@ const document = {
         if(sel==='[role=tab][aria-selected=true]') return [element('同城货运')];
         if(sel==='.ant-picker-content'||sel.startsWith('td.ant-picker-cell-in-view')) return [element()];
         if(sel==='table') return [table];
-        if(sel==='li.ant-pagination-item-active') return [element('',{title:String(drift('page')?1:page)})];
+        if(sel==='li.ant-pagination-item-active') return [element('',{title:String(drift('page')?1:page)}),
+            ...(open && scenario==='history_pages'?[element('',{title:'1',closest:()=>modal})]:[])];
         if(sel==='.ant-pagination-total-text') return scenario==='missing_total'?[]:
             [element(drift('total')?'共 3 条':'共 2 条')];
         if(sel==='li[title="下一页"]') return [element('',{
@@ -91,7 +95,8 @@ const document = {
         return [];
     }
 };
-const window={}, context={window,document,
+const listeners={};
+const window={addEventListener:(name,fn)=>{listeners[name]=fn;}}, context={window,document,
     location:{href:'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list'},
     Date:class extends Date {static now(){return now;}}, MouseEvent:class {},
     setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);}
@@ -99,9 +104,46 @@ const window={}, context={window,document,
 const run=vm.runInNewContext(code,context);
 assert.equal(run(company,day,day),true);
 assert.equal(run(company,day,day),false);
-setImmediate(()=>{
+setImmediate(async()=>{
     const task=window.wmsHllTask;
+    assert.equal(counters.exports,0,'query must not create an export');
     assert.equal(counters.downloads,0);
+    if (task.readyCount) {
+        assert.equal(task.readyCount,'2');
+        assert.equal(task.historyCount,'1');
+        assert.equal(open,true);
+        if(scenario==='query_only')return;
+        if(scenario==='approval_replaced') window.wmsHllTask={};
+        if(scenario==='approval_new_history') fresh.push(record(day+' 07:30:00'));
+        if(scenario==='approval_route') context.location.href+='-other';
+        if(scenario==='approval_roundtrip') listeners.hashchange();
+        if(scenario==='approval_changed_first') ids[0]='1000000000000000000';
+        const review=task.reviewExport;
+        assert.equal(typeof review,'function');
+        const accepted=review();
+        assert.equal(review(),false,'old approval cannot be reused');
+        await new Promise(resolve=>setImmediate(resolve));
+        if(scenario.startsWith('approval_')) {
+            assert.ok(!accepted||task.error);
+            assert.equal(counters.exports,0);
+            assert.equal(counters.downloads,0);
+            return;
+        }
+        assert.equal(accepted,true);
+        assert.equal(task.canCreate,'1');
+        assert.equal(counters.exports,0,'cannot click while awaiting the final permission check');
+        if(scenario==='permission_lost_after_review') return;
+        if(scenario==='changed_while_checking') ids[1]='1000000000000000011';
+        const create=task.createExport;
+        assert.equal(create(),true);
+        assert.equal(create(),false,'creation cannot be replayed');
+        await new Promise(resolve=>setImmediate(resolve));
+        if(scenario==='changed_while_checking'){
+            assert.equal(counters.exports,0);
+            assert.ok(task.error);
+            return;
+        }
+    }
     if(['short_list','wrong_company','changed_page','duplicate_id','missing_total'].includes(scenario)
         || scenario.startsWith('pre_export_')) {
         assert.equal(counters.exports,0);
@@ -119,6 +161,13 @@ setImmediate(()=>{
         return;
     }
     assert.equal(task.expected,ids.join(','));
+    if(scenario==='download_route' || scenario==='download_other_task'){
+        if(scenario==='download_route')context.location.href+='-other';
+        else window.wmsHllTask={};
+        assert.equal(task.download(),false);
+        assert.equal(counters.downloads,0);
+        return;
+    }
     if(scenario.startsWith('pre_download_')) {
         assert.equal(task.download(),false);
         assert.equal(counters.downloads,0);
@@ -136,6 +185,47 @@ setImmediate(()=>{
     assert.equal(counters.downloads,1);
 });
 """, scenario], cwd=ROOT, check=True, timeout=20)
+
+
+def test_hll_confirm_export_before_download():
+    host = (WORKBENCH / 'HllSync.cs').read_text(encoding='utf-8')
+    shell = (WORKBENCH / 'ShipmentBrowser.cs').read_text(encoding='utf-8')
+    assert 'window.wmsHllConfirmExport = true;' in shell
+    assert 'Guid.NewGuid().ToString("N")' in shell
+    assert 'challenge=check.Request' in shell and 'check.Answer = null;' in shell
+    assert '核验成功后自动返回工作台' in host and '已返回工作台，未同步订单' in host
+    for code in ('query_cancelled', 'login_network', 'workbench_error'):
+        assert f'"{code}"' in host
+    assert 'navigation.Cancelled' in host and '页面加载已取消' in host
+    before = host.index('while (!createApproved)')
+    create = host.index('window.wmsHllTask.createExport()')
+    confirm = host.index('while (!approved)')
+    download = host.index('window.wmsHllTask.download()')
+    assert before < create < confirm < download
+    assert before < host.index('window.wmsHllTask.reviewExport()') < host.index('data.ContainsKey("canCreate")') < host.index('await CheckHllReply(request, reply, true)') < create
+    for segment in (host[before:create], host[confirm:download]):
+        assert 'await CheckHllReply(request, reply, true)' in segment
+        assert '!currentTask()' in segment
+    assert 'core.SourceChanged +=' in host
+    assert 'navigation.IsCurrent(taskPage)' in host
+    assert host.count('captureDownload(ev.Uri)') == 2
+    assert 'captureDownload(ev.DownloadOperation.Uri)' in host
+    fetch = host.index('await ReadExport(download, token)')
+    assert '!currentTask()' in host[download:fetch]
+    assert '!currentTask()' in host[fetch:host.index('code = "success"', fetch)]
+
+
+def test_hll_window_failure_is_not_login_or_logout():
+    host = (WORKBENCH / 'HllSync.cs').read_text(encoding='utf-8')
+    shell = (WORKBENCH / 'ShipmentBrowser.cs').read_text(encoding='utf-8')
+    for source in (host, shell):
+        assert 'core.ProcessFailed +=' in source
+        assert 'CoreWebView2ProcessFailedKind.BrowserProcessExited' in source
+        assert 'CoreWebView2ProcessFailedKind.RenderProcessExited' in source
+    assert '工作台页面异常退出' in shell and '勿重复提交' in shell
+    assert '货拉拉窗口异常退出' in host
+    assert 'attempted ? "export_unknown" : "workbench_error"' in host
+    assert 'ex is HttpRequestException' in host
 
 
 def test_hll_workbench_host_contract():

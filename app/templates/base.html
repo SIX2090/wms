@@ -532,8 +532,9 @@
                             <a class="flyout-link" href="/sales/shipments"{% if current_user.role in ['admin', 'warehouse', 'sales'] %} data-document-create="/sales/shipments/new"{% endif %}><i class="bi bi-truck"></i> 发货信息</a>
                             {% endif %}
                             {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-                            <a class="flyout-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 寄件</a>
-                            <a class="flyout-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 查件</a>
+                            <a class="flyout-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 跨越寄件</a>
+                            <a class="flyout-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 跨越查件</a>
+                            <a class="flyout-link" href="{{ url_for('hll_enterprise') }}"><i class="bi bi-truck"></i> 货拉拉企业运单</a>
                             {% endif %}
                             {% if current_user.role in ['admin', 'warehouse'] %}
                             <a class="flyout-link" href="{{ url_for('sales_return_new') }}" data-document-new><i class="bi bi-box-arrow-in-down"></i> 新建销售退货</a>
@@ -842,8 +843,9 @@
             <li class="nav-item"><a class="nav-link" href="/sales/shipments"{% if current_user.role in ['admin', 'warehouse', 'sales'] %} data-document-create="/sales/shipments/new"{% endif %}><i class="bi bi-truck"></i> 发货信息</a></li>
             {% endif %}
             {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
-            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 寄件</a></li>
-            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 查件</a></li>
+            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/booking"><i class="bi bi-send"></i> 跨越寄件</a></li>
+            <li class="nav-item"><a class="nav-link" href="/sales/shipments/kye/track"><i class="bi bi-search"></i> 跨越查件</a></li>
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('hll_enterprise') }}"><i class="bi bi-truck"></i> 货拉拉企业运单</a></li>
             {% endif %}
             <li class="nav-item">
                 <a class="nav-link" href="/after_sale_out/add">

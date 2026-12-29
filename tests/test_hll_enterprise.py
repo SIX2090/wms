@@ -289,7 +289,8 @@ el('syncStart').value = el('syncEnd').value = el('syncEnd').max = '2026-12-14';
 let sent=[], listener;
 const webview={postMessage:v=>sent.push(v), addEventListener:(k,f)=>{listener=f;}};
 const ctx = {
-    document:{getElementById:el},window:{chrome:{webview},wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true},
+    document:{getElementById:el},window:{chrome:{webview},wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true,
+        wmsHllConfirmExport:true},
     WMS:{api:{get:async()=>session}}, crypto:require('node:crypto'),
     sessionStorage:{getItem(){},removeItem(){}},setTimeout:()=>1,clearTimeout(){}
 };
@@ -309,6 +310,135 @@ require('node:vm').runInNewContext(code,ctx);
     assert.equal(el('hllFile').disabled,false);
 })().catch(e=>{console.error(e); process.exitCode=1;});
 """], cwd=Path(__file__).resolve().parents[1], check=True)
+
+
+def test_hll_sync_instructions(hll):
+    clients, _, _ = hll
+    panel = soup(clients('sales').get(VIEW)).select_one('#hllPanel')
+    text = panel.get_text(' ', strip=True)
+    for hint in (COMPANY, '自动返回', '导出记录', '确认新建一次导出', '归属', '自动保存', '不自动登记发货或签收'):
+        assert hint in text
+    assert not soup(clients('finance').get(VIEW)).select_one('#hllPanel')
+
+
+@pytest.mark.parametrize('case', [
+    'login', 'timeout', 'old', 'hidden', 'cancel', 'date', 'precheck', 'no_precheck',
+    'replay', 'no_download_check', 'download_denied', 'no_transfer', 'transfer', 'save_error',
+])
+def test_hll_login_and_export_controls(case):
+    """以本机消息和合成响应验证登录、导出前复查、文件回传与失败提示。"""
+    from pathlib import Path
+    import subprocess
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const mode=process.argv[1], nodes={}, el=id=>nodes[id]??={};
+const [login,logout,sync]=['login','logout','sync'].map(hll=>({dataset:{hll}}));
+const panel=el('hllPanel'), status=el('syncStatus'), state=el('loginState');
+const session={profile:'sales',scope:'123',paused:false,price:mode!=='hidden'};
+panel.dataset={profile:'sales',scope:'123',paused:'0',price:String(Number(session.price)),event:'/event',url:'/import'};
+panel.querySelectorAll=()=>[login,logout,sync];
+el('syncStart').value=el('syncEnd').value=el('syncEnd').max='2026-12-14';
+el('syncStart')._flatpickr={altInput:{}};
+el('syncEnd')._flatpickr={mobileInput:{}};
+const sent=[], events=[], files=[];
+let listen, expire, checks=0;
+const webview={postMessage:m=>sent.push(m),addEventListener:(name,fn)=>{listen=fn;}};
+const api={get:async()=>{checks++;return session;},post:async(path,data)=>{
+    if(path==='/event'){events.push(data);return;}
+    assert.equal(path,'/import');
+    files.push(data);
+    if(files.length===1) return {token:'preview',review:0,differences:[]};
+    throw {status:503,message:'保存失败'};
+}};
+el('hllPreview').close=()=>{};
+const ctx={window:{chrome:{webview},wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true,
+    wmsHllConfirmExport:mode!=='old'},document:{getElementById:el},WMS:{api},crypto:require('node:crypto'),
+    sessionStorage:{getItem(){},removeItem(){}},setTimeout:fn=>{expire=fn;return 1;},clearTimeout(){},
+    File:class {constructor(parts,name){this.name=name;this.size=parts[0].length;}},FormData:Map,atob};
+require('node:vm').runInNewContext(require('node:fs').readFileSync('app/static/js/pages/hll-enterprise.js','utf8'),ctx);
+(async()=>{
+    if(['login','timeout','hidden','old'].includes(mode)){
+        el('syncStart').value='2026-12-15';
+        assert.equal(login.disabled,false);
+        await login.onclick();
+        const id=sent[0].split(':')[3];
+        assert.equal(sent[0],'hll:login:sales:'+id+':123::');
+        assert.match(status.textContent,/自动返回/);
+        if(mode==='timeout'){
+            expire();
+            assert.doesNotMatch(status.textContent,/导出/);
+            assert.equal(events[0].code,'login_network');
+            assert.equal(events[0].start,null);
+            await listen({data:{request:id,state:'已登录',done:true,code:'success'}});
+            assert.doesNotMatch(state.textContent,/已登录/);
+            return;
+        }
+        await listen({data:{request:id,state:'已登录',message:'已核对企业身份。',done:true,code:'success'}});
+        assert.equal(state.textContent,'已登录，企业已核对');
+        assert.equal(login.textContent,'重新核验');
+        assert.match(status.textContent,/未同步/);
+        assert.match(status.textContent,mode==='login'?/同步订单/:/导入文件/);
+        assert.equal(sync.disabled,mode!=='login');
+        assert.equal(el('hllFile').disabled,false);
+        assert.equal(sent.length,1);
+        await logout.onclick();
+        const out=sent[1].split(':')[3];
+        assert.equal(sent[1],'hll:logout:sales:'+out+':123::');
+        await listen({data:{request:out,state:'未登录',done:true,code:'success'}});
+        assert.equal(state.textContent,'未登录');
+        assert.equal(login.textContent,'登录货拉拉');
+        assert.equal(files.length,0);
+        return;
+    }
+    await sync.onclick();
+    const request=sent[0].split(':')[3], challenge='a'.repeat(32);
+    const emit=data=>listen({data:{request,...data}});
+    const check={check:true,carrier:'hll'};
+    if(mode==='cancel'){
+        assert.equal(el('syncStart').disabled,true);
+        assert.equal(el('syncEnd').disabled,true);
+        assert.equal(el('syncStart')._flatpickr.altInput.disabled,true);
+        assert.equal(el('syncEnd')._flatpickr.mobileInput.disabled,true);
+        assert.match(status.textContent,/确认新建一次导出/);
+        await emit({done:true,code:'query_cancelled',message:'已取消查询'});
+        assert.equal(events[0].code,'query_cancelled');
+        assert.equal(el('syncStart').disabled,false);
+        assert.equal(el('syncEnd')._flatpickr.mobileInput.disabled,false);
+        assert.equal(sent.length,1);
+        return;
+    }
+    if(mode==='no_precheck'){
+        await emit(check);
+        assert.equal(sent.at(-1),'hll-check:'+request+':0');
+        return;
+    }
+    if(mode==='date') el('syncStart').value='2026-12-13';
+    if(mode==='precheck') session.paused=true;
+    await emit({...check,challenge});
+    const denied=['date','precheck'].includes(mode);
+    assert.equal(sent.at(-1),'hll-check:'+challenge+':'+Number(!denied));
+    if(denied) return;
+    if(mode!=='no_download_check'){
+        const second=mode==='replay'?challenge:'b'.repeat(32);
+        if(mode==='download_denied') session.scope='999';
+        await emit({...check,challenge:second});
+        assert.equal(sent.at(-1),'hll-check:'+second+':'+Number(!['replay','download_denied'].includes(mode)));
+        session.scope='123';
+    }
+    if(mode!=='no_transfer'){
+        if(mode==='transfer') session.price=false;
+        await emit(check);
+        assert.equal(sent.at(-1),'hll-check:'+request+':'+Number(mode==='save_error'));
+        if(['transfer','save_error'].includes(mode)) assert.equal(checks,4);
+    }
+    await emit({done:true,code:'success',expected:'123',file:'UEsDBA=='});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(files.length,mode==='save_error'?2:0);
+    assert.match(status.textContent,/记录/);
+    assert.match(status.textContent,/勿重复|不要重复/);
+    assert.equal(sent.filter(m=>m.startsWith('hll:sync:')).length,1);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""", case], cwd=Path(__file__).resolve().parents[1], check=True, timeout=20)
 
 
 def test_hll_two_trips_and_receipts(hll):

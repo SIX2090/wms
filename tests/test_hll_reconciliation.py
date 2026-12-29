@@ -42,7 +42,7 @@ el('syncStart').value=el('syncEnd').value=el('syncEnd').max='2026-12-15';
 const sent=[], session={profile:'sales',scope:'1',price:true,paused:false};
 let listen;
 const webview={postMessage:m=>sent.push(m),addEventListener:(type,handler)=>{listen=handler;}};
-const ctx={window:{wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true,chrome:{webview}},
+const ctx={window:{wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true,wmsHllConfirmExport:true,chrome:{webview}},
     document:{getElementById:el},WMS:{api:{get:async()=>session}},crypto:require('node:crypto'),
     sessionStorage:{getItem(){},removeItem(){}},setTimeout:()=>1,clearTimeout(){}};
 require('node:vm').runInNewContext(require('node:fs').readFileSync('app/static/js/pages/hll-enterprise.js','utf8'),ctx);
@@ -51,6 +51,10 @@ require('node:vm').runInNewContext(require('node:fs').readFileSync('app/static/j
         const before={...session};
         await sync.onclick();
         const request=sent.at(-1).split(':')[3];
+        for (const challenge of ['b'.repeat(32), 'c'.repeat(32)]) {
+            await listen({data:{request,check:true,carrier:'hll',challenge}});
+            assert.equal(sent.at(-1),'hll-check:'+challenge+':1');
+        }
         Object.assign(session,change);
         await listen({data:{request,check:true,carrier:'hll'}});
         assert.equal(sent.at(-1),'hll-check:'+request+':'+(Object.keys(change).length?'0':'1'));
@@ -124,6 +128,22 @@ def test_hll_event(hll):
         assert all('private' not in str(batch.stats) for batch in HllImport.query.all())
     body = soup(client.get(VIEW + '/history')).text
     assert all(word in body for word in ('结果未知', '已取消', '同步失败', '账号已变化', '核对导出记录'))
+
+
+def test_hll_pre_export_events(hll):
+    from models import HllImport, HllWaybill
+    c = hll[0]('sales')
+    cfg = c.get(VIEW + '/session').json['data']
+    for code, outcome in (('login_network', '登录失败'), ('workbench_error', '工作台异常'),
+                          ('query_cancelled', '已取消')):
+        r = c.post(VIEW + '/event', json=dict(profile=cfg['profile'], scope=COMPANY, code=code))
+        assert r.status_code == 200 and r.json['data']['outcome'] == outcome
+        with w.app.app_context():
+            stats = HllImport.query.order_by(HllImport.id.desc()).first().stats
+            assert stats['errors'] == int(code != 'query_cancelled')
+            assert stats['outcome'] == outcome and '结果未知' not in stats['error']
+            assert '核对导出记录' not in stats['error']
+            assert HllWaybill.query.count() == 0
 
 
 def test_hll_event_csrf(hll, monkeypatch):
@@ -262,6 +282,53 @@ def test_hll_stock_and_sales_invariant(hll):
         assert snapshot() == before
 
 
+@pytest.mark.parametrize('role', ['sales', 'warehouse', 'admin', 'finance', 'purchase'])
+def test_hll_sales_menu_after_tracking(hll, role):
+    c = hll[0](role)
+    home = soup(c.get('/'))
+    if role in ('finance', 'purchase'):
+        assert not home.select(f'.sidebar a[href="{VIEW}"]')
+        return
+    track = home.select_one(f'.sidebar .flyout-link[href="{URL}/kye/track"]')
+    assert track and track.find_parent(class_='module-menu').select_one('.module-title').get_text(strip=True) == '销售管理'
+    pairs = [(track.find_previous_sibling(), track, track.find_next_sibling())]
+    # The hidden historical warehouse menu is restricted by the outer role block.
+    legacy = home.select_one(f'.legacy-menu a[href="{URL}/kye/track"]')
+    if role == 'sales':
+        assert legacy is None and not home.select_one(f'.legacy-menu a[href="{VIEW}"]')
+    else:
+        assert legacy
+        pairs.append((legacy.parent.find_previous_sibling().find('a'), legacy,
+                      legacy.parent.find_next_sibling().find('a')))
+    for booking, item, link in pairs:
+        assert booking['href'] == URL + '/kye/booking'
+        assert booking.get_text(strip=True) == '跨越寄件'
+        assert item.get_text(strip=True) == '跨越查件'
+        assert link and link.get('href') == VIEW
+        assert link.get_text(strip=True) == '货拉拉企业运单'
+        assert not link.has_attr('data-document-create')
+    assert len(home.select(f'.sidebar a.flyout-link[href="{VIEW}"]')) == 1
+    assert soup(c.get(VIEW)).select_one('#hllPanel')
+
+
+@pytest.mark.parametrize('role', ['sales', 'warehouse', 'admin'])
+def test_hll_open_from_shipment_menu(hll, role):
+    c = hll[0](role)
+    home = soup(c.get('/'))
+    menu = home.select_one(f'.sidebar a[href="{URL}"][data-document-create]')
+    assert menu and menu['data-document-create'] == URL + '/new'
+    page = soup(c.get(menu['data-document-create']))
+    header = page.select_one('#shipmentPlatforms')
+    assert header and header.select_one('button[type=button][data-platform=hll]')
+    direct = header.select_one('a[data-wms-leave]')
+    assert direct and direct['href'] == VIEW and direct.get_text(strip=True) == '货拉拉企业运单'
+    assert soup(c.get(direct['href'])).select_one('#hllPanel')
+    assert soup(c.get(URL)).select_one(f'.page-header a[href="{VIEW}"]')
+    finance = hll[0]('finance')
+    assert soup(finance.get(URL)).select_one(f'.page-header a[href="{VIEW}"]')
+    assert not soup(finance.get(VIEW)).select_one('#hllPanel')
+
+
 def test_hll_selective_browser_responses(hll, pytestconfig):
     """在受管隔离日志中保留脱离网络的合成页面、请求和回执供离线回放。"""
     c = hll[0]('warehouse')
@@ -269,7 +336,7 @@ def test_hll_selective_browser_responses(hll, pytestconfig):
     raw = _file([_row(订单状态='运输中', 完成时间='-', 收货人信息='新路1号\\张工\\13900008888'),
                  _row(1), _row(2)])
     previews = _post(c, raw).json
-    pages = {path: c.get(path).text for path in ('/', URL, VIEW)}
+    pages = {path: c.get(path).text for path in ('/', URL, URL + '/new', VIEW)}
     result = _post(c, raw, token=previews['data']['token'], selected=_row(1)['订单号'], kept=_row()['订单号'])
     assert result.status_code == 200
     assert result.json['data']['updated'] == 1 and result.json['data']['added'] == 1
@@ -277,6 +344,7 @@ def test_hll_selective_browser_responses(hll, pytestconfig):
     if log and Path(log).parent == Path(__file__).resolve().parents[2] / 'logs':
         Path(log).with_name('hll-review.json').write_text(json.dumps(dict(
             pages=pages, preview=previews, result=result.json, final=c.get(VIEW).text,
+            session=c.get(VIEW + '/session').json,
             history=c.get(VIEW + '/history').text), ensure_ascii=False), encoding='utf-8')
         Path(log).with_name('hll-synthetic.xlsx').write_bytes(raw)
 

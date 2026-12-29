@@ -54,6 +54,7 @@
     <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}"
          data-hll-session="{{ url_for('hll_session') }}" data-hll-selection="{{ url_for('hll_selection') }}">
       <strong class="me-auto">运输信息</strong>
+      <a class="btn btn-sm btn-primary" data-wms-leave href="{{ url_for('hll_enterprise') }}">货拉拉企业运单</a>
       {% if not enterprise %}
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="hll">货拉拉选单</button>
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="kye">跨越速运选单</button>

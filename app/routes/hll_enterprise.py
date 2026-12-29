@@ -27,6 +27,9 @@ from utils import require_role
 _WRITERS = ('warehouse', 'admin', 'sales')
 _EVENTS = {
     'login_cancel': '已取消登录',
+    'login_network': '无法连接货拉拉，请检查网络和登录状态',
+    'workbench_error': '工作台通信异常，请重新打开工作台',
+    'query_cancelled': '已取消查询，未创建官网导出任务',
     'login_expired': '登录已失效，请重新登录',
     'company_mismatch': '企业身份不符，请核对登录企业',
     'query_failed': '查询失败，请核对企业和日期范围',
@@ -192,12 +195,16 @@ def _list_data(scope, price):
 
 
 def _record_issue(scope, source, form, started, reason, status=400, code=''):
-    cancelled = code in ('login_cancel', 'cancelled')
+    cancelled = code in ('login_cancel', 'query_cancelled', 'cancelled')
     outcome = '已取消' if cancelled else '同步失败'
     if code in ('export_unknown', 'network'):
         outcome = '结果未知'
     elif code == 'owner_unknown':
         outcome = '待核对'
+    elif code == 'login_network':
+        outcome = '登录失败'
+    elif code == 'workbench_error':
+        outcome = '工作台异常'
     failure = dict(total=0, added=0, updated=0, skipped=0, errors=0 if cancelled else 1, review=0,
                    start=str(form.start or '—'), end=str(form.end or '—'), outcome=outcome,
                    ms=int((monotonic()-started)*1000), error=reason)

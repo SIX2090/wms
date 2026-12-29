@@ -3,6 +3,10 @@
     'use strict';
     if (window.wmsHllTask || location.href !== 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list') return false;
     const task = window.wmsHllTask = {message:'正在查询订单', code:'query_failed'};
+    const orderPage = location.href;
+    let leftPage = false;
+    window.addEventListener('hashchange', () => { leftPage = true; }, {once:true});
+    const currentTask = () => !leftPage && location.href === orderPage && window.wmsHllTask === task;
     // Only our own fixed messages may leave the portal. A browser exception
     // can contain a private download address or a fragment of the page.
     class CheckFailed extends Error {}
@@ -83,11 +87,13 @@
         check(result.length, '未读取到订单，请核对日期、企业和列表栏目。');
         return result;
     }
-    const current = () => only(all('li.ant-pagination-item-active')).title;
-    const nextPage = () => only(all('li[title="下一页"]'));
+    // Export history may have its own pagination on top of the order list.
+    const orderControls = selector => all(selector).filter(e => !e.closest?.('[role=dialog]'));
+    const current = () => only(orderControls('li.ant-pagination-item-active')).title;
+    const nextPage = () => only(orderControls('li[title="下一页"]'));
     const isLast = next => next.classList.contains('ant-pagination-disabled');
     function orderCount() {
-        const labels = all('.ant-pagination-total-text');
+        const labels = orderControls('.ant-pagination-total-text');
         const match = labels.length === 1 && text(labels[0]).match(/共\s*([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*条/);
         const count = match && Number(match[1].replaceAll(',', ''));
         check(Number.isSafeInteger(count), '无法确认订单总数，请核对列表或使用文件导入。');
@@ -136,6 +142,24 @@
         only(all('button[aria-label="Close"]', d)).click();
         await wait(() => !dialog());
     }
+    function confirmCreation(modal, count, visible) {
+        // Leave the official history on screen. Reading the list, waiting or
+        // closing the window cannot create a task. Only the host can resume it.
+        return new Promise(resolve => {
+            task.readyCount = String(count);
+            task.historyCount = String(visible);
+            task.message = '请先核对官网导出记录';
+            let used = false;
+            task.reviewExport = () => {
+                if (used) return false;
+                used = true;
+                delete task.readyCount;
+                delete task.historyCount;
+                resolve(currentTask() && ready() && dialog() === modal);
+                return true;
+            };
+        });
+    }
     async function run() {
         button('重置').click();
         await delay(600);
@@ -148,14 +172,41 @@
         button('查询').click();
         await delay(900);
         const {ids, last, page} = await readList();
-        const unchanged = () => ready() && current() === page && orderCount() === ids.length &&
+        const unchanged = () => currentTask() && ready() && current() === page && orderCount() === ids.length &&
             isLast(nextPage()) && readPage().join(',') === last;
         const d = await history();
-        const before = new Set(records(d).map(r => r.time));
+        const prior = records(d);
+        const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state]));
+        check(unchanged());
+        check(await confirmCreation(d, ids.length, prior.length));
+        check(unchanged() && snapshot(records(d)) === snapshot(prior));
         await close(d);
+        // The user may have spent time checking the history. Re-read every page
+        // before the one permitted click, including pages no longer in view.
+        check(currentTask());
+        button('查询').click();
+        await delay(900);
+        const verified = await readList();
+        check(verified.ids.join(',') === ids.join(',') && unchanged());
+        const currentHistory = await history();
+        check(snapshot(records(currentHistory)) === snapshot(prior));
+        const before = new Set(prior.map(r => r.time));
+        await close(currentHistory);
+        // Re-reading the list can take minutes. Wait for a fresh WMS check
+        // after pagination and leave no asynchronous gap before the click.
+        await new Promise(resolve => {
+            task.canCreate = '1';
+            task.createExport = () => {
+                if (task.canCreate !== '1') return false;
+                delete task.canCreate;
+                resolve();
+                return true;
+            };
+        });
+        check(!dialog());
         check(unchanged(), '导出前企业或订单列表变化，未导出。');
         const trigger = button('导出');
-        check(trigger, '未找到可用的导出按钮，请核对权限和日期。');
+        check(trigger && currentTask(), '未找到可用的导出按钮，请核对权限和日期。');
         const since = Date.now();
         task.message = '正在生成导出文件';
         // Once the click has been attempted, never retry it on a missing reply.
@@ -167,6 +218,7 @@
             const modal = retry ? await history() : await wait(dialog);
             await delay(1100);
             await wait(ready);
+            check(currentTask());
             const fresh = records(modal).filter(r => !before.has(r.time));
             check(fresh.length <= 1, '同时出现多个导出任务，请人工核对。', 'owner_unknown');
             if (fresh.length) {
@@ -181,7 +233,7 @@
                     task.code = 'owner_unknown';
                     let used = false;
                     task.download = () => {
-                        if (used || dialog() !== modal || !ready()) return false;
+                        if (used || !currentTask() || dialog() !== modal || !ready()) return false;
                         used = true;
                         const freshNow = records(modal).filter(r => !before.has(r.time));
                         if (freshNow.length !== 1 || freshNow[0].time !== task.time ||

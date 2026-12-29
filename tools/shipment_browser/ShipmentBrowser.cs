@@ -66,6 +66,13 @@ internal sealed partial class ShipmentBrowser : Form
             try
             {
                 var core = await CreateView(this, "wms");
+                core.ProcessFailed += (sender, ev) => {
+                    if (ev.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited &&
+                        ev.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+                    if (hllCheck != null) CancelHllCheck(hllCheck.Sender);
+                    if (!IsDisposed) BeginInvoke(new Action(() => MessageBox.Show(this,
+                        "工作台页面异常退出，请重新打开工作台。若正在同步，请先核对官网导出记录，勿重复提交。")));
+                };
                 core.NavigationStarting += (sender, ev) => {
                     ev.Cancel = !SameServer(ev.Uri);
                     if (!ev.Cancel) CancelHllCheck(core);
@@ -81,7 +88,7 @@ internal sealed partial class ShipmentBrowser : Form
                     frame.Destroyed += (f, e2) => CancelHllCheck(frame);
                     frame.WebMessageReceived += (f, msg) => Receive(frame, msg, frame.PostWebMessageAsJson);
                 };
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true;");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true; window.wmsHllConfirmExport = true;");
                 core.Navigate(origin + "/login");
             }
             catch (Exception)
@@ -128,11 +135,12 @@ internal sealed partial class ShipmentBrowser : Form
         public ulong Id { get; private set; }
         public bool Ready { get; private set; }
         public bool Failed { get; private set; }
+        public bool Cancelled { get; private set; }
 
         public void Start(ulong id)
         {
             Id = id;
-            Ready = Failed = false;
+            Ready = Failed = Cancelled = false;
         }
 
         public bool Complete(ulong id, bool success, bool cancelled)
@@ -140,6 +148,7 @@ internal sealed partial class ShipmentBrowser : Form
             if (id != Id) return false;
             Ready = success;
             Failed = !success && !cancelled;
+            Cancelled = !success && cancelled;
             return true;
         }
 
@@ -158,6 +167,7 @@ internal sealed partial class ShipmentBrowser : Form
         internal Stopwatch Clock;
         internal TaskCompletionSource<bool> Answer;
         internal bool Cancelled;
+        internal Action Interrupt;
     }
 
     private HllCheck hllCheck;
@@ -168,20 +178,32 @@ internal sealed partial class ShipmentBrowser : Form
         if (check == null || !ReferenceEquals(check.Sender, sender)) return;
         check.Cancelled = true;
         if (check.Answer != null) check.Answer.TrySetResult(false);
+        if (check.Interrupt != null) check.Interrupt();
     }
 
-    private async Task<string> CheckHllReply(string request, Action<string> reply)
+    private async Task<string> CheckHllReply(string request, Action<string> reply, bool preflight = false)
     {
         var check = hllCheck;
         if (check == null || check.Cancelled || check.Answer != null) return "account_changed";
-        check.Request = request;
+        // Creation and download each need a fresh response. Neither authorizes
+        // transfer to WMS, which keeps the original request-based protocol.
+        string challenge = request;
+        if (preflight)
+            do { challenge = Guid.NewGuid().ToString("N"); } while (challenge == request || challenge == check.Request);
+        check.Request = challenge;
         check.Answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         check.Clock = Stopwatch.StartNew();
-        reply(new JavaScriptSerializer().Serialize(new {request, check=true, carrier="hll"}));
-        var first = await Task.WhenAny(check.Answer.Task, Task.Delay(15000));
-        if (check.Cancelled) return "account_changed";
-        if (first != check.Answer.Task || check.Clock.ElapsedMilliseconds >= 15000) return "network";
-        return check.Answer.Task.Result ? null : "account_changed";
+        try
+        {
+            var serializer = new JavaScriptSerializer();
+            if (preflight) reply(serializer.Serialize(new {request, check=true, carrier="hll", challenge=check.Request}));
+            else reply(serializer.Serialize(new {request, check=true, carrier="hll"}));
+            var first = await Task.WhenAny(check.Answer.Task, Task.Delay(15000));
+            if (check.Cancelled) return "account_changed";
+            if (first != check.Answer.Task || check.Clock.ElapsedMilliseconds >= 15000) return "network";
+            return check.Answer.Task.Result ? null : "account_changed";
+        }
+        finally { check.Answer = null; }
     }
 
     private static string HllCheckMessage(string code)
@@ -306,7 +328,7 @@ internal sealed partial class ShipmentBrowser : Form
                             ev.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)) return;
                         pick.Enabled = navigation.Ready && Portal(core.Source);
                         tip.Text = ev.IsSuccess ? "打开订单详情，或选中一张订单行的文字，再点「选取当前订单」。"
-                            : "页面未能加载，请检查网络后刷新。";
+                            : navigation.Cancelled ? "页面加载已取消，请刷新或返回。" : "页面未能加载，请检查网络后刷新。";
                     };
                     back.Click += (sender, ev) => { if (core.CanGoBack) core.GoBack(); };
                     reload.Click += (sender, ev) => core.Reload();

@@ -55,12 +55,12 @@ internal sealed partial class ShipmentBrowser
             try { await ShowHll(match, reply); }
             catch (Exception)
             {
-                const string message = "工作台连接中断，请先核对官方导出记录，勿重复提交。";
+                bool sync = match.Groups[1].Value == "sync";
+                string message = sync ? "工作台连接中断，请先核对官方导出记录，勿重复提交。" : "工作台连接中断，请重新核对登录状态。";
                 try
                 {
                     reply(new JavaScriptSerializer().Serialize(new {request=match.Groups[3].Value,
-                        state="无法确认登录状态", message, code=match.Groups[1].Value == "sync" ?
-                        "export_unknown" : "network", done=true}));
+                        state="无法确认登录状态", message, code=sync ? "export_unknown" : "workbench_error", done=true}));
                 }
                 catch (Exception) { MessageBox.Show(this, message); }
             }
@@ -82,8 +82,14 @@ internal sealed partial class ShipmentBrowser
             reply(json.Serialize(new {request, message="请核对同步起止日期。", code="query_failed", done=true}));
             return;
         }
-        string state = "无法确认登录状态", message = "已取消，未导入。", file = null, expected = null;
+        string state = "无法确认登录状态", message = "已取消操作。", file = null, expected = null;
         string code = mode == "logout" ? "cancelled" : "login_cancel";
+        if (mode == "sync")
+        {
+            code = "query_cancelled";
+            message = "已取消查询，工作台未创建导出任务。";
+        }
+        var owner = hllCheck;
         if (activeScope != scope) { ClosePortals(); activeScope = scope; }
         Form old;
         if (portals.TryGetValue("hll", out old)) { old.Dispose(); portals.Remove("hll"); }
@@ -91,25 +97,41 @@ internal sealed partial class ShipmentBrowser
         using (var dialog = new Form { Text = "货拉拉企业运单", WindowState = FormWindowState.Maximized })
         {
             var token = cancel.Token;
-            bool started = false, downloading = false, closing = false, atLogin = false;
+            bool started = false, attempted = false, downloading = false, closing = false, atLogin = false;
+            bool pageLost = false, viewFailed = false, reviewing = false;
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
-            var tip = new Label { AutoSize = true, Text = "正在检查登录状态…" };
+            string loginHint = mode == "login" ? "核验成功后自动返回工作台。" : "";
+            var tip = new Label { AutoSize = true, Text = "正在检查登录状态…" + loginHint };
             var stop = new Button { Text = "取消", AutoSize = true };
             var resume = new Button { Text = "登录后继续", AutoSize = true, Enabled = false };
+            var create = new Button { Text = "确认新建一次导出", AutoSize = true, Visible = false };
             var confirm = new Button { Text = "确认本次任务并下载", AutoSize = true, Visible = false };
-            bar.Controls.AddRange(new Control[] {stop, resume, confirm, tip});
+            bar.Controls.AddRange(new Control[] {stop, resume, create, confirm, tip});
             dialog.Controls.Add(bar);
             stop.Click += (s,e) => dialog.Close();
-            dialog.FormClosing += (s,e) => { closing = true; cancel.Cancel(); };
+            dialog.FormClosing += (s,e) => {
+                closing = true;
+                if (owner.Answer != null) owner.Answer.TrySetResult(false);
+                cancel.Cancel();
+            };
             dialog.Shown += async (s,e) => {
                 try
                 {
+                    if (owner.Cancelled) throw new OperationCanceledException();
                     var core = await CreateView(dialog, "hll-" + scope);
                     token.ThrowIfCancellationRequested();
                     core.Settings.IsWebMessageEnabled = false;
+                    core.ProcessFailed += (sender, ev) => {
+                        if (closing || (ev.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited &&
+                            ev.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+                        viewFailed = true;
+                        if (owner.Answer != null) owner.Answer.TrySetResult(false);
+                        cancel.Cancel();
+                    };
                     if (mode == "logout")
                     {
                         await core.Profile.ClearBrowsingDataAsync();
+                        token.ThrowIfCancellationRequested();
                         state = "未登录";
                         code = "success";
                         message = "已清除当前账号货拉拉工作台的本机登录资料。";
@@ -117,30 +139,50 @@ internal sealed partial class ShipmentBrowser
                     }
                     string download = null;
                     bool armed = false;
+                    ulong taskPage = 0;
                     var navigation = new PortalNavigation();
+                    Func<bool> currentTask = () => started && !closing && !owner.Cancelled &&
+                        !pageLost && !token.IsCancellationRequested && navigation.IsCurrent(taskPage) && core.Source == OrderPage;
+                    Action invalidate = () => {
+                        if (!started || closing || pageLost) return;
+                        pageLost = true;
+                        armed = false;
+                        download = null;
+                        if (owner.Answer != null) owner.Answer.TrySetResult(false);
+                        cancel.Cancel();
+                    };
+                    Action<string> captureDownload = url => {
+                        if (!armed || !currentTask() || !ExportFile(url)) return;
+                        armed = false;
+                        download = url;
+                    };
+                    core.SourceChanged += (sender, ev) => {
+                        if (core.Source != OrderPage) invalidate();
+                    };
                     core.NavigationCompleted += (sender, ev) => {
                         navigation.Complete(ev.NavigationId, ev.IsSuccess,
                             ev.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled);
                     };
                     core.NewWindowRequested += (sender, ev) => {
                         ev.Handled = true;
-                        if (armed && ExportFile(ev.Uri)) { download = ev.Uri; armed = false; }
+                        if (ExportFile(ev.Uri)) captureDownload(ev.Uri);
                         else if (!started && Portal(ev.Uri)) core.Navigate(ev.Uri);
                     };
                     core.NavigationStarting += (sender, ev) => {
                         if (ExportFile(ev.Uri))
                         {
-                            if (armed) { download = ev.Uri; armed = false; }
+                            captureDownload(ev.Uri);
                             ev.Cancel = true;
                         }
                         else if (!Portal(ev.Uri)) ev.Cancel = true;
-                        else navigation.Start(ev.NavigationId);
+                        else
+                        {
+                            navigation.Start(ev.NavigationId);
+                            invalidate();
+                        }
                     };
                     core.DownloadStarting += (sender, ev) => {
-                        if (armed && ExportFile(ev.DownloadOperation.Uri)) {
-                            download = ev.DownloadOperation.Uri;
-                            armed = false;
-                        }
+                        captureDownload(ev.DownloadOperation.Uri);
                         ev.Cancel = true;
                     };
                     resume.Click += (sender, ev) => { if (!started) core.Navigate(OrderPage); };
@@ -150,6 +192,12 @@ internal sealed partial class ShipmentBrowser
                     {
                         await Task.Delay(500, token);
                         if (navigation.Failed) throw new HttpRequestException();
+                        if (navigation.Cancelled)
+                        {
+                            state = "无法确认登录状态";
+                            message = "页面加载已取消，请重新核验。";
+                            return;
+                        }
                         if (!navigation.Ready) continue;
                         ulong pageId = navigation.Id;
                         string current = core.Source;
@@ -159,7 +207,8 @@ internal sealed partial class ShipmentBrowser
                             @"(() => {
                                 if (window.wmsHllTask) {
                                     const t = window.wmsHllTask;
-                                    return {code:t.code, error:t.error, expected:t.expected, time:t.time};
+                                    return {code:t.code, error:t.error, expected:t.expected, time:t.time,
+                                        readyCount:t.readyCount, historyCount:t.historyCount, canCreate:t.canCreate};
                                 }
                                 if (!document.querySelector('#useCarTimeRange')) return null;
                                 const rows = [...document.querySelectorAll('tr.ant-table-row')].filter(r => r.getClientRects().length);
@@ -177,18 +226,27 @@ internal sealed partial class ShipmentBrowser
                         {
                             bool login = await core.ExecuteScriptAsync(
                                 "!!document.querySelector('input[type=password],input[autocomplete=one-time-code]')") == "true";
+                            token.ThrowIfCancellationRequested();
                             if (!navigation.IsCurrent(pageId) || current != core.Source) continue;
                             if (started)
                             {
                                 state = login ? "登录已失效" : "无法确认登录状态";
-                                code = "export_unknown";
-                                message = "页面已切换，请重新核对登录及官方导出记录，勿重复提交。";
+                                if (attempted)
+                                {
+                                    code = "export_unknown";
+                                    message = "页面已切换，请重新核对登录及官方导出记录，勿重复提交。";
+                                }
+                                else
+                                {
+                                    code = login ? "login_expired" : "query_failed";
+                                    message = "页面已切换，工作台未创建导出任务，请重新核验。";
+                                }
                                 return;
                             }
                             atLogin = login;
                             resume.Enabled = true;
                             state = "正在检查登录";
-                            tip.Text = "请本人登录并完成验证，返回同城货运发货单列表，或点「登录后继续」。";
+                            tip.Text = "请本人登录并完成验证，返回同城货运发货单列表，或点「登录后继续」。" + loginHint;
                         }
                         else if (!started)
                         {
@@ -196,6 +254,11 @@ internal sealed partial class ShipmentBrowser
                             if (!data.ContainsKey("company") || String.IsNullOrEmpty(data["company"]))
                             {
                                 tip.Text = "需至少一笔可见发货单核对企业 ID，请选择有数据的日期，或改用手动导入。";
+                                if (tip.Text != last)
+                                {
+                                    last = tip.Text;
+                                    reply(json.Serialize(new {request, state, message=last, done=false}));
+                                }
                                 continue;
                             }
                             if (data["company"] != company)
@@ -206,18 +269,16 @@ internal sealed partial class ShipmentBrowser
                                 return;
                             }
                             state = "已登录";
-                            if (mode == "login") { code = "success"; message = "已核对企业身份。"; return; }
-                            resume.Enabled = false;
+                            if (mode == "login") { code = "success"; message = "企业已核对，已返回工作台，未同步订单。"; return; }
+                            resume.Visible = false;
+                            taskPage = pageId;
                             started = true;
-                            // Closing the dialog can race with the actual click on the portal.
-                            // Without a terminal response assume the export might have been sent.
-                            code = "export_unknown";
-                            message = "操作已中断，导出结果未知。请先核对官方导出记录，勿重复提交。";
                             string script;
                             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("hll-export.js"))
                             using (var reader = new StreamReader(stream)) script = reader.ReadToEnd();
                             var result = await core.ExecuteScriptAsync(script.Trim() + "(" + json.Serialize(company) +
                                 "," + json.Serialize(start) + "," + json.Serialize(end) + ")");
+                            if (!currentTask()) throw new OperationCanceledException();
                             if (result != "true") throw new InvalidOperationException();
                             tip.Text = "正在查询订单，请勿切换页面。";
                         }
@@ -248,8 +309,58 @@ internal sealed partial class ShipmentBrowser
                                 code = stage;
                                 return;
                             }
-                            tip.Text = stage == "query_failed" ? "正在查询订单，请勿切换页面。" : "正在等待导出结果。";
-                            if (data.ContainsKey("expected"))
+                            if (!reviewing && !attempted && data.ContainsKey("readyCount"))
+                            {
+                                int count, history;
+                                if (!int.TryParse(data["readyCount"], NumberStyles.None, CultureInfo.InvariantCulture, out count) ||
+                                    count < 1 || count > 10000 ||
+                                    !int.TryParse(data["historyCount"], NumberStyles.None, CultureInfo.InvariantCulture, out history) ||
+                                    data["readyCount"] != count.ToString(CultureInfo.InvariantCulture) ||
+                                    data["historyCount"] != history.ToString(CultureInfo.InvariantCulture))
+                                    throw new InvalidDataException();
+                                bool createApproved = false;
+                                create.Click += (sender, ev) => { createApproved = true; create.Enabled = false; };
+                                create.Visible = true;
+                                tip.Text = "企业 ID " + company + " · " + start + " 至 " + end + " · 共 " + count +
+                                    " 单。工作台尚未创建导出。\n已检查官网可见导出记录 " + history +
+                                    " 条。已有任务或无法确认时请取消。";
+                                reply(json.Serialize(new {request, state, done=false, readyCount=data["readyCount"],
+                                    historyCount=data["historyCount"], message="先核对官网导出记录，已有任务请取消。工作台尚未创建导出。"}));
+                                while (!createApproved)
+                                {
+                                    await Task.Delay(200, token);
+                                    if (!currentTask()) throw new OperationCanceledException();
+                                }
+                                create.Visible = false;
+                                reviewing = true;
+                                tip.Text = "正在复核所有订单和导出记录，尚未创建任务。";
+                                var review = await core.ExecuteScriptAsync("window.wmsHllTask.reviewExport()");
+                                if (!currentTask()) throw new OperationCanceledException();
+                                if (review != "true") throw new InvalidOperationException();
+                                continue;
+                            }
+                            if (reviewing && !attempted && data.ContainsKey("canCreate") && data["canCreate"] == "1")
+                            {
+                                var denied = await CheckHllReply(request, reply, true);
+                                if (!currentTask()) throw new OperationCanceledException();
+                                if (denied != null)
+                                {
+                                    code = denied == "network" ? "query_failed" : denied;
+                                    state = "无法确认登录状态";
+                                    message = "账号、企业或权限复查未通过，工作台未创建导出任务。";
+                                    return;
+                                }
+                                // Once invoked, only a definite portal response can rule out an export.
+                                attempted = true;
+                                code = "export_unknown";
+                                message = "导出结果未知，请先核对官方导出记录，勿重复提交。";
+                                var created = await core.ExecuteScriptAsync("window.wmsHllTask.createExport()");
+                                if (!currentTask()) throw new OperationCanceledException();
+                                if (created != "true") return;
+                            }
+                            if (!reviewing || attempted)
+                                tip.Text = attempted ? "正在等待导出结果。" : "正在查询订单，请勿切换页面。";
+                            if (attempted && data.ContainsKey("expected"))
                             {
                                 code = "owner_unknown";
                                 message = "未确认本次导出归属，请人工核对官方记录后导入。";
@@ -268,27 +379,45 @@ internal sealed partial class ShipmentBrowser
                                 while (!approved)
                                 {
                                     await Task.Delay(200, token);
-                                    if (!navigation.IsCurrent(pageId) || core.Source != OrderPage) { state = "无法确认登录状态"; return; }
+                                    if (!currentTask()) throw new OperationCanceledException();
                                 }
                                 token.ThrowIfCancellationRequested();
+                                var denied = await CheckHllReply(request, reply, true);
+                                if (!currentTask()) throw new OperationCanceledException();
+                                if (denied != null)
+                                {
+                                    code = denied == "network" ? "owner_unknown" : denied;
+                                    state = "无法确认登录状态";
+                                    message = "权限复查未通过，未下载文件。请核对官方导出记录，勿重复提交。";
+                                    return;
+                                }
                                 if (!navigation.IsCurrent(pageId)) throw new InvalidOperationException();
                                 if (core.Source != OrderPage) throw new InvalidOperationException();
                                 tip.Text = "正在下载";
                                 reply(json.Serialize(new {request, state, message=tip.Text, done=false}));
                                 armed = true;
-                                if (await core.ExecuteScriptAsync("window.wmsHllTask.download()") != "true") return;
+                                var accepted = await core.ExecuteScriptAsync("window.wmsHllTask.download()");
+                                if (!currentTask()) throw new OperationCanceledException();
+                                if (accepted != "true") return;
                                 downloading = true;
                                 code = "cancelled";
                                 message = "下载已取消，请核对官方记录，使用已有导出文件。";
-                                for (int n=0; download == null && n<80; n++) await Task.Delay(200, token);
+                                for (int n=0; download == null && n<80; n++)
+                                {
+                                    await Task.Delay(200, token);
+                                    if (!currentTask()) throw new OperationCanceledException();
+                                }
+                                armed = false;
                                 if (download == null)
                                 {
                                     code = "download_timeout";
                                     message = "未在规定时间内取得下载，请从官方导出记录核对文件。";
                                     return;
                                 }
-                                file = await ReadExport(download, token);
-                                token.ThrowIfCancellationRequested();
+                                if (!currentTask()) throw new OperationCanceledException();
+                                var payload = await ReadExport(download, token);
+                                if (!currentTask()) throw new OperationCanceledException();
+                                file = payload;
                                 code = "success";
                                 message = "正在核对下载的订单。";
                                 return;
@@ -301,38 +430,57 @@ internal sealed partial class ShipmentBrowser
                         }
                     }
                 }
-                catch (OperationCanceledException)
+                catch (Exception ex)
                 {
                     if (closing) return;
-                    if (downloading)
+                    bool timeout = ex is OperationCanceledException;
+                    if (viewFailed)
+                    {
+                        state = "无法确认登录状态";
+                        code = attempted ? "export_unknown" : "workbench_error";
+                        message = "货拉拉窗口异常退出。" + (attempted ?
+                            "请先核对官网导出记录，勿重复提交。" : "请重新打开工作台核验登录状态。");
+                    }
+                    else if (owner.Cancelled || pageLost)
+                    {
+                        state = "无法确认登录状态";
+                        if (!attempted)
+                        {
+                            code = owner.Cancelled ? "account_changed" : "query_failed";
+                            message = mode == "sync" ? "页面已切换，工作台未创建导出任务。" : "页面已切换，请重新核验登录状态。";
+                        }
+                        else if (code != "export_unknown")
+                        {
+                            code = owner.Cancelled ? "account_changed" : "owner_unknown";
+                            message = "页面已切换，未回传文件。请核对官方记录，勿重复提交。";
+                        }
+                    }
+                    else if (downloading && timeout)
                     {
                         code = "download_timeout";
                         message = "下载超时，请从官方导出记录核对文件，勿重复提交。";
                     }
-                    else if (!started)
-                    {
-                        code = atLogin ? "login_expired" : "network";
-                        message = "工作台响应超时，请重新核对登录状态。";
-                    }
-                }
-                catch (Exception ex)
-                {
-                    if (closing) return;
-                    if (downloading)
+                    else if (downloading)
                     {
                         code = ex is InvalidDataException ? "file_invalid" : "download_failed";
                         message = "下载失败或文件不完整，请从官方导出记录重新下载并导入。";
                     }
-                    else if (!started)
+                    else if (!attempted)
                     {
-                        code = "network";
-                        state = "无法确认登录状态";
-                        message = "无法加载平台，请检查网络和 WebView2 后重试。";
+                        state = timeout && atLogin ? "登录已失效" : "无法确认登录状态";
+                        code = timeout && atLogin ? "login_expired" : mode == "logout" ? "workbench_error" :
+                            mode == "sync" ? "query_failed" : ex is HttpRequestException ? "login_network" : "workbench_error";
+                        message = timeout ? "工作台响应超时，请重新核验登录状态。" : ex is HttpRequestException ?
+                            "无法加载平台，请检查网络后重试。" : "工作台未完成操作，请检查 WebView2 后重试。";
+                        if (mode == "sync") message += "工作台未创建导出任务。";
                     }
+                    else state = "无法确认登录状态";
                 }
                 finally { if (!closing && !dialog.IsDisposed && dialog.Visible) dialog.Close(); }
             };
-            dialog.ShowDialog(this);
+            owner.Interrupt = cancel.Cancel;
+            try { dialog.ShowDialog(this); }
+            finally { owner.Interrupt = null; }
         }
         if (state == "正在检查登录") state = "无法确认登录状态";
         if (file != null)

@@ -17,16 +17,21 @@
          data-price="{{ 1 if price else 0 }}" data-paused="{{ 1 if paused else 0 }}">
   <div class="d-flex flex-wrap align-items-center gap-2">
     <span id="loginState" role="status">当前客户端不支持自动同步</span>
-    <button type="button" data-hll="login" class="btn btn-outline-primary btn-sm" disabled>登录货拉拉</button>
+    <button type="button" data-hll="login" aria-describedby="hllLoginHelp" class="btn btn-outline-primary btn-sm" disabled>登录货拉拉</button>
     <button type="button" data-hll="logout" class="btn btn-outline-secondary btn-sm" disabled>退出登录</button>
     <label>同步用车日期 <input class="form-control form-control-sm w-auto d-inline" type="date" id="syncStart" value="{{ start }}" max="{{ today }}"></label>
     至 <input class="form-control form-control-sm w-auto" type="date" id="syncEnd" aria-label="同步结束日期" value="{{ today }}" max="{{ today }}">
-    <button type="button" data-hll="sync" class="btn btn-primary btn-sm" disabled>同步订单</button>
+    <button type="button" data-hll="sync" aria-describedby="hllSyncHelp" class="btn btn-primary btn-sm" disabled>同步订单</button>
     <label class="btn btn-outline-primary btn-sm mb-0" id="hllDrop">导入文件 · 可拖入 XLSX
       <input type="file" class="visually-hidden" id="hllFile" accept=".xlsx">
     </label>
   </div>
-  <div class="text-muted small mt-2">企业 ID {{ scope }} · 按用车时间导入同城发货单。可调整日期补查未完订单。同步不自动登记发货或签收。</div>
+  <div id="hllLoginHelp" class="text-muted small mt-2">企业 ID {{ scope }} · 登录时请在官网完成验证。核对企业后窗口会自动返回，登录不会同步订单。</div>
+  <div id="hllSyncHelp" class="small mt-1">
+    「同步订单」先按用车日期查询同城发货单，显示官网导出记录。已有文件请直接导入。
+    只有在工作台点击「确认新建一次导出」才会创建任务。请再核对任务归属后确认下载。
+    无冲突时自动保存到企业运单，有差异时请核对。同步不自动登记发货或签收。
+  </div>
   <div id="syncStatus" class="mt-1" role="status"></div>
   <dialog id="hllPreview" class="rounded border shadow p-3" style="width:min(960px,96vw);max-height:92vh">
     <h3 class="h5">核对导入内容</h3><p id="hllSummary"></p>
