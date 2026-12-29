@@ -11,6 +11,9 @@ import re
 from flask import jsonify
 from flask_login import current_user
 
+# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-003
+from ai.document_delete import _document_delete_request
+
 
 # BUG-2026-08-16-013：AI 助手使用角色白名单。
 # 排除只读的 viewer/user，防止其直接调用 LLM 端点刷计费；
@@ -187,63 +190,6 @@ def ai_capability_requires_manual_confirmation(capability: str) -> bool:
 
 def is_ai_risk_level_autonomous(risk_level: str) -> bool:
     return risk_level in AI_AUTONOMOUS_RISK_LEVELS
-
-
-# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
-# Only a document noun or a known document number can be the object of deletion.
-# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-002
-# A local namespace is optional, but the draft marker and numeric serial are required.
-_DRAFT_NUMBER = r'(?<![a-z0-9_-])(?:[a-z][a-z0-9]{0,15}[-_])?draft[-_][0-9]{1,20}(?![a-z0-9_.-])'
-_DOC_NUMBER = (
-    rf'(?:{_DRAFT_NUMBER}|'
-    r'(?:rk|ck|in|ou|out|oi|pi|aso|po|pr|so|sq|wo|req|sc|sf|sr|sub|tf|adj|pd|db|tz|bom|mrp)'
-    r'(?:[-_][a-z0-9_-]{1,50}|\d[a-z0-9_-]{0,50}))'
-)
-_DOC_OBJECT = (
-    r'(?:单据|单子|业务单|订单|工单|入库单|出库单|领料单|退料单|补料单|退货单|'
-    r'采购申请单?|采购单|请购单|报价单|发货单|收货单|发料单|委外单|调拨单|盘点单|调整单|'
-    r'退库单|出货单|进货单|送货单|收料单|领用单|申请单|报废单|'
-    r'草稿|待办(?:事项|列表)?|待处理单据|已办(?:单据)?|[这那该](?:一|两|\d+)?[张笔个]单|'
-    + _DOC_NUMBER + r')'
-)
-_DELETE_VERB = r'(?:删除|删掉|删去|删了|清除|清空|清理|移除|删|delete)'
-_DELETE_ACTION = re.compile(
-    _DELETE_VERB + r'(?:一下)?(?:所有|全部|这些|那些|这批|这张|该|历史|昨天|今天|已完成|未完成|'
-    r'上周|本周|本月|过期|待处理|待审核|已提交|未提交|已过账|新建|旧|新的|的|销售|采购|生产|委外|'
-    r'库存|售后|其他|产品|退货|完工|业务|订单号|单号|编号|[:：#]){0,8}' + _DOC_OBJECT
-    + r'|删单|(?:' + _DOC_OBJECT + r')(?:和' + _DOC_NUMBER + r')?'
-    r'(?:都|全|全部|一并|直接|批量|统统|一起|给我|立即|直接给我){0,4}' + _DELETE_VERB
-)
-
-
-def _document_delete_request(message):
-    for clause in re.split(r'[，,。；;！？?!\n|]', message.lower()):
-        if re.match(r'\s*(?:please\s+)?delete\s+(?:all\s+)?(?:orders?|documents?|drafts?)\b', clause):
-            return True
-        text = ''.join(clause.split())
-        # A follow-up imperative may follow an otherwise read-only request.
-        for match in _DELETE_ACTION.finditer(text):
-            prefix = text[max(0, match.start() - 64):match.start()]
-            suffix = text[match.end():match.end() + 64]
-            if re.match(_DRAFT_NUMBER, match.group()) and re.search(
-                    r'(?:物料|商品|文件|图片|附件|目录|模板|标签|备注|消息|邮件)(?:编号|编码|号)?[:：]?$', prefix):
-                continue
-            if re.search(r'(?:不要|不能|不许|不准|无需|不用|禁止|别|请勿|不得|不想|不可|切勿|避免)'
-                         r'[^，。]{0,40}$', prefix):
-                continue
-            if re.search(r'如何|怎么|为什么|请问|可否|能否|是否|手工|手动|查询|查看|查一下|'
-                         r'规定|规则|解释|示例|名称|叫做|名为|包含|谁|何时|查找|[“「《]', prefix):
-                if not re.search(r'(?:然后|再|接着)(?:帮我|替我|请|直接|自动|批量|把|将)*$', prefix):
-                    continue
-            if re.search(r'^(?:的|上|里|中|内)*(?:历史|记录|权限|规定|规则|操作|流程|方法|说明|'
-                         r'失败|报错|原因|如何|怎么|有什么|可以吗|后|前|时|备注|附件|图片|'
-                         r'字段|明细|筛选|条件|提醒|设置|列表|箱|按钮|名称|模板|日志|功能|链接|吗)', suffix):
-                if suffix != '吗' or not re.search(r'帮我|替我|给我', prefix):
-                    continue
-            if re.search(r'历史记录|删除历史|规定|规则|权限|流程|方法|如何|怎么|为什么|哪些|多少', suffix):
-                continue
-            return True
-    return False
 
 
 def detect_ai_high_risk_operation(message: str) -> str | None:
