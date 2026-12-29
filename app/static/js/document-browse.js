@@ -695,7 +695,10 @@
             !params.has('source_sales_order_id') && !params.has('order_id') &&
             Array.from(warehouse.options).some(item => item.value === preferred && !item.disabled)) {
             warehouse.value = preferred;
-            warehouse.dispatchEvent(new Event('change', {bubbles:true}));
+            // Keep warehouse-dependent controls in sync without recording a user edit.
+            warehouse.dispatchEvent(new CustomEvent('change', {
+                bubbles:true, detail:{wmsWarehousePreset:true}
+            }));
         }
         const listen = window.WmsSheet?.listen || ((el,...args) => el.addEventListener(...args));
         takeBaseline();

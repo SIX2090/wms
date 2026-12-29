@@ -13,6 +13,7 @@ from flask_login import current_user, login_required
 
 from ai.legacy import report_prices_visible
 from ai.policies import require_ai_role
+from ai.reply_cards import _ai_high_risk_denied_response
 from ai.providers import (
     OpenAICompatibleConfig,
     UnsafeLLMRedirect,
@@ -306,6 +307,11 @@ def v2_llm_chat():
     if not message:
         return jsonify({'status': 'error', 'msg': 'message is required'}), 400
 
+    # AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
+    denied = _ai_high_risk_denied_response(message, only='delete')
+    if denied is not None:
+        return jsonify(status='error', msg=denied.get_json()['reply']), 403
+
     config = _get_llm_config()
     if not config.configured:
         return jsonify({'status': 'error', 'msg': 'LLM not configured'}), 503
@@ -330,6 +336,11 @@ def v2_llm_intent():
     message = payload.get('message', '').strip()
     if not message:
         return jsonify({'status': 'error', 'msg': 'message is required'}), 400
+
+    # AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
+    denied = _ai_high_risk_denied_response(message, only='delete')
+    if denied is not None:
+        return jsonify(status='error', msg=denied.get_json()['reply']), 403
 
     config = _get_llm_config()
     if not config.configured:

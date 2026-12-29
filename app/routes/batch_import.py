@@ -23,7 +23,7 @@ from flask_login import login_required
 
 from db import db
 from services.import_headers import EXPIRY_LABELS, is_document_date_header, parse_import_date
-from services.import_rows import DocumentImportRow, _inventory_import_dates
+from services.import_rows import DocumentImportRow, _inventory_import_dates, inbound_date_columns
 from utils import require_role, validate_excel_extension, validate_excel_size, round_to_2_decimals
 from utils import round_money_product
 
@@ -608,6 +608,10 @@ def register_batch_import_routes(app):
             ).strip().lower() in ('1', 'true', 'yes', 'on')
             data_rows = list(ws.iter_rows(min_row=2, values_only=True))
             dates, date_errors = _inventory_import_dates(data_rows, col_map, '入库日期')
+            if expected_type == '采购入库':
+                problem = inbound_date_columns(header_row, data_rows, col_map, dates, date_errors)
+                if problem:
+                    return api_error(problem)
             precheck_rows = []
             existing_order_nos = set()
             row_order_nos = {
@@ -688,7 +692,7 @@ def register_batch_import_routes(app):
                     skip_details.append(date_errors[row_idx])
                     continue
                 expiry_raw = row[col_map['expiry_date']] if 'expiry_date' in col_map and col_map['expiry_date'] < len(row) else None
-                _, expiry_error = _parse_item_expiry_date(expiry_raw)
+                expiry_date, expiry_error = _parse_item_expiry_date(expiry_raw)
                 normalized_batch_no, batch_error = resolve_document_batch_no(get_val('batch_no'))
                 row_kind = current_order.business_type if current_order and current_order.order_no == order_no else (get_val('business_type') or default_type)
                 row_customer_supplied = get_val('customer_supplied').lower() in ('是', 'yes', 'y', 'true', '1')
@@ -890,23 +894,6 @@ def register_batch_import_routes(app):
                         user_contract_no=line_contract,
                         user_project_name=get_val('project_name'),
                     )
-                    # P0 批次/有效期捕获：与 Web 录入共用同一解析器，保证
-                    # 「Excel 导入」与「页面粘贴」两种口径完全一致。
-                    # P0 批次/有效期捕获：Excel 单元格取原始值（openpyxl 可能给
-                    # datetime/date 对象），文本写法再走统一解析器。
-                    batch_no = normalized_batch_no
-                    if batch_no and len(batch_no) > 50:
-                        skip += 1
-                        skip_details.append(f'第{row_idx}行：批次号超过50个字符')
-                        continue
-                    expiry_raw = None
-                    if 'expiry_date' in col_map and col_map['expiry_date'] < len(row):
-                        expiry_raw = row[col_map['expiry_date']]
-                    expiry_date, expiry_err = _parse_item_expiry_date(expiry_raw)
-                    if expiry_err:
-                        skip += 1
-                        skip_details.append(f'第{row_idx}行：{expiry_err}')
-                        continue
                     item = InOrderItem(
                         in_order_id=current_order.id,
                         material_id=material.id if material else None,
@@ -914,7 +901,7 @@ def register_batch_import_routes(app):
                         price=prc,
                         amount=amt,
                         is_customer_supplied=customer_supplied,
-                        batch_no=batch_no,
+                        batch_no=normalized_batch_no,
                         expiry_date=expiry_date,
                         contract_id=_c_id,
                         contract_no=_c_no,
@@ -929,6 +916,9 @@ def register_batch_import_routes(app):
                 count += 1
             elif current_order:
                 db.session.delete(current_order)
+            if expected_type == '采购入库' and skip:
+                db.session.rollback()
+                return api_error('采购入库整批未导入，' + '；'.join(skip_details[:20]))
             try:
                 db.session.commit()
             except Exception as e:

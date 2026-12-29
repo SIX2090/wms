@@ -5,6 +5,7 @@ from flask import Response, current_app as app, jsonify, request, stream_with_co
 from flask_login import current_user
 
 from ai.assistant_actions import AssistantActions
+from ai.documents.attachments import _ai_normalize_file_attachments
 from ai.history import _ai_question_history
 from ai.inventory_intents import _ai_is_inventory_discrepancy_question
 from ai.message_routing import _ai_strip_general_chat_marker
@@ -12,6 +13,7 @@ from ai.model_errors import public_failure as _ai_llm_error_message
 from ai.model_requests import _ai_chat_effort
 from ai.model_settings import ModelGateway
 from ai.model_usage import _ai_note_usage
+from ai.policies import detect_ai_high_risk_operation
 from ai.prompts import get_prompt_spec
 from ai.streaming import (
     _ai_stream_messages, _stream_model_tokens, _stream_request_body, sse_event, stream_response_payload,
@@ -46,12 +48,22 @@ def _bind_chat_stream(tools: AssistantActions, gateway: ModelGateway, *,
         page_title = (payload.get('page_title') or '').strip()
         user_id = current_user.id if current_user.is_authenticated else 0
 
-        if not message:
+        if not message and not payload.get('files'):
             return jsonify({'status': 'error', 'msg': '请输入要查询或处理的内容'}), 400
 
         if not _ai_global_enabled():
             return jsonify({'status': 'error', 'msg': 'AI功能当前已由管理员关闭。WMS主业务不受影响。'}), 503
         high_risk_response = _ai_high_risk_denied_response(message)
+        # AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
+        if not high_risk_response and payload.get('files'):
+            files, error = _ai_normalize_file_attachments(payload['files'])
+            if error:
+                return jsonify(status='error', msg=error), 400
+            attachment_text = '\n'.join(f['text'] for f in files)
+            if detect_ai_high_risk_operation(attachment_text) == 'delete':
+                high_risk_response = _ai_high_risk_denied_response(attachment_text)
+        if not message and not high_risk_response:
+            return jsonify(status='error', msg='请输入要查询或处理的内容'), 400
         if high_risk_response:
             def denied_generate():
                 body = high_risk_response.get_json(silent=True) or {}

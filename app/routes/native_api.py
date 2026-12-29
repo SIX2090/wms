@@ -4649,9 +4649,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
 
         _voice_cap = 'voice_out_draft'
         _voice_spec = get_ai_tool_spec(_voice_cap)
-        _biz_view = app.view_functions.get(
-            AI_CAPABILITY_BUSINESS_ENDPOINTS.get(_voice_cap, '')
-        )
+        _biz_view = app.view_functions.get(AI_CAPABILITY_BUSINESS_ENDPOINTS.get(_voice_cap, ''))
         _biz_roles = getattr(_biz_view, '_required_roles', None) if _biz_view else None
         _voice_decision = evaluate_rollout_access(
             capability=_voice_cap,
@@ -4667,9 +4665,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                     _voice_cap, user.role, business_roles=_biz_roles)
                 and _voice_decision.allowed
                 and _ai_feature_enabled('ai_feature_drafts_enabled', True)):
-            return api_json_error(
-                _ai_permission_denied_text(_voice_cap), 403
-            )
+            return api_json_error(_ai_permission_denied_text(_voice_cap), 403)
 
         class VoiceOutDraftRequest(BaseModel):
             text: str = Field(min_length=1, max_length=500)
@@ -4689,6 +4685,10 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         except Exception as exc:  # noqa: BLE001 - pydantic 校验错误统一转 400
             return api_json_error(f'参数校验失败：{exc}', 400)
 
+        # AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
+        denied = native_api_bindings().ai_high_risk_denied_response(req.text, only='delete')
+        if denied is not None:
+            return api_json_error(denied.get_json()['reply'], 403)
         # 仓库必填（未传时默认仓库兜底）
         warehouse_code = (req.warehouse_code or req.warehouse or '').strip()
         warehouse = None

@@ -36,6 +36,7 @@ from models import (
     BOM, BOMItem, InOrderItem, InventoryCheckItem, Material, MaterialCategory, MaterialImage,
     OutOrderItem, PurchaseRequestItem, SubcontractItem, Supplier, Unit,
 )
+from services.device_quantities import requires_whole_quantity
 from services.master_filters import build_category_tree_rows
 from services.material_copy import (
     _material_similarity_key, generate_material_copy_code, generate_material_copy_name,
@@ -368,16 +369,15 @@ def register_material_routes(
         selectable = material_selectable_filter(False)
         if selectable is not None:
             query = query.filter(selectable)
-        rows = query.options(joinedload(Material.unit)).order_by(Material.code).all()
+        rows = query.options(joinedload(Material.unit), joinedload(Material.category)).order_by(Material.code).all()
         if warehouse is not None:
             stock_map = get_warehouse_stock_quantities_for_materials(warehouse, [m.id for m in rows])
         quantity_only = not price_dimension_enabled() or request.args.get('quantity_only') == '1'
-        return jsonify(status='success', data=[
-                           serialize_material_with_stock(material, warehouse, stock_map, quantity_only=quantity_only)
-                           if warehouse else serialize_material(material, quantity_only=quantity_only)
-                           for material in rows
-                       ],
-                       total=len(rows), page=1, page_size=len(codes), total_pages=1)
+        data = [
+            dict(serialize_material_with_stock(m, warehouse, stock_map, quantity_only=quantity_only),
+                 whole_quantity=requires_whole_quantity(m)) for m in rows
+        ]
+        return jsonify(status='success', data=data, total=len(rows), page=1, page_size=len(codes), total_pages=1)
 
     @app.route('/material/api/all')
     @login_required

@@ -135,8 +135,12 @@ def register_document_navigation_routes(
                 wh = db.session.get(Warehouse, wh_id) if wh_id else None
                 if wh is None:
                     return api_error('仓库不存在，请重新选择', 400)
-                query = query.filter(_warehouse_document_match_clause(model.warehouse, wh))
-            elif current and request.args.get('nav_scope') == '1':
+                clause = _warehouse_document_match_clause(model.warehouse, wh)
+                if current and not model.query.filter(model.id == current.id, clause).first():
+                    return api_error('当前单据不在所选仓库，请返回列表刷新', 400)
+                query = query.filter(clause)
+            elif current:
+                # 旧工具栏只传 current_id。nav_scope 决定排序，不能放宽直达翻单的仓库。
                 wh = Warehouse.query.filter_by(name=current.warehouse).first()
                 if not wh:
                     wh = Warehouse.query.filter_by(code=current.warehouse).first()
@@ -149,12 +153,14 @@ def register_document_navigation_routes(
                 wh_id = request.args.get('warehouse_id', type=int)
                 if not wh_id or db.session.get(Warehouse, wh_id) is None:
                     return api_error('仓库不存在，请重新选择', 400)
+                if current and getattr(current, field.key) != wh_id:
+                    return api_error('当前单据不在所选仓库，请返回列表刷新', 400)
                 query = query.filter(field == wh_id)
-            elif current and request.args.get('nav_scope') == '1':
+            elif current:
                 query = query.filter(field == getattr(current, field.key))
-        elif not source_list and module_key == 'transfer' and request.args.get('nav_scope') == '1':
+        elif not source_list and module_key == 'transfer' and (current or request.args.get('nav_scope') == '1'):
             origin = current.from_warehouse if current else request.args.get('from_warehouse')
-            if origin:
+            if current or origin:
                 query = query.filter(model.from_warehouse == origin)
 
         keyword = (request.args.get('nav_q', '' if source_list else request.args.get('q', '')) or '').strip().lower()

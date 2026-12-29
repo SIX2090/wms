@@ -255,3 +255,26 @@ def test_material_by_codes_rejects_empty_and_oversized_requests(material_lookup_
 def test_material_by_codes_requires_login(material_lookup_case):
     with material_lookup_case.session_transaction() as session: session.clear()
     assert material_lookup_case.get('/material/api/by_codes?code=M1').status_code in (302,401)
+
+
+def test_requires_whole_quantity(material_lookup_case):
+    """批量查码提供与过账一致的整台判定，无须向经办人返回分类资料。"""
+    import app as w
+
+    device = w.Material(code='DEVICE', name='设备', unit=w.Unit(code='SYNT', name='台'))
+    cabinet = w.Material(code='CAB', name='柜', category=w.MaterialCategory(code='SYNC', name='配电柜'))
+    box = w.Material(code='BOX', name='箱', category=w.MaterialCategory(code='SYNB', name='配电箱'))
+    w.db.session.add_all([device, cabinet, box])
+    w.db.session.commit()
+    result = material_lookup_case.get('/material/api/by_codes', query_string=[
+        ('code', x) for x in ('DEVICE', 'CAB', 'BOX', 'M1', 'OFF')
+    ] + [('quantity_only', '1')])
+    assert result.status_code == 200
+    items = result.get_json()['data']
+    assert {x['code']: x.get('whole_quantity') for x in items} == {
+        'DEVICE': True, 'CAB': True, 'BOX': True, 'M1': False}
+    assert all('price' not in x and 'category' not in x for x in items)
+    from services.device_quantities import requires_whole_quantity
+    assert requires_whole_quantity(cabinet)
+    assert requires_whole_quantity(None, unit_hint='台')
+    assert not requires_whole_quantity(None, unit_hint='件')

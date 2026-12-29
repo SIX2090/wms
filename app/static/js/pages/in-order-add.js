@@ -876,6 +876,12 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
     const location = locationInput ? locationInput.value.trim() : '';
     const errors = [];
     const items = [];
+    // 提交时会略过空行。只在本次保存提示中还原页面序号，不写入单据。
+    const formRows = [];
+    function receiptError(message) {
+        return String(message).replace(/^第 (\d+) 行(?=物料 .+ 已停用，不能新增明细$)/, (prefix, line) =>
+            formRows[line - 1] ? '第 ' + formRows[line - 1] + ' 行' : prefix);
+    }
     let largeQtyCount = 0;
     let validLineCount = 0;
 
@@ -981,6 +987,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         if (sourceItemId) item.source_purchase_order_item_id = sourceItemId;
         if (receiptPage.pricesVisible === false) delete item.price;
         items.push(item);
+        formRows.push(rowIndex + 1);
     });
 
     if (businessType === '其他入库' && !supplierId && items.some(item => item.is_customer_supplied)) {
@@ -1042,7 +1049,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             return;
         }
         if (data.status !== 'success') {
-            showToast('保存失败：' + (data.msg || '未知错误'), 'danger');
+            showToast('保存失败：' + receiptError(data.msg || '未知错误'), 'danger');
             return;
         }
 
@@ -1087,7 +1094,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
             if (!error.status || error.status >= 500 || error.status === 408) {
                 showDocumentSaveUncertain('/in_order', data);
             } else {
-                showToast(error.message || '保存失败', 'danger');
+                showToast(receiptError(error.message || '保存失败'), 'danger');
             }
         }
     })
@@ -1362,6 +1369,37 @@ function restoreReceiptRowMeta(row, meta) {
                 }
             };
         }
+        // 其他入库的紧凑列按录入顺序映射，避免数量落到只读的存放库位列。
+        // 单列、从其他位置开始或完整矩形仍按实际列位置粘贴。
+        function resolveOtherInPaste(text, visibleCols, startIdx) {
+            if (visibleCols[startIdx]?.key !== 'material_code' || !text.includes('\t')) return null;
+            let rows;
+            try {
+                // 这里只识别列形状。网格用映射后的列识别表头，按实际明细数统一校验整单上限。
+                rows = WMS.DocumentGrid.parseTsv(text, Infinity);
+            } catch (error) {
+                return { error: error.message };
+            }
+            if (!rows.length || !rows.every(row => row.length === 2)) return null;
+            const columns = ['material_code', 'quantity'].map(key => visibleCols.find(col => col.key === key));
+            if (columns.some(col => !col || col.readonly)) {
+                return { error: '目标栏目已隐藏或只读，请检查栏目设置。' };
+            }
+            const headerRows = WMS.DocumentGrid.isHeaderRow(rows[0], columns) ? 1 : 0;
+            if (rows.length === headerRows) return { error: '仅复制了表头行，请包含明细数据后再粘贴' };
+            columns[0] = { ...columns[0], validate: value => value ? null : '不能为空' };
+            return {
+                columns, startColIndex: 0,
+                reviewRows: rows.slice(headerRows), headerRows,
+                openReview: options => WMS.DocumentGrid.showPasteReview(options, '核对其他入库明细'),
+                validateTarget(row) {
+                    if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
+                        return '已有内容，请从空白行粘贴。';
+                    }
+                    return '';
+                }
+            };
+        }
         window.inOrderGridClipboard = WMS.DocumentGrid.attach({
             table: 'materialTable',
             bodyId: 'materialTableBody',
@@ -1385,7 +1423,8 @@ function restoreReceiptRowMeta(row, meta) {
                     return map;
                 }
                 : lookup.lookupMaterials,
-            resolvePasteColumns: receiptPage.businessType === '采购入库' ? resolvePurchasePaste : receiptPage.isProductIn
+            resolvePasteColumns: isOtherIn ? resolveOtherInPaste
+                : receiptPage.businessType === '采购入库' ? resolvePurchasePaste : receiptPage.isProductIn
                 ? (text, visibleCols, startIdx) => {
                     if (visibleCols[startIdx]?.key !== 'box_no') return null;
                     try {

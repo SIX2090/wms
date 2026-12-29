@@ -1,5 +1,6 @@
 """AI 能力权限与风险级别策略表。
 # AI_TASK: AI-R01
+# AI_FIX_TASK: AI-C01-FIX-SALES-KB-20261229-001
 # AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 """
 from __future__ import annotations
@@ -9,6 +10,9 @@ import re
 
 from flask import jsonify
 from flask_login import current_user
+
+# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-003
+from ai.document_delete import _document_delete_request
 
 
 # BUG-2026-08-16-013：AI 助手使用角色白名单。
@@ -65,7 +69,7 @@ AI_CAPABILITY_ROLES = {
     'replenishment_planning': frozenset({'warehouse', 'purchase'}),
     'replenishment_smart': frozenset({'warehouse', 'purchase'}),
     'inventory_health': frozenset({'warehouse', 'purchase'}),
-    'knowledge_base': frozenset({'warehouse', 'purchase', 'production', 'user'}),
+    'knowledge_base': frozenset({'warehouse', 'purchase', 'sales', 'production', 'user'}),
     'master_data_insights': frozenset({'warehouse'}),
     'admin_insights': frozenset({'admin'}),
     'alias_management': frozenset({'warehouse', 'purchase'}),
@@ -166,7 +170,6 @@ AI_HIGH_RISK_OPERATION_KEYWORDS = {
     'audit': ('审核', '审批', '反审', 'approve', 'audit'),
     'complete': ('完成入库', '完成出库', '完成单据', '完工', 'complete'),
     'void': ('作废', '冲销', '撤销单据', 'void'),
-    'delete': ('删除单据', '删除草稿', '删掉单据', 'delete'),
     'stock_write': ('直接改库存', '修改库存', '清空库存', '清库', '库存增减', 'adjust stock'),
 }
 
@@ -193,11 +196,12 @@ def detect_ai_high_risk_operation(message: str) -> str | None:
     compact = ''.join(str(message or '').lower().split())
     if not compact:
         return None
+    if _document_delete_request(str(message)):
+        return 'delete'
     matched_operation = None
     for operation, keywords in AI_HIGH_RISK_OPERATION_KEYWORDS.items():
         patterns = {
             'complete': r'完成.{0,12}(?:入库单|出库单|业务单据|领料单|盘点单|调拨单)',
-            'delete': r'删除.{0,12}(?:入库单|出库单|单据|草稿|领料单|盘点单|调拨单)',
             'stock_write': r'库存.{0,12}(?:改为|改成|设为|设置为)',
         }
         extra = re.search(patterns[operation], compact) if operation in patterns else None

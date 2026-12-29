@@ -16,15 +16,20 @@ def load_quantity_materials(session, values, *, by_code=False):
             for m in query.filter(column.in_(batch))}
 
 
+def requires_whole_quantity(material, *, unit_hint=None):
+    """批量查料预检和服务端过账共用整台判据，箱号另由单据行判断。"""
+    unit = getattr(getattr(material, 'unit', None), 'name', '') or unit_hint
+    category = getattr(getattr(material, 'category', None), 'name', '')
+    return str(unit or '').strip() == '台' or category in ('配电柜', '配电箱')
+
+
 def check_device_quantity(material, quantity, *, serialized=False, unit_hint=None):
     """Check quantity before currency or inventory precision handling.
 
     The caller still checks sign, availability and document state. Signed
     adjustments and zero counts use the same whole-number rule.
     """
-    unit = getattr(getattr(material, 'unit', None), 'name', '') or unit_hint
-    category = getattr(getattr(material, 'category', None), 'name', '')
-    if not serialized and str(unit or '').strip() != '台' and category not in ('配电柜', '配电箱'):
+    if not serialized and not requires_whole_quantity(material, unit_hint=unit_hint):
         return
     try:
         amount = Decimal(str(quantity))

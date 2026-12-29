@@ -234,6 +234,10 @@
                     {% if source.id %}<a href="{{ url_for('sales_order_detail', id=source.id) }}" target="_blank" rel="noopener">{{ source.order_no }}</a>{% else %}{{ source.order_no }}{% endif %}{{ '、' if not loop.last else '' }}
                     {% else %}-{% endfor %}
                 </span></div>
+                {% elif return_work %}
+                <div class="info-item"><span class="info-label">来源工单</span><span class="info-value">
+                    <a data-document-origin href="{{ url_for('work_order_detail', id=return_work.id, from_result=related_marker(return_work)) }}" target="_blank" rel="noopener">{{ return_work.work_order_no }}</a>
+                </span></div>
                 {% elif order.business_type == '产品入库' %}
                 {% if order.source_work_order %}
                 <div class="info-item"><span class="info-label">来源工单</span><span class="info-value">

@@ -50,7 +50,7 @@ EXPECTED = {
     'inventory_health': {'admin', 'warehouse', 'purchase'},
     'warehouse_patrol_agent': {'admin', 'warehouse'},
     'purchase_followup_agent': {'admin', 'purchase'},
-    'knowledge_base': {'admin', 'warehouse', 'purchase', 'production', 'user'},
+    'knowledge_base': {'admin', 'warehouse', 'purchase', 'sales', 'production', 'user'},
     'master_data_insights': {'admin', 'warehouse'},
     'admin_insights': {'admin'},
     'alias_management': {'admin', 'warehouse', 'purchase'},

@@ -466,8 +466,6 @@ def _heartbeat(state):
         state['disabled_noted'] = True
         return False
     printers = enumerate_local_printers()
-    ws.status = 'online'
-    ws.last_heartbeat = datetime.now()
     if printers is None:
         # BUG-2026-08-24-004：枚举失败（Print Spooler 停止/WMI 异常）时只保活工作站，
         # 不调用 sync_workstation_printers——否则空上报会把已有打印机全部误标 offline、
@@ -483,6 +481,8 @@ def _heartbeat(state):
         if state.pop('printer_enum_failed', False):
             log.info('内置打印代理：本机打印机枚举已恢复，重新同步打印机状态')
         created, online = sync_workstation_printers(ws, printers)
+    # 先查设备再改工作站，避免查询自动刷新在提交的锁处理范围外写库。
+    ws.status, ws.last_heartbeat = 'online', datetime.now()
     try:
         db.session.commit()
     except Exception as exc:  # noqa: BLE001

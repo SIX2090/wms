@@ -613,36 +613,40 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
     if not mat:
         return False, '物料不存在', None
 
+    from services.stock_deduction import _deduction_statement, _out_order_deduction_statement
+    rowcount = 0
     guards = None
     if warehouse and not location_management_enabled() and not allow_negative_stock():
         warehouse_obj = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
         if not warehouse_obj:
             return False, '请选择有效仓库', mat
-        db.session.execute(
-            sa_update(Material).where(Material.id == material_id).values(stock=Material.stock)
-        )
-        db.session.expire(mat, ['stock'])
-        keyed = _keyed_warehouse_deduction(material_id, warehouse_id, qty, epsilon=STOCK_COMPARE_EPSILON)
-        if keyed is not None:
-            available, guards = keyed
-        else:
-            available = get_warehouse_stock_quantities_for_materials(warehouse_obj, [material_id]).get(material_id, 0)
-        # BUG-2026-09-19-001 仅在没有任何可归属流水时回退总账，不允许跨仓抵扣。
-        enough = (available + STOCK_COMPARE_EPSILON >= qty if _sales_source else is_stock_sufficient(available, qty))
-        if not enough and not _material_stock_unattributed(material_id):
-            return False, f'物料 {mat.code} 在仓库 {warehouse_obj.name} 库存不足，当前库存：{available:.2f}', mat
+        # BUG-2026-12-29-401 仅在 SQLite 整单出库内合并预读与扣减。
+        # 未命中时沿用原路径区分仓库归属、历史量、余额不足与并发冲突。
+        if (transaction_type == 'out' and reference_type == 'out_order' and reference_id
+                and not _sales_source and db.engine.dialect.name == 'sqlite'):
+            db.session.flush()  # 同料上一行的流水必须先可见
+            rowcount = db.session.connection().execute(
+                _out_order_deduction_statement(), dict(mid=material_id, wid=warehouse_id, qty=qty)
+            ).rowcount
+        if not rowcount:
+            db.session.execute(
+                sa_update(Material).where(Material.id == material_id).values(stock=Material.stock)
+            )
+            db.session.expire(mat, ['stock'])
+            keyed = _keyed_warehouse_deduction(material_id, warehouse_id, qty, epsilon=STOCK_COMPARE_EPSILON)
+            if keyed is not None:
+                available, guards = keyed
+            else:
+                available = get_warehouse_stock_quantities_for_materials(warehouse_obj, [material_id]).get(material_id, 0)
+            # BUG-2026-09-19-001 仅在没有任何可归属流水时回退总账，不允许跨仓抵扣。
+            enough = (available + STOCK_COMPARE_EPSILON >= qty if _sales_source else is_stock_sufficient(available, qty))
+            if not enough and not _material_stock_unattributed(material_id):
+                return False, f'物料 {mat.code} 在仓库 {warehouse_obj.name} 库存不足，当前库存：{available:.2f}', mat
 
-    condition = Material.id == material_id
-    if not allow_negative_stock():
-        if guards is None:
+    if not rowcount:
+        if guards is None and not allow_negative_stock():
             guards = _wh_stock_guards(material_id, warehouse, qty)
-        condition = db.and_(condition, Material.stock - qty >= -STOCK_COMPARE_EPSILON, *guards)
-    rowcount = db.session.execute(
-        sa_update(Material)
-        .where(condition)
-        .values(stock=case((func.abs(Material.stock - qty) <= STOCK_COMPARE_EPSILON, 0.0), else_=Material.stock - qty))
-    ).rowcount
-
+        rowcount = db.session.execute(_deduction_statement(material_id, qty, guards)).rowcount
     if not rowcount:
         current = normalize_stock_quantity(mat.stock or 0)
         return False, f'物料 {mat.code} 库存不足或并发冲突，当前库存：{current:.2f}', mat
@@ -652,15 +656,11 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
 
     if transaction_type:
         db.session.add(StockTransaction(
-            material_id=material_id,
-            transaction_type=transaction_type,
-            quantity=-qty,
+            material_id=material_id, transaction_type=transaction_type, quantity=-qty,
             location=location or _stock_location_from_warehouse(warehouse),
-            # B-2026-08-27：写入端统一落 warehouse_id（外键精确匹配），
-            # 历史行由 backfill_stock_txn_warehouse_id() 幂等回填。
+            # 统一落仓库外键，历史行由 backfill_stock_txn_warehouse_id() 幂等回填。
             warehouse_id=warehouse_id,
-            reference_type=reference_type or '',
-            reference_id=reference_id or 0,
+            reference_type=reference_type or '', reference_id=reference_id or 0,
             operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
             remark=remark or ''
         ))
@@ -1010,10 +1010,7 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
     - ok=True：调用方继续在已加锁的事务中执行库存操作。
     - ok=False：单据已被删除、状态已被修改或锁获取失败；session 已 rollback，调用方应直接返回错误。
     """
-    if isinstance(expected_status, (list, tuple, set)):
-        expected_set = set(expected_status)
-    else:
-        expected_set = {expected_status}
+    expected_set = expected_status if isinstance(expected_status, (list, tuple, set)) else (expected_status,)
     # 统一 eager_load 为列表，支持单个选项或列表
     if eager_load is None:
         eager_loads = []
@@ -1032,15 +1029,15 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
             if eager_loads:
                 query = query.options(*eager_loads)
             order = query.get(record_id)
-        if not order:
-            db.session.rollback()
-            return None, False
-        if order.status not in expected_set:
+        if order is None or order.status not in expected_set:
             db.session.rollback()
             return order, False
         return order, True
-    except Exception:
+    except Exception as exc:
+        import logging
         db.session.rollback()
+        logging.getLogger(__name__).error(
+            '单据取锁失败，事务已回滚 model=%s error=%s', model_cls.__name__, type(exc).__name__)
         return None, False
 
 

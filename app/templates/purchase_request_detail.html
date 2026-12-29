@@ -368,7 +368,7 @@ function createPurchaseOrder(id, selectedOnly) {
                             <td data-column-key="row_no">{{ loop.index }}</td>
                             <td data-column-key="material_code">{{ item.material_code or (item.material.code if item.material else '-') }}</td>
                             <td data-column-key="material_name">{{ item.material_name or (item.material.name if item.material else '-') }}</td>
-                            <td data-column-key="spec">{{ item.spec or (item.material.spec if item.material else '-') }}</td>
+                            <td data-column-key="spec">{{ item.spec or (item.material and item.material.spec) or '-' }}</td>
                             <td data-column-key="unit">{{ item.unit.name if item.unit else (item.material.unit.name if item.material and item.material.unit else '-') }}</td>
                             <td data-column-key="stock" class="text-end">{{ (item.material.stock or 0)|quantity(2) if item.material else '-' }}</td>
                             <td data-column-key="quantity">{{ (item.quantity)|quantity }}</td>

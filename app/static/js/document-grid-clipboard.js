@@ -116,6 +116,20 @@
         return { ok: true, value: cleaned };
     }
 
+    // 只暂存新录量价的十进制原文。公式、税率、BOM 用量沿用各自校验。
+    const quantityKeys = new Set(['quantity', 'actual_stock', 'adjust_qty', 'scrap_quantity']);
+    function needsReview(col, value) {
+        return col.type === 'number' &&
+            (quantityKeys.has(col.key) || ['price', 'estimated_price', 'amount', 'unit_cost'].includes(col.key)) &&
+            /^-?\d+\.\d{3,}$/.test(value);
+    }
+
+    function planNumber(raw, col, review) {
+        const cleaned = cleanNumericText(raw);
+        const digits = review && needsReview(col, cleaned) ? cleaned.length : col.maxDecimals;
+        return validateNumber(raw, col.numberRule || 'positive', digits);
+    }
+
     function cleanTaxRateText(raw) {
         const half = toHalfWidth(raw).trim();
         if (!half) return { ok: true, value: '' };
@@ -460,7 +474,7 @@
                 }
 
                 if (colDef.type === 'number') {
-                    const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                    const check = planNumber(processed, colDef, params.reviewNumbers && !String(rawCell).trim().startsWith('='));
                     if (!check.ok) {
                         const negative = params.inputRows && /^-\d+(?:\.\d+)?$/.test(cleanNumericText(processed));
                         const reason = negative ? (colDef.numberRule === 'positive' ? '须大于 0' : '不能小于 0') : check.error;
@@ -544,7 +558,9 @@
                     }
                 }
 
-                rowPatch.cells.push({ colIndex: absCol, colDef, value: processed });
+                const cell = { colIndex: absCol, colDef, value: processed };
+                if (String(rawCell).trim().startsWith('=')) cell.formula = true;
+                rowPatch.cells.push(cell);
                 editableWrittenCount++;
             }
             if (rowPatch.cells.length) patches.push(rowPatch);
@@ -1205,6 +1221,77 @@
             return { ok: true, map: normalizedMap };
         }
 
+        // 仅改本次临时计划，纠错重试从原输入重建。整块确认前不增行、不派发输入事件。
+        async function reviewNumbers(patches, rows, map, action) {
+            const pending = [];
+            const missing = new Set();
+            for (const {rowIndex, cells} of patches) {
+                for (const cell of cells) {
+                    if (cell.formula || !needsReview(cell.colDef, cell.value)) continue;
+                    const row = rows[rowIndex];
+                    const read = key => cells.find(c => c.colDef.key === key)?.value ??
+                        (row && colMap.has(key) ? readCellValue(row, colMap.get(key)) : '');
+                    const quantity = quantityKeys.has(cell.colDef.key);
+                    const code = quantity ? read('material_code').trim() : '';
+                    const material = lookupMaterialFromMap(map, code);
+                    if (code && material?.whole_quantity == null) missing.add(code);
+                    pending.push({rowIndex, row, cell, quantity, code, material, read});
+                }
+            }
+            if (!pending.length) return { ok: true };
+            // 仅填数量时物料可能来自原行，按编码去重后补查，禁用价格。
+            const extra = missing.size ? await createMaterialLookup({
+                requireWarehouse: false, quantityOnly: true
+            }).lookupMaterials([...missing]) : null;
+            const errors = [];
+            const changes = [];
+            for (const {rowIndex, row, cell, quantity, code, material, read} of pending) {
+                const {value, colDef, colIndex} = cell;
+                const col = colDef.label || colDef.key;
+                const prefix = '第 ' + (rowIndex + 1) + ' 行「' + col + '」';
+                const reject = reason => errors.push({row: rowIndex + 1, colIndex, col, message: prefix + reason});
+                if (row?.dataset.savedState === 'saved' || (quantity && (row?.dataset.salesSourceId ||
+                    row?.dataset.sourcePurchaseOrderItemId || row?.querySelector('[data-legacy-quantity]') ||
+                    row?.querySelector('.line-source-in-item-id')?.value))) {
+                    reject('请按来源明细核对，不自动舍入');
+                    continue;
+                }
+                if (quantity) {
+                    const whole = material?.whole_quantity ?? lookupMaterialFromMap(extra, code)?.whole_quantity;
+                    const box = read('box_no').trim();
+                    if (code && whole == null && !config.allowUnknownMaterialCode) {
+                        reject('无法核实物料，请重新选料');
+                        continue;
+                    }
+                    if (((whole || box || read('unit').trim() === '台') && /\.\d*[1-9]/.test(value)) ||
+                        (box && Number(value) !== 1)) {
+                        reject('设备必须整台，每个箱号只能有一台');
+                        continue;
+                    }
+                }
+                let rounded;
+                try {
+                    rounded = root.WMSMoney.round(value).toFixed(2);
+                } catch (err) {
+                    if (!(err instanceof RangeError)) throw err;
+                    reject(err.message);
+                    continue;
+                }
+                const check = validateNumber(rounded, colDef.numberRule || 'positive', 2);
+                const detail = value + ' → ' + rounded;
+                if (!check.ok) {
+                    reject(detail + '，' + check.error);
+                    continue;
+                }
+                changes.push(prefix + detail);
+                if (quantity) cell.originalQuantity = value;
+                cell.value = rounded;
+            }
+            if (errors.length) return {ok: false, errors};
+            const message = '以下数值将按两位小数四舍五入，确认后才填入单据。\n' + changes.join('\n');
+            return {ok: await root.WMS.confirmDecimalReview(message, action)};
+        }
+
         function applyPatchesToDom(patches, materialMap) {
             const snapshot = captureSnapshot();
             let maxRowIndex = 0;
@@ -1272,6 +1359,7 @@
                             row.dataset.counted = String(c.value !== '');
                         }
                         ctrl.dispatchEvent(new Event('input', { bubbles: !config.batchInput }));
+                        if (c.originalQuantity) root.WMS.rememberQuantity?.(ctrl, c.originalQuantity, c.value);
                     });
                     if (typeof config.afterRowPatch === 'function') {
                         config.afterRowPatch(row, rp.cells);
@@ -1371,7 +1459,7 @@
                 const stale = '页面状态或仓库已变化，请核对后重新粘贴';
                 if (inputRows && !contextValid()) return warn(stale);
                 const plan = planMatrixPaste({
-                    text, inputRows,
+                    text, inputRows, reviewNumbers: true,
                     visibleColumns: effectiveCols,
                     startColIndex: effectiveStartCol,
                     startRowIndex: startRowIdx,
@@ -1413,6 +1501,16 @@
                         }
                         return false;
                     }
+                    const review = await reviewNumbers(plan.patches, rows, lookup.map, '粘贴');
+                    if (!contextValid()) return warn(stale);
+                    if (!targetsValid(plan.targetRows)) return false;
+                    if (review.errors) {
+                        if (inputRows && custom.openReview) return reviewErrors(review.errors, '');
+                        const error = review.errors[0];
+                        highlightErrorCell(error.row - 1, effectiveCols[error.colIndex].key);
+                        return warn(error.message);
+                    }
+                    if (!review.ok) return false;
                     applyPatchesToDom(plan.patches, lookup.map);
                     // 选中刚粘贴的区域便于核对或立即 Ctrl+Z（兼容自定义映射列跨越只读列的场景）
                     const currentRows = getRows();
@@ -1505,7 +1603,7 @@
         function validateValueForFill(rawVal, colDef, rowIdx) {
             let processed = String(rawVal == null ? '' : rawVal).trim();
             if (colDef.type === 'number') {
-                const check = validateNumber(processed, colDef.numberRule || 'positive', colDef.maxDecimals);
+                const check = planNumber(processed, colDef, true);
                 if (!check.ok) return { ok: false, error: check.error };
                 processed = check.value;
             } else if (colDef.type === 'tax_rate') {
@@ -1613,6 +1711,14 @@
                     if (lookup.firstError) {
                         highlightErrorCell(lookup.firstError.rowIdx, lookup.firstError.colKey || lookup.firstError.colIdx);
                     }
+                    return false;
+                }
+                const review = await reviewNumbers(patches, rows, lookup.map, '填充');
+                if (review.errors) notify(review.errors[0].message, 'warning');
+                if (!review.ok) return false;
+                if (!body.isConnected || revision !== ticket || !isEnabled() ||
+                    (typeof config.contextUnchanged === 'function' && !config.contextUnchanged(contextSnapshot))) {
+                    notify('页面状态或仓库已变化，请核对后重新填充', 'warning');
                     return false;
                 }
                 applyPatchesToDom(patches, lookup.map);
@@ -2808,7 +2914,141 @@
         }, extra || {}));
     }
 
+    // 临时核对区只保存待修正的单元格，原网格负责重试与整批写入。
+    function showPasteReview(options, title) {
+        function add(parent, tag, text, className) {
+            const el = document.createElement(tag);
+            if (className) el.className = className;
+            if (text != null) el.textContent = text;
+            parent.appendChild(el);
+            return el;
+        }
+
+        const dialog = document.createElement('dialog');
+        dialog.className = 'purchase-paste-review';
+        dialog.setAttribute('aria-label', title);
+        add(dialog, 'h2', title);
+        const status = add(dialog, 'p');
+        status.setAttribute('role', 'status');
+        const scroll = add(dialog, 'div', null, 'review-scroll');
+        const table = add(scroll, 'table');
+        const head = add(add(table, 'thead'), 'tr');
+        const labels = ['源行', '单据行', ...options.columns.map(col => col.label)];
+        labels.forEach(label => { add(head, 'th', label).scope = 'col'; });
+        const body = add(table, 'tbody');
+        const cells = options.rows.map((row, i) => {
+            const tr = add(body, 'tr');
+            const source = i + 1 + options.headerRows;
+            add(tr, 'th', source).scope = 'row';
+            add(tr, 'td', options.startRow + i);
+            return options.columns.map((col, j) => {
+                const td = add(tr, 'td');
+                const input = add(td, 'textarea');
+                input.rows = 1;
+                input.wrap = 'off';
+                input.spellcheck = false;
+                input.value = row[j] ?? '';
+                input.setAttribute('aria-label', '源行 ' + source + ' ' + col.label);
+                const hint = add(td, 'small');
+                hint.id = 'purchase-review-error-' + i + '-' + j;
+                input.setAttribute('aria-describedby', hint.id);
+                return { input, hint };
+            });
+        });
+        const original = add(dialog, 'details');
+        add(original, 'summary', '查看原始粘贴内容');
+        const raw = add(original, 'textarea');
+        raw.readOnly = true;
+        raw.wrap = 'off';
+        raw.value = options.text;
+        raw.setAttribute('aria-label', '原始粘贴内容');
+
+        const actions = add(dialog, 'div', null, 'review-actions');
+        function button(label, style) {
+            const btn = add(actions, 'button', label, 'btn btn-sm ' + style);
+            btn.type = 'button';
+            return btn;
+        }
+        const next = button('下一处错误', 'btn-outline-primary');
+        const cancel = button('取消', 'btn-outline-secondary');
+        const submit = button('重新校验并填入', 'btn-primary');
+
+        let problems = [];
+        let current = -1;
+        function focusNext() {
+            if (!problems.length) return;
+            current = (current + 1) % problems.length;
+            const input = problems[current].input;
+            input.focus({ preventScroll: true });
+            input.select();
+            input.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+
+        function update(errors, message) {
+            problems.forEach(({ input, hint }) => {
+                input.removeAttribute('aria-invalid');
+                hint.textContent = '';
+            });
+            problems = [];
+            current = -1;
+            const ordered = [...errors].sort((a, b) => a.row - b.row || a.colIndex - b.colIndex);
+            for (const error of ordered) {
+                const cell = cells[error.row - options.startRow][error.colIndex];
+                cell.input.setAttribute('aria-invalid', 'true');
+                cell.hint.textContent = error.message.replace(/^第 \d+ 行「[^」]+」/, '');
+                problems.push(cell);
+            }
+            const count = problems.length ? '，有 ' + problems.length + ' 处需修改' : '';
+            const source = options.headerRows ? '源行包含表头。' : '';
+            status.textContent = '共 ' + cells.length + ' 行' + count + '。尚未填入单据。' + source + (message || '');
+            next.disabled = !problems.length;
+            focusNext();
+        }
+
+        function close() {
+            if (!dialog.isConnected) return;
+            options.onClose();
+            dialog.close();
+            dialog.remove();
+        }
+
+        next.addEventListener('click', focusNext);
+        cancel.addEventListener('click', close);
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            close();
+        });
+        dialog.addEventListener('keydown', event => {
+            event.stopPropagation();
+            if (event.key === 'Enter' && !event.isComposing && body.contains(event.target)) {
+                event.preventDefault();
+                focusNext();
+            }
+        });
+        submit.addEventListener('click', async () => {
+            if (submit.disabled) return;
+            submit.disabled = true;
+            submit.textContent = '正在校验…';
+            const edits = cells.map(row => row.map(({ input }) => {
+                input.readOnly = true;
+                return input.value;
+            }));
+            try {
+                if (await options.retry(edits)) close();
+            } finally {
+                cells.forEach(row => row.forEach(({ input }) => { input.readOnly = false; }));
+                submit.disabled = false;
+                submit.textContent = '重新校验并填入';
+            }
+        });
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        update(options.errors, options.message);
+        return { update, close };
+    }
+
     const api = {
+        showPasteReview,
         parseTsv,
         toTsv,
         toHalfWidth,

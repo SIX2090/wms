@@ -82,7 +82,7 @@ def test_real_entry_module_preserves_desktop_embedded_next_and_filter_intent(url
     case=dict(url=url,narrow=narrow,embedded=embedded,next=old_next)
     program='''const vm=require('vm'),fs=require('fs'); const c=CASE;
 let redirected=null,next={value:c.next};let top={};
-let context={URL,window:{top,self:c.embedded?{}:top,matchMedia:()=>({matches:c.narrow}),location:{href:c.url,replace:(v)=>redirected=v}},document:{querySelector:(s)=>{if(s!=='form input[name="next"]')throw Error(s);return next}}};
+let context={URL,window:{top,self:c.embedded?{}:top,matchMedia:()=>({matches:c.narrow}),location:{href:c.url,replace:(v)=>redirected=v}},document:{querySelector:(s)=>{if(s==='#accessDeniedNotice')return null;if(s!=='form input[name="next"]')throw Error(s);return next}}};
 vm.runInNewContext(fs.readFileSync(process.argv[2],'utf8'),context);
 process.stdout.write(JSON.stringify({redirected,next:next.value}));
 '''.replace('CASE',json.dumps(case))
