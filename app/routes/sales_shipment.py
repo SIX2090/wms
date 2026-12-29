@@ -21,20 +21,16 @@ from models import KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipme
 from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
 from services import kye_booking, kye_enterprise, runtime_status
 from routes.hll_enterprise import register_hll_routes
-from services.hll_import import _hll_selected
+from services.hll_import import _hll_selected, _scope as _hll_scope
+from services.hll_link import _hll_guard, _hll_notices, _hll_number, _hll_shipments, _hll_version
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
+from services.kye_proof import _allow_bill_lookup
 from services.sales_dispatch import _delivery_customer_references
+from services.shipment_identity import HLL_NAMES, KYE_NAMES, _carrier_name, _carrier_shipments, _shipment_number
 from services.shipment_receipts import active_receipt_files
 from services.warehouse_identity import resolve_warehouse_text
 from utils import require_role
-
-
-KYE_NAMES = ('跨越速运', '跨越', '跨越物流')
-
-
-def _carrier_name(value):
-    return KYE_NAMES[0] if value in KYE_NAMES else value
 
 
 class DeliverySource(BaseModel):
@@ -93,6 +89,7 @@ class ShipmentNoteInput(BaseModel):
 class ShipmentInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     hll_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
+    hll_version: str = Field('', pattern=r'^[0-9a-f]{64}$')
     kye_id: int | None = Field(None, gt=0, le=2147483647, strict=True)
     id: int | None = Field(None, gt=0, le=2147483647)
     version: int | None = Field(None, gt=0)
@@ -166,8 +163,7 @@ def _checked_notes(notes, previous):
 
 
 def _registered_bills():
-    return SalesShipment.query.filter(SalesShipment.carrier.in_(KYE_NAMES),
-                                      SalesShipment.waybill.isnot(None))
+    return _carrier_shipments(KYE_NAMES)
 
 
 def _create_booking_shipment(data, *, key, origin, destination, phone, payment, shipped_on):
@@ -236,8 +232,8 @@ def _track_records(bill):
         if show_price and order.details.get('insuranceValue'):
             appointments[-1]['insurance_value'] = f"{order.details['insuranceValue']:.2f}"
     shipments = []
-    for row in SalesShipment.query.options(selectinload(SalesShipment.notes), selectinload(SalesShipment.receipts)).filter(
-            SalesShipment.carrier.in_(KYE_NAMES), db.func.upper(db.func.trim(SalesShipment.waybill)) == bill):
+    for row in _registered_bills().options(selectinload(SalesShipment.notes),
+                                          selectinload(SalesShipment.receipts)).filter(_shipment_number() == bill):
         item = dict(date=str(row.shipped_on), signed=row.signed, origin=row.origin,
                     signed_at=row.signed_at.isoformat(' ') if row.signed_at else '',
                     url=url_for('sales_shipment_form', id=row.id, mode='edit'),
@@ -276,8 +272,8 @@ def _shipment_form_sources(row):
         hll = _hll_selected(request.args.get('hll_id', type=int))
         if row or not hll or 'source_id' in request.args or 'kye_id' in request.args:
             abort(400, '请重新选择货拉拉运单')
-        if SalesShipment.query.filter_by(carrier='货拉拉', waybill=hll.waybill).first():
-            abort(409, '该订单已登记，请核对原发货信息')
+        if _hll_shipments().filter(_hll_number() == hll.waybill).first():
+            abort(409, '该订单已有发货记录，请核对原发货信息及企业归属')
         enterprise = hll
     if 'kye_id' in request.args:
         enterprise = _enterprise_bill(request.args.get('kye_id', type=int))
@@ -295,6 +291,29 @@ def _shipment_form_sources(row):
             abort(400, '请选取已完成的销售出库单')
         notes = _source_rows([order])
     return notes, enterprise, hll
+
+
+def _set_shipment_header(row, data, carrier, bill, changed):
+    row.operator_id = current_user.id
+    row.shipped_on = data.shipped_on
+    if not data.id or changed:
+        row.carrier = carrier
+        row.waybill = bill
+        # 同票更正沿用原企业。历史未核实的归属不因更号自动补齐。
+        if not (changed and data.correct_waybill):
+            row.hll_scope = (_hll_scope() or None) if carrier == HLL_NAMES[0] else None
+    row.origin = data.origin
+    if 'freight' in data.model_fields_set:
+        row.freight = data.freight
+    row.payment = data.payment
+    if not data.signed or 'signed_at' in data.model_fields_set:
+        row.signed_at = data.signed_at
+    row.signed = data.signed
+    stamp = row.signed_at
+    if stamp and (stamp.tzinfo or stamp > datetime.now()
+                  or stamp.date() < row.shipped_on or not row.signed):
+        raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
+    row.remark = data.remark
 
 
 def register_sales_shipment_routes(app):
@@ -353,6 +372,7 @@ def register_sales_shipment_routes(app):
         ids = {n.source_id for row in page.items for n in row.notes if n.source_id}
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
         return render_template('sales_shipments.html', pagination=page, live=live, today=date.today(),
+                               hll_notices=_hll_notices(page.items),
                                booking_env=booking_environment(), services=SERVICES,
                                show_price=show_price, can_write=current_user.role in ('admin', 'warehouse', 'sales'),
                                source_number=source.order_no if source_id else '',
@@ -371,7 +391,7 @@ def register_sales_shipment_routes(app):
             query = query.filter(db.or_(*(field.icontains(q, autoescape=True) for field in (
                 KyeWaybill.waybill, KyeWaybill.sender, KyeWaybill.recipient, KyeWaybill.destination))))
         pending = request.args.get('pending') == '1'
-        normalized = db.func.upper(db.func.trim(SalesShipment.waybill))
+        normalized = _shipment_number()
         if pending and env == 'production':
             query = query.filter(~_registered_bills().filter(normalized == KyeWaybill.waybill).exists())
         page = query.order_by(KyeWaybill.pickup.desc(), KyeWaybill.id.desc()).paginate(
@@ -435,6 +455,7 @@ def register_sales_shipment_routes(app):
         # Keep local carrier profiles separate across WMS accounts. Never send carrier cookies to WMS.
         profile = hmac.digest(app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
         return render_template('sales_shipment_form.html', row=row, notes=notes, enterprise=enterprise, hll=hll,
+                               hll_version=_hll_version(hll) if hll else '', hll_names=HLL_NAMES,
                                today=date.today(), profile=profile,
                                booking_enabled=bool(booking_environment()),
                                show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
@@ -843,7 +864,9 @@ def register_sales_shipment_routes(app):
         if 'freight' in data.model_fields_set and not price_dimension_enabled():
             return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
         try:
-            if data.hll_id and (data.kye_id or data.id or data.carrier != '货拉拉'):
+            carrier = _carrier_name(data.carrier)
+            if ((data.hll_id and (data.id or not data.hll_version))
+                    or (data.hll_version and (data.kye_id or not data.waybill or carrier != HLL_NAMES[0]))):
                 return jsonify(status='error', msg='请重新选择货拉拉运单'), 409
             if data.kye_id:
                 snapshot = _enterprise_bill(data.kye_id)
@@ -857,10 +880,9 @@ def register_sales_shipment_routes(app):
             else:
                 row = SalesShipment(request_key=data.key)
                 db.session.add(row)
-            carrier = _carrier_name(data.carrier)
             bill = data.waybill.upper() or None
             same_carrier = _carrier_name(row.carrier) == carrier
-            changed = data.id and (not same_carrier or (row.waybill or '').upper() != (bill or ''))
+            changed = data.id and (not same_carrier or (row.waybill or '').strip().upper() != (bill or ''))
             booking = next((b for b in row.bookings if b.active), None) if data.id else None
             if data.id and any(b.state == '单号冲突' for b in row.bookings):
                 return jsonify(status='error', msg='原单存在冲突，请先核实两方单号'), 409
@@ -897,29 +919,17 @@ def register_sales_shipment_routes(app):
                     return jsonify(status='error', msg='更换运单前请确认保留原附件为历史记录'), 409
                 for attachment in linked:
                     attachment.active = None
-            row.operator_id = current_user.id
-            row.shipped_on = data.shipped_on
-            if not data.id or changed:
-                row.carrier = carrier
-                row.waybill = bill
-            row.origin = data.origin
-            if 'freight' in data.model_fields_set:
-                row.freight = data.freight
-            row.payment = data.payment
-            if not data.signed or 'signed_at' in data.model_fields_set:
-                row.signed_at = data.signed_at
-            row.signed = data.signed
-            stamp = row.signed_at
-            if stamp and (stamp.tzinfo or stamp > datetime.now()
-                          or stamp.date() < row.shipped_on or not row.signed):
-                raise ValueError('请核对物流签收状态和时间，签收不能早于发货或晚于当前时间')
-            row.remark = data.remark
+            _set_shipment_header(row, data, carrier, bill, changed)
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
-            if data.hll_id:
-                hll = _hll_selected(data.hll_id)
-                if not hll or bill != hll.waybill:
+            if ('freight' in data.model_fields_set or (changed and not data.correct_waybill)
+                    or (data.hll_version and price_dimension_enabled())) and not _allow_bill_lookup():
+                db.session.rollback()
+                return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
+            if bill and carrier == HLL_NAMES[0]:
+                problem = _hll_guard(row, data, new_link=not data.id or changed)
+                if problem:
                     db.session.rollback()
-                    return jsonify(status='error', msg='货拉拉企业运单状态或单号已变化，请重新选择'), 409
+                    return jsonify(status='error', msg=problem), 409
             if any(n.returned_on and not data.shipped_on <= n.returned_on <= date.today() for n in data.notes):
                 raise ValueError('签回日期不能早于发货日期或晚于今天')
             # 新写入使用统一名称，旧票不自动改名。拿到写锁后再检查历史别名。

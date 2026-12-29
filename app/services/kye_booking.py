@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from db import db
 from models import KyeBooking, KyeDispatch, KyeWaybill, OperationLog, OutOrder, SalesShipment
 from services import kye_api, kye_enterprise, runtime_status
+from services.shipment_identity import _carrier_shipments, _shipment_number
 
 
 SERVICES = {10: '当天达', 20: '次日达', 30: '隔日达', 40: '陆运件', 50: '同城次日',
@@ -237,8 +238,7 @@ def _matches_bill(model, bill):
 
 def _bill_taken(bill, carriers, *, shipment_id=None, order_no=None):
     """须在取得写锁后复查。绑定产生的两条预约记录属于同一订单。"""
-    sales = SalesShipment.query.filter(SalesShipment.carrier.in_(carriers),
-        db.func.upper(db.func.trim(SalesShipment.waybill)) == bill)
+    sales = _carrier_shipments(carriers).filter(_shipment_number() == bill)
     if shipment_id is not None:
         sales = sales.filter(SalesShipment.id != shipment_id)
     if sales.first():

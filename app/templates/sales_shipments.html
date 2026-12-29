@@ -81,6 +81,7 @@
           <td data-column-key="tracking">{{ row.carrier }}</td>
           <td data-column-key="waybill" class="text-wrap text-break">
             {{ row.waybill or '—' }}
+            {% if hll_notices.get(row.id) %}<div class="text-warning-emphasis small">{{ hll_notices[row.id] }}</div>{% endif %}
             {% set booking = row.bookings|first %}
             {% if booking %}
               <details>

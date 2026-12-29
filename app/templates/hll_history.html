@@ -7,14 +7,31 @@
 </div>
 <div class="card table-responsive">
   <table class="table table-hover text-nowrap mb-0" data-disable-auto-resize="true">
-    <thead><tr>{% for label in ['时间','企业 ID','操作人','来源','用车日期','读取','新增','更新','跳过','异常','待核对','耗时 (ms)','结果'] %}<th>{{ label }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for batch in page.items %}
-      {% set s = batch.stats %}
-      <tr><td>{{ batch.created.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ batch.scope }}</td><td>{{ batch.operator.username }}</td>
+    <thead><tr>{% for label in ['批次','时间','企业 ID','操作人','来源','用车日期','读取','新增','更新','跳过','异常','待核对','耗时 (ms)','结果'] %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for batch, s, records, offset in batches %}
+      <tr id="batch-{{ batch.id }}"><td>#{{ batch.id }}</td><td>{{ batch.created.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ scope }}</td><td>{{ batch.username }}</td>
       <td>{{ batch.source }}</td><td>{{ s.start }} 至 {{ s.end }}</td>
       {% for key in ['total','added','updated','skipped','errors','review','ms'] %}<td>{{ s[key] }}</td>{% endfor %}
-      <td>{{ s.error or ('有待核对订单' if s.review else '已保存') }}</td></tr>
-    {% else %}<tr><td colspan="13">暂无同步记录</td></tr>{% endfor %}</tbody>
+      <td>{{ s.outcome or ('待核对' if s.review else '同步失败' if s.error else '已保存') }}
+      {% if s.error %} · {{ s.error }}{% endif %}</td></tr>
+      {% if batch.size %}<tr><td colspan="14" class="text-wrap">
+        <details{% if offset or request.args.get('batch')|int == batch.id %} open{% endif %}>
+          <summary>核对 #{{ batch.id }} · {{ batch.size }} 个订单号</summary>
+          {% for record in records %}
+            <div class="border-top py-2">
+              <strong>{{ record.bill }}</strong> · {{ record.result }}
+              {% if record.kind not in ('added','skipped') %} · {{ record.reason }}{% endif %}
+              {% for change in record.changes %}
+                <div>{% if change.position %}同号第 {{ change.position }} 条 · {% endif %}{{ change.field }}　原值 {{ change.before if change.before is not none else '（空）' }}
+                  → 文件值 {{ change.after if change.after is not none else '（空）' }}</div>
+              {% endfor %}
+            </div>
+          {% endfor %}
+          {% if offset %}<a href="{{ url_for('hll_history', page=page.page, batch=batch.id, offset=offset-50) }}#batch-{{ batch.id }}">前 50 单</a>{% endif %}
+          {% if offset + records|length < batch.size %}<a href="{{ url_for('hll_history', page=page.page, batch=batch.id, offset=offset + records|length) }}#batch-{{ batch.id }}">{{ '后 50 单' if records else '查看前 50 单' }}</a>{% endif %}
+        </details>
+      </td></tr>{% endif %}
+    {% else %}<tr><td colspan="14">暂无同步记录</td></tr>{% endfor %}</tbody>
   </table>
   {% if page.pages > 1 %}<nav class="card-footer">
     {% if page.has_prev %}<a href="?page={{ page.prev_num }}">上一页</a>{% endif %}

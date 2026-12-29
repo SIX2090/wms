@@ -17,7 +17,11 @@ _REQUIRED = set('订单状态 企业ID 企业名称 订单号 用车时间 完�
 MONEY = set(('订单金额(元) 账期金额(元) 非账期金额(元) 优惠金额 政府补贴金额 礼品卡抵扣 额外费用 '
              '高速路桥费 停车费 搬运费 等候费 其他费用 加价 远途调车服务费 实付金额(元) '
              '可开票金额(元) 赠金消耗(元) 券抵扣额(元) 货物保障(元)').split())
+HIDDEN = MONEY | {'支付方式', '订单类型', '是否保价'}
 _ALLOWED = _REQUIRED | MONEY | set('发货城市 终点城市 订单备注 用车原由标签 用车原由描述 是否保价 支付方式 上级部门 部门 订单类型 订单服务类型'.split())
+_PRIVATE = re.compile(
+    r'(?:cookie|token|password|authorization|密码|验证码)\s*[:：=为]|验证码\s*\d{4,8}'
+    r'|https?://\S*?[?&](?:[\w-]*signature|[\w-]*sign|sig|[\w-]*token)=', re.I)
 
 
 def _scope():
@@ -118,6 +122,8 @@ def parse_hll_export(content, scope):
                 continue
             if any(len(v) > 2000 for v in values):
                 raise ValueError(f'第 {index} 行字段过长')
+            if any(_PRIVATE.search(v) for v in values):
+                raise ValueError(f'第 {index} 行含登录资料或签名地址，请核对官方文件')
             raw = dict.fromkeys(headers, '')
             raw.update(zip(headers, values))
             if not re.fullmatch('[0-9]{19}', raw['订单号']) or cells[headers.index('订单号')].data_type != 's':
@@ -142,16 +148,196 @@ def parse_hll_export(content, scope):
             book.close()
 
 
+def _business_details(record):
+    return {k: v for k, v in record.details.items() if k not in ('_hll_review', '_hll_price_review')}
+
+
 def _plan(rows, existing):
     groups = defaultdict(list)
     for item in rows:
         groups[item['waybill']].append(item)
     for bill, group in groups.items():
-        record, item = existing.get(bill), group[0]
-        if item['status'] not in KNOWN and record is None and all(other == item for other in group):
-            yield 'unknown', record, item, len(group)
-        elif any(other != item for other in group) or item['status'] not in KNOWN:
-            yield 'conflict', record, item, len(group)
+        record = existing.get(bill)
+        if record is not None:
+            # 缺列保留，空单元格以文件为准进入核对。收货人由必填列解析，不能继承已删除的姓名。
+            previous = _business_details(record)
+            retained = {k: v for k, v in previous.items() if k != '收货人'}
+            group = [dict(row, details=retained | row['details']) for row in group]
+        item = group[0]
+        if any(other != item for other in group):
+            kind = 'conflict'
+            item = dict(item, variants=group)  # 逐条展示，不取首行覆盖或判断整组的费用差异。
+        elif record is None:
+            kind = 'added' if item['status'] in KNOWN else 'unknown'
+        elif item['status'] not in KNOWN:
+            kind = 'conflict'
         else:
-            kind = 'added' if record is None else 'skipped' if record.details == item['details'] else 'review'
-            yield kind, record, item, len(group)
+            kind = 'skipped' if previous == item['details'] else 'review'
+        yield kind, record, item, len(group)
+
+
+def _masked_contact(value):
+    def _hide(match):
+        digits = re.sub(r'\D', '', match.group())
+        return digits[:3] + '****' + digits[-4:] if len(digits) >= 11 else '****'
+
+    return re.sub(r'\+?\d[\d -]{4,}\d', _hide, value) if value else None
+
+
+def _changes(old, item, price):
+    """官方原文与结构化收货字段一并核对，完整电话只供经办人在预览中展开。"""
+    before = _business_details(old)
+    after = dict(item['details'])
+    for label, name in [('起点', 'origin'), ('收货单位', 'recipient'),
+                        ('收货地址', 'destination'), ('收货电话', 'phone')]:
+        before[label], after[label] = getattr(old, name), item[name]
+    changed = []
+    for field in sorted(before.keys() | after.keys()):
+        if (not price and field in HIDDEN) or (field in before and before[field] == after.get(field)):
+            continue
+        first = before.get(field, '未提供') or None
+        last = after.get(field) or None
+        if first and _PRIVATE.search(str(first)):
+            first = '涉及敏感信息，已隐藏'
+        if field in ('收货电话', '收货人信息'):
+            changed.append(dict(field=field, before=_masked_contact(first), after=_masked_contact(last),
+                                before_full=first, after_full=last))
+        else:
+            changed.append(dict(field=field, before=first, after=last))
+    return changed
+
+
+def _review(plan, price):
+    entries = []
+    for kind, old, item, count in plan:
+        previous = old.details if old else {}
+        details = item['details']
+        variants = item.get('variants', [item])
+        settlement = any(k in row['details'] and (k not in previous or previous[k] != row['details'][k])
+                         for row in variants for k in HIDDEN)
+        prior_fee = bool(previous.get('_hll_price_review'))
+        restricted = not price and (settlement or prior_fee)
+        changes = []
+        if old and kind in ('review', 'conflict'):
+            for position, row in enumerate(variants, 1):
+                for change in _changes(old, row, price):
+                    if len(variants) > 1:
+                        change['position'] = position
+                    changes.append(change)
+        reason = {
+            'added': '新增', 'skipped': '无变化', 'review': '请核对原值和导入值',
+            'conflict': '文件内同号内容不一致或状态未知，整组待核对',
+            'unknown': '新状态，仅保存原文并标记待核对',
+        }[kind]
+        risk = kind in ('unknown', 'conflict') or prior_fee
+        prior_review = kind == 'skipped' and bool(previous.get('_hll_review'))
+        if prior_review:
+            reason = '本次与原值相同，仍有历史差异待核对。请先核对同步记录'
+        if kind == 'review':
+            warnings = []
+            if previous.get('_hll_review'):
+                warnings.append('仍有历史差异待核对，请先查同步记录')
+            if old.status != item['status'] and (old.status in ('已完成', '已取消')
+                                                 or item['status'] == '已取消' or old.status not in KNOWN):
+                warnings.append('状态回退、取消或恢复')
+            if old.finished and not item['finished']:
+                warnings.append('完成时间消失')
+            if settlement or prior_fee:
+                warnings.append('费用或结算待核对')
+            if previous.get('收货人信息') != details['收货人信息'] or old.recipient != item['recipient']:
+                warnings.append('收货资料变更')
+            if any(c['before'] and c['after'] is None for c in changes):
+                warnings.append('原值将被清空')
+            risk = bool(warnings)
+            if warnings:
+                reason = '、'.join(warnings) + '。文件时间不能证明数据较新'
+        if restricted:
+            reason += '。仅处理非价格信息，费用及结算待有权限人员核对'
+        if Decimal(details['点位数']) > 1:
+            reason += '。多点配送请按原文核对'
+        selectable = kind == 'review' and bool(changes)
+        can_keep = (old is not None and old.status in KNOWN and not restricted
+                    and (selectable or (prior_review and price)))
+        entries.append(dict(bill=item['waybill'], kind=kind, count=count, reason=reason, risk=risk,
+                            selectable=selectable, can_keep=can_keep, restricted=restricted, changes=changes))
+    return entries
+
+
+def _history_records(stats, price):
+    # 既有批次可能只有汇总。每次按当前价格权限过滤，不能沿用导入人的权限。
+    return [dict(row, changes=[change for change in row['changes'] if price or change['field'] not in HIDDEN])
+            for row in stats.get('records', [])]
+
+
+def _write_snapshot(record, item, price, entry, now):
+    from db import db
+    from models import HllWaybill
+
+    if record is None:
+        record = HllWaybill(created=now)
+        db.session.add(record)
+    details = dict(item['details'])
+    if not price:
+        # 关价时连首次导入也不写入文件费用。已有快照逐项沿用原值，不能把空金额变成零。
+        details = {k: v for k, v in details.items() if k not in HIDDEN}
+        details.update({k: v for k, v in (record.details or {}).items() if k in HIDDEN})
+    if entry['restricted'] or entry['kind'] == 'unknown':
+        details['_hll_review'] = True
+    if entry['restricted']:
+        details['_hll_price_review'] = True
+    for key, value in item.items():
+        if key != 'details' and (price or key != 'paid'):
+            setattr(record, key, value)
+    record.details = details
+    record.changed = now
+    return record
+
+
+def _apply_review(plan, entries, stats, selected, price, batch, now, *, kept=frozenset()):
+    """同一写事务内只采用重算后可选的订单。批次与快照由调用方统一提交或回滚。"""
+    eligible = {e['bill'] for e in entries if e['selectable']}
+    keepable = {e['bill'] for e in entries if e['can_keep']}
+    if selected & kept or not selected <= eligible or not kept <= keepable:
+        raise ValueError('所选订单不在可核对范围或存在受限变更，请重新预览')
+    records = []
+    stats['partial'] = 0
+    for (kind, record, item, _), entry in zip(plan, entries, strict=True):
+        bill = item['waybill']
+        if bill in kept:
+            if kind == 'review':
+                stats['skipped'] += 1
+                stats['review'] -= 1
+            record.details = _business_details(record)
+            result = '保留原值'
+        elif kind == 'conflict' or (kind == 'review' and bill not in selected):
+            if record is not None:
+                flags = dict(_hll_review=True)
+                if entry['restricted'] or any(c['field'] in HIDDEN for c in entry['changes']):
+                    flags['_hll_price_review'] = True
+                record.details = dict(record.details, **flags)
+            result = '异常待核对' if kind == 'conflict' else '跳过，保留原值待核对'
+        else:
+            if kind != 'skipped':
+                record = _write_snapshot(record, item, price, entry, now)
+            if kind == 'review':
+                if entry['restricted']:
+                    stats['partial'] += 1
+                    result = '已更新非价格信息，结算待核对'
+                else:
+                    stats['updated'] += 1
+                    stats['review'] -= 1
+                    result = '已更新'
+            elif kind == 'skipped':
+                result = '无变化'
+            elif entry['restricted']:
+                if kind == 'added':
+                    stats['partial'] += 1
+                result = '已保存非价格信息，结算待核对'
+            else:
+                result = '已保存原文，待核对' if kind == 'unknown' else '已新增'
+            record.batch_id = batch.id
+            record.synced = now
+        changes = [{k: c[k] for k in ('field', 'before', 'after', 'position') if k in c} for c in entry['changes']]
+        records.append(dict(bill=bill, kind=kind, count=entry['count'], reason=entry['reason'],
+                            result=result, changes=changes))
+    batch.stats = dict(stats, records=records)

@@ -8,8 +8,7 @@ ARCH-MODELS-01（2026-09-15）自 app/app.py 模型区迁入，类定义逐字�
 
 from db import db
 from models.kye_waybill import KyeWaybill, KyeSyncStatus
-from datetime import datetime
-from datetime import date
+from datetime import date, datetime
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
@@ -1441,6 +1440,7 @@ class SalesShipment(db.Model):
     shipped_on = db.Column(db.Date, nullable=False, index=True)
     carrier = db.Column(db.String(80), nullable=False)
     waybill = db.Column(db.String(100))
+    hll_scope = db.Column(db.String(32))  # 首次明确登记的企业，未核实的历史记录保留空值
     origin = db.Column(db.String(200), nullable=False)
     freight = db.Column(db.Numeric(12, 2))
     payment = db.Column(db.String(30), nullable=False)

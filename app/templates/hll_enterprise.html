@@ -13,7 +13,8 @@
 <div class="alert alert-warning">尚未配置货拉拉企业 ID，请联系管理员。</div>
 {% elif can_write %}
 <section class="card card-body mb-3" id="hllPanel" data-profile="{{ profile }}" data-scope="{{ scope }}"
-         data-session="{{ url_for('hll_session') }}" data-url="{{ url_for('hll_import') }}" data-price="{{ 1 if price else 0 }}" data-paused="{{ 1 if paused else 0 }}">
+         data-session="{{ url_for('hll_session') }}" data-url="{{ url_for('hll_import') }}" data-event="{{ url_for('hll_event') }}"
+         data-price="{{ 1 if price else 0 }}" data-paused="{{ 1 if paused else 0 }}">
   <div class="d-flex flex-wrap align-items-center gap-2">
     <span id="loginState" role="status">当前客户端不支持自动同步</span>
     <button type="button" data-hll="login" class="btn btn-outline-primary btn-sm" disabled>登录货拉拉</button>
@@ -27,10 +28,24 @@
   </div>
   <div class="text-muted small mt-2">企业 ID {{ scope }} · 按用车时间导入同城发货单。可调整日期补查未完订单。同步不自动登记发货或签收。</div>
   <div id="syncStatus" class="mt-1" role="status"></div>
-  <dialog id="hllPreview" class="rounded border shadow p-4">
+  <dialog id="hllPreview" class="rounded border shadow p-3" style="width:min(960px,96vw);max-height:92vh">
     <h3 class="h5">核对导入内容</h3><p id="hllSummary"></p>
-    <div class="overflow-auto mb-3" id="hllChanges" style="max-height:42vh"></div>
-    <label id="hllApproval" hidden><input type="checkbox" id="hllConfirmChanges"> 已逐条核对，确认采用文件中的变更。旧文件可能覆盖新数据。</label>
+    <p class="small">新增订单随确认保存。已有订单默认跳过并保留待核对提示。选择「保留原值」可结束该单核对。文件时间不能证明数据较新。</p>
+    <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+      <select id="hllFilter" class="form-select form-select-sm w-auto" aria-label="筛选预览">
+        {% for value,label in [('all','全部'),('added','新增'),('skipped','无变化'),('review','待核对'),('change','仅看差异'),('error','异常'),('risk','高风险变更')] %}
+        <option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+      <button type="button" class="btn btn-sm btn-outline-primary" id="hllSelect">采用本页普通变更</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="hllReset">重置本页</button>
+      <span class="ms-auto small" id="hllChosen" role="status"></span>
+    </div>
+    <div class="overflow-auto mb-2" id="hllChanges" style="max-height:45vh"></div>
+    <div class="d-flex gap-2 align-items-center">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="hllPrev">上一页</button>
+      <span id="hllPages"></span>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="hllNext">下一页</button>
+    </div>
     <div class="mt-3 d-flex gap-2"><button type="button" id="hllApply" class="btn btn-primary">确认导入</button>
     <button type="button" id="hllCancel" class="btn btn-secondary">取消</button></div>
   </dialog>
@@ -46,7 +61,7 @@
     <select name="status" class="form-select form-select-sm w-auto" aria-label="订单状态">
       <option value="">全部状态</option>{% for s in statuses %}<option {% if params.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
     </select>
-    {% for name,items in [('linked',[('','全部关联'),('yes','已关联'),('no','未关联')]),('sort',[('','用车最新'),('old','用车最早'),('done','完成最新'),('distance','里程降序')])] %}
+    {% for name,items in [('linked',[('','全部关联'),('yes','已关联'),('no','未关联'),('review','待核对'),('duplicate','重复登记风险'),('unfinished','未完成补查')]),('sort',[('','用车最新'),('old','用车最早'),('done','完成最新'),('distance','里程降序')])] %}
     <select name="{{ name }}" class="form-select form-select-sm w-auto" aria-label="{{ items[0][1] }}">
       {% for value,title in items %}<option value="{{ value }}" {% if params.get(name) == value %}selected{% endif %}>{{ title }}</option>{% endfor %}
     </select>
@@ -56,6 +71,8 @@
   </form>
   <div class="px-3 pb-2 d-flex flex-wrap gap-3 small">
     <strong>共 {{ page.total }} 单</strong><span>有效 {{ sums[0] }}</span><span>已取消 {{ sums[1] }}</span>
+    <strong class="text-warning-emphasis">待核对 {{ sums[5] }}</strong>
+    <span>最近同步 {{ latest.strftime('%Y-%m-%d %H:%M') if latest else '—' }}</span>
     <span>未关联 {{ sums[2] }}</span><span>有效里程 {{ '%.3f'|format(sums[3]) if sums[3] is not none else '—' }} 公里</span>
     {% if price %}<strong>已完成及待确认回单实付 {{ '%.2f'|format(sums[4]) if sums[4] is not none else '—' }} 元</strong>{% endif %}
   </div>
@@ -69,22 +86,38 @@
       </tr></thead>
       <tbody>
       {% for row in page.items %}
-        {% set shipment=linked.get(row.waybill) %}
+        {% set trips=linked.get(row.waybill, []) %}
+        {% set total=totals.get(row.waybill, 0) %}
+        {% set multi=row.details.get('点位数', '1')|float > 1 %}
         <tr>
           {% for key in ['pickup','waybill','status','recipient','destination','vehicle','plate','distance'] %}
-          <td data-column-key="{{ key }}">{{ row[key] if row[key] not in (none,'') else '—' }}{% if key == 'status' and row.status not in known %} · 待核对{% endif %}</td>
+          <td data-column-key="{{ key }}"{% if key == 'waybill' %} title="{{ row.waybill }}" style="min-width:21ch;user-select:all"{% endif %}>
+            <span{% if key == 'status' and row.status == '已取消' %} class="text-danger fw-bold"{% endif %}>{{ row[key] if row[key] not in (none,'') else '—' }}</span>
+            {% if key == 'status' %}
+              {% if row.status not in known or row.details.get('_hll_review') or (trips and row.status not in active) %}
+              <span class="badge text-bg-warning">待核对</span>{% endif %}
+              {% if multi %}<span class="badge text-bg-warning">多点配送待核对</span>{% endif %}
+            {% endif %}
+          </td>
           {% endfor %}
           {% if price %}<td data-column-key="paid">{{ row.paid if row.paid is not none else '—' }}
-            {% if shipment and row.paid != shipment.freight %}<span class="badge text-bg-warning">运费差异 · 登记 {{ shipment.freight if shipment.freight is not none else '未填' }}</span>{% endif %}
+            {% if total == 1 and trips and row.paid != trips[0].freight %}<span class="badge text-bg-warning">运费差异 · 登记 {{ trips[0].freight if trips[0].freight is not none else '未填' }}</span>{% endif %}
           </td>{% endif %}
           <td data-column-key="employee">{{ row.employee }}</td>
-          <td data-column-key="notes">{{ shipment.notes|map(attribute='number')|join('、') if shipment else '未关联' }}</td>
+          <td data-column-key="notes">
+            {% if total > 1 %}<span class="badge text-bg-danger">重复登记风险 · {{ total }} 笔待核对</span>{% endif %}
+            {% if total > trips|length %}<div>同号发货企业归属待核对</div>{% endif %}
+            {% if not total %}未关联{% endif %}
+            {% for trip in trips %}<div>已关联 · {{ trip.notes|map(attribute='number')|join('、') }}</div>{% endfor %}
+          </td>
           <td data-column-key="action">
-            {% if can_write and shipment %}<a href="{{ url_for('sales_shipment_form',id=shipment.id) }}">核对发货</a>
-            {% elif can_write and row.status in active %}<a href="{{ url_for('sales_shipment_form',hll_id=row.id,pick=1) }}">关联送货单</a>{% endif %}
+            {% if can_write %}
+              {% for trip in trips %}<a href="{{ url_for('sales_shipment_form',id=trip.id) }}">核对发货 #{{ trip.id }}</a> {% endfor %}
+              {% if not total and row.status in active %}<a href="{{ url_for('sales_shipment_form',hll_id=row.id,pick=1) }}">关联送货单</a>{% endif %}
+            {% endif %}
             <details><summary>查看详情</summary>
               {% for key,value in row.details.items() %}
-              {% if (price or key not in money) and value not in (none,'') %}
+              {% if not key.startswith('_') and (price or key not in money) and value not in (none,'') %}
               {% if key == '收货人信息' %}<details data-phone><summary>收货人信息 · {{ row.phone[:3] ~ '****' ~ row.phone[-4:] if row.phone|length >= 11 else '展开核对' }}</summary>{{ value }}</details>
               {% else %}<div>{{ key }}　{{ value }}</div>{% endif %}
               {% endif %}{% endfor %}

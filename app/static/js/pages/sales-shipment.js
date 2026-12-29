@@ -71,7 +71,7 @@
         tip.textContent = message;
         tip.hidden = !message;
     }
-    platforms.onclick = event => {
+    platforms.onclick = async event => {
         const carrier = event.target.dataset.platform;
         if (!names[carrier]) return;
         cancelLookup();
@@ -80,25 +80,99 @@
             return;
         }
         platformTip('');
+        let scope;
+        if (carrier === 'hll') {
+            pending = null;
+            const seq = lookupVersion;
+            try {
+                const session = await WMS.api.get(platforms.dataset.hllSession, {cache:'no-store',handlesErrors:true});
+                if (seq !== lookupVersion || !form.isConnected || preview.open) return;
+                if (session?.profile !== platforms.dataset.profile || session.paused) {
+                    platformTip(session?.paused ? '外部同步已暂停。' : '登录账号已变化，请重新打开发货信息。');
+                    return;
+                }
+                if (session.price !== Boolean(form.elements.freight)) {
+                    platformTip('价格显示已变化，请重新打开发货信息后选单。');
+                    return;
+                }
+                scope = session.scope;
+            } catch (err) {
+                if (seq === lookupVersion) platformTip(err.message || '无法核实登录账号，请稍后重试。');
+                return;
+            }
+        }
         const request = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             b => b.toString(16).padStart(2, '0')).join('');
-        pending = {request, carrier};
-        window.chrome.webview.postMessage(['shipment', carrier, platforms.dataset.profile, request,
-            form.elements.freight ? 1 : 0].join(':'));
+        const check = carrier === 'hll' && window.wmsHllCheck === true;
+        pending = {request, carrier, scope, check};
+        // 旧工作台无法在回传前复核价格开关，单笔仍可选取单号和收货资料。
+        const includeFee = form.elements.freight && (carrier !== 'hll' || check);
+        const message = ['shipment', carrier, platforms.dataset.profile, request, includeFee ? 1 : 0];
+        if (carrier === 'hll' && !check && form.elements.freight) {
+            platformTip('当前工作台仅选取非价格资料，请核实后手填运费或更新工作台。');
+        }
+        if (check) message.push('check');
+        window.chrome.webview.postMessage(message.join(':'));
     };
     if (window.wmsShipmentBrowser && window.chrome?.webview) {
-        window.chrome.webview.addEventListener('message', event => {
+        window.chrome.webview.addEventListener('message', async event => {
             const response = event.data;
             if (!pending || response?.request !== pending.request || response.carrier !== pending.carrier) return;
+            const original = pending;
+            const stillAllowed = async () => {
+                const s = await WMS.api.get(platforms.dataset.hllSession, {cache:'no-store',handlesErrors:true});
+                return !s.paused && s.profile === platforms.dataset.profile && s.scope === original.scope &&
+                    s.price === Boolean(form.elements.freight) && form.isConnected && !preview.open;
+            };
+            if (response.check && original.check) {
+                let allowed = false;
+                try {
+                    allowed = await stillAllowed();
+                } catch {
+                    platformTip('无法核对登录账号和价格权限，请重新选单。');
+                }
+                if (pending === original) {
+                    original.approved = allowed;
+                    window.chrome.webview.postMessage(['hll-check', original.request, Number(allowed)].join(':'));
+                }
+                return;
+            }
             pending = null;
-            if (response.order?.waybill) showOrder(names[response.carrier], response.order);
+            if (response.message) platformTip(response.message);
+            if (!response.order?.waybill) return;
+            if (response.carrier !== 'hll') return showOrder(names[response.carrier], response.order);
+            const seq = ++lookupVersion;
+            try {
+                if (original.check ? !original.approved : !(await stillAllowed())) {
+                    if (seq === lookupVersion) platformTip('账号、企业或价格显示已变化，请重新核对货拉拉订单。');
+                    return;
+                }
+                const selected = await WMS.api.get(platforms.dataset.hllSelection, {
+                    query:{waybill:response.order.waybill}, cache:'no-store', handlesErrors:true
+                });
+                if (seq !== lookupVersion || !form.isConnected || preview.open) return;
+                if (selected?.profile !== platforms.dataset.profile || !selected.version ||
+                    selected.waybill !== response.order.waybill.trim().toUpperCase()) {
+                    platformTip('登录账号或单号已变化，请重新核对货拉拉订单。');
+                    return;
+                }
+                showOrder(names.hll, response.order, false, selected);
+            } catch (err) {
+                if (seq === lookupVersion) platformTip(err.message || '本地货拉拉订单核对失败，请稍后重试。');
+            }
         });
     }
 
     const lookup = byId('kyeLookup');
     const details = window.initKyeDetails(lookup);
     const bill = () => form.elements.waybill.value.trim().toUpperCase();
-    const carrierKey = value => ['跨越', '跨越速运', '跨越物流'].includes(value.trim()) ? names.kye : value.trim();
+    let hllSelection = null;
+    const hllNames = JSON.parse(form.dataset.hllNames || '[]');
+    const carrierKey = value => {
+        const key = value.trim();
+        if (hllNames.includes(key)) return names.hll;
+        return ['跨越', '跨越速运', '跨越物流'].includes(key) ? names.kye : key;
+    };
     const originalCarrier = carrierKey(form.elements.carrier.defaultValue);
     const originalBill = form.elements.waybill.defaultValue.trim().toUpperCase();
     const changeMode = byId('waybillMode');
@@ -166,7 +240,7 @@
     });
     preview.addEventListener('close', details.clear);
 
-    function showOrder(carrier, order, fromApi = false) {
+    function showOrder(carrier, order, fromApi = false, selected = null) {
         const previous = form.elements.waybill.value.trim().toUpperCase();
         if (previous && previous !== order.waybill.toUpperCase()) {
             platformTip('所选订单与当前物流单号不同。请核对原单，确认需要更换时先清空物流单号和原运费。');
@@ -239,6 +313,7 @@
         if (order.signed_at) add('signed_at', '签收时间', order.signed_at.replace(' ', 'T'), form.elements.signed_at);
         byId('applyPlatform').onclick = () => {
             if (fromApi && (order.sandbox || (bill() && bill() !== order.waybill))) return;
+            hllSelection = selected;
             for (const item of items) {
                 if (!item.check.checked || !item.input) continue;
                 item.input.value = item.value;
@@ -394,8 +469,18 @@
     }
     WMS.DocumentDraft?.attach({
         form, bodyId:'noteRows', scope:'sales-shipment:' + (form.dataset.id || (form.dataset.hllId ? 'hll-' + form.dataset.hllId : form.dataset.kyeId ? 'kye-' + form.dataset.kyeId : 'new')),
+        revision: form.dataset.hllVersion,
         dateFields:['shipped_on'],
         headerFilter: input => ['shipped_on','carrier','origin','waybill','payment','signed','signed_at','remark'].includes(input.name),
+        // 单笔选单发生在表单打开后。恢复草稿须沿用当时的版本，不能把旧地址当作新手工录入。
+        captureHeaderExtras: () => ({
+            hllSelectedBill: hllSelection?.waybill || '',
+            hllSelectedVersion: hllSelection?.version || ''
+        }),
+        restoreHeaderExtras: header => {
+            hllSelection = header.hllSelectedBill && header.hllSelectedVersion
+                ? {waybill:header.hllSelectedBill, version:header.hllSelectedVersion} : null;
+        },
         captureRows: readDraftNotes,
         restoreRows: saved => {
             const original = [...rows.rows];
@@ -419,6 +504,52 @@
         }
     });
 
+    const review = byId('hllReview');
+    if (review) review.onclick = async () => {
+        const error = byId('shipmentError');
+        review.disabled = true;
+        try {
+            // 重新走选单入口，沿用权限、状态、价格开关、预填规则，不动已选送货单。
+            const response = await WMS.api.getResponse(review.dataset.url, {cache:'no-store',handlesErrors:true});
+            const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const latest = page.getElementById('shipmentForm');
+            if (!form.isConnected || !latest?.dataset.hllVersion || latest.dataset.hllId !== form.dataset.hllId ||
+                latest.elements.waybill.value !== form.elements.waybill.value ||
+                page.getElementById('shipmentPlatforms')?.dataset.profile !== platforms.dataset.profile ||
+                !!form.elements.freight !== !!latest.elements.freight) {
+                error.textContent = '登录账号、价格设置或运单已变化，请重新打开企业运单核对。';
+                return;
+            }
+            const summary = page.getElementById('enterpriseSummary').textContent;
+            const fee = latest.elements.freight ? '　参考运费：' + (latest.elements.freight.value || '待核对') : '';
+            if (!window.confirm(summary + '\n起点：' + latest.elements.origin.value + '　电话：' +
+                (latest.dataset.phone || '待核对') + fee + '\n更新仍与原预填相同的资料，保留手工改动和送货单。请逐项核对后再保存。')) return;
+            for (const name of ['origin', 'freight', 'shipped_on']) {
+                const input = form.elements[name];
+                if (!input) continue;
+                const value = latest.elements[name].value;
+                if (input.value === input.defaultValue) {
+                    if (input._flatpickr) input._flatpickr.setDate(value);
+                    else input.value = value;
+                }
+                input.defaultValue = value;
+            }
+            for (const key of ['destination','phone']) {
+                const input = rows.rows.length && field(rows.rows[0], key);
+                if (input && input.value === form.dataset[key]) input.value = latest.dataset[key];
+                form.dataset[key] = latest.dataset[key];
+            }
+            byId('enterpriseSummary').textContent = summary;
+            form.dataset.hllVersion = latest.dataset.hllVersion;
+            review.hidden = true;
+            error.textContent = '已更新平台参考资料，请核对实际运费、日期和每张送货单的地址、电话后保存。';
+        } catch (err) {
+            error.textContent = '未能更新，请回企业运单核对订单状态及已有发货记录。';
+        } finally {
+            review.disabled = false;
+        }
+    };
+
     form.onsubmit = async event => {
         event.preventDefault();
         const save = Array.from(form.elements).find(field => field.type === 'submit');
@@ -440,7 +571,12 @@
         for (const key of ['shipped_on', 'carrier', 'origin', 'waybill', 'payment', 'remark']) {
             data[key] = form.elements[key].value;
         }
-        if (form.dataset.hllId) data.hll_id = Number(form.dataset.hllId);
+        if (form.dataset.hllId) {
+            data.hll_id = Number(form.dataset.hllId);
+            data.hll_version = form.dataset.hllVersion;
+        } else if (hllSelection && carrierKey(data.carrier) === names.hll && hllSelection.waybill === bill()) {
+            data.hll_version = hllSelection.version;
+        }
         if (form.dataset.kyeId) data.kye_id = Number(form.dataset.kyeId);
         data.signed_at = form.elements.signed_at?.value || null;
         if (checkIdentity()) {
@@ -474,6 +610,7 @@
             window.location.assign(result.url + (window.self === window.top ? '' : '?embedded=1'));
         } catch (err) {
             error.textContent = err.message || '保存失败，请核对后重试';
+            if (form.dataset.hllId && err.status === 409) review.hidden = false;
             save.disabled = false;
         }
     };

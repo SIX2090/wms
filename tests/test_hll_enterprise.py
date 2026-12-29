@@ -138,7 +138,8 @@ def test_register_hll_routes(hll):
     form = soup(c.get(links[0]['href']))
     assert form.select_one('[name=carrier]')['value'] == '货拉拉'
     assert form.select_one('[name=freight]')['value'] == '199.22'
-    data.update(carrier='货拉拉', waybill=_row()['订单号'], hll_id=int(form.select_one('#shipmentForm')['data-hll-id']))
+    data.update(carrier='货拉拉', waybill=_row()['订单号'], hll_id=int(form.select_one('#shipmentForm')['data-hll-id']),
+                hll_version=form.select_one('#shipmentForm')['data-hll-version'])
     assert c.post(URL+'/save', json=dict(data, waybill=_row(1)['订单号'])).status_code == 409
     assert c.post(URL+'/save', json=data).status_code == 200
     assert c.post(URL+'/save', json=dict(data, key=uuid4().hex)).status_code == 409
@@ -280,15 +281,15 @@ const assert = require('node:assert/strict');
 const code = require('node:fs').readFileSync('app/static/js/pages/hll-enterprise.js','utf8');
 const byId = {}, el = id => byId[id] ??= {};
 const sync = {dataset:{hll:'sync'}};
-const session = {profile:'a',scope:'123',paused:false};
+const session = {profile:'a',scope:'123',paused:false,price:true};
 const panel = el('hllPanel');
 panel.querySelectorAll = () => [sync];
-panel.dataset = {profile:'a',scope:'123',paused:'0'};
+panel.dataset = {profile:'a',scope:'123',paused:'0',price:'1'};
 el('syncStart').value = el('syncEnd').value = el('syncEnd').max = '2026-12-14';
 let sent=[], listener;
 const webview={postMessage:v=>sent.push(v), addEventListener:(k,f)=>{listener=f;}};
 const ctx = {
-    document:{getElementById:el},window:{chrome:{webview},wmsHllSync:true},
+    document:{getElementById:el},window:{chrome:{webview},wmsHllSync:true,wmsHllSyncVersion:2,wmsHllCheck:true},
     WMS:{api:{get:async()=>session}}, crypto:require('node:crypto'),
     sessionStorage:{getItem(){},removeItem(){}},setTimeout:()=>1,clearTimeout(){}
 };
@@ -318,6 +319,7 @@ def test_hll_two_trips_and_receipts(hll):
     for n, link in enumerate(page.select('a[href*="hll_id="]')):
         form = soup(c.get(link['href']))
         payload = dict(data, carrier='货拉拉', hll_id=int(form.select_one('#shipmentForm')['data-hll-id']),
+                       hll_version=form.select_one('#shipmentForm')['data-hll-version'],
                        waybill=form.select_one('#shipmentWaybill')['value'], key=uuid4().hex,
                        freight='11.52' if n else '55.23', notes=data['notes'][:1] if n else data['notes'])
         assert c.post(URL+'/save', json=payload).status_code == 200

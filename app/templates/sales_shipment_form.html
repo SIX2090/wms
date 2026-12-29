@@ -22,10 +22,11 @@
   <a data-wms-back class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales_shipment_list') }}">返回发货信息</a>
 </div>
 <form id="shipmentForm" data-sheet-form data-pending-order="{{ row.bookings[0].order_no if row and row.bookings and row.bookings[0].active and not row.waybill else '' }}" data-attachments="{{ row.receipts|selectattr('active')|list|length if row else 0 }}" data-key="{{ key }}" data-id="{{ row.id if row else '' }}" data-version="{{ row.version if row else '' }}"
-      {% if enterprise %}{% if hll %}data-hll-id="{{ hll.id }}"{% else %}data-kye-id="{{ enterprise.id }}"{% endif %} data-destination="{{ enterprise.destination }}" data-phone="{{ enterprise.phone }}"{% endif %}
+      data-hll-names='{{ hll_names|tojson }}'
+      {% if enterprise %}{% if hll %}data-hll-id="{{ hll.id }}" data-hll-version="{{ hll_version }}"{% else %}data-kye-id="{{ enterprise.id }}"{% endif %} data-destination="{{ enterprise.destination }}" data-phone="{{ enterprise.phone }}"{% endif %}
       data-save="{{ url_for('sales_shipment_save') }}" data-sources="{{ url_for('sales_shipment_sources') }}" data-today="{{ today }}">
   {% if enterprise %}
-  <div class="alert alert-info py-2">{{ '货拉拉' if hll else '跨越' }}企业运单 · {{ enterprise.waybill }}　{{ enterprise.recipient }}　{{ enterprise.destination }}
+  <div class="alert alert-info py-2"><span id="enterpriseSummary">{{ '货拉拉' if hll else '跨越' }}企业运单 · {{ enterprise.waybill }}　{% if hll %}{{ hll.status }}　{% endif %}{{ enterprise.recipient }}　{{ enterprise.destination }}</span>
     <div class="small">已带入运单信息。请选择对应送货单，核对实际收件地址和电话后保存。合并发货时请逐行核对。</div>
   </div>
   {% endif %}
@@ -50,7 +51,8 @@
     <div class="card-footer text-muted small">一趟车可添加多张送货单，每张分别登记签回。分批发货时，可再次选择同一张送货单。</div>
   </div>
   <div class="card mb-3" data-sheet-fields>
-    <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}">
+    <div class="card-header d-flex align-items-center flex-wrap gap-2" id="shipmentPlatforms" data-profile="{{ profile }}"
+         data-hll-session="{{ url_for('hll_session') }}" data-hll-selection="{{ url_for('hll_selection') }}">
       <strong class="me-auto">运输信息</strong>
       {% if not enterprise %}
       <button class="btn btn-sm btn-outline-primary" type="button" data-platform="hll">货拉拉选单</button>
@@ -107,6 +109,7 @@
   </div>
   <div class="d-flex align-items-center gap-3 justify-content-end">
     <span class="text-danger" id="shipmentError" role="alert"></span>
+    {% if hll %}<button type="button" id="hllReview" class="btn btn-outline-primary" data-url="{{ url_for('sales_shipment_form', hll_id=hll.id) }}" hidden>核对最新资料</button>{% endif %}
     <button data-doc-submit class="btn btn-primary" type="submit">保存发货信息</button>
   </div>
 </form>
