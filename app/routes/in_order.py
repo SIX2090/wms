@@ -26,9 +26,8 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from flask_login import current_user, login_required
 
 from db import db
-from services.document_detail import document_list_return
 from services.document_duplicate import duplicate_warnings_confirmed, new_document_duplicate_warnings
-from services.document_result_links import _read_result
+from services.document_result_links import _read_result, _related_marker
 from services.web_document_idempotency import web_document_save_result
 from services.web_document_idempotency import web_document_idempotent, web_document_command_idempotent, stage_document_response, stage_saved_inbound_response
 from utils import format_quantity, print_token_or_login_required, require_role, round_money_product
@@ -47,6 +46,7 @@ from models import (
     Supplier, Unit, Warehouse, WechatShareConfig,
 )
 from services.document_detail import (
+    _return_source_work_order, document_list_return,
     _purchase_returned_quantity_by_source_item, _release_document_push_lines,
 )
 from services.document_filters import (
@@ -1020,7 +1020,7 @@ def register_in_order_routes(
         )
         return render_template(
             'in_order_detail.html',
-            order=order,
+            order=order, return_work=_return_source_work_order(order), related_marker=_related_marker,
             return_list_url=_IN_ORDER_LIST_URLS.get(order.business_type, '/in_order'),
             source_list_url=document_list_return(request.args.get('from_list'), ('/in_order', '/other_in_order')),
             is_reverted_draft=is_reverted_draft,
@@ -1549,7 +1549,7 @@ def register_in_order_routes(
         order_date = datetime.now().strftime('%Y-%m-%d')
         prices_visible = price_dimension_enabled()
         execution = _receipt_execution(order) if order else {}
-        return render_template('in_order_add.html', order=order,
+        return render_template('in_order_add.html', order=order, return_work=_return_source_work_order(order), related_marker=_related_marker,
                              receipt_contracts=[dict(row._mapping) for row in db.session.query(
                                  Contract.contract_no, Contract.project_name, Contract.remark
                              ).filter(Contract.status == 'active').order_by(Contract.contract_no)] if business_type == '采购入库' else None,
