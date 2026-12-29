@@ -97,6 +97,9 @@ def test_statement_warehouse_source_totals_and_download(engineering_case, record
     client, keys = engineering_case
     vendor, _, _, uid, _ = _masters(keys)
     stores = _stores()
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '1')
+        w.db.session.commit()
     vouchers = _posted(client, keys, vendor, stores, kind)
     record_property('posted', json.dumps(vouchers, ensure_ascii=False))
     assert len(vouchers) == 8
@@ -149,5 +152,10 @@ def test_statement_warehouse_source_totals_and_download(engineering_case, record
     denied = _second(uid)
     for path in (api+'?warehouse_id=0', api+'?warehouse_id=0&export=excel', preview+'?warehouse_id=0'):
         result = denied.get(path, headers={'X-Requested-With': 'XMLHttpRequest'})
-        assert result.status_code == 403 and not result.data.startswith(b'PK')
+        if path.startswith(preview):
+            assert (result.status_code, result.location) == (302, '/')
+        else:
+            assert result.status_code == 403 and result.json['status'] == 'error'
+        assert not result.data.startswith(b'PK')
+        assert all(n.encode() not in result.data for n, *_ in vouchers)
     assert _snapshot() == original

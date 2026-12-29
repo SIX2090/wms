@@ -56,6 +56,9 @@ def test_direct_navigation_and_filtered_list(engineering_case, record_property, 
     vendor, mid, _, uid, _ = _masters(keys)
     stores = _stores()
     ids = {wid: [] for wid in stores}
+    if kind == 'transfer':
+        for wid in stores:
+            _receive(client, vendor, wid, 20)
     for i in range(2):
         for wid, name in stores.items():
             tag = f'{kind}-{wid}-{i}'
