@@ -17,6 +17,8 @@
 | 财务与报表 | 业务日和操作日分别核对，分清更正与实际退货，核对明细、合计、导出、打印和价格权限 | [收发存](../REPORT_MATERIAL_MOVEMENT.md) · [月报](../REPORT_WAREHOUSE_MONTHLY.md) · [数量显示](../QUANTITY_DISPLAY.md) · [价格策略](../../app/services/price_visibility.py) |
 | AI 与多端 | 识别、草稿和人工完成分开验收，核对角色、原操作人和重试 | [权限矩阵](../../AI_PERMISSION_MATRIX.md) · [请求重试](../WEB_DOCUMENT_IDEMPOTENCY.md) |
 
+2026-12-29 使用人确认，销售可只读 AI 知识库。其他工具、草稿、人工办理及价格权限沿用原规则。四仓按现有角色授权，单仓查询及翻单保持所选仓，显式全仓才合并。仓库筛选不授予单据访问权。
+
 [流程图册](../workflows/README.md) 用于定位模块。[旧体检](BASELINE_20261111.md) 用于查 G-xx 与 Gxx 的原义，两个编号体系不可混用。入口、状态和权限须按目标版本复核。
 
 ## 近期确认的流程

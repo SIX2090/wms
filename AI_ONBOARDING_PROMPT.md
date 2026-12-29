@@ -91,7 +91,7 @@ wms-main/
 - **草稿类**（`draft + confirmation_required`，仅生成草稿，不可提交）：`out_order_draft` / `sales_outbound_draft` / `after_sale_out_draft` / `in_order_draft` / `purchase_receive_draft` / `transfer_draft` / `check_draft` / `adjustment_draft` / `purchase_request_draft`
 - **只读洞察**：`warehouse_insights` / `purchase_insights` / `sales_insights` / `admin_insights` / `master_data_insights` / `inventory_health` / `replenishment_planning` / `replenishment_smart`
 - **只读 Agent**：`warehouse_patrol_agent` / `purchase_followup_agent` / `sales_followup_agent`
-- **知识库**：`knowledge_base`（所有角色可读）
+- **知识库**：`knowledge_base`（2026-12-29 确认销售可只读。按[权限矩阵](AI_PERMISSION_MATRIX.md)、助手入口、总开关和灰度共同判定）
 - **维护入口**：`alias_management`
 - **未注册为 AI 工具的高风险动作**（必须人工页面操作）：提交、审核、完成、关闭、反审、作废、删除、直接增减库存、恢复备份、改用户角色/停用账号/重置密码、改 API Key/系统密钥
 
