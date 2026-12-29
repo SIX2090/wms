@@ -4,6 +4,7 @@
 
 | 业务与触发条件 | 历史编号 | 优先验证的结果 | 回归入口 |
 |---|---|---|---|
+| 同单去重和不同单据并排保留（2026-12-29） | BUG-2026-12-29-009 | 用模块和真实主键核对同单的查看、编辑、来源和历史地址。浏览器实点来源→A→来源→B→A，核对原框架、单号和输入框。另验原位翻单撞到已开目标、慢响应、来源回跳及满额刷新 | `tests/test_tabs_report_state_runtime.py::test_restore_all_supported_tabs` |
 | 单据菜单点开成明细表（2026-12-27） | BUG-2026-12-27-021 | 分开验证菜单实际目标与重入识别。按角色核对业务类型，配合 menu_reentry.cjs 和 frontend_document_search_runtime.cjs 检查真实点击、焦点及空查找。只看模板链接或路由返回码无法发现脚本改写 | `tests/test_menu_document_regressions.py::test_sidebar_direct_creation_by_role` |
 | 采购退货后补收 | BUG-2026-12-10-011 | 订 10 收 10 退 4，选择补发后可补 4，终止退回量不能再补。核对原行占用与补收反提交顺序 | `tests/test_purchase_fulfillment_20261210.py::test_apply_purchase_return_reservations` |
 | 采购在途与工单算料 | BUG-2026-12-10-011 | 用不同需料日、不同仓和部分确认量，只有按期到仓的确认量参加抵扣，不重复分配 | `tests/test_purchase_fulfillment_20261210.py::test_mrp_only_offsets_confirmed_supply_by_requirement_date` |
