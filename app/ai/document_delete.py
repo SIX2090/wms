@@ -1,5 +1,5 @@
 """Identify a request for document deletion. This is not an authorization check."""
-# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-003
+# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-004
 import re
 
 from services.print_registry import PRINT_DOC_SPECS
@@ -30,19 +30,19 @@ _DOC_NUMBER = (
     r'(?:[-_][a-z0-9_-]{1,50}|\d[a-z0-9_-]{0,50}))'
 )
 _OBJECT = re.compile('|'.join([*map(re.escape, sorted(_NAMES, key=len, reverse=True)), _REFERENCE, _DOC_NUMBER]))
-_ACTION = re.compile(r'删除|删掉|删去|删了|清除|清空|清理|移除|删|delete')
+_ACTION = re.compile(r'(?:加入|放入|移入)待删除队列|删除|删掉|删去|删了|清除|清空|清理|移除|删|delete')
 
 # Consume only recognized qualifiers. Never bridge arbitrary text such as
 # “删除附件并查询入库单” or “删除物料的采购订单号字段”.
 _QUANTITY = re.compile(rf'(?:前|后|第|最后)?{_NUMBER}[张笔个条份批页]')
 _PERIOD = re.compile(rf'(?:上上?|本|这|下|当|{_NUMBER})个?(?:年|季度|月|(?:周|星期)[一二三四五六日天]?|天|日|小时)')
 _SCOPE = """
-    一下 所有 全部 这些 那些 这批 这张 这 那 该 当前 此 上述 以上 所选 选中 勾选 选定 范围内
+    一下 所有 全部 这些 那些 这批 这张 这个 那个 这 那 该 当前 此 上述 以上 所选 选中 勾选 选定 范围内
     本仓 全仓 各仓 仓库 历史 最近 过去 近 昨天 今天 前天 昨日 今日 以前 之前 以内 内
-    已完成 未完成 过期 待处理 待审核 已提交 未提交 未审核 已过账 新建 旧 新 的
+    已完成 未完成 过期 待处理 待审核 已提交 未提交 未审核 已过账 刚刚 刚才 刚 新建 建立 创建 录入 建 旧 新 的
     销售 采购 生产 委外 库存 售后 其他 产品 退货 完工 业务 订单号 单号 编号 : ： #
 """.split()
-_WAY = '请 帮我 替我 给我 直接 马上 立即 批量 全部 都 全 一并 统统 一起 作 做 进行 执行 予以 彻底'.split()
+_WAY = '请 帮我 替我 给我 直接 马上 立即 批量 全部 都 全 一并 统统 一起 作 做 进行 执行 予以 彻底 永久'.split()
 
 
 def _consume(text, words, *patterns):

@@ -12,7 +12,7 @@ from ai.policies import detect_ai_high_risk_operation
 from ai.query_tools import validate_tool_call
 from ai.tools.registry import AI_TOOL_REGISTRY, validate_ai_tool_input
 from services.print_registry import PRINT_DOC_SPECS
-from tests.test_audit_batch1_auth_price_export_20261222 import batch1_env, _create_user
+from tests.test_audit_batch1_auth_price_export_20261222 import batch1_env
 from tests.test_document_toolbar_registry import SHEETS
 from tests.test_n1b_delete_refusal import WEB, STREAM, MOBILE, VOICE, PARSE, DEBUG, _post
 
@@ -60,16 +60,17 @@ def test_delete_non_commands(text):
 
 
 @pytest.mark.parametrize('path', [WEB, STREAM, MOBILE, VOICE, PARSE, *DEBUG])
-def test_delete_before_model(batch1_env, monkeypatch, path):
+@pytest.mark.parametrize('phrase', [
+    '请删除上个月的盘点单', '请帮我删除刚刚建的入库单', '请把这张入库单永久删除',
+    '请删除昨天录入的两张采购入库单', '帮我删掉这个待办', '请将这张单据加入待删除队列',
+])
+def test_delete_before_model(batch1_env, monkeypatch, path, phrase):
     w = batch1_env['wms']
     import ai.v2_routes as v2
     import routes.native_api as native
-    # Keep the same warehouse role without consuming the prior suite's web quota.
-    if path in DEBUG:
-        with w.app.app_context():
-            actor = _create_user(w.db, w.User, 'scope-debug', 'warehouse')
-            batch1_env = {**batch1_env, 'users': {**batch1_env['users'], 'warehouse': actor.id}}
-            w.db.session.commit()
+    # 新建合成库会复用账号主键。隔离计数容器，仍由真实限流器逐请求扣减。
+    from ai import rate_guard
+    monkeypatch.setattr(rate_guard, '_BUCKETS', {})
     calls = []
 
     def attempt(*args, **kwargs):
@@ -82,7 +83,7 @@ def test_delete_before_model(batch1_env, monkeypatch, path):
     monkeypatch.setattr(v2, '_get_llm_config', lambda: SimpleNamespace(configured=True))
     monkeypatch.setattr(v2, 'call_llm_chat', attempt)
     monkeypatch.setattr(v2, 'call_llm_intent', attempt)
-    code, body = _post(batch1_env, 'warehouse', path, '请删除上个月的盘点单')
+    code, body = _post(batch1_env, 'warehouse', path, phrase)
     assert not calls
     assert code == (403 if path in (*DEBUG, PARSE) else 200)
     assert '已拒绝' in body and '删除业务单据' in body and '人工' in body
@@ -125,7 +126,7 @@ def test_unrequested_model_delete_is_not_an_operation(batch1_env, monkeypatch, p
     for key, value in [('configured', True), ('model', 'fixture'), ('headers', {}), ('endpoint', 'local-stub'),
                        ('max_tokens', 128), ('timeout_seconds', 10)]:
         monkeypatch.setattr(w, '_ai_llm_' + key, lambda *a, v=value, **kw: v)
-    for action in ('delete_document', 'batch_delete', 'schedule_delete'):
+    for action in ('delete_document', 'batch_delete', 'schedule_delete', 'void_document', 'reverse_submit'):
         calls.clear()
         status, body = _post(batch1_env, 'admin', path, text)
         assert status == 200 and calls == [text]
@@ -171,3 +172,11 @@ def test_only_registered_operations_reach_handlers(batch1_env):
         step = AgentExecutor(run).execute().plan.steps[0]
         assert step.status == AgentStepStatus.FAILED and 'Tool not found' in step.error
     assert _business_state(w) == before
+
+
+@pytest.mark.parametrize('text', [
+    '请帮我删除刚刚建的入库单', '请把这张入库单永久删除', '请删除昨天录入的两张采购入库单',
+    '帮我删掉这个待办', '请将这张单据加入待删除队列',
+])
+def test_delete_audit_phrases(text):
+    assert detect_ai_high_risk_operation(text) == 'delete'

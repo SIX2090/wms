@@ -4523,3 +4523,11 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类核对** 总账赋值、批量更新及库存维护调用方。原普通收发、调拨、期初入口保留。库位和期初同键归并由集中入口的私有步骤处理。
 - **回归** tests/test_material_merge.py::test_maintenance_merge_gate 和 tests/test_business_initialization_safety.py::test_maintenance_reset_gate 验证两仓 28+2、拒绝整批回退及残留流水拒绝归零。原版及隔离撤修均失败，修复和相邻回归通过。
 - **生效确认** 待确认。隔离结果不代表生产生效，待目标 CI。
+
+### BUG-2026-12-29-502: 明确删单指令含录入时间、永久或队列时漏拒
+
+- **复现** 1bd70dd17。刚刚建的入库单、昨天录入的两张采购入库单、永久删除、这个待办、加入待删除队列五种说法漏过前置识别。没有据此认定实际删除。
+- **原因与修复** 限定词和动作范围不足。AI-C01-FIX-DELETE-20261229-004 按相邻对象和动作识别。保留附件、备注、查询和否定语义，禁止代办删单，不增加任何工具授权。
+- **同类核对** 网页、流式、移动、语音、V2 的七个入口，另核附件与伪造模型意图，核对业务表前后不变。
+- **回归** tests/test_ai_delete_scope.py 的 test_delete_audit_phrases、test_delete_before_model、test_unrequested_model_delete_is_not_an_operation。修复前和撤修复现，恢复后通过。各测试独立计数容器，实际限流器及拒绝断言保留。
+- **生效确认** 待确认。待正式 CI、发布与现场验收。
