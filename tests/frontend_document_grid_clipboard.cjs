@@ -903,6 +903,79 @@ async function runAuditRegressionTests() {
     const toasts = [];
     global.showToast = (msg, type) => toasts.push({ msg, type });
 
+    // BUG-2026-12-29-304: 严格校验器不自动放宽，只有经办人确认过的整块可以写入。
+    {
+        require('../app/static/js/money.js');
+        const table = makeElement('table', doc);
+        const body = makeElement('tbody', doc);
+        body.id = 'precisionRows';
+        table.appendChild(body);
+        doc.body.appendChild(table);
+        const columns = ['quantity', 'price', 'usage'].map(key => ({
+            key, label: key, type: 'number', numberRule: key === 'price' ? 'optional_nonnegative' : 'positive'
+        }));
+        const rows = [0, 1].map(() => {
+            const row = makeElement('tr', doc);
+            body.appendChild(row);
+            return columns.map(col => {
+                const td = makeElement('td', doc);
+                td.dataset.columnKey = col.key;
+                td.appendChild(makeElement('input', doc));
+                row.appendChild(td);
+                return td;
+            });
+        });
+        let warehouse = 1;
+        const inst = Grid.attach({ document: doc, table, bodyId: body.id, columns,
+            captureContext: () => warehouse, contextUnchanged: value => warehouse === value });
+        const values = () => rows.map(row => row.map(td => td.querySelector('input').value));
+        const before = values();
+        const previews = [];
+        let decision = false;
+        const original = global.WMS.confirmDecimalReview;
+        global.WMS.confirmDecimalReview = async message => {
+            previews.push(message);
+            if (decision === 'switch') warehouse++;
+            return decision !== false;
+        };
+        try {
+            const paste = () => inst.executePaste('2.555\t1.005\n4\t2.675', rows[0][0]);
+            assert.equal(await paste(), false);
+            assert.equal(previews.length, 1);
+            assert.match(previews[0], /2\.555 → 2\.56/);
+            assert.match(previews[0], /1\.005 → 1\.01/);
+            assert.match(previews[0], /2\.675 → 2\.68/);
+            assert.deepEqual(values(), before);
+            decision = 'switch';
+            assert.equal(await paste(), false);
+            assert.deepEqual(values(), before);
+            decision = true;
+            for (const raw of ['-0.001', '0.004', '1..005', '1e-3']) {
+                assert.equal(await inst.executePaste(raw, rows[0][0]), false);
+            }
+            assert.equal(await inst.executePaste('2.555', rows[0][2]), false); // BOM
+            body.rows[0].dataset.salesSourceId = '9';
+            assert.equal(await inst.executePaste('2.555', rows[0][0]), false);
+            delete body.rows[0].dataset.salesSourceId;
+            assert.deepEqual(values(), before);
+            assert.equal(previews.length, 2);
+            assert.equal(await paste(), true);
+            assert.deepEqual(values().map(row => row.slice(0, 2)), [['2.56', '1.01'], ['4', '2.68']]);
+            rows[0][0].querySelector('input').value = '3.555';
+            rows[0][0].dispatchEvent(makeEvent('pointerdown', { button: 0 }));
+            rows[1][0].dispatchEvent(makeEvent('pointerdown', { button: 0, shiftKey: true }));
+            decision = false;
+            assert.equal(await inst.fillSelection('down', false), false);
+            assert.equal(values()[1][0], '4');
+            decision = true;
+            assert.equal(await inst.fillSelection('down', false), true);
+            assert.equal(values()[1][0], '3.56');
+        } finally {
+            global.WMS.confirmDecimalReview = original;
+            inst.destroy();
+        }
+    }
+
     // 2) T-01：撤销/重做隐藏元数据（salesLineId / _salesSnapshot / salesSourceId / supplier-id）与 col.setValue 恢复
     {
         const table = makeElement('table', doc);
