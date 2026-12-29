@@ -1,5 +1,6 @@
 """AI 能力权限与风险级别策略表。
 # AI_TASK: AI-R01
+# AI_FIX_TASK: AI-C01-FIX-SALES-KB-20261229-001
 # AI_FIX_TASK: WMS-AI-THINK-001-FIX-REPORTS
 """
 from __future__ import annotations
@@ -65,7 +66,7 @@ AI_CAPABILITY_ROLES = {
     'replenishment_planning': frozenset({'warehouse', 'purchase'}),
     'replenishment_smart': frozenset({'warehouse', 'purchase'}),
     'inventory_health': frozenset({'warehouse', 'purchase'}),
-    'knowledge_base': frozenset({'warehouse', 'purchase', 'production', 'user'}),
+    'knowledge_base': frozenset({'warehouse', 'purchase', 'sales', 'production', 'user'}),
     'master_data_insights': frozenset({'warehouse'}),
     'admin_insights': frozenset({'admin'}),
     'alias_management': frozenset({'warehouse', 'purchase'}),
