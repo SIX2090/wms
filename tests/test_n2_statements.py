@@ -119,6 +119,7 @@ def test_statement_warehouse_source_totals_and_download(engineering_case, record
     key = kind + '_reconciliation'
     api = '/report/api/' + key
     preview = f'/report/{key}/print_preview'
+    print_book = f'/report/{key}/print_excel'
     no = 'receive_no' if kind == 'subcontract_fee' else 'order_no'
     for role, actor in [('admin', client), ('warehouse', _second(uid))]:
         assert actor.get(api).status_code == 400
@@ -156,13 +157,18 @@ def test_statement_warehouse_source_totals_and_download(engineering_case, record
                 rows = [[cell.get_text(' ', strip=True) for cell in tr.select('td, th')]
                         for tr in BeautifulSoup(printed.data, 'html.parser').select('table tr')]
                 assert _sheet(rows[1:], kind, price) == expected
+                sheet = actor.get(print_book, query_string=dict(filters, page=2))
+                assert sheet.status_code == 200 and sheet.data[:2] == b'PK'
+                printable = list(load_workbook(BytesIO(sheet.data), read_only=True, data_only=True).active.values)
+                assert _sheet(printable[1:], kind, price) == expected
                 record_property('reconciled', json.dumps([role, price, key, scope, list(actual.elements()), sums],
                                                          ensure_ascii=False))
     with w.app.app_context():
         w.db.session.get(w.User, uid).role = 'purchase' if kind == 'customer' else 'sales'
         w.db.session.commit()
     denied = _second(uid)
-    for path in (api+'?warehouse_id=0', api+'?warehouse_id=0&export=excel', preview+'?warehouse_id=0'):
+    for path in (api+'?warehouse_id=0', api+'?warehouse_id=0&export=excel', preview+'?warehouse_id=0',
+                 print_book+'?warehouse_id=0'):
         result = denied.get(path, headers={'X-Requested-With': 'XMLHttpRequest'})
         if path.startswith(preview):
             assert (result.status_code, result.location) == (302, '/')
