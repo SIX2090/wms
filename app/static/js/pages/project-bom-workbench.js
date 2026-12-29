@@ -109,6 +109,8 @@
     frozen = true,
     ready = false;
   const base = init.versions.at(-1);
+  // 合同内连续编号。同一工单的版本可能是 V1、V3，数组下标只供选行。
+  const currentVersion = base ? 'V' + base.number : '';
   state = {
     versions: init.versions,
     rows: copy(init.draft?.rows ?? base?.rows ?? [blank()]),
@@ -465,8 +467,8 @@
       esc(wh[1]) +
       '　需料日 ' +
       esc(due) +
-      '　生效版 V' +
-      state.versions.length +
+      '　生效版 ' +
+      esc(currentVersion) +
       '　只生成草稿，不扣库存。已跳过 ' +
       (chosen.size - rows.length) +
       ' 行无额度物料。</p>';
@@ -777,7 +779,7 @@
   }
   function titlebar() {
     $('#version').innerHTML = tag(
-      state.versions.length ? 'V' + state.versions.length + ' · 工作草稿' : '首次建表 · 草稿',
+      init.stale ? '旧草稿 · 待核对' : currentVersion ? currentVersion + ' · 工作草稿' : '首次建表 · 草稿',
       'gold',
     );
     $('#cabCount').textContent = cap().length + ' 个柜组';
@@ -796,8 +798,8 @@
         : tag(
             tab === 6
               ? '版本记录'
-              : state.versions.length
-                ? '生效版本 V' + state.versions.length + ''
+              : currentVersion
+                ? '生效版本 ' + currentVersion
                 : '尚未确认首版',
             'green',
           ));
@@ -879,7 +881,9 @@
       sorts.map((x) => btn('unsort:' + x.k, columnLabel(x.k) + (x.dir > 0 ? ' ↑' : ' ↓') + ' ×')).join('') +
       (searchAll && hit >= 0 ? tag('全单查找 · 可能临时显示隐藏行', 'gold') : '') +
       ((tab === 0 && quick === 'short') || (tab === 0 && quick === 'remaining')
-        ? tag('按生效 V' + state.versions.length + ' 物料汇总匹配 · ' + (measured || '请先在缺料分析核算'))
+        ? tag(currentVersion
+            ? '按生效 ' + currentVersion + ' 物料汇总匹配 · ' + (measured || '请先在缺料分析核算')
+            : '尚未确认首版')
         : '');
     bar.hidden = !bar.innerHTML;
   }
@@ -1073,8 +1077,6 @@
     }
     model();
     paint(new Set([oldCode, newCode]));
-    $('[data-a=undo]').disabled = false;
-    $('[data-a=redo]').disabled = true;
   }
   function render() {
     if (edit) cancelEdit();
@@ -2028,13 +2030,12 @@
         mar = +$('#margin').value;
       const title = Object.fromEntries(printKinds)[k] + (k === 'current' ? ' · ' + tabs[tab] : '');
       let scope = [r.selectedOptions[0].text, sel.value].filter(Boolean).join(' / ');
-      let badge = ver
-        ? 'V' + (verIndex + 1) + (ver === latest() ? ' 生效版' : ' 历史版本')
-        : k === 'short' || (k === 'current' && tab >= 2)
-          ? '生效 V' + state.versions.length
-          : state.versions.length
-            ? '草稿 · 基于 V' + state.versions.length
-            : '首版草稿';
+      let badge;
+      if (ver) badge = 'V' + ver.number + (ver === latest() ? ' 生效版' : ' 历史版本');
+      else if (k === 'short' || (k === 'current' && tab >= 2))
+        badge = currentVersion ? '生效 ' + currentVersion : '尚未确认首版';
+      else if (init.stale) badge = '旧草稿 · 待核对';
+      else badge = currentVersion ? '草稿 · 基于 ' + currentVersion : '首版草稿';
       let paper = document.createElement('div');
       wrap.append(paper);
       paper.style.width = 'fit-content';
@@ -2334,7 +2335,7 @@
         !conflict;
     let details =
       '<div class="box">' +
-      (state.versions.length ? '比较基准 V' + state.versions.length : '首次建表') +
+      (currentVersion ? '比较基准 ' + esc(currentVersion) : '首次建表') +
       '　来源变化 ' +
       diff.length +
       ' 项　计划改变 ' +
@@ -2353,12 +2354,11 @@
           table(['编码', '名称', '原计划', '新计划', '差额', '单位', '提醒'], qty)
         : '<p>内容与当前版本一致。</p>') +
       (can && !ver
-        ? '<label>变更说明<input id="reason" style="flex:1" maxlength="180" placeholder="填写变更原因"></label><p class="small">确认后立即生效为 V' +
-          (state.versions.length + 1) +
-          '。不会创建采购、领料或库存记录。</p>'
+        ? '<label>变更说明<input id="reason" style="flex:1" maxlength="180" placeholder="填写变更原因"></label>' +
+          '<p class="small">保存成功后新版立即生效，系统按合同统一编号。不会创建采购、领料或库存记录。</p>'
         : '');
     modal(
-      ver ? '查看历史版本差异' : '核对本次变更',
+      ver ? '查看版本差异 · V' + ver.number : '核对本次变更',
       details,
       can && !ver ? '确认保存新版' : null,
       () => {
@@ -2387,7 +2387,7 @@
         .map(
           (v, i) =>
             '<tr><td>' +
-            tag('V' + (i + 1) + (v === latest() ? ' · 生效版' : ''), v === latest() ? 'green' : '') +
+            tag('V' + v.number + (v === latest() ? ' · 生效版' : ''), v === latest() ? 'green' : '') +
             '</td><td>' +
             esc(v.date) +
             '</td><td>' +
@@ -2409,7 +2409,7 @@
         .reverse()
         .join('') +
       '</tbody></table>';
-    $('#status').textContent = '本工程共 ' + state.versions.length + ' 版 · 历史版本只读 · 生成工作稿可撤销';
+    $('#status').textContent = (init.workId ? '本工单共 ' : '本工程共 ') + state.versions.length + ' 版 · 历史版本只读 · 生成工作稿可撤销';
   }
   const printKinds = [
     ['raw', '原始用料清单'],
@@ -2562,6 +2562,7 @@
     render();
   }
   function editMenu(el, x, y) {
+    // 撤销和重做按钮只在打开菜单时才创建，状态取自此时的操作栈。
     showPop(
       [
         ['insert', '插入多行', 'node-plus'],
@@ -2662,6 +2663,7 @@
           () => {
             init.stale = false;
             $('#rebase').remove();
+            titlebar();
             queue();
             review();
           },
@@ -2763,7 +2765,7 @@
         return review(state.versions[+k]);
       case 'restore':
         return modal(
-          '从 V' + (+k + 1) + ' 生成工作稿',
+          '从 V' + state.versions[+k].number + ' 生成工作稿',
           '<p>将替换当前个人草稿，可撤销。保留所有历史版本。</p>',
           '确认生成',
           () => {
