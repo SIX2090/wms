@@ -4279,4 +4279,5 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **根因与修复** app/routes/document_navigation.py 将按当前仓过滤误绑到 nav_scope 排序标识。直达按当前单据的仓、工单发料仓或调出仓过滤，文本仓继续使用名称、编码和入出库过账匹配。显式仓与当前单冲突的文本或 ID 请求拒绝。保留已有角色、业务类型和排序，未变更库存、报表或交易。
 - **R6** 全仓按接口路径、模块配置、current_id、nav_scope、nav_list 和仓库匹配器反查。app/static/js/app.js 旧工具栏和 pages/opening-stock.js 旧期初请求受影响，document-browse.js 直达已传 nav_scope，列表仍调用各自鉴权查询，保留销售全仓、筛选、排序和页码。文本仓覆盖出入库、售后、销售、盘点、调整、工领与委外，ID 仓覆盖期初、工单、试算，调拨按调出仓。无仓单头不增设推断仓。网页模板、移动、原生、AI、脚本、导出和打印未发现另一直调实现。无当前单的查找沿用原入口。未在设备逐页验证全部单型。
 - **回归** tests/test_n2_warehouse.py、test_menu_document_regressions.py、test_continuous_document_navigation.py。修前 4 个四仓场景及 9 个菜单场景越仓，修后通过。独立副本仅撤导航路由后同 13 项失败，恢复同树后 92 项通过。多角色报表和明细见 test_n2_statements.py 与 test_n2_drilldown.py。
+- **相邻复核** 397 文件首轮另发现 test_opening_stock_doc_navigation.py 的 T2 原预期要求从副仓直达主仓。保留三单原夹具及首次失败记录，按新决定补副仓唯一单、主仓两单互翻及期初列表显式全仓倒序的首前后末检查。
 - **生效确认** 待确认。未推送，目标 CI 和生产未验。上线时需重启 WMS 服务并以原始请求及列表复核。

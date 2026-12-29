@@ -129,10 +129,29 @@ class TestOpeningStockDocNavigation:
         data = resp.get_json()
         assert data['status'] == 'success'
         assert data['current_id'] == mid.id
-        assert data['first_id'] == self.docs[0].id
-        assert data['prev_id'] == self.docs[0].id
-        assert data['next_id'] == self.docs[2].id
-        assert data['last_id'] == self.docs[2].id
+        # 2026-12-29 单仓决定：直达副仓不能翻到主仓。
+        assert data['first_id'] == data['last_id'] == mid.id
+        assert data['prev_id'] is None and data['next_id'] is None
+        assert data['total'] == 1 and [r['id'] for r in data['list']] == [mid.id]
+
+        for index, prev, following in [(0, None, self.docs[2].id), (2, self.docs[0].id, None)]:
+            row = self.client.get('/api/document_navigation/opening_stock',
+                                  query_string=dict(current_id=self.docs[index].id)).get_json()
+            assert row['total'] == 2
+            assert row['first_id'] == self.docs[0].id and row['last_id'] == self.docs[2].id
+            assert (row['prev_id'], row['next_id']) == (prev, following)
+
+        # 保留三单同查与四个方向的边界。期初列表明确选择全部仓库，按创建时间和 ID 倒序。
+        resp = self.client.get('/api/document_navigation/opening_stock',
+                               query_string=dict(current_id=mid.id, nav_list=1, warehouse_id=''))
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data['status'] == 'success' and data['current_id'] == mid.id
+        assert data['first_id'] == self.docs[2].id
+        assert data['prev_id'] == self.docs[2].id
+        assert data['next_id'] == self.docs[0].id
+        assert data['last_id'] == self.docs[0].id
+        assert data['position'] == 2
         assert data['total'] == 3
 
     def test_t3_navigation_without_current_id(self):
