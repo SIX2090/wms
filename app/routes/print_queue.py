@@ -864,14 +864,14 @@ def register_print_queue_routes(app):
         except Exception as e:
             return jsonify({'status': 'error', 'msg': f'参数错误：{e}'}), 400
         ws = g.print_workstation
-        ws.status = 'online'
-        ws.last_heartbeat = datetime.now()
         if req.printers is None:
             # BUG-2026-08-24-005：代理本机枚举失败/未上报 → 只保活工作站，不调用
             # sync_workstation_printers，避免空上报把已有打印机误标 offline。
             created, online = 0, None
         else:
             created, online = sync_workstation_printers(ws, req.printers)
+        # 先查设备再改工作站，避免查询自动刷新在提交的锁处理范围外写库。
+        ws.status, ws.last_heartbeat = 'online', datetime.now()
         try:
             db.session.commit()
         except Exception:
