@@ -1,4 +1,4 @@
-/* The outer shell owns one document tab. The tab owns one live sheet or lookup. */
+/* Each desktop tab owns its own live sheet or lookup and its navigation history. */
 (function () {
     'use strict';
     const regular = /^\/(adjustment|after_sale_out|bom|check|in_order|opening_stock|out_order|purchase_order|purchase_request|requisition|sales|transfer|work_order)(?:\/(add|\d+)(\/edit)?)?$/;
@@ -37,6 +37,43 @@
             /^\/(sales\/quotes|sales\/shipments)(?:\/(?:new|\d+))?$/.exec(path) ||
             /^\/(mrp|subcontract(?:[_/](?:issue|receive))?)(?:\/\d+)?$/.exec(path);
         return other ? aliases[other[1]] || other[1] : null;
+    }
+
+    // Identity is for deduplication only. Always navigate with the complete original URL.
+    function documentId(raw) {
+        const family = match(raw);
+        if (!family || logisticsPage(raw)) return '';
+        const url = new URL(raw,location.origin);
+        // A contract can have several independent work orders and historical revisions.
+        if (family === 'project_bom') {
+            const work = url.searchParams.get('work_order') || '';
+            const revision = url.pathname.endsWith('/workbench') ? '' : url.searchParams.get('version') || '';
+            return [family,url.pathname,work,revision].join(':');
+        }
+        let id = /\/(\d+)(?:\/edit)?$/.exec(url.pathname)?.[1];
+        if (!id && /^\/(?:(?:other_)?(?:in|out)_order\/add|sales\/returns\/new)$/.test(url.pathname) &&
+                url.searchParams.get('review') !== '1') id = url.searchParams.get('order_id');
+        return id && /^\d+$/.test(id) ? family + ':' + id.replace(/^0+(?=\d)/,'') : '';
+    }
+    function isEntry(raw) {
+        const url = new URL(raw,location.origin);
+        return !documentId(raw) && !!match(raw) && !logisticsPage(raw) &&
+            (/\/(?:add|new)$/.test(url.pathname) && url.searchParams.get('review') !== '1' ||
+             /^\/(?:inventory_check|production_requisition)$/.test(url.pathname) ||
+             /^\/subcontract(?:[_/](?:issue|receive))?$/.test(url.pathname) && url.searchParams.get('mode') === 'new');
+    }
+    function desktopTabs() {
+        return window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.() ?
+            window.parent.WmsTabs : null;
+    }
+    function openLinked(raw, title) {
+        const tabs = desktopTabs();
+        if (!tabs || !match(raw)) return false;
+        const url = new URL(raw,location.origin);
+        const target = url.pathname + url.search + url.hash;
+        if (tabs.openFrom) tabs.openFrom(target,title,window);
+        else tabs.open(target,title);
+        return true;
     }
 
     // Canonical business identity for re-entry only. Never use this as the click target.
@@ -239,6 +276,9 @@
     }
     async function turn(url, key, beforeCommit, how) {
         if (loading) return;
+        const tabs = desktopTabs();
+        const id = documentId(url);
+        if (tabs && id && tabs.activateOther?.(url,window.frameElement)) return;
         loading = true;
         const point = snapshot();
         const previousTrail = trail.slice();
@@ -246,6 +286,7 @@
         const previous = trail.at(-1);
         let reloading = false;
         const origin = how === 'browse' ? window.WmsDocumentBrowse?.browseOrigin() : null;
+        if (tabs && id) window.frameElement.wmsTurningTo = id;
         try {
             await window.WmsSheet.turn(url,key,()=>{
                 beforeCommit();
@@ -274,7 +315,10 @@
             trail.splice(0,trail.length,...previousTrail);
             blankOrigin = previousOrigin;
             throw error;
-        } finally { loading = reloading; }
+        } finally {
+            loading = reloading;
+            if (tabs && id && !reloading) delete window.frameElement?.wmsTurningTo;
+        }
     }
 
     function open(raw, how='follow') {
@@ -282,6 +326,9 @@
         const key = match(dest);
         const source = logisticsPage(location.href);
         const next = logisticsPage(dest);
+        if (how === 'follow' && !next && key &&
+            ((documentId(dest) && documentId(dest) !== documentId(location.href)) ||
+             isEntry(dest) || key === 'project_bom') && openLinked(dest,'单据')) return true;
         if (source !== next && (key || (source && ['enterprise', 'hll'].includes(next))) &&
             window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.()) {
             const url = new URL(dest, location.origin);
@@ -319,7 +366,8 @@
         return true;
     }
 
-    window.WmsWorkspace = {match,logisticsPage,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
+    window.WmsWorkspace = {match,logisticsPage,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,
+        documentId,isEntry,openLinked,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }
@@ -363,6 +411,7 @@
     document.addEventListener('click',event=>{
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         if (event.target.closest?.('[data-lookup-back]')) {
+            if (!trail.length && window.frameElement?.wmsReturnSource?.activate()) return;
             open(null,'back');
             return;
         }
@@ -389,7 +438,7 @@
             window.parent.WmsTabs.openFrom(url.pathname + url.search + url.hash,link.textContent.trim(),window);
             return;
         }
-        const how = back ? 'back' : link.closest('.pagination') ||
+        const how = back ? 'back' : match(url.href) === 'project_bom' ? 'follow' : link.closest('.pagination') ||
             (document.getElementById('wmsLookupPage') && url.pathname === location.pathname &&
             url.searchParams.get('mode') !== 'new') ? 'replace' : 'follow';
         if (open(url.href,how)) {

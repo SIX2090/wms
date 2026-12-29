@@ -24,8 +24,7 @@
         (subcontractEntry && params.get('mode') === 'new' && document.querySelector('#wmsDocumentPage') ?
         [path,subcontractEntry[1],'new'] : null) || path.match(/^\/(.+?)\/(add|new|\d+)(?:\/edit)?$/);
     if (!match) {
-        // A normal click on this list's own sheet stays in the current workspace.
-        // Keep the original href/target for explicit new tabs and linked documents.
+        // Legacy pages without the workspace retain their standalone navigation.
         const list = path === '/opening_stock/list' ? 'opening_stock' : path.slice(1);
         const family = routes[list] || list;
         if (!window.WmsWorkspace && (extra[family] === path || WMS_ACTION_MODULES[family]?.navigator)) {
@@ -99,9 +98,31 @@
     function sourceList() {
         if (!current || params.get('nav_new')) return null;
         const trail = history.state?.wmsReturn?.trail || [];
-        return listAddress(params.get('from_list')) || listAddress(window.WmsWorkspace?.source?.()) ||
+        const caller = window.frameElement?.wmsReturnSource;
+        const live = caller && window.WmsWorkspace?.documentId?.(caller.detail) === key + ':' + current;
+        return (live && listAddress(caller.url)) || listAddress(params.get('from_list')) || listAddress(window.WmsWorkspace?.source?.()) ||
             listAddress(trail[trail.length - 1]) ||
             listAddress(document.referrer);
+    }
+    // When another filtered list activates an open document, update the turn
+    // range without remounting the form or disturbing its edit baseline.
+    function setListSource(origin) {
+        const list = listAddress(origin);
+        if (!current || !list || isBusy()) return;
+        const source = list.pathname + list.search;
+        if (params.get('from_list') === source && !params.has('nav_q')) return;
+        const url = new URL(location.href);
+        for (const name of ['nav_q','nav_wh','nav_type','nav_new']) {
+            params.delete(name);
+            url.searchParams.delete(name);
+        }
+        params.set('from_list',source);
+        url.searchParams.set('from_list',source);
+        history.replaceState(history.state,'',url.href);
+        document.querySelector('[data-clear-document-search]')?.remove();
+        window.WmsDocumentReturn?.changed?.();
+        window.frameElement?.dispatchEvent(new Event('wms:sheet-changed'));
+        refresh();
     }
     function business() {
         if (match[1] === 'sales/returns' || document.querySelector('#addForm[data-return-add]')) return '销售退货入库';
@@ -298,7 +319,13 @@
     }
     function move(url,how) {
         if (window.WmsSheet?.writing) return showToast('请等待当前操作完成','warning');
-        if (!turning) confirmLeave(abandon => switchSheet(url,abandon,false,how));
+        if (turning) return;
+        const workspace = window.WmsWorkspace;
+        if (how === 'follow' && workspace?.isEntry?.(url) && workspace.openLinked(url,'新增')) return;
+        // A hit in another tab never abandons this form or clears its draft.
+        if (window.frameElement && (workspace?.documentId?.(url) || workspace?.isEntry?.(url)) &&
+            window.parent.WmsTabs?.activateOther?.(url,window.frameElement)) return;
+        confirmLeave(abandon => switchSheet(url,abandon,false,how));
     }
     function creationPath() {
         if (legacyForm || ['inventory_check','production_requisition'].includes(match[1])) return mod.addUrl;
@@ -648,6 +675,7 @@
             reset.type = 'button';
             reset.className = 'btn btn-sm btn-link';
             reset.textContent = '清除查找';
+            reset.setAttribute('data-clear-document-search','');
             reset.addEventListener('click', () => {
                 const target = new URL(location.href);
                 target.searchParams.delete('nav_q');
@@ -706,6 +734,17 @@
             event.returnValue = true;
         });
         listen(document,'click', event => {
+            if (current && !event.defaultPrevented && !event.button && !event.ctrlKey && !event.metaKey &&
+                !event.shiftKey && !event.altKey && event.target.closest?.('[data-doc-native-create]')) {
+                // Native buttons reset a blank sheet in place. On a saved desktop
+                // sheet, leave the existing draft and open the original entry form.
+                const entry = movement ? '/other_' + key + '/add' : mod.addUrl;
+                if (entry && window.WmsWorkspace?.openLinked?.(entry,'新增')) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    return;
+                }
+            }
             const link = event.target.closest?.('a[data-wms-back], a[data-wms-leave]');
             if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey ||
                 event.altKey || !link) return;
@@ -715,6 +754,8 @@
                 showToast('请等待当前操作完成','warning');
                 return;
             }
+            if (link.hasAttribute?.('data-wms-back') && window.frameElement?.wmsReturnSource &&
+                window.WmsDocumentReturn?.hasSource?.() && !window.WmsWorkspace?.source?.()) return;
             if (!dirty()) return;
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -771,7 +812,7 @@
     function newOther() {
         if (movement) move('/other_' + key + '/add');
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup, browseOrigin};
+    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup, browseOrigin, setListSource};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

@@ -100,7 +100,19 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 win.WmsDocumentBrowse?.isBusy()===false;
         });
         const open = url=>page.evaluate(path=>WmsTabs.open(path,'原单'),url);
-        async function repeat(name, href, {otherTab=false,alias=false,focus=false,supplierResponse}={}) {
+        // Retain the actual frame and document: replacing either with a fresh
+        // copy of the same URL would still lose the operator's input.
+        const remember = () => page.evaluateHandle(()=>{
+            const frame=WmsTabs.getActiveFrame();
+            return {frame,doc:frame.contentDocument,url:frame.contentWindow.location.href};
+        });
+        async function retained(tab, active) {
+            assert.deepEqual(await tab.evaluate(({frame,doc,url})=>[
+                frame.isConnected,frame.contentDocument===doc,frame.contentWindow?.location.href===url,
+                WmsTabs.getActiveFrame()===frame
+            ]),[true,true,true,active]);
+        }
+        async function repeat(name, href, {otherTab=false,alias=false,focus=false,supplierResponse,sheets=1}={}) {
             if (supplierResponse) {
                 // The initial supplier request and the actual choices must both
                 // be ready. Other shell traffic does not indicate dropdown state.
@@ -152,7 +164,7 @@ module.exports = async function checkMenus(browser, fixture, login) {
             assert.equal(context.pages().length,1);
             assert.equal(tabs,tabsBefore);
             assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]
-                .filter(f=>f.contentDocument.querySelector('#wmsDocumentPage,#wmsLookupPage')).length),1);
+                .filter(f=>f.contentDocument.querySelector('#wmsDocumentPage,#wmsLookupPage')).length),sheets);
             assert.equal(await frame.locator('dialog[open],.modal.show').count(),0);
         }
 
@@ -208,15 +220,31 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await repeat('tab',opening,{otherTab:true,focus:true});
                 assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
                 assert.equal(Number(await qty.inputValue()),13);
+                const draft=await remember();
                 await menu(page,'/transfer');
-                await frame.locator('.wms-turn-dialog [value=stay]').click();
-                assert.equal(Number(await qty.inputValue()),13);
-                await menu(page,'/transfer');
-                await frame.locator('.wms-turn-dialog [value=discard]').click();
                 await ready('/transfer/add');
+                await retained(draft,false);
                 assert.equal(await frame.locator('#wmsLookupPage').count(),0);
-                await repeat('transfer-new','/transfer');
-                report('leave',['stay',13,'discard','/transfer/add']);
+                await repeat('transfer-new','/transfer',{sheets:2});
+                const transfer=await remember();
+                await menu(page,opening);
+                await ready('/opening_stock/add');
+                await retained(draft,true);
+                await retained(transfer,false);
+                assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
+                assert.equal(Number(await qty.inputValue()),13);
+                // Switching tabs does not discard changes. Closing one still requires confirmation.
+                const close=page.locator('#tabBar .tab-item.active .tab-close');
+                await close.click();
+                await page.locator('#cbConfirmCancel').filter({hasText:'继续编辑'}).click();
+                await retained(draft,true);
+                assert.equal(Number(await qty.inputValue()),13);
+                await close.click();
+                await page.locator('#cbConfirmOk').filter({hasText:'放弃修改'}).click();
+                await ready('/transfer/add');
+                await retained(transfer,true);
+                assert.equal(await draft.evaluate(({frame})=>frame.isConnected),false);
+                report('leave',['preserved',13,'stay',13,'discard','/transfer/add']);
             });
             await page.setViewportSize({width:1540,height:880});
             await run('material',async()=>{
@@ -292,8 +320,10 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 assert.equal(await frame.locator('[data-doc-edit]:visible,[data-doc-create]:visible,[onclick="saveDocument()"]').count(),0);
                 assert.equal(await frame.locator('#headerWarehouse').isDisabled(),true);
             } else {
+                const view=await page.evaluate(()=>WmsTabs.getActiveFrame().id);
                 await frame.locator('[data-doc-edit]').click();
                 await frame.locator('#wmsDocumentMode').filter({hasText:'编辑'}).waitFor();
+                assert.equal(await page.evaluate(()=>WmsTabs.getActiveFrame().id),view);
                 await frame.locator('#headerRemark').fill('编辑保留');
                 await repeat('edit',opening,{focus:true});
                 assert.equal(await frame.locator('#headerRemark').inputValue(),'编辑保留');
@@ -317,28 +347,79 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await start();
                 await open(opening);
                 await frame.locator('#openingStockRegisterTable').waitFor();
+                const list=await remember();
                 await frame.locator('a[href="/opening_stock/add"]:visible').first().click();
                 await ready('/opening_stock/add');
+                await retained(list,false);
+                const blank=await remember();
                 await frame.locator('a[data-wms-back]:visible').first().click();
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                await retained(list,true);
                 await frame.locator('#openingStockRegisterTable a[href="/opening_stock/1"]:visible').first().click();
                 await ready('/opening_stock/1');
+                await retained(list,false);
+                const detail=await remember();
                 await frame.locator('[data-doc-create]:visible').first().click();
                 await ready('/opening_stock/add');
+                await retained(blank,true);
+                await retained(detail,false);
                 await frame.locator('#headerRemark').fill('返回前录入');
-                await repeat('nested',opening,{focus:true});
+                await repeat('nested',opening,{focus:true,sheets:3});
                 const back=frame.locator('a[data-wms-back]:visible').first();
                 await back.click();
                 await frame.locator('.wms-turn-dialog [value=discard]').click();
                 await ready('/opening_stock/1');
+                await retained(detail,true);
                 await back.click();
                 await frame.locator('#openingStockRegisterTable').waitFor();
+                await retained(list,true);
                 report('restored',['/opening_stock/1','lookup']);
             });
-            await start();
-            for (const [href,path=href] of entries) await run(path,async()=>{
+            await run('document-links',async()=>{
+                await start();
+                await open('/in_order?type=product');
+                const table=frame.locator('#inOrderTable');
+                await table.waitFor();
+                const list=await remember();
+                const tabs=page.locator('#tabFrameWrap iframe');
+                const docs=new Map();
+                for (const id of [1,2,1]) {
+                    await table.locator('a:visible').filter({hasText:'BROWSER-IN-'+id}).first().click();
+                    await ready('/in_order/'+id);
+                    assert.equal(await frame.locator('#wmsDocumentPage').getAttribute('data-number'),'BROWSER-IN-'+id);
+                    await retained(list,false);
+                    if (!docs.has(id)) docs.set(id,await remember());
+                    await retained(docs.get(id),true);
+                    assert.equal(await tabs.count(),2+docs.size); // home, list and distinct documents
+                    await frame.locator('a[data-wms-back]:visible').first().click();
+                    await table.waitFor();
+                    await retained(list,true);
+                }
+                await open('/out_order/2');
+                await ready('/out_order/2');
+                assert.equal(await frame.locator('#wmsDocumentPage').getAttribute('data-number'),'BROWSER-OUT-2');
+                for (const doc of docs.values()) await retained(doc,false);
+                assert.equal(await tabs.count(),5);
+                assert.equal(context.pages().length,1);
+            });
+            // The home tab occupies one slot. At the limit, reject a new
+            // document without replacing even a clean tab, then start fresh.
+            const sheetLimit=15-1;
+            for (const [index,[href,path=href]] of entries.entries()) await run(path,async()=>{
+                const sheets=index%sheetLimit+1;
+                if (sheets===1) await start();
                 await open(path);
                 await ready(path);
-                await repeat(path,href);
+                await repeat(path,href,{sheets});
+                if (sheets===sheetLimit) {
+                    const before=await page.evaluateHandle(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]);
+                    const current=await remember();
+                    await open('/opening_stock/1');
+                    await page.locator('.cb-toast-body').filter({hasText:/15.*关闭/}).first().waitFor();
+                    await retained(current,true);
+                    assert.equal(await page.locator('#tabFrameWrap iframe').count(),15);
+                    assert.equal(await before.evaluate(frames=>frames.length===15 && frames.every(f=>f.isConnected)),true);
+                }
             });
             for (const [href] of entries.filter(([url])=>/^\/(?:other_)?(?:in|out)_order\/add|^\/after_sale_out\/add/.test(url))) {
                 await run('quantity '+href,async()=>{
@@ -392,17 +473,13 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     await open('/subcontract_'+op+'?mode=new');
                     await ready('/subcontract_'+op+'?mode=new');
                     await settled();
+                    const blank=await remember();
                     await open('/subcontract/'+op);
-                    const prompt=frame.locator('.wms-turn-dialog [value=discard]');
-                    await page.waitForFunction(()=>{
-                        const doc=WmsTabs.getActiveFrame().contentDocument;
-                        return doc.querySelector('dialog[open]') || doc.getElementById('wmsLookupPage');
-                    });
-                    if (await prompt.isVisible()) await prompt.click();
                     await page.waitForFunction(path=>WmsTabs.getActiveFrame().contentWindow.location.pathname===path &&
                         !!WmsTabs.getActiveFrame().contentDocument.getElementById('wmsLookupPage'),'/subcontract/'+op);
                     await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentDocument
                         .querySelector('#wmsLookupBody')?.inert===false);
+                    await retained(blank,false);
                     report('subcontract-'+op,'explicit list');
                 } finally {
                     report(op,[requests.slice(-6),await frame.locator('body').evaluate(()=>[location.pathname,
@@ -414,11 +491,15 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await start();
                 await menu(page,'/sales/add');
                 await ready('/sales/add');
+                const order=await remember();
                 await menu(page,'/sales/returns/new');
                 await ready('/sales/returns/new');
+                const salesReturn=await remember();
                 await open('/opening_stock/list?warehouse_id=1');
                 await frame.locator('#openingStockRegisterTable').waitFor();
                 assert.equal(await frame.locator('body').evaluate(()=>new URLSearchParams(location.search).get('warehouse_id')),'1');
+                await retained(order,false);
+                await retained(salesReturn,false);
                 report('explicit',['/sales/add','/sales/returns/new','/opening_stock/list?warehouse_id=1']);
             });
         }

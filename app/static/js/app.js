@@ -432,6 +432,7 @@ function prepareDocumentMenus() {
 window.WmsTabs = (function() {
     const tabs = new Map();
     let activeKey = '';
+    let activation = 0;
 
     function normalizeUrl(url) {
         const parsed = new URL(url, window.location.origin);
@@ -518,8 +519,11 @@ window.WmsTabs = (function() {
         const data = Array.from(tabs.values()).map(function(tab) {
             return { key: tab.key, url: tab.url, title: tab.title };
         });
-        localStorage.setItem('wms_open_tabs', JSON.stringify({ owner: document.getElementById('tabBar')?.dataset?.tabOwner,
-            activeKey, activeUrl:tabs.get(activeKey)?.url, tabs:data }));
+        const state = JSON.stringify({owner:document.getElementById('tabBar')?.dataset?.tabOwner,
+            activeKey, activeUrl:tabs.get(activeKey)?.url, tabs:data});
+        // Another browser tab (including Ctrl+click) must not replace this window's F5 state.
+        try { window.sessionStorage?.setItem('wms_open_tabs',state); } catch (_) { /* Storage unavailable. */ }
+        try { localStorage.setItem('wms_open_tabs',state); } catch (_) { /* Keep the live tabs usable. */ }
     }
 
     function activate(key) {
@@ -534,6 +538,7 @@ window.WmsTabs = (function() {
             tab.frame.classList.toggle('active', active);
         });
         const activeTab = tabs.get(key);
+        activeTab.lastActive = ++activation;
         activeTab.openedBefore = true;
         activeTab.button.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
         if (returning && !tabIsDirty(activeTab) && !window.WmsWorkspace?.match(activeTab.url)) {
@@ -639,22 +644,44 @@ window.WmsTabs = (function() {
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
 
-    function refocusDocumentMenu(tab, url, intent) {
-        const child = tab.frame.contentWindow.WmsWorkspace;
-        if (intent !== 'menu' || !child?.keepsMenu?.(url)) return false;
-        if (tab.key === activeKey) child.refocus?.();
+    function documentId(url) {
+        return window.WmsWorkspace?.documentId?.(url) || '';
+    }
+
+    function findTab(url) {
+        const normalized = normalizeUrl(url);
+        const id = documentId(normalized);
+        return Array.from(tabs.values()).find(tab => tab.url === normalized ||
+            (id && (documentId(tab.url) === id || tab.frame.wmsTurningTo === id)));
+    }
+
+    // A turn owns both its old form and its pending destination until it succeeds or fails.
+    function activateOther(url, frame) {
+        const found = findTab(url);
+        if (!found || found.frame === frame) return false;
+        if (tabs.get(activeKey)?.frame === frame && !turnInProgress(found)) activate(found.key);
+        return true;
+    }
+    function turnInProgress(tab) {
+        if (!tab.frame.wmsTurningTo) return false;
+        showToast('这张单据正在切换，请稍后再打开。','warning');
         return true;
     }
 
-    function dispatchDocument(tab, url, intent) {
-        if (!refocusDocumentMenu(tab, url, intent)) {
-            tab.frame.contentWindow.WmsWorkspace.open(url, 'menu');
-        }
-    }
-
-    function sharesDocumentTab(url) {
+    function menuTab(url) {
         const workspace = window.WmsWorkspace;
-        return workspace?.match(url) && !workspace.logisticsPage?.(url);
+        if (!workspace?.match(url) || workspace.logisticsPage?.(url)) return;
+        return Array.from(tabs.values()).sort((a,b)=>b.lastActive-a.lastActive).find(tab => {
+            try {
+                if (tab.frame.contentWindow?.WmsWorkspace?.keepsMenu?.(url)) return true;
+                // A repeated menu may arrive before the new sheet has mounted.
+                if (!tab.frame.contentWindow?.WmsDocumentBrowse && workspace.isEntry(tab.url)) {
+                    const target = url === '/opening_stock/list' ? '/opening_stock' : workspace.menuUrl(url);
+                    return workspace.menuUrl(tab.url) === target;
+                }
+            } catch (_) { /* Frames outside the shell cannot be used as a menu target. */ }
+            return false;
+        });
     }
 
     function open(url, title, intent) {
@@ -671,46 +698,20 @@ window.WmsTabs = (function() {
         }
 
         const normalizedUrl = normalizeUrl(url);
-        const workspace = window.WmsWorkspace;
-        if (sharesDocumentTab(url)) {
-            const sheet = Array.from(tabs.values()).find(tab => sharesDocumentTab(tab.url));
-            if (sheet) {
-                activate(sheet.key);
-                if (sheet.url === normalizedUrl) {
-                    delete sheet.pendingUrl;
-                    // Direct creation links can match the live sheet exactly.
-                    // Returning from another tab still needs its editor focus.
-                    refocusDocumentMenu(sheet, normalizedUrl, intent);
-                    return;
-                }
-                // The workspace script can load before the sheet knows its business type.
-                const state = sheet.frame.contentDocument?.readyState;
-                if (sheet.frame.contentWindow?.WmsWorkspace && (!state || state === 'complete')) {
-                    delete sheet.pendingUrl;
-                    dispatchDocument(sheet, normalizedUrl, intent);
-                } else sheet.pendingUrl = {url:normalizedUrl,intent};
-                return;
-            }
-        }
-        const existingTab = Array.from(tabs.values()).find(tab => tab.url === normalizedUrl);
+        const menu = intent === 'menu' && menuTab(normalizedUrl);
+        const existingTab = menu || findTab(normalizedUrl);
         if (existingTab) {
+            if (turnInProgress(existingTab)) return false;
             activate(existingTab.key);
+            if (menu) menu.frame.contentWindow?.WmsWorkspace?.refocus?.();
             return;
+        }
+        if (tabs.size >= MAX_TABS) {
+            showToast('已打开 ' + MAX_TABS + ' 个页面，请先关闭一个页面后再打开。', 'warning');
+            return false;
         }
         let key = makeKey(normalizedUrl);
         while (tabs.has(key)) key += '_new';
-
-        if (tabs.size >= MAX_TABS) {
-            const replaceable = Array.from(tabs.values()).find(function(tab) {
-                return !tabIsDirty(tab) && !(tab.key === activeKey &&
-                    (workspace?.logisticsPage?.(url) || workspace?.logisticsPage?.(tab.url)));
-            });
-            if (!replaceable) {
-                showToast('已打开 ' + MAX_TABS + ' 个页面，请保存或关闭一个页面后再打开。', 'warning');
-                return;
-            }
-            removeTab(replaceable.key);
-        }
 
         const tabTitle = (title || normalizedUrl || '页面').replace(/\s+/g, ' ').trim();
         const button = document.createElement('div');
@@ -770,12 +771,8 @@ window.WmsTabs = (function() {
             try {
                 const tab = tabs.get(key);
                 const frameTitle = frame.contentDocument && frame.contentDocument.title;
-                if (!tab) return;
-                if (tab.pendingUrl && frame.contentWindow?.WmsWorkspace) {
-                    const pendingUrl = tab.pendingUrl;
-                    delete tab.pendingUrl;
-                    dispatchDocument(tab, pendingUrl.url, pendingUrl.intent);
-                }
+                if (!tab || tab.frame !== frame) return;
+                delete frame.wmsTurningTo;
                 tab.dirty = false;
                 if (frameTitle) {
                     tab.title = frameTitle.replace(/\s+/g, ' ').trim();
@@ -790,7 +787,8 @@ window.WmsTabs = (function() {
                     if (!field.form && field.matches('[type="checkbox"], [type="radio"]')) return;
                     if (field.matches('[type="hidden"], [readonly]') && !field._flatpickr) return;
                     const form = field.closest('form');
-                    if (form && (form.getAttribute('method') || '').toLowerCase() === 'get') return;
+                    const method = form?.getAttribute('method')?.toLowerCase();
+                    if (method === 'get' || (!method && form?.id === 'filterForm')) return;
                     tab.dirty = true;
                 };
                 if (event?.type !== 'wms:sheet-changed') {
@@ -830,20 +828,33 @@ window.WmsTabs = (function() {
         if (isMobileViewport() || !document.getElementById('tabBar')) return;
         const currentUrl = window.location.pathname + window.location.search + window.location.hash;
         const currentTitle = (window.location.pathname === '/' ? '首页' : document.title) || '页面';
+        const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
+        // A direct document link (including Ctrl+click) must not inherit a full workspace.
+        if (!reload && documentId(currentUrl)) {
+            open(currentUrl,currentTitle);
+            return;
+        }
         let restored = null;
-        try { restored = JSON.parse(localStorage.getItem('wms_open_tabs') || 'null'); } catch (error) { restored = null; }
+        try {
+            restored = JSON.parse((reload && window.sessionStorage?.getItem('wms_open_tabs')) ||
+                localStorage.getItem('wms_open_tabs') || 'null');
+        } catch (error) { restored = null; }
         if (restored && restored.owner !== document.getElementById('tabBar').dataset?.tabOwner) restored = null;
         const savedTabs = Array.isArray(restored && restored.tabs) ? restored.tabs : [];
-        const reload = window.performance?.getEntriesByType?.('navigation')[0]?.type === 'reload';
-        const priorActive = restored?.activeUrl || savedTabs.find(tab => tab.key === restored?.activeKey)?.url;
-        const isSheet = sharesDocumentTab;
-        const preferred = reload && isSheet(priorActive) ? priorActive :
-            isSheet(currentUrl) ? currentUrl : savedTabs.find(tab=>isSheet(tab.url))?.url;
-        for (const {url, title} of savedTabs.slice(0, MAX_TABS)) {
-            if (isSheet(url) && url !== preferred) continue;
-            if (url && title && new URL(url, window.location.origin).pathname !== '/contract/progress') open(url, title);
+        if (!reload && savedTabs.length >= MAX_TABS && currentUrl !== '/' &&
+            !savedTabs.some(tab => tab?.url === currentUrl)) {
+            open(currentUrl,currentTitle);
+            return;
         }
-        const active = priorActive && Array.from(tabs.values()).find(tab => tab.url === normalizeUrl(priorActive));
+        const priorActive = restored?.activeUrl || savedTabs.find(tab => tab?.key === restored?.activeKey)?.url;
+        for (const saved of savedTabs.slice(0, MAX_TABS)) {
+            if (!saved || typeof saved.url !== 'string' || !saved.url.startsWith('/') || !saved.title) continue;
+            if (/^\/[\/\\]/.test(saved.url)) continue;
+            const url = new URL(saved.url,window.location.origin);
+            if (url.origin !== window.location.origin || (!reload && url.pathname === '/contract/progress')) continue;
+            open(saved.url,saved.title);
+        }
+        const active = priorActive && findTab(priorActive);
         if (reload && active) activate(active.key);
         else open(currentUrl, currentTitle);
     }
@@ -912,12 +923,40 @@ window.WmsTabs = (function() {
     // 拦截 open 让每次新开 tab 重新绑定
     const _origOpen = open;
     function openWithCtx(url, title, intent) {
-        _origOpen(url, title, intent);
+        const target = new URL(url,window.location.origin);
+        // A reused numeric ID does not prove that a binding or its allocations
+        // are still valid. Check the original receipt without reloading the editor.
+        if (!isMobileViewport() && documentId(url) &&
+            (target.searchParams.has('from_result') || target.searchParams.has('from_push'))) {
+            const existing = findTab(url);
+            if (existing) {
+                const at = ++activation;
+                target.searchParams.set('embedded','1');
+                return WMS.api.getResponse(target.pathname + target.search,{cache:'no-store'}).then(async response=>{
+                    if (!response.ok || response.redirected || !response.headers.get('content-type')?.includes('text/html'))
+                        throw Error();
+                    const template = document.createElement('template');
+                    template.innerHTML = await response.text();
+                    if (activation !== at || findTab(url) !== existing) return false;
+                    const page = existing.frame.contentDocument?.getElementById('wmsDocumentPage');
+                    const incoming = template.content.getElementById('wmsDocumentPage');
+                    if (!page || !incoming || ['sheetOwner','role','number'].some(k=>page.dataset[k] !== incoming.dataset[k]))
+                        throw Error();
+                    return _origOpen(url,title,intent);
+                }).catch(()=>{
+                    if (activation === at) showToast('原单据已变化或无法核实，请从来源单重新核对。','warning');
+                    return false;
+                });
+            }
+        }
+        const result = _origOpen(url, title, intent);
         setTimeout(bindContextMenu, 0);
+        return result;
     }
 
     return {
         open: openWithCtx,
+        activateOther,
         getActiveFrame: () => tabs.get(activeKey)?.frame,
         close: close,
         closeOthers: closeOthers,

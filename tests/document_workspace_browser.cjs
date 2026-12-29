@@ -6,21 +6,17 @@ const assert = require('node:assert/strict');
 
 // BUG-2026-12-27-019. replaceState exposes the target address before the
 // replacement document has arrived. The detached controllers cannot accept edits.
+// Exercise the in-place transition on an embedded page without the desktop
+// shell. In the desktop shell these are separate tabs with live controllers.
 async function delayedPolicyChange(p, fixture) {
-    await p.goto(fixture.origin+'/');
-    await p.waitForFunction(()=>WmsTabs.getActiveFrame()?.contentDocument?.location.pathname==='/' &&
-        WmsTabs.getActiveFrame().contentDocument.readyState==='complete');
     const target='/in_order/add';
     const observations=[];
     for (const from of ['/transfer/add','/transfer']) {
         const lookup=from==='/transfer';
         const ids=lookup ? ['wmsLookupPage','wmsLookupBody'] : ['wmsDocumentPage','wmsDocumentBody'];
-        await p.evaluate(path=>WmsTabs.open(path,'调拨'),from);
-        await p.waitForFunction(({from,ids})=>{
-            const win=WmsTabs.getActiveFrame()?.contentWindow;
-            return win?.location.pathname===from && win.document.readyState==='complete' &&
-                win.WmsWorkspace && ids.every(id=>win.document.getElementById(id)?.inert===false);
-        },{from,ids});
+        await p.goto(fixture.origin+from+'?embedded=1');
+        await p.waitForFunction(({from,ids})=>location.pathname===from && document.readyState==='complete' &&
+            window.WmsWorkspace && ids.every(id=>document.getElementById(id)?.inert===false),{from,ids});
         let resume;
         const hold=new Promise(resolve=>{resume=resolve;});
         const pattern='**/in_order/add*';
@@ -33,21 +29,17 @@ async function delayedPolicyChange(p, fixture) {
         try {
             await Promise.all([
                 p.waitForRequest(r=>r.isNavigationRequest() && new URL(r.url()).pathname===target),
-                p.evaluate(path=>WmsTabs.open(path,'采购入库'),target)
+                p.evaluate(path=>WmsWorkspace.open(path,'menu'),target)
             ]);
-            blocked=await p.evaluate(ids=>{
-                const doc=WmsTabs.getActiveFrame().contentDocument;
-                return {path:doc.location.pathname,locked:ids.map(id=>doc.getElementById(id)?.inert)};
-            },ids);
+            blocked=await p.evaluate(ids=>({path:location.pathname,
+                locked:ids.map(id=>document.getElementById(id)?.inert)}),ids);
             console.log('POLICY_WAIT',from,JSON.stringify(blocked));
         } finally {
             resume();
         }
-        await p.waitForFunction(()=>{
-            const win=WmsTabs.getActiveFrame()?.contentWindow;
-            return win?.document.readyState==='complete' && win.WmsDocumentBrowse?.key==='in_order' &&
-                win.document.querySelector('#wmsDocumentBody')?.inert===false;
-        });
+        await p.waitForFunction(path=>location.pathname===path && document.readyState==='complete' &&
+            window.WmsDocumentBrowse?.key==='in_order' &&
+            document.querySelector('#wmsDocumentBody')?.inert===false,target);
         await p.unroute(pattern,intercept);
         observations.push(blocked);
     }
@@ -203,7 +195,7 @@ async function verify(browser, fixture) {
         fixture = await server(repo,'workspace');
         await require('./menu_reentry.cjs')(browser,fixture,login);
         await verify(browser,fixture);
-        console.log('Single workspace browser checks passed');
+        console.log('Document tabs and in-place navigation browser checks passed');
     } finally {
         if (fixture) await fixture.close();
         await browser.close();

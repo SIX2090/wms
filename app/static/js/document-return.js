@@ -21,7 +21,8 @@
     const entries = new Set([
         '/', '/index', '/pending_documents', '/approval', '/operation_audit', '/contract',
         '/contract/progress', '/opening_stock/progress', '/purchase_order/followup',
-        '/subcontract/progress',
+        '/subcontract/progress', '/wechat_share', '/batch_import',
+        '/ai/warehouse_workbench', '/ai/purchase_workbench', '/ai/sales_workbench',
         '/report', '/report/dashboard', '/purchase_report', '/stock_query',
         '/sales/dashboard', '/sales/exceptions', '/sales/reconciliation', '/sales/report',
         '/sales/outflow_report', '/sales/trend_report', '/sales/execution_report',
@@ -30,7 +31,8 @@
     ]);
     function businessPage(path) {
         const module = path.slice(1).replace(/\/(?:add|new|list|\d+(?:\/(?:edit|push|amend|equipment))?)$/, '');
-        return modules.has(module) || entries.has(path) || window.WmsWorkspace?.match(path) || /^\/report\/view\/[a-z_]+$/.test(path) ||
+        return modules.has(module) || entries.has(path) || window.WmsWorkspace?.match(path) ||
+            window.WmsWorkspace?.logisticsPage?.(path) || /^\/report\/view\/[a-z_]+$/.test(path) ||
             /^\/contract\/\d+\/project-bom(?:\/workbench)?$/.test(path);
     }
 
@@ -55,11 +57,23 @@
         tabs.openFrom = function (url, title, sourceWindow) {
             const source = tabs.getActiveContext();
             const sourceFrame = tabs.getActiveFrame();
+            if (!source || sourceFrame?.contentWindow !== sourceWindow) return;
             const origin = address(sourceWindow.location.href);
-            const detail = address(url);
-            tabs.open(url, title);
+            const requested = address(url);
+            const opened = tabs.open(url,title);
+            function attach(ok) {
+                if (ok !== false && address(sourceWindow.location.href) === origin)
+                    attachCaller(source,sourceFrame,sourceWindow,origin,requested);
+            }
+            if (opened?.then) return opened.then(attach);
+            attach(opened);
+        };
+        function attachCaller(source,sourceFrame,sourceWindow,origin,requested) {
             const dest = tabs.getActiveFrame();
-            if (!origin || !detail || !source || sourceFrame?.contentWindow !== sourceWindow ||
+            const detail = address(tabs.getActiveContext()?.url);
+            const id = window.WmsWorkspace?.documentId?.(requested);
+            if (!origin || !requested || !detail ||
+                (requested !== detail && (!id || id !== window.WmsWorkspace.documentId(detail))) ||
                 !dest || dest === sourceFrame || sourceFrame.wmsReturnSource?.url === detail) return;
             const caller = {
                 detail, url: origin,
@@ -70,18 +84,14 @@
                     return true;
                 }
             };
-            function attach() {
-                if (address(dest.wmsReturn?.url) === detail) dest.wmsReturn.trail = [origin];
-                dest.wmsReturnSource = caller;
-            }
-            if (address(tabs.getActiveContext()?.url) === detail) attach();
-            else if (window.WmsWorkspace?.match(detail)) {
-                // The existing tab still shows the previous address until the turn commits.
-                dest.addEventListener('wms:sheet-changed', () => {
-                    if (address(dest.contentWindow.location.href) === detail) attach();
-                }, {once:true});
-            }
-        };
+            if (address(dest.wmsReturn?.url) === detail) dest.wmsReturn.trail = [origin];
+            dest.wmsReturnSource = caller;
+            dest.contentWindow?.WmsDocumentBrowse?.setListSource?.(origin);
+            const back = dest.contentDocument?.querySelector?.('#wmsDocumentPage a[data-wms-back]');
+            if (back) back.hidden = false;
+            const lookup = dest.contentDocument?.getElementById?.('wmsLookupPage');
+            if (lookup) lookup.hidden = false;
+        }
     }
 
     if (frame) {
@@ -146,6 +156,7 @@
     // before the operator returns. Keep the caller even across these transitions.
     const originTab = frame?.wmsReturnSource;
     if (originTab?.detail === current && address(originTab.url)) trail = [address(originTab.url)];
+    if (originTab && document.getElementById('wmsLookupPage')) document.getElementById('wmsLookupPage').hidden = false;
     const state = {owner, url:current, trail};
     history.replaceState({...history.state, wmsReturn:state}, '');
     if (frame) frame.wmsReturn = state;
@@ -172,6 +183,10 @@
         event.preventDefault();
         const caller = frame?.wmsReturnSource;
         if (caller && address(caller.url) === dest && caller.activate()) return;
+        if (frame && parent.WmsTabs?.open && !parent.isMobileViewport?.()) {
+            parent.WmsTabs.open(dest,'返回来源');
+            return;
+        }
         const url = new URL(dest, location.origin);
         if (frame || new URLSearchParams(location.search).get('embedded') === '1') {
             url.searchParams.set('embedded', '1');
