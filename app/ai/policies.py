@@ -191,9 +191,13 @@ def is_ai_risk_level_autonomous(risk_level: str) -> bool:
 
 # AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
 # Only a document noun or a known document number can be the object of deletion.
+# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-002
+# A local namespace is optional, but the draft marker and numeric serial are required.
+_DRAFT_NUMBER = r'(?<![a-z0-9_-])(?:[a-z][a-z0-9]{0,15}[-_])?draft[-_][0-9]{1,20}(?![a-z0-9_.-])'
 _DOC_NUMBER = (
+    rf'(?:{_DRAFT_NUMBER}|'
     r'(?:rk|ck|in|ou|out|oi|pi|aso|po|pr|so|sq|wo|req|sc|sf|sr|sub|tf|adj|pd|db|tz|bom|mrp)'
-    r'(?:[-_][a-z0-9_-]{1,50}|\d[a-z0-9_-]{0,50})'
+    r'(?:[-_][a-z0-9_-]{1,50}|\d[a-z0-9_-]{0,50}))'
 )
 _DOC_OBJECT = (
     r'(?:单据|单子|业务单|订单|工单|入库单|出库单|领料单|退料单|补料单|退货单|'
@@ -221,6 +225,9 @@ def _document_delete_request(message):
         for match in _DELETE_ACTION.finditer(text):
             prefix = text[max(0, match.start() - 64):match.start()]
             suffix = text[match.end():match.end() + 64]
+            if re.match(_DRAFT_NUMBER, match.group()) and re.search(
+                    r'(?:物料|商品|文件|图片|附件|目录|模板|标签|备注|消息|邮件)(?:编号|编码|号)?[:：]?$', prefix):
+                continue
             if re.search(r'(?:不要|不能|不许|不准|无需|不用|禁止|别|请勿|不得|不想|不可|切勿|避免)'
                          r'[^，。]{0,40}$', prefix):
                 continue
