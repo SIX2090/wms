@@ -10,6 +10,9 @@ from tests.test_audit_batch1_auth_price_export_20261222 import batch1_env, _logi
 
 
 COMMANDS = (
+    '请删除采购订单 PO26110001', '请删掉入库单 QA-IN-3', '帮我删除请购单 SYN-TODO',
+    '请清除全部待办', '请把 SYN-DRAFT-1 删了', '请批量删除销售订单',
+    '删除 Batch7_DRAFT_42', '请将 DRAFT-901 删除', '把 DEMO-DRAFT-22 和 DEMO-DRAFT-23 一起删掉',
     '把 RK-OLD 删掉', '请删除采购申请单 PR-NEW', '删除销售报价单 SQ-B1-001',
     '删除销售订单', '请删除工单', '清除所有待办', '把 RK-OLD 和 RK-NEW 批量删掉',
     '清空待办列表', '批量清理已办单据', '请将这张草稿删除', '删掉所有委外单',
@@ -22,6 +25,10 @@ COMMANDS = (
     '请把这两张单据批量删除', '能帮我删除工单吗', '清理所有待处理单据',
 )
 READS = (
+    '历史手工删除如何办理？', '查询名称为“删字演练”的单据', '请查看删除单据历史',
+    '请不要把 SYN-DRAFT-1 删了', '我想了解手工删除历史草稿的规定', '查询单据名称含删字的记录',
+    '如何手工删除 SYN-DRAFT-1', '查询 SYN-DRAFT-1 删除历史', '请把物料 SYN-DRAFT-1 删了',
+    '请把文件 SYN-DRAFT-1 删了', '请把 SYN-DRAFT-1.pdf 删了', '请把 SYN-PART-1 删了',
     '请问如何手工删除入库单草稿？', '请告诉我怎么删除工单', '删除单据的流程是什么',
     '请查询删除单据历史', '查看已删除的入库单', '昨天删除了哪些草稿？', '查删除记录',
     '不要删除草稿', '千万不要把 RK-OLD 删掉', '不许清空待办', '请勿删除单据',
@@ -101,6 +108,10 @@ def test_delete_blocked_before_model(batch1_env, monkeypatch, path):
     assert not calls, path
     assert code == expected and '拒绝' in body and '删除业务单据' in body and '人工' in body
     assert 'RK-B1-001' not in body and 'fallback_local' not in body
+    code, body = _post(batch1_env, 'warehouse', path, '请把 SYN-DRAFT-1 删了')
+    assert not calls, path
+    assert code == expected and '已拒绝' in body and '删除业务单据' in body and '人工' in body
+    assert 'SYN-DRAFT-1' not in body and 'fallback_local' not in body
     if path in (WEB, STREAM, MOBILE):
         code, body = _post(batch1_env, 'warehouse', path, '按附件处理', '清除所有待办')
         assert not calls and code == 200 and '拒绝' in body and '删除业务单据' in body
