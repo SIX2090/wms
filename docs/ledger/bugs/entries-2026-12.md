@@ -4281,3 +4281,13 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **回归** tests/test_n2_warehouse.py、test_menu_document_regressions.py、test_continuous_document_navigation.py。修前 4 个四仓场景及 9 个菜单场景越仓，修后通过。独立副本仅撤导航路由后同 13 项失败，恢复同树后 92 项通过。多角色报表和明细见 test_n2_statements.py 与 test_n2_drilldown.py。
 - **相邻复核** 397 文件首轮另发现 test_opening_stock_doc_navigation.py 的 T2 原预期要求从副仓直达主仓。保留三单原夹具及首次失败记录，按新决定补副仓唯一单、主仓两单互翻及期初列表显式全仓倒序的首前后末检查。
 - **生效确认** 待确认。未推送，目标 CI 和生产未验。上线时需重启 WMS 服务并以原始请求及列表复核。
+
+## 已修复并纳入回归 · 原领料退回追溯（2026-12-29，本地隔离验证）
+
+### BUG-2026-12-29-202: 原领料退料入库缺少直达来源工单的入口
+
+- **反例与根因** 合成领料已完成，按其明细退回。工单能看到退料单，其他入库共用表头只在产品入库分支展示工单，仓管、财务反查为空。采购可读入库但无权查看工单。
+- **修复** app/services/document_detail.py 只读核对原领料与退回单两条外键、完成状态、退料类型、发料仓、物料与冲突来源，按工单详情注册角色决定展示。app/routes/in_order.py 在查看和编辑入口复用，app/templates/in_order_add.html 沿用关联单身份标记。缺依据保留原显示，不按用途、合同、仓名近似匹配。
+- **R6** 从 requisition.create_requisition_return_draft 追到其他入库列表、详情继承表单、编辑别名、工单详情和反查。直接工单退料无原领料键、产品入库、销售退货各有独立来源。移动确认、原生接口、AI 读取、脚本、报表、导入导出及打印无该共用表头跳转，未改其权限或数据。
+- **回归** tests/test_n2b_return.py、tests/browser_n2b.py 覆盖待办与已办、仓管与财务、采购拒绝、失效标记、仓别与不确定来源。隔离仅撤本修复再现，恢复同树通过。浏览器以嵌入列表实际跳转为准。
+- **生效确认** 本地隔离复验。生产需重启 WMS 服务生效。目标 CI、生产与现场待确认，未部署。
