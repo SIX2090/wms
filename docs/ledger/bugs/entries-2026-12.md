@@ -4270,3 +4270,13 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查** 反查通知读写、备份状态、打印告警、首页、手机、原生、AI、报表和脚本。磁盘与备份共用巡检展示，打印已读和各仓库存预警保持独立。沿用上游手机跳转与拒访问提示。
 - **回归** test_operations_readiness_admin.py 核管理员可见一次、仓管不可见、打印全部已读不影响、跨日旧记录、恢复及同日复发。集成隔离副本加用例与仅撤模板时，管理员正文计数均为 0，预期 1。修复与恢复均通过。并核 test_operations_readiness_visibility.py、test_operations_readiness.py、test_print_alerts.py 和首页相邻用例。
 - **生效确认** 待确认。生产需重启 WMS 服务生效。仅本地集成，目标 CI 和现场未验证。
+
+## 已修复并纳入回归 · AI 权限（2026-12-29）
+
+### BUG-2026-12-29-101: 销售无法读取已授权的知识库
+
+- **复现与影响** D15-19。销售在角色、全开和白名单命中时查询采购入库 SOP，普通与流式均返回权限拒绝。矩阵已列销售，运行策略和验证脚本却同时漏列。
+- **根因与修复** AI-C01-FIX-SALES-KB-20261229-001，4aa366da3。仅在 app/ai/policies.py 的 knowledge_base 增补销售，同步 scripts/verify_ai_permission_matrix.py 此项预期。
+- **同类排查** 工具注册表继承策略，网页助手及流式经 read_queries 和 usage_help 校验，涵盖手工采购入库与缺料解释。capabilities 仍取业务角色与功能开关交集。原生聊天和语音先限仓管或管理员。未改入口、其他工具、价格、库存及草稿写入。
+- **回归** tests/test_n1_ai_permissions.py 和 tests/test_n1_role_evidence.py。3fbc47be0 修前 7 失败、26 通过，修后 33 通过。独立副本仅撤修复后同 7 项失败，恢复后 33 通过。覆盖总开关、灰度、名单、同单越界拒绝、四仓联查、对账及经办人。
+- **生效确认** Cloud 受管隔离复验，目标 CI 与生产待确认。未部署。
