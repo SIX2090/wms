@@ -1384,7 +1384,7 @@ function restoreReceiptRowMeta(row, meta) {
             return {
                 columns, startColIndex: 0,
                 reviewRows: rows.slice(headerRows), headerRows,
-                openReview: options => WMS.showPurchasePasteReview({ ...options, title: '核对其他入库明细' }),
+                openReview: options => WMS.DocumentGrid.showPasteReview(options, '核对其他入库明细'),
                 validateTarget(row) {
                     if (row.dataset.lineId || row.querySelector('.material-code')?.value.trim() || receiptRowHasDetails(row)) {
                         return '已有内容，请从空白行粘贴。';
