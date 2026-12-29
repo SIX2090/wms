@@ -4270,3 +4270,13 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **同类排查** 反查通知读写、备份状态、打印告警、首页、手机、原生、AI、报表和脚本。磁盘与备份共用巡检展示，打印已读和各仓库存预警保持独立。沿用上游手机跳转与拒访问提示。
 - **回归** test_operations_readiness_admin.py 核管理员可见一次、仓管不可见、打印全部已读不影响、跨日旧记录、恢复及同日复发。集成隔离副本加用例与仅撤模板时，管理员正文计数均为 0，预期 1。修复与恢复均通过。并核 test_operations_readiness_visibility.py、test_operations_readiness.py、test_print_alerts.py 和首页相邻用例。
 - **生效确认** 待确认。生产需重启 WMS 服务生效。仅本地集成，目标 CI 和现场未验证。
+
+## 已修复并纳入回归 · 四仓翻单（2026-12-29，本地隔离验证）
+
+### BUG-2026-12-29-201: 旧工具栏只传 current_id 时翻到别仓同类单
+
+- **依据与反例** 使用人 12-29 确认单仓翻单保持本仓，显式全仓查询才合并。四仓各两张同类单，管理员直达入库、销售、期初或调拨时返回 8 张而非 2 张。原菜单测试对两仓旧请求的预期依据本次决定收窄，保留业务类型、历史空类型、异名、冲突类型和前后边界断言。
+- **根因与修复** app/routes/document_navigation.py 将按当前仓过滤误绑到 nav_scope 排序标识。直达按当前单据的仓、工单发料仓或调出仓过滤，文本仓继续使用名称、编码和入出库过账匹配。显式仓与当前单冲突的文本或 ID 请求拒绝。保留已有角色、业务类型和排序，未变更库存、报表或交易。
+- **R6** 全仓按接口路径、模块配置、current_id、nav_scope、nav_list 和仓库匹配器反查。app/static/js/app.js 旧工具栏和 pages/opening-stock.js 旧期初请求受影响，document-browse.js 直达已传 nav_scope，列表仍调用各自鉴权查询，保留销售全仓、筛选、排序和页码。文本仓覆盖出入库、售后、销售、盘点、调整、工领与委外，ID 仓覆盖期初、工单、试算，调拨按调出仓。无仓单头不增设推断仓。网页模板、移动、原生、AI、脚本、导出和打印未发现另一直调实现。无当前单的查找沿用原入口。未在设备逐页验证全部单型。
+- **回归** tests/test_n2_warehouse.py、test_menu_document_regressions.py、test_continuous_document_navigation.py。修前 4 个四仓场景及 9 个菜单场景越仓，修后通过。独立副本仅撤导航路由后同 13 项失败，恢复同树后 92 项通过。多角色报表和明细见 test_n2_statements.py 与 test_n2_drilldown.py。
+- **生效确认** 待确认。未推送，目标 CI 和生产未验。上线时需重启 WMS 服务并以原始请求及列表复核。
