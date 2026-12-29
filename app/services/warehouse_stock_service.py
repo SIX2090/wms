@@ -642,13 +642,13 @@ def verify_material_three_ledgers(material) -> tuple[bool, dict]:
     from math import fsum
     from core.settings import location_management_enabled
     from db import db
-    from models import LocationInventory, Material, StockTransaction
+    from models import LocationInventory, Material
+    from services.stock_deduction import _read_material_and_movements
 
     mid = getattr(material, 'id', material)
     mat = db.session.get(Material, mid)
-    one = float(mat.stock or 0) if mat else 0.0
-    three = fsum(r.quantity or 0 for r in StockTransaction.query.filter_by(material_id=mid).all())
     location_on = location_management_enabled()
+    one, three = _read_material_and_movements(mat, mid, location_on)
     two = None
     if location_on:
         two = fsum(r.quantity or 0 for r in LocationInventory.query.filter_by(material_id=mid).all())

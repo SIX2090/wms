@@ -51,3 +51,36 @@ def _deduction_statement(mid, qty, guards):
     if guards is not None:
         stmt = stmt.where(remaining >= -STOCK_COMPARE_EPSILON, *guards)
     return stmt.values(stock=case((func.abs(remaining) <= STOCK_COMPARE_EPSILON, 0.0), else_=remaining))
+
+
+def _read_material_and_movements(mat, mid, location_on):
+    """读取核账所需的总账值和流水合计，核账判定仍归原服务。"""
+    from math import fsum
+    from sqlalchemy import inspect
+    from db import db
+    from models import StockTransaction
+
+    # BUG-2026-12-29-404：整单扣减使 stock 过期，核账只需要总量和带符号的流水量。
+    # 仍逐笔 flush，读回同事务的真实结果（包括 ORM 事件），不从预期扣量推算。
+    pending = db.session.new
+    movement = next(iter(pending)) if len(pending) == 1 else None
+    if (not location_on and mat is not None and isinstance(movement, StockTransaction)
+            and movement.material_id == mid and movement.reference_type == 'out_order'
+            and movement.transaction_type == 'out' and db.session.autoflush
+            and db.engine.dialect.name == 'sqlite' and 'stock' in inspect(mat).expired_attributes):
+        from itertools import chain
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        db.session.flush()
+        rows = db.session.connection().exec_driver_sql(
+            'SELECT m.stock, t.quantity FROM material AS m '
+            'LEFT JOIN stock_transaction AS t ON t.material_id = m.id WHERE m.id = ?', (mid,)
+        )
+        first = rows.fetchone()
+        if first is not None:
+            # 仅恢复原子扣减后失效的列，与读取 mat.stock 后的实例状态一致。
+            set_committed_value(mat, 'stock', first[0])
+            return float(first[0] or 0), fsum(q or 0 for _, q in chain((first,), rows))
+    one = float(mat.stock or 0) if mat else 0.0
+    three = fsum(r.quantity or 0 for r in StockTransaction.query.filter_by(material_id=mid).all())
+    return one, three
