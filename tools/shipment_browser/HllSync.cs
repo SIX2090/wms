@@ -116,9 +116,11 @@ internal sealed partial class ShipmentBrowser
                         return;
                     }
                     string download = null;
-                    bool armed = false, offline = false;
+                    bool armed = false;
+                    var navigation = new PortalNavigation();
                     core.NavigationCompleted += (sender, ev) => {
-                        offline = !ev.IsSuccess && ev.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled;
+                        navigation.Complete(ev.NavigationId, ev.IsSuccess,
+                            ev.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled);
                     };
                     core.NewWindowRequested += (sender, ev) => {
                         ev.Handled = true;
@@ -132,6 +134,7 @@ internal sealed partial class ShipmentBrowser
                             ev.Cancel = true;
                         }
                         else if (!Portal(ev.Uri)) ev.Cancel = true;
+                        else navigation.Start(ev.NavigationId);
                     };
                     core.DownloadStarting += (sender, ev) => {
                         if (armed && ExportFile(ev.DownloadOperation.Uri)) {
@@ -146,7 +149,9 @@ internal sealed partial class ShipmentBrowser
                     while (true)
                     {
                         await Task.Delay(500, token);
-                        if (offline) throw new HttpRequestException();
+                        if (navigation.Failed) throw new HttpRequestException();
+                        if (!navigation.Ready) continue;
+                        ulong pageId = navigation.Id;
                         string current = core.Source;
                         if (!Portal(current)) continue;
                         bool here = current == OrderPage;
@@ -166,12 +171,13 @@ internal sealed partial class ShipmentBrowser
                                 return {company:ids.length && ids.every(id => id === ids[0]) ? ids[0] : ''};
                             })()") : "null";
                         token.ThrowIfCancellationRequested();
-                        if (current != core.Source) continue;
+                        if (!navigation.IsCurrent(pageId) || current != core.Source) continue;
                         var data = json.Deserialize<Dictionary<string,string>>(info);
                         if (data == null)
                         {
                             bool login = await core.ExecuteScriptAsync(
                                 "!!document.querySelector('input[type=password],input[autocomplete=one-time-code]')") == "true";
+                            if (!navigation.IsCurrent(pageId) || current != core.Source) continue;
                             if (started)
                             {
                                 state = login ? "登录已失效" : "无法确认登录状态";
@@ -262,9 +268,10 @@ internal sealed partial class ShipmentBrowser
                                 while (!approved)
                                 {
                                     await Task.Delay(200, token);
-                                    if (core.Source != OrderPage) { state = "无法确认登录状态"; return; }
+                                    if (!navigation.IsCurrent(pageId) || core.Source != OrderPage) { state = "无法确认登录状态"; return; }
                                 }
                                 token.ThrowIfCancellationRequested();
+                                if (!navigation.IsCurrent(pageId)) throw new InvalidOperationException();
                                 if (core.Source != OrderPage) throw new InvalidOperationException();
                                 tip.Text = "正在下载";
                                 reply(json.Serialize(new {request, state, message=tip.Text, done=false}));

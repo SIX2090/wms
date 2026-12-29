@@ -121,6 +121,34 @@ internal sealed partial class ShipmentBrowser : Form
         return Array.Exists(domains, d => uri.IdnHost == d || uri.IdnHost.EndsWith("." + d, StringComparison.Ordinal));
     }
 
+    // The portal may start its login page before the order page reports
+    // ConnectionAborted. A URL alone cannot distinguish a reload either.
+    private sealed class PortalNavigation
+    {
+        public ulong Id { get; private set; }
+        public bool Ready { get; private set; }
+        public bool Failed { get; private set; }
+
+        public void Start(ulong id)
+        {
+            Id = id;
+            Ready = Failed = false;
+        }
+
+        public bool Complete(ulong id, bool success, bool cancelled)
+        {
+            if (id != Id) return false;
+            Ready = success;
+            Failed = !success && !cancelled;
+            return true;
+        }
+
+        public bool IsCurrent(ulong id)
+        {
+            return Ready && id == Id;
+        }
+    }
+
     // Keep the payload in this process until the initiating WMS page has
     // rechecked its session. Neither a sibling frame nor a new document can answer.
     private sealed class HllCheck
@@ -256,6 +284,7 @@ internal sealed partial class ShipmentBrowser : Form
                     var core = await CreateView(dialog, carrier + "-" + scope);
                     if (dialog.IsDisposed) return;
                     core.Settings.IsWebMessageEnabled = false;
+                    var navigation = new PortalNavigation();
                     core.NavigationStarting += (sender, ev) => {
                         if (!Portal(ev.Uri))
                         {
@@ -263,6 +292,7 @@ internal sealed partial class ShipmentBrowser : Form
                             tip.Text = "已阻止非本平台链接。请在平台订单页操作。";
                             return;
                         }
+                        navigation.Start(ev.NavigationId);
                         pick.Enabled = false;
                         dialog.Text = "货拉拉企业版    " + new Uri(ev.Uri).IdnHost;
                     };
@@ -272,13 +302,17 @@ internal sealed partial class ShipmentBrowser : Form
                         else tip.Text = "仅支持在本平台内打开订单。";
                     };
                     core.NavigationCompleted += (sender, ev) => {
-                        pick.Enabled = ev.IsSuccess && Portal(core.Source);
+                        if (!navigation.Complete(ev.NavigationId, ev.IsSuccess,
+                            ev.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)) return;
+                        pick.Enabled = navigation.Ready && Portal(core.Source);
                         tip.Text = ev.IsSuccess ? "打开订单详情，或选中一张订单行的文字，再点「选取当前订单」。"
                             : "页面未能加载，请检查网络后刷新。";
                     };
                     back.Click += (sender, ev) => { if (core.CanGoBack) core.GoBack(); };
                     reload.Click += (sender, ev) => core.Reload();
                     pick.Click += async (sender, ev) => {
+                        if (!navigation.Ready) return;
+                        ulong pageId = navigation.Id;
                         pick.Enabled = false;
                         try
                         {
@@ -288,7 +322,7 @@ internal sealed partial class ShipmentBrowser : Form
                             using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("read-order.js"))
                             using (var reader = new StreamReader(input)) script = reader.ReadToEnd();
                             var json = await core.ExecuteScriptAsync(script);
-                            if (dialog.IsDisposed || source != core.Source) return;
+                            if (dialog.IsDisposed || !navigation.IsCurrent(pageId) || source != core.Source) return;
                             var order = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(json);
                             if (order == null || !order.ContainsKey("waybill"))
                             {
@@ -298,8 +332,16 @@ internal sealed partial class ShipmentBrowser : Form
                             dialog.Tag = order;
                             dialog.DialogResult = DialogResult.OK;
                         }
-                        catch (Exception) { tip.Text = "订单读取失败，可重新选择，或取消后手工登记。"; }
-                        finally { if (!dialog.IsDisposed) pick.Enabled = true; }
+                        catch (Exception)
+                        {
+                            if (!dialog.IsDisposed && navigation.IsCurrent(pageId))
+                                tip.Text = "订单读取失败，可重新选择，或取消后手工登记。";
+                        }
+                        finally
+                        {
+                            if (!dialog.IsDisposed && navigation.IsCurrent(pageId))
+                                pick.Enabled = Portal(core.Source);
+                        }
                     };
                     core.Navigate(Hll);
                 }

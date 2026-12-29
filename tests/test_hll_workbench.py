@@ -158,6 +158,32 @@ def test_hll_workbench_host_contract():
         assert f'"{code}"' in host
 
 
+def test_hll_workbench_navigation_ownership():
+    """A superseded order page can finish with ConnectionAborted after login starts."""
+    host = (WORKBENCH / 'HllSync.cs').read_text(encoding='utf-8')
+    shell = (WORKBENCH / 'ShipmentBrowser.cs').read_text(encoding='utf-8')
+    single = shell.split('private Dictionary<string, string> PickOrder', 1)[1]
+    for code in (host, single):
+        assert 'var navigation = new PortalNavigation();' in code
+        start = code.split('core.NavigationStarting +=', 1)[1].split('};', 1)[0]
+        assert start.index('!Portal(ev.Uri)') < start.index('navigation.Start(ev.NavigationId)')
+        complete = code.split('core.NavigationCompleted +=', 1)[1].split('};', 1)[0]
+        assert 'navigation.Complete(ev.NavigationId, ev.IsSuccess' in complete
+        assert 'navigation.IsCurrent(' in code
+    tracker = shell.split('private sealed class PortalNavigation', 1)[1].split('\n    }', 1)[0]
+    assert tracker.index('if (id != Id) return false;') < tracker.index('Ready = success;')
+    assert 'Failed = !success && !cancelled;' in tracker
+    assert 'return Ready && id == Id;' in tracker
+    assert 'CoreWebView2WebErrorStatus.OperationCanceled' in host
+    assert 'ConnectionAborted' not in host
+    assert host.index('if (navigation.Failed)') < host.index('if (!navigation.Ready) continue;') < host.index('var info =')
+    assert 'if (!navigation.IsCurrent(pageId) || current != core.Source) continue;' in host
+    assert 'if (core.Source != OrderPage)' in host and '!navigation.IsCurrent(pageId)' in host.split('while (!approved)', 1)[1]
+    pick = single.split('pick.Click +=', 1)[1]
+    assert pick.index('!navigation.IsCurrent(pageId)') < pick.index('dialog.Tag = order')
+    assert 'pick.Enabled = true;' not in pick
+
+
 def test_hll_workbench_lost_session_after_export():
     host = (WORKBENCH / 'HllSync.cs').read_text(encoding='utf-8')
     redirected = host.split('if (data == null)', 1)[1].split('resume.Enabled = true;', 1)[0]
