@@ -20,7 +20,8 @@ from db import db
 from models import KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote, User
 from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
 from services import kye_booking, kye_enterprise, runtime_status
-from routes.hll_enterprise import register_hll_routes, _selected as _hll_selected
+from routes.hll_enterprise import register_hll_routes
+from services.hll_import import _hll_selected
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
 from services.sales_dispatch import _delivery_customer_references

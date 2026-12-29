@@ -39,12 +39,6 @@ def _shipment_join():
     return db.and_(SalesShipment.carrier == '货拉拉', SalesShipment.waybill == Bill.waybill)
 
 
-def _selected(key):
-    if not key or not _scope():
-        return None
-    return Bill.query.filter_by(scope=_scope(), id=key).filter(Bill.status.in_(ACTIVE)).first()
-
-
 def _prepare(rows, scope, content, form, price):
     numbers = sorted({r['waybill'] for r in rows})
     existing = {}

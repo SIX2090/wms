@@ -25,6 +25,14 @@ def _scope():
     return value if re.fullmatch('[0-9]{1,32}', value) else ''
 
 
+def _hll_selected(key):
+    from models import HllWaybill as Bill
+
+    if not key or not _scope():
+        return None
+    return Bill.query.filter_by(scope=_scope(), id=key).filter(Bill.status.in_(ACTIVE)).first()
+
+
 def _number(value, digits=2):
     if not value or value == '-':
         return None

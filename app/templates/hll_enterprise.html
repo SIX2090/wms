@@ -99,9 +99,13 @@
     </table>
   </div>
   {% if page.pages > 1 %}<nav class="card-footer">
-    {% if page.has_prev %}<a href="{{ url_for('hll_enterprise', **dict(params,page=page.prev_num)) }}">上一页</a>{% endif %}
-    第 {{ page.page }} / {{ page.pages }} 页
-    {% if page.has_next %}<a href="{{ url_for('hll_enterprise', **dict(params,page=page.next_num)) }}">下一页</a>{% endif %}
+    {% for number,label in [(page.prev_num,'上一页'), (page.next_num,'下一页')] %}
+      {% if number %}<a href="{{ url_for('hll_enterprise', page=number,
+          q=params.get('q'), status=params.get('status'), linked=params.get('linked'), sort=params.get('sort'),
+          start=params.get('start'), end=params.get('end'), done_start=params.get('done_start'),
+          done_end=params.get('done_end'), embedded=params.get('embedded')) }}">{{ label }}</a>{% endif %}
+      {% if loop.first %}第 {{ page.page }} / {{ page.pages }} 页{% endif %}
+    {% endfor %}
   </nav>{% endif %}
 </div>
 {% endblock %}

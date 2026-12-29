@@ -114,6 +114,16 @@ def test_hll_import(hll):
     page = soup(c.get(VIEW))
     assert '1296.225' in page.text and '19035.90' in page.text
     assert len(page.select('#hllTable tbody tr')) == 30
+    from urllib.parse import parse_qsl, urlsplit
+    filters = dict(q='测试客户', status='已完成', linked='no', sort='old', embedded='1',
+                   start='2026-12-14', end='2026-12-14', done_start='2026-12-14', done_end='2026-12-14')
+    first = soup(c.get(VIEW, query_string=filters))
+    link = first.find('a', string='下一页')['href']
+    assert dict(parse_qsl(urlsplit(link).query)) == dict(filters, page='2')
+    second = soup(c.get(link))
+    assert len(second.select('#hllTable tbody tr')) == 30
+    back = second.find('a', string='上一页')['href']
+    assert dict(parse_qsl(urlsplit(back).query)) == dict(filters, page='1')
 
 
 def test_register_hll_routes(hll):
