@@ -4232,3 +4232,11 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **回归** tests/test_tabs_report_state_runtime.py::test_restore_all_supported_tabs 在旧实现及隔离回退后各失败 4 项，恢复后通过。修前 24 个模块及相邻测试文件 679 项通过。修后修订版 Edge 80 项、追加 12 项、跨源 4 组及连续操作 22 项通过，含台账三入三出、六类并存、编辑取消刷新、首末翻单、慢响应、503、15 页上限及批量关闭。
 - **相邻复验** 1,154 项合并运行中 1,110 项通过，出现内存分配异常及后续 28 项失败、16 项错误。涉及的 9 个完整文件按原断言独立重跑，修前、修后各 202/202，通过记录覆盖全部 1,154 项。另验同一入库单从报表、采购单、入库列表和全局助手四次打开及返回。三轮打开 15 页再关闭，回收后监听器数稳定。
 - **生效确认** 待确认。仅开发库和隔离验证，待核对提交 CI。生产需更新静态资源与版本并重启 WMS 服务生效，未部署。
+
+### BUG-2026-12-29-010: 企业运单多点地址查询漏单、待核对筛选遗漏多点运单
+
+- **复现与影响** cb7dbb660 的 WMS CI 52509700120 在快速检查和全量第 5、7 分片复现两项失败。按第二个收货点或路线查不到合成单，销售待核对集合缺单。同树 Windows 已过原两例。仅影响 WMS 企业运单列表查询和统计，不能据此推断官网任务状态。
+- **根因与修复** app/routes/hll_enterprise.py 的 _filters 和 _list_data 通过中文 JSON 路径取收货人信息、起始路线、点位数。SQLite 对中文键原文和 Unicode 转义表示的路径匹配存在版本差异。SQLite 改为 json_each 解码键后逐单取值，将子查询关联到本单，避免扩行影响金额、汇总和分页。非 SQLite 沿用原取值，不改变存储、企业权限和价格口径。
+- **同类排查** 检查 ORM JSON 下标、json_extract、导入、选单、发货、跨越、移动、AI 及报表。上述三处中文键合并处理。其他 SQL 取键为 ASCII。导入和模板按解码后的字典访问，未检出同根因问题。不改其他平台，不重写历史记录。
+- **回归** tests/test_hll_reconciliation.py 的 test_hll_chinese_keys_in_stored_json 同时验证两种表示、无关字段排除、待核对和不依赖中文 JSON 路径。保留 test_hll_review_filters 和 tests/test_hll_import_review.py 的 test_hll_multi_stop_preserves_text_without_guessing。按受管快照和目标提交 CI 核验。
+- **生效确认** 待确认。仅目标提交通过 CI、生产切换并核实现场版本后生效。真实平台查询须单独联调。

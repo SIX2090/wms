@@ -253,6 +253,43 @@ def test_hll_review_filters(hll):
         assert expected in soup(c.get(VIEW, query_string={'q': value})).text
 
 
+def test_hll_chinese_keys_in_stored_json(hll):
+    """旧 SQLite 的 JSON 路径按原始拼写匹配，两种存储都须能查到。"""
+    from sqlalchemy import event
+    from models import HllWaybill
+    c = hll[0]('sales')
+    rows = [_row(i, 点位数=2, 起始路线='起点 至 甲 至 二号仓', 收货人信息='甲路1号\\乙路2号')
+            for i in range(2)]
+    _commit(c, _file(rows + [_row(2)]))
+    with w.app.app_context():
+        engine = w.db.engine
+        for row, escape in zip(rows, [True, False]):
+            bill = HllWaybill.query.filter_by(waybill=row['订单号']).one()
+            body = json.dumps(dict(bill.details, 备注='无关词条'), ensure_ascii=escape)
+            w.db.session.connection().exec_driver_sql(
+                'UPDATE hll_waybill SET details=? WHERE id=?', (body, bill.id))
+        w.db.session.commit()
+
+    paths = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        if 'json_extract' in statement.lower() and 'hll_waybill' in statement.lower():
+            paths.extend(p for p in parameters if isinstance(p, str) and p.startswith('$.'))
+
+    event.listen(engine, 'before_cursor_execute', observe)
+    try:
+        for query in ({'q': '二号仓'}, {'q': '乙路2号'}, {'linked': 'review'}):
+            page = soup(c.get(VIEW, query_string=query))
+            table = page.select_one('#hllTable tbody').text
+            assert '共 2 单' in page.text and all(r['订单号'] in table for r in rows)
+            assert _row(2)['订单号'] not in table
+        assert '当前条件下没有运单' in soup(c.get(VIEW, query_string={'q': '无关词条'})).text
+    finally:
+        event.remove(engine, 'before_cursor_execute', observe)
+    # 新版 SQLite 也能直接匹配转义的中文键，禁止重新依赖这个版本差异。
+    assert not [p for p in paths if not p.isascii()]
+
+
 def test_hll_stock_and_sales_invariant(hll):
     from services.warehouse_stock_service import apply_stock_delta
     from models import LocationInventory, StockTransaction

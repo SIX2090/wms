@@ -127,6 +127,15 @@ def _save(plan, entries, stats, source, scope, form, price, started):
     return dict(stats, outcome=outcome, batch=batch.id)
 
 
+def _bill_detail(key):
+    # 旧版 SQLite JSON 路径不能稳定匹配转义的中文键。逐单比较解码后的键，
+    # 用标量子查询避免展开明细导致分页、金额和待核对统计重复。
+    if db.session.get_bind().dialect.name != 'sqlite':
+        return Bill.details[key].as_string()
+    fields = db.func.json_each(Bill.details).table_valued('key', 'value')
+    return db.select(fields.c.value).where(fields.c.key == key).correlate(Bill).scalar_subquery()
+
+
 def _filters(query):
     params = request.args
     for field, start, end in [(Bill.pickup, 'start', 'end'), (Bill.finished, 'done_start', 'done_end')]:
@@ -142,7 +151,7 @@ def _filters(query):
     if term:
         query = query.filter(db.or_(*(col.icontains(term, autoescape=True) for col in (
             Bill.waybill, Bill.recipient, Bill.destination, Bill.phone, Bill.employee, Bill.plate,
-            Bill.vehicle, Bill.details['收货人信息'].as_string(), Bill.details['起始路线'].as_string()))))
+            Bill.vehicle, _bill_detail('收货人信息'), _bill_detail('起始路线')))))
     if params.get('status'):
         query = query.filter(Bill.status == params['status'])
     return query
@@ -162,7 +171,7 @@ def _list_data(scope, price):
     summary = _shipment_summary(scope)
     matched = summary.c.matched > 0
     valid = Bill.status.in_(ACTIVE)
-    multi = db.cast(Bill.details['点位数'].as_string(), db.Float) > 1
+    multi = db.cast(_bill_detail('点位数'), db.Float) > 1
     pending = db.or_(Bill.status.notin_(KNOWN), multi, Bill.details['_hll_review'].as_boolean().is_(True),
                      summary.c.total > 1, summary.c.matched == 0, db.and_(matched, ~valid))
     if price:
