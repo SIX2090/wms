@@ -65,10 +65,10 @@ def test_return_browser(engineering_case, desktop):
         assert urlsplit(page.url).path == f'/in_order/{rid}'
         expect(page.locator('#detailHeaderTotalAmount')).to_have_count(0)
         capture(page, 'receipt')
-        with page.expect_popup() as opened:
-            link.click()
-        target = opened.value
-        target.wait_for_load_state()
+        # 嵌入列表按项目约定在当前页打开关联单据。
+        link.click()
+        page.wait_for_url(lambda url: urlsplit(url).path == f'/work_order/{wo}')
+        target = page
         assert urlsplit(target.url).path == f'/work_order/{wo}' and 'from_result=' in target.url
         expect(target.locator('body')).to_contain_text('生产工单：'+number)
         capture(target, 'work')
