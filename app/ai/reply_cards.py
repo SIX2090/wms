@@ -69,9 +69,10 @@ def _ai_manual_confirmation_required_text(capability):
     return f'AI 能力 {capability} 只能在人工确认后创建草稿，不能由模型、工具编排器或 Agent 直接执行。'
 
 
-def _ai_high_risk_denied_response(message):
+# AI_FIX_TASK: AI-C01-FIX-DELETE-20261229-001
+def _ai_high_risk_denied_response(message, *, only=None):
     operation = detect_ai_high_risk_operation(message)
-    if not operation:
+    if not operation or (only is not None and operation != only):
         return None
     operation_labels = {
         'submit': '提交',
