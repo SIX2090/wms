@@ -22,6 +22,8 @@ internal sealed partial class ShipmentBrowser : Form
     private readonly string storage;
     private bool busy;
     private string activeScope;
+    private WebView2 hllSession;
+    private string hllCompany;
     private readonly Dictionary<string, Form> portals = new Dictionary<string, Form>();
 
     [STAThread]
@@ -88,7 +90,7 @@ internal sealed partial class ShipmentBrowser : Form
                     frame.Destroyed += (f, e2) => CancelHllCheck(frame);
                     frame.WebMessageReceived += (f, msg) => Receive(frame, msg, frame.PostWebMessageAsJson);
                 };
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true; window.wmsHllConfirmExport = true;");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true; window.wmsHllConfirmExport = true; window.wmsHllQuery = true;");
                 core.Navigate(origin + "/login");
             }
             catch (Exception)
@@ -110,13 +112,47 @@ internal sealed partial class ShipmentBrowser : Form
         var view = new WebView2 { Dock = DockStyle.Fill };
         window.Controls.Add(view);
         view.BringToFront();
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(storage, profile));
+        var env = hllSession != null && profile == "hll-" + activeScope
+            ? hllSession.CoreWebView2.Environment
+            : await CoreWebView2Environment.CreateAsync(null, Path.Combine(storage, profile));
         await view.EnsureCoreWebView2Async(env);
         var core = view.CoreWebView2;
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.AreHostObjectsAllowed = false;
         return core;
+    }
+
+    // Keep the browser session alive between modal dialogs. This view stays
+    // blank: no portal page, credentials, background queries or keepalive pings.
+    private async Task KeepHllSession(CoreWebView2Environment env, string company, System.Threading.CancellationToken token)
+    {
+        if (hllSession != null) return;
+        var blank = new WebView2 { Visible = false, TabStop = false };
+        try
+        {
+            Controls.Add(blank);
+            await blank.EnsureCoreWebView2Async(env);
+            token.ThrowIfCancellationRequested();
+            blank.CoreWebView2.Settings.IsWebMessageEnabled = false;
+            blank.CoreWebView2.ProcessFailed += (sender, ev) => {
+                if (ReferenceEquals(hllSession, blank)) ReleaseHllSession();
+            };
+            hllCompany = company;
+            hllSession = blank;
+        }
+        finally
+        {
+            if (!ReferenceEquals(hllSession, blank)) blank.Dispose();
+        }
+    }
+
+    private void ReleaseHllSession()
+    {
+        var previous = hllSession;
+        hllSession = null;
+        hllCompany = null;
+        if (previous != null) previous.Dispose();
     }
 
     internal static bool Portal(string url)
@@ -385,6 +421,7 @@ internal sealed partial class ShipmentBrowser : Form
 
     private void ClosePortals()
     {
+        ReleaseHllSession();
         if (edge != null) edge.Dispose();
         edge = null;
         foreach (var portal in portals.Values) portal.Dispose();

@@ -1,8 +1,12 @@
 // Run on the official order-list page only. No storage, credentials or private API calls.
-(function startExport(scope, start, end) {
+(function startExport(scope, start, end, queryOnly, companyVerified) {
     'use strict';
     if (window.wmsHllTask || location.href !== 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list') return false;
     const task = window.wmsHllTask = {message:'正在查询订单', code:'query_failed'};
+    // Report only fixed stages. A failed final read must never expose portal text.
+    function queryStep(name) {
+        if (queryOnly && task.queryStep !== 'verify') task.queryStep = name;
+    }
     const orderPage = location.href;
     let leftPage = false;
     window.addEventListener('hashchange', () => { leftPage = true; }, {once:true});
@@ -36,7 +40,23 @@
         throw new CheckFailed('页面响应超时，请核对导出记录。');
     }
     const dialog = () => all('[role=dialog]').find(e => text(e).includes('导出记录'));
-    const ready = () => !all('.ant-spin-spinning').length;
+    const warning = () => all('.ant-message-error,.ant-message-warning,.ant-alert-error,.ant-alert-warning,' +
+        '.ant-notification-notice-error,.ant-notification-notice-warning,' +
+        '.ant-notification-notice-icon-error,.ant-notification-notice-icon-warning').length > 0;
+    let observer, warned = false;
+    function orderLoading(table) {
+        const area = table.closest('.ant-spin-nested-loading,.ant-table-wrapper');
+        return area && all('.ant-spin-spinning', area).length > 0;
+    }
+    function ready() {
+        if (!queryOnly) return !all('.ant-spin-spinning').length;
+        check(currentTask());
+        if (warned || warning()) {
+            queryStep('refresh');
+            throw new CheckFailed();
+        }
+        return !orderLoading(orderTable());
+    }
     const dates = () => all('input', document.querySelector('#useCarTimeRange').closest('.ant-picker-range'));
     function press(e) {
         check(e && !e.disabled);
@@ -64,25 +84,43 @@
         throw new CheckFailed('日期跨度过大，请分段导入。');
     }
     function checkFilters() {
+        queryStep('filters');
         check(text(only(all('[role=tab][aria-selected=true]'))) === '同城货运');
         check(document.querySelector('input[type=radio]:checked')?.closest('label')?.innerText.trim() === '发货单');
         check(!document.querySelector('#orderNo').value && !document.querySelector('#phone').value);
         check(!document.querySelector('#finishTimeRange').value);
+        queryStep('dates');
         check(dates().map(e => e.value).join(',') === start + ',' + end, '用车日期不一致，请核对后重试。');
+        queryStep('filters');
         check(all('.ant-select-selection-item').every(e => /^(全部|\d+\s*条\/页)$/.test(text(e))));
     }
+    function orderTable() {
+        const tables = all('table').filter(t => text(t).includes('企业ID') && text(t).includes('订单号'));
+        if (tables.length !== 1) queryStep('rows');
+        return only(tables);
+    }
+    const statusValues = new Set(['运输中','待确认回单','已完成','已取消','待接单','已接单']);
     function readPage() {
         checkFilters();
-        const table = only(all('table').filter(t => text(t).includes('企业ID') && text(t).includes('订单号')));
+        queryStep('rows');
+        const table = orderTable();
         const heads = all('th', table).map(text);
+        const unique = name => heads.includes(name) && heads.indexOf(name) === heads.lastIndexOf(name);
+        if (queryOnly) check(['企业ID','订单号','用车时间'].every(unique));
         const result = [];
         for (const row of all('tbody tr.ant-table-row', table)) {
+            if (queryOnly) check(row.cells.length === heads.length);
             const field = label => text(row.cells[heads.indexOf(label)]);
             check(field('企业ID') === scope, '企业 ID 不一致，已停止同步。', 'company_mismatch');
-            const id = field('订单号'), date = field('用车时间').slice(0,10);
+            const id = field('订单号'), when = field('用车时间').replace(/\s+/g, ' '), date = when.slice(0,10);
             check(/^\d{19}$/.test(id) && /^\d{4}-\d\d-\d\d$/.test(date) &&
                 date >= start && date <= end, '请检查订单号及用车日期。');
-            result.push(id);
+            if (queryOnly) {
+                check(/^\d{4}-\d\d-\d\d(?: (?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/.test(when) &&
+                    new Date(date).toISOString().slice(0,10) === date);
+                const status = unique('订单状态') ? field('订单状态') : '';
+                result.push([id, when, statusValues.has(status) ? status : '']);
+            } else result.push(id);
         }
         check(result.length, '未读取到订单，请核对日期、企业和列表栏目。');
         return result;
@@ -92,7 +130,67 @@
     const current = () => only(orderControls('li.ant-pagination-item-active')).title;
     const nextPage = () => only(orderControls('li[title="下一页"]'));
     const isLast = next => next.classList.contains('ant-pagination-disabled');
+    const noPager = () => !orderControls('li.ant-pagination-item-active').length &&
+        !orderControls('li[title="下一页"]').length &&
+        !orderControls('li.ant-pagination-item,li[title="上一页"],.ant-pagination-prev,.ant-pagination-next,' +
+            '.ant-pagination-jump-prev,.ant-pagination-jump-next,.ant-pagination-simple-pager').length;
+    function confirmedEmpty() {
+        checkFilters();
+        queryStep('rows');
+        const table = orderTable();
+        if (all('tbody tr.ant-table-row', table).length) return false;
+        queryStep('empty');
+        const totals = orderControls('.ant-pagination-total-text');
+        check(companyVerified === true && text(only(all('.ant-empty-description', table))) === '暂无数据' &&
+            (!totals.length || /^共\s*0\s*条$/.test(text(only(totals)))) &&
+            orderControls('li.ant-pagination-item-active').every(e => e.title === '1') &&
+            orderControls('li[title="下一页"]').every(isLast));
+        return true;
+    }
+    function visibleNumbers(table) {
+        const index = all('th', table).map(text).indexOf('订单号');
+        return all('tbody tr.ant-table-row', table).map(row => text(row.cells[index])).join(',');
+    }
+    // An unrelated spinner or an empty placeholder during a refresh proves nothing.
+    async function queryOrders() {
+        queryStep('refresh');
+        await wait(ready);
+        checkFilters();
+        queryStep('rows');
+        const table = orderTable();
+        const before = visibleNumbers(table);
+        queryStep('refresh');
+        let loading = false;
+        if (typeof MutationObserver === 'function') {
+            observer = new MutationObserver(() => {
+                if (orderLoading(table)) loading = true;
+                if (warning()) warned = true;
+            });
+            observer.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['class']});
+        }
+        button('查询').click();
+        await wait(() => {
+            if (!ready() || loading) return true;
+            const numbers = visibleNumbers(orderTable());
+            return numbers && numbers !== before;
+        });
+        await delay(450);
+        await wait(ready);
+    }
+    function provideQuery(rows, valid) {
+        queryStep('verify');
+        task.readQuery = () => {
+            observer?.disconnect();
+            const value = rows;
+            rows = null;
+            delete task.queryReady;
+            try { return value && currentTask() && ready() && valid() ? value : null; }
+            catch { return null; }
+        };
+        task.queryReady = '1';
+    }
     function orderCount() {
+        queryStep('total');
         const labels = orderControls('.ant-pagination-total-text');
         const match = labels.length === 1 && text(labels[0]).match(/共\s*([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*条/);
         const count = match && Number(match[1].replaceAll(',', ''));
@@ -101,27 +199,42 @@
     }
     async function readList() {
         const seen = new Set();
+        const rows = [];
         let total;
         for (let page=1; page<=1000; page++) {
+            queryStep('page');
             await delay(450);
             await wait(ready);
-            check(current() === String(page), '无法确认订单页码，未导出。');
+            if (queryOnly) check(currentTask());
+            const single = queryOnly && page === 1 && noPager();
+            check(single || current() === String(page), '无法确认订单页码，未导出。');
             const count = orderCount();
             check(total === undefined || total === count, '订单总数发生变化，请重新查询。');
             total = count;
-            const ids = readPage();
-            for (const id of ids) {
+            const items = readPage();
+            for (const item of items) {
+                const id = queryOnly ? item[0] : item;
                 check(!seen.has(id), '翻页时订单发生变化，请重新核对。');
                 seen.add(id);
+                if (queryOnly) rows.push(item);
             }
+            queryStep('total');
             check(seen.size <= 10000, '订单过多，请缩短日期范围。');
-            const next = nextPage();
-            if (isLast(next)) {
+            queryStep('page');
+            const next = single ? null : nextPage();
+            if (single || isLast(next)) {
+                queryStep('total');
                 check(total === seen.size, '列表单号与订单总数不符，未导出。');
-                return {ids:[...seen], last:ids.join(','), page:String(page)};
+                return {ids:[...seen], rows, last:items.join(','), page:String(page), single};
             }
             next.click();
-            await wait(() => current() === String(page+1) && ready());
+            await wait(() => {
+                if (current() !== String(page+1) || !ready()) return false;
+                if (!queryOnly) return true;
+                // Ant can update the active page before it replaces the previous rows.
+                const numbers = visibleNumbers(orderTable());
+                return numbers && numbers !== items.map(item => item[0]).join(',');
+            });
         }
         throw new CheckFailed('无法确认末页，请缩短日期范围。');
     }
@@ -161,19 +274,27 @@
         });
     }
     async function run() {
+        queryStep('filters');
         button('重置').click();
         await delay(600);
+        queryStep('dates');
         const input = dates()[0];
         input.focus();
         press(input);
         await choose(start);
         await choose(end);
         checkFilters();
-        button('查询').click();
-        await delay(900);
-        const {ids, last, page} = await readList();
-        const unchanged = () => currentTask() && ready() && current() === page && orderCount() === ids.length &&
-            isLast(nextPage()) && readPage().join(',') === last;
+        if (queryOnly) {
+            await queryOrders();
+            if (confirmedEmpty()) return provideQuery([], confirmedEmpty);
+        } else {
+            button('查询').click();
+            await delay(900);
+        }
+        const {ids, rows, last, page, single} = await readList();
+        const unchanged = () => currentTask() && ready() && orderCount() === ids.length &&
+            (single ? noPager() : current() === page && isLast(nextPage())) && readPage().join(',') === last;
+        if (queryOnly) return provideQuery(rows, unchanged);
         const d = await history();
         const prior = records(d);
         const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state]));
@@ -254,7 +375,10 @@
         throw new CheckFailed('导出尚未完成，请稍后查看导出记录，不必重复提交。');
     }
     run().catch(error => {
-        task.error = error instanceof CheckFailed ? error.message :
+        observer?.disconnect();
+        if (task.code === 'company_mismatch') queryStep('company');
+        task.error = queryOnly ? '无法核对官网订单，请检查日期、企业及分页后重新查询。' :
+            error instanceof CheckFailed ? error.message :
             '页面响应异常，请先核对官方导出记录，勿重复提交。';
     });
     return true;

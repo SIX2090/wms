@@ -6,16 +6,19 @@
     const cfg = panel.dataset, modal = el('hllPreview'), status = el('syncStatus');
     const buttons = [...panel.querySelectorAll('[data-hll]')];
     const login = buttons.find(b => b.dataset.hll === 'login'), state = el('loginState');
+    const query = buttons.find(b => b.dataset.hll === 'query');
     const host = window.wmsHllSync && window.chrome?.webview;
     const supported = host && window.wmsHllSyncVersion === 2;
+    const canQuery = supported && window.wmsHllCheck === true && window.wmsHllQuery === true;
     const canExport = supported && window.wmsHllCheck === true && window.wmsHllConfirmExport === true;
     const fallback = cfg.price !== '1' ? '价格已关闭，请用「导入文件」核对非价格信息。' :
         !canExport ? '请更新发货工作台后再同步，仍可用「导入文件」。' : '';
     const recovery = '请先核对官网导出记录和 WMS 同步记录，勿重复导出。可用已有文件手动导入。';
-    let busy = false, pending, upload, timer;
+    let busy = false, pending, upload, timer, frameObserver, view = 0;
     function lock(value) {
         busy = value;
         for (const b of buttons) b.disabled = value || !supported || cfg.paused === '1' ||
+            (b.dataset.hll === 'query' && (!canQuery || cfg.price !== '1')) ||
             (b.dataset.hll === 'sync' && (!canExport || cfg.price !== '1'));
         el('hllFile').disabled = value;
         for (const input of [el('syncStart'), el('syncEnd')]) {
@@ -24,6 +27,105 @@
             const visible = picker?.mobileInput || picker?.altInput;
             if (visible) visible.disabled = value;
         }
+    }
+    function clearLive() {
+        if (!query) return;
+        view++;
+        frameObserver?.disconnect();
+        frameObserver = null;
+        el('hllLive').hidden = true;
+        el('hllLiveTitle').textContent = el('hllLivePages').textContent = '';
+        el('hllLiveBody').replaceChildren();
+        el('hllLivePrev').onclick = el('hllLiveNext').onclick = null;
+    }
+    if (query) {
+        el('hllQueryHint').textContent = cfg.paused === '1' ? '外部操作已暂停。' :
+            cfg.price !== '1' ? '价格已关闭，无法查询官网订单。' :
+            !canQuery ? '请使用新版 Windows 发货工作台，或按下方说明手动查询。' : '';
+        el('hllLiveClear').onclick = clearLive;
+        document.addEventListener('visibilitychange', () => {
+            // 工作台弹出官网窗口也可能暂时隐藏页面，保留尚未完成的查询。
+            if (document.hidden && !el('hllLive').hidden) clearLive();
+        });
+        function clearOnBlur() {
+            const owner = window.frameElement ? window.parent : window;
+            if (!el('hllLive').hidden && !owner.document.hasFocus()) clearLive();
+        }
+        window.addEventListener('blur', clearOnBlur);
+        if (window.frameElement && window.parent) {
+            window.parent.addEventListener('blur', clearOnBlur);
+            window.addEventListener('pagehide', () => window.parent.removeEventListener('blur', clearOnBlur));
+        }
+        for (const input of [el('syncStart'), el('syncEnd')]) {
+            input.addEventListener('change', clearLive);
+            input.addEventListener('input', clearLive);
+        }
+        for (const event of ['pagehide', 'hashchange', 'popstate']) {
+            window.addEventListener(event, () => {
+                clearLive();
+                if (pending?.action !== 'query') return;
+                clearTimeout(timer);
+                pending = null;
+                lock(false);
+                status.textContent = '';
+            });
+        }
+    }
+    function validDay(day) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+        const date = new Date(day);
+        return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+    }
+    function showOrders(orders, start, end) {
+        if (document.hidden || !Array.isArray(orders) || orders.length > 10000) return false;
+        const frame = window.frameElement;
+        const inTab = frame?.classList.contains('tab-frame');
+        if (inTab && !frame.classList.contains('active')) return false;
+        const seen = new Set(), known = new Set(JSON.parse(query.dataset.statuses));
+        for (const row of orders) {
+            if (!Array.isArray(row) || row.length !== 3) return false;
+            const [id, pickup, label] = row;
+            if (typeof id !== 'string' || !/^\d{19}$/.test(id) || seen.has(id) ||
+                typeof pickup !== 'string' || !/^\d{4}-\d\d-\d\d(?: (?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?$/.test(pickup) ||
+                (label !== '' && !known.has(label))) return false;
+            const day = pickup.slice(0, 10);
+            if (!validDay(day) || day < start || day > end) return false;
+            seen.add(id);
+        }
+        const body = el('hllLiveBody'), next = el('hllLiveNext'), prev = el('hllLivePrev');
+        const pageSize = 30;
+        let offset = 0;
+        function render() {
+            body.replaceChildren();
+            for (const row of orders.slice(offset, offset + pageSize)) {
+                const tr = document.createElement('tr');
+                for (const value of row) {
+                    const td = document.createElement('td');
+                    td.textContent = value || '—';
+                    tr.append(td);
+                }
+                body.append(tr);
+            }
+            prev.disabled = offset === 0;
+            next.disabled = offset + pageSize >= orders.length;
+            el('hllLivePages').textContent = orders.length ?
+                '第 ' + (1 + offset / pageSize) + ' / ' + Math.ceil(orders.length / pageSize) + ' 页' :
+                '该日期范围内没有官网订单';
+        }
+        prev.onclick = () => { if (!prev.disabled) { offset -= pageSize; render(); } };
+        next.onclick = () => { if (!next.disabled) { offset += pageSize; render(); } };
+        el('hllLiveTitle').textContent = '官网历史订单 · ' + start + ' 至 ' + end + ' · 共 ' +
+            orders.length + ' 单 · 本次查询未导入 WMS';
+        render();
+        el('hllLive').hidden = false;
+        // WMS 内部切换标签页仅切换 iframe 的 active 类，不触发文档可见性事件。
+        if (inTab) {
+            frameObserver = new MutationObserver(() => {
+                if (!frame.classList.contains('active')) clearLive();
+            });
+            frameObserver.observe(frame, {attributes:true, attributeFilter:['class']});
+        }
+        return true;
     }
     function counts(data) {
         return '读取 ' + data.total + ' 单，新增 ' + data.added + '，更新 ' + data.updated +
@@ -161,6 +263,7 @@
     }
     async function preview(file, extra = {}) {
         if (!file || busy) return;
+        clearLive();
         lock(true);
         status.textContent = '正在解析并校验文件…';
         try {
@@ -221,7 +324,7 @@
     function showState(value) {
         state.textContent = value === '已登录' ? '已登录，企业已核对' : value;
         if (login) login.textContent = state.textContent === '已登录，企业已核对' ? '重新核验' :
-            value === '登录已失效' ? '重新登录' : '登录货拉拉';
+            value === '登录已失效' ? '重新登录' : value === '无法确认登录状态' ? '核验登录' : '登录货拉拉';
     }
     function interrupt(request, timeout) {
         if (pending?.request !== request) return;
@@ -231,7 +334,9 @@
         lock(false);
         showState('无法确认登录状态');
         const error = timeout ? '工作台响应超时。' : '工作台通信失败。';
-        if (action === 'sync' && checks.size) {
+        if (action === 'query') {
+            status.textContent = error + '官网查询未完成，请重新查询。';
+        } else if (action === 'sync' && checks.size) {
             status.textContent = error + '导出结果未知。' + recovery;
             record('export_unknown', {start, end});
         } else if (action === 'sync') {
@@ -244,33 +349,42 @@
     }
     for (const b of buttons) b.onclick = async () => {
         if (busy || b.disabled) return;
-        const action = b.dataset.hll, sync = action === 'sync';
-        const start = sync ? el('syncStart').value : '', end = sync ? el('syncEnd').value : '';
-        if (sync && (!start || !end || start > end || end > el('syncEnd').max)) {
-            status.textContent = '请核对同步起止日期';
+        clearLive();
+        const action = b.dataset.hll, sync = action === 'sync', lookup = action === 'query';
+        const version = view;
+        const start = sync || lookup ? el('syncStart').value : '', end = sync || lookup ? el('syncEnd').value : '';
+        if ((sync || lookup) && (!validDay(start) || !validDay(end) || start > end || end > el('syncEnd').max)) {
+            status.textContent = '请核对用车起止日期';
             return;
         }
         lock(true);
-        status.textContent = sync ? '先查询订单和官网导出记录。点击「确认新建一次导出」后才会创建任务。' :
+        status.textContent = lookup ? '正在查询官网历史订单。需要登录时请在工作台完成验证。' :
+            sync ? '先查询订单和官网导出记录。点击「确认新建一次导出」后才会创建任务。' :
             action === 'login' ? '请在官网完成登录，核对企业后会自动返回。' : '正在清除本机货拉拉登录资料。';
         try {
             const session = await WMS.api.get(cfg.session, {cache:'no-store', handlesErrors:true});
+            if (lookup && (session.price !== true || session.paused !== false || version !== view ||
+                start !== el('syncStart').value || end !== el('syncEnd').value)) {
+                throw Error('查询权限或日期已变化，请重新核对。');
+            }
             if (sync && !session.price) {
                 throw Error('价格显示已关闭，请手动导入文件核对非价格信息。');
             }
             if (session.paused || session.profile !== cfg.profile || session.scope !== cfg.scope) {
-                if (session.profile !== cfg.profile) record('account_changed', {start, end});
+                if (!lookup && session.profile !== cfg.profile) record('account_changed', {start, end});
                 throw Error('账号、企业或同步权限已变化，请重新打开页面。');
             }
         } catch (e) {
             showState('无法确认登录状态');
-            status.textContent = e.message || '请重新登录制造业务系统';
+            const expired = e?.status === 401 || e?.status === 419 || e?.code === 'SESSION_EXPIRED';
+            status.textContent = expired ? '请重新登录制造业务系统后再试。' :
+                e?.message || '无法核实制造业务系统会话，请检查网络连接后重试。';
             lock(false);
             return;
         }
         const request = crypto.randomUUID().replaceAll('-', '');
-        pending = {request, start, end, action, checks:new Set()};
-        state.textContent = sync ? '正在检查登录' : action === 'login' ? '正在核验登录' : '正在退出登录';
+        pending = {request, start, end, action, version, checks:new Set()};
+        state.textContent = sync || lookup ? '正在检查登录' : action === 'login' ? '正在核验登录' : '正在退出登录';
         timer = setTimeout(() => interrupt(request, true), 660000);
         try {
             window.chrome.webview.postMessage(['hll', action, cfg.profile, request, cfg.scope, start, end].join(':'));
@@ -278,15 +392,17 @@
             interrupt(request, false);
         }
     };
-    // 创建、下载各用一次独立的核验码。两次都成功后，才接受用原请求号发起的文件回传核验。
+    // 官网只读查询只复核一次。文件同步仍必须先独立核验创建和下载，再核验文件回传。
     async function checkSession(task, reply) {
+        const lookup = task.action === 'query';
         const early = Object.hasOwn(reply, 'challenge');
         const id = early ? reply.challenge : task.request;
         if (early && (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || id === task.request)) {
             task.denied = true;
             return;
         }
-        const inOrder = early ? task.checks.size < 2 && !task.checks.has(id) : task.checks.size === 2;
+        const inOrder = lookup ? !early && reply.check === true :
+            early ? task.checks.size < 2 && !task.checks.has(id) : task.checks.size === 2;
         let allowed = false;
         if (inOrder && !task.checking && !task.denied && !task.approved) {
             task.checking = true;
@@ -294,6 +410,7 @@
                 const s = await WMS.api.get(cfg.session, {cache:'no-store', handlesErrors:true});
                 allowed = !task.denied && s.price === true && cfg.price === '1' && s.paused === false &&
                     s.profile === cfg.profile && s.scope === cfg.scope &&
+                    (!lookup || task.version === view) &&
                     task.start === el('syncStart').value && task.end === el('syncEnd').value;
             } catch {
                 allowed = false;
@@ -317,7 +434,38 @@
         const r = e.data;
         if (!pending || pending.request !== r?.request) return;
         if (r.check) {
-            if (r.carrier === 'hll' && pending.action === 'sync') await checkSession(pending, r);
+            if (r.carrier === 'hll' && (pending.action === 'sync' || pending.action === 'query')) {
+                await checkSession(pending, r);
+            }
+            return;
+        }
+        if (pending.action === 'query') {
+            if (r.done !== true) return;
+            const task = pending;
+            clearTimeout(timer);
+            pending = null;
+            lock(false);
+            const verified = r.state === '已登录' && !task.denied && !task.checking &&
+                task.version === view && task.start === el('syncStart').value && task.end === el('syncEnd').value &&
+                !Object.hasOwn(r, 'file') && !Object.hasOwn(r, 'expected');
+            if (r.code === 'success' && task.approved && verified && showOrders(r.orders, task.start, task.end)) {
+                showState('已登录');
+                status.textContent = '';
+            } else if (r.code === 'query_failed' && verified) {
+                showState('已登录');
+                status.textContent = '未能核实官网页面或完整订单数量，请按「手动查询官网」的说明核对订单。';
+            } else {
+                showState(r.code === 'login_expired' ? '登录已失效' : '无法确认登录状态');
+                status.textContent = r.code === 'query_cancelled' || r.code === 'login_cancel' ? '已取消官网查询。' :
+                    r.code === 'company_mismatch' ? '企业不符，请核对货拉拉登录账号。' :
+                    r.code === 'login_expired' ? '请重新登录货拉拉后查询。' :
+                    r.code === 'query_failed' ? '未能核实登录企业、官网页面或完整订单数量。请按「手动查询官网」的说明核对订单。' :
+                    r.code === 'workbench_error' ? '工作台连接中断，请重新打开发货工作台后查询。' :
+                    r.code === 'login_network' ? '官网连接中断，请检查网络后重新查询。' :
+                    r.code === 'network' ? '权限复核超时，请检查网络后重新查询。' :
+                    r.code === 'account_changed' ? '账号、企业或权限已变化，请重新打开页面后查询。' :
+                    '未能核对官网订单，请检查工作台连接、登录企业、权限和用车日期后重新查询。';
+            }
             return;
         }
         if (r.state) showState(r.state);
@@ -330,7 +478,8 @@
         if (action !== 'sync') {
             if (r.code === 'success' && action === 'login' && r.state === '已登录') {
                 status.textContent = '已返回工作台，本次未同步订单。' +
-                    (fallback || '请核对用车日期，点击「同步订单」查询。');
+                    (query && canQuery && cfg.price === '1' ? '选好用车日期后点击「查询官网历史订单」。' :
+                        fallback || '请核对用车日期，点击「同步订单」查询。');
             } else if (r.code === 'success' && action === 'logout' && r.state === '未登录') {
                 status.textContent = '已清除本机当前账号的货拉拉登录资料。';
             } else {

@@ -187,6 +187,198 @@ setImmediate(async()=>{
 """, scenario], cwd=ROOT, check=True, timeout=20)
 
 
+@pytest.mark.parametrize('scenario', [
+    'two_pages', 'same_day', 'no_initial_company', 'explicit_empty', 'date_only',
+    'unknown_status', 'other_status_column', 'late_response', 'no_refresh',
+    'wrong_company', 'duplicate', 'out_of_range', 'invalid_time', 'unverified_empty',
+    'ambiguous_empty', 'empty_with_total', 'missing_total', 'changed_total', 'early_end',
+    'wrong_page', 'left_during_read', 'lost_task', 'returned_route', 'changed_dates',
+    'changed_status', 'changed_id', 'changed_count', 'changed_last', 'changed_company',
+    'single_no_pager', 'short_no_pager', 'no_total_no_pager',
+    'foreign_spinner', 'transient_placeholder', 'order_error', 'order_warning',
+    'changed_warning', 'late_pagination',
+    'wrong_filter', 'wrong_dates', 'missing_column', 'page_control_missing', 'portal_exception',
+])
+def test_hll_workbench_direct_query(scenario):
+    """Run the embedded query on synthetic portal rows without any export surface."""
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const script = require('node:fs').readFileSync('tools/shipment_browser/hll-export.js', 'utf8');
+const mode = process.argv[1], company = '00123', first = '2026-12-12';
+const last = mode === 'same_day' ? first : '2026-12-14';
+const a = '1234567890000000001', b = '1234567890000000002';
+const empty = mode.includes('empty'), verified = !['unverified_empty','no_initial_company'].includes(mode);
+const noPager = mode.endsWith('_no_pager');
+const clicks = [], events = {};
+let now = 0, requested = false, page = 1, changed = '', flippedAt = 0;
+const noRows = () => empty || (mode === 'transient_placeholder' && requested);
+const pendingPage = () => mode === 'late_pagination' && page === 2 && now - flippedAt < 2000;
+const busy = () => requested && !['no_refresh','foreign_spinner','transient_placeholder'].includes(mode) &&
+    (now < (mode === 'late_response' ? 3500 : 1200) || (pendingPage() && now - flippedAt >= 750));
+const el = (innerText='', rest={}) => ({
+    innerText, getClientRects:()=>[1], classList:{contains:()=>false}, focus(){}, dispatchEvent(){}, click(){},
+    querySelectorAll(){return [];}, ...rest
+});
+const inputs = [el('',{value:first}), el('',{value:last})];
+if (mode === 'wrong_dates') inputs[1].value='2026-12-13';
+const range = el('',{querySelectorAll:()=>inputs});
+const headers = ['费用','企业ID',mode==='other_status_column'?'物流状态':'订单状态','用车时间','订单号','电话'];
+if (mode === 'missing_column') headers[3]='完成时间';
+const wrapper = el('', {querySelectorAll(sel) {
+    if (sel === '.ant-spin-spinning') return busy() ? [el()] : [];
+    return [];
+}});
+const table = el(headers.join(' '), {
+    closest:sel=>sel.includes('.ant-spin-nested-loading') || sel.includes('.ant-table-wrapper') ? wrapper : null,
+    querySelectorAll(sel) {
+    if (sel === 'th') return headers.map(k=>el(k));
+    if (noRows() && mode !== 'ambiguous_empty' && ['.ant-empty-description','tbody tr.ant-table-placeholder'].includes(sel))
+        return [el('暂无数据')];
+    if (sel !== 'tbody tr.ant-table-row' || noRows()) return [];
+    if (pendingPage()) return [
+        el('', {cells:['private-value',company,'已完成',first+' 07:05',a,'private-value'].map(v=>el(v))})
+    ];
+    if (noPager) return [
+        el('', {cells:['private-value',company,'已完成',first+' 07:05',a,'private-value'].map(v=>el(v))}),
+        el('', {cells:['private-value',company,'运输中',last+' 19:05:41',b,'private-value'].map(v=>el(v))})
+    ];
+    const wrong = (mode === 'wrong_company' && page === 2) || changed === 'changed_company';
+    const id = busy() || changed === 'changed_id' ? '1234567890000000099' :
+        (page === 1 || mode === 'duplicate' ? a : b);
+    const date = page === 1 ? first+' 07:05' : mode === 'out_of_range' ? '2026-12-15' :
+        mode === 'date_only' ? last : mode === 'invalid_time' ? last+' 25:00:00' : last+' 19:05:41';
+    const status = mode === 'unknown_status' ? 'private-value' : changed === 'changed_status' ?
+        '待确认回单' : page === 1 ? '已完成' : '运输中';
+    return [el('', {cells:['private-value', wrong?'999':company,status,date,id,'private-value'].map(v=>el(v))})];
+}});
+const document = {
+    querySelector(sel) {
+        if (sel === '#useCarTimeRange') return {closest:()=>range};
+        if (sel === 'input[type=radio]:checked') return {closest:()=>el('发货单')};
+        return {value:''};
+    },
+    querySelectorAll(sel) {
+        if (sel === 'button') return ['重置','查询','导出记录','导出','查看导出记录','下载'].map(name=>
+            el(name,{click(){
+                clicks.push(name);
+                if(name==='查询') {
+                    if(mode==='portal_exception') throw Error('private-value');
+                    requested=true; now=0;
+                }
+            }}));
+        if (sel === '.ant-select-selection-item' && mode === 'wrong_filter') return [el('private-value')];
+        if (sel === '.ant-spin-spinning')
+            return busy() || (mode==='foreign_spinner' && requested && now<1500) ? [el()] : [];
+        if (requested && ((mode==='order_error' && sel.includes('.ant-message-error')) ||
+            (mode==='order_warning' && sel.includes('.ant-notification-notice-warning')) ||
+            (changed==='changed_warning' && sel.includes('.ant-alert-warning'))))
+            return [el('private-value')];
+        if (sel === '[role=tab][aria-selected=true]') return [el('同城货运')];
+        if (sel === '.ant-picker-content' || sel.startsWith('td.ant-picker-cell-in-view')) return [el()];
+        if (sel === 'table') return [table];
+        if (sel === '.ant-pagination-total-text') {
+            if (mode === 'short_no_pager') return [el('共 3 条')];
+            if (mode === 'no_total_no_pager') return [];
+            if (mode === 'missing_total') return [];
+            if ((mode === 'changed_total' && page === 2) || changed === 'changed_count') return [el('共 3 条')];
+            return [el(noRows() && mode !== 'empty_with_total' ? '共 0 条' : '共 2 条')];
+        }
+        if (noRows() || noPager) return [];
+        if (sel === 'li.ant-pagination-item-active') return [el('',{title:String(mode==='wrong_page'?2:page)})];
+        if (sel === 'li[title="下一页"]' && mode === 'page_control_missing') return [];
+        if (sel === 'li[title="下一页"]') return [el('',{
+            classList:{contains:()=>changed!=='changed_last' && (page===2 || mode==='early_end')},
+            click(){page++; flippedAt=now; if(mode==='left_during_read') events.hashchange();}
+        })];
+        return [];
+    }
+};
+const window = {addEventListener:(name,fn)=>{events[name]=fn;}};
+const run = vm.runInNewContext(script, {window,document,MouseEvent:class {},
+    location:{href:'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list'},
+    Date:class extends Date {static now(){return now;}},setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);}
+});
+assert.equal(run(company,first,last,true,verified),true);
+assert.equal(run(company,first,last,true,verified),false);
+setImmediate(()=>{
+    const task=window.wmsHllTask;
+    const stages = {
+        wrong_filter:'filters', wrong_dates:'dates', portal_exception:'refresh',
+        no_refresh:'refresh', foreign_spinner:'refresh', transient_placeholder:'refresh',
+        order_error:'refresh', order_warning:'refresh', missing_column:'rows',
+        wrong_company:'company', out_of_range:'rows', invalid_time:'rows',
+        unverified_empty:'empty', ambiguous_empty:'empty', empty_with_total:'empty',
+        no_total_no_pager:'total', short_no_pager:'total', missing_total:'total',
+        changed_total:'total', early_end:'total', wrong_page:'page', page_control_missing:'page'
+    };
+    if (stages[mode]) {
+        assert.equal(task.queryStep,stages[mode]);
+        assert.ok(task.error && !JSON.stringify(task).includes('private-value'));
+    }
+    if (mode==='wrong_filter' || mode==='wrong_dates') {
+        assert.deepEqual(clicks,['重置']);
+        assert.equal(task.code,'query_failed');
+        assert.equal(task.readQuery,undefined);
+        return;
+    }
+    assert.deepEqual(clicks,['重置','查询'],'must not open history, export, or download');
+    for(const field of ['reviewExport','createExport','download','readyCount','expected','historyCount'])
+        assert.equal(task[field],undefined,field);
+    if (['missing_column','page_control_missing','portal_exception'].includes(mode)) {
+        assert.equal(task.code,'query_failed');
+        assert.equal(task.queryReady,undefined);
+        assert.equal(task.readQuery,undefined);
+        return;
+    }
+    if (['foreign_spinner','transient_placeholder','order_error','order_warning'].includes(mode)) {
+        assert.ok(task.error && !task.error.includes('private-value'));
+        assert.equal(task.code,'query_failed');
+        assert.equal(task.queryReady,undefined);
+        assert.equal(task.readQuery,undefined);
+        return;
+    }
+    if (mode === 'short_no_pager' || mode === 'no_total_no_pager') {
+        assert.ok(task.error);
+        assert.equal(task.code,'query_failed');
+        assert.equal(task.queryReady,undefined);
+        assert.equal(task.readQuery,undefined);
+        return;
+    }
+    if(['no_refresh','wrong_company','duplicate','out_of_range','invalid_time','unverified_empty',
+        'ambiguous_empty','empty_with_total','missing_total','changed_total','early_end',
+        'wrong_page','left_during_read'].includes(mode)){
+        assert.ok(task.error);
+        assert.equal(task.code,mode==='wrong_company'?'company_mismatch':'query_failed');
+        assert.equal(task.queryReady,undefined);
+        assert.equal(task.readQuery,undefined);
+        return;
+    }
+    assert.equal(task.queryReady,'1');
+    assert.equal(task.queryStep,'verify');
+    const read=task.readQuery;
+    changed=mode;
+    if(mode==='returned_route') events.hashchange();
+    if(mode==='lost_task') window.wmsHllTask={};
+    if(mode==='changed_dates') inputs[0].value='2026-12-01';
+    const result=read();
+    assert.equal(task.queryStep,'verify');
+    if(mode.startsWith('changed_') || mode==='lost_task' || mode==='returned_route') {
+        assert.equal(result,null);
+    } else {
+        const hide=['unknown_status','other_status_column'].includes(mode);
+        assert.deepEqual(JSON.parse(JSON.stringify(result)),empty ? [] : [
+            [a,first+' 07:05',hide?'':'已完成'],
+            [b,mode==='date_only'?last:last+' 19:05:41',hide?'':'运输中']
+        ]);
+    }
+    changed=''; inputs[0].value=first; window.wmsHllTask=task;
+    assert.equal(read(),null,'old result cannot be replayed');
+    assert.deepEqual(clicks,['重置','查询']);
+});
+""", scenario], cwd=ROOT, check=True, timeout=20)
+
+
 def test_hll_confirm_export_before_download():
     host = (WORKBENCH / 'HllSync.cs').read_text(encoding='utf-8')
     shell = (WORKBENCH / 'ShipmentBrowser.cs').read_text(encoding='utf-8')
