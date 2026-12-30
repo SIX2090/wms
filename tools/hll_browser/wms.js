@@ -10,7 +10,8 @@
     button.type = 'button';
     button.className = 'btn btn-primary btn-sm';
     button.textContent = '同步货拉拉订单';
-    el('syncEnd').after(button);
+    // The date picker inserts a visible input after the hidden syncEnd field.
+    el('hllDrop').before(button);
     const hint = el('hllQueryHint');
     hint.textContent = '已连接浏览器扩展。确认导出后自动核对并下载，仅预览已完成订单。无法识别文件归属时会提示核对。';
     const {profile, scope} = panel.dataset;

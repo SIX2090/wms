@@ -80,7 +80,8 @@ async function wmsPage(){
         isConnected:true,getClientRects:()=>[1],dispatchEvent:e=>received.push(e)};
     el.hllFile={};el.hllPortal={};el.hllQueryHint={};
     el.syncStart={value:'2026-05-01'};
-    el.syncEnd={value:'2026-05-31',max:'2026-12-30',after:b=>{handlers.button=b}};
+    el.syncEnd={value:'2026-05-31',max:'2026-12-30',after:()=>assert.fail('would split the date input and its visible picker')};
+    el.hllDrop={before:b=>{handlers.button=b}};
     const doc={getElementById:id=>el[id],createElement:()=>({addEventListener:(n,f)=>{listeners[n]=f}})};
     let opens=0;
     vm.runInNewContext(src('wms.js'),{location:{origin,ancestorOrigins:[],pathname:'/sales/shipments/hll'},
