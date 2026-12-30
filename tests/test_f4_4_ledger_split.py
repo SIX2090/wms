@@ -1254,3 +1254,5 @@ POST_SPLIT_BUGS['BUG-2026-12-29-012'] = 'fixed'
 POST_SPLIT_BUGS['BUG-2026-12-29-013'] = 'fixed'
 
 POST_SPLIT_BUGS.update({f'BUG-2026-12-29-{n}': 'fixed' for n in (501, 502, 503)})
+POST_SPLIT_BUGS['BUG-2026-12-30-001'] = 'fixed'
+POST_SPLIT_BUGS['BUG-2026-12-30-002'] = 'fixed'
