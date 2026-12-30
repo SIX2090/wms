@@ -273,8 +273,10 @@
             if (file.size > 8388608 || !/\.xlsx$/i.test(file.name)) throw Error('请选择 8 MiB 以内的官方 XLSX 文件');
             const data = await send(file, extra);
             upload = {file, extra, token:data.token, selected:new Set(), kept:new Set()};
-            if (extra.expected && !data.review && !data.differences.some(d => d.can_keep)) return await save();
+            if (extra.expected && !extra.completed && !data.review && !data.differences.some(d => d.can_keep)) return await save();
             el('hllSummary').textContent = data.company + '（' + data.scope + '） ' + data.start + ' 至 ' + data.end + ' · ' + counts(data);
+            if (extra.completed) el('hllSummary').textContent += ' · 仅已完成，排除其他状态 ' +
+                data.excluded + ' 单，已完成实付合计 ' + (data.paid_cents / 100).toFixed(2) + ' 元（含跳过订单）';
             renderChoices(data);
             status.textContent = '等待核对。未确认的变更不写入。';
             modal.showModal();
@@ -325,6 +327,30 @@
         state.textContent = '登录状态以官网为准';
         el('hllLoginHint').textContent = '在浏览器新标签页登录和退出。共用电脑请使用各自的浏览器配置，离开前退出官网。';
         el('hllSyncHelp').hidden = true;
+        if (query && cfg.price === '1' && panel.addEventListener) {
+            el('hllQueryHint').textContent = '仅打开官网不会带入日期。按日期同步需配套浏览器扩展或发货工作台。';
+            panel.dataset.browserSync = '1';
+            panel.addEventListener('wms-hll-extension-file', async event => {
+                const {file, start, end, expected, completed, profile, scope} = event.detail || {};
+                if (busy || !(file instanceof File) || !expected || !completed) return;
+                const current = () => profile === cfg.profile && scope === cfg.scope &&
+                    start === el('syncStart').value && end === el('syncEnd').value &&
+                    validDay(start) && validDay(end) && start <= end && end <= el('syncEnd').max;
+                if (!current()) return;
+                lock(true);
+                try {
+                    const s = await WMS.api.get(cfg.session, {cache:'no-store', handlesErrors:true});
+                    if (!current() || s.browserSync !== 1 || s.paused !== false || s.price !== true ||
+                        s.profile !== profile || s.scope !== scope) throw Error();
+                } catch {
+                    status.textContent = '无法确认账号、企业、日期或运费权限，未导入。' + recovery;
+                    return;
+                } finally {
+                    lock(false);
+                }
+                await preview(file, {start, end, expected, completed});
+            });
+        }
         portal.onclick = async () => {
             if (busy || portal.disabled) return;
             lock(true);

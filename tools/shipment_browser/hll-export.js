@@ -1,5 +1,5 @@
 // Run on the official order-list page only. No storage, credentials or private API calls.
-(function startExport(scope, start, end, queryOnly, companyVerified) {
+(function startExport(scope, start, end, queryOnly, companyVerified, browserSync) {
     'use strict';
     if (window.wmsHllTask || location.href !== 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list') return false;
     const task = window.wmsHllTask = {message:'正在查询订单', code:'query_failed'};
@@ -49,13 +49,13 @@
         return area && all('.ant-spin-spinning', area).length > 0;
     }
     function ready() {
-        if (!queryOnly) return !all('.ant-spin-spinning').length;
+        if (!queryOnly && !browserSync) return !all('.ant-spin-spinning').length;
         check(currentTask());
         if (warned || warning()) {
             queryStep('refresh');
             throw new CheckFailed();
         }
-        return !orderLoading(orderTable());
+        return !orderLoading(orderTable()) && (!browserSync || !all('.ant-spin-spinning').length);
     }
     const dates = () => all('input', document.querySelector('#useCarTimeRange').closest('.ant-picker-range'));
     function press(e) {
@@ -106,6 +106,8 @@
         const table = orderTable();
         const heads = all('th', table).map(text);
         const unique = name => heads.includes(name) && heads.indexOf(name) === heads.lastIndexOf(name);
+        if (browserSync) check(['企业ID','订单号','用车时间','订单状态','实付金额（元）'].every(unique),
+            '请在官网列设置显示企业ID、订单号、用车时间、订单状态和实付金额。');
         if (queryOnly) check(['企业ID','订单号','用车时间'].every(unique));
         const result = [];
         for (const row of all('tbody tr.ant-table-row', table)) {
@@ -120,6 +122,16 @@
                     new Date(date).toISOString().slice(0,10) === date);
                 const status = unique('订单状态') ? field('订单状态') : '';
                 result.push([id, when, statusValues.has(status) ? status : '']);
+            } else if (browserSync) {
+                check(row.cells.length === heads.length && statusValues.has(field('订单状态')));
+                const status = field('订单状态');
+                let cents = '';
+                if (status === '已完成') {
+                    const value = field('实付金额（元）');
+                    check(/^\d{1,10}(?:\.\d{1,2})?$/.test(value), '实付金额不完整，未导出。');
+                    cents = String(Math.round(Number(value) * 100));
+                }
+                result.push([id, status, cents]);
             } else result.push(id);
         }
         check(result.length, '未读取到订单，请核对日期、企业和列表栏目。');
@@ -193,8 +205,8 @@
         queryStep('total');
         const labels = orderControls('.ant-pagination-total-text');
         // The enterprise list can show numbered pages without "共 N 条".
-        // Only a read-only query may use this independent pagination evidence.
-        if (queryOnly && !labels.length) {
+        // Browser sync also compares both full passes and the downloaded file.
+        if ((queryOnly || browserSync) && !labels.length) {
             const pager = only(orderControls('.ant-pagination'));
             const active = only(orderControls('li.ant-pagination-item-active'));
             const prev = only(orderControls('li[title="上一页"]')), next = nextPage();
@@ -239,10 +251,10 @@
                     (page === extent.lastPage || items.length === extent.pageSize));
             }
             for (const item of items) {
-                const id = queryOnly ? item[0] : item;
+                const id = queryOnly || browserSync ? item[0] : item;
                 check(!seen.has(id), '翻页时订单发生变化，请重新核对。');
                 seen.add(id);
-                if (queryOnly) rows.push(item);
+                if (queryOnly || browserSync) rows.push(item);
             }
             queryStep('total');
             check(seen.size <= 10000, '订单过多，请缩短日期范围。');
@@ -257,7 +269,7 @@
             next.click();
             await wait(() => {
                 if (current() !== String(page+1) || !ready()) return false;
-                if (!queryOnly) return true;
+                if (!queryOnly && !browserSync) return true;
                 // Ant can update the active page before it replaces the previous rows.
                 const numbers = visibleNumbers(orderTable());
                 return numbers && numbers !== items.map(item => item[0]).join(',');
@@ -269,7 +281,23 @@
         check(text(d).includes('导出时间') && text(d).includes('状态'));
         const rows = all('tbody tr.ant-table-row', d);
         check(rows.length || text(d).includes('暂无数据'));
-        return rows.map(row => ({time:text(row.cells[0]), state:text(row.cells[1]), row}));
+        const headers = browserSync ? all('th', d).map(text) : [];
+        const keys = headers.filter(h => /^(导出)?任务(编号|ID)$/.test(h));
+        check(keys.length <= 1, '无法确认导出记录的任务编号。', 'owner_unknown');
+        const index = headers.indexOf(keys[0]);
+        return rows.map(row => {
+            const id = index < 0 ? '' : text(row.cells[index]);
+            check(index < 0 || /^[A-Za-z0-9_-]{6,80}$/.test(id), '任务编号不完整。', 'owner_unknown');
+            return {time:text(row.cells[0]), state:text(row.cells[1]), id, row};
+        });
+    }
+    function receiptId(view) {
+        const box = view.closest('.ant-message-notice,.ant-notification-notice,[role=dialog]');
+        if (!box || !/任务(编号|ID)/.test(text(box))) return '';
+        const matches = [...text(box).matchAll(/(?:^|\s)(?:导出)?任务(?:编号|ID)\s*[:：]\s*([A-Za-z0-9_-]{6,80})(?=\s|$)/g)];
+        check(matches.length === 1 && text(box).match(/任务(编号|ID)/g).length === 1,
+            '无法识别本次导出的任务编号。', 'owner_unknown');
+        return matches[0][1];
     }
     async function history() {
         button('导出记录').click();
@@ -311,9 +339,12 @@
         await choose(start);
         await choose(end);
         checkFilters();
-        if (queryOnly) {
+        if (queryOnly || browserSync) {
             await queryOrders();
-            if (confirmedEmpty()) return provideQuery([], confirmedEmpty);
+            if (confirmedEmpty()) {
+                if (browserSync) { task.empty = true; return; }
+                return provideQuery([], confirmedEmpty);
+            }
         } else {
             button('查询').click();
             await delay(900);
@@ -322,9 +353,14 @@
         const unchanged = () => currentTask() && ready() && sameExtent(extent, orderExtent(Number(page))) &&
             (single ? noPager() : current() === page && isLast(nextPage())) && readPage().join(',') === last;
         if (queryOnly) return provideQuery(rows, unchanged);
+        if (browserSync) {
+            const paid = rows.filter(r => r[1] === '已完成');
+            if (!paid.length) { task.empty = true; return; }
+            task.completed = paid.map(([id,,cents]) => id + ':' + cents).join(',');
+        }
         const d = await history();
         const prior = records(d);
-        const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state]));
+        const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state, r.id]));
         check(unchanged());
         check(await confirmCreation(d, ids.length, prior.length));
         check(unchanged() && snapshot(records(d)) === snapshot(prior));
@@ -335,6 +371,8 @@
         button('查询').click();
         await delay(900);
         const verified = await readList();
+        if (browserSync) check(JSON.stringify(verified.rows) === JSON.stringify(rows),
+            '订单状态或实付金额发生变化，请重新核对。');
         check(verified.ids.join(',') === ids.join(',') && unchanged());
         const currentHistory = await history();
         check(snapshot(records(currentHistory)) === snapshot(prior));
@@ -355,27 +393,38 @@
         check(unchanged(), '导出前企业或订单列表变化，未导出。');
         const trigger = button('导出');
         check(trigger && currentTask(), '未找到可用的导出按钮，请核对权限和日期。');
+        if (browserSync) check(!button('查看导出记录'), '上次导出的提示还在，请核对记录。');
         const since = Date.now();
         task.message = '正在生成导出文件';
         // Once the click has been attempted, never retry it on a missing reply.
         task.code = 'export_unknown';
         trigger.click();
         const view = await wait(() => button('查看导出记录'));
+        const receipt = browserSync ? receiptId(view) : '';
+        if (receipt) check(!prior.some(r => r.id === receipt), '任务编号已存在。', 'owner_unknown');
         view.click();
         for (let retry=0; retry<12; retry++) {
             const modal = retry ? await history() : await wait(dialog);
             await delay(1100);
             await wait(ready);
             check(currentTask());
-            const fresh = records(modal).filter(r => !before.has(r.time));
+            const historyRows = records(modal);
+            const fresh = historyRows.filter(r => !before.has(r.time));
             check(fresh.length <= 1, '同时出现多个导出任务，请人工核对。', 'owner_unknown');
             if (fresh.length) {
                 const record = fresh[0];
+                function sameId(list) {
+                    if (!browserSync) return true;
+                    if (receipt && list.filter(r => r.id === receipt).length !== 1) return false;
+                    return list.some(r => r.row === record.row && r.id === receipt);
+                }
+                check(sameId(historyRows), '任务编号与提交回执不符。', 'owner_unknown');
                 const at = Date.parse(record.time.replace(' ', 'T') + '+08:00');
                 check(at >= since-5000 && at <= Date.now()+5000 && (!task.time || task.time === record.time),
                     '无法确认导出任务归属，请人工核对。', 'owner_unknown');
                 task.time = record.time;
                 if (record.state === '已完成' && button('下载', record.row)) {
+                    if (browserSync) task.ownerVerified = Boolean(receipt);
                     task.expected = ids.join(',');
                     task.message = '等待人工验证导出归属';
                     task.code = 'owner_unknown';
@@ -383,12 +432,22 @@
                     task.download = () => {
                         if (used || !currentTask() || dialog() !== modal || !ready()) return false;
                         used = true;
-                        const freshNow = records(modal).filter(r => !before.has(r.time));
+                        const now = records(modal);
+                        if (!sameId(now)) return false;
+                        const freshNow = now.filter(r => !before.has(r.time));
                         if (freshNow.length !== 1 || freshNow[0].time !== task.time ||
                             freshNow[0].row !== record.row || freshNow[0].state !== '已完成' ||
                             !unchanged()) return false;
                         const link = button('下载', record.row);
                         if (!link) return false;
+                        if (browserSync) task.verifyDownload = () => {
+                            if (!currentTask() || !ready() || dialog() !== modal || !unchanged()) return false;
+                            const currentRows = records(modal);
+                            if (!sameId(currentRows)) return false;
+                            const latest = currentRows.filter(r => !before.has(r.time));
+                            return latest.length === 1 && latest[0].row === record.row &&
+                                latest[0].time === task.time && latest[0].state === '已完成';
+                        };
                         link.click();
                         return true;
                     };

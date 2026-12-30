@@ -1,0 +1,21 @@
+{
+    "manifest_version": 3,
+    "name": "制造业务 · 货拉拉订单同步",
+    "version": "1.0.0",
+    "minimum_chrome_version": "116",
+    "description": "从本机制造业务页面核对货拉拉同城订单，仅在确认后导出并预览已完成运单。",
+    "permissions": ["webRequest"],
+    "host_permissions": ["https://bfe-epc-web-v.huolala.cn/*", "https://oimg.huolala.cn/*"],
+    "background": {"service_worker": "worker.js"},
+    "content_scripts": [
+        {
+            "matches": ["http://127.0.0.1/sales/shipments/hll*"],
+            "all_frames": true,
+            "js": ["wms.js"]
+        },
+        {
+            "matches": ["https://bfe-epc-web-v.huolala.cn/*"],
+            "js": ["orders.js", "portal.js"]
+        }
+    ]
+}

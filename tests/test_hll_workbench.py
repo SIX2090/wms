@@ -17,6 +17,9 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'query_only', 'history_pages', 'changed_while_checking', 'permission_lost_after_review',
     'approval_replaced', 'approval_new_history', 'approval_changed_first',
     'approval_route', 'approval_roundtrip', 'download_route', 'download_other_task',
+    'browser_two_pages', 'browser_price_change', 'browser_price_missing', 'browser_nothing',
+    'browser_id_match', 'browser_id_changed', 'browser_id_wrong', 'browser_id_reused',
+    'browser_id_missing', 'browser_id_stale',
 ])
 def test_hll_workbench_export(scenario):
     # The page clock and all DOM elements are local fixtures. Simulating timers
@@ -26,6 +29,9 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const code = require('node:fs').readFileSync('tools/shipment_browser/hll-export.js','utf8');
 const scenario = process.argv[1], day = '2026-12-14', company = '321';
+const browser = scenario.startsWith('browser_');
+const identified = scenario.startsWith('browser_id_');
+const notice = {innerText:'导出任务编号：job-12345678'};
 const ids = ['1234567890000000001','1234567890000000002'];
 const counters = {exports:0, downloads:0};
 let page=1, open=false, now=Date.parse(day+'T08:00:00+08:00'), fresh=[];
@@ -39,22 +45,30 @@ const element = (innerText='', props={}) => ({
 const button = (label,click) => element(label, {click});
 const row = (...values) => element('',{cells:values.map(v=>element(v))});
 function record(time, status='已完成') {
-    const result=row(time,status);
+    const key = time.endsWith('07:00:00') && scenario!=='browser_id_reused' ? 'job-98765432' :
+        scenario==='browser_id_wrong'?'job-11111111':'job-12345678';
+    const result=identified ? row(time,status,key) : row(time,status);
     result.querySelectorAll = sel => sel==='button' ?
         [button('下载',()=>counters.downloads++)] : [];
     return result;
 }
 const old = record(day+' 07:00:00');
 const modal = element('导出记录 导出时间 状态', {querySelectorAll(sel) {
+    if(sel==='th' && identified && scenario!=='browser_id_missing')return ['导出时间','状态','任务编号'].map(v=>element(v));
     if(sel==='tbody tr.ant-table-row') return [...fresh,old];
     if(sel==='button[aria-label="Close"]') return [button('',()=>{open=false;})];
     return [];
 }});
-const table=element('企业ID 订单号 用车时间',{querySelectorAll(sel) {
+let refreshed=false;
+const table=element('企业ID 订单号 用车时间',{closest:()=>null,querySelectorAll(sel) {
+    if(browser && sel==='th') return ['企业ID','订单号','用车时间','订单状态','实付金额（元）'].map(s=>element(s));
     if(sel==='th') return ['企业ID','订单号','用车时间'].map(s=>element(s));
     if(sel==='tbody tr.ant-table-row') {
         const wrong=scenario==='wrong_company' && page===2;
         const id=scenario==='duplicate_id'?ids[0]:ids[page-1];
+        if(browser) return [row(company,refreshed?id:'old',day+' 12:00:00',
+            page===2 || scenario==='browser_nothing'?'待确认回单':'已完成',
+            scenario==='browser_price_missing'?'-':inspected&&scenario==='browser_price_change'?'9.98':'9.99')];
         return [row(wrong?'999':company, id, day+' 12:00:00')];
     }
     return [];
@@ -69,7 +83,7 @@ const document = {
     },
     querySelectorAll(sel) {
         if(sel==='button') return [
-            button('重置',()=>{}),button('查询',()=>{page=1;}),
+            button('重置',()=>{}),button('查询',()=>{page=1;refreshed=true;}),
             button('导出记录',()=>{open=true;inspected=true;}),
             button('导出',()=>{
                 counters.exports++;
@@ -78,7 +92,8 @@ const document = {
                 fresh=[record(date,scenario==='failed'?'导出失败':'已完成')];
                 if(scenario==='ambiguous') fresh.push(record(date));
             }),
-            ...(scenario==='timeout'?[]:[button('查看导出记录',()=>{open=true;})])
+            ...(scenario==='timeout'||(browser && !counters.exports && scenario!=='browser_id_stale')?[]:
+              [Object.assign(button('查看导出记录',()=>{open=true;}),{closest:()=>identified?notice:null})])
         ];
         if(sel==='[role=dialog]') return open?[modal]:[];
         if(sel==='[role=tab][aria-selected=true]') return [element('同城货运')];
@@ -102,12 +117,14 @@ const window={addEventListener:(name,fn)=>{listeners[name]=fn;}}, context={windo
     setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);}
 };
 const run=vm.runInNewContext(code,context);
-assert.equal(run(company,day,day),true);
+assert.equal(run(company,day,day,false,true,browser),true);
 assert.equal(run(company,day,day),false);
 setImmediate(async()=>{
     const task=window.wmsHllTask;
     assert.equal(counters.exports,0,'query must not create an export');
     assert.equal(counters.downloads,0);
+    if(scenario==='browser_nothing'){ assert.equal(task.empty,true);return; }
+    if(scenario==='browser_price_missing'){assert.match(task.error,/实付金额/);return;}
     if (task.readyCount) {
         assert.equal(task.readyCount,'2');
         assert.equal(task.historyCount,'1');
@@ -123,6 +140,11 @@ setImmediate(async()=>{
         const accepted=review();
         assert.equal(review(),false,'old approval cannot be reused');
         await new Promise(resolve=>setImmediate(resolve));
+        if(scenario==='browser_price_change'){
+            assert.match(task.error,/实付金额/);
+            assert.equal(counters.exports,0);
+            return;
+        }
         if(scenario.startsWith('approval_')) {
             assert.ok(!accepted||task.error);
             assert.equal(counters.exports,0);
@@ -151,7 +173,19 @@ setImmediate(async()=>{
         assert.ok(task.error);
         return;
     }
+    if(scenario==='browser_id_stale'){
+        assert.ok(task.error);
+        assert.equal(counters.exports,0);
+        return;
+    }
     assert.equal(counters.exports,1);
+    if(['browser_id_wrong','browser_id_missing','browser_id_reused'].includes(scenario)){
+        assert.equal(task.code,'owner_unknown');
+        assert.ok(task.error);
+        assert.equal(typeof task.download,'undefined');
+        assert.equal(counters.downloads,0);
+        return;
+    }
     if(['ambiguous','timeout','failed','unexpected_error'].includes(scenario)) {
         assert.ok(task.error);
         assert.ok(!task.error.includes('private-platform-address'));
@@ -161,6 +195,14 @@ setImmediate(async()=>{
         return;
     }
     assert.equal(task.expected,ids.join(','));
+    if(identified)assert.equal(task.ownerVerified,true);
+    if(scenario==='browser_two_pages')assert.equal(task.ownerVerified,false);
+    if(scenario==='browser_id_changed'){
+        fresh[0].cells[2].innerText='job-12345679';
+        assert.equal(task.download(),false);
+        assert.equal(counters.downloads,0);
+        return;
+    }
     if(scenario==='download_route' || scenario==='download_other_task'){
         if(scenario==='download_route')context.location.href+='-other';
         else window.wmsHllTask={};
@@ -181,6 +223,12 @@ setImmediate(async()=>{
         return;
     }
     assert.equal(task.download(),true);
+    if(browser) {
+        assert.equal(task.completed,ids[0]+':999');
+        assert.equal(task.verifyDownload(),true);
+        fresh=[record(fresh[0].cells[0].innerText)];
+        assert.equal(task.verifyDownload(),false);
+    }
     assert.equal(task.download(),false);
     assert.equal(counters.downloads,1);
 });

@@ -52,6 +52,7 @@ class _Upload(BaseModel):
     kept: str = Field('', max_length=210000)
     profile: str = Field('', max_length=64)
     expected: str = Field('', max_length=220000)
+    completed: str | None = Field(None, min_length=1, max_length=350000)
     start: date | None = None
     end: date | None = None
 
@@ -77,12 +78,24 @@ def _prepare(rows, scope, content, form, price):
             Bill.waybill.in_(numbers[i:i+400])).all())
     dates = [r['pickup'].date() for r in rows]
     source = '文件导入'
-    if form.expected or form.start or form.end:
+    browser = form.completed is not None
+    if browser or form.expected or form.start or form.end:
         if (not form.profile or not form.start or not form.end or min(dates) < form.start
                 or max(dates) > form.end or sorted(form.expected.split(',')) != numbers
                 or len(numbers) != len(rows)):
             raise ValueError('导出文件与所选日期、列表单号或数量不符，请人工核对')
         source = '工作台同步'
+    if browser:
+        if not price or form.selected or form.kept or form.confirm_changes != '0':
+            raise ValueError('浏览器同步只允许核对实付和新增无冲突订单')
+        # Validate the entire export above before excluding any rows.
+        source = '浏览器同步'
+        rows = [r for r in rows if r['status'] == '已完成']
+        if not rows or any(r['paid'] is None or r['paid'] < 0 for r in rows):
+            raise ValueError('已完成订单没有可核对的实付金额')
+        paid = sorted(f"{r['waybill']}:{int(r['paid'] * 100)}" for r in rows)
+        if paid != sorted(form.completed.split(',')):
+            raise ValueError('官网与文件的已完成单号或实付不一致，请核对')
     digest = hashlib.sha256(content).hexdigest()
     version = [(k, _hll_version(existing[k]), existing[k].details.get('_hll_review'),
                 existing[k].details.get('_hll_price_review')) for k in numbers if k in existing]
@@ -92,6 +105,10 @@ def _prepare(rows, scope, content, form, price):
                  start=str(form.start or min(dates)), end=str(form.end or max(dates)))
     plan = list(_plan(rows, existing))
     entries = _review(plan, price)
+    if browser:
+        if any(d['kind'] not in ('added', 'skipped') or d['can_keep'] or d['restricted'] for d in entries):
+            raise ValueError('已有订单有差异，请单独核对。本次未导入，不要重新导出')
+        stats.update(excluded=len(numbers)-len(rows), paid_cents=sum(int(r['paid'] * 100) for r in rows))
     for (kind, _, _, count), entry in zip(plan, entries, strict=True):
         if kind == 'conflict':
             stats['review'] += count
@@ -283,7 +300,7 @@ def register_hll_routes(app):
                                       f'hll:{current_user.id}:{scope}'.encode(), 'sha256').hex()
         response = jsonify(status='success', data=dict(profile=_profile(), scope=scope, browserProfile=browser_profile,
                                                        price=_shipment_freight_enabled(),
-                                                       paused=external_operations_paused()))
+                                                       paused=external_operations_paused(), browserSync=1))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
@@ -346,6 +363,8 @@ def register_hll_routes(app):
         except ValidationError:
             return jsonify(status='error', msg='请核对导入参数'), 400
         source = '工作台同步' if form.expected else '文件导入'
+        if form.completed is not None:
+            source = '浏览器同步'
         if form.profile and form.profile != _profile():
             return _record_issue(scope, source, form, started, _EVENTS['account_changed'], 403)
         if form.expected and external_operations_paused():
