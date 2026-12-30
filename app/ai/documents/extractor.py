@@ -5,12 +5,14 @@
 输出标准化的 DocumentExtraction 结果。
 """
 from __future__ import annotations
+# AI_FIX_TASK: AI-C07-FIX-MESSAGE-20261230-001
 
 import json
 import logging
 import re
 from typing import Any, Optional
 
+from .constants import explicit_document_action
 from .schemas import (
     DocumentExtraction,
     DocumentHeader,
@@ -178,23 +180,10 @@ def _build_extraction_from_json(data: dict, source_type: str = 'image') -> Docum
 
 def _guess_doc_type(text: str) -> DocumentType:
     """根据文本内容猜测单据类型。"""
-    compact = text.replace(' ', '').lower()
-
-    if _is_wechat_delivery(text):
-        return DocumentType.IN_ORDER
-    if any(w in compact for w in ('送货单', '到货', '采购入库', '供应商发货', '来货', '收货')):
-        return DocumentType.IN_ORDER
-    if any(w in compact for w in ('销售出库', '客户发货', '发给客户')):
-        return DocumentType.SALES_OUT
-    if any(w in compact for w in ('领料', '发料', '生产出库')):
-        return DocumentType.OUT_ORDER
-    if any(w in compact for w in ('调拨', '移库', '转库')):
-        return DocumentType.TRANSFER
-    if any(w in compact for w in ('盘点', '盘库')):
-        return DocumentType.CHECK
-    if any(w in compact for w in ('报废', '损坏', '盘亏', '盘盈', '调整')):
-        return DocumentType.ADJUSTMENT
-    return DocumentType.OTHER
+    action = explicit_document_action(text)
+    if action:
+        return DocumentType(action)
+    return DocumentType.IN_ORDER if _is_wechat_delivery(text) else DocumentType.OTHER
 
 
 def _is_wechat_delivery(text: str) -> bool:
@@ -204,11 +193,9 @@ def _is_wechat_delivery(text: str) -> bool:
         return False
     if not re.search(r'(今天|明天|后天|上午|下午|晚上|到货|送货|发货|出货|发)\S{0,20}', compact):
         return False
-    if not _parse_material_segments(compact):
+    if explicit_document_action(compact) not in (None, 'in_order'):
         return False
-    if any(w in compact for w in ('发给客户', '发往客户', '客户要货', '销售出库')):
-        return False
-    return True
+    return bool(_parse_material_segments(compact))
 
 
 def _parse_material_segments(text: str) -> list[dict]:

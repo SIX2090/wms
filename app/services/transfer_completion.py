@@ -7,6 +7,7 @@ from core.settings import location_management_enabled
 from models.documents import TransferOrder
 from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
 from services.stock_primitives import (
+    ORDER_NOT_LOCKED,
     _acquire_order_write_lock, assert_warehouse_active, get_warehouse_stock_quantities,
 )
 from services.warehouse_stock_service import apply_transfer_pair, _check_recorded_transfer_completion
@@ -23,7 +24,7 @@ def post_transfer_in_transaction(transfer):
     # 加写锁并重新读取状态，避免多 worker 并发重复扣库位库存
     locked, ok = _acquire_order_write_lock(TransferOrder, transfer.id, 'pending', selectinload(TransferOrder.items))
     if not ok:
-        return '该调拨单已提交，不能重复操作'
+        return ORDER_NOT_LOCKED if locked is None else '该调拨单已提交，不能重复操作'
     transfer = locked
     if transfer.date and transfer.date > date.today():
         return '调拨日期不能晚于今天'

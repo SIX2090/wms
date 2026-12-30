@@ -1466,7 +1466,7 @@ def register_work_order_routes(app):
 
         try:
             start_d = _parse_optional_date(req.planned_start_date, '计划开工日期')
-            end_d = _parse_optional_date(req.planned_end_date, '计划完工日期') or order.delivery_date
+            common_end = _parse_optional_date(req.planned_end_date, '计划完工日期')
         except ValueError as exc:
             return api_error(str(exc), 400)
 
@@ -1535,19 +1535,19 @@ def register_work_order_routes(app):
         try:
             for so_item, qty, bom_id in to_create:
                 mat = so_item.material
+                end_d = common_end or so_item.delivery_date or order.delivery_date
                 choices = active_bom_by_code.get((mat.code or '').strip(), {}) if mat else {}
                 if bom_id is None and len(choices.get('options', [])) > 1:
                     db.session.rollback()
                     return api_error(f'物料 {mat.code} 有多份启用 BOM，请明确选择一份', 400)
                 ok_in, msg_in = validate_work_order_draft_input(
                     mat.status if mat else 'inactive',
-                    qty,
-                    True,
-                    True,
+                    qty, True, True,
                     planned_start_date=start_d,
                     planned_end_date=end_d,
                 )
                 if not ok_in:
+                    db.session.rollback()
                     return api_error(f"物料 {mat.code if mat else ''}: {msg_in}", 400)
                 if bom_id is not None:
                     bom = db.session.get(BOM, bom_id)

@@ -287,8 +287,13 @@
         </label>
         {% endfor %}
         <label>计划开工<input type="date" class="form-control" id="woStart"></label>
-        <label>计划完工<input type="date" class="form-control" id="woEnd" value="{{ order.delivery_date or '' }}"></label>
+        <label>统一完工日（选填）<input type="date" class="form-control" id="woEnd" aria-describedby="woEndHint"></label>
+        <p class="form-text" id="woEndHint">留空按各行交期排产，无行交期时沿用订单交期。填写后本次所有工单统一改期，延后可能影响缺料提示。</p>
         <p class="mt-3">本次排产数量（填 0 暂不安排）</p>
+        {% set wo_due = {} %}
+        {% for item in order.items %}
+        {% set _ = wo_due.update({item.id: item.delivery_date or order.delivery_date}) %}
+        {% endfor %}
         {% for line in pushable_wo_lines if line.pushable_quantity > 0 %}
         {% set choices = (bom_choices|default({})).get(line.material_code, {}).get('options', []) %}
         {% if choices|length > 1 %}
@@ -300,6 +305,7 @@
         </label>
         {% endif %}
         <label class="d-block">{{ line.material_code }} · {{ line.material_name }}（{{ line.unit }}）
+          <span class="small text-muted">交期 {{ wo_due[line.sales_order_item_id] or '未定' }}</span>
           <input class="form-control" data-wo-line="{{ line.sales_order_item_id }}" type="number" min="0" step="0.01" required max="{{ line.pushable_quantity }}" value="{{ line.pushable_quantity }}">
         </label>
         {% endfor %}

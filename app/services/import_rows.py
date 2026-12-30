@@ -153,6 +153,9 @@ def _find_or_create_material(code, name='', spec='', unit_name='', warnings=None
 
 def _build_col_map(header_row, aliases):
     col_map = {}
+    # 追加入出库明细时只取明细备注，旧模板没有该列时按原来的备注列读取。
+    if '明细备注' in aliases.get('remark', ()) and '明细备注' in header_row:
+        col_map['remark'] = header_row.index('明细备注')
     for idx, header in enumerate(header_row):
         label = str(header or '').strip().lower()
         if not label:
@@ -225,6 +228,23 @@ def _import_result(name, order_count, item_count=0, skip=0, skip_details=None,
     if extra:
         payload.update(extra)
     return jsonify(payload)
+
+
+def _inventory_line_column(label):
+    """进出库整单共用的明细列，按原表头匹配顺序取首项。"""
+    if '规格' in label:
+        return 'spec'
+    if '单位' in label:
+        return 'unit'
+    if '数量' in label:
+        return 'quantity'
+    if '单价' in label or '价格' in label:
+        return 'price'
+    if '金额' in label or '总额' in label:
+        return 'amount'
+    if '客供' in label:
+        return 'customer_supplied'
+    return None
 
 
 class DocumentImportRow:

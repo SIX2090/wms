@@ -60,7 +60,7 @@ from services.material_payloads import (
 )
 from services.order_numbering import _order_no_from_row, generate_order_no
 from services.stock_primitives import (
-    _acquire_order_write_lock, _material_stock_unattributed, get_active_warehouses,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, _material_stock_unattributed, get_active_warehouses,
     get_default_warehouse, get_warehouse_stock_quantities, resolve_inventory_warehouse_id,
     resolve_request_warehouse,
 )
@@ -682,7 +682,7 @@ def register_adjustment_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库存重复回退
             locked, ok = _acquire_order_write_lock(AdjustmentOrder, id, 'completed', selectinload(AdjustmentOrder.items))
             if not ok:
-                return api_error('该调整单已反提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该调整单已反提交，不能重复操作')
             adjustment = locked
             audit_checkpoint = stock_document_audit_checkpoint(adjustment, reference_type='adjustment')
             # BUG-2026-08-02-010 修复：反提交时对称回退库位库存（与 complete 方向相反）。

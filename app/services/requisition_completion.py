@@ -29,6 +29,7 @@ def complete_requisition_in_tx(
     from core.settings import location_management_enabled
     from models import ProductionRequisition
     from services.stock_primitives import (
+        ORDER_NOT_LOCKED,
         _acquire_order_write_lock,
         assert_warehouse_active,
         get_default_warehouse,
@@ -65,7 +66,7 @@ def complete_requisition_in_tx(
                 selectinload(ProductionRequisition.items),
             )
         if not ok or locked is None:
-            return False, {}, '当前工单领料单状态不可完结', 400
+            return False, {}, ORDER_NOT_LOCKED if locked is None else '当前工单领料单状态不可完结', 400
         requisition = locked
 
         if revision_token:

@@ -8,6 +8,7 @@ from models.master_data import Material
 from services.document_stock_audit import stage_stock_document_snapshot, stock_document_audit_checkpoint
 from services.sales_returns import RETURN_KIND, exchange_return_error
 from services.stock_primitives import (
+    ORDER_NOT_LOCKED,
     _acquire_order_write_lock, _material_stock_unattributed, assert_warehouse_active,
     get_default_warehouse, get_warehouse_stock_quantities,
 )
@@ -25,7 +26,7 @@ def post_after_sale_in_transaction(order):
         AfterSaleOutOrder, order.id, 'pending', selectinload(AfterSaleOutOrder.items)
     )
     if not ok:
-        return '该售后出库单状态已变化，不能重复完成', 409
+        return ORDER_NOT_LOCKED if locked is None else '该售后出库单状态已变化，不能重复完成', 409
     order = locked
     exchange_links = DocumentPushLine.query.filter_by(
         source_document_type=RETURN_KIND, target_document_type='after_sale_out',

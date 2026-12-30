@@ -53,7 +53,7 @@ from services.inventory_checks import _create_adjustment_drafts_from_check
 from services.material_lookup import material_selectable_filter
 from services.order_numbering import _order_no_from_row, generate_order_no
 from services.stock_primitives import (
-    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities, resolve_request_warehouse,
 )
 from services.warehouse_scope import _warehouse_document_match_clause
@@ -932,7 +932,7 @@ def register_check_routes(app):
                 InventoryCheck, id, 'pending',
                 selectinload(InventoryCheck.items).joinedload(InventoryCheckItem.material))
             if not ok:
-                return api_error('该盘点单已提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该盘点单已提交，不能重复操作')
             # rollback 后单据可能仍在 identity map；强制刷新使关联加载选项生效。
             check = db.session.get(
                 InventoryCheck, id, populate_existing=True,
@@ -1067,7 +1067,7 @@ def register_check_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库存重复回退
             locked, ok = _acquire_order_write_lock(InventoryCheck, id, 'completed', selectinload(InventoryCheck.items))
             if not ok:
-                return api_error('该盘点单已反提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该盘点单已反提交，不能重复操作')
             check = locked
             linked_adjustments = AdjustmentOrder.query.filter_by(source_type='check', source_id=check.id).all()
             completed_adjustments = [order.adjustment_no for order in linked_adjustments if order.status == 'completed']

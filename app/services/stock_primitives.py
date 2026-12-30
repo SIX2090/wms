@@ -993,22 +993,19 @@ def get_default_warehouse():
     return Warehouse.query.filter_by(status='active', is_default=True).first()
 
 
+ORDER_NOT_LOCKED = '本次未办理，未能锁定单据，请刷新核对后重试'
+
+
 def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=None):
     """获取单据写锁并重新读取状态，避免多 worker 并发重复处理同一张单据。
 
     SQLite 用 BEGIN IMMEDIATE 串行化写事务；其它数据库用 SELECT ... FOR UPDATE 行锁。
     必须在已通过外层 status 检查后调用，本函数再次确认 status 未被并发请求修改。
 
-    expected_status 可为单个字符串或字符串序列（如 ('pending', 'completed')），
-    用于允许在多种状态间执行（例如 delete_in_order）。
-
-    eager_load 可为单个 LoaderOption 或 LoaderOption 列表，用于预加载关联
-    （如 selectinload(InOrder.items).selectinload(InOrderItem.material)），
-    消除循环内 N+1 查询。
-
-    返回 (order, ok)：
-    - ok=True：调用方继续在已加锁的事务中执行库存操作。
-    - ok=False：单据已被删除、状态已被修改或锁获取失败；session 已 rollback，调用方应直接返回错误。
+    expected_status 支持一个状态或一组允许状态。eager_load 支持单个或多个预加载选项以避免 N+1 查询。
+    返回 (order, ok)。成功时继续在同一事务内办理，失败时已回滚。
+    失败且 order 非空才表示状态已变化。返回 None 表示单据不存在或取锁异常，
+    此时调用方必须提示未办理，不能认定已经提交或反提交。
     """
     expected_set = expected_status if isinstance(expected_status, (list, tuple, set)) else (expected_status,)
     # 统一 eager_load 为列表，支持单个选项或列表
@@ -1042,6 +1039,7 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
 
 
 __all__ = [
+    'ORDER_NOT_LOCKED',
     'ReportFilterError',
     'get_active_warehouses',
     'is_warehouse_active',

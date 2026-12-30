@@ -75,7 +75,7 @@ from services.purchase_line_checks import (
 from services.purchase_monitor import build_purchase_order_execution, purchase_order_status_label
 from services.sales_dispatch import sales_return_remaining_check, validate_sales_return_quantity
 from services.stock_primitives import (
-    _acquire_order_write_lock, _material_stock_unattributed, assert_warehouse_active,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, _material_stock_unattributed, assert_warehouse_active,
     get_active_warehouses, get_default_warehouse, get_warehouse_stock_quantities,
     get_warehouse_stock_quantities_for_materials, resolve_request_warehouse,
 )
@@ -608,6 +608,8 @@ def _finish_in_order(id, *, saved_payload=None):
             selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
         ])
         if not ok:
+            if locked is None:
+                return jsonify(status='error', code='DOCUMENT_NOT_LOCKED', msg=ORDER_NOT_LOCKED), 400
             return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg='该入库单已提交，不能重复操作'), 400
         order = locked
         if not force_submit:
@@ -2361,7 +2363,7 @@ def register_in_order_routes(
                     sheet, columns, _ = _read_import_sheet(file, {
                         'code':['物料编码', '材料编码'], 'quantity':['数量'],
                         'price':['单价', '价格'], 'batch':['批次号', '批次'],
-                        'expiry':['有效期', '到期日期'], 'remark':['备注'], 'box_no':['箱体编号'],
+                        'expiry':['有效期', '到期日期'], 'remark':['明细备注', '备注'], 'box_no':['箱体编号'],
                     })
                     from services.entry_precision import review_import_decimals
                     review = review_import_decimals(sheet, columns)
@@ -3538,7 +3540,7 @@ def register_in_order_routes(
                 selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
             ])
             if not ok:
-                return api_error('该入库单已反提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该入库单已反提交，不能重复操作')
             order = locked
             if getattr(order, 'source_work_order_id', None):
                 from services.work_order_sync import check_work_order_allows_execution_change
@@ -4387,30 +4389,21 @@ def register_in_order_routes(
             return api_error('请选择要导出的入库单')
         if len(ids) > 1000:
             return api_error('单次批量导出不能超过 1000 条')
-        from sqlalchemy.orm import joinedload
+        from services.document_detail import _selected_inbound_rows
         from utils import _sanitize_excel_cell
         show_price = price_dimension_enabled()
-        query = db.session.query(InOrder, InOrderItem).outerjoin(
-            InOrderItem, InOrderItem.in_order_id == InOrder.id,
-        ).options(
-            joinedload(InOrder.supplier),
-            joinedload(InOrderItem.material).joinedload(Material.unit),
-        ).filter(InOrder.id.in_(ids))
-        amount_order = payload.get('amount_order')
-        if amount_order in ('asc', 'desc'):
-            amount = db.func.coalesce(InOrderItem.amount, InOrder.total_amount)
-            query = query.order_by(amount.asc() if amount_order == 'asc' else amount.desc())
-        rows = query.order_by(InOrder.id, InOrderItem.id).all()
+        rows = _selected_inbound_rows(ids, payload.get('amount_order'))
         if not rows:
             return api_error('未找到符合条件的入库单')
-        if amount_order not in ('asc', 'desc'):
-            position = {order_id: i for i, order_id in enumerate(dict.fromkeys(ids))}
-            rows.sort(key=lambda row: position[row[0].id])
         wb = Workbook()
         ws = wb.active
         ws.title = '入库单批量导出'
+        # 无行备注的勾选导出沿用既有 16 列（关价 14 列），整批有任一行备注才扩列。
+        with_line_note = any(item is not None and item.remark for _, item in rows)
         ws.append(['单据编号', '日期', '业务类型', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注'])
-        for order, item in rows:
+        if with_line_note:
+            ws.cell(row=1, column=17, value='明细备注')
+        for row_no, (order, item) in enumerate(rows, start=2):
             _, contract_no, project_name = line_terms(item, order)
             if item is not None:
                 ws.append([_sanitize_excel_cell(v) for v in [
@@ -4428,7 +4421,7 @@ def register_in_order_routes(
                     float(item.price or 0) if show_price else '',
                     float(item.amount or 0) if show_price else '',
                     '已完成' if order.status == 'completed' else '草稿',
-                    order.remark or ''
+                    order.remark or '',
                 ]])
             else:
                 ws.append([_sanitize_excel_cell(v) for v in [
@@ -4439,8 +4432,10 @@ def register_in_order_routes(
                     order.warehouse or '',
                     '', '', '', '', '', '', 0, 0 if show_price else '', 0 if show_price else '',
                     '已完成' if order.status == 'completed' else '草稿',
-                    order.remark or ''
+                    order.remark or '',
                 ]])
+            if with_line_note and item is not None:
+                ws.cell(row=row_no, column=17, value=_sanitize_excel_cell(item.remark or ''))
         if not show_price:
             ws.delete_cols(13, 2)
         output = io.BytesIO()
@@ -4747,10 +4742,11 @@ def register_in_order_routes(
         headers = ['单据编号', '日期', '用途', '供应商', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注']
         if show_location:
             headers.insert(6, '存放库位')
+        show_box = order.business_type in ('产品入库', '销售退货入库')
+        if show_box:
+            headers.extend(['客户名称', '箱体编号'])
+        headers.append('明细备注')
         ws.append(headers)
-        if order.business_type in ('产品入库', '销售退货入库'):
-            ws.cell(1, 16, '客户名称')
-            ws.cell(1, 17, '箱体编号')
         if order.items:
             for item in order.items:
                 ws.append([_sanitize_excel_cell(v) for v in [
@@ -4768,11 +4764,10 @@ def register_in_order_routes(
                     item.quantity or 0,
                     (item.price or 0) if show_price else '',
                     (item.amount or 0) if show_price else '',
-                    order.remark or ''
+                    order.remark or '',
+                    *([order.customer.name if order.customer else '', item.box_no or ''] if show_box else []),
+                    item.remark or '',
                 ]])
-                if order.business_type in ('产品入库', '销售退货入库'):
-                    ws.cell(ws.max_row, 16, _sanitize_excel_cell(order.customer.name if order.customer else ''))
-                    ws.cell(ws.max_row, 17, _sanitize_excel_cell(item.box_no or ''))
         if not show_price:
             ws.delete_cols(headers.index('单价') + 1, 2)
         output = io.BytesIO()

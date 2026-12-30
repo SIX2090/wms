@@ -1,5 +1,6 @@
 """确认台逐单种派发，外部依赖仅限已绑定的草稿写入器。"""
 # AI_TASK: AI-R08-F02
+# AI_FIX_TASK: AI-C10-FIX-TRANSFER-20261230-001
 from ai.documents.constants import AI_DOC_TYPE_LABELS
 from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_identity_extra
@@ -285,6 +286,8 @@ def _bind_confirmed_draft(*,
         elif doc_type == 'transfer':
             draft, error = _ai_create_transfer_draft(
                 (source_text or '') + ' ' + draft_message,
+                # 物料摘要可能紧跟最后一栏，解析仓名只使用原文，原幂等消息不变。
+                warehouse_text=source_text or '',
                 manual_confirmation=True,
                 confirmation_token=confirmation_token,
                 document_job_id=document_job_id,

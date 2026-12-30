@@ -1,29 +1,20 @@
 """AI-C07 文本单据与微信送货通知。文本解析按需读取供应商或物料档案，不办理单据。"""
+# AI_FIX_TASK: AI-C07-FIX-MESSAGE-20261230-001
 import re
+from collections import Counter
 
-from ai.documents.ocr_fields import _ai_collect_vision_ocr_text, _ai_extract_customer_from_text
+from ai.documents.constants import explicit_document_action
+from ai.documents.ocr_fields import _ai_collect_vision_ocr_text, _ai_extract_customer_from_text, _ai_item_value
 from db import db
 from models import Material, Supplier
 from utils import parse_float_value, round_to_2_decimals
 
 
 def _ai_guess_doc_type_from_text(text):
-    compact = (text or '').replace(' ', '').lower()
-    if _ai_is_wechat_delivery_notice(text):
-        return 'in_order'
-    if any(word in compact for word in ('送货单', '到货', '采购入库', '供应商发货', '来货', '收货')):
-        return 'in_order'
-    if any(word in compact for word in ('销售出库', '客户发货', '发给客户', '发货给客户', '客户要货')):
-        return 'sales_out_order'
-    if any(word in compact for word in ('领料', '发料', '生产出库', '材料出库')):
-        return 'out_order'
-    if any(word in compact for word in ('调拨', '移库', '转库')):
-        return 'transfer'
-    if any(word in compact for word in ('盘点', '盘库')):
-        return 'check'
-    if any(word in compact for word in ('报废', '损坏', '盘亏', '盘盈', '调整')):
-        return 'adjustment'
-    return None
+    action = explicit_document_action(text)
+    if action:
+        return None if action == 'other' else action
+    return 'in_order' if _ai_is_wechat_delivery_notice(text) else None
 
 
 def _ai_is_wechat_delivery_notice(text):
@@ -37,12 +28,9 @@ def _ai_is_wechat_delivery_notice(text):
         return False
     if not re.search(r'(今天|明天|后天|上午|下午|晚上|到货|送货|发货|出货|发)\S{0,20}', compact):
         return False
-    if not _ai_parse_wechat_material_segments(compact):
+    if explicit_document_action(compact) not in (None, 'in_order'):
         return False
-    # Exclude explicit customer outbound wording; those should become sales/outbound documents.
-    if any(word in compact for word in ('发给客户', '发往客户', '客户要货', '销售出库')):
-        return False
-    return True
+    return bool(_ai_parse_wechat_material_segments(compact))
 
 
 def _ai_parse_wechat_material_segments(text):
@@ -82,7 +70,7 @@ def _ai_extract_document_from_text(message):
         '出库', '入库', '文本', '微信', '客户', '供应商', '发货', '到货', '数量', '草稿', '检查',
     }
     items = []
-    seen_tokens = set()
+    # parse_material_segments 只过滤明确且同值的复述，原始同料行须逐项交给人工确认。
     from ai.read_queries import parse_material_segments, material_label_parts
     parsed_segments = (_ai_parse_wechat_material_segments(text) if _ai_is_wechat_delivery_notice(text)
                        else parse_material_segments(text))
@@ -101,9 +89,6 @@ def _ai_extract_document_from_text(message):
             code_val = raw_code
             if not name_val or name_val in skip or name_val.lower() in skip:
                 continue
-            key = (code_val.lower(), name_val.lower(), spec_val.lower())
-            if key in seen_tokens:
-                continue
             items.append({
                 'code': code_val,
                 'name': name_val,
@@ -113,7 +98,6 @@ def _ai_extract_document_from_text(message):
                 'raw': raw_text,
                 'raw_text': raw_text,
             })
-            seen_tokens.add(key)
         else:
             token = raw_name
             if not token or token in skip or token.lower() in skip:
@@ -123,9 +107,6 @@ def _ai_extract_document_from_text(message):
             parts = material_label_parts(token)
             name_val = parts['name']
             spec_val = parts['spec']
-            key = (token.lower(), name_val.lower(), spec_val.lower())
-            if key in seen_tokens:
-                continue
             items.append({
                 'code': token,
                 'name': name_val,
@@ -135,7 +116,6 @@ def _ai_extract_document_from_text(message):
                 'raw': raw_text,
                 'raw_text': raw_text,
             })
-            seen_tokens.add(key)
     if not items:
         return None
     extracted = {'document_type': doc_type, 'items': items, 'source_text': text}
@@ -153,6 +133,38 @@ def _ai_try_wechat_document_from_vision_json(raw, message=''):
     ocr_text = _ai_collect_vision_ocr_text(raw, message)
     if not ocr_text or not _ai_is_wechat_delivery_notice(ocr_text):
         return None
+    if isinstance(raw, dict) and raw.get('items'):
+        from ai.read_queries import parse_material_segments
+
+        def row_key(row):
+            return tuple(row.get(key, '') for key in ('code', 'name', 'spec', 'quantity', 'unit'))
+
+        # 原文与结构化明细逐行抵消相同证据，同一来源的两行即使完全相同也保留。
+        source = _ai_collect_vision_ocr_text({**raw, 'items': []}, message)
+        remaining = Counter(row_key(row) for row in _ai_parse_wechat_material_segments(source))
+        parts = [source]
+        for item in raw['items']:
+            if not isinstance(item, dict):
+                continue
+            line = str(_ai_item_value(item, 'raw_text') or '').strip()
+            rows = parse_material_segments(line)
+            if not rows:
+                if line:
+                    parts.append(line)
+                fields = ('code', 'name', 'spec', 'quantity', 'unit')
+                line = ' '.join(str(_ai_item_value(item, k) or '').strip() for k in fields).strip()
+                rows = parse_material_segments(line)
+            if not any(remaining[row_key(row)] for row in rows):
+                if line:
+                    parts.append(line)
+                continue
+            for row in rows:
+                key = row_key(row)
+                if remaining[key]:
+                    remaining[key] -= 1
+                else:
+                    parts.append(row['raw'])
+        ocr_text = '\n'.join(parts).strip()
     extracted = _ai_extract_document_from_text(ocr_text)
     if not extracted:
         return None
