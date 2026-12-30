@@ -360,6 +360,10 @@
         }
         const d = await history();
         const prior = records(d);
+        if (browserSync) {
+            task.numbers = ids.join(',');
+            task.prior = prior.length;
+        }
         const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state, r.id]));
         check(unchanged());
         check(await confirmCreation(d, ids.length, prior.length));

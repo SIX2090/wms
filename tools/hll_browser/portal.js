@@ -17,10 +17,10 @@
             if (window.wmsHllTask === task) delete window.wmsHllTask;
             done = true;
         };
-        function stop(reason) {
+        function stop(reason, empty = false) {
             if (done) return;
             cleanup();
-            port.postMessage({type:'stop',message:attempted ? '已尝试导出，请核对官网记录，不要再次导出。' : reason});
+            port.postMessage({type:'stop',empty,message:attempted ? '已尝试导出，请核对官网记录，不要再次导出。' : reason});
         }
         const current = () => !done && location.href === orders && task && window.wmsHllTask === task;
         function show(text, label, accept) {
@@ -67,9 +67,15 @@
                     let state = 'query';
                     timer = setInterval(() => {
                         if (!current() || task.error) return stop(task.error || '官网页面已变，停止同步。');
-                        if (task.empty) return stop('该范围没有已完成订单，未创建导出。');
+                        if (task.empty) return stop('该范围没有已完成订单，未创建导出。', true);
                         if (task.readyCount && state === 'query') {
                             state = 'review';
+                            if (msg.relay) {
+                                if (!task.reviewExport()) return stop('列表已变化，未导出。');
+                                state = 'approved';
+                                show(range + '，正在再次核对全量单号和实付。');
+                                return;
+                            }
                             const paid = task.completed.split(',');
                             const sum = paid.reduce((n, item) => n + Number(item.split(':')[1]), 0);
                             show(range + '，官网将导出全部 ' + task.readyCount + ' 单，仅导入已完成 ' + paid.length +
@@ -81,7 +87,7 @@
                                 });
                         } else if (task.canCreate && state === 'approved') {
                             state = 'checking';
-                            port.postMessage({type:'create'});
+                            port.postMessage({type:'create', expected:task.numbers, completed:task.completed, prior:task.prior});
                         } else if (attempted && task.download && state === 'checking') {
                             state = 'download';
                             const download = () => {

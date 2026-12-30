@@ -67,7 +67,7 @@ function connect(wms) {
     }
     const j = job = {phase:'new', abort:new AbortController(), wms};
     const timeout = setTimeout(() => j.end(lost), 600000);
-    j.end = message => {
+    j.end = (message, empty = false) => {
         if (job !== j) return;
         job = null;
         clearTimeout(timeout);
@@ -76,7 +76,7 @@ function connect(wms) {
         j.abort.abort();
         j.portal?.disconnect();
         if (message) {
-            try { wms.postMessage({type:'end', message}); } catch { /* original page closed */ }
+            try { wms.postMessage({type:'end', message, empty}); } catch { /* original page closed */ }
         }
     };
     wms.onDisconnect.addListener(() => j.end());
@@ -87,7 +87,7 @@ function connect(wms) {
                 const {scope,start,end} = msg;
                 if (!/^\d{1,32}$/.test(scope) || ![start,end].every(d => /^\d{4}-\d\d-\d\d$/.test(d)) ||
                     start > end) return j.end('请检查企业和日期。');
-                j.range = {scope,start,end};
+                j.range = {scope,start,end,relay:msg.relay === true};
                 j.phase = 'login';
                 const tab = await chrome.tabs.create({url:orders, active:true});
                 if (job !== j) return;
@@ -122,7 +122,7 @@ function attach(port) {
     port.onMessage.addListener(msg => {
         if (job !== j) return;
         try {
-            if (msg.type === 'stop') return j.end(msg.message || lost);
+            if (msg.type === 'stop') return j.end(msg.message || lost, msg.empty === true && j.phase === 'read');
             const next = {read:'create', create:'download', verify:'return'}[j.phase];
             if (next && msg.type === next) {
                 if (next === 'download') {
@@ -130,7 +130,8 @@ function attach(port) {
                     j.completed = msg.completed;
                 }
                 j.phase = 'check-' + next;
-                j.wms.postMessage({type:'check', step:next});
+                j.wms.postMessage({type:'check', step:next, expected:msg.expected,
+                    completed:msg.completed, prior:msg.prior});
             } else if (j.phase === 'returning' && msg.type === 'final') {
                 j.wms.postMessage({type:'file', expected:j.expected, completed:j.completed, file:j.file});
                 j.end();

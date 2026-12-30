@@ -120,7 +120,7 @@ def _prepare(rows, scope, content, form, price):
     return plan, stats, signature, entries, source
 
 
-def _save(plan, entries, stats, source, scope, form, price, started):
+def _save(plan, entries, stats, source, scope, form, price, started, batch=None):
     selected = set(form.selected.split(',')) if form.selected else set()
     kept = set(form.kept.split(',')) if form.kept else set()
     if form.confirm_changes == '1':
@@ -130,9 +130,10 @@ def _save(plan, entries, stats, source, scope, form, price, started):
             raise ValueError('请勿混用批量确认与逐单确认')
         selected = {entry['bill'] for entry in entries if entry['selectable']}
     now = datetime.now()
-    batch = HllImport(scope=scope, source=source, operator_id=current_user.id, created=now, stats={})
-    db.session.add(batch)
-    db.session.flush()
+    if batch is None:
+        batch = HllImport(scope=scope, source=source, operator_id=current_user.id, created=now, stats={})
+        db.session.add(batch)
+        db.session.flush()
     _apply_review(plan, entries, stats, selected, price, batch, now, kept=kept)
     stats['ms'] = int((monotonic()-started)*1000)
     outcome = '同步成功'
@@ -303,6 +304,43 @@ def register_hll_routes(app):
                                                        paused=external_operations_paused(), browserSync=1))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
+
+    @app.route('/sales/shipments/hll/relay', methods=['POST'])
+    @login_required
+    @require_role('warehouse', 'sales')
+    def hll_relay():
+        from pydantic import ValidationError
+        from services.hll_relay import RelayForm, relay_step
+        try:
+            form = RelayForm.model_validate(request.form.to_dict())
+        except ValidationError:
+            return jsonify(status='error', msg='请检查日期和同步请求'), 400
+        scope = _scope()
+        if (current_user.role not in _WRITERS or not scope or scope != form.scope or form.profile != _profile()
+                or not _shipment_freight_enabled() or external_operations_paused()):
+            abort(403)
+
+        def _finish(job):
+            db.session.execute(db.update(HllImport).where(db.false()).values(scope=scope))
+            batch = HllImport.query.filter_by(id=job['batch'], scope=scope, operator_id=current_user.id,
+                                              source='浏览器同步').one()
+            if (batch.stats.get('outcome') != '结果未知' or not _shipment_freight_enabled()
+                    or external_operations_paused() or scope != _scope()):
+                abort(409)
+            checked = _Upload(profile=form.profile, start=job['start'], end=job['end'],
+                              expected=job['expected'], completed=job['completed'])
+            rows = parse_hll_export(job['content'], scope)
+            plan, stats, _, entries, source = _prepare(rows, scope, job['content'], checked, True)
+            return _save(plan, entries, stats, source, scope, checked, True, job['started'], batch)
+
+        try:
+            return jsonify(status='success', data=relay_step(form, _finish))
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify(status='error', msg=str(exc)), 409
+        except SQLAlchemyError:
+            db.session.rollback()
+            return jsonify(status='error', msg='无法确认同步结果，请核对同步记录，勿重复提交'), 503
 
     @app.route('/sales/shipments/hll/selection')
     @login_required

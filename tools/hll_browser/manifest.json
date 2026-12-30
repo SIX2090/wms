@@ -1,9 +1,9 @@
 {
     "manifest_version": 3,
     "name": "制造业务 · 货拉拉订单同步",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "minimum_chrome_version": "116",
-    "description": "从本机制造业务页面核对货拉拉同城订单，仅在确认后导出并预览已完成运单。",
+    "description": "管理员在指定电脑启用接单后，按企业和用车日期核对同城订单，自动同步有实付的已完成运单。",
     "permissions": ["webRequest"],
     "host_permissions": ["https://bfe-epc-web-v.huolala.cn/*", "https://oimg.huolala.cn/*"],
     "background": {"service_worker": "worker.js"},

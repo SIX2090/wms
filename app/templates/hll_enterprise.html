@@ -25,6 +25,10 @@
     至 <input class="form-control form-control-sm w-auto" type="date" id="syncEnd" aria-label="用车结束日期" value="{{ today }}" max="{{ today }}">
     <button type="button" data-hll="query" data-statuses="{{ known|tojson|forceescape }}" aria-describedby="hllQueryHelp hllQueryHint" class="btn btn-primary btn-sm" disabled>查询官网历史订单</button>
     <button type="button" data-hll="sync" aria-describedby="hllSyncHelp" class="btn btn-outline-primary btn-sm" disabled>同步订单</button>
+    {% if price and not paused %}
+    <button type="button" id="hllRelay" class="btn btn-primary btn-sm" hidden
+            data-url="{{ url_for('hll_relay') }}" data-agent="{{ 1 if current_user.role == 'admin' else 0 }}">同步货拉拉订单</button>
+    {% endif %}
     <label class="btn btn-outline-primary btn-sm mb-0" id="hllDrop">导入文件 · 可拖入 XLSX
       <input type="file" class="visually-hidden" id="hllFile" accept=".xlsx">
     </label>
@@ -178,5 +182,6 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-{% if can_write and scope %}<script src="{{ url_for('static', filename='js/pages/hll-enterprise.js') }}?v={{ static_asset_version('js/pages/hll-enterprise.js') }}"></script>{% endif %}
+{% if can_write and scope %}<script src="{{ url_for('static', filename='js/pages/hll-enterprise.js') }}?v={{ static_asset_version('js/pages/hll-enterprise.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/hll-relay.js') }}?v={{ static_asset_version('js/pages/hll-relay.js') }}"></script>{% endif %}
 {% endblock %}
