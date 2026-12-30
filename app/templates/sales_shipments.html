@@ -11,7 +11,7 @@
     <a class="btn btn-primary btn-sm" href="{{ url_for('sales_logistics_booking') }}">寄件</a>
     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('sales_logistics_track') }}">查件</a>
     {% endif %}
-    {% if can_write and show_price %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-bills>跨越账单查单</button>{% endif %}
+    {% if can_write and show_kye_bills %}<button type="button" class="btn btn-outline-primary btn-sm" data-open-bills>跨越账单查单</button>{% endif %}
     <a href="{{ url_for('hll_enterprise') }}" class="btn btn-outline-primary btn-sm">货拉拉企业运单</a>
     <a href="{{ url_for('sales_shipment_enterprise') }}" class="btn btn-outline-primary btn-sm">跨越企业运单</a>
     {% if can_write %}
@@ -152,7 +152,7 @@
     </dialog>
   {% endfor %}
   {% include '_shipment_receipts.html' %}
-  {% if can_write and show_price %}{% include '_kye_bills.html' %}{% endif %}
+  {% if can_write and show_kye_bills %}{% include '_kye_bills.html' %}{% endif %}
   {% if pagination.pages > 1 %}
   <nav class="card-footer d-flex gap-3 justify-content-center" aria-label="发货信息分页">
     {% if pagination.has_prev %}<a href="{{ url_for('sales_shipment_list', page=pagination.prev_num, pending_fee=filters.pending_fee, embedded=filters.embedded, q=filters.q, receipt=filters.receipt, start=filters.start, end=filters.end, source_id=filters.source_id) }}">上一页</a>{% endif %}
@@ -164,6 +164,6 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if can_write and show_price %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
+{% if can_write and show_kye_bills %}{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/kye-bills.js') }}?v={{ static_asset_version('js/pages/kye-bills.js') }}"></script>{% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/pages/shipment-receipts.js') }}?v={{ static_asset_version('js/pages/shipment-receipts.js') }}"></script>
 {% endblock %}

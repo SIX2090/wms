@@ -73,7 +73,7 @@ jobs:
         shell: powershell
         run: |
           $package = Join-Path $pwd 'dist/WMS-${{ steps.release.outputs.version }}'
-          ./tools/build_portable_dist.ps1 -DistDir $package
+          ./tools/build_portable_dist.ps1 -DistDir $package -IncludeShipmentWorkbench
           if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
           $work = '${{ steps.release.outputs.work_dir }}'
           python tools/check_portable_runtime.py --package $package --receipt "$work/${{ steps.release.outputs.runtime }}"

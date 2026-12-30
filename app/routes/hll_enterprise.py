@@ -13,14 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from core.settings import price_dimension_enabled
+from core.settings import _shipment_freight_enabled
 from db import db
 from models import HllImport, HllWaybill as Bill, SalesShipment
 from services.hll_import import (
     ACTIVE, KNOWN, LIMIT, HIDDEN, _apply_review, _history_records, _plan, _review, _scope, parse_hll_export,
 )
 from services.hll_link import _hll_number, _hll_selection, _hll_shipments, _hll_version
-from services.kye_proof import _allow_bill_lookup
 from services.runtime_status import external_operations_paused
 from utils import require_role
 
@@ -239,7 +238,7 @@ def _history_page(scope):
         HllImport.id, HllImport.created, HllImport.source, User.username, records.label('size'),
         db.cast(small, db.Text).label('summary')).order_by(HllImport.id.desc()).paginate(
             page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
-    price = price_dimension_enabled()
+    price = _shipment_freight_enabled()
     batches = []
     for batch in page.items:
         stats = json.loads(batch.summary)
@@ -259,7 +258,7 @@ def register_hll_routes(app):
     @login_required
     @require_role('sales', 'warehouse', 'finance')
     def hll_enterprise():
-        scope, price = _scope(), price_dimension_enabled()
+        scope, price = _scope(), _shipment_freight_enabled()
         can_write = current_user.role in _WRITERS
         if not can_write and current_user.role != 'finance':
             abort(403)
@@ -279,7 +278,11 @@ def register_hll_routes(app):
     def hll_session():
         if current_user.role not in _WRITERS:
             abort(403)
-        response = jsonify(status='success', data=dict(profile=_profile(), scope=_scope(), price=_allow_bill_lookup(),
+        scope = _scope()
+        browser_profile = hmac.digest(current_app.secret_key.encode(),
+                                      f'hll:{current_user.id}:{scope}'.encode(), 'sha256').hex()
+        response = jsonify(status='success', data=dict(profile=_profile(), scope=scope, browserProfile=browser_profile,
+                                                       price=_shipment_freight_enabled(),
                                                        paused=external_operations_paused()))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -356,7 +359,7 @@ def register_hll_routes(app):
             signer = URLSafeTimedSerializer(current_app.secret_key, salt='hll-import')
             if form.token:
                 db.session.execute(db.update(HllImport).where(db.false()).values(scope=scope))
-            price = _allow_bill_lookup()
+            price = _shipment_freight_enabled()
             plan, stats, signature, entries, source = _prepare(rows, scope, content, form, price)
             if not form.token:
                 return jsonify(status='success', data=dict(stats, token=signer.dumps(signature),

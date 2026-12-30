@@ -47,7 +47,7 @@ internal sealed partial class ShipmentBrowser
 
     private void HllRequest(object sender, string source, string json, Action<string> reply)
     {
-        var match = Regex.Match(json, "^\"hll:(login|logout|sync|query):([a-f0-9]{64}):([a-f0-9]{32}):([0-9]{1,32}):([0-9-]{0,10}):([0-9-]{0,10})\"$");
+        var match = Regex.Match(json, "^\"hll:(login|logout|sync|query|browse):([a-f0-9]{64}):([a-f0-9]{32}):([0-9]{1,32}):([0-9-]{0,10}):([0-9-]{0,10})\"$");
         if (!match.Success) return;
         busy = true;
         hllCheck = new HllCheck {Sender=sender, Source=source};
@@ -147,6 +147,7 @@ internal sealed partial class ShipmentBrowser
         var json = new JavaScriptSerializer { MaxJsonLength = 13000000 };
         DateTime first, lastDay;
         bool query = mode == "query";
+        bool browse = mode == "browse";
         bool companyVerified = false;
         string[][] orders = null;
         if ((mode == "sync" || query) &&
@@ -168,8 +169,8 @@ internal sealed partial class ShipmentBrowser
         if (activeScope != scope) { ClosePortals(); activeScope = scope; }
         if (mode == "logout" || hllCompany != company) ReleaseHllSession();
         bool pageLost = false, viewFailed = false;
-        using (var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
-        using (var dialog = new Form { Text = "货拉拉企业运单", WindowState = FormWindowState.Maximized })
+        using (var cancel = browse ? new CancellationTokenSource() : new CancellationTokenSource(TimeSpan.FromMinutes(10)))
+        using (var dialog = new Form { Text = browse ? "货拉拉企业运单 · 查看官网订单" : "货拉拉企业运单", WindowState = FormWindowState.Maximized })
         {
             var token = cancel.Token;
             bool started = false, attempted = false, downloading = false, closing = false, reviewing = false;
@@ -177,8 +178,8 @@ internal sealed partial class ShipmentBrowser
             string loginHint = query ? "登录后自动按用车日期查询，结果返回工作台，不导出。" :
                 mode == "login" ? "核验成功后自动返回工作台。" : "";
             var tip = new Label { AutoSize = true, Text = "正在检查登录状态…" + loginHint };
-            var stop = new Button { Text = "取消", AutoSize = true };
-            var resume = new Button { Text = "登录后继续", AutoSize = true, Enabled = false };
+            var stop = new Button { Text = browse ? "返回制造业务" : "取消", AutoSize = true };
+            var resume = new Button { Text = browse ? "回到订单列表" : "登录后继续", AutoSize = true, Enabled = false };
             var create = new Button { Text = "确认新建一次导出", AutoSize = true, Visible = false };
             var confirm = new Button { Text = "确认本次任务并下载", AutoSize = true, Visible = false };
             bar.Controls.AddRange(new Control[] {stop, resume, create, confirm, tip});
@@ -193,6 +194,18 @@ internal sealed partial class ShipmentBrowser
                 try
                 {
                     if (owner.Cancelled) throw new OperationCanceledException();
+                    var nextCheck = DateTime.MinValue;
+                    if (browse)
+                    {
+                        var denied = await CheckBrowseSession(owner, request, reply, token);
+                        if (denied != null)
+                        {
+                            code = denied;
+                            message = "无法核实当前账号或企业，已停止打开官网。";
+                            return;
+                        }
+                        nextCheck = DateTime.UtcNow.AddSeconds(15);
+                    }
                     var core = await CreateView(dialog, "hll-" + scope);
                     token.ThrowIfCancellationRequested();
                     // Hand off the live profile before closing the single-order picker.
@@ -238,6 +251,7 @@ internal sealed partial class ShipmentBrowser
                     };
                     core.SourceChanged += (sender, ev) => {
                         if (core.Source != OrderPage) invalidate();
+                        if (browse) companyVerified = false;
                     };
                     core.NavigationCompleted += (sender, ev) => {
                         navigation.Complete(ev.NavigationId, ev.IsSuccess,
@@ -271,6 +285,18 @@ internal sealed partial class ShipmentBrowser
                     while (true)
                     {
                         await Task.Delay(500, token);
+                        if (browse && DateTime.UtcNow >= nextCheck)
+                        {
+                            var error = await CheckBrowseSession(owner, request, reply, token);
+                            if (error != null)
+                            {
+                                code = error;
+                                state = "无法确认登录状态";
+                                message = "无法复核账号或企业，已停止浏览，请重新打开页面。";
+                                return;
+                            }
+                            nextCheck = DateTime.UtcNow.AddSeconds(15);
+                        }
                         if (navigation.Failed) throw new HttpRequestException();
                         if (navigation.Cancelled)
                         {
@@ -278,6 +304,7 @@ internal sealed partial class ShipmentBrowser
                             message = "页面加载已取消，请重新核验。";
                             return;
                         }
+                        if (browse && !navigation.Ready) companyVerified = false;
                         if (!navigation.Ready) continue;
                         ulong pageId = navigation.Id;
                         string current = core.Source;
@@ -310,6 +337,7 @@ internal sealed partial class ShipmentBrowser
                         var data = json.Deserialize<Dictionary<string,string>>(info);
                         if (data == null)
                         {
+                            if (browse) companyVerified = false;
                             bool login = await core.ExecuteScriptAsync(
                                 "[...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')]" +
                                 ".some(e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible')") == "true";
@@ -337,7 +365,11 @@ internal sealed partial class ShipmentBrowser
                         }
                         else if (!started)
                         {
-                            if (query && data.ContainsKey("loading") && data["loading"] == "1") continue;
+                            if ((query || browse) && data.ContainsKey("loading") && data["loading"] == "1")
+                            {
+                                if (browse) companyVerified = false;
+                                continue;
+                            }
                             companyVerified = data.ContainsKey("company") && data["company"] == company;
                             bool emptyList = query && data.ContainsKey("empty") && data["empty"] == "1";
                             if (!emptyList && (!data.ContainsKey("company") || String.IsNullOrEmpty(data["company"])))
@@ -364,6 +396,17 @@ internal sealed partial class ShipmentBrowser
                                 return;
                             }
                             state = companyVerified ? "已登录" : "正在核对企业";
+                            if (browse)
+                            {
+                                resume.Enabled = true;
+                                tip.Text = "已登录，企业已核对。可继续查看官网订单，关闭窗口不会退出登录。";
+                                if (last != tip.Text)
+                                {
+                                    last = tip.Text;
+                                    reply(json.Serialize(new {request, state, message=last, done=false}));
+                                }
+                                continue;
+                            }
                             if (mode == "login") { code = "success"; message = "企业已核对，已返回工作台，未同步订单。"; return; }
                             resume.Visible = false;
                             taskPage = pageId;
@@ -601,6 +644,10 @@ internal sealed partial class ShipmentBrowser
                     if (!closing && !dialog.IsDisposed && dialog.Visible)
                     {
                         bool verifiedPage = companyVerified && started && !pageLost && !viewFailed;
+                        // Report only our fixed diagnostic while the modal is still visible.
+                        // A long wait for the operator must not hide the failing step.
+                        if (query && code != "success" && !owner.Cancelled)
+                            reply(json.Serialize(new {request, code, queryFailure=message, done=false}));
                         if (owner.Cancelled || !PresentHllFailure(dialog, mode, code, message, verifiedPage))
                             dialog.Close();
                         else
@@ -608,11 +655,32 @@ internal sealed partial class ShipmentBrowser
                     }
                 }
             };
-            owner.Interrupt = cancel.Cancel;
+            owner.Interrupt = () => {
+                cancel.Cancel();
+                if (browse && !dialog.IsDisposed) dialog.BeginInvoke(new Action(dialog.Close));
+            };
             try { dialog.ShowDialog(this); }
             finally { owner.Interrupt = null; }
         }
         if (state == "正在检查登录") state = "无法确认登录状态";
+        if (browse)
+        {
+            if (owner.Cancelled) return;
+            if (code == "login_cancel" && companyVerified && !viewFailed)
+            {
+                var error = await CheckBrowseSession(owner, request, reply, CancellationToken.None);
+                code = error ?? "success";
+                state = error == null ? "已登录" : "无法确认登录状态";
+                message = error == null ? "已返回制造业务，未同步订单。" : "无法核实当前账号或企业。";
+            }
+            else if (code == "login_cancel")
+            {
+                state = "无法确认登录状态";
+                message = "已关闭官网窗口，未清除登录资料。";
+            }
+            reply(json.Serialize(new {request, state, message, code, done=true}));
+            return;
+        }
         if (query)
         {
             if (owner.Cancelled) return;
@@ -638,5 +706,17 @@ internal sealed partial class ShipmentBrowser
         }
         if (code != "success") { file = null; expected = null; }
         reply(json.Serialize(new {request, state, message, code, file, expected, done=true}));
+    }
+
+    // Browsing can outlive a page or an account. A late reply from an old
+    // window cannot authorize the next window, even if it uses the same site.
+    private async Task<string> CheckBrowseSession(HllCheck owner, string request, Action<string> reply,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (owner.Cancelled || !ReferenceEquals(owner, hllCheck)) return "account_changed";
+        var error = await CheckHllReply(request, reply, preflight: true);
+        token.ThrowIfCancellationRequested();
+        return owner.Cancelled || !ReferenceEquals(owner, hllCheck) ? "account_changed" : error;
     }
 }

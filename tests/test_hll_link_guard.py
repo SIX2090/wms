@@ -31,6 +31,32 @@ def _selected(client, data):
     return body
 
 
+def test_hll_freight_without_material_prices(hll):
+    clients, _, data = hll
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
+    c = clients('sales')
+    assert c.get(VIEW + '/session').json['data']['price'] is True
+    free = _row(1, 用车时间='2026-12-13 10:00:00', **{'实付金额(元)': 0})
+    assert _commit(c, _file([_row(), free]))['added'] == 2
+    for role in ('sales', 'warehouse', 'finance', 'admin'):
+        page = soup(clients(role).get(VIEW))
+        assert '199.22 元' in page.text
+        assert sorted(cell.get_text(strip=True) for cell in page.select('td[data-column-key=paid]')) == ['0.00', '199.22']
+    assert clients('finance').get(VIEW + '/session').status_code == 403
+    assert clients('finance').post(SAVE, json=data).status_code == 403
+    selected = _selected(c, data)
+    assert selected['freight'] == '199.22'
+    assert c.post(SAVE, json=selected).status_code == 200
+    assert '199.22' in soup(clients('finance').get(URL)).text
+    assert not soup(c.get(URL)).select_one('[data-open-bills]')
+    with w.app.app_context():
+        from core.settings import price_dimension_enabled
+        assert not price_dimension_enabled()
+        assert w.SalesShipment.query.one().freight == Decimal('199.22')
+
+
 def test_hll_alias_one_trip_two_notes(hll):
     clients, _, data = hll
     c = clients('warehouse')
@@ -126,7 +152,7 @@ def test_hll_price_switch_stales_selection(hll):
     _commit(c, _file([_row()]))
     selected = _selected(c, data)
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     assert c.post(SAVE, json=selected).status_code == 403
     del selected['freight']
@@ -141,11 +167,14 @@ def test_hll_save_rechecks_price_under_lock(hll):
     clients, _, data = hll
     c = clients('warehouse')
     data.update(carrier='货拉拉', waybill=BILL)
+    with w.app.app_context():
+        w.set_system_setting('shipment_freight_enabled', '1')
+        w.db.session.commit()
 
     def switch_off(mapper, connection, target):
         # 在请求已预取价格设置和锁内复核之间切换，验证复查未复用请求缓存。
         connection.execute(w.db.update(SystemSetting).where(
-            SystemSetting.key == 'price_dimension_enabled').values(value='0'))
+            SystemSetting.key == 'shipment_freight_enabled').values(value='0'))
 
     event.listen(w.SalesShipment, 'before_insert', switch_off)
     try:
@@ -257,7 +286,7 @@ def test_hll_unsynced_history_read_only_duplicates(hll):
         w.db.session.add(w.SalesShipment(request_key=uuid4().hex, carrier=' 货拉拉企业版　', waybill=BILL,
             origin=row.origin, freight=row.freight, shipped_on=row.shipped_on, signed=True,
             operator_id=row.operator_id, remark='', payment=''))
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     page = soup(clients('finance').get(URL + '?q=' + BILL))
     rows = page.select('#salesShipmentGroupedTable tbody tr')

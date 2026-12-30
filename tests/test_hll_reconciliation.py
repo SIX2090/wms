@@ -202,20 +202,23 @@ def test_hll_preview_semantic_version(hll):
 
 def test_hll_import_price_switch_under_lock(hll, monkeypatch):
     from core.setting_record import SystemSetting
-    from core.settings import price_dimension_enabled
+    from core.settings import _shipment_freight_enabled
     from models import HllWaybill
     from routes import hll_enterprise
     c = hll[0]('warehouse')
+    with w.app.app_context():
+        w.set_system_setting('shipment_freight_enabled', '1')
+        w.db.session.commit()
     _commit(c, _file([_row()]))
     content = _file([_row(**{'实付金额(元)': 33})])
     token = _post(c, content).json['data']['token']
     parse = hll_enterprise.parse_hll_export
 
     def disable_after_cache(blob, scope):
-        assert price_dimension_enabled()
+        assert _shipment_freight_enabled()
         rows = parse(blob, scope)
         w.db.session.execute(w.db.update(SystemSetting).where(
-            SystemSetting.key == 'price_dimension_enabled').values(value='0'))
+            SystemSetting.key == 'shipment_freight_enabled').values(value='0'))
         return rows
 
     monkeypatch.setattr(hll_enterprise, 'parse_hll_export', disable_after_cache)
@@ -388,6 +391,9 @@ def test_hll_selective_browser_responses(hll, pytestconfig):
 
 def test_hll_link_browser_responses(hll, pytestconfig):
     """销售选择首张已出库送货单，仓管更新后拒绝旧页面，复核后保留手填地址。"""
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.db.session.commit()
     clients = hll[0]
     sales, warehouse = clients('sales'), clients('warehouse')
     _commit(warehouse, _file([_row()]))

@@ -203,6 +203,13 @@ def price_dimension_enabled():
         return False
 
 
+def _shipment_freight_enabled():
+    """发货运费默认可见。提交时须读取写锁内的当前值，不能复用请求缓存。"""
+    from core.setting_record import SystemSetting
+    row = db.session.query(SystemSetting.value).filter_by(key='shipment_freight_enabled').first()
+    return row is None or (row.value or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 def max_login_failures():
     return get_system_setting_int('max_login_failures', DEFAULT_MAX_LOGIN_FAILURES)
 

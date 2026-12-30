@@ -1,6 +1,26 @@
 """系统设置页面的基础分组和默认值。动态扩展仍由应用在注册后添加。"""
 
 
+def _display_settings(config):
+    """独立于材料和成品价格的显示选项。"""
+    return [
+        {
+            'key': 'shipment_freight_enabled',
+            'label': '显示发货运费',
+            'type': 'bool',
+            'default': '1',
+            'remark': '有权查看发货信息或货拉拉企业运单的用户可查看运费。关闭后导入货拉拉运单只更新非费用信息，已有费用保留。',
+        },
+        {
+            'key': 'inventory_alert_enabled',
+            'label': '启用库存预警',
+            'type': 'bool',
+            'default': '1' if config.get('INVENTORY_ALERT_ENABLED', False) else '0',
+            'remark': '开启后显示库存预警入口，并启用最低库存、预警状态和低库存统计。',
+        },
+    ]
+
+
 def build_setting_groups(config, *, max_login_failures, account_lock_minutes):
     """按应用配置构建独立的设置列表，保持界面和默认值的原始顺序。"""
     return [
@@ -84,15 +104,9 @@ def build_setting_groups(config, *, max_login_failures, account_lock_minutes):
                     'label': '启用价格与金额维度',
                     'type': 'bool',
                     'default': '0',
-                    'remark': '开启后，全系统出入库单、报表中心、Excel导出及打印预览显示单价与金额；关闭后统一隐藏价格与金额信息。',
+                    'remark': '控制材料、成品的单价与金额，包括出入库单、报表、导出和打印。发货运费单独管理。',
                 },
-                {
-                    'key': 'inventory_alert_enabled',
-                    'label': '启用库存预警',
-                    'type': 'bool',
-                    'default': '1' if config.get('INVENTORY_ALERT_ENABLED', False) else '0',
-                    'remark': '开启后显示库存预警入口，并启用最低库存、预警状态和低库存统计。',
-                },
+                *_display_settings(config),
                 {
                     'key': 'allow_negative_location_stock',
                     'label': '允许货位负库存',

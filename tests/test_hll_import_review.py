@@ -16,8 +16,42 @@ def _preview(client, content):
 
 def _without_price():
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
+
+
+def test_hll_restore_missing_freight_only(hll):
+    from models import HllWaybill
+    from services.hll_import import HIDDEN
+    c = hll[0]('warehouse')
+    items = [_row(i, **{'实付金额(元)': 100 + i}) for i in range(11)]
+    content = _file(items)
+    with w.app.app_context():
+        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
+        w.db.session.commit()
+    assert _commit(c, content)['partial'] == 11
+    with w.app.app_context():
+        assert HllWaybill.query.filter_by(paid=None).count() == 11
+        w.set_system_setting('shipment_freight_enabled', '1')
+        w.db.session.commit()
+    preview = _preview(c, content)
+    assert preview['review'] == len(preview['differences']) == 11
+    assert {entry['bill'] for entry in preview['differences']} == {item['订单号'] for item in items}
+    for entry in preview['differences']:
+        assert entry['selectable'] and not entry['restricted']
+        assert entry['changes'] and all(change['field'] in HIDDEN and change['before'] == '未提供'
+                                        for change in entry['changes'])
+    with w.app.app_context():
+        assert HllWaybill.query.filter_by(paid=None).count() == 11
+    result = _post(c, content, token=preview['token'], selected=','.join(i['订单号'] for i in items)).json['data']
+    assert result['updated'] == 11 and result['added'] == result['review'] == 0
+    assert _commit(c, content)['skipped'] == 11
+    with w.app.app_context():
+        bills = HllWaybill.query.order_by(HllWaybill.waybill).all()
+        assert [bill.paid for bill in bills] == [Decimal(i) for i in range(100, 111)]
+        assert all(not b.details.get('_hll_review') and not b.details.get('_hll_price_review') for b in bills)
+        assert not w.SalesShipment.query.count()
 
 
 def test_hll_review_contact_and_official_fields(hll):
@@ -258,7 +292,7 @@ def test_hll_previous_settlement_requires_explicit_review(hll):
     with w.app.app_context():
         b = HllWaybill.query.one()
         assert b.status == '已完成' and b.paid == Decimal('199.22') and b.details['_hll_review']
-        w.set_system_setting('price_dimension_enabled', '1')
+        w.set_system_setting('shipment_freight_enabled', '1')
         w.db.session.commit()
     assert _commit(c, current)['skipped'] == 1
     same, = _preview(c, current)['differences']

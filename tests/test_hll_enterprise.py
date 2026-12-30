@@ -156,7 +156,7 @@ def test_register_hll_routes(hll):
     assert finance.get(VIEW+'/history').status_code == 403
     assert '导入文件' not in soup(finance.get(VIEW)).text
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     assert '913.47' not in finance.get(VIEW).get_data(as_text=True)
 

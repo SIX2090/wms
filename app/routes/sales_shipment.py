@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
-from core.settings import price_dimension_enabled
+from core.settings import _shipment_freight_enabled, price_dimension_enabled
 from db import db
 from models import KyeBooking, OperationLog, OutOrder, OutOrderItem, SalesShipment, ShipmentNote, User
 from models import KyeAddress, KyeDispatch, KyeSyncStatus, KyeWaybill, ShipmentReceipt
@@ -25,7 +25,6 @@ from services.hll_import import _hll_selected, _scope as _hll_scope
 from services.hll_link import _hll_guard, _hll_notices, _hll_number, _hll_shipments, _hll_version
 from services.document_contracts import line_terms
 from services.kye_booking import BookingInput, SERVICES, book_dispatch, book_shipment, booking_environment
-from services.kye_proof import _allow_bill_lookup
 from services.sales_dispatch import _delivery_customer_references
 from services.shipment_identity import HLL_NAMES, KYE_NAMES, _carrier_name, _carrier_shipments, _shipment_number
 from services.shipment_receipts import active_receipt_files
@@ -217,6 +216,7 @@ def _track_records(bill):
                           origin=snapshot.origin, destination=snapshot.destination, phone=snapshot.phone,
                           pickup=snapshot.pickup.isoformat(' '), transport=snapshot.transport)
     show_price = price_dimension_enabled()
+    show_freight = _shipment_freight_enabled()
     appointments = []
     orders = _local_orders()
     if kye_booking._blocked_bill(bill):
@@ -240,7 +240,7 @@ def _track_records(bill):
                     files=active_receipt_files(row),
                     notes=[dict(number=n.number, customer=n.customer, destination=n.destination,
                                 phone=n.phone, returned=str(n.returned_on or '')) for n in row.notes])
-        if show_price and row.freight is not None:
+        if show_freight and row.freight is not None:
             item['freight'] = str(row.freight)
         shipments.append(item)
     return dict(waybill=bill, shipments=shipments, orders=appointments, enterprise=enterprise)
@@ -316,6 +316,18 @@ def _set_shipment_header(row, data, carrier, bill, changed):
     row.remark = data.remark
 
 
+def _shipment_selection_error(data, carrier):
+    if ((data.hll_id and (data.id or not data.hll_version))
+            or (data.hll_version and (data.kye_id or not data.waybill or carrier != HLL_NAMES[0]))):
+        return '请重新选择货拉拉运单'
+    if data.kye_id:
+        snapshot = _enterprise_bill(data.kye_id)
+        if (data.id or not snapshot or carrier != KYE_NAMES[0]
+                or data.waybill.upper() != snapshot.waybill):
+            return '企业运单已变化，请重新选择'
+    return None
+
+
 def register_sales_shipment_routes(app):
     from routes.shipment_receipts import register_shipment_receipts
     register_shipment_receipts(app)
@@ -347,7 +359,7 @@ def register_sales_shipment_routes(app):
                     ShipmentNote.project_name.icontains(q, autoescape=True),
                     ShipmentNote.customer.icontains(q, autoescape=True),
                     ShipmentNote.destination.icontains(q, autoescape=True)))))
-        show_price = price_dimension_enabled()
+        show_price = _shipment_freight_enabled()
         pending_fee = show_price and request.args.get('pending_fee') == '1'
         if pending_fee:
             query = query.filter(SalesShipment.freight.is_(None))
@@ -373,6 +385,7 @@ def register_sales_shipment_routes(app):
         live = {(o.id, o.order_no, o.customer) for o in _sources().filter(OutOrder.id.in_(ids))}
         return render_template('sales_shipments.html', pagination=page, live=live, today=date.today(),
                                hll_notices=_hll_notices(page.items),
+                               show_kye_bills=price_dimension_enabled(),
                                booking_env=booking_environment(), services=SERVICES,
                                show_price=show_price, can_write=current_user.role in ('admin', 'warehouse', 'sales'),
                                source_number=source.order_no if source_id else '',
@@ -410,6 +423,7 @@ def register_sales_shipment_routes(app):
             linked.setdefault(row.waybill.strip().upper(), []).append(row)
         today = date.today()
         response = app.make_response(render_template('kye_enterprise.html', pagination=page, linked=linked,
+            show_freight=_shipment_freight_enabled(),
             independent=independent, restricted=restricted,
             q=q, pending=pending, company=scope, automatic=automatic, env=env, status=status, today=today,
             start=today - timedelta(days=6), paused=runtime_status.external_operations_paused(),
@@ -458,7 +472,8 @@ def register_sales_shipment_routes(app):
                                hll_version=_hll_version(hll) if hll else '', hll_names=HLL_NAMES,
                                today=date.today(), profile=profile,
                                booking_enabled=bool(booking_environment()),
-                               show_price=price_dimension_enabled(), key=row.request_key if row else uuid4().hex)
+                               show_price=_shipment_freight_enabled(), show_kye_bills=price_dimension_enabled(),
+                               key=row.request_key if row else uuid4().hex)
 
     @app.route('/sales/shipments/kye/addresses', methods=['POST'])
     @login_required
@@ -861,18 +876,14 @@ def register_sales_shipment_routes(app):
             data = ShipmentInput.model_validate(request.get_json(silent=True))
         except ValidationError:
             return jsonify(status='error', msg='请核对发货日期、承运方、起终点、客户、运费和回单信息'), 400
-        if 'freight' in data.model_fields_set and not price_dimension_enabled():
-            return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
+        show_freight = _shipment_freight_enabled()
+        if 'freight' in data.model_fields_set and not show_freight:
+            return jsonify(status='error', msg='运费显示已关闭，请刷新页面'), 403
         try:
             carrier = _carrier_name(data.carrier)
-            if ((data.hll_id and (data.id or not data.hll_version))
-                    or (data.hll_version and (data.kye_id or not data.waybill or carrier != HLL_NAMES[0]))):
-                return jsonify(status='error', msg='请重新选择货拉拉运单'), 409
-            if data.kye_id:
-                snapshot = _enterprise_bill(data.kye_id)
-                if (data.id or not snapshot or _carrier_name(data.carrier) != KYE_NAMES[0]
-                        or data.waybill.upper() != snapshot.waybill):
-                    return jsonify(status='error', msg='企业运单已变化，请重新选择'), 409
+            selection_error = _shipment_selection_error(data, carrier)
+            if selection_error:
+                return jsonify(status='error', msg=selection_error), 409
             if data.id:
                 row = db.session.get(SalesShipment, data.id)
                 if not row or row.version != data.version or row.request_key != data.key:
@@ -907,8 +918,8 @@ def register_sales_shipment_routes(app):
                 if data.correct_waybill and (not same_carrier or not bill):
                     raise ValueError('仅同一承运方补录或更正单号时可保留原单信息')
                 if not data.correct_waybill:
-                    if not price_dimension_enabled():
-                        raise ValueError('价格关闭时不能替换原运单，请另建发货记录或联系管理员核对')
+                    if not show_freight:
+                        raise ValueError('运费显示关闭时不能替换原运单，请另建发货记录或联系管理员核对')
                     # 旧客户端也可能提交原单的完整表头。新票保存后再独立核对签收与费用。
                     data.signed = False
                     data.signed_at = None
@@ -922,9 +933,9 @@ def register_sales_shipment_routes(app):
             _set_shipment_header(row, data, carrier, bill, changed)
             db.session.flush()  # 先取得 SQLite 写锁，再核实来源，错误时整体回滚
             if ('freight' in data.model_fields_set or (changed and not data.correct_waybill)
-                    or (data.hll_version and price_dimension_enabled())) and not _allow_bill_lookup():
+                    or (data.hll_version and show_freight)) and not _shipment_freight_enabled():
                 db.session.rollback()
-                return jsonify(status='error', msg='价格显示已关闭，请刷新页面'), 403
+                return jsonify(status='error', msg='运费显示已关闭，请刷新页面'), 403
             if bill and carrier == HLL_NAMES[0]:
                 problem = _hll_guard(row, data, new_link=not data.id or changed)
                 if problem:

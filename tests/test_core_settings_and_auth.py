@@ -96,6 +96,8 @@ def test_build_setting_groups():
     configured = definitions({'INVENTORY_ALERT_ENABLED': True, 'WMS_LLM_ENABLED': False,
                               'WMS_LLM_TIMEOUT_SECONDS': '32.5', 'WMS_LLM_MAX_TOKENS': 720})
     assert base['inventory_alert_enabled']['default'] == '0'
+    assert base['shipment_freight_enabled']['default'] == '1'
+    assert base['shipment_freight_enabled']['type'] == 'bool'
     assert configured['inventory_alert_enabled']['default'] == '1'
     assert configured['ai_llm_enabled']['default'] == '0'
     assert configured['ai_llm_timeout_seconds']['default'] == '32'

@@ -105,7 +105,7 @@ def test_sales_shipment_manual_and_visibility(shipped):
     saved = c.post(URL + '/save', json=data).get_json()['data']
     assert '手工客户' in soup(clients('finance').get(URL + '?q=纸单06')).text
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     for path in (URL, URL + '/' + str(saved['id'])):
         assert '913.47' not in c.get(path).get_data(as_text=True)
@@ -257,13 +257,13 @@ def test_pending_shipment_fee(shipped):
     assert 'KY012341' in page.text and 'KY012340' not in page.text
     assert page.select_one('[name=pending_fee][checked]')
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     hidden = soup(c.get(path))
     assert not hidden.select_one('[name=pending_fee]')
     assert 'KY012341' in hidden.text and 'KY012340' in hidden.text
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '1')
+        w.set_system_setting('shipment_freight_enabled', '1')
         w.db.session.commit()
     pending.update(id=record['id'], version=1, freight='165.50', signed=True)
     assert c.post(URL + '/save', json=pending).status_code == 200

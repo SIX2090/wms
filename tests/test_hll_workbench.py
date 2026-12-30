@@ -195,6 +195,8 @@ setImmediate(async()=>{
     'wrong_page', 'left_during_read', 'lost_task', 'returned_route', 'changed_dates',
     'changed_status', 'changed_id', 'changed_count', 'changed_last', 'changed_company',
     'single_no_pager', 'short_no_pager', 'no_total_no_pager',
+    'pager_only', 'pager_two', 'pager_prev', 'pager_next', 'pager_extra', 'pager_partial',
+    'pager_mixed', 'changed_pager_size', 'changed_pager_next', 'pager_foreign',
     'foreign_spinner', 'transient_placeholder', 'order_error', 'order_warning',
     'changed_warning', 'late_pagination',
     'wrong_filter', 'wrong_dates', 'missing_column', 'page_control_missing', 'portal_exception',
@@ -210,6 +212,8 @@ const last = mode === 'same_day' ? first : '2026-12-14';
 const a = '1234567890000000001', b = '1234567890000000002';
 const empty = mode.includes('empty'), verified = !['unverified_empty','no_initial_company'].includes(mode);
 const noPager = mode.endsWith('_no_pager');
+const pagerOnly = mode.includes('pager_') && !mode.endsWith('_no_pager');
+const two = ['pager_two','pager_partial','pager_mixed'].includes(mode);
 const clicks = [], events = {};
 let now = 0, requested = false, page = 1, changed = '', flippedAt = 0;
 const noRows = () => empty || (mode === 'transient_placeholder' && requested);
@@ -239,7 +243,7 @@ const table = el(headers.join(' '), {
     if (pendingPage()) return [
         el('', {cells:['private-value',company,'已完成',first+' 07:05',a,'private-value'].map(v=>el(v))})
     ];
-    if (noPager) return [
+    if (noPager || (pagerOnly && !two)) return [
         el('', {cells:['private-value',company,'已完成',first+' 07:05',a,'private-value'].map(v=>el(v))}),
         el('', {cells:['private-value',company,'运输中',last+' 19:05:41',b,'private-value'].map(v=>el(v))})
     ];
@@ -252,6 +256,11 @@ const table = el(headers.join(' '), {
         '待确认回单' : page === 1 ? '已完成' : '运输中';
     return [el('', {cells:['private-value', wrong?'999':company,status,date,id,'private-value'].map(v=>el(v))})];
 }});
+const pager=el();
+const prev=el('',{parentElement:pager,classList:{contains:()=>page===1 && mode!=='pager_prev'}});
+const next=el('',{parentElement:pager,classList:{contains:()=>mode!=='pager_next' &&
+    changed!=='changed_pager_next' && (!two || page===2)},click(){page++;}});
+const pageButtons=[1,2].slice(0,two||mode==='pager_extra'?2:1).map(n=>el(String(n),{title:String(n),parentElement:pager}));
 const document = {
     querySelector(sel) {
         if (sel === '#useCarTimeRange') return {closest:()=>range};
@@ -277,6 +286,16 @@ const document = {
         if (sel === '[role=tab][aria-selected=true]') return [el('同城货运')];
         if (sel === '.ant-picker-content' || sel.startsWith('td.ant-picker-cell-in-view')) return [el()];
         if (sel === 'table') return [table];
+        if (pagerOnly) {
+            if (sel === '.ant-pagination-total-text') return mode==='pager_mixed' && page===2 ? [el('共 2 条')] : [];
+            if (sel === 'li[title="上一页"]') return [prev];
+            if (sel === 'li[title="下一页"]') return [next];
+            if (sel === 'li.ant-pagination-item-active') return [pageButtons[page-1]];
+            if (sel === 'li.ant-pagination-item') return pageButtons;
+            if (sel === '.ant-pagination') return mode==='pager_foreign'?[el()]:[pager];
+            if (sel === '.ant-pagination .ant-select-selection-item')
+                return [el(changed==='changed_pager_size'?'20 条/页':two && mode!=='pager_partial'?'1 条/页':'10 条/页')];
+        }
         if (sel === '.ant-pagination-total-text') {
             if (mode === 'short_no_pager') return [el('共 3 条')];
             if (mode === 'no_total_no_pager') return [];
@@ -338,7 +357,8 @@ setImmediate(()=>{
         assert.equal(task.readQuery,undefined);
         return;
     }
-    if (mode === 'short_no_pager' || mode === 'no_total_no_pager') {
+    if (mode === 'short_no_pager' || mode === 'no_total_no_pager' ||
+        ['pager_prev','pager_next','pager_extra','pager_partial','pager_mixed','pager_foreign'].includes(mode)) {
         assert.ok(task.error);
         assert.equal(task.code,'query_failed');
         assert.equal(task.queryReady,undefined);

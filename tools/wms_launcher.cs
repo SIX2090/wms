@@ -346,6 +346,26 @@ namespace WmsDesktopLauncher
             }
         }
 
+        public static void OpenSystem()
+        {
+            int port = LauncherPaths.ActivePort;
+            string folder = Path.Combine(LauncherPaths.BaseDir, "shipment");
+            string client = Path.Combine(folder, "WmsShipment.exe");
+            if (File.Exists(client) && File.Exists(Path.Combine(folder, "WebView2Loader.dll")) &&
+                File.Exists(Path.Combine(folder, "Microsoft.Web.WebView2.Core.dll")) &&
+                File.Exists(Path.Combine(folder, "Microsoft.Web.WebView2.WinForms.dll")))
+            {
+                try
+                {
+                    using (Process app = Process.Start(new ProcessStartInfo(client, "--wms-port " + port)
+                        { WorkingDirectory = folder, UseShellExecute = false }))
+                        if (app != null) return;
+                }
+                catch (System.ComponentModel.Win32Exception) { /* Use the browser below. */ }
+            }
+            OpenBrowser(LauncherPaths.BuildLoginUrl(port));
+        }
+
         public static bool IsAutoStartEnabled()
         {
             try
@@ -990,6 +1010,7 @@ namespace WmsDesktopLauncher
 
             ContextMenuStrip trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("显示控制面板", null, delegate { RestoreFromTray(); });
+            trayMenu.Items.Add("打开制造业务", null, delegate { LauncherHelpers.OpenSystem(); });
             trayMenu.Items.Add("打开系统（浏览器）", null, delegate { LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl); });
             trayMenu.Items.Add("手机扫码访问", null, OnShowMobileQrClick);
             trayMenu.Items.Add("一键备份数据", null, OnBackupDatabaseClick);
@@ -1019,8 +1040,8 @@ namespace WmsDesktopLauncher
         private void OnOpenBrowserClick(object sender, EventArgs e)
         {
             _openBrowserBtn.Enabled = false;
-            _openBrowserBtn.Text = "正在打开浏览器...";
-            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+            _openBrowserBtn.Text = "正在打开制造业务...";
+            LauncherHelpers.OpenSystem();
             System.Windows.Forms.Timer restoreTimer = new System.Windows.Forms.Timer();
             restoreTimer.Interval = 2000;
             restoreTimer.Tick += delegate
@@ -1029,7 +1050,7 @@ namespace WmsDesktopLauncher
                 restoreTimer.Dispose();
                 if (!IsDisposed && !_stopping)
                 {
-                    _openBrowserBtn.Text = "打开系统（浏览器）";
+                    _openBrowserBtn.Text = "打开制造业务";
                     _openBrowserBtn.Enabled = true;
                 }
             };
@@ -1292,7 +1313,7 @@ namespace WmsDesktopLauncher
             _statusText.Text = text;
             _startupProgress.Visible = starting;
             _openBrowserBtn.Enabled = ready;
-            _openBrowserBtn.Text = starting ? "正在启动服务，请稍候..." : "打开系统（浏览器）";
+            _openBrowserBtn.Text = starting ? "正在启动服务，请稍候..." : "打开制造业务";
             _trayIcon.Text = ready ? "WMS仓库管理系统（运行中）" : (starting ? "WMS仓库管理系统（启动中）" : "WMS仓库管理系统");
         }
 
@@ -1377,7 +1398,7 @@ namespace WmsDesktopLauncher
                     UpdateStatus(Color.FromArgb(25, 135, 84), "运行中（已连接到现有 " + candidate + " WMS 服务）", true);
                     if (!_startMinimized)
                     {
-                        LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                        LauncherHelpers.OpenSystem();
                     }
                     return;
                 }
@@ -1483,7 +1504,7 @@ namespace WmsDesktopLauncher
                         }
                         else
                         {
-                            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                            LauncherHelpers.OpenSystem();
                         }
                         return;
                     }
@@ -1623,7 +1644,7 @@ namespace WmsDesktopLauncher
                         if (LauncherHelpers.ProbeLoginEndpoint(p, 1500) == EndpointProbeState.WmsReady)
                         {
                             LauncherPaths.SetActivePort(p, false);
-                            LauncherHelpers.OpenBrowser(LauncherPaths.LoginUrl);
+                            LauncherHelpers.OpenSystem();
                             opened = true;
                             break;
                         }

@@ -92,6 +92,11 @@ def test_sales_shipment_enterprise(enterprise, monkeypatch):
         assert all(n.returned_on is None for n in row.notes)
         w.set_system_setting('price_dimension_enabled', '0')
         w.db.session.commit()
+    page = soup(c.get(VIEW))
+    assert '913.47' in page.text and not page.select_one('[data-open-bills]')
+    with w.app.app_context():
+        w.set_system_setting('shipment_freight_enabled', '0')
+        w.db.session.commit()
     assert '913.47' not in c.get(VIEW).get_data(as_text=True)
 
 

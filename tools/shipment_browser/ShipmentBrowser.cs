@@ -27,10 +27,18 @@ internal sealed partial class ShipmentBrowser : Form
     private readonly Dictionary<string, Form> portals = new Dictionary<string, Form>();
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length > 0)
+        {
+            int port;
+            if (args.Length != 2 || args[0] != "--wms-port" || !Regex.IsMatch(args[1], "^[0-9]{1,5}$") ||
+                !Int32.TryParse(args[1], out port) || port < 1 || port > 65535) return;
+            Application.Run(new ShipmentBrowser("http://127.0.0.1:" + port) { Text = "制造业务管理系统" });
+            return;
+        }
         using (var start = new Form { Text = "WMS 发货工作台", StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(480, 126), MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog })
         {
@@ -90,7 +98,7 @@ internal sealed partial class ShipmentBrowser : Form
                     frame.Destroyed += (f, e2) => CancelHllCheck(frame);
                     frame.WebMessageReceived += (f, msg) => Receive(frame, msg, frame.PostWebMessageAsJson);
                 };
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true; window.wmsHllConfirmExport = true; window.wmsHllQuery = true;");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.wmsShipmentBrowser = true; window.wmsHllSync = true; window.wmsHllSyncVersion = 2; window.wmsHllCheck = true; window.wmsHllConfirmExport = true; window.wmsHllQuery = true; window.wmsHllBrowse = true;");
                 core.Navigate(origin + "/login");
             }
             catch (Exception)

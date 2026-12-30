@@ -7,7 +7,7 @@ from collections import Counter
 from flask import current_app
 from flask_login import current_user
 
-from core.settings import price_dimension_enabled
+from core.settings import _shipment_freight_enabled
 from db import db
 from models import HllWaybill, SalesShipment
 from services.hll_import import ACTIVE, KNOWN, _scope
@@ -56,7 +56,7 @@ def _hll_version(bill, *, scope=None, number=None):
                    bill.employee, bill.distance, bill.paid, details]
     else:
         content = [current_user.id, scope, None, number]
-    content.append(price_dimension_enabled())
+    content.append(_shipment_freight_enabled())
     raw = json.dumps(content, sort_keys=True, default=str, ensure_ascii=False).encode()
     return hmac.digest(current_app.secret_key.encode(), b'hll-shipment:' + raw, 'sha256').hex()
 

@@ -189,18 +189,40 @@
         };
         task.queryReady = '1';
     }
-    function orderCount() {
+    function orderExtent(page) {
         queryStep('total');
         const labels = orderControls('.ant-pagination-total-text');
+        // The enterprise list can show numbered pages without "共 N 条".
+        // Only a read-only query may use this independent pagination evidence.
+        if (queryOnly && !labels.length) {
+            const pager = only(orderControls('.ant-pagination'));
+            const active = only(orderControls('li.ant-pagination-item-active'));
+            const prev = only(orderControls('li[title="上一页"]')), next = nextPage();
+            const pages = orderControls('li.ant-pagination-item');
+            check(pages.includes(active) && active.title === String(page) &&
+                [prev, next, ...pages].every(e => e.parentElement === pager));
+            const numbers = pages.map(e => Number(e.title));
+            check(numbers[0] === 1 && numbers.every((n, i) => Number.isSafeInteger(n) &&
+                n > (numbers[i-1] || 0) && n <= 1000 && text(pages[i]) === String(n)));
+            const lastPage = numbers[numbers.length-1];
+            check(isLast(prev) === (page === 1) && isLast(next) === (page === lastPage));
+            const size = text(only(orderControls('.ant-pagination .ant-select-selection-item')))
+                .match(/^([1-9]\d{0,3})\s*条\s*\/\s*页$/);
+            check(size);
+            return {lastPage, pageSize:Number(size[1])};
+        }
         const match = labels.length === 1 && text(labels[0]).match(/共\s*([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*条/);
         const count = match && Number(match[1].replaceAll(',', ''));
         check(Number.isSafeInteger(count), '无法确认订单总数，请核对列表或使用文件导入。');
-        return count;
+        return {count};
+    }
+    function sameExtent(a, b) {
+        return a.count === b.count && a.pageSize === b.pageSize && a.lastPage === b.lastPage;
     }
     async function readList() {
         const seen = new Set();
         const rows = [];
-        let total;
+        let extent;
         for (let page=1; page<=1000; page++) {
             queryStep('page');
             await delay(450);
@@ -208,10 +230,14 @@
             if (queryOnly) check(currentTask());
             const single = queryOnly && page === 1 && noPager();
             check(single || current() === String(page), '无法确认订单页码，未导出。');
-            const count = orderCount();
-            check(total === undefined || total === count, '订单总数发生变化，请重新查询。');
-            total = count;
+            const observed = orderExtent(page);
+            check(!extent || sameExtent(extent, observed), '订单总数或分页发生变化，请重新查询。');
+            extent = observed;
             const items = readPage();
+            if (extent.pageSize) {
+                check(seen.size === (page-1) * extent.pageSize && items.length <= extent.pageSize &&
+                    (page === extent.lastPage || items.length === extent.pageSize));
+            }
             for (const item of items) {
                 const id = queryOnly ? item[0] : item;
                 check(!seen.has(id), '翻页时订单发生变化，请重新核对。');
@@ -224,8 +250,9 @@
             const next = single ? null : nextPage();
             if (single || isLast(next)) {
                 queryStep('total');
+                const total = extent.count ?? (extent.lastPage - 1) * extent.pageSize + items.length;
                 check(total === seen.size, '列表单号与订单总数不符，未导出。');
-                return {ids:[...seen], rows, last:items.join(','), page:String(page), single};
+                return {ids:[...seen], rows, last:items.join(','), page:String(page), single, extent};
             }
             next.click();
             await wait(() => {
@@ -291,8 +318,8 @@
             button('查询').click();
             await delay(900);
         }
-        const {ids, rows, last, page, single} = await readList();
-        const unchanged = () => currentTask() && ready() && orderCount() === ids.length &&
+        const {ids, rows, last, page, single, extent} = await readList();
+        const unchanged = () => currentTask() && ready() && sameExtent(extent, orderExtent(Number(page))) &&
             (single ? noPager() : current() === page && isLast(nextPage())) && readPage().join(',') === last;
         if (queryOnly) return provideQuery(rows, unchanged);
         const d = await history();

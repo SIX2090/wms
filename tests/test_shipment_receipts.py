@@ -57,6 +57,10 @@ def test_track_registered_receipts(trip, monkeypatch):
     with w.app.app_context():
         w.set_system_setting('price_dimension_enabled', '0')
         w.db.session.commit()
+    assert c.post(URL+'/kye', json=body).json['data']['shipments'][0]['freight'] == '913.47'
+    with w.app.app_context():
+        w.set_system_setting('shipment_freight_enabled', '0')
+        w.db.session.commit()
     assert 'freight' not in c.post(URL+'/kye', json=body).json['data']['shipments'][0]
     assert not c.post(URL+'/kye', json=dict(body, waybill='KY1234567891')).json['data']['shipments']
 
@@ -357,7 +361,7 @@ def test_hidden_price_replacement_and_correction(trip):
     clients, doc, path = trip
     c = clients('warehouse')
     with w.app.app_context():
-        w.set_system_setting('price_dimension_enabled', '0')
+        w.set_system_setting('shipment_freight_enabled', '0')
         w.db.session.commit()
     doc.pop('freight')
     doc.update(waybill='KY999999000')

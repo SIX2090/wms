@@ -80,7 +80,7 @@
             return;
         }
         platformTip('');
-        let scope;
+        let scope, browserProfile = platforms.dataset.profile;
         if (carrier === 'hll') {
             pending = null;
             const seq = lookupVersion;
@@ -92,10 +92,11 @@
                     return;
                 }
                 if (session.price !== Boolean(form.elements.freight)) {
-                    platformTip('价格显示已变化，请重新打开发货信息后选单。');
+                    platformTip('运费显示已变化，请重新打开发货信息后选单。');
                     return;
                 }
                 scope = session.scope;
+                if (window.wmsHllBrowse === true && session.browserProfile) browserProfile = session.browserProfile;
             } catch (err) {
                 if (seq === lookupVersion) platformTip(err.message || '无法核实登录账号，请稍后重试。');
                 return;
@@ -107,7 +108,7 @@
         pending = {request, carrier, scope, check};
         // 旧工作台无法在回传前复核价格开关，单笔仍可选取单号和收货资料。
         const includeFee = form.elements.freight && (carrier !== 'hll' || check);
-        const message = ['shipment', carrier, platforms.dataset.profile, request, includeFee ? 1 : 0];
+        const message = ['shipment', carrier, browserProfile, request, includeFee ? 1 : 0];
         if (carrier === 'hll' && !check && form.elements.freight) {
             platformTip('当前工作台仅选取非价格资料，请核实后手填运费或更新工作台。');
         }
@@ -129,7 +130,7 @@
                 try {
                     allowed = await stillAllowed();
                 } catch {
-                    platformTip('无法核对登录账号和价格权限，请重新选单。');
+                    platformTip('无法核对登录账号和运费权限，请重新选单。');
                 }
                 if (pending === original) {
                     original.approved = allowed;
@@ -144,7 +145,7 @@
             const seq = ++lookupVersion;
             try {
                 if (original.check ? !original.approved : !(await stillAllowed())) {
-                    if (seq === lookupVersion) platformTip('账号、企业或价格显示已变化，请重新核对货拉拉订单。');
+                    if (seq === lookupVersion) platformTip('账号、企业或运费显示已变化，请重新核对货拉拉订单。');
                     return;
                 }
                 const selected = await WMS.api.get(platforms.dataset.hllSelection, {

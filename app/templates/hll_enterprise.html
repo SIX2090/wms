@@ -16,7 +16,9 @@
          data-session="{{ url_for('hll_session') }}" data-url="{{ url_for('hll_import') }}" data-event="{{ url_for('hll_event') }}"
          data-price="{{ 1 if price else 0 }}" data-paused="{{ 1 if paused else 0 }}">
   <div class="d-flex flex-wrap align-items-center gap-2">
-    <span id="loginState" role="status">当前客户端不支持自动同步</span>
+    <strong>货拉拉官网</strong>
+    <span id="loginState" role="status">尚未核验</span>
+    <button type="button" id="hllPortal" class="btn btn-primary btn-sm" hidden disabled>查看官网订单</button>
     <button type="button" data-hll="login" aria-describedby="hllLoginHelp" class="btn btn-outline-primary btn-sm" disabled>登录货拉拉</button>
     <button type="button" data-hll="logout" class="btn btn-outline-secondary btn-sm" disabled>退出登录</button>
     <label>用车日期 <input class="form-control form-control-sm w-auto d-inline" type="date" id="syncStart" value="{{ start }}" max="{{ today }}"></label>
@@ -36,7 +38,7 @@
       <span class="text-break user-select-all">https://bfe-epc-web-v.huolala.cn/#/order-center/order-list</span>
     </details>
   </div>
-  <div id="hllLoginHelp" class="text-muted small mt-1">企业 ID {{ scope }} · 单独登录时请在官网完成验证。核对企业后窗口会自动返回，登录不会同步订单。</div>
+  <div id="hllLoginHelp" class="text-muted small mt-1">企业 ID {{ scope }} · <span id="hllLoginHint">旧版工作台核验后自动返回，登录不会同步订单。</span></div>
   <div id="hllSyncHelp" class="small mt-1">
     「同步订单」用于导出并保存到 WMS，先显示官网导出记录。已有文件请直接导入。
     只有在工作台点击「确认新建一次导出」才会创建任务。请再核对任务归属后确认下载。
@@ -84,7 +86,7 @@
 </section>
 {% endif %}
 <div class="card">
-  <h3 class="h6 m-0 px-3 pt-3">已导入 WMS 的企业运单</h3>
+  <h3 class="h6 m-0 px-3 pt-3">WMS 已保存运单</h3>
   <form method="get" class="card-body d-flex flex-wrap gap-2 align-items-center">
     {% if params.embedded %}<input type="hidden" name="embedded" value="{{ params.embedded }}">{% endif %}
     <input type="search" name="q" value="{{ params.q }}" class="form-control form-control-sm w-auto flex-grow-1" placeholder="订单号、收货人、地址、电话、车型、车牌、员工" aria-label="查找货拉拉运单">
@@ -99,7 +101,7 @@
       {% for value,title in items %}<option value="{{ value }}" {% if params.get(name) == value %}selected{% endif %}>{{ title }}</option>{% endfor %}
     </select>
     {% endfor %}
-    <button class="btn btn-primary btn-sm">查询已导入运单</button>
+    <button class="btn btn-primary btn-sm">查询已保存运单</button>
     <a href="{{ url_for('hll_enterprise') }}">清除</a>
   </form>
   <div class="px-3 pb-2 d-flex flex-wrap gap-3 small">
@@ -113,7 +115,7 @@
   <div class="table-responsive">
     <table class="table table-hover align-middle text-nowrap mb-0" id="hllTable" data-wms-column-context="list" data-mobile-live-table>
       <thead class="table-light"><tr>
-        {% for key,title in [('pickup','用车时间'),('waybill','订单号'),('status','订单状态'),('recipient','收货单位'),('destination','收货地址'),('vehicle','车型'),('plate','车牌号'),('distance','里程 (km)'),('paid','实付金额'),('employee','下单员工'),('notes','关联送货单'),('action','操作')] %}
+        {% for key,title in [('pickup','用车时间'),('waybill','订单号'),('status','订单状态'),('recipient','收货单位'),('destination','收货地址'),('vehicle','车型'),('plate','车牌号'),('distance','里程 (km)'),('paid','实付运费（元）'),('employee','下单员工'),('notes','关联送货单'),('action','操作')] %}
         {% if price or key != 'paid' %}<th data-column-key="{{ key }}"{% if key in ('waybill','status','action') %} data-field-settings-required="true"{% endif %}>{{ title }}</th>{% endif %}
         {% endfor %}
       </tr></thead>
@@ -160,7 +162,7 @@
             </details>
           </td>
         </tr>
-      {% else %}<tr><td colspan="{{ 12 if price else 11 }}" class="text-muted text-center py-4">当前条件下没有运单</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="{{ 12 if price else 11 }}" class="text-muted text-center py-4">WMS 当前条件下没有运单。{% if scope and can_write %}可到官网查看历史订单，或调整筛选条件。{% endif %}</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
