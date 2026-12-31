@@ -227,12 +227,13 @@ def test_same_product_second_line_ships_first(engineering_case, record_property)
     cid, customer, wh, _ = keys
     _, mid, _, _, _ = _masters(keys)
     post = _trace(client, record_property)
-    post('/opening_stock/save', dict(warehouse_id=wh, date=str(date.today()), items=[
+    today = date.today()
+    post('/opening_stock/save', dict(warehouse_id=wh, date=str(today), items=[
         dict(material_id=mid['FG'], warehouse_id=wh, quantity=10, price=1)]), 'opening')
     sale = post('/sales/add', dict(customer_id=customer, contract_id=cid, warehouse_id=wh,
-                delivery_date='2027-01-01', items=[
-                    dict(code='S2-FG', quantity=4, price=8, delivery_date='2026-12-30'),
-                    dict(code='S2-FG', quantity=6, price=9, delivery_date='2027-01-05')]), 'same')['id']
+                delivery_date=str(today + timedelta(days=3)), items=[
+                    dict(code='S2-FG', quantity=4, price=8, delivery_date=str(today + timedelta(days=1))),
+                    dict(code='S2-FG', quantity=6, price=9, delivery_date=str(today + timedelta(days=7)))]), 'same')['id']
     post(f'/sales/{sale}/confirm', {}, 'confirm')
     with w.app.app_context():
         first, second = w.SalesOrderItem.query.filter_by(sales_order_id=sale).order_by(w.SalesOrderItem.id)
