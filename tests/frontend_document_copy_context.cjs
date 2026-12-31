@@ -48,8 +48,10 @@ if (scenario === 'purchase-copy') {
 } else if (scenario === 'sales-add-copy') {
     const source = read('sales_order_add.html'); const original = row(values); let copied;
     const ctx = {document: {createElement() { return copied = row(); }}, body: {appendChild() {}}, fillRow() {}, findMaterial() { return {code: 'M-01'}; }, window: {}, renumber() {}, recalc() {}};
-    initializeSales(ctx, source); vm.runInContext(segment(source, 'function addRow(copyFrom)', 'function renumber()'), ctx);
+    original.querySelector('.line-delivery').value = populated ? '2027-01-15' : '';
+    initializeSales(ctx, source); vm.runInContext(segment(source, 'function addRow(copyFrom, deferTotals)', 'function renumber()'), ctx);
     ctx.addRow(original);
+    assert.equal(copied.querySelector('.line-delivery').value, populated ? '2027-01-15' : '');
     assert.equal(copied.querySelector('.material-code').value, 'M-01');
     assert.equal(copied.querySelector('.price').value, '0'); assert.equal(copied.querySelector('.tax-rate').value, '0');
     assert.equal(copied.querySelector('.line-remark').value, remark);

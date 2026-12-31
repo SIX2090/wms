@@ -26,6 +26,13 @@ def test_app_reexports_match_stock_primitives_identity():
         )
 
 
+def test_lock_failure_message_stays_outside_legacy_inventory_api():
+    from services.stock_primitives import ORDER_NOT_LOCKED
+
+    assert '未办理' in ORDER_NOT_LOCKED
+    assert 'ORDER_NOT_LOCKED' not in sp.__all__
+
+
 def test_runtime_dual_warehouse_three_ledgers_and_atomic_isolation():
     """在真实 Flask app + 隔离内存库上验证双仓入出库、调拨与三账恒等式。"""
     app_module.app.config['TESTING'] = True

@@ -108,8 +108,11 @@
     #wmsDocumentBody [data-sheet-lines][data-sheet-widths="saved"] { max-width:max-content; }
     /* 固定布局按表头宽度求和，标签列只延伸表尾，不推移共用列。 */
     #wmsDocumentBody table[data-sheet-lines][data-sheet-columns="in_order:其他入库"] {
-        table-layout:fixed !important;
-        width:1px !important;
+        --wms-material-table-layout:fixed;
+        --wms-material-table-width:1px;
+        /* 查看页没有加载 document-form.css，直接使用同一组值。 */
+        table-layout:var(--wms-material-table-layout);
+        width:var(--wms-material-table-width);
         border-inline:0;
     }
     #wmsDocumentBody .table-responsive:has(> [data-sheet-columns="in_order:其他入库"]) { border-inline:0; }
