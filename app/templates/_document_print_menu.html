@@ -1,4 +1,5 @@
 {% macro document_print_menu(code, id, small=true, icon_only=false) -%}
+{% if not request or can_print_document(code) %}
 {% if print_doc_options_url is defined %}
 {% set target_href = print_doc_options_url(code, id) %}
 {% else %}
@@ -10,4 +11,5 @@
    target="_blank" rel="noopener" aria-label="打印" title="打印">
   <i class="bi bi-printer" aria-hidden="true"></i>{% if not icon_only %} 打印{% endif %}
 </a>
+{% endif %}
 {%- endmacro %}

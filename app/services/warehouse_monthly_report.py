@@ -162,6 +162,7 @@ def build_warehouse_monthly_report(filters):
         pending_labels = []
         for direction, label in (('in', '入库'), ('out', '出库')):
             pending = bucket[f'{direction}_without_price'].values()
+            row[f'{direction}_without_price_quantity'] = float(sum(pending))
             estimate = None
             if any(pending):
                 row[f'{direction}_amount'] = None
@@ -178,6 +179,9 @@ def build_warehouse_monthly_report(filters):
                    unit_totals=[dict(unit=unit, **{k:float(v) for k,v in values.items()}) for unit,values in sorted(totals.items())],
                    quantity=float(sum(v['ending_quantity'] for v in totals.values())) if len(totals) <= 1 else None,
                    amount=float(sum((Decimal(str(r['inventory_amount'])) for r in rows), Decimal(0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)))
+    for direction in ('in', 'out'):
+        key = direction + '_verified_amount'
+        summary[key] = float(sum(Decimal(str(row[key])) for row in rows))
     return columns, rows, summary
 
 
@@ -199,6 +203,10 @@ def _warehouse_monthly_columns():
         {'field': 'in_amount', 'title': '入库金额', 'type': 'money'},
         {'field': 'out_amount', 'title': '出库金额', 'type': 'money'},
         {'field': 'price_status', 'title': '原价状态'},
+        {'field': 'in_verified_amount', 'title': '入库已核金额', 'type': 'money'},
+        {'field': 'out_verified_amount', 'title': '出库已核金额', 'type': 'money'},
+        {'field': 'in_without_price_quantity', 'title': '入库待核数量', 'type': 'number'},
+        {'field': 'out_without_price_quantity', 'title': '出库待核数量', 'type': 'number'},
         {'field': 'in_reference_amount', 'title': '入库缺价参考估值', 'type': 'money'},
         {'field': 'out_reference_amount', 'title': '出库缺价参考估值', 'type': 'money'},
         {'field': 'subcontract_in_estimate_amount', 'title': '其中：委外收货参考估值', 'type': 'money'},
@@ -299,4 +307,6 @@ def _build_warehouse_monthly_report(filters):
     if not filters.get('include_prices', True):
         columns, rows = visible_report_data(columns, rows, include_prices=False)
         summary.pop('amount', None)
+        summary.pop('in_verified_amount', None)
+        summary.pop('out_verified_amount', None)
     return columns, rows, summary

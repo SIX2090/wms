@@ -40,6 +40,7 @@ def test_price_toggle_query_export_and_builtin_print(monthly):
         row, = payload['data']
         assert row['in_quantity'] == row['ending_quantity'] == 2
         money = {'price', 'price_status', 'in_amount', 'out_amount', 'in_reference_amount',
+                 'in_verified_amount', 'out_verified_amount', 'in_without_price_quantity', 'out_without_price_quantity',
                  'out_reference_amount', 'subcontract_in_estimate_amount',
                  'subcontract_out_estimate_amount', 'inventory_amount'}
         if enabled:
@@ -48,6 +49,7 @@ def test_price_toggle_query_export_and_builtin_print(monthly):
         else:
             assert fields.isdisjoint(money) and money.isdisjoint(row)
             assert 'amount' not in payload['summary']
+            assert money.isdisjoint(payload['summary'])
             empty = client.get('/report/api/warehouse_monthly', query_string=dict(
                 params, warehouse_id=monthly['empty'], material_code='no-such-item')).get_json()
             assert not empty['data'] and 'amount' not in empty['summary']

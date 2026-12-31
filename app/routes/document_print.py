@@ -274,17 +274,18 @@ def _make_document_print_view(app, code, preview, download=False):
     return _view
 
 
-def _check_generic_print_role(code):
-    """通用泛型打印路由角色校验（严格复用唯一注册表权限口径）。"""
+def can_print_document(code):
+    """模板和通用打印路由共用注册表；模板宏不依赖调用页传角色。"""
     role = getattr(current_user, 'role', None)
     if role == 'admin':
-        return
+        return True
     if code == 'purchase_order':
-        if not can_read_purchase_order(current_user):
-            abort(403)
-        return
-    allowed = DOC_PRINT_ROLE_MAP.get(code, ('warehouse', 'finance'))
-    if role not in allowed:
+        return can_read_purchase_order(current_user)
+    return role in DOC_PRINT_ROLE_MAP.get(code, ('warehouse', 'finance'))
+
+
+def _check_generic_print_role(code):
+    if not can_print_document(code):
         abort(403)
 
 
@@ -332,6 +333,8 @@ def register_document_print_routes(app):
             abort(404)
         _check_generic_print_role(doc_code)
         return _make_document_print_view(app, doc_code, preview=True, download=True)(id)
+
+    app.jinja_env.globals['can_print_document'] = can_print_document
 
     @app.context_processor
     def _inject_print_url_helpers():

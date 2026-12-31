@@ -127,6 +127,8 @@ def test_monthly_missing_document_prices_are_separate_from_actual_amounts(monthl
     assert row['in_amount'] is None and row['out_amount'] is None
     assert (row['in_reference_amount'], row['out_reference_amount']) == (396, 297)
     assert row['price_status'] == '入库原价待核、出库原价待核'
+    assert row['in_verified_amount'] == 10
+    assert row['in_without_price_quantity'] == 4 and row['out_without_price_quantity'] == 3
     free = rows_for(data, 'FREE')[0]
     assert free['in_amount'] == 0 and free['in_reference_amount'] is None
     assert free['price_status'] == ''
@@ -143,6 +145,9 @@ def test_monthly_missing_document_prices_are_separate_from_actual_amounts(monthl
             assert result[header.index('原价状态')] == row['price_status']
             assert result[header.index('入库缺价参考估值')] == 396
             assert result[header.index('入库金额')] is None
+            assert result[header.index('入库已核金额')] == 10
+            assert result[header.index('出库已核金额')] == row['out_verified_amount']
+            assert result[header.index('出库待核数量')] == 3
         finally:
             workbook.close()
 
