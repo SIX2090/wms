@@ -66,6 +66,10 @@ assert.equal(load('/out_order/add?order_id=37').params().get('current_id'), '37'
 assert.equal(load('/sales/returns/new?shipment_id=14').params().get('current_id'), null);
 assert.equal(load('/sales/returns/new?order_id=91').params().get('current_id'), '91');
 assert.equal(load('/sales/shipments/new?source_id=91').params().get('current_id'), null);
+const dated = load('/sales/shipments/91', origin + '/sales/shipments?start=2026-12-22&end=2026-12-23&pending_fee=1');
+assert.equal(dated.params().get('start'), '2026-12-22');
+assert.equal(dated.params().get('end'), '2026-12-23');
+assert.equal(dated.params().get('pending_fee'), '1');
 assert.equal(load('/sales/quotes/87').controller.key, 'sales_quote');
 assert.equal(load('/other_in_order/add').params().get('business_type'), '其他入库');
 assert.equal(load('/out_order/1?from_list=https://example.org/out_order').params().has('nav_list'), false);

@@ -64,7 +64,7 @@ from services.purchase_line_checks import (
 )
 from services.sales_dispatch import sales_outbound_remaining_check, sync_sales_order_shipment
 from services.stock_primitives import (
-    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities_for_materials,
     resolve_inventory_warehouse_id, resolve_request_warehouse,
 )
@@ -2010,8 +2010,6 @@ def register_out_order_routes(app):
         return _finish_out_order(order, saved_payload=payload)
 
     def _finish_out_order(order, *, saved_payload=None):
-        from models.documents import OutOrder
-        from services.stock_primitives import _acquire_order_write_lock, get_default_warehouse
         from sqlalchemy.orm import selectinload
         if order.status != 'pending':
             return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
@@ -2041,6 +2039,8 @@ def register_out_order_routes(app):
                 related.joinedload(Material.unit), related.joinedload(Material.category),
             ])
             if not ok:
+                if locked is None:
+                    return jsonify(status='error', code='DOCUMENT_NOT_LOCKED', msg=ORDER_NOT_LOCKED), 400
                 return jsonify(status='error', code='DOCUMENT_STATE_CHANGED', msg=f'该{_out_order_title(order.business_type)}已提交，不能重复操作'), 400
             order = locked
             if not force_submit:
@@ -2099,7 +2099,7 @@ def register_out_order_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库存重复恢复
             locked, ok = _acquire_order_write_lock(OutOrder, id, 'completed', selectinload(OutOrder.items))
             if not ok:
-                return api_error(f'该{_out_order_title(order.business_type)}已反提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else f'该{_out_order_title(order.business_type)}已反提交，不能重复操作')
             order = locked
             audit_checkpoint = stock_document_audit_checkpoint(order)
             if order.business_type == '采购退货出库':
@@ -2842,7 +2842,7 @@ def register_out_order_routes(app):
             export_bt = ''
         show_price = price_dimension_enabled()
         ws.title = _out_order_title(export_bt)
-        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '退货经办' if export_bt == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '确认方式', '确认详情'])
+        ws.append(['单据编号', '日期', _out_order_party_label(export_bt), '退货经办' if export_bt == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '状态', '备注', '明细备注', '确认方式', '确认详情'])
         if export_bt:
             query = query.filter(OutOrder.business_type == export_bt)
         else:
@@ -2930,7 +2930,7 @@ def register_out_order_routes(app):
                     (item.price or 0) if show_price else '',
                     (item.amount or 0) if show_price else '',
                     '未审核/待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                    order.remark or '',
+                    order.remark or '', item.remark or '',
                     confirm_mode_label,
                     confirm_detail_text,
                 ]])
@@ -2945,7 +2945,7 @@ def register_out_order_routes(app):
                     order.warehouse or '',
                     '', '', '', order.contract_no or '', order.project_name or '', '', None, None, None,
                     '未审核/待完成' if order.status == 'pending' else ('已完成' if order.status == 'completed' else (order.status or '')),
-                    order.remark or '',
+                    order.remark or '', '',
                     confirm_mode_label,
                     confirm_detail_text,
                 ]])
@@ -2971,7 +2971,7 @@ def register_out_order_routes(app):
         wb = Workbook()
         ws = wb.active
         ws.title = _out_order_title(order.business_type)
-        ws.append(['单据编号', '日期', _out_order_party_label(order.business_type), '退货经办' if order.business_type == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注'])
+        ws.append(['单据编号', '日期', _out_order_party_label(order.business_type), '退货经办' if order.business_type == '采购退货出库' else '领料人', '用途', '仓库', '物料编码', '物料名称', '规格', '合同单号', '工程名称', '单位', '数量', '单价', '金额', '备注', '明细备注'])
         if order.items:
             for item in order.items:
                 delivery = sales_delivery_identity(item, order)
@@ -2991,7 +2991,7 @@ def register_out_order_routes(app):
                     item.quantity or 0,
                     (item.price or 0) if show_price else '',
                     (item.amount or 0) if show_price else '',
-                    order.remark or ''
+                    order.remark or '', item.remark or ''
                 ]])
         if not show_price:
             ws.delete_cols(14, 2)
@@ -3040,7 +3040,7 @@ def register_out_order_routes(app):
                     'code': ['物料编码', '材料编码'],
                     'quantity': ['数量'],
                     'price': ['单价', '价格'],
-                    'remark': ['备注'],
+                    'remark': ['明细备注', '备注'],
                 })
                 from services.entry_precision import review_import_decimals
                 review = review_import_decimals(sheet, columns)

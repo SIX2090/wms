@@ -45,7 +45,7 @@ from services.sales_dispatch import (
     sales_outbound_remaining_check, sales_return_remaining_check, sync_sales_order_shipment,
 )
 from services.stock_primitives import (
-    _acquire_order_write_lock, assert_warehouse_active, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, assert_warehouse_active, get_default_warehouse,
     get_warehouse_stock_quantities, resolve_inventory_warehouse_id, resolve_request_warehouse,
 )
 from services.warehouse_validation import validate_inventory_warehouse, validate_sales_outbound_warehouse
@@ -1265,13 +1265,13 @@ def register_mobile_routes(
                     selectinload(InOrder.items).selectinload(InOrderItem.source_purchase_order_item).selectinload(PurchaseOrderItem.purchase_order),
                 ])
                 if not ok:
-                    return jsonify({'status': 'error', 'success': False, 'msg': '该入库草稿已提交或不存在'}), 400
+                    return jsonify({'status': 'error', 'success': False, 'msg': ORDER_NOT_LOCKED if locked is None else '该入库草稿已提交或不存在'}), 400
             else:
                 locked, ok = _acquire_order_write_lock(OutOrder, order_id, 'pending', [
                     selectinload(OutOrder.items).selectinload(OutOrderItem.material),
                 ])
                 if not ok:
-                    return jsonify({'status': 'error', 'success': False, 'msg': '该出库草稿已提交或不存在'}), 400
+                    return jsonify({'status': 'error', 'success': False, 'msg': ORDER_NOT_LOCKED if locked is None else '该出库草稿已提交或不存在'}), 400
             order = locked
             if rev_token is not None:
                 doc_family = 'in_order' if c_req.order_type == 'in' else 'out_order'

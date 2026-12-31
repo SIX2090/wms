@@ -342,8 +342,18 @@
             return false;
         }
         function captureDraft() {
-            const header = Object.fromEntries(Object.entries(captureHeader()).filter(([field,value]) =>
+            const values = captureHeader();
+            const header = Object.fromEntries(Object.entries(values).filter(([field,value]) =>
                 Object.hasOwn(initialHeader,field) && initialHeader[field] !== value));
+            // 委外来源变更会联动仓库。手选回初始仓也必须保存，先恢复来源，再恢复实际仓。
+            if (Object.hasOwn(header, '#subcontract_order_id')) {
+                const wh = scope === 'subcontract_issue:new' ? '#issueWarehouse' :
+                    scope === 'subcontract_receive:new' ? '#receiveWarehouse' : null;
+                if (wh && Object.hasOwn(values, wh)) {
+                    delete header[wh];
+                    header[wh] = values[wh];
+                }
+            }
             const rows = captureRows();
             const rowsChanged = !config.headersOnly && rowSignature(rows) !== initialRows;
             // New forms can be generated from more than a URL (defaults and
@@ -430,6 +440,15 @@
         }
 
         function applyDraft(draft) {
+            if (scope === 'subcontract_issue:new' || scope === 'subcontract_receive:new') {
+                const key = scope === 'subcontract_issue:new' ? 'issueWarehouse' : 'receiveWarehouse';
+                const saved = draft.header?.['#' + key];
+                const field = doc.getElementById(key);
+                if (saved && field && !Array.from(field.options).some(o => !o.disabled && o.value === saved)) {
+                    root.showToast?.('原草稿仓库已不可用，请重新核对仓库。', 'warning');
+                    return false;
+                }
+            }
             restoring = true;
             clearedAfterSubmit = false;
             try {

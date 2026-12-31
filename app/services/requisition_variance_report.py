@@ -193,8 +193,15 @@ def _build_requisition_variance_report(filters):
         revision.id: revision for revision in ProjectBOMRevision.query.options(selectinload(ProjectBOMRevision.items))
         .filter(ProjectBOMRevision.id.in_(project_revision_ids)).all()
     } if project_revision_ids else {}
+    # 期前领料仅供本期退料追溯，不能把当时整张用料表算作本期计划。
+    period_revision_ids = {
+        req.project_bom_revision_id for req in reqs
+        if req.project_bom_revision_id and (not start_date or not req.date or req.date >= start_date)
+    }
     project_plans = {}
     for revision in revisions.values():
+        if revision.id not in period_revision_ids:
+            continue
         key = (revision.contract_id, revision.work_order_id)
         current = project_plans.get(key)
         if current is None or revision.number > current.number:
@@ -274,6 +281,8 @@ def _build_requisition_variance_report(filters):
         # 优先采用生产工单冻结的 BOM 用料快照（含工单计划套数与损耗率），同一工单多次领料仅计一次
         if req.work_order_id:
             seen_mo_ids.add(req.work_order_id)
+        if start_date and req.date and req.date < start_date:
+            continue
         if not req.project_bom_revision_id and req.work_order_id and req.work_order:
             mo_key = ('mo', req.work_order_id)
             if mo_key not in seen_work_orders:
@@ -310,8 +319,6 @@ def _build_requisition_variance_report(filters):
                     })
                     entry['planned_qty'] = round(entry['planned_qty'] + info['planned_qty'], 4)
                     scoped_plans[source_scope, mid] = info['planned_qty']
-        if start_date and req.date and req.date < start_date:
-            continue
         for item in (req.items or ()):
             mat = item.material
             if mat is None:

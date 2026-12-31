@@ -21,6 +21,7 @@
         { key: 'serial_no', label: '序列号', maxLength: 100, allowSeries: true },
         { key: 'contract_no', label: '合同编号', maxLength: 50 },
         { key: 'project_name', label: '工程名称', maxLength: 200 },
+        { key: 'line_delivery', label: '行交期', type: 'date', headerAliases: ['交期', '明细交期'] },
         { key: 'remark', label: '备注', maxLength: 500 }
     ];
 
@@ -41,6 +42,7 @@
         serial_no: 120,
         contract_no: 120,
         project_name: 140,
+        line_delivery: 120,
         remark: 120
     };
 
@@ -180,7 +182,75 @@
         return guard;
     }
 
+    // 兼容原七列（最后一列备注），完整十列追加合同、工程、行交期、备注。
+    async function pasteLines(text, options) {
+        var {body, findMaterial, addRow, fillRow, unitName, defaultTaxRate, recalc, renumber} = options;
+        var status = document.getElementById('entryStatus');
+        var changes = [], missing = [], records = [];
+        var lines = String(text || '').split(/\r?\n/);
+        for (var index = 0; index < lines.length; index++) {
+            if (!lines[index].trim()) continue;
+            var parts = lines[index].split(lines[index].includes('\t') ? '\t' : ',').map(value => value.trim());
+            var line = '第' + (index + 1) + '行';
+            var material = parts[0] ? findMaterial(parts[0]) : null;
+            if (!parts[0]) missing.push(index + 1);
+            var delivery = parts.length >= 10 ? parts[8] : '';
+            if (parts.length > 10 || (parts.length > 7 && parts.length < 10)) {
+                status.textContent = line + '列数不符，请使用原七列或含合同、工程、行交期和备注的十列格式';
+                return;
+            }
+            if (delivery && (!/^\d{4}-\d{2}-\d{2}$/.test(delivery) ||
+                !Number.isFinite(Date.parse(delivery)) || new Date(delivery).toISOString().slice(0, 10) !== delivery)) {
+                status.textContent = line + '的行交期无效，请使用年-月-日';
+                return;
+            }
+            for (var col of [1, 2]) {
+                var raw = parts[col];
+                if (!raw) continue;
+                var label = col === 1 ? '数量' : '单价';
+                if (!Number.isFinite(Number(raw)) || Number(raw) < 0 || (col === 1 && !Number(raw))) {
+                    status.textContent = line + label + '无效'; return;
+                }
+                if (col === 1 && !Number.isInteger(Number(raw)) &&
+                    (material?.whole_device || unitName(material) === '台')) {
+                    status.textContent = line + '设备必须整台'; return;
+                }
+                if (!/^\d*\.?\d+$/.test(raw)) { status.textContent = line + label + '格式错误'; return; }
+                if (!/\.\d{3,}$/.test(raw)) continue;
+                if (col === 1 && !material) { status.textContent = line + '请先核对物料再确认数量'; return; }
+                var value = global.WMSMoney.round(raw).toFixed(2);
+                if (col === 1 && !Number(value)) { status.textContent = line + '数量舍入后为零'; return; }
+                if (Number(value) !== Number(raw)) changes.push(line + label + ' ' + raw + ' → ' + value);
+                parts[col] = value;
+            }
+            records.push({parts, material, delivery});
+        }
+        if (!records.length) return;
+        if (changes.length && !await global.WMS.confirmDecimalReview(changes.join('\n'), '粘贴')) return;
+        if (body.isConnected === false) return;
+        records.forEach(({parts, material, delivery}, i) => {
+            var row = i === 0 && !body.querySelector('tr .material-code').value ? body.querySelector('tr') : addRow(undefined, true);
+            row.querySelector('.material-code').value = parts[0];
+            row.querySelector('.qty').value = parts[1] || '1';
+            row.querySelector('.price').value = parts[2] || '';
+            row.querySelector('.tax-rate').value = parts[3] || defaultTaxRate;
+            row.querySelector('.batch-no').value = parts[4] || '';
+            row.querySelector('.serial-no').value = parts[5] || '';
+            row.querySelector('.line-contract-no').value = parts.length >= 10 ? parts[6] : '';
+            row.querySelector('.line-project-name').value = parts[7] || '';
+            row.querySelector('.line-delivery').value = delivery;
+            row.querySelector('.line-remark').value = parts[parts.length >= 10 ? 9 : 6] || '';
+            fillRow(row, material, true);
+        });
+        renumber();
+        recalc();
+        global.WMS?.activeDocumentDraft?.scheduleSave?.();
+        status.textContent = missing.length ? '第' + missing.join('、') + '行缺物料编码，已保留原行，请补全后保存' :
+            '已导入 ' + records.length + ' 行明细，请核对后保存';
+    }
+
     global.WmsSalesOrderShared = {
+        pasteLines: pasteLines,
         columns: SALES_GRID_COLUMNS,
         minWidths: SALES_COLUMN_MIN_WIDTHS,
         attachColumnControls: attachColumnControls,

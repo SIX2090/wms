@@ -23,7 +23,7 @@ from flask_login import login_required
 
 from db import db
 from services.import_headers import EXPIRY_LABELS, is_document_date_header, parse_import_date
-from services.import_rows import DocumentImportRow, _inventory_import_dates, inbound_date_columns
+from services.import_rows import DocumentImportRow, _inventory_import_dates, _inventory_line_column, inbound_date_columns
 from utils import require_role, validate_excel_extension, validate_excel_size, round_to_2_decimals
 from utils import round_money_product
 
@@ -204,18 +204,10 @@ def register_batch_import_routes(app):
                     col_map['material_code'] = idx
                 elif ('物料名称' in h or '名称' in h) and ('物料名称' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map)):
                     col_map['material_name'] = idx
-                elif h == '规格' or '规格' in h:
-                    col_map['spec'] = idx
-                elif h == '单位' or '单位' in h:
-                    col_map['unit'] = idx
-                elif '数量' in h:
-                    col_map['quantity'] = idx
-                elif '单价' in h or '价格' in h:
-                    col_map['price'] = idx
-                elif '金额' in h or '总额' in h:
-                    col_map['amount'] = idx
-                elif '客供' in h:
-                    col_map['customer_supplied'] = idx
+                elif (line_column := _inventory_line_column(h)):
+                    col_map[line_column] = idx
+                elif '明细备注' in h:
+                    col_map['line_remark'] = idx
                 elif '备注' in h:
                     col_map['remark'] = idx
             if 'order_no' not in col_map:
@@ -334,6 +326,7 @@ def register_batch_import_routes(app):
                     '客户': get_val('customer'),
                     '部门': get_val('department'),
                     '领料人': get_val('picker'),
+                    '单头备注': get_val('remark') if 'line_remark' in col_map else '',
                     '用途': get_val('purpose'),
                     '库位': get_val('location'),
                 })
@@ -424,7 +417,7 @@ def register_batch_import_routes(app):
                         contract_id=_c_id,
                         contract_no=_c_no,
                         project_name=_p_name,
-                        remark=(get_val('remark') or '').strip() or None
+                        remark=get_val('line_remark' if 'line_remark' in col_map else 'remark') or None
                     )
                     current_items.append(item)
             if current_order and current_items:
@@ -551,18 +544,8 @@ def register_batch_import_routes(app):
                     col_map['material_code'] = idx
                 elif ('物料名称' in h or '名称' in h) and ('物料名称' in h or ('仓库' not in h and '供应商' not in h and '客户' not in h and '工程' not in h and '部门' not in h and 'material_name' not in col_map)):
                     col_map['material_name'] = idx
-                elif h == '规格' or '规格' in h:
-                    col_map['spec'] = idx
-                elif h == '单位' or '单位' in h:
-                    col_map['unit'] = idx
-                elif '数量' in h:
-                    col_map['quantity'] = idx
-                elif '单价' in h or '价格' in h:
-                    col_map['price'] = idx
-                elif '金额' in h or '总额' in h:
-                    col_map['amount'] = idx
-                elif '客供' in h:
-                    col_map['customer_supplied'] = idx
+                elif (line_column := _inventory_line_column(h)):
+                    col_map[line_column] = idx
                 elif '合同编号' in h or '合同单号' in h:
                     col_map['contract_no'] = idx
                 # P0 批次/有效期捕获：入库 Excel 支持行级批次号与有效期列。
@@ -572,6 +555,8 @@ def register_batch_import_routes(app):
                     col_map['expiry_date'] = idx
                 elif '批次' in h:
                     col_map['batch_no'] = idx
+                elif '明细备注' in h:
+                    col_map['line_remark'] = idx
                 elif '备注' in h:
                     col_map['remark'] = idx
             if 'order_no' not in col_map:
@@ -819,6 +804,7 @@ def register_batch_import_routes(app):
                     '业务类型': get_val('business_type') or row_kind,
                     '供应商': get_val('supplier') or (get_val('party') if row_kind == '采购入库' else ''),
                     '客户': get_val('customer') or (get_val('party') if row_kind == '其他入库' else ''),
+                    '单头备注': get_val('remark') if 'line_remark' in col_map else '',
                     '用途': get_val('purpose'),
                     '库位': get_val('location'),
                 })
@@ -906,6 +892,7 @@ def register_batch_import_routes(app):
                         contract_id=_c_id,
                         contract_no=_c_no,
                         project_name=_p_name,
+                        remark=get_val('line_remark' if 'line_remark' in col_map else 'remark') or None,
                     )
                     current_items.append(item)
             if current_order and current_items:

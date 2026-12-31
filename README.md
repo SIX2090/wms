@@ -309,6 +309,7 @@ Windows受控入口未启动内置调度器时，可使用[独立每日备份与
 | `DATABASE_URL` | SQLAlchemy数据库地址；默认sqlite:///inventory.db按应用instance目录解析 |
 | `UPLOAD_FOLDER` / `LOG_FILE` | 上传目录和日志文件；默认锚定应用目录 |
 | `WMS_NO_DB_TOUCH` | 禁止启动升级/初始化及兼容维护（回填、清理、补列/索引、模板/工作站）；同样受应用目录或instance目录的 `WMS_NO_DB_TOUCH.flag` 控制。不是数据库只读模式，运行期业务写入仍按原权限执行 |
+| `WMS_INIT_SAMPLE_DATA` | 默认关闭。仅在演示环境显式设为 `1` 时，服务启动会在空物料库中建立七种零库存样例，缺少的基础档案一并创建。需要数量时请按仓库办理期初单。正式环境不要开启。 |
 | `WMS_SKIP_STARTUP_DB_UPGRADE` | 仅跳过主要升级/初始化，保留既有兼容维护；不等同于强禁用开关。强禁用时需提前单独准备兼容schema/模板，不会在启动时自动补齐 |
 | `SESSION_COOKIE_SECURE` / `WMS_ALLOW_INSECURE_COOKIE` | 生产安全Cookie或受信HTTP显式放行；后者不是默认安全配置 |
 | `WMS_SKIP_AUTO_UPDATE` | 跳过启动前自动更新 |

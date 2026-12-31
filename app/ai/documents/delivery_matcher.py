@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Optional
 
+from .constants import explicit_document_action  # AI_FIX_TASK: AI-C07-FIX-MESSAGE-20261230-001
+
 
 # ---- 评分权重（可配置）----
 
@@ -548,8 +550,8 @@ def _is_delivery_notice_text(text: str) -> bool:
     has_action = bool(re.search(r'(今天|明天|后天|上午|下午|晚上|到货|送货|发货|出货|发)\S{0,20}', compact))
     if not has_action:
         return False
-    # 排除销售出库场景
-    if any(w in compact for w in ('发给客户', '发往客户', '客户要货', '销售出库')):
+    # 与文本识别共用明确业务方向，日期不是送货依据。
+    if explicit_document_action(text) not in (None, 'in_order'):
         return False
     # 至少含一个物料+数量段
     if not re.search(r'[\u4e00-\u9fffA-Za-z0-9]{2,}\s*[0-9]+', compact):

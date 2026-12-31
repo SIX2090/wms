@@ -20,6 +20,27 @@ INBOUND_LIST_TYPES = {
 }
 
 
+def _selected_inbound_rows(ids, amount_order):
+    """勾选导出按勾选顺序取齐明细，保留空单和显式金额排序。"""
+    from sqlalchemy.orm import joinedload
+    from models import Material
+
+    query = db.session.query(InOrder, InOrderItem).outerjoin(
+        InOrderItem, InOrderItem.in_order_id == InOrder.id,
+    ).options(
+        joinedload(InOrder.supplier),
+        joinedload(InOrderItem.material).joinedload(Material.unit),
+    ).filter(InOrder.id.in_(ids))
+    if amount_order in ('asc', 'desc'):
+        amount = db.func.coalesce(InOrderItem.amount, InOrder.total_amount)
+        query = query.order_by(amount.asc() if amount_order == 'asc' else amount.desc())
+    rows = query.order_by(InOrder.id, InOrderItem.id).all()
+    if amount_order not in ('asc', 'desc'):
+        position = {order_id: i for i, order_id in enumerate(dict.fromkeys(ids))}
+        rows.sort(key=lambda row: position[row[0].id])
+    return rows
+
+
 def document_list_return(source_url, allowed_paths):
     """Keep the source list filters while limiting navigation to document lists."""
     if not source_url:

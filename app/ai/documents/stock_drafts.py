@@ -1,5 +1,6 @@
 """调拨、盘点与调整 AI 草稿。沿用逐仓数量及库位校验。"""
 # AI_TASK: AI-R01
+# AI_FIX_TASK: AI-C10-FIX-TRANSFER-20261230-001
 from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_business_key_from_items, _ai_draft_identity_extra
 from ai.documents.draft_review import _adjustment_kind
@@ -7,7 +8,7 @@ from ai.documents.field_confirmations import _ai_check_draft_creation_gate
 from ai.documents.message_extraction import _ai_parse_material_lines
 from ai.documents.warehouse_match import (
     _ai_extract_transfer_locations,
-    _ai_match_warehouse,
+    _ai_match_transfer_warehouse,
     _ai_resolve_draft_warehouse,
     _ai_warehouse_error,
 )
@@ -26,7 +27,9 @@ from models import (
     InventoryCheckItem,
     TransferOrder,
     TransferOrderItem,
+    Warehouse,
 )
+from services.warehouse_identity import WarehouseIdentityError, lock_warehouse_namespace
 from services.order_numbering import generate_order_no
 from services.stock_primitives import get_warehouse_stock_quantities
 from utils import is_stock_sufficient, normalize_stock_quantity, round_money_product, round_to_2_decimals
@@ -34,7 +37,9 @@ from utils import is_stock_sufficient, normalize_stock_quantity, round_money_pro
 
 def _bind_stock_drafts(*,
         _ai_draft_execution_allowed):
-    def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_token=None, document_job_id=None, source='text', resolved_items=None):
+    def _ai_create_transfer_draft(message, manual_confirmation=False, confirmation_token=None,
+                                  document_job_id=None, source='text', resolved_items=None,
+                                  warehouse_text=None):
         """AI 助手生成库存调拨单草稿。
         示例：从A仓库转到B仓库 M001 100 M002 20
         """
@@ -48,15 +53,23 @@ def _bind_stock_drafts(*,
             app.logger.warning(f'文档任务 {document_job_id} 门禁校验失败: {gate_reasons}')
             return None, error_msg
 
-        from_loc, to_loc = _ai_extract_transfer_locations(message)
+        from_loc, to_loc = _ai_extract_transfer_locations(message if warehouse_text is None else warehouse_text)
         if not from_loc or not to_loc:
             return None, '没有识别到调出/调入仓库。可以这样说：从项目仓转到库存仓 M001 100 M002 20'
-        from_warehouse = _ai_match_warehouse(from_loc)
-        to_warehouse = _ai_match_warehouse(to_loc)
-        if from_warehouse is None or to_warehouse is None:
-            return None, f'未识别到调出/调入仓库（{from_loc} → {to_loc}），请使用系统里已启用的仓库名称或编码。'
-        if from_warehouse.id == to_warehouse.id:
-            return None, '调出仓库与调入仓库不能相同'
+
+        def resolve_ends():
+            warehouses = Warehouse.query.populate_existing().all()
+            origin = _ai_match_transfer_warehouse(from_loc, warehouses)
+            destination = _ai_match_transfer_warehouse(to_loc, warehouses)
+            if origin.id == destination.id:
+                raise WarehouseIdentityError('调出仓库与调入仓库不能相同')
+            return origin, destination
+
+        try:
+            origin, destination = resolve_ends()
+            confirmed_ids = (origin.id, destination.id)
+        except WarehouseIdentityError as exc:
+            return None, str(exc)
 
         items = list(resolved_items) if resolved_items is not None else _ai_parse_material_lines(message)
         if not items:
@@ -83,6 +96,17 @@ def _bind_stock_drafts(*,
             return _ai_replay_draft(slot.record)
         if not slot.acquired:
             return None, slot.conflict_reason
+
+        # 幂等登记可能已提交事务，在建稿事务内锁定仓库档案并再次核对两个 ID。
+        try:
+            lock_warehouse_namespace(db.session)
+            from_warehouse, to_warehouse = resolve_ends()
+            if (from_warehouse.id, to_warehouse.id) != confirmed_ids:
+                raise WarehouseIdentityError('仓库资料已变更，请重新确认调出和调入仓库。')
+        except WarehouseIdentityError as exc:
+            db.session.rollback()
+            _ai_draft_idempotency().fail(slot.record, str(exc), expected_updated_at=slot.claim_stamp)
+            return None, str(exc)
 
         # PC-P1-16：关闭库位管理时不把仓库名误填进 from_location/to_location
         use_location = location_management_enabled()

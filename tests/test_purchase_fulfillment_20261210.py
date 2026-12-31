@@ -200,3 +200,56 @@ def test_work_order_purchase_followup(fulfillment_env):
         assert w.db.session.get(w.PurchaseOrderItem, item_id).quantity == 6
         assert w.get_purchase_in_transit(ids['mat_id']) == 0
         assert w.OperationAudit.query.filter_by(operation='change_purchase_order_line', target_id=po_id).count() == 2
+
+
+@pytest.mark.parametrize('quantity', [0.004, 1.235, 1.1265])
+def test_purchase_selector_legacy_quantity(fulfillment_env, quantity):
+    from tests.test_purchase_audit_batch2_20261203 import _create_po
+    w, client_for, ids = fulfillment_env
+    with w.app.app_context():
+        oid, lid = _create_po(w, ids, 'PO-LEGACY', quantity)
+    client = client_for(ids['wh_user_id'])
+    rows = client.get(f'/api/purchase_order/selectable?purchase_order_id={oid}').json['items']
+    assert [(r['purchase_order_item_id'], r['quantity'], r['remaining_quantity']) for r in rows] == [(lid, quantity, quantity)]
+
+
+def test_purchase_delivery_split():
+    from services.purchase_fulfillment import purchase_delivery_split
+    today = date.today()
+    due = today + timedelta(days=1)
+    line = SimpleNamespace(confirmed_receipt_base_qty=80, confirmed_receipt_quantity=8, confirmed_receipt_date=due)
+    for posted, promised, late in [(80, 8, 12), (85, 3, 12), (90, 0, 10), (100, 0, 0)]:
+        row = purchase_delivery_split(line, today - timedelta(days=1), 100 - posted, posted, today)
+        assert (row['promised_quantity'], row['overdue_quantity']) == (promised, late)
+
+
+@pytest.mark.parametrize('channel', ['home', 'selector', 'list'])
+def test_purchase_due_summary(fulfillment_env, channel):
+    from tests.test_purchase_audit_batch2_20261203 import _create_po
+    from tests.document_revision_client import document_post
+    from services.purchase_monitor import build_purchase_order_todo_summary
+    w, client_for, ids = fulfillment_env
+    buyer = client_for(ids['buyer_id'])
+    warehouse = client_for(ids['wh_user_id'])
+    yesterday = date.today() - timedelta(days=1)
+    with w.app.app_context():
+        oid, lid = _create_po(w, ids, 'PO-SPLIT', 100, expected_date=yesterday)
+    receipt = warehouse.post(f'/purchase_order/{oid}/create_in_order', json={
+        'warehouse_id': ids['wh_a_id'], 'items': [{'item_id': lid, 'quantity': 80}]})
+    assert receipt.json['status'] == 'success'
+    assert warehouse.post('/in_order/%s/complete?force=1' % receipt.json['id']).json['status'] == 'success'
+    change = document_post(buyer, f'/purchase_order/{oid}/lines/{lid}/change', json={
+        'revision': 0, 'quantity': 100, 'receipt_date': (date.today() + timedelta(days=2)).isoformat(),
+        'warehouse_id': ids['wh_a_id'], 'confirmed_quantity': 8, 'reason': '分批到货'})
+    assert change.json['status'] == 'success', change.json
+    if channel == 'selector':
+        row, = warehouse.get(f'/api/purchase_order/selectable?purchase_order_id={oid}').json['items']
+        assert row['completed_quantity'] == 80 and row['unreceived_quantity'] == 20
+        assert row['is_overdue'] and row['expected_date'] == yesterday.isoformat()
+        assert row['overdue_quantity'] == 12 and row['promised_quantity'] == 8
+    elif channel == 'list':
+        page = buyer.get('/purchase_order?status=overdue')
+        assert page.status_code == 200 and 'PO-SPLIT' in page.text
+    else:
+        with w.app.app_context():
+            assert build_purchase_order_todo_summary()['overdue_count'] == 1

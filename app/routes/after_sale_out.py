@@ -54,7 +54,7 @@ from services.material_payloads import serialize_material_with_stock
 from services.operation_history import get_recent_operation_logs
 from services.order_numbering import _order_no_from_row, generate_order_no
 from services.stock_primitives import (
-    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities, resolve_request_warehouse,
 )
 from services.warehouse_validation import validate_inventory_warehouse
@@ -613,7 +613,7 @@ def register_after_sale_out_routes(app):
                 AfterSaleOutOrder, id, 'completed', selectinload(AfterSaleOutOrder.items)
             )
             if not ok:
-                return jsonify({'status': 'error', 'msg': '该售后出库单状态已变化，不能重复反提交'}), 409
+                return jsonify({'status': 'error', 'msg': ORDER_NOT_LOCKED if locked is None else '该售后出库单状态已变化，不能重复反提交'}), 409
             order = locked
 
             audit_checkpoint = stock_document_audit_checkpoint(order)

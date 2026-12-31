@@ -46,6 +46,7 @@ def test_sales_edit_preserves_explicit_prices_and_defaults_only_missing(entry, p
         'function collect(', 'function ensureBlankRows(',
     ]
     script = '\n'.join(_block(source, marker) + ';' for marker in functions)
+    script = (ROOT/'app/static/js/pages/sales-order-shared.js').read_text(encoding='utf8') + '\n' + script
     for start, end in [
         ("document.getElementById('copyRowBtn').addEventListener", "document.getElementById('pasteBtn').addEventListener"),
         ("document.getElementById('pasteBtn').addEventListener", ";(globalThis.WmsSheet?.events(document) || document).addEventListener('click'"),

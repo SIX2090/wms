@@ -1,11 +1,11 @@
 """Purchase receipt commitments and stock-neutral order fulfillment changes."""
 from collections import defaultdict
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from core.settings import purchase_receipt_strict_order, purchase_over_receive_control_mode
 from db import db
-from models import InOrder, InOrderItem, OutOrder, OutOrderItem, PurchaseOrder, PurchaseOrderItem
+from models import InOrder, InOrderItem, OutOrder, OutOrderItem, PurchaseOrder, PurchaseOrderItem, Warehouse
 from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_money_product, round_to_2_decimals
 
 
@@ -97,7 +97,36 @@ def purchase_receipt_totals_in_warehouse(item_ids, warehouse):
 
 def remaining_confirmed_receipt(item, posted, outstanding):
     received = max(0, posted - (item.confirmed_receipt_base_qty or 0))
-    return round(min(outstanding, max(0, (item.confirmed_receipt_quantity or 0) - received)), 2)
+    return round(min(outstanding, max(0, (item.confirmed_receipt_quantity or 0) - received)), 4)
+
+
+def _purchase_commitment_posted():
+    # 确认时的基数只含目的仓逐行实收。退货改变未交量，不重新释放已兑现的承诺。
+    return select(
+        InOrderItem.source_purchase_order_item_id.label('item_id'),
+        func.sum(InOrderItem.quantity).label('posted'),
+    ).select_from(InOrderItem).join(InOrder, InOrder.id == InOrderItem.in_order_id).join(
+        PurchaseOrderItem, PurchaseOrderItem.id == InOrderItem.source_purchase_order_item_id,
+    ).join(Warehouse, Warehouse.id == PurchaseOrderItem.confirmed_warehouse_id).where(
+        InOrder.status == 'completed',
+        db.or_(InOrder.warehouse == Warehouse.name, InOrder.warehouse == Warehouse.code),
+    ).group_by(InOrderItem.source_purchase_order_item_id).subquery()
+
+
+def purchase_delivery_split(item, original, outstanding, posted, today, *, active=True, report_warehouse=None):
+    """确认的部分按承诺日，其余未交部分按原交期。已兑现量只扣目的仓实收。"""
+    confirmed_due = getattr(item, 'confirmed_receipt_date', None)
+    if report_warehouse and item.confirmed_warehouse_id != report_warehouse:
+        confirmed_due = None
+    confirmed = remaining_confirmed_receipt(item, posted, outstanding) if confirmed_due else 0
+    unconfirmed = round(outstanding - confirmed, 4)
+    pending = [(due, qty) for due, qty in ((confirmed_due, confirmed), (original, unconfirmed))
+               if due and qty > STOCK_COMPARE_EPSILON]
+    expected = min((d for d, _ in pending), default=confirmed_due or original)
+    overdue = [(d, q) for d, q in pending if active and d < today]
+    return dict(expected_date=expected, confirmed_due=confirmed_due, promised_quantity=confirmed,
+                unconfirmed_remaining=unconfirmed, overdue_quantity=round(sum(q for _, q in overdue), 4),
+                overdue_days=max(((today - d).days for d, _ in overdue), default=0))
 
 
 def purchase_change_quantity(current, reserved, fulfilled, requested, *, terminate=False):

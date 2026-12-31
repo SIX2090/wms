@@ -320,60 +320,35 @@ def main():
 
 
 def init_test_data():
-    """初始化测试数据，确保系统有可用的物料数据"""
-    # 检查是否已有物料数据
+    """显式开启样例且物料库为空时只建档。库存由经办人选择仓库后通过期初单建立。"""
     if Material.query.count() > 0:
         return
 
-    print("[INIT] 创建默认测试物料数据...", flush=True)
-
-    # 创建基础数据
-    category = MaterialCategory.query.first()
-    if not category:
-        category = MaterialCategory(name="默认分类")
-        db.session.add(category)
-
-    unit = Unit.query.first()
-    if not unit:
-        unit = Unit(name="件")
-        db.session.add(unit)
-
-    supplier = Supplier.query.first()
-    if not supplier:
-        supplier = Supplier(name="默认供应商", contact="联系人", phone="13800138000")
-        db.session.add(supplier)
-
-    db.session.flush()
-
-    # 创建测试物料
     materials = [
-        {"code": "001", "name": "螺丝钉", "spec": "M4x20", "stock": 1000, "price": 0.5},
-        {"code": "002", "name": "螺母", "spec": "M4", "stock": 500, "price": 0.3},
-        {"code": "003", "name": "垫片", "spec": "Φ10", "stock": 800, "price": 0.2},
-        {"code": "1001", "name": "电阻", "spec": "1KΩ", "stock": 2000, "price": 0.1},
-        {"code": "1002", "name": "电容", "spec": "100μF", "stock": 1500, "price": 0.15},
-        {"code": "A001", "name": "轴承", "spec": "6204", "stock": 100, "price": 25.0},
-        {"code": "B001", "name": "密封圈", "spec": "O型", "stock": 300, "price": 2.5},
+        {"code": "001", "name": "螺丝钉", "spec": "M4x20", "price": 0.5},
+        {"code": "002", "name": "螺母", "spec": "M4", "price": 0.3},
+        {"code": "003", "name": "垫片", "spec": "Φ10", "price": 0.2},
+        {"code": "1001", "name": "电阻", "spec": "1KΩ", "price": 0.1},
+        {"code": "1002", "name": "电容", "spec": "100μF", "price": 0.15},
+        {"code": "A001", "name": "轴承", "spec": "6204", "price": 25.0},
+        {"code": "B001", "name": "密封圈", "spec": "O型", "price": 2.5},
     ]
-
-    for m in materials:
-        if not Material.query.filter_by(code=m["code"]).first():
-            mat = Material(
-                code=m["code"],
-                name=m["name"],
-                spec=m["spec"],
-                category_id=category.id,
-                unit_id=unit.id,
-                supplier_id=supplier.id,
-                stock=m["stock"],
-                price=m["price"],
-                min_stock=10,
-                created_at=datetime.now(),
-            )
-            db.session.add(mat)
-
-    db.session.commit()
-    print(f"[INIT] 已创建 {len(materials)} 条测试物料数据", flush=True)
+    try:
+        category = MaterialCategory.query.first() or MaterialCategory(code="SAMPLE-CAT", name="默认分类")
+        unit = Unit.query.first() or Unit(code="SAMPLE-UNIT", name="件")
+        supplier = Supplier.query.first() or Supplier(code="SAMPLE-SUP", name="默认供应商")
+        db.session.add_all([category, unit, supplier])
+        db.session.flush()
+        for row in materials:
+            db.session.add(Material(
+                **row, category_id=category.id, unit_id=unit.id, supplier_id=supplier.id,
+                min_stock=10, created_at=datetime.now(),
+            ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    logging.getLogger(__name__).info("已创建 %d 条零库存样例物料，需建账时请办理期初单", len(materials))
 
 
 if __name__ == "__main__":

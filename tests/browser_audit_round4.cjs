@@ -7,12 +7,13 @@ const element=()=>({value:'',dataset:{},hidden:false,events:{},addEventListener(
 (async()=>{
  if(scenario==='mobile-input'){
   const fields={scanCode:element(),lookupBtn:element(),materialCard:element(),matchList:element(),printLabelBtn:element()};
-  const ctx={...fields,mode:'in',selectedMaterial:{code:'OLD'},lookupVersion:1,lookupMaterial(){}};
+  const ctx={...fields,mode:'in',selectedMaterial:{code:'OLD'},quantityInput:{value:'4'},scanReasonInput:{value:'旧备注'},lookupVersion:1,lookupMaterial(){}};
   const start=mobile.indexOf("    scanCode.addEventListener('input'");
   assert(start>=0,'typing must invalidate the selected material');
   vm.createContext(ctx);vm.runInContext(mobile.slice(start,mobile.indexOf("    if (printLabelBtn) printLabelBtn.addEventListener",start)),ctx);
   fields.scanCode.value='NEW';fields.scanCode.events.input();
-  assert.equal(ctx.selectedMaterial,null);assert(ctx.materialCard.hidden);assert.equal(ctx.lookupVersion,2);return;
+  assert.equal(ctx.selectedMaterial,null);assert(ctx.materialCard.hidden);assert.equal(ctx.lookupVersion,2);
+  assert.equal(ctx.quantityInput.value,'1');assert.equal(ctx.scanReasonInput.value,'');return;
  }
  if(scenario==='check-initial'){
   const start=mobile.indexOf("    if (mode === 'check' && warehouseInput)");let requests=[];

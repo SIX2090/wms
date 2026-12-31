@@ -2,21 +2,19 @@
 
 from datetime import date
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func
 from sqlalchemy.orm import joinedload
 
 from db import db
 from models import (
-    InOrder,
-    InOrderItem,
     Material,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseRequest,
     Supplier,
     Unit,
-    Warehouse,
 )
+from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
 from services.ledger_references import _report_detail_url
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery,
@@ -62,19 +60,6 @@ _PURCHASE_EXECUTION_SORT_MAP = {
 }
 
 
-def _purchase_commitment_posted():
-    # 确认时的基数只含目的仓逐行实收。退货改变未交量，不重新释放已兑现的承诺。
-    return select(
-        InOrderItem.source_purchase_order_item_id.label('item_id'),
-        func.sum(InOrderItem.quantity).label('posted'),
-    ).select_from(InOrderItem).join(InOrder, InOrder.id == InOrderItem.in_order_id).join(
-        PurchaseOrderItem, PurchaseOrderItem.id == InOrderItem.source_purchase_order_item_id,
-    ).join(Warehouse, Warehouse.id == PurchaseOrderItem.confirmed_warehouse_id).where(
-        InOrder.status == 'completed',
-        db.or_(InOrder.warehouse == Warehouse.name, InOrder.warehouse == Warehouse.code),
-    ).group_by(InOrderItem.source_purchase_order_item_id).subquery()
-
-
 def _purchase_execution_row(
     item,
     today_value,
@@ -97,29 +82,22 @@ def _purchase_execution_row(
     received_qty = _safe_float(completed_quantity)
     returned_qty = _safe_float(returned_quantity)
     remaining_qty = 0 if order.status == 'closed' else max(
-        round_to_2_decimals(order_qty - received_qty - _safe_float(terminated_quantity)), 0
+        round(order_qty - received_qty - _safe_float(terminated_quantity), 4), 0
     )
-    from services.purchase_fulfillment import remaining_confirmed_receipt
-
-    confirmed_due = getattr(item, 'confirmed_receipt_date', None)
-    if report_warehouse and item.confirmed_warehouse_id != report_warehouse:
-        confirmed_due = None
-    posted = received_qty if commitment_posted is None else commitment_posted
-    confirmed = remaining_confirmed_receipt(item, posted, remaining_qty) if confirmed_due else 0
-    unconfirmed = round_to_2_decimals(remaining_qty - confirmed)
-    dates = [(confirmed_due, confirmed), (order.expected_date, unconfirmed)]
-    pending = [(due, qty) for due, qty in dates if due and qty > STOCK_COMPARE_EPSILON]
-    expected_date = min((d for d, _ in pending), default=confirmed_due or order.expected_date)
+    split = purchase_delivery_split(
+        item, order.expected_date, remaining_qty, received_qty if commitment_posted is None else commitment_posted,
+        today_value, active=order.status not in ('completed', 'closed', 'cancelled'), report_warehouse=report_warehouse,
+    )
+    confirmed_due = split['confirmed_due']
+    expected_date = split['expected_date']
+    overdue_days = split['overdue_days']
     price = _safe_float(item.price)
-    active = order.status not in ('completed', 'closed', 'cancelled')
-    overdue = [(d, q) for d, q in pending if active and d < today_value]
-    overdue_days = max(((today_value - d).days for d, _ in overdue), default=0)
     return {
         'original_due': order.expected_date.isoformat() if order.expected_date else '',
         'confirmed_due': confirmed_due.isoformat() if confirmed_due else '',
-        'confirmed_remaining': confirmed,
-        'unconfirmed_remaining': unconfirmed,
-        'overdue_quantity': round_to_2_decimals(sum(q for _, q in overdue)),
+        'confirmed_remaining': split['promised_quantity'],
+        'unconfirmed_remaining': split['unconfirmed_remaining'],
+        'overdue_quantity': split['overdue_quantity'],
         'date': order.date.isoformat() if order.date else '',
         'order_no': order.order_no or '',
         'order_url': _report_detail_url('purchase_order_detail', order.id),

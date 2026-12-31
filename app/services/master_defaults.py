@@ -1,4 +1,4 @@
-"""显式初始化时种入仓库和物料分类，已有资料沿用原有匹配规则。"""
+"""显式初始化时种入仓库和物料分类，空表才种入系统预设，已有档案由使用人维护。"""
 from db import db
 from models import MaterialCategory, Warehouse
 
@@ -12,6 +12,9 @@ DEFAULT_WAREHOUSES = (
 
 def ensure_default_warehouses(defaults):
     """Keep legacy document warehouse choices available in warehouse master data."""
+    # 系统预设仅在空库播种。明确指定的兼容导入列表仍需逐项校验编码和名称。
+    if defaults == DEFAULT_WAREHOUSES and Warehouse.query.first() is not None:
+        return
     changed = False
     for item in defaults:
         if Warehouse.query.filter_by(name=item['name']).first():
@@ -38,8 +41,8 @@ def ensure_default_warehouses(defaults):
 
 def _bind_category_defaults(startup_db_upgrade_disabled):
     def ensure_material_category_tree_defaults():
-        """Create practical root categories and attach existing flat categories once."""
-        if startup_db_upgrade_disabled():
+        """仅在空分类表中建立初始根。启动不能根据编号推断现有分类的层级。"""
+        if startup_db_upgrade_disabled() or MaterialCategory.query.first() is not None:
             return
 
         roots = [
@@ -48,38 +51,7 @@ def _bind_category_defaults(startup_db_upgrade_disabled):
             ('300', '整机设备'),
             ('400', '设备成品'),
         ]
-        root_by_code = {}
-        changed = False
-        for code, name in roots:
-            root = MaterialCategory.query.filter_by(code=code).first()
-            if not root:
-                root = MaterialCategory.query.filter_by(name=name).first()
-                if root:
-                    root.code = code
-                    root.parent_id = None
-                    changed = True
-                else:
-                    root = MaterialCategory(code=code, name=name)
-                    db.session.add(root)
-                    db.session.flush()
-                    changed = True
-            root_by_code[code] = root
-
-        mapping = {
-            '1': root_by_code['100'].id,
-            '2': root_by_code['200'].id,
-            '3': root_by_code['300'].id,
-            '4': root_by_code['400'].id,
-        }
-        for cat in MaterialCategory.query.order_by(MaterialCategory.code.asc()).all():
-            if cat.code in root_by_code or cat.parent_id:
-                continue
-            parent_id = mapping.get((cat.code or '')[:1])
-            if parent_id and parent_id != cat.id:
-                cat.parent_id = parent_id
-                changed = True
-
-        if changed:
-            db.session.commit()
+        db.session.add_all(MaterialCategory(code=code, name=name) for code, name in roots)
+        db.session.commit()
 
     return ensure_material_category_tree_defaults

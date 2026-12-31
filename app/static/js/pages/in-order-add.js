@@ -2115,7 +2115,8 @@ function findEmptyRow() {
 // ==================== Purchase order selection ====================
 function formatPurchaseQty(value) {
     const qty = parseFloat(value);
-    return Number.isFinite(qty) ? qty.toFixed(2) : '0.00';
+    if (!Number.isFinite(qty)) return '0.00';
+    return Number(qty.toFixed(2)) === qty ? qty.toFixed(2) : String(Number(qty.toFixed(4)));
 }
 
 function getCurrentSupplierId() {
@@ -2196,7 +2197,13 @@ function applyPurchaseOrderSelectionToForm() {
             row.dataset.sourcePurchaseOrderItemId = source.purchase_order_item_id || '';
             row.dataset.sourcePurchaseOrderNo = source.purchase_order_no || '';
             if (typeof showReceiptSource === "function") showReceiptSource(row, source);
-            row.querySelector('.material-qty').value = formatQtyTrim(entry.quantity);
+            const tail = source.remaining_quantity === entry.quantity && Number(entry.quantity.toFixed(2)) !== entry.quantity;
+            row.querySelector('.material-qty').value = tail ? String(entry.quantity) : formatQtyTrim(entry.quantity);
+            if (tail) {
+                row.dataset.purchaseTail = String(entry.quantity);
+                row.dataset.purchaseTailCode = source.material_code;
+                row.querySelector('.material-qty').step = '0.0001';
+            }
             row.querySelector('.material-price').value = formatPurchaseQty(source.price);
             calcAmount(row);
         });
@@ -2419,6 +2426,7 @@ function renderPurchaseOrderSelectableRows(items) {
             return `<a class="d-block" href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHtml(draft.order_no)}</a>`;
         }).join('');
         const remain = formatPurchaseQty(item.remaining_quantity);
+        const step = remain.split('.')[1]?.length > 2 ? '0.0001' : '0.01';
         const expectedDate = item.expected_date || '';
         const overdueStyle = item.is_overdue ? 'color:#dc2626;font-weight:600;' : '';
         // 采购单号做成可点击,点一下就整单勾选同单号所有行(比金蝶一行一行勾快得多)
@@ -2428,7 +2436,7 @@ function renderPurchaseOrderSelectableRows(items) {
                 <td><input type="checkbox" class="po-select-row" data-order-choose-line data-item-id="${item.purchase_order_item_id}"></td>
                 <td>${orderNoCell}</td>
                 <td>${escapeHtml(item.supplier_name)}</td>
-                <td style="${overdueStyle}">${escapeHtml(expectedDate)}</td>
+                <td style="${overdueStyle}">${escapeHtml(expectedDate)}${item.promised_quantity ? ' 已承诺 ' + formatPurchaseQty(item.promised_quantity) : ''}${item.overdue_quantity ? ' 逾期 ' + formatPurchaseQty(item.overdue_quantity) : ''}</td>
                 <td>${escapeHtml(item.material_code)}</td>
                 <td>${escapeHtml(item.material_name)}</td>
                 <td>${escapeHtml(item.spec)}</td>
@@ -2438,7 +2446,7 @@ function renderPurchaseOrderSelectableRows(items) {
                 <td class="text-end">${formatPurchaseQty(item.unreceived_quantity)}</td>
                 <td class="text-end">${formatPurchaseQty(item.draft_quantity)}${draftLinks}</td>
                 <td class="text-end">${remain}</td>
-                <td><input type="number" class="form-control form-control-sm po-select-qty" min="0.01" step="0.01" max="${remain}" value="${remain}" data-order-choose-qty></td>
+                <td><input type="number" class="form-control form-control-sm po-select-qty" min="${step}" step="${step}" max="${remain}" value="${remain}" data-order-choose-qty></td>
                 ${receiptPage.pricesVisible === false ? '' : `<td class="text-end">${formatPurchaseQty(item.price)}</td>`}
             </tr>
         `;

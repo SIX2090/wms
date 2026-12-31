@@ -51,10 +51,10 @@
                 if (Array.isArray(res)) return res;
                 if (res && Array.isArray(res.materials)) return res.materials;
                 if (res && Array.isArray(res.data)) return res.data;
-                return [];
+                throw new Error('物料查询响应无效');
             });
         }
-        return Promise.resolve([]);
+        return Promise.reject(new Error('物料查询不可用'));
     }
 
     function createPicker(opts) {
@@ -128,11 +128,20 @@
             if (!kw || (event && event.isComposing)) return;
             timer = setTimeout(function () {
                 var seq = ++reqSeq;
-                Promise.resolve(fetcher(kw, opts)).then(function (list) {
+                Promise.resolve().then(function () { return fetcher(kw, opts); }).then(function (list) {
                     if (seq !== reqSeq) return;
                     render(list);
-                }).catch(function () {
-                    if (seq === reqSeq) hide();
+                }).catch(function (error) {
+                    if (seq !== reqSeq) return;
+                    var status = error && error.status;
+                    var reason = status === 403 ? '没有物料查询权限' :
+                        status === 401 ? '登录已过期' :
+                        status || (error && error.message && error.message.indexOf('物料查询') === 0)
+                            ? '物料查询服务异常' : '网络异常，物料查询失败';
+                    dropdown.innerHTML = '<div class="p-2 text-danger small" role="alert">' + reason +
+                        '，请检查后<button type="button" class="btn btn-link btn-sm" data-retry>重试</button></div>';
+                    dropdown.style.display = 'block';
+                    dropdown.classList.add('show');
                 });
             }, debounceMs);
         }
@@ -155,6 +164,7 @@
         }
 
         function onDropdownClick(e) {
+            if (e.target?.closest?.('[data-retry]')) { onInput(); return; }
             var el = e.target && e.target.closest ? e.target.closest('.material-dropdown-item') : null;
             if (!el) return;
             var idx = Number(el.dataset.idx);

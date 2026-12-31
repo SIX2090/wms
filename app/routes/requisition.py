@@ -48,7 +48,7 @@ from services.import_rows import (
 )
 from services.order_numbering import _order_no_from_row, generate_order_no
 from services.stock_primitives import (
-    _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, assert_warehouse_active, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities,
 )
 from services.warehouse_validation import validate_inventory_warehouse
@@ -771,7 +771,7 @@ def register_requisition_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库存重复恢复
             locked, ok = _acquire_order_write_lock(ProductionRequisition, id, 'completed', selectinload(ProductionRequisition.items))
             if not ok:
-                return api_error('该工单领料单已撤销，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该工单领料单已撤销，不能重复操作')
             requisition = locked
             has_wo_link = bool(getattr(requisition, 'work_order_id', None))
             if getattr(requisition, 'project_bom_revision_id', None) and InOrder.query.filter_by(

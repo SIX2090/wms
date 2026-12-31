@@ -290,6 +290,8 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/decimal-input.js') }}?v={{ static_asset_version('js/decimal-input.js') if static_asset_version is defined else '1' }}"></script>
+<script src="{{ url_for('static', filename='js/mobile-pending-quantity.js') }}?v={{ static_asset_version('js/mobile-pending-quantity.js') if static_asset_version is defined else '1' }}"></script>
 <!-- ZXing Library for cross-browser barcode scanning -->
 <script src="{{ url_for('static', filename='cdn/zxing-library-0.23.0.min.js') }}"></script>
 <script>
@@ -446,6 +448,15 @@
 
     function lookupMaterial() {
         var code = (scanCode.value || '').trim();
+        // 相机、图片和候选点击直接写 value，不会触发输入事件。
+        if (selectedMaterial && selectedMaterial.code !== code) {
+            selectedMaterial = null;
+            pendingScanRequestId = null;
+            materialCard.hidden = true;
+            if (printLabelBtn) printLabelBtn.hidden = true;
+            if (quantityInput) quantityInput.value = '1';
+            if (scanReasonInput) scanReasonInput.value = '';
+        }
         if (!code) {
             setStatus('请输入物料编码', 'error');
             scanCode.focus();
@@ -927,6 +938,10 @@
     scanCode.addEventListener('input', function() {
         pendingScanRequestId = null;
         lookupVersion++;
+        if (selectedMaterial && selectedMaterial.code !== scanCode.value.trim()) {
+            if (quantityInput) quantityInput.value = '1';
+            if (scanReasonInput) scanReasonInput.value = '';
+        }
         selectedMaterial = null;
         materialCard.hidden = true;
         matchList.hidden = true;
@@ -1125,9 +1140,10 @@
             return;
         }
         var originalDisabled = submitBtn.disabled;
-        var ensureMaterial = selectedMaterial ? Promise.resolve(selectedMaterial) : lookupMaterial();
+        var ensureMaterial = selectedMaterial && selectedMaterial.code === scanCode.value.trim()
+            ? Promise.resolve(selectedMaterial) : lookupMaterial();
         ensureMaterial.then(function(material) {
-            if (!material || submitBtn.disabled) return;
+            if (!material || material !== selectedMaterial || submitBtn.disabled) return;
             if (!canWrite) {
                 setStatus('当前账号不能提交仓库单据', 'error');
                 return;
@@ -1490,6 +1506,13 @@
         var html = '';
         items.forEach(function(o) { html += draftCard(kind, o, label); });
         listEl.insertAdjacentHTML('beforeend', html);
+        listEl.querySelectorAll('[data-correct-qty]').forEach(function(btn) {
+            if (btn.dataset.bound) return;
+            btn.dataset.bound = '1';
+            btn.addEventListener('click', function() {
+                if (canConfirm) WMS.editPendingQuantity(btn, confirmWarehouseSelect.value, loadPending);
+            });
+        });
         Array.prototype.forEach.call(listEl.querySelectorAll('[data-confirm]'), function(btn) {
             if (btn.dataset.bound === '1') return;
             btn.dataset.bound = '1';
@@ -1540,6 +1563,8 @@
         var revision = typeof o.document_revision === 'string' ? o.document_revision : '';
         var actions = canConfirm
             ? '<div class="mobile-confirm-card-actions">'
+                + (orderType === 'out' && o.business_type === '领料单' && revision ?
+                    '<button type="button" class="btn btn-outline-primary btn-sm w-100 mb-2" data-correct-qty>修改数量</button>' : '')
                 + '<button type="button" class="btn btn-success btn-sm w-100" data-confirm="1" data-type="' + orderType + '" data-id="' + o.id + '" data-revision="' + esc(revision) + '">'
                 + '<i class="bi bi-check2-circle"></i> 确认' + label + '并打印</button>'
                 + '</div>'

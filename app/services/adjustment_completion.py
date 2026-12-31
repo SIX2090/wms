@@ -2,7 +2,7 @@
 from sqlalchemy.orm import selectinload
 
 from models.documents import AdjustmentOrder
-from services.stock_primitives import _acquire_order_write_lock
+from services.stock_primitives import ORDER_NOT_LOCKED, _acquire_order_write_lock
 
 
 def post_adjustment_in_transaction(adjustment, *, validate_inventory_warehouse):
@@ -69,6 +69,6 @@ def complete_pending_adjustment(adjustment, *, validate_inventory_warehouse):
     locked, ok = _acquire_order_write_lock(
         AdjustmentOrder, adjustment.id, 'pending', selectinload(AdjustmentOrder.items))
     if not ok:
-        return '该调整单已提交，不能重复操作'
+        return ORDER_NOT_LOCKED if locked is None else '该调整单已提交，不能重复操作'
     return post_adjustment_in_transaction(
         locked, validate_inventory_warehouse=validate_inventory_warehouse)

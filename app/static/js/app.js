@@ -1043,6 +1043,14 @@ function setupDynamicDetailColumnControls(config) {
     const widthKey = shared ? ownKey('wms:sheet:widths:' + sheet) : priorWidthKey;
     const lockedColumns = new Set(config.lockedColumns || []);
     const minWidths = config.minWidths || {};
+    // 其他入库查看多一列标签。统一业务列初始宽度，避免余宽按不同列数分摊。
+    const receiptDefaults = sheet === 'in_order:其他入库' ? {
+        row_no: 50, material_code: 128, storage_location: 92, brand: 90, material_name: 145,
+        spec: 100, unit: 60, quantity: 86, stock: 90, price: 85, amount: 100, batch_no: 110,
+        expiry_date: 120, is_customer_supplied: 72, contract_no: 110, project_name: 112,
+        remark: 120, colSourcePo: 112, colSourceQty: 90, colSourcePushed: 80,
+        colSourceCompleted: 80, colSourceStatus: 90, label: 70, action: 92, actions: 92
+    } : null;
     // 只在手动定宽时采用两套表头中较大的下限。初次打开和恢复默认保持原布局。
     const sharedMinimums = shared ? {
         row_no: 50, material_code: 120, material_name: 140, brand: 90, stock: 90,
@@ -1196,7 +1204,7 @@ function setupDynamicDetailColumnControls(config) {
                 th.style.width = normalizedWidth + 'px';
                 th.style.minWidth = normalizedWidth + 'px';
             } else {
-                th.style.width = initialWidths[key] || '';
+                th.style.width = receiptDefaults?.[key] ? receiptDefaults[key] + 'px' : initialWidths[key] || '';
                 th.style.minWidth = minWidth + 'px';
             }
         });

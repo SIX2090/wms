@@ -106,6 +106,14 @@
 @media screen {
     /* 查看有选单和标签列。切换到编辑时，空余宽度不分摊到已设好的列。 */
     #wmsDocumentBody [data-sheet-lines][data-sheet-widths="saved"] { max-width:max-content; }
+    /* 固定布局按表头宽度求和，标签列只延伸表尾，不推移共用列。 */
+    #wmsDocumentBody table[data-sheet-lines][data-sheet-columns="in_order:其他入库"] {
+        table-layout:fixed !important;
+        width:1px !important;
+        border-inline:0;
+    }
+    #wmsDocumentBody .table-responsive:has(> [data-sheet-columns="in_order:其他入库"]) { border-inline:0; }
+    #wmsDocumentBody table[data-sheet-columns="in_order:其他入库"] td { overflow-wrap:anywhere; }
 }
 #wmsDocumentBody[data-entry="subcontract"] > :not(#addModal):not(.modal) { display:none; }
 #wmsDocumentBody[data-entry="subcontract"] #addModal > .modal-dialog {

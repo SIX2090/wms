@@ -21,7 +21,7 @@ class Controls(HTMLParser):
         self.nodes.append((tag,dict(attrs)))
 
 
-def render(action):
+def render(action, original=5.25, remaining=None):
     source=(ROOT/'app/templates/purchase_request_detail.html').read_text(encoding='utf-8')
     env=Environment(loader=DictLoader({'purchase_request_add.html': (ROOT/'app/templates/purchase_request_add.html').read_text(encoding='utf-8'),'_document_print_menu.html':(ROOT/'app/templates/_document_print_menu.html').read_text(encoding='utf-8'),'_page_chrome.html':(ROOT/'app/templates/_page_chrome.html').read_text(encoding='utf-8'),'page':source,'base.html':'{% block content %}{% endblock %}{% block extra_js %}{% endblock %}'}),autoescape=True)
     from utils import format_quantity
@@ -29,9 +29,19 @@ def render(action):
     order=SimpleNamespace(id=7,request_no='PR7',date=date(2026,10,23),applicant='fixture',department='采购',urgency='normal',
         expected_date=None,status='pending' if action in ('approve','reject') else 'approved',operator=None,reason='',remark='',total_amount=0)
     items=[SimpleNamespace(id=item_id,material_id=11,material=None,material_code='M'+str(item_id),material_name='物料',spec='',unit=None,
-        quantity=quantity,estimated_price=0,estimated_amount=0,supplier=None,supplier_name='') for item_id,quantity in [(13,5.25),(29,3)]]
+        quantity=quantity,estimated_price=0,estimated_amount=0,supplier=None,supplier_name='') for item_id,quantity in [(13,original),(29,3)]]
     return env.get_template('page').render(csrf_token=lambda: 'test',current_user=SimpleNamespace(role='purchase'),order=order,related_purchase_orders=[],valid_items=items,
-        item_execution={},item_purchase_orders={},config={},url_for=lambda endpoint,**kwargs:'/fixture/'+endpoint)
+        item_execution={} if remaining is None else {13: {'remaining_to_order': remaining}},
+        item_purchase_orders={},config={},url_for=lambda endpoint,**kwargs:'/fixture/'+endpoint)
+
+
+@pytest.mark.parametrize('original,left,step', [(2.2345,1.23,'0.0001'),(2,0.004,'0.0001'),(2,1.23,'0.01')])
+def test_push_precision_matches_source_and_remainder(original,left,step):
+    form = Controls(render('selected',original,left))
+    field, = [a for tag,a in form.nodes if tag=='input' and 'push-item-qty' in a.get('class','').split()
+              and a['data-item-id']=='13']
+    assert field['step']==step and ('data-legacy-quantity' in field)==(step=='0.0001')
+    assert float(field['max'])==float(field['value'])==left
 
 
 PROGRAM=r'''

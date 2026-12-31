@@ -181,7 +181,7 @@ def register_export_routes(app):
         header = ['单据编号', '日期', '业务类型', '用途', '供应商', '客户', '仓库', '库位', '物料编码', '物料名称', '规格', '单位', '数量']
         if show_price:
             header.extend(['单价', '金额'])
-        header.extend(['客供', '合同编号', '工程名称', '状态', '备注'])
+        header.extend(['客供', '合同编号', '工程名称', '状态', '备注', '明细备注'])
         ws.append(header)
         status_filter, search, date_start, date_end, sort_by, sort_order = _get_order_list_filters(('pending', 'completed'))
         from services.document_detail import INBOUND_LIST_TYPES
@@ -247,7 +247,7 @@ def register_export_routes(app):
                 (item.contract_no if item else None) or order.contract_no or '',
                 (item.project_name if item else None) or order.project_name or '',
                 {'pending': '草稿', 'completed': '已完成'}.get(order.status, order.status or ''),
-                order.remark or ''
+                order.remark or '', (item.remark or '') if item else ''
             ])
             ws.append([_sanitize_excel_cell(v) for v in row_values])
         output = io.BytesIO()

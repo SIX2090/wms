@@ -169,8 +169,11 @@
                         {% set effective_date = stats.get('effective_date', order.expected_date) %}
                         <td data-column-key="expected_date">
                             {{ effective_date.strftime('%Y-%m-%d') if effective_date else '-' }}
-                            {% if effective_date and effective_date < today and order.status in ['pending', 'partial'] %}
-                            <span class="badge bg-danger ms-1">逾期</span>
+                            {% if stats.get('promised_quantity') %}
+                            <small>已承诺 {{ stats.promised_quantity|quantity(4) }}</small>
+                            {% endif %}
+                            {% if stats.get('overdue_quantity') %}
+                            <span class="badge bg-danger ms-1">逾期 {{ stats.overdue_quantity|quantity(4) }}</span>
                             {% endif %}
                         </td>
                         <td data-column-key="quantity" class="text-end" data-order-quantity="{{ (stats.get('total_qty', 0))|quantity(2) }}">{{ (stats.get('total_qty', 0))|quantity(2) }}</td>

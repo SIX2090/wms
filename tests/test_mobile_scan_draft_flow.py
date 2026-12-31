@@ -208,10 +208,31 @@ class TestScanBatchDraft:
             assert OutOrder.query.filter_by(purpose="手机扫码出库（待确认）").count() == 0
 
 
+@pytest.fixture
+def isolated_print_queue(client, monkeypatch):
+    """只验证内存库入队。先核实际暂停保护，不启动消费者或接触打印机。"""
+    from core.settings import get_system_setting_bool
+    from services import print_dispatch, print_submit_policy
+    from services.runtime_status import external_operations_paused
+
+    checks = []
+
+    def queue_setting():
+        assert app_module.app.testing and str(db.engine.url) == "sqlite:///:memory:"
+        enabled = get_system_setting_bool('auto_print_on_submit', True)
+        assert print_submit_policy.auto_print_on_submit_enabled() is (enabled and not external_operations_paused())
+        checks.append(enabled)
+        return enabled
+
+    monkeypatch.setattr(print_dispatch, "auto_print_on_submit_enabled", queue_setting)
+    yield
+    assert checks == [True]
+
+
 class TestScanDraftConfirm:
     """确认草稿才动库存并打印。"""
 
-    def test_confirm_in_moves_stock_and_prints(self, client):
+    def test_confirm_in_moves_stock_and_prints(self, client, isolated_print_queue):
         with app_module.app.app_context():
             m = _seed_material("M001", "物料A", stock=0)
             m_id = m.id
@@ -236,7 +257,7 @@ class TestScanDraftConfirm:
             job = PrintJob.query.filter_by(job_type="in_order", target_id=order_id).first()
             assert job is not None, "确认后应发送打印任务"
 
-    def test_confirm_out_deducts_stock(self, client):
+    def test_confirm_out_deducts_stock(self, client, isolated_print_queue):
         from services.warehouse_stock_service import apply_opening_balance, verify_material_three_ledgers
 
         def assert_balanced(expected):

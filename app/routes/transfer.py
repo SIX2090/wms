@@ -45,7 +45,7 @@ from services.import_rows import (
 )
 from services.order_numbering import _order_no_from_row, generate_order_no
 from services.stock_primitives import (
-    _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
+    ORDER_NOT_LOCKED, _acquire_order_write_lock, get_active_warehouses, get_default_warehouse,
     get_warehouse_stock_quantities, resolve_inventory_warehouse_id,
 )
 from services.warehouse_validation import validate_inventory_warehouse
@@ -618,7 +618,7 @@ def register_transfer_routes(app):
             # 加写锁并重新读取状态，避免多 worker 并发反提交导致库位库存重复回退
             locked, ok = _acquire_order_write_lock(TransferOrder, id, 'completed', selectinload(TransferOrder.items))
             if not ok:
-                return api_error('该调拨单已反提交，不能重复操作')
+                return api_error(ORDER_NOT_LOCKED if locked is None else '该调拨单已反提交，不能重复操作')
             transfer = locked
             audit_checkpoint = stock_document_audit_checkpoint(transfer, reference_type='transfer')
             recorded = _reverse_recorded_transfer_stock(transfer)
