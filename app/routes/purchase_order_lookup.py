@@ -10,6 +10,8 @@ from db import db
 from models import InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem, Supplier
 from services.document_result_links import _related_marker
 from services.purchase_execution import _purchase_completed_receipts_subquery
+from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
+from services.purchase_monitor import purchase_due_summary
 from utils import STOCK_COMPARE_EPSILON, round_money_product, round_to_2_decimals
 
 
@@ -28,6 +30,7 @@ def register_purchase_order_lookup_routes(
             PurchaseOrder.date.asc(),
             PurchaseOrder.id.asc()
         ).limit(10).all()
+        due = purchase_due_summary(latest_orders, date.today())
         return jsonify({
             'status': 'success',
             'summary': summary,
@@ -36,10 +39,11 @@ def register_purchase_order_lookup_routes(
                 'order_no': order.order_no,
                 'supplier': order.supplier.name if order.supplier else '',
                 'date': order.date.strftime('%Y-%m-%d') if order.date else '',
-                'expected_date': order.expected_date.strftime('%Y-%m-%d') if order.expected_date else '',
+                'expected_date': str(due.get(order.id, {}).get('effective_date') or order.expected_date or ''),
                 'status_code': order.status,
                 'status_label': purchase_order_status_label(order.status),
-                'is_overdue': bool(order.expected_date and order.expected_date < date.today()),
+                'is_overdue': bool(due.get(order.id, {}).get('overdue_quantity')),
+                'overdue_quantity': due.get(order.id, {}).get('overdue_quantity', 0),
                 'total_amount': round_to_2_decimals(order.total_amount or 0) if price_dimension_enabled() else None,
                 'url': url_for('purchase_order_detail', id=order.id),
             } for order in latest_orders]
@@ -64,7 +68,7 @@ def register_purchase_order_lookup_routes(
             query = query.filter(PurchaseOrder.id == purchase_order_id)
         if supplier_id:
             query = query.filter(PurchaseOrder.supplier_id == supplier_id)
-        available = db.func.round(PurchaseOrderItem.quantity - db.func.coalesce(PurchaseOrderItem.received_quantity, 0), 2) > STOCK_COMPARE_EPSILON
+        available = db.func.round(PurchaseOrderItem.quantity - db.func.coalesce(PurchaseOrderItem.received_quantity, 0), 4) > STOCK_COMPARE_EPSILON
         query = query.filter(PurchaseOrder.items.any(available))
         if search:
             material_match = db.or_(*[
@@ -86,7 +90,11 @@ def register_purchase_order_lookup_routes(
         completed_by_item = {}
         drafts_by_item = {}
         draft_open_urls = {}
+        posted = {}
         if order_ids:
+            promises = _purchase_commitment_posted()
+            posted = dict(db.session.query(promises.c.item_id, promises.c.posted).filter(
+                promises.c.item_id.in_([item.id for order in pagination.items for item in order.items])).all())
             receipts = _purchase_completed_receipts_subquery(order_ids=order_ids, deduct_returns=True)
             completed_by_item = {item_id: (net, returned, terminated, replaced) for item_id, net, returned, terminated, replaced in
                                  db.session.query(receipts.c.item_id, receipts.c.received_quantity, receipts.c.returned_quantity,
@@ -114,7 +122,7 @@ def register_purchase_order_lookup_routes(
             supplier_name = order.supplier.name if order.supplier else ''
             order_match = not search or search in (order.order_no or '').lower() or search in supplier_name.lower()
             for item in order.items:
-                remain_qty = round_to_2_decimals((item.quantity or 0) - (item.received_quantity or 0))
+                remain_qty = round((item.quantity or 0) - (item.received_quantity or 0), 4)
                 if remain_qty <= STOCK_COMPARE_EPSILON:
                     continue
                 material = item.material
@@ -126,22 +134,26 @@ def register_purchase_order_lookup_routes(
                     if search not in haystack:
                         continue
                 net, returned, terminated, replaced = completed_by_item.get(item.id, (0, 0, 0, 0))
-                completed = round_to_2_decimals(net + returned)
-                expected_date = item.confirmed_receipt_date or order.expected_date
+                completed = round(net + returned, 4)
+                outstanding = round(max((item.quantity or 0) - net - terminated, 0), 4)
+                split = purchase_delivery_split(item, order.expected_date, outstanding, posted.get(item.id, 0), date.today())
+                expected_date = split['expected_date']
                 row = {
                     'purchase_order_id': order.id,
                     'purchase_order_no': order.order_no,
                     'purchase_order_item_id': item.id,
                     'completed_quantity': completed,
-                    'unreceived_quantity': round_to_2_decimals(max((item.quantity or 0) - net - terminated, 0)),
-                    'draft_quantity': round_to_2_decimals(max((item.received_quantity or 0) - completed + replaced, 0)),
+                    'unreceived_quantity': outstanding,
+                    'draft_quantity': round(max((item.received_quantity or 0) - completed + replaced, 0), 4),
+                    'promised_quantity': split['promised_quantity'],
+                    'overdue_quantity': split['overdue_quantity'],
                     'drafts': drafts_by_item.get(item.id, []),
                     'draft_open_urls': draft_open_urls.get(item.id, {}),
                     'supplier_id': order.supplier_id,
                     'supplier_name': supplier_name,
                     'date': order.date.strftime('%Y-%m-%d') if order.date else '',
                     'expected_date': expected_date.isoformat() if expected_date else '',
-                    'is_overdue': bool(expected_date and expected_date < date.today()),
+                    'is_overdue': bool(split['overdue_quantity']),
                     'status': order.status,
                     'status_label': purchase_order_status_label(order.status),
                     'material_id': item.material_id,
@@ -150,8 +162,8 @@ def register_purchase_order_lookup_routes(
                     'brand': material.brand if material else '',
                     'spec': material_spec,
                     'unit': material.unit.name if material and material.unit else '',
-                    'quantity': round_to_2_decimals(item.quantity or 0),
-                    'received_quantity': round_to_2_decimals(item.received_quantity or 0),
+                    'quantity': round(item.quantity or 0, 4),
+                    'received_quantity': round(item.received_quantity or 0, 4),
                     'remaining_quantity': remain_qty,
                     # Preserve the selector's numeric fields. Hidden-mode receipts use server-side source prices.
                     'price': round_to_2_decimals(item.price or 0) if show_prices else 0,

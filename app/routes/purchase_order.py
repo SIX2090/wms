@@ -60,7 +60,7 @@ from services.purchase_fulfillment import (
 from services.purchase_line_checks import validate_purchase_receive_quantity
 from services.purchase_monitor import (
     build_purchase_order_execution, build_purchase_order_todo_summary, has_inbound_reference,
-    purchase_order_overdue_filter, purchase_order_status_label,
+    purchase_due_summary, purchase_order_overdue_filter, purchase_order_status_label,
 )
 from services.purchase_receipt_draft import _create_in_order_from_purchase_order_core
 from services.stock_primitives import (
@@ -246,6 +246,7 @@ def register_purchase_order_routes(app):
             return query
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
         qty_stats = {}
+        due_stats = purchase_due_summary(pagination.items, today)
         for order in pagination.items:
             item_execution = build_purchase_order_execution(order)
             total_qty = round(sum(item.get('order_quantity', 0) for item in item_execution.values()), 4)
@@ -263,10 +264,6 @@ def register_purchase_order_routes(app):
                 execution_status = 'pushed'
             else:
                 execution_status = 'pending'
-            active_dates = [item.confirmed_receipt_date or order.expected_date for item in order.items
-                            if item_execution[item.id]['fulfilled_quantity'] + STOCK_COMPARE_EPSILON < item.quantity
-                            and (item.confirmed_receipt_date or order.expected_date)]
-            effective_date = min(active_dates, default=order.expected_date)
             qty_stats[order.id] = {
                 'total_qty': total_qty,
                 'pushed_qty': pushed_qty,
@@ -276,7 +273,7 @@ def register_purchase_order_routes(app):
                 'status': execution_status,
                 'received_qty': pushed_qty,
                 'remaining_qty': remaining_to_push,
-                'effective_date': effective_date,
+                **due_stats.get(order.id, {}),
             }
         suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.id.asc()).all()
         summary = build_purchase_order_todo_summary()

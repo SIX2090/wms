@@ -19,6 +19,11 @@
         originals.set(table, rows);
     };
     WMS.recordedStockRow = function(row, field) {
+        if (field === 'quantity' && row.dataset?.sourcePurchaseOrderItemId && row.dataset.purchaseTail &&
+            row.querySelector('.material-code').value.trim() === row.dataset.purchaseTailCode &&
+            row.querySelector('.material-qty').value === row.dataset.purchaseTail) {
+            return {quantity: Number(row.dataset.purchaseTail)};
+        }
         const id = row.dataset?.lineId || row.dataset?.outOrderItemId || row.dataset?.transferLineId;
         if (!id) return;
         const item = originals.get(row.closest?.('table'))?.get(String(id));

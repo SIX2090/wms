@@ -5,6 +5,7 @@ from datetime import date
 from sqlalchemy import case, func, select
 
 from db import db
+from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
 from models import InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
@@ -161,15 +162,50 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
     return round_to_2_decimals(row[0] if row else 0)
 
 
+def purchase_due_summary(orders, today):
+    """按当前页的采购行汇总实际到货与承诺，避免按行重复查询。"""
+    ids = [order.id for order in orders if order.status in ('pending', 'partial')]
+    if not ids:
+        return {}
+    receipts = _purchase_completed_receipts_subquery(order_ids=ids, deduct_returns=True)
+    promises = _purchase_commitment_posted()
+    rows = db.session.query(
+        PurchaseOrderItem, PurchaseOrder.expected_date, promises.c.posted,
+        func.coalesce(receipts.c.received_quantity + receipts.c.terminated_quantity, 0),
+    ).select_from(PurchaseOrderItem).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id
+    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id
+    ).outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id).filter(PurchaseOrder.id.in_(ids))
+    result = {}
+    for line, original, posted, fulfilled in rows:
+        left = round(line.quantity - fulfilled, 4)
+        if left <= STOCK_COMPARE_EPSILON:
+            continue
+        segment = purchase_delivery_split(line, original, left, posted or 0, today)
+        stats = result.setdefault(line.purchase_order_id, dict(effective_date=None, overdue_quantity=0, promised_quantity=0))
+        due = segment['expected_date']
+        if due and (not stats['effective_date'] or due < stats['effective_date']):
+            stats['effective_date'] = due
+        for key in ('promised_quantity', 'overdue_quantity'):
+            stats[key] = round(stats[key] + segment[key], 4)
+    return result
+
+
 def purchase_order_overdue_filter(today):
     open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
     receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
     fulfilled = func.coalesce(receipts.c.received_quantity + receipts.c.terminated_quantity, 0)
+    promises = _purchase_commitment_posted()
+    used = func.max(0, func.coalesce(promises.c.posted, 0) - func.coalesce(PurchaseOrderItem.confirmed_receipt_base_qty, 0))
+    confirmed = case((PurchaseOrderItem.confirmed_receipt_date.is_(None), 0), else_=func.max(
+        0, func.coalesce(PurchaseOrderItem.confirmed_receipt_quantity, 0) - used))
     overdue_order_ids = select(PurchaseOrderItem.purchase_order_id).join(
         PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
-    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).where(
+    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id
+    ).outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id).where(
         PurchaseOrder.id.in_(open_order_ids), PurchaseOrderItem.quantity - fulfilled > STOCK_COMPARE_EPSILON,
-        func.coalesce(PurchaseOrderItem.confirmed_receipt_date, PurchaseOrder.expected_date) < today,
+        db.or_(db.and_(confirmed > STOCK_COMPARE_EPSILON, PurchaseOrderItem.confirmed_receipt_date < today),
+               db.and_(PurchaseOrderItem.quantity - fulfilled - confirmed > STOCK_COMPARE_EPSILON,
+                       PurchaseOrder.expected_date < today)),
     )
     return PurchaseOrder.id.in_(overdue_order_ids)
 

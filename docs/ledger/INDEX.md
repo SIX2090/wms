@@ -1650,6 +1650,8 @@
 | BUG-2026-12-30-509 | bugs | entries-2026-12.md |
 | BUG-2026-12-30-510 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-501 | bugs | entries-2026-12.md |
+| BUG-2026-12-31-512 | bugs | entries-2026-12.md |
+| BUG-2026-12-31-513 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-507 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-508 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-509 | bugs | entries-2026-12.md |
