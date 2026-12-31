@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = [(page, entry) for page in ['add', 'edit']
          for entry in ['exact', 'dropdown', 'recent', 'template', 'paste', 'bad_template']]
 CASES.append(('edit', 'history'))
+CASES.extend((page, action) for page in ('add','edit')
+             for action in ('blank_price','grid_price','incomplete','dates','dates500','dates1000','precision','cancel_precision'))
 
 
 @pytest.mark.parametrize('page,entry', CASES)
@@ -56,10 +58,49 @@ const ctx={body,materials:[tail],defaultTaxRate:0.13,activeDropdown:null,activeI
    if(id==='entryStatus')return status;
    return buttons[id]??=Object.assign(element(),{addEventListener:(e,fn)=>handlers[id]=fn});
  }},WMS:{positionDropdown(){}}};ctx.window=ctx;
-vm.createContext(ctx);vm.runInContext(p.money,ctx);vm.runInContext(p.script,ctx);
+vm.createContext(ctx);vm.runInContext(p.money,ctx);vm.runInContext(p.shared,ctx);vm.runInContext(p.script,ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  let row=ctx.addRow();row.querySelector('.qty').value='2';row.querySelector('.price').value='0';row.querySelector('.tax-rate').value='0';
+ if(p.entry==='grid_price'){
+   row.querySelector('.material-code').value='M2005';
+   for (const [price,amount] of [['','250.00'],['0','0.00'],['19.95','39.90']]){
+     row.querySelector('.price').value=price;ctx.recalcRow(row);
+     assert.equal(row.querySelector('.included').textContent,amount);
+   }
+   return;
+ }
+ if(['blank_price','incomplete','dates','dates500','dates1000','precision','cancel_precision'].includes(p.entry)){
+  const count=Number(p.entry.replace('dates',''))||101;
+  const many=Array.from({length:count},(_,i)=>[p.entry==='incomplete'&&i===50?'':'M2005','2','19.95','0','B1','S','C','工程','2027-03-01','行'+i].join('\t'));
+  ctx.navigator.clipboard.readText=async()=>p.entry==='blank_price'?'M2005\t2\t\t0':
+      p.entry.includes('precision')?'M2005\t1.234\t1.005\t0':many.join('\n');
+  let review='';
+  ctx.WMS.confirmDecimalReview=async message=>{review=message;return p.entry!=='cancel_precision';};
+  const snapshot=()=>rows.map(r=>['.material-code','.qty','.price','.tax-rate','.line-remark'].map(k=>r.querySelector(k).value));
+  const old=snapshot();
+  handlers.pasteBtn();await flush();await flush();
+  if(p.entry==='blank_price'){assert.equal(Number(row.querySelector('.price').value),125);return;}
+  if(p.entry.includes('precision')){
+    assert.match(review,/1\.234.*1\.23/);assert.match(review,/1\.005.*1\.01/);
+    if(p.entry==='cancel_precision')assert.deepEqual(snapshot(),old);
+    else {assert.equal(Number(row.querySelector('.qty').value),1.23);assert.equal(Number(row.querySelector('.price').value),1.01);}
+    return;
+  }
+  assert.equal(rows.length,count);
+  if(p.entry==='incomplete'){
+   assert.match(status.textContent,/51/);assert.equal(rows[50].querySelector('.material-code').value,'');
+   assert.equal(rows[50].querySelector('.qty').value,'2');rows[50].querySelector('.material-code').value='M2005';
+  }
+  assert.equal(ctx.collect().items.filter(x=>x.code).length,count);
+  assert(ctx.WmsSalesOrderShared.columns.some(c=>c.key==='line_delivery'&&!c.readonly&&c.type==='date'));
+  for (let i=0;i<count;i++){
+    assert.equal(rows[i].querySelector('.line-project-name').value,'工程');
+    assert.equal(rows[i].querySelector('.line-delivery').value,'2027-03-01');
+    assert.equal(rows[i].querySelector('.line-remark').value,'行'+i);
+  }
+  return;
+ }
  if(p.entry==='exact'){row.querySelector('.material-code').value='m2005';row.querySelector('.material-code').events.input();}
  if(p.entry==='dropdown'){
   row.querySelector('.material-code').value='后段';ctx.showDropdown(row);
@@ -98,6 +139,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
     assert binary, 'Node.js is required for actual sales entry consumers'
     result = subprocess.run([binary, '--max-old-space-size=64', '-e', program],
                             input=json.dumps(dict(page=page, entry=entry, script=script,
+                                shared=(ROOT/'app/static/js/pages/sales-order-shared.js').read_text(encoding='utf-8'),
                                 money=(ROOT/'app/static/js/money.js').read_text(encoding='utf-8'))),
                             capture_output=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -299,7 +299,8 @@
             return;
         }
         var qty = Number(qtyValue) || 0;
-        var price = Number(priceValue) || 0;
+        var material = !priceValue && findMaterial(row.querySelector('.material-code').value);
+        var price = Number(priceValue || (material && material.price)) || 0;
         var rate = Number(rateValue) || 0;
         var included = window.WMSMoney.product(window.WMSMoney.round(qty), window.WMSMoney.round(price));
         var untaxed = rate > 0 ? window.WMSMoney.round(included / (1 + rate)) : included;
@@ -322,13 +323,13 @@
         document.getElementById('totalIncluded').textContent = totals.included.toFixed(2);
         document.getElementById('footerTotal').textContent = totals.included.toFixed(2);
     }
-    function fillRow(row, material) {
+    function fillRow(row, material, deferTotals) {
         row.querySelector('.name').value = material ? material.name || '' : '';
         row.querySelector('.spec').value = material ? material.spec || '' : '';
         row.querySelector('.unit').value = unitName(material);
         if (material && !row.querySelector('.price').value) row.querySelector('.price').value = String(window.WMSMoney.round(material.price == null ? 0 : material.price));
         if (material && !row.querySelector('.tax-rate').value && defaultTaxRate != null && defaultTaxRate !== '') row.querySelector('.tax-rate').value = defaultTaxRate;
-        recalc();
+        if (!deferTotals) recalc();
     }
 
     function showDropdown(row, showAll, candidates) {
@@ -427,7 +428,7 @@
         }
     }
 
-    function addRow(copyFrom) {
+    function addRow(copyFrom, deferTotals) {
         var row = document.createElement('tr');
         row.innerHTML =
             '<td data-column-key="row_no" class="row-num"><div class="row-no d-inline"></div><button type="button" class="remove btn btn-link text-danger p-0 ms-1" title="删除本行" aria-label="删除本行">×</button></td>' +
@@ -480,7 +481,7 @@
         if (window.WMS && window.WMS.ContractAutocomplete) {
             window.WMS.ContractAutocomplete.bindRow(row);
         }
-        renumber(); recalc();
+        if (!deferTotals) { renumber(); recalc(); }
         return row;
     }
     function renumber() { body.querySelectorAll('.row-no').forEach(function(cell, index) { cell.textContent = index + 1; }); }
@@ -610,27 +611,9 @@
     });
     document.getElementById('pasteBtn').addEventListener('click', function() {
         var importText = function(text) {
-            var rows = String(text || '').trim().split(/\r?\n/).filter(Boolean);
-            if (!rows.length) return;
-            rows.forEach(function(line, index) {
-                var parts = line.split(/\t|,/).map(function(value) { return value.trim(); });
-                if (!parts[0]) return;
-                var row = index === 0 && !body.querySelector('tr .material-code').value ? body.querySelector('tr') : addRow();
-                row.querySelector('.material-code').value = parts[0];
-                row.querySelector('.qty').value = parts[1] || '1';
-                row.querySelector('.price').value = parts[2] || '0';
-                row.querySelector('.tax-rate').value = parts[3] || defaultTaxRate;
-                row.querySelector('.batch-no').value = parts[4] || '';
-                row.querySelector('.serial-no').value = parts[5] || '';
-                row.querySelector('.line-remark').value = parts[6] || '';
-                fillRow(row, findMaterial(parts[0]));
+            return window.WmsSalesOrderShared.pasteLines(text, {
+                body, findMaterial, addRow, fillRow, unitName, defaultTaxRate, recalc, renumber
             });
-            renumber();
-            recalc();
-            if (window.WMS?.activeDocumentDraft && typeof window.WMS?.activeDocumentDraft.scheduleSave === 'function') {
-                window.WMS?.activeDocumentDraft.scheduleSave();
-            }
-            document.getElementById('entryStatus').textContent = '已导入 ' + rows.length + ' 行明细，请核对后保存';
         };
         if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(importText).catch(function() { document.getElementById('entryStatus').textContent = '无法读取剪贴板，请确认浏览器权限'; });
         else document.getElementById('entryStatus').textContent = '当前浏览器不支持剪贴板读取';
