@@ -45,7 +45,10 @@
         }
         throw new CheckFailed('页面响应超时，请核对导出记录。');
     }
-    const dialog = () => all('[role=dialog]').find(e => text(e).includes('导出记录'));
+    // The portal can retain the modal in the DOM after the exit animation.
+    const shown = e => e.checkVisibility?.({checkVisibilityCSS:true, visibilityProperty:true}) !== false;
+    const dialogs = () => all('[role=dialog]').filter(shown);
+    const dialog = () => dialogs().find(e => text(e).includes('导出记录'));
     const warning = () => all('.ant-message-error,.ant-message-warning,.ant-alert-error,.ant-alert-warning,' +
         '.ant-notification-notice-error,.ant-notification-notice-warning,' +
         '.ant-notification-notice-icon-error,.ant-notification-notice-icon-warning').length > 0;
@@ -316,8 +319,28 @@
     }
     async function close(d) {
         if (relay) task.syncStep = 'history_close';
-        only(all('button[aria-label="Close"]', d)).click();
-        await wait(() => !dialog());
+        // Match only the close control in the exact, previously verified modal.
+        const control = await wait(() => {
+            check(currentTask() && only(dialogs()) === d && text(d).includes('导出记录'));
+            const candidates = new Set([
+                ...all('button[aria-label="Close"]', d),
+                ...all('button.ant-modal-close,button.ant-drawer-close,button[aria-label="关闭"],' +
+                    '[role="button"][aria-label="Close"],[role="button"][aria-label="关闭"]', d)
+            ].filter(shown));
+            if (!candidates.size) return;
+            const item = only([...candidates]);
+            check(['', '关闭', 'Close', '×', '✕'].includes(text(item)) &&
+                !item.disabled && item.getAttribute?.('aria-disabled') !== 'true');
+            return item;
+        }, 2000);
+        check(currentTask() && only(dialogs()) === d && d.contains?.(control) !== false);
+        control.click();
+        await wait(() => {
+            check(currentTask());
+            const remaining = dialogs();
+            check(remaining.every(item => item === d));
+            return !remaining.length;
+        });
     }
     function confirmCreation(modal, count, visible) {
         // Leave the official history on screen. Reading the list, waiting or

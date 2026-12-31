@@ -20,6 +20,7 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'browser_two_pages', 'browser_price_change', 'browser_price_missing', 'browser_nothing',
     'browser_id_match', 'browser_id_changed', 'browser_id_wrong', 'browser_id_reused',
     'browser_relay_current', 'browser_relay_changed', 'browser_relay_close', 'browser_relay_missing',
+    'browser_relay_icon', 'browser_relay_hidden', 'browser_relay_multi', 'browser_relay_stuck',
     'browser_id_missing', 'browser_id_stale',
 ])
 def test_hll_workbench_export(scenario):
@@ -58,7 +59,16 @@ const old = record(day+' 07:00:00');
 const modal = element('导出记录 导出时间 状态', {querySelectorAll(sel) {
     if(sel==='th' && identified && scenario!=='browser_id_missing')return ['导出时间','状态','任务编号'].map(v=>element(v));
     if(sel==='tbody tr.ant-table-row') return [...fresh,old];
-    if(sel==='button[aria-label="Close"]' && scenario!=='browser_relay_close') return [button('',()=>{open=false;})];
+    if(sel==='button[aria-label="Close"]') {
+        if(['browser_relay_close','browser_relay_icon'].includes(scenario))return [];
+        return [button('',()=>{
+            if(scenario==='browser_relay_stuck')return;
+            if(scenario==='browser_relay_hidden')modal.checkVisibility=()=>false;
+            else open=false;
+        })];
+    }
+    if(sel.includes('.ant-modal-close') && ['browser_relay_icon','browser_relay_multi'].includes(scenario))
+        return [button('',()=>{open=false;})];
     return [];
 }});
 let refreshed=false;
@@ -86,7 +96,7 @@ const document = {
     querySelectorAll(sel) {
         if(sel==='button') return [
             button('重置',()=>{}),button('查询',()=>{if(refreshed && scenario==='browser_relay_changed')ids[0]='1000000000000000000';page=1;refreshed=true;}),
-            button('导出记录',()=>{open=true;inspected=true;}),
+            button('导出记录',()=>{modal.checkVisibility=()=>true;open=true;inspected=true;}),
             button('导出',()=>{
                 counters.exports++;
                 if(scenario==='unexpected_error') throw Error('private-platform-address');
@@ -95,7 +105,7 @@ const document = {
                 if(scenario==='ambiguous') fresh.push(record(date));
             }),
             ...(scenario==='timeout'||(browser && !counters.exports && scenario!=='browser_id_stale')?[]:
-              [Object.assign(button('查看导出记录',()=>{open=true;}),{closest:()=>identified?notice:null})])
+              [Object.assign(button('查看导出记录',()=>{modal.checkVisibility=()=>true;open=true;}),{closest:()=>identified?notice:null})])
         ];
         if(sel==='[role=dialog]') return open?[modal]:[];
         if(sel==='[role=tab][aria-selected=true]') return [element('同城货运')];
@@ -158,7 +168,8 @@ setImmediate(async()=>{
         const accepted=review();
         assert.equal(review(),false,'old approval cannot be reused');
         await new Promise(resolve=>setImmediate(resolve));
-        if(scenario==='browser_relay_close'){
+        if(['browser_relay_close','browser_relay_multi','browser_relay_stuck'].includes(scenario)){
+            assert.equal(open,true);
             assert.ok(task.error);assert.equal(task.syncStep,'history_close');
             assert.equal(counters.exports,0);assert.equal(counters.downloads,0);return;
         }
