@@ -120,6 +120,8 @@ def test_scan_submit_runtime(mode, scenario):
     source = (ROOT / "app/templates/mobile_scan.html").read_text(encoding="utf-8")
     bindings = source[source.index("    var mode = shell.dataset.mode"):source.index("    function newRequestId")]
     lookup = source[source.index("    function lookupMaterial()"):source.index("    function stopBarcodeScanner()")]
+    render = (source[source.index("    function formatQty("):source.index("    function rememberScanWarehouse(")]
+              + source[source.index("    function renderMaterial("):source.index("    function renderMatches(")])
     listener = source[source.index("    scanForm.addEventListener('submit'"):source.index("    var cameraBtn =")]
     script = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
@@ -135,12 +137,15 @@ if(p.mode==='check'){fields.scanAreaInput={value:'A1'};fields.scanReasonInput={v
 const material={code:'AUD-M001'};
 const ctx={shell:{dataset:{mode:p.mode,canWrite:query?'0':'1'}},document:{getElementById:id=>fields[id]??null,querySelector:()=>({content:'fixture-csrf'})},
  Promise,Headers,FormData:class{},confirm:()=>false,setTimeout(){},location:{href:'original'},checkOrderSelect:{value:'9'},checkOrderTip:null,
- lookupMaterial:()=>Promise.resolve(material),newRequestId:()=>{if(fail==='prepare')throw new Error('prepare failed');return 'req-1';},
+ lookupMaterial:()=>{ctx.renderMaterial(material);return Promise.resolve(material);},newRequestId:()=>{if(fail==='prepare')throw new Error('prepare failed');return 'req-1';},
  setStatus:(msg)=>messages.push(msg),csrfHeaders:x=>x,sessionExpiredError:()=>null,
  fetch:(url,options)=>{requests.push({url,method:options.method,data:options.body?JSON.parse(options.body):null});return fail==='network'?Promise.reject(new Error('offline')):Promise.resolve({ok:!['http','html','expired401','expired419'].includes(fail),status:fail==='http'?400:fail==='html'?503:fail==='expired401'?401:fail==='expired419'?419:200,json:()=>fail==='html'?Promise.reject(SyntaxError('HTML')):Promise.resolve({status:['http','business'].includes(fail)?'error':'success',msg:['http','business'].includes(fail)?'fixture failure':'ok',data:query?material:{material}})});},
- renderMaterial:()=>{},addHistory:(...entry)=>history.push(entry),resetForNextScan:()=>{},refreshCheckProgress:()=>{},
+ addHistory:(...entry)=>history.push(entry),resetForNextScan:()=>{},refreshCheckProgress:()=>{},
  renderBatchQueue:()=>{queueRenders++;}};
+for(const id of ['materialCode','materialName','materialSpec','materialStock','materialUnit',
+                'materialCategory','materialSupplier','materialPrice','locationList']) fields[id]={};
 ctx.window=ctx;vm.createContext(ctx);vm.runInContext(p.api,ctx);vm.runInContext(p.bindings,ctx);
+vm.runInContext(p.render,ctx);
 if(query)vm.runInContext(p.lookup,ctx);
 vm.runInContext(p.listener,ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
@@ -180,7 +185,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
 })().catch(e=>{process.stderr.write(e.stack);process.exitCode=1;});
 '''
     # Large fixtures exceed CreateProcess's argument limit on Windows.
-    payload = dict(mode=mode, scenario=scenario, bindings=bindings, lookup=lookup,
+    payload = dict(mode=mode, scenario=scenario, bindings=bindings, lookup=lookup, render=render,
                    listener=listener, api=(ROOT / "app/static/js/api.js").read_text(encoding="utf-8"))
     result = subprocess.run([node, "-e", script], input=json.dumps(payload), capture_output=True,
                             text=True, encoding="utf-8", timeout=20)
