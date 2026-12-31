@@ -52,6 +52,23 @@ def test_shared_css_preserves_pre_refactor_rules_exactly():
     transition = normalized('transition: background-color var(--wms-row-hover-duration, 0.1s) !important;')
     assert css.count(transition) == 1
     css = css.replace(transition, normalized('transition: background-color 0.1s !important;'))
+    # Check both scoped overrides and the original defaults before comparing the full snapshot.
+    sizing = normalized("""
+        width: var(--wms-material-table-width, 100%) !important;
+        table-layout: var(--wms-material-table-layout, auto) !important;
+    """)
+    assert css.count(sizing) == 1
+    sheet = normalized((ROOT / 'app/static/css/document-sheet.css').read_text(encoding='utf-8'))
+    selector = normalized('#wmsDocumentBody table[data-sheet-lines][data-sheet-columns="in_order:其他入库"]')
+    assert sheet.count(selector + '{') == 1
+    rule = sheet.split(selector + '{', 1)[1].split('}', 1)[0]
+    for prop, value in [('width', '1px'), ('layout', 'fixed')]:
+        name = '--wms-material-table-' + prop
+        assert sheet.count(name + ':') == 1
+        assert name + ':' + value + ';' in rule
+    assert 'table-layout:var(--wms-material-table-layout);' in rule
+    assert 'width:var(--wms-material-table-width);' in rule
+    css = css.replace(sizing, normalized('width: 100% !important; table-layout: auto !important;'))
     assert hashlib.sha256(normalized(css).encode()).hexdigest() == 'd7b2b0d78d0be4d49fdb3cffbcfc2836c317314612eae6b251781feb96f160f2'
     assert 'spin-button' not in css
 
