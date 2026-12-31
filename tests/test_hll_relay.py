@@ -226,6 +226,33 @@ def test_relay_connection_states(relay, monkeypatch):
     assert view()['state'] == 'online'
 
 
+@pytest.mark.parametrize('outcome', ['history_close', 'empty', 'history', 'unknown'])
+def test_terminal_result_frees_agent_before_owner_polls(relay, outcome):
+    send, _, _ = relay
+    old = _begin(send)
+    if outcome == 'empty':
+        result = send('empty', **old)
+    elif outcome == 'history':
+        result = _stage(send, old, 'authorize', **dict(CHECK, prior='1'))
+    else:
+        if outcome == 'unknown':
+            assert _stage(send, old, 'authorize', **CHECK).json['data']['state'] == 'export'
+        result = send('stop', reason='history_close', **old)
+    assert result.json['data']['state'] == outcome
+    view = send('inspect', 'warehouse').json['data']
+    assert view['state'] == 'online' and not view['phase'] and not view['start']
+    if outcome != 'unknown':
+        assert view['last_result'] == outcome
+    assert send('status', 'warehouse', **old).status_code == 403
+    new = _begin(send)
+    assert send('status', 'sales', **old).json['data']['state'] == outcome
+    assert send('status', 'sales', **old).status_code == 409
+    assert send('cancel', 'sales', **old).status_code == 409
+    assert send('status', 'sales', **new).json['data']['state'] == 'reading'
+    if outcome == 'unknown':
+        assert _stage(send, new, 'authorize', **CHECK).json['data']['state'] == 'history'
+
+
 def test_relay_loss_and_restart(relay, monkeypatch):
     import services.hll_relay as module
     send, users, _ = relay

@@ -128,6 +128,17 @@ def relay_step(form, finish):
         if job and (now - job['started'] > 600 or now - job['seen'] > 75 or not online):
             state['last'] = (datetime.now(), 'unknown' if 'batch' in job else 'timeout')
             state['task'] = job = None
+        # A closed or suspended initiating tab must not hold the single relay.
+        # Keep only the result, never the upload, order list or export approval.
+        receipts = state.setdefault('receipts', {})
+        for key in [k for k, v in receipts.items() if now - v['at'] >= 75]:
+            del receipts[key]
+        if action == 'status' and form.job in receipts:
+            receipt = receipts[form.job]
+            if (receipt['user'], receipt['version']) != (current_user.id, current_user.session_version):
+                abort(403)
+            del receipts[form.job]
+            return receipt['result']
         if action == 'inspect':
             return _connection(state, job, online, now)
         if action == 'release':
@@ -182,10 +193,7 @@ def relay_step(form, finish):
             job['seen'] = now
             if 'ack' in job:
                 job['ack'] = True
-            if phase not in ('queued', 'reading', 'export', 'download', 'ready'):
-                state['last'] = (datetime.now(), phase)
-                state['task'] = None
-            return dict(state=phase, **job.get('summary', {}))
+            return dict(state=phase)
         if action == 'cancel':
             state['last'] = (datetime.now(), 'unknown' if 'batch' in job else 'cancelled')
             state['task'] = None
@@ -222,4 +230,11 @@ def relay_step(form, finish):
             job['state'] = form.reason if phase == 'reading' else 'unknown'
         else:
             abort(409)
+        if job['state'] not in ('reading', 'export', 'download', 'ready'):
+            if len(receipts) >= 64:
+                del receipts[next(iter(receipts))]
+            receipts[job['id']] = dict(at=now, user=job['user'], version=job['version'],
+                                       result=dict(state=job['state'], **job.get('summary', {})))
+            state['last'] = (datetime.now(), job['state'])
+            state['task'] = None
         return dict(state=job['state'])

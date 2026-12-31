@@ -1639,6 +1639,7 @@
 | BUG-2026-12-30-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-001 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-002 | bugs | entries-2026-12.md |
+| BUG-2026-12-31-003 | bugs | entries-2026-12.md |
 | BUG-2026-12-30-501 | bugs | entries-2026-12.md |
 | BUG-2026-12-30-502 | bugs | entries-2026-12.md |
 | BUG-2026-12-30-503 | bugs | entries-2026-12.md |
