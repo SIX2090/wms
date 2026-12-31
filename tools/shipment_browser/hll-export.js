@@ -48,7 +48,8 @@
     // The portal can retain the modal in the DOM after the exit animation.
     const shown = e => e.checkVisibility?.({checkVisibilityCSS:true, visibilityProperty:true}) !== false;
     const dialogs = () => all('[role=dialog]').filter(shown);
-    const dialog = () => dialogs().find(e => text(e).includes('导出记录'));
+    const dialog = () => dialogs().find(e => text(e).includes('导出记录') &&
+        text(e).includes('导出时间') && text(e).includes('状态'));
     const warning = () => all('.ant-message-error,.ant-message-warning,.ant-alert-error,.ant-alert-warning,' +
         '.ant-notification-notice-error,.ant-notification-notice-warning,' +
         '.ant-notification-notice-icon-error,.ant-notification-notice-icon-warning').length > 0;
@@ -334,7 +335,15 @@
             return item;
         }, 2000);
         check(currentTask() && only(dialogs()) === d && d.contains?.(control) !== false);
-        control.click();
+        const icons = all('svg', control).filter(shown);
+        if (icons.length) {
+            const icon = only(icons);
+            check(control.contains?.(icon) !== false &&
+                (!icon.closest || icon.closest('button,[role="button"]') === control));
+            icon.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, composed:true}));
+        } else {
+            control.click();
+        }
         await wait(() => {
             check(currentTask());
             const remaining = dialogs();
@@ -483,7 +492,12 @@
                     '无法确认导出任务归属，请人工核对。', 'owner_unknown');
                 task.time = record.time;
                 if (record.state === '已完成' && button('下载', record.row)) {
-                    if (browserSync) task.ownerVerified = Boolean(receipt);
+                    // When the portal has no task-ID column, relay mode only trusts a single
+                    // fresh row created from an empty history; WMS still verifies every order
+                    // number, date, scope and exact paid amount before saving.
+                    const solo = Boolean(relay && !receipt && !prior.length &&
+                        historyRows.length === 1 && fresh.length === 1 && !record.id);
+                    if (browserSync) task.ownerVerified = Boolean(receipt || solo);
                     task.expected = ids.join(',');
                     task.message = '等待人工验证导出归属';
                     task.code = 'owner_unknown';
@@ -492,7 +506,7 @@
                         if (used || !currentTask() || dialog() !== modal || !ready()) return false;
                         used = true;
                         const now = records(modal);
-                        if (!sameId(now)) return false;
+                        if (!sameId(now) || (solo && now.length !== 1)) return false;
                         const freshNow = now.filter(r => !before.has(r.time));
                         if (freshNow.length !== 1 || freshNow[0].time !== task.time ||
                             freshNow[0].row !== record.row || freshNow[0].state !== '已完成' ||
@@ -502,7 +516,7 @@
                         if (browserSync) task.verifyDownload = () => {
                             if (!currentTask() || !ready() || dialog() !== modal || !unchanged()) return false;
                             const currentRows = records(modal);
-                            if (!sameId(currentRows)) return false;
+                            if (!sameId(currentRows) || (solo && currentRows.length !== 1)) return false;
                             const latest = currentRows.filter(r => !before.has(r.time));
                             return latest.length === 1 && latest[0].row === record.row &&
                                 latest[0].time === task.time && latest[0].state === '已完成';

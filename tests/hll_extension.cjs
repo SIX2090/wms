@@ -112,7 +112,43 @@ async function wmsPage(){
     assert.equal(received[0].detail.completed,'123:20');
     panel.isConnected=false;await click();assert.equal(opens,3);
 }
+async function openExcelBridge(){
+    const listeners = {}, fetched = [], opened = [];
+    const origOpen = url => { opened.push(url); return 'orig'; };
+    const win = {
+        open: origOpen,
+        addEventListener(name, fn){ listeners[name] = fn; }
+    };
+    vm.runInNewContext(src('open-excel.js'), {
+        window: win,
+        location: {href: site},
+        setTimeout: () => {},
+        fetch: async (url, opts) => { fetched.push({url, opts}); }
+    });
+    const good = 'https://oimg.huolala.cn/excel/20261231/abc_123.xlsx';
+    const bad = 'https://example.invalid/excel/20261231/abc.xlsx';
+    // 窗口外不拦截
+    assert.equal(win.open(good), 'orig');
+    assert.equal(opened.length, 1); assert.equal(fetched.length, 0);
+    // 窗口内非官方 URL 放行
+    listeners['wms-hll-dl-start']();
+    assert.equal(win.open(bad), 'orig');
+    assert.equal(opened.length, 2); assert.equal(fetched.length, 0);
+    // 窗口内官方 Excel URL 转为无 Cookie GET 并立刻恢复 window.open
+    assert.equal(win.open(good), null);
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].url, good);
+    assert.equal(fetched[0].opts.credentials, 'omit');
+    assert.equal(fetched[0].opts.mode, 'no-cors');
+    assert.equal(win.open, origOpen);
+    // wms-hll-dl-end 兜底恢复
+    listeners['wms-hll-dl-start']();
+    assert.notEqual(win.open, origOpen);
+    listeners['wms-hll-dl-end']();
+    assert.equal(win.open, origOpen);
+}
 (async()=>{
     await wmsPage();
+    await openExcelBridge();
     for (const mode of ['disconnect','replay','wrong-url','success','relay']) await flow(mode);
 })().catch(error=>{process.stderr.write(String(error.stack));process.exit(1)});

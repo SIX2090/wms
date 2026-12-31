@@ -21,6 +21,8 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'browser_id_match', 'browser_id_changed', 'browser_id_wrong', 'browser_id_reused',
     'browser_relay_current', 'browser_relay_changed', 'browser_relay_close', 'browser_relay_missing',
     'browser_relay_icon', 'browser_relay_hidden', 'browser_relay_multi', 'browser_relay_stuck',
+    'browser_relay_svg_close', 'browser_relay_svg_bubble', 'browser_relay_svg_multi',
+    'browser_relay_solo_owner', 'browser_relay_prior_owner', 'browser_relay_export_notice',
     'browser_id_missing', 'browser_id_stale',
 ])
 def test_hll_workbench_export(scenario):
@@ -36,8 +38,8 @@ const relay = scenario.startsWith('browser_relay_');
 const identified = scenario.startsWith('browser_id_');
 const notice = {innerText:'导出任务编号：job-12345678'};
 const ids = ['1234567890000000001','1234567890000000002'];
-const counters = {exports:0, downloads:0};
-let page=1, open=false, now=Date.parse(day+'T08:00:00+08:00'), fresh=[];
+const counters = {exports:0, downloads:0, svgHits:0, btnHits:0};
+let page=1, open=false, exportNotice=false, now=Date.parse(day+'T08:00:00+08:00'), fresh=[];
 let inspected=false;
 const drift=part=>inspected && scenario==='pre_export_'+part ||
     counters.exports>0 && scenario==='pre_download_'+part;
@@ -56,11 +58,33 @@ function record(time, status='已完成') {
     return result;
 }
 const old = record(day+' 07:00:00');
-const modal = element('导出记录 导出时间 状态', {querySelectorAll(sel) {
+const noticeModal = element('数据处理中... 稍后请在【导出记录】中下载。 查看导出记录 我知道了');
+const modal = element('导出记录 导出时间 状态 暂无数据', {querySelectorAll(sel) {
     if(sel==='th' && identified && scenario!=='browser_id_missing')return ['导出时间','状态','任务编号'].map(v=>element(v));
-    if(sel==='tbody tr.ant-table-row') return [...fresh,old];
+    if(sel==='tbody tr.ant-table-row') return ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario) ? [...fresh] : [...fresh,old];
     if(sel==='button[aria-label="Close"]') {
         if(['browser_relay_close','browser_relay_icon'].includes(scenario))return [];
+        if(['browser_relay_svg_close','browser_relay_svg_bubble','browser_relay_svg_multi'].includes(scenario)) {
+            let btn;
+            const makeSvg = () => element('', {
+                closest: q => q.includes('button') ? btn : null,
+                dispatchEvent(ev) {
+                    assert.equal(ev.type, 'click');
+                    assert.equal(ev.bubbles, true);
+                    counters.svgHits++;
+                    if(scenario==='browser_relay_svg_close') open=false;
+                    if(scenario==='browser_relay_svg_bubble') btn.click();
+                    return true;
+                }
+            });
+            const svgs = scenario==='browser_relay_svg_multi' ? [makeSvg(), makeSvg()] : [makeSvg()];
+            btn = element('', {
+                click(){ counters.btnHits++; if(scenario==='browser_relay_svg_bubble') open=false; },
+                contains: node => svgs.includes(node),
+                querySelectorAll: q => q==='svg' ? svgs : []
+            });
+            return [btn];
+        }
         return [button('',()=>{
             if(scenario==='browser_relay_stuck')return;
             if(scenario==='browser_relay_hidden')modal.checkVisibility=()=>false;
@@ -100,14 +124,21 @@ const document = {
             button('导出',()=>{
                 counters.exports++;
                 if(scenario==='unexpected_error') throw Error('private-platform-address');
+                if(scenario==='browser_relay_export_notice') exportNotice=true;
                 const date=new Date(now+8*3600000).toISOString().slice(0,19).replace('T',' ');
                 fresh=[record(date,scenario==='failed'?'导出失败':'已完成')];
                 if(scenario==='ambiguous') fresh.push(record(date));
             }),
             ...(scenario==='timeout'||(browser && !counters.exports && scenario!=='browser_id_stale')?[]:
-              [Object.assign(button('查看导出记录',()=>{modal.checkVisibility=()=>true;open=true;}),{closest:()=>identified?notice:null})])
+              [Object.assign(button('查看导出记录',()=>{
+                  if(scenario==='browser_relay_export_notice') {
+                      queueMicrotask(()=>{exportNotice=false;modal.checkVisibility=()=>true;open=true;});
+                  } else {
+                      modal.checkVisibility=()=>true;open=true;
+                  }
+              }),{closest:()=>identified?notice:null})])
         ];
-        if(sel==='[role=dialog]') return open?[modal]:[];
+        if(sel==='[role=dialog]') return [...(exportNotice?[noticeModal]:[]), ...(open?[modal]:[])];
         if(sel==='[role=tab][aria-selected=true]') return [element('同城货运')];
         if(sel==='.ant-picker-content'||sel.startsWith('td.ant-picker-cell-in-view')) return [element()];
         if(sel==='table') return [table];
@@ -125,7 +156,8 @@ const document = {
 const listeners={};
 const window={addEventListener:(name,fn)=>{listeners[name]=fn;}}, context={window,document,
     location:{href:'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list'},
-    Date:class extends Date {static now(){return now;}}, MouseEvent:class {},
+    Date:class extends Date {static now(){return now;}},
+    MouseEvent:class {constructor(type,init={}){this.type=type;Object.assign(this,init);}},
     setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);}
 };
 const run=vm.runInNewContext(code,context);
@@ -155,7 +187,7 @@ setImmediate(async()=>{
     }
     if (task.readyCount) {
         assert.equal(task.readyCount,'2');
-        assert.equal(task.historyCount,'1');
+        assert.equal(task.historyCount, ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario) ? '0' : '1');
         assert.equal(open,true);
         if(scenario==='query_only')return;
         if(scenario==='approval_replaced') window.wmsHllTask={};
@@ -168,10 +200,15 @@ setImmediate(async()=>{
         const accepted=review();
         assert.equal(review(),false,'old approval cannot be reused');
         await new Promise(resolve=>setImmediate(resolve));
-        if(['browser_relay_close','browser_relay_multi','browser_relay_stuck'].includes(scenario)){
+        if(['browser_relay_close','browser_relay_multi','browser_relay_stuck','browser_relay_svg_multi'].includes(scenario)){
             assert.equal(open,true);
             assert.ok(task.error);assert.equal(task.syncStep,'history_close');
+            if(scenario==='browser_relay_svg_multi') { assert.equal(counters.svgHits,0); assert.equal(counters.btnHits,0); }
             assert.equal(counters.exports,0);assert.equal(counters.downloads,0);return;
+        }
+        if(['browser_relay_svg_close','browser_relay_svg_bubble'].includes(scenario)) {
+            assert.equal(counters.svgHits, 2);
+            if(scenario==='browser_relay_svg_close') assert.equal(counters.btnHits, 0);
         }
         if(scenario==='browser_price_change'){
             assert.match(task.error,/实付金额/);
@@ -228,8 +265,8 @@ setImmediate(async()=>{
         return;
     }
     assert.equal(task.expected,ids.join(','));
-    if(identified)assert.equal(task.ownerVerified,true);
-    if(scenario==='browser_two_pages')assert.equal(task.ownerVerified,false);
+    if(identified || ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario))assert.equal(task.ownerVerified,true);
+    if(scenario==='browser_two_pages' || scenario==='browser_relay_prior_owner')assert.equal(task.ownerVerified,false);
     if(scenario==='browser_id_changed'){
         fresh[0].cells[2].innerText='job-12345679';
         assert.equal(task.download(),false);
@@ -259,6 +296,11 @@ setImmediate(async()=>{
     if(browser) {
         assert.equal(task.completed,ids[0]+':999');
         assert.equal(task.verifyDownload(),true);
+        if(scenario==='browser_relay_solo_owner') {
+            fresh.push(record(day+' 07:00:00'));
+            assert.equal(task.verifyDownload(),false);
+            fresh.pop();
+        }
         fresh=[record(fresh[0].cells[0].innerText)];
         assert.equal(task.verifyDownload(),false);
     }

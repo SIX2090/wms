@@ -125,7 +125,10 @@
                     if (!task.createExport()) return stop();
                     show('正在等待本次任务完成，请勿重复点击官网导出。');
                 } else if (msg.type === 'download' && attempted) {
-                    if (!task.download()) stop();
+                    window.dispatchEvent(new Event('wms-hll-dl-start'));
+                    let ok = false;
+                    try { ok = task.download(); } finally { window.dispatchEvent(new Event('wms-hll-dl-end')); }
+                    if (!ok) stop();
                 } else if (['verify','final'].includes(msg.type)) {
                     if (!task.verifyDownload()) return stop();
                     port.postMessage({type:msg.type === 'verify' ? 'return' : 'final'});

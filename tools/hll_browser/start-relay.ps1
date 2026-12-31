@@ -10,7 +10,7 @@ if (!$edge) { throw 'Microsoft Edge was not found.' }
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $major = (Get-Item -LiteralPath $edge).VersionInfo.ProductMajorPart
 if ($major -lt [int]$manifest.minimum_chrome_version) { throw 'Update Edge on the relay computer.' }
-foreach ($name in @('worker.js','orders.js','portal.js','wms.js')) {
+foreach ($name in @('worker.js','orders.js','portal.js','open-excel.js','wms.js')) {
     if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) {
         throw "Incomplete extension bundle: $name"
     }

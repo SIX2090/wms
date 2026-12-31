@@ -16,6 +16,11 @@
         {
             "matches": ["https://bfe-epc-web-v.huolala.cn/*"],
             "js": ["orders.js", "portal.js"]
+        },
+        {
+            "matches": ["https://bfe-epc-web-v.huolala.cn/*"],
+            "world": "MAIN",
+            "js": ["open-excel.js"]
         }
     ]
 }
