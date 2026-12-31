@@ -348,6 +348,17 @@ function run() {
             }
             return {...f, controller, widen, width: k => th(k).style.width};
         }
+        if (inbound) {
+            const blank = ['107','warehouse'];
+            const createOther = page(false, true, blank, '其他入库');
+            const readOther = page(true, true, blank, '其他入库');
+            for (const field of keys) {
+                assert.match(createOther.width(field), /^\d+px$/);
+                assert.equal(createOther.width(field), readOther.width(field));
+            }
+            readOther.widen(21);
+            assert.equal(page(false, true, blank, '其他入库').width('material_code'), '149px');
+        }
         const view = page(true);
         assert.deepEqual(view.order(), [...keys].reverse());
         assert.equal(view.width('material_code'), '155px');
