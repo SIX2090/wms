@@ -15,12 +15,12 @@ from models import HllImport, HllWaybill, User
 from services.hll_import import LIMIT
 
 _LOCK = Lock()
-_AGENT = {'poll', 'claim', 'authorize', 'download', 'file', 'stop', 'empty'}
+_AGENT = {'release', 'poll', 'claim', 'compare', 'authorize', 'download', 'file', 'stop', 'empty'}
 
 
 class RelayForm(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    action: Literal['start', 'status', 'cancel', 'finish', 'poll', 'claim', 'authorize',
+    action: Literal['inspect', 'release', 'start', 'status', 'cancel', 'finish', 'poll', 'claim', 'compare', 'authorize',
                     'download', 'file', 'stop', 'empty']
     profile: str = Field(max_length=64)
     scope: str = Field(max_length=32)
@@ -31,7 +31,8 @@ class RelayForm(BaseModel):
     expected: str = Field('', max_length=200000)
     completed: str = Field('', max_length=350000)
     prior: int | None = Field(None, ge=0)
-    reason: Literal['unknown', 'login', 'query', 'owner', 'failed'] = 'unknown'
+    reason: Literal['unknown', 'login', 'company', 'query', 'owner', 'failed',
+                    'verify_orders', 'history_open', 'history_read', 'history_close', 'history_changed'] = 'unknown'
 
 
 def _authorize(job, form):
@@ -44,7 +45,10 @@ def _authorize(job, form):
     if len(paid) != len(pairs) or not paid.keys() <= set(ids):
         abort(400)
     # Serialize with manual imports and other processes before granting a single click.
-    db.session.execute(db.update(HllImport).where(db.false()).values(scope=form.scope))
+    if form.action == 'authorize':
+        if 'compared' in job and job['compared'] != (form.expected, form.completed):
+            return 'conflict'
+        db.session.execute(db.update(HllImport).where(db.false()).values(scope=form.scope))
     bills = {}
     numbers = list(paid)
     for i in range(0, len(numbers), 400):
@@ -57,6 +61,9 @@ def _authorize(job, form):
     if len(bills) == len(paid):
         job['summary'] = dict(skipped=len(paid), paid_cents=sum(paid.values()))
         return 'current'
+    if form.action == 'compare':
+        job['compared'] = (form.expected, form.completed)
+        return 'missing'
     start, end = str(job['start']), str(job['end'])
     stats = HllImport.stats
     if form.prior != 0 or HllImport.query.filter_by(scope=form.scope, source='浏览器同步').filter(
@@ -74,6 +81,29 @@ def _authorize(job, form):
     return 'export'
 
 
+def _connection(state, job, online, now):
+    # Never expose agent/job tokens, account names or file contents to observers.
+    stamp = '%Y-%m-%d %H:%M:%S'
+    outcome = HllImport.stats['outcome'].as_string()
+    history = HllImport.query.filter_by(scope=state['scope'], source='浏览器同步')
+    latest = history.with_entities(HllImport.created, outcome).order_by(HllImport.id.desc()).first()
+    success = history.filter(outcome == '同步成功').with_entities(
+        HllImport.created).order_by(HllImport.id.desc()).first()
+    last = state.get('last')
+    result = latest[1] if latest else ''
+    if last and (not latest or last[0] > latest[0]):
+        result = last[1]
+    status = 'offline'
+    if online:
+        status = 'busy' if job else 'online'
+    elif state['agent'] and now - state['seen'] < 150:
+        status = 'reconnecting'
+    return dict(state=status, last_seen=state.get('last_seen', ''),
+                last_result=result, last_success=success[0].strftime(stamp) if success else '',
+                phase=job['state'] if job else '', start=str(job['start']) if job else '',
+                end=str(job['end']) if job else '')
+
+
 def relay_step(form, finish):
     action = form.action
     if action in _AGENT and (current_user.role != 'admin' or not form.agent
@@ -87,14 +117,34 @@ def relay_step(form, finish):
         if not state or state['scope'] != form.scope:
             state = current_app.extensions['hll_relay'] = dict(scope=form.scope, seen=0, agent='', task=None)
         job = state['task']
-        if job and (now - job['started'] > 600 or now - job['seen'] > 75):
-            state['task'] = job = None
         online = state['agent'] and now - state['seen'] < 75
+        if online and action in ('inspect', 'start'):
+            operator_id, version = state['operator']
+            operator = db.session.get(User, operator_id)
+            if (not operator or operator.status != 'normal' or operator.role != 'admin'
+                    or operator.session_version != version):
+                online = False
+                state['agent'] = ''
+        if job and (now - job['started'] > 600 or now - job['seen'] > 75 or not online):
+            state['last'] = (datetime.now(), 'unknown' if 'batch' in job else 'timeout')
+            state['task'] = job = None
+        if action == 'inspect':
+            return _connection(state, job, online, now)
+        if action == 'release':
+            if state['agent'] != form.agent:
+                abort(409)
+            if state['operator'] != (current_user.id, current_user.session_version):
+                abort(403)
+            if job:
+                state['last'] = (datetime.now(), 'unknown' if 'batch' in job else 'cancelled')
+            state.update(agent='', task=None)
+            return dict(state='offline')
         if action in ('poll', 'claim'):
             if (online or job) and state['agent'] != form.agent:
                 abort(409)
             if (online or job) and state['operator'] != (current_user.id, current_user.session_version):
                 abort(403)
+            state['last_seen'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             state.update(agent=form.agent, seen=now, operator=(current_user.id, current_user.session_version))
             if action == 'claim' and job and job['state'] == 'queued':
                 job['state'] = 'reading'
@@ -103,8 +153,10 @@ def relay_step(form, finish):
         if action == 'start':
             if not form.start or not form.end or not form.start <= form.end <= date.today():
                 abort(400)
-            if not online or job:
-                raise ValueError('同步电脑未连接或正在同步，请检查连接和同步记录。')
+            if not online:
+                raise ValueError('同步服务器离线，请检查接单连接。本次未提交。')
+            if job:
+                raise ValueError('服务器正在同步，请等待当前任务结束。本次未提交。')
             state['task'] = job = dict(id=token_hex(16), user=current_user.id, version=current_user.session_version,
                                        state='queued',
                                        started=now, seen=now, start=form.start, end=form.end)
@@ -115,9 +167,10 @@ def relay_step(form, finish):
             if (state['agent'] != form.agent or state['operator'] != (current_user.id, current_user.session_version)):
                 abort(403)
             state['seen'] = now
+            state['last_seen'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         elif current_user.id != job['user'] or current_user.session_version != job['version']:
             abort(403)
-        if action in ('authorize', 'download', 'file', 'finish'):
+        if action in ('compare', 'authorize', 'download', 'file', 'finish'):
             user = db.session.get(User, job['user'])
             actor = db.session.get(User, state['operator'][0])
             if (not user or user.session_version != job['version'] or user.status != 'normal'
@@ -130,19 +183,26 @@ def relay_step(form, finish):
             if 'ack' in job:
                 job['ack'] = True
             if phase not in ('queued', 'reading', 'export', 'download', 'ready'):
+                state['last'] = (datetime.now(), phase)
                 state['task'] = None
             return dict(state=phase, **job.get('summary', {}))
         if action == 'cancel':
+            state['last'] = (datetime.now(), 'unknown' if 'batch' in job else 'cancelled')
             state['task'] = None
             return dict(state='cancelled')
+        if action == 'compare' and ('compared' in job or form.prior is not None):
+            abort(409)
         # The initiating page must still be polling under the same account after
         # the agent asks for each irreversible step. Never retry an authorized click.
-        if (action, phase) in (('authorize', 'reading'), ('download', 'export')):
+        if (action, phase) in (('compare', 'reading'), ('authorize', 'reading'), ('download', 'export')):
             if not job.setdefault('ack', False) or now - job['seen'] > 10:
                 return dict(state='waiting')
             del job['ack']
-        if action == 'authorize' and phase == 'reading':
-            job['state'] = _authorize(job, form)
+        if action in ('compare', 'authorize') and phase == 'reading':
+            outcome = _authorize(job, form)
+            if outcome == 'missing':
+                return dict(state=outcome)
+            job['state'] = outcome
         elif action == 'download' and phase == 'export':
             job['state'] = 'download'
         elif action == 'file' and phase == 'download':

@@ -1,5 +1,5 @@
 // Run on the official order-list page only. No storage, credentials or private API calls.
-(function startExport(scope, start, end, queryOnly, companyVerified, browserSync) {
+(function startExport(scope, start, end, queryOnly, companyVerified, browserSync, relay) {
     'use strict';
     if (window.wmsHllTask || location.href !== 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list') return false;
     const task = window.wmsHllTask = {message:'正在查询订单', code:'query_failed'};
@@ -9,7 +9,13 @@
     }
     const orderPage = location.href;
     let leftPage = false;
-    window.addEventListener('hashchange', () => { leftPage = true; }, {once:true});
+    function leave() { leftPage = true; }
+    window.addEventListener('hashchange', leave, {once:true});
+    if (relay) task.dispose = () => {
+        observer?.disconnect();
+        window.removeEventListener('hashchange', leave);
+        leave();
+    };
     const currentTask = () => !leftPage && location.href === orderPage && window.wmsHllTask === task;
     // Only our own fixed messages may leave the portal. A browser exception
     // can contain a private download address or a fragment of the page.
@@ -300,13 +306,16 @@
         return matches[0][1];
     }
     async function history() {
+        if (relay) task.syncStep = 'history_open';
         button('导出记录').click();
         const d = await wait(dialog);
+        if (relay) task.syncStep = 'history_read';
         await delay(850);
         await wait(ready);
         return d;
     }
     async function close(d) {
+        if (relay) task.syncStep = 'history_close';
         only(all('button[aria-label="Close"]', d)).click();
         await wait(() => !dialog());
     }
@@ -358,8 +367,35 @@
             if (!paid.length) { task.empty = true; return; }
             task.completed = paid.map(([id,,cents]) => id + ':' + cents).join(',');
         }
+        async function verifyOrders() {
+            if (relay) task.syncStep = 'verify_orders';
+            check(currentTask());
+            button('查询').click();
+            await delay(900);
+            const verified = await readList();
+            if (browserSync) check(JSON.stringify(verified.rows) === JSON.stringify(rows),
+                '订单状态或实付金额发生变化，请重新核对。');
+            check(verified.ids.join(',') === ids.join(',') && unchanged());
+        }
+        if (browserSync && relay) {
+            // Compare both full passes before touching export history. A missing
+            // order only allows history inspection, never an export click.
+            await verifyOrders();
+            task.numbers = ids.join(',');
+            await new Promise(resolve => {
+                task.compareReady = true;
+                task.checkHistory = () => {
+                    if (!task.compareReady) return false;
+                    delete task.compareReady;
+                    resolve();
+                    return true;
+                };
+            });
+            check(unchanged());
+        }
         const d = await history();
         const prior = records(d);
+        if (relay) task.syncStep = 'history_changed';
         if (browserSync) {
             task.numbers = ids.join(',');
             task.prior = prior.length;
@@ -371,15 +407,11 @@
         await close(d);
         // The user may have spent time checking the history. Re-read every page
         // before the one permitted click, including pages no longer in view.
-        check(currentTask());
-        button('查询').click();
-        await delay(900);
-        const verified = await readList();
-        if (browserSync) check(JSON.stringify(verified.rows) === JSON.stringify(rows),
-            '订单状态或实付金额发生变化，请重新核对。');
-        check(verified.ids.join(',') === ids.join(',') && unchanged());
+        await verifyOrders();
         const currentHistory = await history();
-        check(snapshot(records(currentHistory)) === snapshot(prior));
+        const refreshed = records(currentHistory);
+        if (relay) task.syncStep = 'history_changed';
+        check(snapshot(refreshed) === snapshot(prior));
         const before = new Set(prior.map(r => r.time));
         await close(currentHistory);
         // Re-reading the list can take minutes. Wait for a fresh WMS check

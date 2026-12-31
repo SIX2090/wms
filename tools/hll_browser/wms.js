@@ -15,7 +15,7 @@
         enable.className = 'btn btn-outline-secondary btn-sm';
         enable.textContent = '启用本机接单';
         el('hllDrop').before(enable);
-        const agent = crypto.randomUUID().replaceAll('-', '');
+        let agent, leaseKey;
         const {profile, scope} = panel.dataset;
         const hint = el('hllQueryHint');
         const current = () => panel.isConnected && panel.dataset.profile === profile &&
@@ -29,8 +29,8 @@
                 function end(data) {
                     clearTimeout(timer);
                     panel.removeEventListener('hll-agent-result', listen);
-                    if (data && current()) resolve(data);
-                    else reject(Error());
+                    if (data && !Object.hasOwn(data, 'error') && current()) resolve(data);
+                    else reject(Object.assign(Error(), {status:data?.error}));
                 }
                 function listen(e) {
                     if (e.detail?.seq === seq) end(e.detail.data);
@@ -39,12 +39,30 @@
                 panel.dispatchEvent(new CustomEvent('hll-agent-call', {detail:{seq, action, payload:{agent, ...fields}}}));
             });
         }
+        let failures = 0, generation = 0, polling = false;
+        const preference = async mode => {
+            const result = await chrome.runtime.sendMessage({type:'relayPreference', mode, scope, profile});
+            if (!Number.isInteger(result?.tab) || result.error) throw Error();
+            if (!leaseKey) {
+                // sessionStorage survives refresh but may be cloned into another tab.
+                // Bind the lease to the tab identified by the extension worker.
+                leaseKey = 'hll-agent:' + result.tab + ':' + profile + ':' + scope;
+                const saved = sessionStorage.getItem(leaseKey);
+                agent = result.enabled && /^[a-f0-9]{32}$/.test(saved) ? saved : crypto.randomUUID().replaceAll('-', '');
+                sessionStorage.setItem(leaseKey, agent);
+            }
+            return result.enabled;
+        };
         function disable() {
+            ++generation;
             enabled = false;
             clearTimeout(pollTimer);
             if (active) active.abort();
             enable.textContent = '启用本机接单';
             hint.textContent = '本机接单已停止。请检查管理员登录、连接和同步记录。';
+        }
+        function notify() {
+            panel.dispatchEvent(new CustomEvent('hll-agent-change', {detail:{}}));
         }
         async function run({job, start, end}) {
             const port = chrome.runtime.connect({name:'wms'});
@@ -63,7 +81,7 @@
                 if (closed) return;
                 close();
                 hint.textContent = attempted ? '请核对同步记录，勿重复导出。' : '未创建导出，请查看同步结果。';
-                call('stop', {job, reason}).catch(disable);
+                call('stop', {job, reason}).catch(() => { hint.textContent = '任务中断，请核对同步记录。'; });
             }
             async function permission(action, fields) {
                 for (let n = 0; n < 12 && enabled && !closed; n++) {
@@ -83,20 +101,23 @@
                             close();
                             await call('empty', {job});
                             hint.textContent = '没有需要同步的已完成订单。';
-                        } else stop(attempted ? 'unknown' : 'query');
+                        } else stop(attempted ? 'unknown' : ['login','company','verify_orders','history_open',
+                            'history_read','history_close','history_changed'].includes(msg.reason) ? msg.reason : 'query');
                         return;
                     }
                     if (msg.type === 'check') {
-                        if (msg.step === 'create') {
-                            const info = await permission('authorize', {job, expected:msg.expected,
-                                completed:msg.completed, prior:msg.prior});
-                            if (info.state !== 'export') {
+                        if (msg.step === 'compare' || msg.step === 'create') {
+                            const compare = msg.step === 'compare';
+                            const fields = {job, expected:msg.expected, completed:msg.completed};
+                            if (!compare) fields.prior = msg.prior;
+                            const info = await permission(compare ? 'compare' : 'authorize', fields);
+                            if (info.state !== (compare ? 'missing' : 'export')) {
                                 close();
                                 hint.textContent = info.state === 'current' ? '已完成订单的单号和实付一致，未重复导出。' :
                                     '已有导出记录或订单有差异，请核对，未导出。';
                                 return;
                             }
-                            attempted = true;
+                            attempted = !compare;
                         } else if (msg.step === 'download' && attempted) {
                             if ((await permission('download', {job})).state !== 'download') return stop('unknown');
                         } else if (msg.step !== 'return' || !attempted) return stop('unknown');
@@ -108,32 +129,84 @@
                         await call('file', {job, file:new File([bytes], 'orders.xlsx')});
                         hint.textContent = '已交给发起人页面自动核对入库，请查看同步结果。';
                     } else stop('unknown');
-                } catch { if (closed) disable(); else stop('unknown'); }
+                } catch { if (closed) hint.textContent = '回传中断，请核对同步记录。'; else stop('unknown'); }
             });
             hint.textContent = '已接单，正在核对货拉拉官网，登录失效时请本人验证。';
             port.postMessage({type:'begin', scope, start, end, relay:true});
         }
         async function poll() {
+            if (!enabled || polling || !current()) return;
+            polling = true;
+            clearTimeout(pollTimer);
+            const token = generation;
             try {
+                const approved = await preference('read');
+                if (!enabled || token !== generation) return;
+                if (!approved) return disable();
                 const next = await call(active ? 'poll' : 'claim');
-                if (!enabled) return;
+                if (!enabled || token !== generation) return;
+                if (failures) {
+                    hint.textContent = '已连接，已恢复接单。中断的任务不会自动重试。';
+                    notify();
+                }
+                failures = 0;
                 if (next.job && !active) await run(next);
-                pollTimer = setTimeout(poll, active ? 15000 : 5000);
-            } catch { disable(); }
+            } catch (err) {
+                if (!enabled || token !== generation) return;
+                if (active) active.abort();
+                failures = Math.min(failures + 1, 5);
+                hint.textContent = [401,403,419].includes(err.status) ? '请核对管理员登录、企业及接单权限。' :
+                    err.status === 409 ? '已有接单连接，等待原连接释放。' : '连接中断，正在自动重连。';
+            } finally {
+                polling = false;
+                if (enabled && current()) {
+                    const delay = failures ? Math.min(60000, 5000 * 2 ** (failures - 1)) : active ? 15000 : 5000;
+                    pollTimer = setTimeout(poll, delay);
+                }
+            }
         }
-        enable.onclick = async e => {
-            if (!e.isTrusted) return;
-            if (enabled) return disable();
+        async function start(manual) {
             enable.disabled = true;
             try {
-                await call('poll');
+                const approved = await preference('read');
+                if (!manual && !approved) return;
+                if (manual) {
+                    await call('poll');
+                    try {
+                        if (!await preference('enable')) throw Error();
+                    } catch (err) {
+                        await call('release');
+                        throw err;
+                    }
+                }
                 enabled = true;
                 enable.textContent = '停止本机接单';
-                hint.textContent = '已连接。请保留此页，本企业有权限的用户可以发起同步。';
-                poll();
-            } catch { disable(); }
-            finally { enable.disabled = false; }
+                hint.textContent = manual ? '已连接。请保留此页，本企业有权限的用户可以发起同步。' : '正在恢复接单…';
+                failures = manual ? 0 : 1;
+                notify();
+                await poll();
+            } catch (err) {
+                disable();
+                if (err.status === 409) hint.textContent = '已有接单连接，请勿重复启用。';
+            } finally { enable.disabled = false; }
+        }
+        enable.onclick = async e => {
+            if (!e.isTrusted || enable.disabled) return;
+            if (!enabled) return start(true);
+            enable.disabled = true;
+            disable();
+            try {
+                await preference('stop');
+                leaseKey = null;
+                hint.textContent = '已主动停止，刷新后不会自动接单。';
+            } catch { hint.textContent = '无法保存停止设置，请停用扩展并检查浏览器。'; }
+            try { await call('release'); } catch { hint.textContent += ' 原连接可能仍在等待超时。'; }
+            notify();
+            enable.disabled = false;
         };
+        window.addEventListener('online', poll);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+        start(false);
         return;
     }
     const button = document.createElement('button');

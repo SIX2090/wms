@@ -56,6 +56,49 @@ function arm(j) {
     chrome.webRequest.onBeforeRequest.addListener(observe, {urls:['https://oimg.huolala.cn/excel/*']});
 }
 
+// Store only the local administrator's opt-in, never cookies, files or a job.
+const localPage = 'http://127.0.0.1:8080/sales/shipments/hll';
+function preference(mode, value) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open('wms-relay', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('preferences');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('preferences', mode === 'read' ? 'readonly' : 'readwrite');
+            const store = tx.objectStore('preferences');
+            const request = store.get('enabled');
+            request.onsuccess = () => {
+                if (mode === 'enable') store.put(value, 'enabled');
+                if (mode === 'stop' && request.result === value) store.delete('enabled');
+            };
+            tx.oncomplete = () => resolve(mode === 'enable' ? value : mode === 'stop' ? null : request.result);
+            tx.onabort = () => reject(tx.error);
+            db.close();
+        };
+    });
+}
+
+let localPageSeen = false;
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+    if (msg?.type !== 'relayPreference' || sender.id !== chrome.runtime.id ||
+        sender.tab?.incognito || !Number.isInteger(sender.tab?.id) || !sender.documentId || sender.origin !== new URL(localPage).origin ||
+        sender.url?.split(/[?#]/)[0] !== localPage || !['read','enable','stop'].includes(msg.mode) ||
+        !/^[a-f0-9]{64}$/.test(msg.profile) || !/^\d{1,32}$/.test(msg.scope)) return;
+    localPageSeen = true;
+    const key = msg.profile + ':' + msg.scope;
+    preference(msg.mode, key).then(v => reply({enabled:v === key,tab:sender.tab.id}), () => reply({error:true}));
+    return true;
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+    // The dedicated launcher or a restored tab normally opens WMS first.
+    // Do not request access to the user's tab list.
+    await new Promise(resolve => setTimeout(resolve, 8000));
+    if (!localPageSeen && await preference('read') && !localPageSeen)
+        await chrome.tabs.create({url:localPage, active:false});
+});
+
 function connect(wms) {
     const sender = wms.sender;
     const url = new URL(sender.url);
@@ -67,7 +110,7 @@ function connect(wms) {
     }
     const j = job = {phase:'new', abort:new AbortController(), wms};
     const timeout = setTimeout(() => j.end(lost), 600000);
-    j.end = (message, empty = false) => {
+    j.end = (message, empty = false, reason = 'query') => {
         if (job !== j) return;
         job = null;
         clearTimeout(timeout);
@@ -76,7 +119,7 @@ function connect(wms) {
         j.abort.abort();
         j.portal?.disconnect();
         if (message) {
-            try { wms.postMessage({type:'end', message, empty}); } catch { /* original page closed */ }
+            try { wms.postMessage({type:'end', message, empty, reason}); } catch { /* original page closed */ }
         }
     };
     wms.onDisconnect.addListener(() => j.end());
@@ -94,7 +137,10 @@ function connect(wms) {
                 j.tab = tab.id;
                 j.poll = setInterval(() => {
                     if (job !== j || j.phase !== 'login') return;
-                    chrome.tabs.sendMessage(j.tab, {type:'ready'}, {frameId:0}).catch(() => {});
+                    chrome.tabs.sendMessage(j.tab, {type:'ready'}, {frameId:0}).then(reply => {
+                        if (job === j && j.phase === 'login' && reply?.login)
+                            j.end('请管理员在服务器完成货拉拉登录。', false, 'login');
+                    }).catch(() => {});
                 }, 1200);
                 return;
             }
@@ -122,8 +168,8 @@ function attach(port) {
     port.onMessage.addListener(msg => {
         if (job !== j) return;
         try {
-            if (msg.type === 'stop') return j.end(msg.message || lost, msg.empty === true && j.phase === 'read');
-            const next = {read:'create', create:'download', verify:'return'}[j.phase];
+            if (msg.type === 'stop') return j.end(msg.message || lost, msg.empty === true && j.phase === 'read', msg.reason);
+            const next = {read:j.range.relay ? 'compare' : 'create', compare:'create', create:'download', verify:'return'}[j.phase];
             if (next && msg.type === next) {
                 if (next === 'download') {
                     j.expected = msg.expected;

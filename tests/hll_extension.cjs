@@ -14,7 +14,7 @@ function port(name,id,url){
         messages,postMessage:m=>messages.push(m),onDisconnect:event(),onMessage:event(),disconnect(){this.closed=true}};
 }
 async function flow(mode){
-    const runtime={id:'extension',onConnect:event()};
+    const runtime={id:'extension',onConnect:event(),onMessage:event(),onStartup:event()};
     const tabs={onCreated:event(),onRemoved:event(),create:async options=>{
         assert.equal(options.url,site);return {id:7};
     }, update:async id=>assert.equal(id,3)};
@@ -32,7 +32,7 @@ async function flow(mode){
     await runtime.onConnect.fire(other);
     assert.ok(other.closed);
     await runtime.onConnect.fire(wms);
-    await wms.onMessage.fire({type:'begin',scope:'123',start:'2026-05-01',end:'2026-05-31'});
+    await wms.onMessage.fire({type:'begin',relay:mode==='relay',scope:'123',start:'2026-05-01',end:'2026-05-31'});
     const duplicate=port('wms',4,wms.sender.url);
     await runtime.onConnect.fire(duplicate);
     assert.equal(duplicate.messages[0].type,'end');
@@ -43,6 +43,10 @@ async function flow(mode){
     const request=type=>hll.onMessage.fire({type,expected:'1234567890123456789',completed:'1234567890123456789:200'});
     const last=()=>hll.messages.at(-1).type;
     assert.equal(last(),'read');
+    if(mode==='relay'){
+        await request('compare');assert.equal(wms.messages.at(-1).step,'compare');
+        await send('compare');assert.equal(last(),'compare');
+    }
     await request('create');assert.equal(wms.messages.at(-1).step,'create');
     if(mode==='disconnect'){
         await wms.onDisconnect.fire();await send('create');
@@ -110,5 +114,5 @@ async function wmsPage(){
 }
 (async()=>{
     await wmsPage();
-    for (const mode of ['disconnect','replay','wrong-url','success']) await flow(mode);
+    for (const mode of ['disconnect','replay','wrong-url','success','relay']) await flow(mode);
 })().catch(error=>{process.stderr.write(String(error.stack));process.exit(1)});

@@ -190,3 +190,136 @@ def test_relay_heartbeat_same_clock_tick(relay, monkeypatch):
     job = _begin(send)
     assert _stage(send, job, 'authorize', **CHECK).json['data']['state'] == 'export'
     assert _stage(send, job, 'download').json['data']['state'] == 'download'
+
+def test_relay_connection_states(relay, monkeypatch):
+    import services.hll_relay as module
+    send, users, _ = relay
+    clock = [100]
+    monkeypatch.setattr(module, 'monotonic', lambda: clock[0])
+
+    def view():
+        response = send('inspect', 'sales')
+        assert response.status_code == 200
+        data = response.json['data']
+        assert not {'job', 'agent', 'operator', 'profile', 'scope'} & data.keys()
+        return data
+
+    assert view()['state'] == 'offline'
+    assert '离线' in send('start', 'sales', **DAYS).json['msg']
+    assert send('inspect', 'finance').status_code == 403
+    assert send('poll').status_code == 200
+    assert view()['state'] == 'online' and view()['last_seen']
+    clock[0] += 75
+    assert view()['state'] == 'reconnecting'
+    assert send('start', 'sales', **DAYS).status_code == 409
+    clock[0] += 75
+    assert view()['state'] == 'offline'
+    job = _begin(send)
+    assert view()['state'] == 'busy' and view()['start'] == DAYS['start']
+    assert '正在同步' in send('start', 'warehouse', **DAYS).json['msg']
+    assert send('release', agent='b'*32).status_code == 409
+    assert send('release', 'sales', agent='a'*32).status_code == 403
+    assert send('release').status_code == 200
+    assert view()['state'] == 'offline'
+    assert send('authorize', **job, **CHECK).status_code == 409
+    assert send('claim', agent='b'*32).json['data'] == {'state':'online'}
+    assert view()['state'] == 'online'
+
+
+def test_relay_loss_and_restart(relay, monkeypatch):
+    import services.hll_relay as module
+    send, users, _ = relay
+    job = _begin(send)
+    assert send('stop', reason='company', **job).status_code == 200
+    assert send('status', 'sales', **job).json['data']['state'] == 'company'
+    assert send('inspect', 'warehouse').json['data']['last_result'] == 'company'
+    job = _begin(send)
+    assert _stage(send, job, 'authorize', **CHECK).json['data']['state'] == 'export'
+    monkeypatch.setitem(w.app.extensions, 'hll_relay', None)
+    assert send('inspect', 'sales').json['data']['state'] == 'offline'
+    assert send('claim').json['data'] == {'state':'online'}
+    assert send('status', 'sales', **job).status_code == 409
+    assert send('inspect', 'sales').json['data']['last_result'] == '结果未知'
+
+
+def test_relay_success_summary(relay):
+    send, users, _ = relay
+    job = _begin(send)
+    assert _stage(send, job, 'authorize', **CHECK).json['data']['state'] == 'export'
+    assert _stage(send, job, 'download').status_code == 200
+    assert send('file', file=_file(ROWS), **job).status_code == 200
+    assert send('finish', 'sales', **job).status_code == 200
+    data = send('inspect', 'warehouse').json['data']
+    assert data['last_success'] and data['last_result'] == '同步成功'
+    assert data['state'] == 'online'
+
+
+def test_relay_disallows_stale_operator(relay):
+    from models import User
+    send, _, ids = relay
+    assert send('claim').status_code == 200
+    with w.app.app_context():
+        operator = w.db.session.get(User, ids['admin'])
+        operator.session_version += 1
+        w.db.session.commit()
+    assert send('inspect', 'warehouse').json['data']['state'] == 'offline'
+    assert send('start', 'sales', **DAYS).status_code == 409
+
+
+def test_relay_expired_lease_cannot_resume_export(relay, monkeypatch):
+    import services.hll_relay as module
+    send, _, _ = relay
+    clock = [500]
+    monkeypatch.setattr(module, 'monotonic', lambda: clock[0])
+    job = _begin(send)
+    assert _stage(send, job, 'authorize', **CHECK).json['data']['state'] == 'export'
+    clock[0] += 60
+    assert send('status', 'sales', **job).status_code == 200
+    clock[0] += 16
+    assert send('claim').json['data'] == {'state': 'online'}
+    assert send('download', **job).status_code == 409
+    retry = _begin(send)
+    assert _stage(send, retry, 'authorize', **CHECK).json['data']['state'] == 'history'
+
+
+def test_relay_compare_does_not_authorize(relay):
+    from models import HllImport, HllWaybill
+    send, _, _ = relay
+    job = _begin(send)
+    checks = dict(expected=CHECK['expected'], completed=CHECK['completed'])
+    assert send('compare', 'sales', **job, **checks).status_code == 403
+    assert send('compare', agent='c' * 32, **job, **checks).status_code == 403
+    assert _stage(send, job, 'compare', **checks).json['data']['state'] == 'missing'
+    assert send('download', **job).status_code == 409
+    assert send('status', 'sales', **job).json['data']['state'] == 'reading'
+    with w.app.app_context():
+        assert not HllImport.query.count() and not HllWaybill.query.count()
+    drift = dict(CHECK, completed=ROWS[0]['订单号'] + ':19923')
+    assert _stage(send, job, 'authorize', **drift).json['data']['state'] == 'conflict'
+    assert send('status', 'sales', **job).json['data']['state'] == 'conflict'
+    job = _begin(send)
+    assert _stage(send, job, 'compare', **checks).json['data']['state'] == 'missing'
+    assert _stage(send, job, 'authorize', **dict(CHECK, prior='1')).json['data']['state'] == 'history'
+    assert send('status', 'sales', **job).json['data']['state'] == 'history'
+    job = _begin(send)
+    assert send('stop', reason='history_close', **job).json['data']['state'] == 'history_close'
+    assert send('status', 'sales', **job).json['data']['state'] == 'history_close'
+    with w.app.app_context():
+        assert not HllImport.query.count()
+
+
+def test_relay_compare_saved_orders(relay):
+    from models import HllImport
+    send, _, _ = relay
+    job = _begin(send)
+    assert _stage(send, job, 'authorize', **CHECK).json['data']['state'] == 'export'
+    assert _stage(send, job, 'download').status_code == 200
+    assert send('file', file=_file(ROWS), **job).status_code == 200
+    assert send('finish', 'sales', **job).json['data']['added'] == 1
+    job = _begin(send)
+    checks = dict(expected=CHECK['expected'], completed=CHECK['completed'])
+    assert _stage(send, job, 'compare', **checks).json['data']['state'] == 'current'
+    assert send('authorize', **job, **CHECK).status_code == 409
+    assert send('status', 'sales', **job).json['data']['paid_cents'] == 19922
+    with w.app.app_context():
+        assert HllImport.query.count() == 1

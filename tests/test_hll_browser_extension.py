@@ -113,6 +113,7 @@ def test_extension_transfer_and_package(tmp_path):
     build(package)
     with zipfile.ZipFile(package) as bundle:
         manifest = json.loads(bundle.read('manifest.json'))
+        assert {'start-relay.ps1', 'README.md', 'orders.js'} <= set(bundle.namelist())
         assert manifest['permissions'] == ['webRequest']
         assert manifest['manifest_version'] == 3 and 'externally_connectable' not in manifest
         scripts = [item for entry in manifest['content_scripts'] for item in entry['js']]

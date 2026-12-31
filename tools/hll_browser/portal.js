@@ -3,24 +3,30 @@
     const orders = 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list';
     const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
     let started = false;
-    chrome.runtime.onMessage.addListener(msg => {
+    chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+        if (msg.type === 'ready' && !started && visible('input[type="password"],input[autocomplete="one-time-code"]').length &&
+            /登录|验证码/.test(document.body.innerText)) {
+            reply({login:true});
+            return;
+        }
         if (msg.type !== 'ready' || started || location.href !== orders ||
             !visible('#useCarTimeRange').length || visible('.ant-spin-spinning').length) return;
         const tables = visible('table').filter(t => t.innerText.includes('企业ID') && t.innerText.includes('订单号'));
         if (tables.length !== 1) return;
         started = true;
         const port = chrome.runtime.connect({name:'portal'});
-        let timer, box, task, attempted = false, done = false;
+        let timer, box, task, state, attempted = false, done = false;
         const cleanup = () => {
             clearInterval(timer);
             if (box) box.remove();
+            task?.dispose?.();
             if (window.wmsHllTask === task) delete window.wmsHllTask;
             done = true;
         };
-        function stop(reason, empty = false) {
+        function stop(reason, empty = false, code = 'query') {
             if (done) return;
             cleanup();
-            port.postMessage({type:'stop',empty,message:attempted ? '已尝试导出，请核对官网记录，不要再次导出。' : reason});
+            port.postMessage({type:'stop',empty,reason:attempted ? 'owner' : code,message:attempted ? '已尝试导出，请核对官网记录，不要再次导出。' : reason});
         }
         const current = () => !done && location.href === orders && task && window.wmsHllTask === task;
         function show(text, label, accept) {
@@ -58,17 +64,24 @@
                     const table = tables[0];
                     const index = [...table.querySelectorAll('th')].findIndex(e=>e.innerText.trim()==='企业ID');
                     const rows = [...table.querySelectorAll('tbody tr.ant-table-row')].filter(e=>e.getClientRects().length);
-                    if (index < 0 || !rows.length || !rows.every(r=>r.cells[index]?.innerText.trim()===scope))
+                    if (index >= 0 && rows.some(r=>r.cells[index]?.innerText.trim()!==scope))
+                        return stop('官网企业与配置不一致。', false, 'company');
+                    if (index < 0 || !rows.length)
                         return stop('无法核对官网企业，请先在官网显示本企业任一有订单的日期。');
-                    if (!startBrowserExport(scope,start,end,false,true,true)) return stop('订单页已变化，请重新检查。');
+                    if (!startBrowserExport(scope,start,end,false,true,true,msg.relay === true)) return stop('订单页已变化，请重新检查。');
                     task = window.wmsHllTask;
                     const range = '企业 ' + scope + ' · 同城发货单 · ' + start + ' 至 ' + end;
                     show(range + '，正在逐页核对订单。');
-                    let state = 'query';
+                    state = 'query';
                     timer = setInterval(() => {
-                        if (!current() || task.error) return stop(task.error || '官网页面已变，停止同步。');
+                        if (!current() || task.error) return stop(task.error || '官网页面已变，停止同步。', false,
+                            task.code === 'company_mismatch' ? 'company' : (task.syncStep || 'query'));
                         if (task.empty) return stop('该范围没有已完成订单，未创建导出。', true);
-                        if (task.readyCount && state === 'query') {
+                        if (msg.relay && task.compareReady && state === 'query') {
+                            state = 'comparing';
+                            show(range + '，正在核对已保存订单和实付。');
+                            port.postMessage({type:'compare',expected:task.numbers,completed:task.completed});
+                        } else if (task.readyCount && state === 'query') {
                             state = 'review';
                             if (msg.relay) {
                                 if (!task.reviewExport()) return stop('列表已变化，未导出。');
@@ -96,13 +109,18 @@
                                 port.postMessage({type:'download',expected:task.expected,completed:task.completed});
                             };
                             if (task.ownerVerified === true) download();
+                            else if (msg.relay) return stop('无法确认文件归属，已停止。');
                             else show(range + '。官网没有提供可匹配的任务编号。请核对 ' + task.time +
                                 ' 的记录，确认是你这次生成的文件后程序会自动下载。如有其他人同时导出或无法确认，请取消。',
                                 '确认是我这次的文件', download);
                         }
                     }, 400);
                 } else if (!current()) stop();
-                else if (msg.type === 'create' && !attempted) {
+                else if (msg.type === 'compare' && state === 'comparing') {
+                    if (!task.checkHistory()) return stop();
+                    state = 'query';
+                    show('存在未保存的订单，正在核对官网导出记录。');
+                } else if (msg.type === 'create' && !attempted) {
                     attempted = true;
                     if (!task.createExport()) return stop();
                     show('正在等待本次任务完成，请勿重复点击官网导出。');

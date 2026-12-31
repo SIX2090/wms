@@ -19,6 +19,7 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'approval_route', 'approval_roundtrip', 'download_route', 'download_other_task',
     'browser_two_pages', 'browser_price_change', 'browser_price_missing', 'browser_nothing',
     'browser_id_match', 'browser_id_changed', 'browser_id_wrong', 'browser_id_reused',
+    'browser_relay_current', 'browser_relay_changed', 'browser_relay_close', 'browser_relay_missing',
     'browser_id_missing', 'browser_id_stale',
 ])
 def test_hll_workbench_export(scenario):
@@ -30,6 +31,7 @@ const vm = require('node:vm');
 const code = require('node:fs').readFileSync('tools/shipment_browser/hll-export.js','utf8');
 const scenario = process.argv[1], day = '2026-12-14', company = '321';
 const browser = scenario.startsWith('browser_');
+const relay = scenario.startsWith('browser_relay_');
 const identified = scenario.startsWith('browser_id_');
 const notice = {innerText:'导出任务编号：job-12345678'};
 const ids = ['1234567890000000001','1234567890000000002'];
@@ -56,7 +58,7 @@ const old = record(day+' 07:00:00');
 const modal = element('导出记录 导出时间 状态', {querySelectorAll(sel) {
     if(sel==='th' && identified && scenario!=='browser_id_missing')return ['导出时间','状态','任务编号'].map(v=>element(v));
     if(sel==='tbody tr.ant-table-row') return [...fresh,old];
-    if(sel==='button[aria-label="Close"]') return [button('',()=>{open=false;})];
+    if(sel==='button[aria-label="Close"]' && scenario!=='browser_relay_close') return [button('',()=>{open=false;})];
     return [];
 }});
 let refreshed=false;
@@ -83,7 +85,7 @@ const document = {
     },
     querySelectorAll(sel) {
         if(sel==='button') return [
-            button('重置',()=>{}),button('查询',()=>{page=1;refreshed=true;}),
+            button('重置',()=>{}),button('查询',()=>{if(refreshed && scenario==='browser_relay_changed')ids[0]='1000000000000000000';page=1;refreshed=true;}),
             button('导出记录',()=>{open=true;inspected=true;}),
             button('导出',()=>{
                 counters.exports++;
@@ -117,7 +119,7 @@ const window={addEventListener:(name,fn)=>{listeners[name]=fn;}}, context={windo
     setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);}
 };
 const run=vm.runInNewContext(code,context);
-assert.equal(run(company,day,day,false,true,browser),true);
+assert.equal(run(company,day,day,false,true,browser,relay),true);
 assert.equal(run(company,day,day),false);
 setImmediate(async()=>{
     const task=window.wmsHllTask;
@@ -125,6 +127,22 @@ setImmediate(async()=>{
     assert.equal(counters.downloads,0);
     if(scenario==='browser_nothing'){ assert.equal(task.empty,true);return; }
     if(scenario==='browser_price_missing'){assert.match(task.error,/实付金额/);return;}
+    if(relay){
+        assert.equal(inspected,false,'no history before comparing both passes');
+        if(scenario==='browser_relay_changed'){
+            assert.ok(task.error);assert.equal(task.compareReady,undefined);
+            assert.equal(task.syncStep,'verify_orders');return;
+        }
+        assert.equal(task.compareReady,true);
+        assert.equal(task.completed,ids[0]+':999');
+        assert.equal(task.numbers,ids.join(','));
+        assert.equal(task.createExport,undefined);
+        if(scenario==='browser_relay_current')return;
+        assert.equal(task.checkHistory(),true);
+        assert.equal(task.checkHistory(),false);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.ok(inspected && task.readyCount);
+    }
     if (task.readyCount) {
         assert.equal(task.readyCount,'2');
         assert.equal(task.historyCount,'1');
@@ -140,6 +158,10 @@ setImmediate(async()=>{
         const accepted=review();
         assert.equal(review(),false,'old approval cannot be reused');
         await new Promise(resolve=>setImmediate(resolve));
+        if(scenario==='browser_relay_close'){
+            assert.ok(task.error);assert.equal(task.syncStep,'history_close');
+            assert.equal(counters.exports,0);assert.equal(counters.downloads,0);return;
+        }
         if(scenario==='browser_price_change'){
             assert.match(task.error,/实付金额/);
             assert.equal(counters.exports,0);

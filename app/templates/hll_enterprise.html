@@ -33,6 +33,10 @@
       <input type="file" class="visually-hidden" id="hllFile" accept=".xlsx">
     </label>
   </div>
+  {% if price and not paused %}
+  <div id="hllConnection" class="small mt-2 fw-semibold" role="status" hidden></div>
+  <div id="hllConnectionDetail" class="small text-muted" hidden></div>
+  {% endif %}
   <div id="hllQueryHelp" class="small mt-2">
     按用车日期查询同城发货单时，不导出文件，也不导入 WMS。
     <span id="hllQueryHint" class="text-muted"></span>

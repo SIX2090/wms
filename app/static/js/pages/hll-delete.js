@@ -43,7 +43,7 @@
             hint.textContent = '筛选条件已修改，请先点击「查询已保存运单」。';
             return false;
         }
-        if (el('hllFile')?.disabled || el('hllRelay')?.disabled) {
+        if (el('hllFile')?.disabled || el('hllRelay')?.dataset.syncing === '1') {
             hint.textContent = '请等当前同步或导入结束后再删除。';
             return false;
         }
