@@ -92,6 +92,7 @@ internal fun resolveImageUrl(url: String?, baseUrl: String = RetrofitClient.getB
 fun MaterialArchiveSearchScreen(
     viewModel: MaterialArchiveViewModel,
     onBack: () -> Unit,
+    onEnroll: () -> Unit = {},
     onOpenDetail: (MaterialArchiveDto) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -117,7 +118,8 @@ fun MaterialArchiveSearchScreen(
         topBar = {
             WmsTopBar(
                 title = "物料档案",
-                onBack = onBack
+                onBack = onBack,
+                actions = { androidx.compose.material3.TextButton(onClick = onEnroll) { Text("扫码新增") } }
             )
         }
     ) { padding ->

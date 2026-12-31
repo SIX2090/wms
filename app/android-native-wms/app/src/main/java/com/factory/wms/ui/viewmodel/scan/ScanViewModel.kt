@@ -2231,8 +2231,9 @@ class ScanViewModel(
         val owner = RetrofitClient.sessionSnapshot()
         _uiState.value = _uiState.value.copy(isLoading = true)
         stockQueryJob = viewModelScope.launch {
-            val exact = repository.getMaterialInfo(code, warehouse)
-            val fuzzy = if (exact.isFailure && allowFuzzy) repository.searchMaterialMatches(code, warehouse) else null
+            val barcode = code.length in 12..14 && code.all { it in '0'..'9' }
+            val exact = repository.getMaterialInfo(code, warehouse, stockBarcode = barcode)
+            val fuzzy = if (exact.isFailure && allowFuzzy && !barcode) repository.searchMaterialMatches(code, warehouse) else null
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (warehouse != _uiState.value.selectedWarehouse?.code ||
                 owner.generation != RetrofitClient.sessionSnapshot().generation) {

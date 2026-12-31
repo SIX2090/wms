@@ -26,6 +26,7 @@ class MaterialInfo(BaseModel):
     id: Identifier = ''
     warehouse: Text = ''
     check_id: Identifier = ''
+    stock_barcode: Text = ''
 
 
 class InboundSelection(BaseModel):

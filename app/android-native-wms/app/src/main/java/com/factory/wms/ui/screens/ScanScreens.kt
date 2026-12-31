@@ -1410,6 +1410,7 @@ fun StockQueryScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
+                            material.barcodeNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                             if (!material.spec.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(

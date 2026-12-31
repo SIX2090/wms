@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% block title %}扫码建档{% endblock %}
+{% block extra_css %}
+<style>
+#enroll {max-width:640px;margin:0 auto 96px;color:#192e43;font-size:15px}
+#enroll section,#enroll details{border:1px solid #dce4ed;background:white;border-radius:16px;padding:16px;margin:12px 0}
+#enroll h1{font-size:24px;margin:0;font-weight:700}
+#enroll h2{font-size:18px;font-weight:700;margin:0 0 12px}
+#enroll .line{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#enroll .line>*{flex:1;min-width:0}
+#enroll button,#enroll input:not([type=checkbox]),#enroll select,#enroll .pick{border:1px solid #cdd9e5;background:#fff;color:#224465;border-radius:10px;min-height:44px;padding:9px;width:100%;font-size:15px}
+#enroll .main{background:#125bc1;color:white;border-color:#125bc1;font-weight:600}
+#enroll .pick{text-align:center;cursor:pointer}
+#enroll button:disabled{opacity:.55}
+#enroll label{display:block;margin:6px 0;color:#455d73}
+#enroll [hidden]{display:none}
+#enroll small,#enroll p{font-size:14px;color:#536c83;margin:6px 0 10px;overflow-wrap:anywhere}
+#enroll #feedback{color:#114f93;background:#e9f4ff;border-radius:10px;padding:10px}
+#enroll #feedback.bad{color:#873e0c;background:#fff0db}
+#enroll .metric{display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:12px;gap:4px;color:#47617c}
+#enroll b{display:block;font-size:21px;color:#124683}
+#enroll summary{font-weight:600;cursor:pointer}
+#enroll video{width:100%;max-height:40vh;border-radius:12px;background:#102439}
+#enroll .part{border-top:1px solid #e2ebf1;padding:10px 0;overflow-wrap:anywhere}
+#enroll .part a{color:#125bc1}
+</style>
+{% endblock %}
+{% block content %}
+<main id="enroll">
+<div class="line"><h1>扫码建档</h1><span style="text-align:right;color:#007459">施耐德电气</span></div>
+<section>
+<div class="line"><label>查询仓库<select id="enWh"></select></label><label style="text-align:right"><input type="checkbox" id="enContinuous"> 连续扫码</label></div>
+<div class="line"><button class="main" id="enCamera">相机扫码</button><label class="pick">相册识码<input id="enAlbum" type="file" accept="image/*" hidden></label></div>
+<div id="capture" hidden><video id="enVideo" playsinline muted></video><button id="enClose">关闭相机</button></div>
+<form id="enFind">
+<label for="enCode">商品条码 · 支持扫码枪和 PDA</label>
+<div class="line"><input style="flex:3" id="enCode" placeholder="扫描或输入外盒条码" maxlength="512" autocomplete="off"><button type="submit">查询</button></div>
+<label for="enReference">原厂订货号</label>
+<div class="line"><input style="flex:3" id="enReference" placeholder="例如 LV510485" maxlength="100" autocomplete="off"><button type="button" id="enCheck">查重</button></div>
+</form>
+<label id="enOCRLabel" class="pick" hidden>拍摄标签识别订货号<input id="enOCR" type="file" accept="image/*" capture="environment" hidden></label>
+<small>只扫商品码，勿扫批次码或防伪码。订货号相同即为同一产品。</small>
+</section>
+<p id="feedback" role="status" aria-live="polite">正在加载仓库…</p>
+<section id="enResult" hidden>
+<h2 id="enTitle"></h2><p id="enInfo"></p><div id="enItems"></div>
+<form id="enForm" hidden>
+<div id="enFields">
+<p>品牌为施耐德，编码按分类自动生成，初始库存为零。</p>
+<label>物料名称 *<input id="enName" maxlength="100" required></label>
+<label>规格型号<input id="enSpec" maxlength="100"></label>
+<div class="line"><label>物料分类 *<select id="enCategory" required></select></label><label>计量单位 *<select id="enUnit" required></select></label></div>
+<label>供应商<select id="enSupplier"></select></label>
+<label>存放库位<input id="enPlace" maxlength="100"></label>
+<label>备注<input id="enNote" maxlength="500"></label>
+<label>产品图片<input id="enPhoto" type="file" accept="image/*"></label>
+<label id="enReviewLabel" hidden><input id="enReview" type="checkbox"> 已核对相似档案，确认不是同一订货号</label>
+</div>
+<label id="enPack">包装数量（核实后填写）<input type="number" id="enQty" min="1" max="1000000" step="1"></label>
+<div class="line"><button class="main" id="enSave">确认保存</button><button id="enAgain">保存并继续扫码</button></div>
+</form>
+<button id="enNext" style="margin-top:10px">取消 / 继续扫码</button>
+</section>
+<details open><summary>本次扫码记录</summary><div class="metric" id="enStats"></div><div id="enRecords"></div></details>
+<details id="enLegacy" hidden><summary>历史档案查重与批量补充</summary>
+<p>只允许勾选唯一对应的启用档案。确认后补充订货号与选中的条码，不修改原物料资料。</p>
+<button id="enReload">核对历史档案</button><div id="enRows"></div>
+<button class="main" id="enBatch" hidden>确认绑定所选条码</button>
+</details>
+</main>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', filename='cdn/zxing-library-0.23.0.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/scan-enrollment.js') }}?v={{ config.get('STATIC_VERSION','1') }}"></script>
+{% endblock %}

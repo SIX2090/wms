@@ -185,7 +185,9 @@ def register_material_lookup_routes(
         elif material_id:
             material = db.session.get(Material, material_id)
 
-        if not material:
+        # 只有查库存允许解析外盒码，盘点、开单和按 ID 查询保留原有编码语义。
+        scan = params.stock_barcode == '1' and code and not params.check_id and not material_id
+        if not material and not scan:
             return api_error('物料不存在')
 
         # BUG-2026-09-03-004：支持可选 warehouse（Android 已选仓库时返回该仓库账面库存）
@@ -193,7 +195,17 @@ def register_material_lookup_routes(
         if _wh_raw:
             _wh_obj, _wh_err = validate_inventory_warehouse(_wh_raw)
             if _wh_err: return api_json_error(_wh_err, 400)
+        note = ''
+        if not material:
+            if not _wh_obj:
+                return api_json_error('请选择仓库', 400)
+            from services.enrollment_lookup import resolve_schneider_barcode
+            material, note = resolve_schneider_barcode(code)
+            if not material:
+                return api_json_error(note or '物料不存在', 404)
         data = api_material_payload(material, warehouse=_wh_obj)
+        if note:
+            data['barcode_note'] = note
         check_id = int(params.check_id) if params.check_id else None
         if check_id and _wh_obj is not None:
             actor = current_user if current_user.is_authenticated else get_bearer_user()

@@ -18,6 +18,7 @@
 <main class="h5-home">
   <section class="h5-home-welcome"><div><h1>仓库工作台</h1><p>{{ current_user.username }}</p></div><a href="{{ url_for('mobile_scan', mode='confirm') }}" class="h5-pending-link"><i class="bi bi-inbox" aria-hidden="true"></i> 待确认</a></section>
   <h2 class="h5-section-title">开始作业</h2>
+  <div class="h5-stock-entry">{{ card('扫码建档', '施耐德 · 查重与建档', 'bi-upc-scan', '/mobile/enroll', 'blue') }}</div>
   {% if current_user.role in ('admin', 'warehouse') %}
   <div class="h5-function-grid h5-primary-tasks">
     {{ quick_task('入库', '扫码或手工录入', 'bi-box-arrow-in-down', 'in', 'blue') }}

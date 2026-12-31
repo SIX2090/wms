@@ -28,7 +28,8 @@ interface WmsApiService {
     suspend fun materialInfo(
         @Query("code") code: String,
         @Query("warehouse") warehouse: String? = null,
-        @Query("check_id") checkId: Long? = null
+        @Query("check_id") checkId: Long? = null,
+        @Query("stock_barcode") stockBarcode: Int? = null
     ): Response<ApiEnvelope<MaterialDto>>
 
     @GET("api/material/all")
@@ -406,6 +407,20 @@ interface WmsApiService {
     ): Response<AsrResult>
 
     // ── 物料档案（多图） ──
+
+    @GET("mobile/api/enroll/options")
+    suspend fun enrollmentOptions(): Response<ApiEnvelope<EnrollmentOptions>>
+
+    @GET("mobile/api/enroll/lookup")
+    suspend fun enrollmentLookup(@Query("warehouse") warehouse: String, @Query("code") code: String,
+                                 @Query("reference") reference: String): Response<ApiEnvelope<EnrollmentResult>>
+
+    @POST("mobile/api/enroll/save")
+    suspend fun saveEnrollment(@Body data: Map<String, @JvmSuppressWildcards Any>): Response<ApiEnvelope<EnrollmentResult>>
+
+    @Multipart
+    @POST("mobile/api/enroll/ocr")
+    suspend fun readEnrollmentLabel(@Part image: MultipartBody.Part): Response<ApiEnvelope<EnrollmentResult>>
 
     @GET("mobile/api/material_archive/search")
     suspend fun searchMaterialArchive(

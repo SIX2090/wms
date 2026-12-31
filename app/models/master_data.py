@@ -19,6 +19,9 @@ __all__ = [
     'Material',
     'MaterialCategory',
     'MaterialImage',
+    'ManufacturerReference',
+    'ManufacturerBarcode',
+    'EnrollmentReceipt',
     'Supplier',
     'Unit',
     'Warehouse',
@@ -244,3 +247,34 @@ class MaterialImage(db.Model):
         'Material',
         backref=db.backref('archive_images', cascade='all, delete-orphan', order_by='MaterialImage.sort_order'),
     )
+
+
+class ManufacturerReference(db.Model):
+    __tablename__ = 'manufacturer_reference'
+    reference = db.Column(db.String(100), primary_key=True)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id'), unique=True, nullable=False)
+    material = db.relationship(Material)
+    source = db.Column(db.String(20), nullable=False)
+    created_by = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+
+
+class ManufacturerBarcode(db.Model):
+    __tablename__ = 'manufacturer_barcode'
+    gtin = db.Column(db.String(14), primary_key=True)
+    reference = db.Column(db.String(100), db.ForeignKey('manufacturer_reference.reference'),
+                          nullable=False, index=True)
+    package = db.Column(db.String(24), nullable=False)
+    quantity = db.Column(db.Integer)
+    source = db.Column(db.String(20), nullable=False)
+    created_by = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+
+
+class EnrollmentReceipt(db.Model):
+    __tablename__ = 'material_enrollment_receipt'
+    actor_id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.String(64), primary_key=True)
+    digest = db.Column(db.String(64), nullable=False)
+    response = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)

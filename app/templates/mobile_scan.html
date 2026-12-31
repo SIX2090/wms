@@ -477,6 +477,7 @@
         }
         var lookupUrl = '/mobile/api/stock_lookup?code=' + encodeURIComponent(code)
             + '&warehouse=' + encodeURIComponent(lookupWh);
+        if (mode === 'query' && /^[0-9]{12,14}$/.test(code)) lookupUrl += '&stock_barcode=1';
         return WMS.api.getRaw(lookupUrl)
 
             .then(function(data) {
@@ -491,7 +492,7 @@
                 }
                 if (data.status !== 'success') throw data;
                 renderMaterial(data.data);
-                setStatus(mode === 'query' ? '查询成功' : '物料已带出', 'success');
+                setStatus(data.data.barcode_note || (mode === 'query' ? '查询成功' : '物料已带出'), 'success');
                 if (mode !== 'query') {
                     quantityInput.focus({ preventScroll: !!batchMode });
                     quantityInput.select();
@@ -608,6 +609,9 @@
                 ZXing.BarcodeFormat.DATA_MATRIX,
                 ZXing.BarcodeFormat.PDF_417
             ];
+            if (typeof mode !== 'undefined' && mode === 'query' && ZXing.BarcodeFormat.ITF != null) {
+                formats.push(ZXing.BarcodeFormat.ITF);
+            }
             hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
             hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
 

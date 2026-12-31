@@ -42,6 +42,7 @@ from services.material_copy import (
     _material_similarity_key, generate_material_copy_code, generate_material_copy_name,
     material_name_spec_exists,
 )
+from services.scan_identity import _reference_key
 from services.material_lookup import (
     _material_dedupe_expr, _material_dedupe_key, material_selectable_filter,
 )
@@ -486,7 +487,7 @@ def register_material_routes(
         purpose = sanitize_text_input(raw_purpose, max_len=200)
         remark = sanitize_text_input(raw_remark, max_len=500)
         if material_name_spec_exists(name, spec, brand):
-            return api_error('物料名称、规格和品牌不能同时重复（比较时忽略空格与大小写）')
+            return api_error('施耐德订货号重复，请选择已有物料' if _reference_key(brand, spec) else '物料名称、规格和品牌不能同时重复（比较时忽略空格与大小写）')
 
         # BUG-2026-07-29-005: 库存/价格上限收紧至 99999999.99（拒绝 12 位以上大数）
         initial_stock = parse_bounded_number(request.form.get('stock'), 0, maximum=MAX_REASONABLE_STOCK)
@@ -891,7 +892,7 @@ def register_material_routes(
             return _reject('物料编码已存在')
 
         if material_name_spec_exists(new_name, new_spec, new_brand, exclude_id=id):
-            return _reject('物料名称、规格和品牌不能同时重复（比较时忽略空格与大小写）')
+            return _reject('施耐德订货号重复，请选择已有物料' if _reference_key(new_brand, new_spec) else '物料名称、规格和品牌不能同时重复（比较时忽略空格与大小写）')
 
         # 停用状态（2026-09-25）：与 Warehouse/Department/Contract 同口径，只允许
         # active/inactive；普通编辑表单不提交状态时保留当前值。
@@ -1868,15 +1869,14 @@ def register_material_routes(
                     return api_error(msg)
                 flash(msg, 'danger')
                 return redirect(url_for('material_list'))
-            count = 0
-            skip = 0
+            count = skip = 0
             skip_details = []
-            # 每批只取一次判重所需的列。新行通过全部校验后再进入批内索引。
             codes, keys, similar = set(), set(), {}
 
             def _remember(code, name, spec, brand):
                 codes.add(code)
                 keys.add(tuple(map(_material_dedupe_key, (name, spec, brand))))
+                keys.add(_reference_key(brand, spec))
                 bucket = similar.setdefault((_material_similarity_key(name), _material_similarity_key(spec)), [])
                 if len(bucket) < 3:
                     bucket.append(f"{code}（{name} {spec or '（空规格）'}）")
@@ -1966,7 +1966,7 @@ def register_material_routes(
                 # 「名称+规格+品牌」判重 —— 全库 8 个建物料入口里它是最常用的批量口子，
                 # 生产库 6 条疑似一物多码中 4 条由此进来（created_at 相差 0~3 毫秒）。
                 # 命中即跳过并告知行号，与既有 skip_details 机制一致（不中断整批导入）。
-                if tuple(map(_material_dedupe_key, (name, spec, brand))) in keys:
+                if (ref := _reference_key(brand, spec)) and ref in keys or tuple(map(_material_dedupe_key, (name, spec, brand))) in keys:
                     skip += 1
                     skip_details.append(
                         f'第{row_idx}行：名称「{name}」+规格「{spec or "（空）"}」'

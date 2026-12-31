@@ -16,6 +16,8 @@ const begin=source.indexOf('    function stopBarcodeScanner()');
 const end=source.indexOf('    function addHistory(',begin);
 assert(begin>=0&&end>begin,'The real scanner handlers must be present');
 const formats=['CODE_128','CODE_39','EAN_13','EAN_8','UPC_A','UPC_E','QR_CODE','DATA_MATRIX','PDF_417'].map(name=>Z.BarcodeFormat[name]);
+const mode=scenario==='carton'?'query':'in';
+if(mode==='query')formats.push(Z.BarcodeFormat.ITF);
 const callbacks=[],timers=[],frames=[];
 class ActualReader extends Z.BrowserMultiFormatReader {
   decodeFromVideoDevice(device,video,callback){callbacks.push(callback);return Promise.resolve();}
@@ -36,7 +38,7 @@ class NoDecodeAdapter {
   decodeFromVideoDevice(device,video,callback){callbacks.push(callback);return Promise.resolve();}
 }
 const element=()=>({hidden:true,value:'',srcObject:null,events:{},focus(){},addEventListener(name,fn){this.events[name]=fn;}});
-const context={Map,Promise,Error,console:{warn(){},error(){},log(){}},document:{},window:{addEventListener(){}},
+const context={mode,Map,Promise,Error,console:{warn(){},error(){},log(){}},document:{},window:{addEventListener(){}},
   ZXing:{...Z,BrowserMultiFormatReader:scenario==='no-decode-adapter'?NoDecodeAdapter:ActualReader},
   barcodeScanner:element(),barcodeVideo:element(),barcodeBtn:element(),closeBarcodeBtn:element(),scanCode:element(),zxingCodeReader:null,
   setTimeout(fn,delay){timers.push({fn,delay});return timers.length;},clearTimeout(){},setStatus(){},lookupMaterial(){throw Error('No business lookup is allowed in this isolated decoder contract');}};
@@ -66,7 +68,15 @@ class RotatingPixels extends Z.RGBLuminanceSource {
   rotateCounterClockwise(){return new RotatingPixels(rotate(this.image));}
 }
 let image,text,format;
-if(scenario==='qr'){
+if(scenario==='carton'){
+  text='23606480221921';format=Z.BarcodeFormat.ITF;
+  const digits=['11331','31113','13113','33111','11313','31311','13311','11133','31131','13131'];
+  const widths=[1,1,1,1];
+  for(let i=0;i<text.length;i+=2){
+    for(let j=0;j<5;j++)widths.push(+digits[text[i]][j],+digits[text[i+1]][j]);
+  }
+  image=barcode([...Array(14).fill(255),...runs([...widths,3,1,1]),...Array(14).fill(255)]);
+}else if(scenario==='qr'){
   const w=640,h=480,size=220;image={w,h,pixels:new Uint8ClampedArray(w*h).fill(255)};
   text='WMS-ADAPTIVE-QR';format=Z.BarcodeFormat.QR_CODE;
   const matrix=new Z.QRCodeWriter().encode(text,format,size,size,new Map());
@@ -101,7 +111,7 @@ console.log(JSON.stringify({passed:true,scenario,real_sdk_decoder:true,frames,re
 
 
 @pytest.mark.parametrize('scenario', [
-    'reader-order', 'code39', 'ean13', 'ean8', 'qr', 'off-center', 'rotated', 'no-decode-adapter',
+    'reader-order', 'code39', 'ean13', 'ean8', 'qr', 'off-center', 'rotated', 'no-decode-adapter', 'carton',
 ])
 def test_actual_zxing_adaptive_scan_frames(scenario):
     root = Path(__file__).resolve().parents[1]
