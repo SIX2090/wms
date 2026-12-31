@@ -291,7 +291,7 @@ def test_merge_leaves_no_orphan_rows():
                 continue
             from sqlalchemy import select
             n = db.session.execute(
-                select(table.c.id).where(table.c.material_id == source)).fetchall()
+                select(table.c.material_id).where(table.c.material_id == source)).fetchall()
             assert not n, f"{name} 留下了指向已删除物料的孤儿行：{len(n)} 行"
 
 
