@@ -163,3 +163,33 @@ def test_receipt_recovery_requires_selected_party_and_unchanged_name(case):
 @pytest.mark.parametrize("case", ["long", "cached", "failed", "switch", "edit", "close", "discard", "double"])
 def test_draft_resolves_only_missing_codes_before_applying_saved_rows(case):
     _run(MATERIALS, case)
+
+
+@pytest.mark.parametrize('kind', ['issue', 'receive'])
+def test_subcontract_draft_keeps_manually_reselected_default_warehouse(kind):
+    _run(r"""
+const assert = require('node:assert/strict');
+const draft = require('./app/static/js/document-draft-autosave.js');
+const kind = process.argv[1];
+function field(id, name, value) {
+    return Object.assign(new EventTarget(), {id,name,value,tagName:'SELECT',type:'select-one',
+        options:['','1','2'].map(value=>({value}))});
+}
+const order=field('subcontract_order_id','subcontract_order_id','');
+const wh=field(kind+'Warehouse','warehouse_id','1');
+order.addEventListener('change',()=>{ if (order.value==='2') wh.value='2'; });
+const form=Object.assign(new EventTarget(),{dataset:{},querySelectorAll(){ return [order,wh]; }});
+const document={getElementById(){return null;},querySelectorAll(){return [];}};
+const store=new Map();
+const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+const guard=draft.attach({scope:'subcontract_'+kind+':new',headersOnly:true,form,document,storage});
+order.value='2';
+order.dispatchEvent(new Event('change'));
+assert.equal(wh.value,'2');
+wh.value='1';
+assert.equal(guard.saveNow(),true);
+order.value='';
+assert.equal(guard.restore(),true);
+assert.equal(order.value,'2');
+assert.equal(wh.value,'1');
+""", kind)

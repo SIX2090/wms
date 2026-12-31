@@ -57,7 +57,7 @@ from services.document_print_context import (
     _fmt_date, _material_row_common, _operator_name, _render_generic_document_print,
 )
 from services.import_headers import SALES_ORDER_HEADERS, _sales_import_dates
-from services.sales_fulfillment import _line_delivery
+from services.sales_fulfillment import _line_delivery, recalculate_sales_order
 from services.device_quantities import check_device_quantity
 from services.import_rows import (
     _find_or_create_material, _get_excel_cell, _get_excel_number, _import_result,
@@ -67,7 +67,6 @@ from services.material_lookup import material_selectable_filter
 from services.material_payloads import serialize_material_without_stock
 from services.order_numbering import _order_no_from_row, generate_order_no, generate_sales_order_no
 from services.sales_dispatch import _sales_draft_result, _sales_push_shortages, build_sales_outbound_draft
-from services.sales_fulfillment import recalculate_sales_order
 from services.sales_report_print import (
     _require_report_warehouse, sales_shipment_status_label, sales_status_label,
 )
@@ -89,6 +88,19 @@ _SALES_SHIPMENT_SCOPES = {
     'shipped': ('shipped',),
     'closed': ('closed',),
 }
+
+def _sales_order_date_bounds(query):
+    """列表、翻单和导出统一拒绝无效日期，防止失去筛选边界。"""
+    from services.report_request import _parse_date_arg
+    start, end = _parse_date_arg('date_start'), _parse_date_arg('date_end')
+    if start and end and start > end:
+        raise ValueError('开始日期晚于结束日期')
+    if start:
+        query = query.filter(SalesOrder.date >= start)
+    if end:
+        query = query.filter(SalesOrder.date <= end)
+    return query
+
 
 def _sales_amount_label(entries):
     totals = {}
@@ -536,16 +548,11 @@ def register_sales_routes(app):
             query = query.filter(SalesOrder.customer_id == customer_id)
         if salesperson_id:
             query = query.filter(SalesOrder.salesperson_id == salesperson_id)
-        if date_start:
-            try:
-                query = query.filter(SalesOrder.date >= datetime.strptime(date_start, '%Y-%m-%d').date())
-            except ValueError:
-                date_start = ''
-        if date_end:
-            try:
-                query = query.filter(SalesOrder.date <= datetime.strptime(date_end, '%Y-%m-%d').date())
-            except ValueError:
-                date_end = ''
+        try:
+            query = _sales_order_date_bounds(query)
+        except ValueError:
+            app.logger.warning('销售订单日期筛选无效，已拒绝请求 endpoint=%s', request.endpoint)
+            return jsonify(status='error', msg='请检查日期格式及起止日期顺序'), 400
 
         # 排序
         sort_col = getattr(SalesOrder, sort_by, SalesOrder.date)
@@ -2390,8 +2397,6 @@ def register_sales_routes(app):
         shipment_status = (request.args.get('shipment_status') or '').strip()
         customer_id = request.args.get('customer_id', type=int)
         salesperson_id = request.args.get('salesperson_id', type=int)
-        date_start = request.args.get('date_start') or ''
-        date_end = request.args.get('date_end') or ''
         query = SalesOrder.query.join(Customer).outerjoin(SalesOrderItem, SalesOrderItem.sales_order_id == SalesOrder.id).outerjoin(Material, SalesOrderItem.material_id == Material.id).distinct()
         query = query.filter(warehouse_id_or_legacy_text(SalesOrder, selected_warehouse))
         if search:
@@ -2412,16 +2417,11 @@ def register_sales_routes(app):
             query = query.filter(SalesOrder.customer_id == customer_id)
         if salesperson_id:
             query = query.filter(SalesOrder.salesperson_id == salesperson_id)
-        if date_start:
-            try:
-                query = query.filter(SalesOrder.date >= datetime.strptime(date_start, '%Y-%m-%d').date())
-            except ValueError:
-                pass
-        if date_end:
-            try:
-                query = query.filter(SalesOrder.date <= datetime.strptime(date_end, '%Y-%m-%d').date())
-            except ValueError:
-                pass
+        try:
+            query = _sales_order_date_bounds(query)
+        except ValueError:
+            app.logger.warning('销售订单日期筛选无效，已拒绝请求 endpoint=%s', request.endpoint)
+            return jsonify(status='error', msg='请检查日期格式及起止日期顺序'), 400
         sort_by = request.args.get('sort', 'date')
         sort_col = getattr(SalesOrder, sort_by if sort_by in _SALES_ORDER_SORT_FIELDS else 'date')
         sort_expr = sort_col.asc() if request.args.get('order') == 'asc' else sort_col.desc()

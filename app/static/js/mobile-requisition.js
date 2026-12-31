@@ -671,11 +671,8 @@
             if (res.kind === 'material') {
                 var exact = res.data && res.data.exact;
                 var matches = (res.data && res.data.matches) || [];
-                if (!exact && matches.length) {
-                    exact = matches[0];
-                }
                 if (!exact) {
-                    setFeedback('未找到匹配物料', 'err');
+                    setFeedback(matches.length ? '未精确匹配，请扫描完整物料编码，未计入核料' : '未找到匹配物料', 'err');
                     return;
                 }
                 if (!activeReq) {

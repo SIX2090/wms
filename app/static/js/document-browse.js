@@ -77,6 +77,10 @@
         'salesperson_id','shipment_status','adjustment_type','deadline_start','deadline_end','receipt',
         'source_id','from_warehouse_id','to_warehouse_id','material_id','category_id','overdue','order_id',
         'view','zero_issue','pending_fee','start_date','end_date','product_id','source_type','purchase_order_id','subcontract_order_id']);
+    if (key === 'sales_shipment') {
+        filters.add('start');
+        filters.add('end');
+    }
     const lists = new Set([root, mod.listUrl, ...(mod.listAliases || [])]);
     if (movement) lists.add('/other_' + key);
     if (key === 'opening_stock') lists.add('/opening_stock/list');
