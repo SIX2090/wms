@@ -9,7 +9,7 @@ from tests.test_n2_warehouse import _second, _receive
 
 
 def test_card_quantity_action():
-    html = Path('app/templates/mobile_scan.html').read_text(encoding='utf8')
+    html = (Path(__file__).resolve().parents[1] / 'app/templates/mobile_scan.html').read_text(encoding='utf8')
     source = html[html.index('    function draftCard('):html.index('    function confirmDraft(')]
     script = """
 const assert=require('node:assert/strict');

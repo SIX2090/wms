@@ -36,7 +36,7 @@ def test_sales_detail_controls(menu_documents):
 
 @pytest.mark.parametrize('status', [0, 403, 503])
 def test_picker_failure_and_retry(status):
-    source = Path('app/static/js/document-material-picker.js').read_text(encoding='utf8')
+    source = (Path(__file__).resolve().parents[1] / 'app/static/js/document-material-picker.js').read_text(encoding='utf8')
     program = r"""
 const assert = require('node:assert/strict'), vm=require('node:vm');
 const events={}, input={value:'AB',addEventListener:(k,f)=>events[k]=f};
