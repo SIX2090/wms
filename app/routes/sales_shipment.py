@@ -274,6 +274,9 @@ def _shipment_form_sources(row):
             abort(400, '请重新选择货拉拉运单')
         if _hll_shipments().filter(_hll_number() == hll.waybill).first():
             abort(409, '该订单已有发货记录，请核对原发货信息及企业归属')
+        # SQLite 删除末行后可复用主键，旧链接不得打开另一笔订单。
+        if request.args.get('hll_no') != hll.waybill:
+            abort(409, '货拉拉运单已变化，请返回列表重新选择')
         enterprise = hll
     if 'kye_id' in request.args:
         enterprise = _enterprise_bill(request.args.get('kye_id', type=int))

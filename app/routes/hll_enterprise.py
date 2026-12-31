@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
+from core.audit import log_operation
 from core.settings import _shipment_freight_enabled
 from db import db
 from models import HllImport, HllWaybill as Bill, SalesShipment
@@ -184,7 +185,7 @@ def _shipment_summary(scope):
     ).group_by(number).subquery()
 
 
-def _list_data(scope, price):
+def _matching_bills(scope, price):
     summary = _shipment_summary(scope)
     matched = summary.c.matched > 0
     valid = Bill.status.in_(ACTIVE)
@@ -199,6 +200,11 @@ def _list_data(scope, price):
                'duplicate': summary.c.total > 1, 'unfinished': Bill.status.in_(['待接单', '已接单', '运输中', '待确认回单'])}
     if link in filters:
         query = query.filter(filters[link])
+    return query, summary, pending, valid
+
+
+def _list_data(scope, price):
+    query, summary, pending, valid = _matching_bills(scope, price)
     sums = query.with_entities(
         db.func.count(db.case((valid, 1))), db.func.count(db.case((Bill.status == '已取消', 1))),
         db.func.count(db.case((summary.c.number.is_(None), 1))),
@@ -218,6 +224,71 @@ def _list_data(scope, price):
         if shipment.hll_scope == scope:
             linked[number].append(shipment)
     return dict(page=page, sums=sums, linked=linked, totals=totals)
+
+
+_DELETE_FILTERS = ('q', 'status', 'linked', 'start', 'end', 'done_start', 'done_end')
+
+
+class _DeleteBills(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    scope: str = Field(min_length=1, max_length=32)
+    profile: str = Field(min_length=1, max_length=64)
+    mode: str = Field(pattern='^(selected|filtered)$')
+    numbers: list[str] = Field(max_length=30)
+    token: str = Field('', max_length=512)
+
+
+def _delete_plan(form):
+    args = request.args
+    if (any(k not in _DELETE_FILTERS or len(args.getlist(k)) != 1 for k in args)
+            or args.get('linked', '') not in ('', 'yes', 'no', 'review', 'duplicate', 'unfinished')):
+        raise ValueError('请重新查询后再删除')
+    query, summary, _, _ = _matching_bills(form.scope, _shipment_freight_enabled())
+    if form.mode == 'selected':
+        if not form.numbers or len(set(form.numbers)) != len(form.numbers) or any(
+                len(n) != 19 or not n.isascii() or not n.isdigit() for n in form.numbers):
+            raise ValueError('请勾选本页要删除的运单')
+        query = query.filter(Bill.waybill.in_(form.numbers))
+    elif form.numbers or not any(v.strip() for v in args.values()):
+        raise ValueError('请先设置筛选条件并查询，不能直接删除全部运单')
+
+    # 与列表共用未分页查询。确认时在写锁内重新核对完整集合，包括不允许删除的行。
+    digest = hashlib.sha256()
+    digest.update(json.dumps([current_user.id, form.scope, form.mode, sorted(args.items())]).encode())
+    eligible = []
+    protected = 0
+    for row in query.with_entities(*Bill.__table__.columns, summary.c.total).order_by(Bill.id).yield_per(200):
+        digest.update(json.dumps(tuple(row), default=str, sort_keys=True).encode())
+        if row.total:
+            protected += 1
+        else:
+            eligible.append((row.id, row.waybill))
+    if form.mode == 'selected' and len(eligible) != len(form.numbers):
+        raise BadSignature('missing or linked')
+    return eligible, protected, digest.hexdigest()
+
+
+def _delete_bills(form):
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt='hll-delete')
+    if form.token:
+        signature = signer.loads(form.token, max_age=300)
+        db.session.execute(db.update(Bill).where(db.false()).values(scope=form.scope))
+    eligible, protected, digest = _delete_plan(form)
+    if not form.token:
+        return dict(count=len(eligible), protected=protected, sample=[n for _, n in eligible[:5]],
+                    token=signer.dumps(digest) if eligible else '')
+    if not eligible or signature != digest or form.scope != _scope():
+        raise BadSignature('changed')
+    numbers = [n for _, n in eligible]
+    for offset in range(0, len(eligible), 400):
+        ids = [key for key, _ in eligible[offset:offset+400]]
+        count = Bill.query.filter(Bill.scope == form.scope, Bill.id.in_(ids)).delete(synchronize_session=False)
+        if count != len(ids):
+            raise BadSignature('changed')
+    log_operation('删除货拉拉企业运单', f'企业 {form.scope}，共 {len(numbers)} 单：' + '、'.join(numbers),
+                  'hll_waybill', commit=False)
+    db.session.commit()
+    return dict(deleted=len(numbers))
 
 
 def _record_issue(scope, source, form, started, reason, status=400, code=''):
@@ -280,15 +351,40 @@ def register_hll_routes(app):
         can_write = current_user.role in _WRITERS
         if not can_write and current_user.role != 'finance':
             abort(403)
+        delete_filters = {key: request.args[key] for key in _DELETE_FILTERS if request.args.get(key, '').strip()}
         today = date.today()
         latest = db.session.query(db.func.max(Bill.synced)).filter(Bill.scope == scope).scalar()
         response = app.make_response(render_template('hll_enterprise.html', **_list_data(scope, price),
+            can_delete=current_user.role == 'admin' and bool(scope), delete_filters=delete_filters,
             can_write=can_write, active=ACTIVE, known=KNOWN, money=HIDDEN, price=price, scope=scope, today=today,
             start=today-timedelta(days=29), profile=_profile() if can_write else '', paused=external_operations_paused(),
             statuses=[r[0] for r in db.session.query(Bill.status).filter_by(scope=scope).distinct()],
             latest=latest, params=request.args.to_dict()))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
+
+    @app.route('/sales/shipments/hll/delete', methods=['POST'])
+    @login_required
+    @require_role('admin')
+    def hll_delete():
+        from pydantic import ValidationError
+        try:
+            form = _DeleteBills.model_validate(request.get_json(silent=True))
+            if current_user.role != 'admin' or form.scope != _scope() or form.profile != _profile():
+                abort(403)
+            return jsonify(status='success', data=_delete_bills(form))
+        except BadSignature:
+            db.session.rollback()
+            return jsonify(status='error', msg='运单已变化、已登记发货或确认已过期，请重新查询'), 409
+        except ValidationError:
+            db.session.rollback()
+            return jsonify(status='error', msg='请核对删除参数'), 400
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify(status='error', msg=str(exc)), 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            return jsonify(status='error', msg='暂时无法删除，请重新查询后核对'), 503
 
     @app.route('/sales/shipments/hll/session')
     @login_required
