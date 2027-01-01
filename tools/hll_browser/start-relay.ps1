@@ -20,6 +20,7 @@ $profile = Join-Path $env:LOCALAPPDATA 'WMS-HLL\Edge-Relay'
 $url = 'http://127.0.0.1:8080/sales/shipments/hll'
 $arguments = @(
     "--user-data-dir=""$profile""", '--no-first-run', '--no-default-browser-check', '--disable-sync',
+    '--no-proxy-server',
     "--disable-extensions-except=""$PSScriptRoot""", "--load-extension=""$PSScriptRoot""", $url
 )
 if ($CheckOnly) {
