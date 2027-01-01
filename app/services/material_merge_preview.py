@@ -14,7 +14,7 @@ from utils import format_quantity, round_to_2_decimals
 
 PREVIEW_MAX_AGE = 300
 
-# 全库实测（1261 条物料）共 22 张表引用 material_id，漏掉任何一张都会留下指向
+# 引用 material_id 的表漏掉任何一张都会留下指向
 # 已删除物料的孤儿行。新增引用表必须同步下面的常量，
 # test_material_merge_covers_all_ref_tables 会拦住漏改。
 MATERIAL_MERGE_REF_TABLES = (
@@ -26,6 +26,7 @@ MATERIAL_MERGE_REF_TABLES = (
     'inventory_check_item',
     'inventory_check_scan_item',
     'material_image',
+    'manufacturer_reference',
     'out_order_item',
     'production_requisition_item',
     'project_bom_item',
@@ -100,6 +101,15 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         raise ValueError('不能把物料合并到它自己')
     if target.unit_id != source.unit_id:
         raise ValueError('库存单位不一致，不能直接累加数量；需先核对换算及历史数量后另行处理。')
+    from models import ManufacturerReference
+    from services.scan_identity import _brand, matches_schneider_spec
+    references = dict(db.session.query(ManufacturerReference.material_id, ManufacturerReference.reference)
+                      .filter(ManufacturerReference.material_id.in_((target.id, source.id))).all())
+    if references:
+        other = target if source.id in references else source
+        if (len(references) != 1 or not _brand(other.brand) or
+                not matches_schneider_spec(other.spec, next(iter(references.values())))):
+            raise ValueError('原厂订货号未核对一致，不能合并已登记订货号的物料。')
     _k = _material_dedupe_key
     if not identity_confirmed and (_k(source.name), _k(source.spec), _k(source.brand)) != (
             _k(target.name), _k(target.spec), _k(target.brand)):

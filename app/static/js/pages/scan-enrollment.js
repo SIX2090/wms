@@ -123,7 +123,7 @@
         if (!info || writing || !options.can_write) return;
         const create = ['new','review'].includes(info.state);
         const action = create ? 'create' : info.bound ? 'unbind' : 'bind';
-        if (action==='unbind' && !confirm('只解除这个条码的关联，保留物料和库存？')) return;
+        if (action==='unbind' && (!await WMS.confirm('只解除这个条码的关联，保留物料和库存？') || current!==info || writing)) return;
         const payload = {action, reference:info.reference,code:info.code,warehouse:value('enWh'), source};
         if (create) Object.assign(payload,{name:value('enName'),spec:value('enSpec'),category_id:+value('enCategory'),
             unit_id:+value('enUnit'),supplier_id:+value('enSupplier')||null,storage_location:value('enPlace'),
@@ -179,13 +179,13 @@
     };
     el('enOCR').onchange=async event=>{
         const file=event.target.files[0]; event.target.value='';
-        if (!file || !confirm('只将原厂标签照片交给系统配置的识图服务，确认图片不含内部资料？')) return;
+        if (!file || writing || !await WMS.confirm('只将原厂标签照片交给系统配置的识图服务，确认图片不含内部资料？')) return;
         stop(); reset(); fromCamera=false;
         const form=new FormData(); form.append('image',file);
         lock(true); message('正在读取标签文字…');
         try {
             const data=await api.post(base+'ocr',form); lock(false);
-            if(confirm('请与标签核对订货号 '+data.reference+'，确认后查重。'))
+            if(await WMS.confirm('请与标签核对订货号 '+data.reference+'，确认后查重。'))
                 await query('reference',data.reference,data.name || ' ');
             else message('已取消识别');
         } catch(error){fail(error);} finally{lock(false);}
@@ -221,7 +221,7 @@
     };
     el('enBatch').onclick=async()=>{
         const selections=Array.from(el('enRows').querySelectorAll(':checked'),c=>JSON.parse(c.value));
-        if(!selections.length || writing || !confirm('核对无误，确认绑定 '+selections.length+' 个条码？')) return;
+        if(!selections.length || writing || !await WMS.confirm('核对无误，确认绑定 '+selections.length+' 个条码？')) return;
         lock(true);
         try {
             const data=await submit({action:'batch',selections}); reset(); message(data.message);

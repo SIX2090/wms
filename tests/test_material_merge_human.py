@@ -17,10 +17,41 @@ def client():
     return legacy._reset()
 
 
-def pair(**kwargs):
-    target = legacy._seed('102059', name='TeSys交流三级接触器', spec='LC1D25M7C', brand='施耐德', **kwargs)
-    source = legacy._seed('102120', name='TeSys交流三极接触器', spec='LC1D25M7C', brand='施耐德', **kwargs)
-    return target, source
+def pair(stock=0):
+    # 还原上线前的两条旧档。正常 ORM 新增必须拒绝同品牌同订货号。
+    with app_module.app.app_context():
+        assert db.engine.url.database in (None, '', ':memory:')
+        ids = []
+        for code, name in [('102059', 'TeSys交流三级接触器'), ('102120', 'TeSys交流三极接触器')]:
+            row = db.session.execute(Material.__table__.insert().values(
+                code=code, name=name, spec='LC1D25M7C', brand='施耐德', status='active',
+                stock=stock))
+            ids.append(row.inserted_primary_key[0])
+        db.session.commit()
+        return tuple(ids)
+
+
+def test_merge_rejects_different_registered_order_numbers(client):
+    from services.material_merge_preview import _material_merge_check_pair
+    target = legacy._seed('ITEM-A', spec='LC1D25M7C', brand='施耐德')
+    source = legacy._seed('ITEM-B', spec='LC1D25M7', brand='施耐德')
+    with app_module.app.app_context():
+        with pytest.raises(ValueError, match='原厂订货号'):
+            _material_merge_check_pair(target, source, identity_confirmed=True)
+        assert Material.query.count() == 2
+
+
+def test_merge_keeps_registered_reference_for_same_legacy_number(client):
+    from models import ManufacturerReference
+    from app import merge_material_duplicates
+    target, source = pair()
+    with app_module.app.app_context():
+        db.session.add(ManufacturerReference(reference='LC1D25M7C', material_id=source, source='历史核对'))
+        db.session.commit()
+        merge_material_duplicates(target, source, identity_confirmed=True)
+        db.session.commit()
+        assert db.session.get(ManufacturerReference, 'LC1D25M7C').material_id == target
+        assert db.session.get(Material, source) is None
 
 
 def test_material_merge_preview_manual_review_shows_differences_without_mutation(client):

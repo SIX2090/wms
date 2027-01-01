@@ -119,7 +119,11 @@ def test_six_enrollment_codes(scan, code, ref, tmp_path):
 
 
 def test_register_scan_enrollment(scan):
+    from bs4 import BeautifulSoup
     client, data = scan
+    home = BeautifulSoup(client.get('/mobile/').data, 'html.parser')
+    entries = home.select('a[href="/mobile/enroll"]')
+    assert len(entries) == 1 and entries[0].get_text(strip=True) == '扫码建档'
     assert client.get('/mobile/enroll').status_code == 200
     assert client.get(BASE + 'options').json['data']['can_write']
     assert _lookup(client, code=EAN)['state'] == 'new'
