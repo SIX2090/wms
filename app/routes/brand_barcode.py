@@ -264,11 +264,19 @@ def _register_catalog_io_routes(app):
             return api_json_error(reason, 409)
         return jsonify(status='success', success=True, data=result)
 
-    # pydantic:reason=multipart 目录文件上传，文件格式与大小在下方严格校验
     @app.route('/api/brand_barcodes/catalog/import', methods=['POST'])
     @login_required
     @require_role('admin', 'warehouse')
     def brand_barcode_catalog_import():
+        from pydantic import ValidationError
+
+        class CatalogImportForm(BaseModel):
+            model_config = ConfigDict(extra='ignore')
+            brand_code: str = Field(default='', max_length=64)
+            data_source: str = Field(default='官方目录导入', max_length=64)
+            source_version: str = Field(default='', max_length=64)
+            preview: str = Field(default='0', max_length=16)
+
         upload = request.files.get('file')
         if not upload or not upload.filename:
             return api_json_error('请选择要导入的产品目录文件', 400)
@@ -276,10 +284,14 @@ def _register_catalog_io_routes(app):
         raw = upload.read(limit + 1)
         if not raw or len(raw) > limit:
             return api_json_error('目录文件大小需在 20 MB 以内', 400)
-        default_brand = (request.form.get('brand_code') or '').strip()
-        data_source = (request.form.get('data_source') or '官方目录导入').strip()[:64]
-        source_version = (request.form.get('source_version') or '').strip()[:64]
-        preview_only = (request.form.get('preview') or '0').strip() in ('1', 'true', 'yes')
+        try:
+            form_req = CatalogImportForm.model_validate(dict(request.form))
+        except ValidationError:
+            return api_json_error('导入参数格式不正确', 400)
+        default_brand = (form_req.brand_code or '').strip()
+        data_source = (form_req.data_source or '官方目录导入').strip()[:64]
+        source_version = (form_req.source_version or '').strip()[:64]
+        preview_only = (form_req.preview or '0').strip().lower() in ('1', 'true', 'yes')
         try:
             rows = parse_catalog_file(upload.filename, raw)
             if not rows:
@@ -494,9 +506,12 @@ def _register_conflict_and_log_routes(app):
 
 
 # no-test:reason=路由注册装配入口，全部端点已由 test_multibrand_barcode_enrollment.py 覆盖
-def register_brand_barcode_routes(app):
+def register_brand_barcodes(app):
     """注册电脑端品牌条码管理页面与 API。"""
     _register_brand_and_catalog_routes(app)
     _register_catalog_io_routes(app)
     _register_binding_and_history_routes(app)
     _register_conflict_and_log_routes(app)
+
+
+register_brand_barcode_routes = register_brand_barcodes

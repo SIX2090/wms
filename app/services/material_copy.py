@@ -104,7 +104,7 @@ def preview_next_material_code(category) -> str:
             max_number = max(max_number, int(code_match.group(1)))
     for next_number in range(max_number + 1, max_number + 10000):
         candidate = f'{prefix}{next_number:03d}'
-        if candidate not in reserved:
+        if candidate not in reserved and not Material.query.filter_by(code=candidate).first():
             return candidate
     raise ValueError("无法生成唯一编码，请检查数据")
 
@@ -140,16 +140,16 @@ def generate_material_copy_code(source):
                     max_number = max(max_number, int(code_match.group(1)))
             for next_number in range(max_number + 1, max_number + 10000):
                 candidate = f'{old_prefix}{next_number:0{width}d}' if len(str(next_number)) <= width else f'{old_prefix}{next_number}'
-                if candidate not in reserved:
+                if candidate not in reserved and not Material.query.filter_by(code=candidate).first():
                     return candidate
             raise ValueError("无法生成唯一编码，请检查数据")
         reserved_all = collect_reserved_material_codes(source_code)
         base_code = f"{source_code}-COPY"
-        if base_code not in reserved_all:
+        if base_code not in reserved_all and not Material.query.filter_by(code=base_code).first():
             return base_code
         for index in range(2, 10000):
             candidate = f"{base_code}{index}"
-            if candidate not in reserved_all:
+            if candidate not in reserved_all and not Material.query.filter_by(code=candidate).first():
                 return candidate
         raise ValueError("无法生成唯一编码，请检查数据")
 
