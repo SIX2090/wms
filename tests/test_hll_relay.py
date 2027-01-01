@@ -388,6 +388,23 @@ def test_relay_same_day_multiple_dates(relay):
         assert HllImport.query.count() == 2
 
 
+def test_daily_export_requires_missing_compare(relay, monkeypatch):
+    from datetime import datetime
+    from models import HllImport
+    import services.hll_relay as relay_mod
+    send, _, _ = relay
+    monkeypatch.setattr(relay_mod, '_now_dt', lambda: datetime(2027, 1, 1, 0, 0, 1))
+    claim = send('claim').json['data']
+    assert claim['start'] == claim['end'] == '2026-12-31'
+    # A valid-looking payload alone must never authorize an unattended export.
+    job = dict(job=claim['job'])
+    assert send('authorize', **job, **CHECK).status_code == 409
+    with w.app.app_context():
+        assert HllImport.query.count() == 0
+    assert send('empty', **job).json['data']['state'] == 'empty'
+    assert send('claim').json['data'] == {'state': 'online'}
+
+
 def test_relay_daily_midnight_auto_sync(relay, monkeypatch):
     """At 00:00, auto-sync checks yesterday first: no export on empty/current, full save on missing."""
     from datetime import datetime as _dt

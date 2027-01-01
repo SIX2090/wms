@@ -100,6 +100,8 @@ def _authorize(job, form):
         abort(400)
     # Serialize with manual imports and other processes before granting a single click.
     if form.action == 'authorize':
+        if job.get('auto') and 'compared' not in job:
+            abort(409)
         if 'compared' in job and job['compared'] != (form.expected, form.completed):
             return 'conflict'
         db.session.execute(db.update(HllImport).where(db.false()).values(scope=form.scope))
