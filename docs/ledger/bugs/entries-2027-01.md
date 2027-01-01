@@ -17,3 +17,27 @@
 - **同类排查** 采购入库和领料单详情页共用 line_terms，移动报表接口为 ledger_contract_terms 的唯一调用点。生产领料仍按生产任务和工程版本取数。库存台账、打印和导出不使用本次移动展示函数，未修改。首页和语音入口共用 InOutDetailItemRow。
 - **回归** tests/test_mobile_in_out_detail_api.py 覆盖跨页、行序不同、同量冲突、删除、更正与反提交。tests/test_android_field_stocktake_20261203.py 和 NativeRecordReadableTest.kt 验证操作人隐藏且保留合同、工程和库位。隔离基线 42 项通过。保留测试回退实现后 4 项均复现。恢复修复后 iod-line-159-final-b 通过 61 项，安卓页面静态检查通过 27 项，提交前规则扫描 0 违规。
 - **生效确认** 待确认。首轮 CI 查出台账状态漏登记，已按待确认状态补入拆分后的逐条校验，历史分布断言保持不变。生产需重启 WMS 服务生效，手机需安装 3.11.4（160）或更新版本。真机核查采购入库及领料的合同、工程和数量。
+
+## AI 助手业务准确性与草稿安全专项（待验收）
+
+### BUG-2027-01-01-890: 只读助手遗失实体、时间、状态或授权范围，误用预览数量
+
+- **关联** AI-C01-FIX-ABILITY-20270101。以 b73526cdb 为开发基线。固定分类、无模型、超时和真实业务服务分别验证，合成账号和多仓隔离数据。
+- **复现与根因** 仓库与品名被同时解析，未知条件被当作无条件，历史末轮替换不完整。单品金额套用整仓合计，流水退化成结存，未完成被视作执行，待办及画像先限条后计数，单据类别和编号被模糊匹配替代。影响历史 S、C、B、R、P、I、T、H、G 组。
+- **修正与同类排查** 普通和流式入口共用 read_queries、read_scope、stock_context、business_reads。沿 intent_dispatch 追到 material_intent、inventory_answers、inventory_replies、inventory_intents、order_lookup、supplier_followup、supplier_profile、admin_answers。复用采购执行、按期供需、齐套试算和分仓库存服务。补充 text_models 的纠正及只读限制、question 超时入口、policies 状态和动作区分、help_intents 导航。业务表、过账、导入、打印、客户端协议和实际报表授权均不变。
+- **回归** tests/test_ai_ability_contract.py、test_ai_business_exam.py、test_ai_business_edges.py、test_ai_scope_upgrade.py、test_ai_flow_periods.py、test_ai_intent_exam.py。隔离回退 astra-up-undo 中历史问答及相关组复现，复验情况见专项报告。自编 B069 原假设与仓管报表权限冲突，保留失败记录，用销售拒绝和仓管正确入口双向复核。
+- **生效确认** 待确认。实际模型分类、现场权限设置和设备未核验，未部署。
+
+### BUG-2027-01-01-891: 文本识单丢行、盘盈方向错误、来源偏移及越权其他入库
+
+- **关联** AI-R08-F02-FIX-ABILITY-20270101。D01–D15、V01–V07。原始方向、行单位、低置信和来源未贯穿确认页，长消息用截断摘要查重，最终类型未重查能力。
+- **修正与同类排查** app/ai/documents 从 assistant_inputs、purchase_context、message_extraction、pasted_table 到 matching、recognition_jobs、review_evidence、确认载荷及落稿服务。核对 ai_document_jobs 重试、ai_document_confirmation、ai_document_confirm 与 ai_document_job_detail 模板、普通和流式入口、识别后人工重开。按原文摘要值去重，锁内复核实际草稿类型权限，阻断不完整选择。无历史原文时不重建尾文。人工单据和库存服务不变。
+- **回归** tests/test_ai_document_upgrade.py 67 项、test_pc_desktop_audit_fixes_20261126.py 的原确认门禁一项和临时页面探针六项在 astra-up-scope2 通过。原仓管夹具启用真实角色配置，保留原断言，另测开关关闭。Edge 离线检查两种宽度各八个视图。astra-up-undo 单据组 53/67 复现失败。真实图像、微信截图、手机和现场办理待验。
+- **生效确认** 待确认。生产需重启 WMS 服务生效。未部署、未重启。
+
+### BUG-2027-01-01-892: 题面用量、损耗、备用、包装与已收退回量计算漏条件
+
+- **关联** AI-C01-FIX-QUANTITY-20270101。原先局部捕获数字，后续条件可能被忽略，中文数量未进入需求计算。
+- **修正与同类排查** app/ai/quantity_reasoning.py 逐项解析可核对的题面，使用十进制计算，冲突或不支持的条件需澄清。read_queries 与 stock_context 共用数量处理，识单仍保留原文，实际库存和采购用业务服务。检查语音转写后入口、JSON/SSE 和同类领料数量，不改正式单据精度。
+- **回归** tests/test_ai_quantity_reasoning.py、test_ai_math_exam.py、test_ai_scope_upgrade.py、历史 M01–M07。隔离回退 astra-up-undo 的 M02 等复现漏项。实测结果及限制见专项报告。
+- **生效确认** 待确认。未部署，现场语音转写未验证。

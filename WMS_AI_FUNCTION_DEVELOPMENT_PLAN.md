@@ -1,5 +1,14 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: AI-C01-FIX-ABILITY-20270101 -->
+2027-01-01 AI-C01-FIX-ABILITY-20270101（待验收，未部署）。承接 AI-C01，关联 BUG-2027-01-01-890。统一普通与流式问答的仓库、物料、时间、待办、单号和供应商口径，按受限只读历史复查当前库存和供需。测试入口 tests/test_ai_ability_contract.py、tests/test_ai_business_exam.py、tests/test_ai_business_edges.py、tests/test_ai_scope_upgrade.py、tests/test_ai_flow_periods.py、tests/test_ai_intent_exam.py。独立留出题与开发题分开核验。
+
+<!-- AI_TASK: AI-R08-F02-FIX-ABILITY-20270101 -->
+2027-01-01 AI-R08-F02-FIX-ABILITY-20270101（待验收，未部署）。承接 AI-R08-F02，关联 BUG-2027-01-01-891。复核采购来源、发货通知行、调整方向、原始识别依据、去重、人工确认和最终草稿权限。测试入口 tests/test_ai_document_upgrade.py。生产需重启 WMS 服务生效。
+
+<!-- AI_TASK: AI-C01-FIX-QUANTITY-20270101 -->
+2027-01-01 AI-C01-FIX-QUANTITY-20270101（待验收，未部署）。承接 AI-C01，关联 BUG-2027-01-01-892。中文数量、包装、损耗、备用和净需求按题面确定性计算，冲突澄清。测试入口 tests/test_ai_quantity_reasoning.py、tests/test_ai_math_exam.py。
+
 <!-- AI_TASK: AI-C10-FIX-TRANSFER-20261230-001 -->
 2026-12-30 AI-C10-FIX-TRANSFER-20261230-001（待验收，未部署）。承接 AI-C10，关联 BUG-2026-12-30-510。调拨在人工确认时按完整名称或唯一编码解析两端，锁内复核仓库身份，歧义、停用或同仓拒绝建稿。回归入口 tests/test_ai_transfer_destination.py。目标 CI 待验。
 
