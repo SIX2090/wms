@@ -194,6 +194,10 @@ class ScanEnrollmentTest {
             capture(activity.get(), "unknown")
             compose.onNodeWithText("补充产品资料").performClick()
             compose.onNodeWithText("完整产品型号").assertExists()
+            compose.onNodeWithText("核对并查重").assertExists()
+            capture(activity.get(), "supplement")
+            compose.onNodeWithText("取消").performScrollTo().performClick()
+            compose.onNodeWithText("暂未识别产品").assertExists()
         } finally {
             disposeComposeActivity(activity)
             RetrofitClient.setSession(previous.server, previous.token, previous.userId)

@@ -508,56 +508,30 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             else -> onBack()
         }
     }
-    androidx.activity.compose.BackHandler(result != null || busy) { goBack() }
+    androidx.activity.compose.BackHandler(result != null || busy || dialog.isNotEmpty()) { goBack() }
     val missingBrand = dialog == "verify" && ocrBrandEdit.isBlank() &&
         (ocrOrderEdit.isNotBlank() || ocrModelEdit.isNotBlank())
-    if (dialog.isNotEmpty() && dialog != "bind") AlertDialog(
+    if (dialog == "ocr" || dialog == "unbind") AlertDialog(
         onDismissRequest = { dialog = "" },
         title = {
             Text(
                 when (dialog) {
-                    "verify" -> "核对产品资料"
                     "unbind" -> "解绑原厂条码"
                     else -> "AI 拍摄产品标签"
                 }
             )
         },
         text = {
-            if (dialog == "verify") {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val warns = buildList {
-                        ocr?.lowConfidenceFields?.takeIf { it.isNotEmpty() }?.let { add("低可信度字段：" + it.joinToString("、")) }
-                        ocr?.confusableWarnings?.forEach { add(it) }
-                    }
-                    if (warns.isNotEmpty()) Text(warns.joinToString("\n"), color = MaterialTheme.colorScheme.error)
-                    if (ocr == null && result == null) {
-                        OutlinedTextField(input, { input = it }, label = { Text("商品条码") }, singleLine = true)
-                    }
-                    OutlinedTextField(ocrBrandEdit, { ocrBrandEdit = it }, label = { Text("品牌") }, singleLine = true)
-                    if (missingBrand) Text("请补充品牌", color = MaterialTheme.colorScheme.error)
-                    OutlinedTextField(ocrOrderEdit, { ocrOrderEdit = it }, label = { Text("原厂订货号") }, singleLine = true)
-                    OutlinedTextField(ocrModelEdit, { ocrModelEdit = it }, label = { Text("完整产品型号") }, singleLine = true)
-                    OutlinedTextField(ocrNameEdit, { ocrNameEdit = it }, label = { Text("产品名称") }, singleLine = true)
-                }
-            } else {
-                Text(
-                    if (dialog == "unbind") "只解除该条码的绑定，保留原有物料档案和库存？"
-                    else "仅将产品原厂外包装标签照片交给系统识图服务，请确认图片不含内部价格或经营资料。"
-                )
-            }
+            Text(
+                if (dialog == "unbind") "只解除该条码的绑定，保留原有物料档案和库存？"
+                else "仅将产品原厂外包装标签照片交给系统识图服务，请确认图片不含内部价格或经营资料。"
+            )
         },
         confirmButton = {
-            TextButton(enabled = !missingBrand, onClick = {
+            TextButton(onClick = {
                 val choice = dialog
                 dialog = ""
                 when (choice) {
-                    "verify" -> { manualName = ocrNameEdit; lookup(
-                        codeText = input,
-                        refText = ocrOrderEdit,
-                        brandText = ocrBrandEdit,
-                        modelText = ocrModelEdit,
-                        label = ocr?.copy(name = ocrNameEdit)
-                    ) }
                     "unbind" -> save()
                     else -> {
                         pictureMode = false
@@ -571,7 +545,11 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
 
     Scaffold(
         topBar = {
-            WmsTopBar(title = if (dialog == "bind") "绑定原厂条码" else "扫码建档", onBack = { goBack() }) {
+            WmsTopBar(title = when (dialog) {
+                "bind" -> "绑定原厂条码"
+                "verify" -> "核对产品资料"
+                else -> "扫码建档"
+            }, onBack = { goBack() }) {
                 if (records.isNotEmpty() && dialog.isEmpty()) {
                     TextButton({ showHistory = true }, enabled = !busy) {
                         Icon(Icons.Outlined.History, contentDescription = null)
@@ -589,6 +567,33 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         ) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
+
+
+            if (dialog == "verify") {
+                val warns = buildList {
+                    ocr?.lowConfidenceFields?.takeIf { it.isNotEmpty() }?.let { add("低可信度字段：" + it.joinToString("、")) }
+                    ocr?.confusableWarnings?.forEach { add(it) }
+                }
+                if (warns.isNotEmpty()) Text(warns.joinToString("\n"), color = MaterialTheme.colorScheme.error)
+                if (ocr == null && (result == null || result?.state == "unknown")) {
+                    OutlinedTextField(input, { input = it }, modifier = Modifier.fillMaxWidth(), label = { Text("商品条码") }, singleLine = true)
+                }
+                OutlinedTextField(ocrBrandEdit, { ocrBrandEdit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("品牌") }, singleLine = true)
+                if (missingBrand) Text("请补充品牌", color = MaterialTheme.colorScheme.error)
+                OutlinedTextField(ocrOrderEdit, { ocrOrderEdit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("原厂订货号") }, singleLine = true)
+                OutlinedTextField(ocrModelEdit, { ocrModelEdit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("完整产品型号") }, singleLine = true)
+                OutlinedTextField(ocrNameEdit, { ocrNameEdit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("产品名称") }, singleLine = true)
+                Button({
+                    manualName = ocrNameEdit
+                    dialog = ""
+                    lookup(input, ocrOrderEdit, ocrBrandEdit, ocrModelEdit, fromCamera, ocr?.copy(name = ocrNameEdit))
+                }, Modifier.fillMaxWidth(), enabled = !busy && !missingBrand &&
+                    (input.isNotBlank() || ocrOrderEdit.isNotBlank() || ocrModelEdit.isNotBlank())) {
+                    Text("核对并查重")
+                }
+                TextButton({ dialog = "" }, Modifier.align(Alignment.CenterHorizontally)) { Text("取消") }
+                return@Column
+            }
 
             if (retryPhoto != null) {
                 Button({
