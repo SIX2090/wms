@@ -138,6 +138,13 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
                         other.spec or '', other.name or '', other_brand, ident.identity_type, ident.normalized_value
                     ):
                         raise ValueError('原厂订货号未核对一致，不能合并已登记订货号的物料。')
+    from services.material_merge_guard import detect_material_merge_critical_conflicts
+    critical_conflicts = detect_material_merge_critical_conflicts(target, source)
+    if critical_conflicts:
+        raise ValueError(
+            '检测到关键规格参数明显冲突，已阻止合并（即使订货号相同也禁止自动合并），请先人工核对两份档案及原厂订货号：'
+            + '；'.join(critical_conflicts)
+        )
     _k = _material_dedupe_key
     if not identity_confirmed and (_k(source.name), _k(source.spec), _k(source.brand)) != (
             _k(target.name), _k(target.spec), _k(target.brand)):
