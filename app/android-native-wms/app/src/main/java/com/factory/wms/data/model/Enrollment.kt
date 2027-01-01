@@ -4,7 +4,8 @@ import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 
 @Keep
-data class EnrollmentOption(val id: Int?, val code: String?, val name: String)
+data class EnrollmentOption(val id: Int?, val code: String?, val name: String,
+                            @SerializedName("is_default") val isDefault: Boolean = false)
 
 @Keep
 data class EnrollmentOptions(

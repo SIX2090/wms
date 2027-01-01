@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import com.factory.wms.data.api.RetrofitClient
+import com.factory.wms.ui.components.BarcodePresence
 import com.factory.wms.ui.screens.ScanEnrollmentScreen
 import com.factory.wms.ui.theme.WmsTheme
 import okhttp3.mockwebserver.MockResponse
@@ -28,6 +29,19 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScanEnrollmentTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun sameCodeRearmsByRemovalOrExplicitRestartWithoutATimeLock() {
+        val tracker = BarcodePresence()
+        val code = listOf("3V1LX3CF")
+        assertEquals(code.single(), tracker.next(code, 0))
+        assertEquals(null, tracker.next(code, 100))
+        assertEquals(null, tracker.next(code + "B", 110))
+        assertEquals("B", tracker.next(listOf("B"), 120))
+        assertEquals(code.single(), tracker.next(code, 130))
+        for (time in listOf(150L, 300L, 500L)) assertEquals(null, tracker.next(emptyList(), time))
+        assertEquals(code.single(), tracker.next(code, 510))
+        assertEquals(code.single(), BarcodePresence().next(code, 520))
+    }
 
     private fun capture(activity: ComponentActivity, name: String) {
         compose.runOnIdle {
@@ -82,13 +96,15 @@ class ScanEnrollmentTest {
             compose.onNodeWithText("库存仓", substring = true).assertIsDisplayed()
             compose.onNodeWithText("2608657594", substring = true).assertDoesNotExist()
             compose.onNodeWithText("包装数量", substring = true).assertDoesNotExist()
-            compose.onNodeWithText("确认保存").assertDoesNotExist()
+            compose.onNodeWithText("确认建档").assertDoesNotExist()
             capture(activity.get(), "existing")
-            compose.onNodeWithText("识别详情").performClick()
+            compose.onNodeWithText("更多操作").performScrollTo().performClick()
+            compose.onNodeWithText("识别详情").performScrollTo().performClick()
             compose.onNodeWithText("2608657594", substring = true).assertExists()
             compose.onNodeWithText("绑定原厂条码").performScrollTo().performClick()
             compose.onNodeWithText("包装数量", substring = true).assertExists()
             compose.onNodeWithText("确认绑定").assertIsNotEnabled()
+            capture(activity.get(), "verify")
             compose.onNode(isToggleable()).performClick()
             compose.onNodeWithText("确认绑定").assertIsEnabled()
             compose.onNodeWithText("取消").performClick()
@@ -96,6 +112,7 @@ class ScanEnrollmentTest {
             compose.onNodeWithText("扫码枪 / PDA").assertExists()
             compose.onNodeWithText("记录 1").performClick()
             compose.onNodeWithText("待确认 1", substring = true).assertExists()
+            capture(activity.get(), "history")
             assertEquals(2, server.requestCount)
         } finally {
             disposeComposeActivity(activity)
@@ -125,7 +142,7 @@ class ScanEnrollmentTest {
             scanWithReader("3606487513339")
             compose.waitUntil(15000) { compose.onAllNodesWithText("DEMO02", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("DEMO01", substring = true).assertExists()
-            compose.onNodeWithText("确认保存").assertDoesNotExist()
+            compose.onNodeWithText("确认建档").assertDoesNotExist()
             capture(activity.get(), "duplicate")
             assertEquals(2, server.requestCount)
             assertEquals("/mobile/api/enroll/options", server.takeRequest().path)
@@ -156,7 +173,8 @@ class ScanEnrollmentTest {
             scanWithReader("3V1LX3CF           2608657594       20260813T76CN")
             compose.waitUntil(15000) { compose.onAllNodesWithText("101076", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("三菱电器", substring = true).assertExists()
-            compose.onNodeWithText("确认保存").assertIsNotEnabled()
+            compose.onNodeWithText("确认建档").assertIsNotEnabled()
+            compose.onNodeWithText("保存并继续扫码").assertDoesNotExist()
             compose.onNodeWithText("供应商", substring = true).assertDoesNotExist()
             capture(activity.get(), "new_mitsubishi")
             compose.onNodeWithText("识别详情").performScrollTo().performClick()
@@ -166,8 +184,20 @@ class ScanEnrollmentTest {
             compose.onNodeWithText("取消建档").performScrollTo().performClick()
             scanWithReader("NXB-63")
             compose.waitUntil(15000) { compose.onAllNodesWithText("待识别关键参数", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("确认保存").assertDoesNotExist()
+            compose.onNodeWithText("确认建档").assertDoesNotExist()
             capture(activity.get(), "incomplete_chint")
+            compose.onNodeWithText("补充产品资料").assertExists()
+            reply("""{"state":"unknown","code":"TEST","message":"目录未收录"}""")
+            compose.onNodeWithText("重新扫码").performScrollTo().performClick()
+            scanWithReader("TEST")
+            compose.waitUntil(15000) { compose.onAllNodesWithText("暂未识别产品").fetchSemanticsNodes().isNotEmpty() }
+            capture(activity.get(), "unknown")
+            compose.onNodeWithText("补充产品资料").performClick()
+            compose.onNodeWithText("完整产品型号").assertExists()
+            compose.onNodeWithText("核对并查重").assertExists()
+            capture(activity.get(), "supplement")
+            compose.onNodeWithText("取消").performScrollTo().performClick()
+            compose.onNodeWithText("暂未识别产品").assertExists()
         } finally {
             disposeComposeActivity(activity)
             RetrofitClient.setSession(previous.server, previous.token, previous.userId)

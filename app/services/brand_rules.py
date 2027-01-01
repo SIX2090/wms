@@ -205,6 +205,30 @@ def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name:
             complete=False, reason='施耐德产品缺少明确原厂订货号',
         )
 
+    # 系列名填入订货号栏也不能绕过型号完整性检查。
+    if strategy == 'model_with_params' and oc_clean:
+        _, series, _, _ = extract_low_voltage_params(oc_clean)
+        if series and series == oc_clean:
+            spec_clean = spec_clean or oc_clean
+            oc_clean = ''
+    if bcode == 'mitsubishi':
+        nf_pattern = r'\bNF\d{2,4}(?:-[A-Z][A-Z0-9]*)?\b'
+        if re.fullmatch(nf_pattern, normalize_mitsubishi_model_key(oc_clean)):
+            spec_clean = spec_clean or oc_clean
+            oc_clean = ''
+        model = normalize_mitsubishi_model_key(spec_clean or name_clean)
+        nf = re.search(nf_pattern, model)
+        if nf:
+            _, _, params, _ = extract_low_voltage_params(model)
+            missing = [k for k in ('poles', 'rated_current') if k not in params]
+            if missing:
+                labels = '、'.join(PARAM_LABELS[k] for k in missing)
+                return BrandIdentityEvaluation(
+                    brand_code=bcode, brand_name=bname, full_model=model,
+                    series=nf.group(), complete=False, missing_params=missing,
+                    extracted_params=params, reason=f'请补充{labels}',
+                )
+
     # 2. 明确提供了有效原厂订货号时，所有品牌优先使用 标准品牌 + 原厂订货号
     if oc_clean and is_valid_order_code(oc_clean):
         return BrandIdentityEvaluation(

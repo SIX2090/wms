@@ -140,11 +140,17 @@ def test_brand_rules_mitsubishi_chint_delixi_siemens():
         cat, series, params, missing = extract_low_voltage_params('NXB-63')
         assert cat == 'mcb' and series == 'NXB-63' and set(missing) == {'poles', 'rated_current', 'trip_curve'}
         ev_inc = extract_brand_identity(chint, spec='NXB-63')
+        assert not extract_brand_identity(chint, order_code='NXB-63').complete
+        assert not extract_brand_identity(mits, order_code='NF125-LXV').complete
+        assert extract_brand_identity(mits, spec='NF125-LXV 3P').missing_params == ['rated_current']
+        assert extract_brand_identity(mits, spec='NF125-LXV 100A').missing_params == ['poles']
         assert not ev_inc.complete and 'poles' in ev_inc.missing_params
 
         ev_c1 = extract_brand_identity(chint, spec='NXB-63 1P C16')
         ev_c2 = extract_brand_identity(chint, spec='NXB-63 2P C16')
         ev_c3 = extract_brand_identity(chint, spec='NXB-63 2P C32')
+        ev_c4 = extract_brand_identity(chint, spec='NXB-63 3P C16')
+        assert ev_c4.complete and ev_c4.normalized_value not in {ev_c2.normalized_value, ev_c3.normalized_value}
         assert ev_c1.complete and ev_c2.complete and ev_c3.complete
         assert len({ev_c1.normalized_value, ev_c2.normalized_value, ev_c3.normalized_value}) == 3
 
@@ -214,6 +220,20 @@ def test_multibrand_catalog_import_formats_and_material_isolation(multibrand_env
         sie_hit = lookup_local_catalog(brand=sie, order_code='6ES7516-3AN02-0AB0')
         assert sie_hit and sie_hit['brand_code'] == 'siemens'
         assert lookup_cloud_barcode_api('04047623405511') is None
+
+
+def test_enrollment_identity_conflict(multibrand_env):
+    from services.enrollment_lookup import _identity_conflict
+
+    with app.app_context():
+        info = dict(brand_code='mitsubishi', model='NF125-LXV 3P 100A')
+        assert not _identity_conflict(info, spec='NF125-LXV-3P-100A')
+        assert _identity_conflict(info, spec='NF125-LXV 3P 50A')
+        assert _identity_conflict(info, brand='正泰')
+        assert _identity_conflict(info, reference='V1LX37F')
+        empty = dict(brand_code='schneider', reference='LV510485')
+        assert _identity_conflict(empty, model='3P 100A', spec='3P 50A')
+        assert _identity_conflict(empty, reference='LV510486')
 
 
 def test_multibrand_end_to_end_enrollment_and_system_dedupe(multibrand_env):
@@ -513,6 +533,24 @@ def test_resolve_brand_barcode(multibrand_env):
 
 # ── 本次整改专项验收用例（品牌专属分类 / 编码防重用 / 三菱二维码G/C与77条历史兼容 / 独立三菱库 / A9）──
 
+def test_recommend_defaults_only_for_unambiguous_series(multibrand_env):
+    from services.enrollment_lookup import _recommend_defaults
+
+    with app.app_context():
+        first = MaterialCategory.query.filter_by(code='101').one()
+        second = MaterialCategory.query.filter_by(code='102').one()
+        unit = Unit.query.first()
+        for code, spec, category in [('G001', 'XX123-A 2P', first), ('G002', 'XX123-AB 3P', second)]:
+            db.session.add(Material(code=code, name='产品', brand='样本', spec=spec,
+                                    category_id=category.id, unit_id=unit.id, status='active'))
+        db.session.flush()
+        assert _recommend_defaults('样本', model='XX123-A 4P')['category_id'] == first.id
+        db.session.add(Material(code='G003', name='产品', brand='样本', spec='xx123-a 5P',
+                                category_id=second.id, unit_id=unit.id, status='active'))
+        db.session.flush()
+        assert 'category_id' not in _recommend_defaults('样本', model='XX123-A 4P')
+
+
 def test_brand_exclusive_category_priority_and_predicted_code(multibrand_env):
     """严格验证品牌专属分类优先原则（101三菱/102施耐德/111ABB/112欧姆龙/115西门子/120德力西/121正泰/128士林）。"""
     client = multibrand_env
@@ -532,6 +570,16 @@ def test_brand_exclusive_category_priority_and_predicted_code(multibrand_env):
         cat_101 = MaterialCategory.query.filter_by(code='101').one()
         cat_115 = MaterialCategory.query.filter_by(code='115').one()
         cat_121 = MaterialCategory.query.filter_by(code='121').one()
+        from services.enrollment_lookup import _recommend_defaults
+        for brand_code, name, expected in (
+            ('mitsubishi', '三菱电机', '101'), ('schneider', '施耐德', '102'),
+            ('abb', 'ABB', '111'), ('omron', '欧姆龙', '112'),
+            ('siemens', '西门子', '115'), ('delixi', '德力西电气', '120'),
+            ('chint', '正泰', '121'), ('shihlin', '士林', '128'),
+        ):
+            suggestion = _recommend_defaults(name, '断路器', category_hint='PLC', brand_code=brand_code)
+            assert suggestion['category_code'] == expected
+            assert suggestion['category_name'] == db.session.get(MaterialCategory, suggestion['category_id']).name
 
     # 三菱 PLC / 变频器 / 断路器均优先推荐 101 三菱电器，绝不优先归入 113/109/105
     for model_txt in ('FX5U-32MT/ES', 'FR-E840-0060-4-60', 'NF125-LXV 3P 80A'):
@@ -710,6 +758,20 @@ def test_mitsubishi_qr_gc_parsing_history_77_and_external_catalog(multibrand_env
     assert [it['code'] for it in r100['items']] == ['101016']
     assert r100['gc_code'] == 'V1LX3CF' and r100['serial_number'] == '2608657594'
     assert r100['candidate_only'] is True
+    absent_wh = client.post('/mobile/api/enroll/save', json=dict(
+        action='bind', request_id=str(uuid.uuid4()), warehouse='NO_SUCH_WH',
+        code='MITSUBISHI:GC:V1LX3CF', material_id=r100['items'][0]['id'], reviewed=True,
+    ))
+    assert absent_wh.status_code == 409
+    for change in ('NF125-LXV 3P 50A', 'NF125-LXV 2P 100A'):
+        cross = client.get('/mobile/api/enroll/lookup', query_string=dict(
+            warehouse='QRWH', code='MITSUBISHI:GC:V1LX3CF', model=change,
+        )).get_json()['data']
+        assert cross['state'] == 'conflict'
+    partial = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', brand='三菱电机', model='NF125-LXV',
+    )).get_json()['data']
+    assert partial['state'] == 'incomplete' and set(partial['missing_params']) == {'poles', 'rated_current'}
 
     # 4. 扫 50A 候选 G/C -> 精准命中 101023（不串到 2P 50A 的 101034）
     r50 = client.get('/mobile/api/enroll/lookup', query_string=dict(
@@ -732,6 +794,22 @@ def test_mitsubishi_qr_gc_parsing_history_77_and_external_catalog(multibrand_env
         cat101_id = MaterialCategory.query.filter_by(code='101').one().id
         unit_id = Unit.query.first().id
     req_id = str(uuid.uuid4())
+    for changed in ('NF125-LXV 3P 50A', 'NF125-LXV 2P 80A'):
+        for field in ('spec', 'model'):
+            body = dict(request_id=str(uuid.uuid4()), action='create', warehouse='QRWH',
+                        code='MITSUBISHI:GC:V1LX3AF', brand='mitsubishi',
+                        model='NF125-LXV 3P 80A', spec='NF125-LXV 3P 80A', reviewed=True,
+                        name='断路器', category_id=cat101_id, unit_id=unit_id)
+            body[field] = changed
+            rejected = client.post('/mobile/api/enroll/save', json=body)
+            assert rejected.status_code == 409, rejected.json
+            assert '不一致' in str(rejected.json)
+    for altered in ({'brand': 'chint'}, {'model': 'NF125-LXV 2P 100A'}, {'reviewed': False}):
+        binding = dict(request_id=str(uuid.uuid4()), action='bind', warehouse='QRWH',
+                       code='MITSUBISHI:GC:V1LX3CF', material_id=r100['items'][0]['id'],
+                       brand='mitsubishi', model=r100['model'], reviewed=True)
+        binding.update(altered)
+        assert client.post('/mobile/api/enroll/save', json=binding).status_code == 409
     create_80 = client.post('/mobile/api/enroll/save', json=dict(
         request_id=req_id, action='create', warehouse='QRWH',
         code='MITSUBISHI:GC:V1LX3AF', brand='mitsubishi', model='NF125-LXV 3P 80A',
@@ -754,6 +832,17 @@ def test_mitsubishi_qr_gc_parsing_history_77_and_external_catalog(multibrand_env
         assert float(m80.stock or 0) == 0.0
         # 未验证候选 G/C 绝未写入正式绑定库
         assert MaterialBarcodeBinding.query.filter_by(barcode='MITSUBISHI:GC:V1LX3AF').first() is None
+    binding.update(reviewed=True, request_id=str(uuid.uuid4()))
+    attached = client.post('/mobile/api/enroll/save', json=binding)
+    assert attached.status_code == 200, attached.json
+    repeat = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='3V1LX3CF           2608657595       20260813T76CN',
+    )).get_json()['data']
+    assert repeat['bound'] and repeat['items'][0]['code'] == '101016'
+    conflict = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='MITSUBISHI:GC:V1LX3CF', model='NF125-LXV 3P 50A',
+    )).get_json()['data']
+    assert conflict['state'] == 'conflict'
 
 
 def test_lookup_external_mitsubishi_catalog(multibrand_env, tmp_path, monkeypatch):

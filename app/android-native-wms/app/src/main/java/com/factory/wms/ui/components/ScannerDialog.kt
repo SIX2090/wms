@@ -108,6 +108,8 @@ fun ScannerDialog(
     onManualInput: () -> Unit = onDismiss,
     onUndo: (() -> Unit)? = null,
     pendingScans: Int = 0,
+    onChooseCodes: ((List<String>) -> Unit)? = null,
+    waitForRemoval: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -133,7 +135,11 @@ fun ScannerDialog(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     // Thread-safe guard so the scanf callback fires only once per dialog open (H4)
     val scannedFlag = remember { AtomicBoolean(false) }
-    val presence = remember { BarcodePresence() }
+    val presence = remember {
+        BarcodePresence().apply { waitForRemoval?.let { next(listOf(it), 0L) } }
+    }
+    var zoomed by remember { mutableStateOf(false) }
+    var separate by remember { mutableStateOf(false) }
     val disposed = remember { AtomicBoolean(false) }
     val deliver = rememberUpdatedState(onBarcodeScanned)
     var multiple by remember { mutableStateOf(false) }
@@ -280,6 +286,14 @@ fun ScannerDialog(
                                                             val codes = barcodes.mapNotNull { it.rawValue?.let(::materialScanCode) }
                                                                 .filter(String::isNotEmpty).distinct()
                                                             multiple = codes.size > 1
+                                                            if (multiple && onChooseCodes != null && scannedFlag.compareAndSet(false, true)) {
+                                                                onChooseCodes(codes)
+                                                                return@addOnSuccessListener
+                                                            }
+                                                            if (waitForRemoval != null && !continuousRef.value) {
+                                                                separate = codes.singleOrNull() == waitForRemoval
+                                                                if (presence.next(codes, android.os.SystemClock.elapsedRealtime()) == null) return@addOnSuccessListener
+                                                            }
                                                             val rawValue = if (continuousRef.value) {
                                                                 presence.next(codes, android.os.SystemClock.elapsedRealtime())
                                                                     ?.also { throttleOwner.releaseNow() }
@@ -424,6 +438,20 @@ fun ScannerDialog(
                     .padding(bottom = 48.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (onChooseCodes != null) {
+                    if (!feedbackMessage.isNullOrBlank()) Text(feedbackMessage, color = Color.White)
+                    if (separate) Text("请移开上一个条码", color = Color.White)
+                    Row {
+                        TextButton(onClick = {
+                            camera?.let { cam ->
+                                val max = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
+                                cam.cameraControl.setZoomRatio(if (zoomed) 1f else minOf(max, 2f))
+                                zoomed = !zoomed
+                            }
+                        }) { Text(if (zoomed) "恢复 1×" else "放大 2×", color = Color.White) }
+                        TextButton(onClick = onManualInput) { Text("补充资料", color = Color.White) }
+                    }
+                }
                 if (continuous && lastScannedCode != null) {
                     // 回显"刚扫到了什么"——连续模式下弹窗不关，用户需要确认这一件确实进去了，
                     // 否则会怀疑漏扫而重复扫（重复扫会被 addScanLine 累加，反而多货）。
