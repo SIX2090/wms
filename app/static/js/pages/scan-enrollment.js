@@ -103,7 +103,7 @@
         for (const row of records.slice().reverse()) {
             const item = node('div', '');
             item.className = 'part';
-            item.textContent = `${row.time} · ${row.brand || '未知品牌'} · ${row.key} · ${row.bucket}`;
+            item.textContent = [row.time, row.brand || '未知品牌', row.key, row.bucket].filter(Boolean).join(' · ');
             list.append(item);
         }
     }
@@ -255,7 +255,7 @@
         el('enInfo').textContent = [...parts, data.message].filter(Boolean).join('\n');
         message('');
         const canWrite = !!options?.can_write;
-        const key = data.items?.[0]?.code || data.model || data.reference || data.code;
+        const key = data.items?.[0]?.code || data.model || data.reference || data.series || data.order_code;
         if (retry) {
             el('enUnknownActions').hidden = data.state === 'incomplete';
             el('enUnknownOcr').hidden = !canWrite;
@@ -277,7 +277,7 @@
 
             }
             message(data.state === 'conflict' ? data.message : '请核对产品标签或补充资料', 'bad');
-            pushRecord(data.brand_name, key, data.state === 'unknown' ? '无法识别' : '待确认');
+            pushRecord(data.brand_name || data.brand, key, data.state === 'unknown' ? '无法识别' : '待确认');
             beep('err');
             return;
         }
