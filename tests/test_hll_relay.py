@@ -14,8 +14,11 @@ URL = VIEW + '/relay'
 
 @pytest.fixture
 def relay(hll, monkeypatch):
+    from datetime import datetime as _dt
     from routes import hll_enterprise
+    import services.hll_relay as relay_mod
     monkeypatch.setattr(hll_enterprise, 'external_operations_paused', lambda: False)
+    monkeypatch.setattr(relay_mod, '_now_dt', lambda: _dt(2026, 12, 31, 12, 0, 0))
     monkeypatch.setitem(w.app.extensions, 'hll_relay', None)
     users = {role: hll[0](role) for role in ('sales', 'admin', 'warehouse', 'finance')}
     profiles = {k: v.get(VIEW + '/session').json['data']['profile'] for k, v in users.items() if k != 'finance'}
@@ -383,3 +386,107 @@ def test_relay_same_day_multiple_dates(relay):
     with w.app.app_context():
         assert HllWaybill.query.count() == 2
         assert HllImport.query.count() == 2
+
+
+def test_daily_export_requires_missing_compare(relay, monkeypatch):
+    from datetime import datetime
+    from models import HllImport
+    import services.hll_relay as relay_mod
+    send, _, _ = relay
+    monkeypatch.setattr(relay_mod, '_now_dt', lambda: datetime(2027, 1, 1, 0, 0, 1))
+    claim = send('claim').json['data']
+    assert claim['start'] == claim['end'] == '2026-12-31'
+    # A valid-looking payload alone must never authorize an unattended export.
+    job = dict(job=claim['job'])
+    assert send('authorize', **job, **CHECK).status_code == 409
+    with w.app.app_context():
+        assert HllImport.query.count() == 0
+    assert send('empty', **job).json['data']['state'] == 'empty'
+    assert send('claim').json['data'] == {'state': 'online'}
+
+
+def test_relay_daily_midnight_auto_sync(relay, monkeypatch):
+    """At 00:00, auto-sync checks yesterday first: no export on empty/current, full save on missing."""
+    from datetime import datetime as _dt
+    from core.settings import set_system_setting
+    from models import HllImport, HllWaybill
+    import services.hll_relay as relay_mod
+
+    send, _, ids = relay
+    now_clock = [100.0]
+    wall = [_dt(2027, 1, 2, 0, 15, 0)]
+    monkeypatch.setattr(relay_mod, 'monotonic', lambda: now_clock[0])
+    monkeypatch.setattr(relay_mod, '_now_dt', lambda: wall[0])
+
+    # 1. Outside 00:00-00:14 window: claim does not auto-dispatch
+    assert send('claim').json['data'] == {'state': 'online'}
+    assert send('inspect', 'sales').json['data']['auto_sync'] is True
+
+    # 2. 00:00 window, yesterday (2027-01-01) has NO orders -> empty, 0 exports, 0 batches, no repeat after restart
+    wall[0] = _dt(2027, 1, 2, 0, 0, 3)
+    claimed = send('claim').json['data']
+    assert claimed['state'] == 'reading' and claimed['start'] == '2027-01-01' and claimed['end'] == '2027-01-01'
+    assert send('empty', job=claimed['job']).json['data']['state'] == 'empty'
+    assert send('inspect', 'sales').json['data']['state'] == 'online'
+    assert send('claim').json['data'] == {'state': 'online'}
+    # Even after in-memory restart inside the 00:00 window, persisted setting prevents duplicate run
+    monkeypatch.setitem(w.app.extensions, 'hll_relay', None)
+    assert send('claim').json['data'] == {'state': 'online'}
+    with w.app.app_context():
+        assert HllWaybill.query.count() == 0 and HllImport.query.count() == 0
+
+    # 3. Next day 00:00, yesterday (2027-01-02) has missing completed order -> full auto save without manual finish
+    wall[0] = _dt(2027, 1, 3, 0, 0, 2)
+    claimed2 = send('claim').json['data']
+    assert claimed2['state'] == 'reading' and claimed2['start'] == '2027-01-02' and claimed2['end'] == '2027-01-02'
+    job2 = dict(job=claimed2['job'])
+    row2 = _row(21, 用车时间='2027-01-02 10:20:00', 完成时间='2027-01-02 11:00:00', **{'实付金额(元)': 156.80})
+    chk2 = dict(expected=row2['订单号'], completed=row2['订单号'] + ':15680')
+    # Agent poll keeps auto job alive past 75s without a manual initiating tab
+    now_clock[0] += 60
+    assert send('poll').json['data']['state'] == 'online'
+    now_clock[0] += 40
+    assert send('compare', **job2, **chk2).json['data']['state'] == 'missing'
+    assert send('authorize', **job2, **chk2, prior='0').json['data']['state'] == 'export'
+    assert send('download', **job2).json['data']['state'] == 'download'
+    saved = send('file', file=_file([row2]), **job2)
+    assert saved.status_code == 200
+    assert saved.json['data']['state'] == 'done' and saved.json['data']['added'] == 1
+    assert saved.json['data']['paid_cents'] == 15680
+    assert send('inspect', 'sales').json['data']['state'] == 'online'
+    with w.app.app_context():
+        assert HllWaybill.query.count() == 1
+        assert HllImport.query.one().operator_id == ids['admin']
+        assert HllImport.query.one().stats['outcome'] == '同步成功'
+
+    # 4. Next day 00:00, yesterday (2027-01-03) already saved -> compare returns current, 0 export
+    row3 = _row(22, 用车时间='2027-01-03 11:00:00', 完成时间='2027-01-03 12:00:00', **{'实付金额(元)': 90.00})
+    _commit(relay[1]['warehouse'], _file([row3]))
+    wall[0] = _dt(2027, 1, 4, 0, 1, 0)
+    claimed3 = send('claim').json['data']
+    assert claimed3['start'] == '2027-01-03' and claimed3['end'] == '2027-01-03'
+    job3 = dict(job=claimed3['job'])
+    assert send('compare', **job3, expected=row3['订单号'], completed=row3['订单号'] + ':9000').json['data']['state'] == 'current'
+    assert send('authorize', **job3, expected=row3['订单号'], completed=row3['订单号'] + ':9000', prior='0').status_code == 409
+    assert send('inspect', 'sales').json['data']['state'] == 'online'
+
+    # 5. Next day 00:00, amount mismatch in uploaded file rolls back and frees relay, preserving unknown batch
+    wall[0] = _dt(2027, 1, 5, 0, 0, 5)
+    claimed4 = send('claim').json['data']
+    job4 = dict(job=claimed4['job'])
+    row4 = _row(23, 用车时间='2027-01-04 14:00:00', 完成时间='2027-01-04 15:00:00', **{'实付金额(元)': 50.00})
+    bad_row4 = dict(row4, **{'实付金额(元)': 99.00})
+    chk4 = dict(expected=row4['订单号'], completed=row4['订单号'] + ':5000')
+    assert send('compare', **job4, **chk4).json['data']['state'] == 'missing'
+    assert send('authorize', **job4, **chk4, prior='0').json['data']['state'] == 'export'
+    assert send('download', **job4).json['data']['state'] == 'download'
+    assert send('file', file=_file([bad_row4]), **job4).status_code == 409
+    assert send('inspect', 'sales').json['data']['state'] == 'online'
+
+    # 6. Disabled via system_setting -> never dispatches
+    with w.app.app_context():
+        set_system_setting('hll_auto_sync_enabled', '0')
+        w.db.session.commit()
+    wall[0] = _dt(2027, 1, 6, 0, 0, 5)
+    assert send('claim').json['data'] == {'state': 'online'}
+    assert send('inspect', 'sales').json['data']['auto_sync'] is False
