@@ -397,6 +397,8 @@ def test_pc_p0_11_patrol_scheduler_delay_join_commit_and_warehouse_stock():
 def test_pc_p0_12_ai_confirmation_gate_feedback_idor_and_other_in():
     """PC-P0-12: 高风险物料必须显式确认；document_feedback 校验任务存在及归属；other_in 不误绑采购单且拦截停用物料。"""
     _reset()
+    # 使用仓管的真实建稿授权，关闭时拒绝的场景见 test_ai_document_upgrade.py。
+    app_module.set_system_setting("ai_feature_rollout_mode", "role")
     u1 = _seed_user("wh_u1", "warehouse")
     u2 = _seed_user("wh_u2", "warehouse")
     wh = _seed_warehouse("WH1", "主仓", is_default=True)

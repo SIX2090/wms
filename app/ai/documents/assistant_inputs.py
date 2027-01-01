@@ -1,11 +1,12 @@
 """AI-R08-F01 识别输入统一进入原有人工复核服务。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 from flask import url_for
 from flask_login import current_user
 
 from ai.documents.message_extraction import _ai_extract_document_from_text
 from ai.documents.pasted_table import _ai_extract_document_table_from_text, _ai_is_excel_table_document_question
 from ai.documents.purchase_context import (
-    _ai_is_purchase_order_receive_request, _ai_purchase_order_from_context_or_message,
+    _ai_is_purchase_order_receive_request, _is_receipt_inquiry_or_refusal, _resolve_receipt_order,
 )
 from ai.reply_cards import _ai_json_response, _ai_permission_denied_response
 from models.ai import AIMaterialAlias
@@ -22,12 +23,14 @@ def _bind_document_inputs(*, _ai_capability_allowed, _ai_create_draft_from_extra
         if current_user.role not in ('admin', 'warehouse', 'purchase'):
             return _ai_json_response('你当前账号没有生成采购入库单权限，请让仓库或采购权限账号操作。')
 
-        order = _ai_purchase_order_from_context_or_message(message, context)
+        order, reason = _resolve_receipt_order(message, context)
         if not order:
             return _ai_json_response(
-                '我需要知道是哪一张采购单。请在采购单详情页直接说“把这张采购单生成入库单”，或带上采购单号，例如“把 PO26050001 生成采购入库单”。',
+                reason or '我需要知道是哪一张采购单。请在采购单详情页直接说“把这张采购单生成入库单”，或带上采购单号，例如“把 PO26050001 生成采购入库单”。',
                 actions=[{'label': '采购订单', 'url': url_for('purchase_order_list')}],
             )
+        if order.status in ('closed', 'completed'):
+            return _ai_json_response(f'采购单 {order.order_no} 已关闭或完成，不能继续下推。')
         items = []
         for item in order.items:
             remaining = round_to_2_decimals((item.quantity or 0) - (item.received_quantity or 0))
@@ -88,12 +91,19 @@ def _bind_document_inputs(*, _ai_capability_allowed, _ai_create_draft_from_extra
         return _ai_create_draft_from_extracted(extracted, source='excel', context=context)
 
     def _ai_try_text_document_response(message, context=None):
+        if _is_receipt_inquiry_or_refusal(message):
+            return None
+        receipt = _ai_purchase_order_receive_response(message, context)
+        if receipt is not None:
+            return receipt
         extracted = _ai_extract_document_from_text(message)
         if not extracted:
             return None
         return _ai_create_draft_from_extracted(extracted, source='text', context=context)
 
     def _ai_try_llm_document_response(message, context=None):
+        if _is_receipt_inquiry_or_refusal(message):
+            return None
         extracted = _ai_call_llm_document_extract(message)
         if not extracted:
             return None

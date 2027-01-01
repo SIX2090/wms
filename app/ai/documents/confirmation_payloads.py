@@ -1,6 +1,8 @@
 """AI-R08-F02 将识别结果或历史任务映射到人工核对表单，不保管会话或提交单据。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 import re
 from ai.contracts import _ai_extract_external_message_id
+from ai.documents.constants import _recognized_adjustment_type
 from ai.documents.matching import _ai_match_extracted_items
 from db import db
 from models import PurchaseOrder
@@ -82,11 +84,14 @@ def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
     if source_purchase_order_id:
         source_po = db.session.get(PurchaseOrder, source_purchase_order_id)
         source_purchase_order_no = source_po.order_no if source_po else ''
+    direction = (extracted or {}).get('adjustment_type') or ''
+    if doc_type == 'adjustment':
+        direction = _recognized_adjustment_type(extracted.get('source_text') or extracted.get('ocr_text'), direction)
     return {
         'document_type': doc_type,
         'source_text': (extracted or {}).get('source_text') or '',
         'customer': (extracted or {}).get('customer') or '',
-        'adjustment_type': (extracted or {}).get('adjustment_type') or '',
+        'adjustment_type': direction,
         'source_purchase_order_id': source_purchase_order_id,
         'supplier': (extracted or {}).get('supplier') or '',
         'date': (extracted or {}).get('date') or '',
@@ -100,6 +105,10 @@ def _ai_confirmation_payload(extracted, context=None, document_job_id=None):
 
 def _ai_document_job_confirmation_payload(job):
     rows = []
+    direction = ''
+    if job.document_type == 'adjustment':
+        field = next((f for f in job.field_confirmations if f.field_name == 'adjustment_type'), None)
+        direction = (field.confirmed_value or field.original_value) if field else _recognized_adjustment_type(job.source_text_summary)
     for item in sorted(job.items or [], key=lambda row: (row.line_no or 0, row.id or 0)):
         match_type = item.match_reason or ''
         rows.append({
@@ -128,7 +137,7 @@ def _ai_document_job_confirmation_payload(job):
         'customer': job.customer or '',
         'supplier': job.supplier or '',
         'order_no': job.order_no or '',
-        'adjustment_type': '',
+        'adjustment_type': direction,
         'source_purchase_order_id': job.source_purchase_order_id,
         'source_purchase_order_no': job.source_purchase_order.order_no if job.source_purchase_order else '',
         'document_job_id': job.id,

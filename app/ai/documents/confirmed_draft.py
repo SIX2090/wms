@@ -1,6 +1,7 @@
 """确认台逐单种派发，外部依赖仅限已绑定的草稿写入器。"""
 # AI_TASK: AI-R08-F02
 # AI_FIX_TASK: AI-C10-FIX-TRANSFER-20261230-001
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 from ai.documents.constants import AI_DOC_TYPE_LABELS
 from ai.documents.draft_commit import _ai_commit_draft_with_idempotency, _ai_replay_draft
 from ai.documents.draft_keys import _ai_draft_identity_extra
@@ -16,6 +17,7 @@ from ai.documents.purchase_match_drafts import (
 )
 from ai.documents.warehouse_match import _ai_resolve_draft_warehouse, _ai_warehouse_error
 from ai.draft_idempotency import get_ai_draft_idempotency_service as _ai_draft_idempotency
+from ai.read_answers import can_query
 from core.audit import log_operation
 from core.settings import location_management_enabled, purchase_in_order_requires_order
 from datetime import date, timedelta
@@ -25,6 +27,12 @@ from flask_login import current_user
 from models import InOrder, InOrderItem, PurchaseRequest, PurchaseRequestItem, Supplier
 from services.order_numbering import generate_order_no
 from utils import round_money_product, round_to_2_decimals
+
+
+def _inbound_draft_allowed(kind):
+    # 采购订单收货和直接登记其他入库的经办权限不同。无来源采购仍由入库写入器复核权限。
+    capability = {'purchase_in': 'purchase_receive_draft', 'other_in': 'in_order_draft'}.get(kind)
+    return bool(capability and can_query(capability))
 
 
 def _bind_confirmed_draft(*,
@@ -46,6 +54,10 @@ def _bind_confirmed_draft(*,
             app.logger.warning(f'文档任务 {document_job_id} 门禁校验失败: {gate_reasons}')
             return None, error_msg
 
+        if doc_type == 'in_order' and not _inbound_draft_allowed(inbound_business_type):
+            return None, '当前账号没有权限生成该入库类型的草稿。'
+        if doc_type == 'adjustment' and adjustment_type not in ('surplus', 'loss'):
+            return None, '请明确调整方向为盘盈或盘亏。'
         matched, error = _confirmed_material_rows(rows)
         if error:
             return None, error
@@ -156,7 +168,7 @@ def _bind_confirmed_draft(*,
                 return None, '入库日期不能晚于今天。'
             reference = header.get('order_no')
             receipt_note = ((f'外部单号 {reference[:100]} ' if reference else '') + (source_text or ''))[:200]
-            if inbound_business_type != 'purchase_in':
+            if inbound_business_type == 'other_in':
                 warehouse = _ai_resolve_draft_warehouse(source_text)
                 if warehouse is None:
                     return None, _ai_warehouse_error()
@@ -295,8 +307,7 @@ def _bind_confirmed_draft(*,
                 resolved_items=[(row['material'], row['quantity']) for row in matched],
             )
         elif doc_type == 'adjustment':
-            resolved_adj_type = 'surplus' if str(adjustment_type or '').lower() == 'surplus' else 'loss'
-            prefix = '盘盈 ' if resolved_adj_type == 'surplus' else '报废 '
+            prefix = '盘盈 ' if adjustment_type == 'surplus' else '盘亏 '
             draft, error = _ai_create_adjustment_draft(
                 prefix + ((source_text or '') + ' ' + draft_message).strip(),
                 manual_confirmation=True,
@@ -304,7 +315,7 @@ def _bind_confirmed_draft(*,
                 document_job_id=document_job_id,
                 source='confirmation',
                 resolved_items=[(row['material'], row['quantity']) for row in matched],
-                adjustment_type_override=resolved_adj_type,
+                adjustment_type_override=adjustment_type,
             )
         else:
             draft, error = _ai_create_check_draft(

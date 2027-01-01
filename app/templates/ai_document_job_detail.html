@@ -19,16 +19,23 @@
                 <button type="submit" class="btn btn-outline-primary btn-sm">重新确认</button>
             </form>
             {% endif %}
+            {% if not summary_truncated %}
             <form method="post" action="{{ url_for('ai_document_job_retry', id=job.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-primary btn-sm">重试识别</button>
             </form>
+            {% endif %}
             {% if result_url %}
             <a class="btn btn-primary btn-sm" href="{{ result_url }}">打开结果</a>
             {% endif %}
         </div>
     </div>
 
+    {% if summary_truncated %}
+    <div class="alert alert-warning" role="alert">
+        长通知的摘要不完整，不能只重试前 500 字。{% if items and not result_url %}请点击“重新确认”核对全部明细，或{% endif %}重新提供完整原文识别。
+    </div>
+    {% endif %}
     <div class="row g-3 mb-3">
         <div class="col-md-3">
             <div class="border rounded p-3 h-100">

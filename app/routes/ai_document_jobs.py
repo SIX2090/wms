@@ -1,4 +1,5 @@
 """AI 文档任务和反馈。主程序仅注入尚未下沉到服务层的依赖。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 
 import secrets
 
@@ -10,6 +11,10 @@ from ai.documents.draft_references import _AI_REVIEW_DRAFT, _ai_job_draft
 from db import db
 from models import Material
 from models.ai import AIDocumentFeedback, AIDocumentItem, AIDocumentJob
+
+
+def _has_truncated_summary(job):
+    return any(f.field_name == 'source_text_sha256' for f in job.field_confirmations)
 
 
 def register_ai_document_jobs_routes(app, *,
@@ -70,6 +75,7 @@ def register_ai_document_jobs_routes(app, *,
             job=job,
             items=items,
             result_url=_ai_document_job_url(job),
+            summary_truncated=_has_truncated_summary(job),
         )
 
     @app.route('/ai/document_jobs/<int:id>/confirm', methods=['POST'])
@@ -133,6 +139,8 @@ def register_ai_document_jobs_routes(app, *,
         if earlier is not None:
             return _open_earlier_job_result(job, earlier[1])
         text = (job.source_text_summary or '').strip()
+        if _has_truncated_summary(job):
+            return redirect(url_for('ai_document_job_detail', id=job.id))
         if not text:
             _ai_record_document_attempt(job, 'retry', 'failed', error_message='no retryable text')
             _ai_update_document_job(job.id, 'failed', error_message='该任务没有保存可重试的OCR/文本摘要，请重新上传图片识别。')

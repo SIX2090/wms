@@ -1,4 +1,5 @@
 """AI-R08-F01 保存人工修订记录并在建稿前重新检查风险字段。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 import logging
 from db import db
 from flask_login import current_user
@@ -42,6 +43,20 @@ def _ai_save_field_confirmations_from_form(document_job_id, payload, form):
 
         now = datetime.now()
         records = []
+        for field in job.field_confirmations:
+            if field.field_name not in ('adjustment_type', 'source_text_sha256'):
+                continue
+            value = field.original_value
+            if field.field_name == 'adjustment_type':
+                value = form.get('adjustment_type', payload.get('adjustment_type'))
+                if value not in ('loss', 'surplus'):
+                    return False
+            changed = value != field.original_value
+            field.confirmed_value = value
+            field.confirmation_status = STATUS_CORRECTED if changed else STATUS_CONFIRMED_ORIGINAL
+            field.correction_reason = '用户确认调整方向' if changed else None
+            field.confirmed_by = user_id
+            field.confirmed_at = now
 
         # 表头字段：supplier/order_no/date 默认 confirmed_original（用户未修改则视为确认原值）
         header_fields = [

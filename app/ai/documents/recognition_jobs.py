@@ -1,14 +1,17 @@
 """识别任务、明细及尝试记录。读取本次调用的模型设置。"""
 # AI_TASK: AI-R08-F01
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 import json
 from ai.documents.confirmation_payloads import _ai_context_purchase_order_id
+from ai.documents.constants import _recognized_adjustment_type
+from ai.documents.document_confirmation_status import ALL_EVIDENCE_SOURCES
 from ai.documents.ocr_fields import _ai_ocr_confidence
-from ai.documents.review_evidence import _ai_document_summary_text, _ai_low_confidence_field_names
+from ai.documents.review_evidence import _ai_document_summary_text, _ai_low_confidence_field_names, _source_text_digest
 from datetime import datetime
 from db import db
 from flask import g, has_request_context
 from flask_login import current_user
-from models.ai import AIDocumentAttempt, AIDocumentItem, AIDocumentJob
+from models.ai import AIDocumentAttempt, AIDocumentFieldConfirmation, AIDocumentItem, AIDocumentJob
 
 
 # AI document job status flow: uploading -> recognizing -> recognized -> pending_confirmation -> draft_created / failed
@@ -50,6 +53,18 @@ def _bind_recognition_jobs(*,
         )
         db.session.add(job)
         db.session.flush()
+        # 任务摘要只保留前 500 字。另存整段原文的校验值和方向，重开确认台不靠截断内容猜测。
+        full_text = str(extracted.get('source_text') or extracted.get('ocr_text') or '').strip()
+        fields = {}
+        if len(full_text) > 500:
+            fields['source_text_sha256'] = _source_text_digest(full_text)
+        if doc_type == 'adjustment':
+            fields['adjustment_type'] = _recognized_adjustment_type(full_text, extracted.get('adjustment_type'))
+        for name, value in fields.items():
+            db.session.add(AIDocumentFieldConfirmation(
+                job_id=job.id, field_name=name, original_value=value, confirmation_status='pending',
+                evidence_source=source if source in ALL_EVIDENCE_SOURCES else 'manual',
+            ))
         g.ai_document_created = True
         matched_count = len(matched or [])
         unmatched_count = len(unmatched or [])

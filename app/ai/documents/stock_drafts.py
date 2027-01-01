@@ -279,6 +279,8 @@ def _bind_stock_drafts(*,
             return None, error_msg
 
         adjustment_type, type_label = _adjustment_kind(message, adjustment_type_override)
+        if not type_label:
+            return None, '请明确调整方向为盘盈或盘亏。'
         warehouse = _ai_resolve_draft_warehouse(message)
         if warehouse is None:
             return None, _ai_warehouse_error()

@@ -1,13 +1,14 @@
 """AI-R01、AI-R08-F02 已有草稿的来源、归属和单号校验。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 import logging
 import json
 from urllib.parse import parse_qs, urlsplit
 from ai.contracts import _ai_normalize_source_text
-from ai.documents.review_evidence import _ai_document_generated_type
+from ai.documents.review_evidence import _ai_document_generated_type, _source_text_digest
 from db import db
 from flask import url_for
 from models import AdjustmentOrder, InOrder, InventoryCheck, OutOrder, PurchaseRequest, TransferOrder
-from models.ai import AIDocumentJob, AIDraftIdempotency
+from models.ai import AIDocumentFieldConfirmation, AIDocumentJob, AIDraftIdempotency
 from services.document_result_links import _document_marker
 
 
@@ -123,20 +124,29 @@ def _ai_find_same_content_draft(user_id, doc_type, source_text, exclude_document
     norm_text = _ai_normalize_source_text(source_text)
     if not norm_text:
         return None
+    # 旧任务只留摘要，不能仅凭相同前缀判定两条长消息相同。重开时回读原任务的完整校验值。
+    field = AIDocumentFieldConfirmation
+    digest = _source_text_digest(norm_text)
+    if exclude_document_job_id and len(source_text) == 500:
+        saved = field.query.filter_by(job_id=exclude_document_job_id, field_name='source_text_sha256').first()
+        if saved:
+            digest = saved.original_value
     target_doc_type = 'sales_out_order' if doc_type == 'sales_out' else (doc_type or '')
     jobs = (
         AIDocumentJob.query
         .filter_by(user_id=int(user_id or 0), status='draft_created')
+        .add_columns(field.original_value)
+        .outerjoin(field, db.and_(field.job_id == AIDocumentJob.id, field.field_name == 'source_text_sha256'))
         .order_by(AIDocumentJob.id.desc())
         .yield_per(50)
     )
-    for job in jobs:
+    for job, saved_digest in jobs:
         if exclude_document_job_id and job.id == int(exclude_document_job_id):
             continue
         jtype = 'sales_out_order' if job.document_type == 'sales_out' else (job.document_type or '')
         if target_doc_type and jtype and jtype != target_doc_type:
             continue
-        if _ai_normalize_source_text(job.source_text_summary) != norm_text:
+        if (saved_digest or _source_text_digest(job.source_text_summary)) != digest:
             continue
         order_no, url = _ai_job_draft(job)
         if url:

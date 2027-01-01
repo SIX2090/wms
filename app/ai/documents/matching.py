@@ -1,4 +1,5 @@
 """AI-C09 分离物料别名、候选匹配和识别行核对"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 from ai.documents.ocr_fields import _ai_item_value, _ai_ocr_number
 from ai.documents.vision_parsing import _ai_material_alias_key
 from datetime import datetime
@@ -8,7 +9,9 @@ from flask_login import current_user
 from models import Material, PurchaseOrderItem
 from models.ai import AIMaterialAlias
 from services.document_line_values import _clean_int
-from services.material_lookup import find_material_by_name_spec_brand
+from services.material_lookup import (
+    _material_dedupe_expr, _material_dedupe_key, find_material_by_name_spec_brand, material_selectable_filter,
+)
 from sqlalchemy.orm import joinedload
 from utils import format_quantity, normalize_stock_quantity
 from utils import parse_float_value, round_to_2_decimals
@@ -92,6 +95,14 @@ def _ai_material_match_one(code='', name='', spec='', barcode=''):
     # 同一口径。原先这里自己手写了一份「区分大小写、且 spec 为空时退化成只比
     # 名称」的判据，导致 AI 匹配到的物料与建档时判重认定的物料不是同一件。
     if name:
+        # 识别结果缺规格与档案规格为空含义不同，先排除同名多规格。
+        if not spec:
+            same_name = db.session.query(Material.id).filter(
+                _material_dedupe_expr(Material.name) == _material_dedupe_key(name),
+                material_selectable_filter(),
+            ).limit(2).all()
+            if len(same_name) > 1:
+                return None, 'multiple'
         material = find_material_by_name_spec_brand(name, spec, active_only=True)
         if material:
             return material, 'exact_name'
@@ -106,6 +117,8 @@ def _ai_material_match_one(code='', name='', spec='', barcode=''):
             continue
         learned = AIMaterialAlias.query.options(joinedload(AIMaterialAlias.material).joinedload(Material.unit)).filter_by(alias_key=alias_key, disabled=False).first()
         if learned and learned.material:
+            if spec and _material_dedupe_key(spec) != _material_dedupe_key(learned.material.spec):
+                return None, 'spec_conflict'
             learned.use_count = (learned.use_count or 0) + 1
             learned.updated_at = datetime.now()
             db.session.flush()
@@ -209,7 +222,10 @@ def _ai_match_extracted_items(items_raw, purchase_order_id=None):
             })
             seen_materials.add(material.id)
         else:
-            reason = '数量无效' if quantity <= 0 else ('匹配到多个物料，请手工选择' if match_type == 'multiple' else '未找到物料档案')
+            reason = {
+                'multiple': '匹配到多个物料，请手工选择',
+                'spec_conflict': '别名对应的物料规格不符，请核对后选择',
+            }.get(match_type, '未找到物料档案') if quantity > 0 else '数量无效'
             unmatched.append({
                 'title': raw_label or code or name,
                 'meta': f'{reason}，识别数量：{quantity or "-"}',
@@ -334,10 +350,10 @@ def _confirmed_material_rows(rows):
     for index, row in enumerate(rows or [], 1):
         material_id = _clean_int(row.get('material_id'))
         if not material_id:
-            continue
+            return None, f'第 {index} 行请选择物料或取消勾选。'
         material = Material.query.options(joinedload(Material.unit)).get(material_id)
         if not material:
-            continue
+            return None, f'第 {index} 行物料不存在，请重新选择。'
         if getattr(material, 'status', None) == 'inactive':
             return None, f'物料已停用，无法生成草稿：{material.code} {material.name}'
         error = device_line_error(material, row.get('quantity'), index, document='识别草稿')
@@ -345,9 +361,10 @@ def _confirmed_material_rows(rows):
             return None, error
         quantity = round_to_2_decimals(parse_float_value(row.get('quantity'), 0))
         if quantity <= 0:
-            continue
-        _ai_learn_material_alias(row.get('raw') or '', material.id, source='ai_confirm')
+            return None, f'第 {index} 行数量必须大于零，请核对或取消勾选。'
         matched.append({'material': material, 'quantity': quantity, 'raw': material.code or material.name})
     if not matched:
         return None, '没有可生成草稿的有效物料行'
+    for row, match in zip(rows, matched):
+        _ai_learn_material_alias(row.get('raw') or '', match['material'].id, source='ai_confirm')
     return matched, None

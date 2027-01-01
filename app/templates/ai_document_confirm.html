@@ -243,8 +243,21 @@
             <label>
                 入库类型
                 <select name="inbound_business_type">
+                    {% if can_other_in %}
                     <option value="purchase_in" selected>采购入库（采购订单可选）</option>
                     <option value="other_in">其他入库（直接登记）</option>
+                    {% else %}
+                    <option value="purchase_in" selected>采购入库（当前权限须匹配采购订单）</option>
+                    {% endif %}
+                </select>
+            </label>
+            {% elif payload.document_type == 'adjustment' %}
+            <label>
+                调整方向
+                <select name="adjustment_type" required>
+                    <option value="">请选择盘盈或盘亏</option>
+                    <option value="surplus"{% if payload.adjustment_type == 'surplus' %} selected{% endif %}>盘盈（增加）</option>
+                    <option value="loss"{% if payload.adjustment_type == 'loss' %} selected{% endif %}>盘亏（减少）</option>
                 </select>
             </label>
             {% endif %}

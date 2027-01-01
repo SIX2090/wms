@@ -1,10 +1,12 @@
 """识别单据的人工确认与草稿创建。主程序仅注入尚未下沉到服务层的依赖。"""
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 
 import re
 
 from flask import flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
+from ai.documents.confirmed_draft import _inbound_draft_allowed
 from ai.documents.draft_references import _AI_REVIEW_DRAFT, _ai_job_draft
 from ai.documents.matching import _ai_unit_review
 from db import db
@@ -72,6 +74,7 @@ def register_ai_document_confirmation_routes(app, *,
                 units=units,
                 categories=categories,
                 same_content_draft=same_content_draft,
+                can_other_in=payload.get('document_type') == 'in_order' and _inbound_draft_allowed('other_in'),
             )
 
         if request.method == 'POST':
@@ -102,8 +105,16 @@ def register_ai_document_confirmation_routes(app, *,
             except ValidationError:
                 flash('单据确认参数无效，请核对明细。', 'danger')
                 return _render_confirm(), 400
-            if form.row_count > len(payload.get('rows') or []):
-                flash('确认行数超出识别明细，请刷新后重试。', 'danger')
+            if form.row_count != len(payload.get('rows') or []):
+                flash('确认行数与识别明细不一致，请刷新后重试。', 'danger')
+                return _render_confirm(), 400
+            inbound_kind = (form.inbound_business_type or 'other_in').strip()
+            if payload.get('document_type') == 'in_order' and not _inbound_draft_allowed(inbound_kind):
+                flash('当前账号没有权限生成该入库类型的草稿。', 'danger')
+                return _render_confirm(), 403
+            direction = request.form.get('adjustment_type', payload.get('adjustment_type'))
+            if payload.get('document_type') == 'adjustment' and direction not in ('surplus', 'loss'):
+                flash('请明确调整方向为盘盈或盘亏。', 'danger')
                 return _render_confirm(), 400
 
             # 纯粘贴文字（无可靠来源消息 ID）命中历史相同内容草稿时，要求经办人明确选择查看原草稿或作为新到货建稿
@@ -118,6 +129,9 @@ def register_ai_document_confirmation_routes(app, *,
             # 以单据原文和当前档案为准，在保存字段确认及创建物料之前拦下错误换算。
             selected = {idx: _clean_int(request.form.get(f'material_id_{idx}'))
                         for idx in range(form.row_count) if request.form.get(f'use_row_{idx}') == '1'}
+            if not selected:
+                flash('请至少勾选一行明细。', 'danger')
+                return _render_confirm(), 400
             ids = {mid for mid in selected.values() if mid}
             unit_map = dict(db.session.query(Material.id, Unit).join(Unit, Material.unit_id == Unit.id)
                             .filter(Material.id.in_(ids)).all()) if ids else {}
@@ -128,14 +142,16 @@ def register_ai_document_confirmation_routes(app, *,
                     uid = _clean_int(request.form.get(f'new_material_unit_id_{idx}'))
                     unit = db.session.get(Unit, uid) if uid else None
                 else:
-                    continue
+                    flash(f'第 {idx + 1} 行请选择物料或取消勾选。', 'danger')
+                    return _render_confirm(), 400
                 review = _ai_unit_review(payload['rows'][idx], unit)
-                if not review['different']:
-                    continue
-                qty = parse_float_value(request.form.get(f'quantity_{idx}'), 0)
-                if (not unit or request.form.get(f'unit_review_{idx}') != f'{mid or 0}:{unit.id}'
-                        or round_to_2_decimals(qty) <= 0):
+                qty = round_to_2_decimals(parse_float_value(request.form.get(f'quantity_{idx}'), 0))
+                if review['different'] and (not unit or qty <= 0 or
+                                            request.form.get(f'unit_review_{idx}') != f'{mid or 0}:{unit.id}'):
                     flash(f'第 {idx + 1} 行单位不同，请核对包装换算，按库存单位填写数量并确认。', 'danger')
+                    return _render_confirm(), 400
+                if qty <= 0:
+                    flash(f'第 {idx + 1} 行数量必须大于零，请核对或取消勾选。', 'danger')
                     return _render_confirm(), 400
 
             # AI_TASK: AI-R08-F01 保存字段确认状态并执行门禁校验
@@ -147,6 +163,8 @@ def register_ai_document_confirmation_routes(app, *,
                 )
                 if not field_confirmation_saved:
                     app.logger.warning(f'文档任务 {document_job_id} 字段确认状态保存失败')
+                    flash('未能保存核对结果，请刷新后重试。', 'danger')
+                    return _render_confirm(), 400
 
             row_count = form.row_count
             rows = []
@@ -201,14 +219,14 @@ def register_ai_document_confirmation_routes(app, *,
                 payload.get('document_type'),
                 rows,
                 source_text=payload.get('source_text') or '',
-                adjustment_type=payload.get('adjustment_type') or '',
+                adjustment_type=direction or '',
                 customer=(request.form.get('customer') or payload.get('customer') or '').strip(),
                 source_purchase_order_id=payload.get('source_purchase_order_id'),
                 header={key: (request.form.get('header_' + key, payload.get(key)) or '').strip()
                         for key in ('supplier', 'date', 'order_no')},
                 confirmation_token=token,
                 document_job_id=document_job_id,
-                inbound_business_type=(request.form.get('inbound_business_type') or 'other_in').strip(),
+                inbound_business_type=inbound_kind,
                 external_message_id=external_message_id,
             )
             if error:

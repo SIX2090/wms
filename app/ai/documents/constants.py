@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # AI_FIX_TASK: AI-C07-FIX-MESSAGE-20261230-001
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 """AI 文档链路共享阈值。
 
 BUG-2026-10-17-011-F06：低置信度阈值曾在三处漂移（0.80 / 0.85 / 0.85），
@@ -44,6 +45,19 @@ def explicit_document_action(text):
     if len(found) > 1:
         return 'other'
     return found[0] if found else None
+
+
+def _recognized_adjustment_type(text, proposed=''):
+    """冲突、否定或未说明增减时交由确认台选择，不能默认盘亏。"""
+    text = text or ''
+    loss = any(word in text for word in ('报废', '损坏', '盘亏', '损耗', '丢失', '少了'))
+    surplus = any(word in text for word in ('盘盈', '多出', '溢余', '多了'))
+    if (loss and surplus) or re.search(r'(?:不|非|没有|不是)(?:盘亏|盘盈|报废)', text):
+        return ''
+    inferred = 'loss' if loss else 'surplus' if surplus else ''
+    if proposed and (proposed not in ('loss', 'surplus') or inferred and proposed != inferred):
+        return ''
+    return inferred or proposed or ''
 
 
 def _document_draft_capability(doc_type):

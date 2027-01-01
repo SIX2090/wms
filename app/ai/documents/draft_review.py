@@ -1,5 +1,6 @@
 """AI-C10 分离当前单据定位与草稿只读检查"""
 import re
+from ai.documents.constants import _recognized_adjustment_type
 from ai.reply_cards import _ai_json_response
 from core.settings import allow_negative_stock, location_management_enabled, purchase_in_order_requires_order
 from flask import url_for
@@ -144,24 +145,9 @@ def _ai_handle_draft_check_request(payload):
 
 
 def _adjustment_kind(message, adjustment_type_override):
-    text = (message or '')
-    if adjustment_type_override in ('loss', 'surplus'):
-        adjustment_type = adjustment_type_override
-        type_label = '盘盈' if adjustment_type == 'surplus' else '盘亏/报废'
-    else:
-        loss_keywords = ('报废', '损坏', '盘亏', '损耗', '丢失', '少了', '坏')
-        surplus_keywords = ('盘盈', '多出', '溢余', '多了')
-        if any(k in text for k in loss_keywords):
-            adjustment_type = 'loss'
-            type_label = '盘亏/报废'
-        elif any(k in text for k in surplus_keywords):
-            adjustment_type = 'surplus'
-            type_label = '盘盈'
-        else:
-            # 默认按盘亏处理（调整单最常见场景是处理差异/报废）
-            adjustment_type = 'loss'
-            type_label = '盘亏（默认）'
-    return adjustment_type, type_label
+    # 确认台提交的人工选择优先于原始文本。
+    direction = adjustment_type_override or _recognized_adjustment_type(message)
+    return direction, {'loss': '盘亏/报废', 'surplus': '盘盈'}.get(direction, '')
 
 
 def _draft_intent_response(intent, draft, error):

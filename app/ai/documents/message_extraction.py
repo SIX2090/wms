@@ -1,10 +1,13 @@
 """AI-C07 文本单据与微信送货通知。文本解析按需读取供应商或物料档案，不办理单据。"""
 # AI_FIX_TASK: AI-C07-FIX-MESSAGE-20261230-001
+# AI_FIX_TASK: AI-R08-F02-FIX-ABILITY-20270101
 import re
-from collections import Counter
+from collections import Counter, defaultdict, deque
 
-from ai.documents.constants import explicit_document_action
-from ai.documents.ocr_fields import _ai_collect_vision_ocr_text, _ai_extract_customer_from_text, _ai_item_value
+from ai.documents.constants import _recognized_adjustment_type, explicit_document_action
+from ai.documents.ocr_fields import (
+    _ai_collect_vision_ocr_text, _ai_extract_customer_from_text, _ai_item_value, _ai_ocr_confidence,
+)
 from db import db
 from models import Material, Supplier
 from utils import parse_float_value, round_to_2_decimals
@@ -119,6 +122,8 @@ def _ai_extract_document_from_text(message):
     if not items:
         return None
     extracted = {'document_type': doc_type, 'items': items, 'source_text': text}
+    if doc_type == 'adjustment':
+        extracted['adjustment_type'] = _recognized_adjustment_type(text)
     if doc_type == 'in_order':
         supplier = _ai_extract_supplier_from_wechat_delivery_notice(text)
         if supplier:
@@ -133,6 +138,7 @@ def _ai_try_wechat_document_from_vision_json(raw, message=''):
     ocr_text = _ai_collect_vision_ocr_text(raw, message)
     if not ocr_text or not _ai_is_wechat_delivery_notice(ocr_text):
         return None
+    evidence = defaultdict(deque)
     if isinstance(raw, dict) and raw.get('items'):
         from ai.read_queries import parse_material_segments
 
@@ -151,9 +157,18 @@ def _ai_try_wechat_document_from_vision_json(raw, message=''):
             if not rows:
                 if line:
                     parts.append(line)
-                fields = ('code', 'name', 'spec', 'quantity', 'unit')
-                line = ' '.join(str(_ai_item_value(item, k) or '').strip() for k in fields).strip()
+                code, name, spec, qty, unit = (
+                    str(_ai_item_value(item, key) or '').strip()
+                    for key in ('code', 'name', 'spec', 'quantity', 'unit')
+                )
+                # 无编码时把拆列的规格还原为“6204轴承”，避免把 6204 当成数量。
+                if not code and name and spec:
+                    name = name if spec in name else spec + name
+                    spec = ''
+                line = ' '.join(part for part in (code, name, spec if name else '', qty, unit) if part)
                 rows = parse_material_segments(line)
+            for row in rows:
+                evidence[row_key(row)].append(item)
             if not any(remaining[row_key(row)] for row in rows):
                 if line:
                     parts.append(line)
@@ -168,6 +183,21 @@ def _ai_try_wechat_document_from_vision_json(raw, message=''):
     extracted = _ai_extract_document_from_text(ocr_text)
     if not extracted:
         return None
+    if evidence:
+        # 与抵消原文重复证据使用同一键。逐行消耗，既不串给相邻行也不合并同料两笔。
+        for row in extracted['items']:
+            parsed = parse_material_segments(row['raw_text'])
+            if len(parsed) != 1:
+                continue
+            matches = evidence.get(row_key(parsed[0]))
+            if not matches:
+                continue
+            original = matches.popleft()
+            row['confidence'] = _ai_ocr_confidence(_ai_item_value(original, 'confidence'))
+            for key in ('barcode', 'batch_no', 'box_count', 'pcs_per_box', 'remark'):
+                value = _ai_item_value(original, key)
+                if value:
+                    row[key] = value
     extracted['extracted_by'] = 'vision_ocr_text'
     return extracted
 

@@ -1,6 +1,7 @@
 """AI-C07 剪贴板表格解析。保留原始数量和缺单据类型的提示标记。"""
 import re
 
+from ai.documents.constants import _recognized_adjustment_type
 from ai.documents.message_extraction import _ai_guess_doc_type_from_text
 from ai.documents.ocr_fields import _ai_extract_customer_from_text, _ai_ocr_number
 
@@ -175,6 +176,8 @@ def _ai_extract_document_table_from_text(message):
         'source_text': '\n'.join(part for part in source_parts if part),
         **header_values,
     }
+    if doc_type == 'adjustment':
+        extracted['adjustment_type'] = _recognized_adjustment_type(text)
     if doc_type in ('sales_out_order', 'out_order'):
         extracted['customer'] = header_values.get('customer') or _ai_extract_customer_from_text(text)
     return extracted
