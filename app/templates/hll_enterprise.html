@@ -123,16 +123,32 @@
     <span>未关联 {{ sums[2] }}</span><span>有效里程 {{ '%.3f'|format(sums[3]) if sums[3] is not none else '—' }} 公里</span>
     {% if price %}<strong>已完成及待确认回单实付 {{ '%.2f'|format(sums[4]) if sums[4] is not none else '—' }} 元</strong>{% endif %}
   </div>
-  {% if can_delete and page.total %}
-  <div class="d-flex flex-wrap align-items-center gap-2 px-3 pb-2" id="hllDeleteTools"
-       data-url="{{ url_for('hll_delete', **delete_filters) }}">
-    <label class="small"><input type="checkbox" class="form-check-input me-1" id="hllSelectPage">全选本页可删运单</label>
-    <button type="button" class="btn btn-sm btn-outline-danger" id="hllDeleteSelected" disabled>删除勾选（0）</button>
-    <button type="button" class="btn btn-sm btn-outline-danger" id="hllDeleteFiltered"
-            {% if not delete_filters %}disabled{% endif %}>按筛选删除（跨页）</button>
-    <span class="small text-muted">先查询再按筛选删除。已登记发货或同号待核对的运单受保护。</span>
+  {% if scope and page.total %}
+  <div class="d-flex flex-wrap align-items-center gap-2 px-3 pb-2">
+    <label class="small"><input type="checkbox" class="form-check-input me-1" id="hllSelectPage">全选本页</label>
+    <form id="hllExportForm" method="get" action="{{ url_for('hll_export') }}">
+      <input type="hidden" name="scope" value="{{ scope }}">
+      <input type="hidden" name="mode" value="selected">
+      <input type="hidden" name="sort" value="{{ params.get('sort', '') }}">
+      <button type="submit" class="btn btn-sm btn-outline-primary" id="hllExportSelected" disabled>导出勾选（0）</button>
+    </form>
+    <a class="btn btn-sm btn-outline-primary" id="hllExportFiltered" download
+       href="{{ url_for('hll_export', scope=scope, mode='filtered', sort=params.get('sort'), **filters) }}">
+      <i class="bi bi-file-earmark-excel" aria-hidden="true"></i>
+      {{ '按筛选导出（跨页）' if filters else '导出全部' }} · {{ page.total }} 单
+    </a>
+    {% if can_delete %}
+    <div class="d-flex flex-wrap align-items-center gap-2" id="hllDeleteTools" data-url="{{ url_for('hll_delete', **filters) }}">
+      <button type="button" class="btn btn-sm btn-outline-danger" id="hllDeleteSelected" disabled>删除勾选（0）</button>
+      <button type="button" class="btn btn-sm btn-outline-danger" id="hllDeleteFiltered"
+              {% if not filters %}disabled{% endif %}>按筛选删除（跨页）</button>
+      <span class="small text-muted">已登记发货的运单可导出，不能删除。</span>
+    </div>
+    {% endif %}
     <span class="small text-danger" role="status" id="hllDeleteHint"></span>
   </div>
+  {% endif %}
+  {% if can_delete and page.total %}
   <dialog id="hllDeleteDialog" class="m-auto border rounded-3 shadow p-4" style="width:min(30rem,94vw)"
           aria-labelledby="hllDeleteTitle" aria-describedby="hllDeleteSummary">
     <h3 class="h5" id="hllDeleteTitle">确认删除已保存运单</h3>
@@ -151,7 +167,7 @@
   <div class="table-responsive">
     <table class="table table-hover align-middle text-nowrap mb-0" id="hllTable" data-wms-column-context="list" data-mobile-live-table>
       <thead class="table-light"><tr>
-        {% if can_delete %}<th data-column-key="select" data-field-settings-required="true" style="width:3.5rem">选择</th>{% endif %}
+        {% if scope %}<th data-column-key="select" data-field-settings-required="true" style="width:3.5rem">选择</th>{% endif %}
         {% for key,title in [('pickup','用车时间'),('waybill','订单号'),('status','订单状态'),('recipient','收货单位'),('destination','收货地址'),('vehicle','车型'),('plate','车牌号'),('distance','里程 (km)'),('paid','实付运费（元）'),('employee','下单员工'),('notes','关联送货单'),('action','操作')] %}
         {% if price or key != 'paid' %}<th data-column-key="{{ key }}"{% if key in ('waybill','status','action') %} data-field-settings-required="true"{% endif %}>{{ title }}</th>{% endif %}
         {% endfor %}
@@ -162,10 +178,11 @@
         {% set total=totals.get(row.waybill, 0) %}
         {% set multi=row.details.get('点位数', '1')|float > 1 %}
         <tr>
-          {% if can_delete %}
+          {% if scope %}
           <td data-column-key="select">
             <input type="checkbox" class="form-check-input" data-hll-select value="{{ row.waybill }}"
-                   aria-label="选择运单 {{ row.waybill }}" {% if total %}disabled title="已登记发货，不能删除"{% endif %}>
+                   name="number" form="hllExportForm" aria-label="选择运单 {{ row.waybill }}"
+                   {% if total %}data-hll-protected title="已登记发货，可导出，不能删除"{% endif %}>
           </td>
           {% endif %}
           {% for key in ['pickup','waybill','status','recipient','destination','vehicle','plate','distance'] %}
@@ -208,7 +225,7 @@
             </details>
           </td>
         </tr>
-      {% else %}<tr><td colspan="{{ (12 if price else 11) + (1 if can_delete else 0) }}" class="text-muted text-center py-4">WMS 当前条件下没有运单。{% if scope and can_write %}可到官网查看历史订单，或调整筛选条件。{% endif %}</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="{{ (12 if price else 11) + (1 if scope else 0) }}" class="text-muted text-center py-4">WMS 当前条件下没有运单。{% if scope and can_write %}可到官网查看历史订单，或调整筛选条件。{% endif %}</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
@@ -224,7 +241,7 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-{% if can_delete and page.total %}<script src="{{ url_for('static', filename='js/pages/hll-delete.js') }}?v={{ static_asset_version('js/pages/hll-delete.js') }}"></script>{% endif %}
+{% if scope and page.total %}<script src="{{ url_for('static', filename='js/pages/hll-delete.js') }}?v={{ static_asset_version('js/pages/hll-delete.js') }}"></script>{% endif %}
 {% if can_write and scope %}<script src="{{ url_for('static', filename='js/pages/hll-enterprise.js') }}?v={{ static_asset_version('js/pages/hll-enterprise.js') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/hll-relay.js') }}?v={{ static_asset_version('js/pages/hll-relay.js') }}"></script>{% endif %}
 {% endblock %}

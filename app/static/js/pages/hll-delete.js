@@ -1,18 +1,17 @@
-// 只处理 WMS 已保存运单。官网用车日期和导入预览不参与删除。
+// 只处理 WMS 已保存运单。官网用车日期和导入预览不参与导出或删除。
 (() => {
     'use strict';
     const el = id => document.getElementById(id);
     const tools = el('hllDeleteTools');
-    if (!tools) return;
-    const {scope, profile} = el('hllPanel').dataset;
-    const form = el('hllSavedFilters'), endpoint = tools.dataset.url;
+    const form = el('hllSavedFilters'), exportSelected = el('hllExportSelected');
     const page = el('hllSelectPage'), selected = el('hllDeleteSelected'), filtered = el('hllDeleteFiltered');
     const dialog = el('hllDeleteDialog'), cancel = el('hllDeleteCancel'), confirm = el('hllDeleteConfirm');
     const hint = el('hllDeleteHint');
     const boxes = () => [...document.querySelectorAll('#hllTable [data-hll-select]:enabled')];
-    const checked = () => boxes().filter(box => box.checked).map(box => box.value);
+    const checked = () => boxes().filter(box => box.checked);
+    const deletable = () => checked().filter(box => !box.hasAttribute('data-hll-protected')).map(box => box.value);
     const values = () => new URLSearchParams(new FormData(form)).toString();
-    const initial = values(), hasFilter = !filtered.disabled;
+    const initial = values(), hasFilter = filtered && !filtered.disabled;
     let pending = null, busy = false;
 
     function update() {
@@ -20,13 +19,35 @@
         page.checked = count > 0 && count === total;
         page.indeterminate = count > 0 && count < total;
         page.disabled = busy || total === 0;
-        selected.disabled = busy || count === 0;
-        selected.textContent = '删除勾选（' + count + '）';
+        exportSelected.disabled = busy || count === 0;
+        exportSelected.textContent = '导出勾选（' + count + '）';
+        if (!tools) return;
+        const eligible = deletable().length;
+        selected.disabled = busy || eligible === 0;
+        selected.textContent = '删除勾选（' + eligible + '）';
         filtered.disabled = busy || !hasFilter || count > 0;
-        tools.querySelector('span.text-muted').textContent = count
-            ? '只删除勾选项。取消勾选后可按筛选条件跨页删除。'
-            : '先查询再按筛选删除。已登记发货或同号待核对的运单受保护。';
+        tools.querySelector('span.text-muted').textContent = count > eligible
+            ? '勾选中有 ' + (count - eligible) + ' 单已登记发货，可导出，删除时自动跳过。'
+            : '已登记发货的运单可导出，不能删除。';
     }
+
+    page.onchange = () => {
+        for (const box of boxes()) box.checked = page.checked;
+        update();
+    };
+    el('hllTable').addEventListener('change', update);
+    el('hllExportFiltered').addEventListener('click', event => {
+        if (values() !== initial) {
+            event.preventDefault();
+            hint.textContent = '筛选条件已修改，请先点击「查询已保存运单」。';
+        } else {
+            hint.textContent = '';
+        }
+    });
+    update();
+    if (!tools) return;
+    const {scope, profile} = el('hllPanel').dataset;
+    const endpoint = tools.dataset.url;
 
     function describe() {
         const fields = {q:'关键词', start:'用车起', end:'用车止', done_start:'完成起',
@@ -50,7 +71,7 @@
         return true;
     }
 
-    async function preview(mode, numbers) {
+    async function preview(mode, numbers, selectionSize = 0) {
         if (busy || dialog.open || !unchanged()) return;
         busy = true;
         update();
@@ -59,7 +80,8 @@
         try {
             const result = await WMS.api.post(endpoint, body, {handlesErrors:true});
             if (!unchanged()) return;
-            if (mode === 'filtered' && checked().length) {
+            if ((mode === 'filtered' && checked().length) || (selectionSize &&
+                (selectionSize !== checked().length || numbers.join() !== deletable().join()))) {
                 hint.textContent = '勾选状态已改变，请重新选择删除范围。';
                 return;
             }
@@ -69,9 +91,10 @@
             }
             hint.textContent = '';
             const range = mode === 'filtered' ? '筛选结果（全部页） · ' + describe() :
-                numbers.length === 1 ? '单条运单' : '本页勾选';
+                selectionSize ? '本页勾选' : '单条运单';
+            const protectedCount = result.protected + (selectionSize ? selectionSize - numbers.length : 0);
             el('hllDeleteRange').textContent = '企业 ' + scope + ' · ' + range;
-            el('hllDeleteSummary').textContent = '将删除 ' + result.count + ' 单，跳过受保护的 ' + result.protected + ' 单。';
+            el('hllDeleteSummary').textContent = '将删除 ' + result.count + ' 单，跳过受保护的 ' + protectedCount + ' 单。';
             el('hllDeleteNumbers').textContent = (result.count > result.sample.length ? '前 5 个订单号 ' : '订单号 ') +
                 result.sample.join('、');
             confirm.textContent = '确认删除 ' + result.count + ' 单';
@@ -86,16 +109,11 @@
         }
     }
 
-    page.onchange = () => {
-        for (const box of boxes()) box.checked = page.checked;
-        update();
-    };
-    el('hllTable').addEventListener('change', update);
     el('hllTable').addEventListener('click', event => {
         const button = event.target.closest('[data-delete-one]');
         if (button) preview('selected', [button.dataset.deleteOne]);
     });
-    selected.onclick = () => preview('selected', checked());
+    selected.onclick = () => preview('selected', deletable(), checked().length);
     filtered.onclick = () => preview('filtered', []);
     cancel.onclick = () => dialog.close();
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
@@ -123,5 +141,4 @@
             update();
         }
     };
-    update();
 })();

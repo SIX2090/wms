@@ -7,14 +7,30 @@
 </div>
 <div class="card table-responsive">
   <table class="table table-hover text-nowrap mb-0" data-disable-auto-resize="true">
-    <thead><tr>{% for label in ['批次','时间','企业 ID','操作人','来源','用车日期','读取','新增','更新','跳过','异常','待核对','耗时 (ms)','结果'] %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+    <thead><tr>{% for label in ['批次','时间','企业 ID','操作人','来源','用车日期','读取','新增','更新','跳过','异常','待核对','耗时 (ms)','结果'] %}<th>{{ label }}</th>{% endfor %}{% if can_delete %}<th>操作</th>{% endif %}</tr></thead>
     <tbody>{% for batch, s, records, offset in batches %}
       <tr id="batch-{{ batch.id }}"><td>#{{ batch.id }}</td><td>{{ batch.created.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ scope }}</td><td>{{ batch.username }}</td>
       <td>{{ batch.source }}</td><td>{{ s.start }} 至 {{ s.end }}</td>
       {% for key in ['total','added','updated','skipped','errors','review','ms'] %}<td>{{ s[key] }}</td>{% endfor %}
       <td>{{ s.outcome or ('待核对' if s.review else '同步失败' if s.error else '已保存') }}
-      {% if s.error %} · {{ s.error }}{% endif %}</td></tr>
-      {% if batch.size %}<tr><td colspan="14" class="text-wrap">
+      {% if s.error %} · {{ s.error }}{% endif %}</td>
+      {% if can_delete %}<td>
+        {% if awaiting_relay(batch.source, s) %}
+          <span class="small text-muted">等待回传，暂不可删</span>
+        {% else %}
+          <form method="post" action="{{ url_for('hll_history_delete') }}"
+                data-wms-confirm-title="删除同步批次 #{{ batch.id }}"
+                data-wms-confirm="确定删除批次 #{{ batch.id }}（{{ batch.source }}，{{ s.start }} 至 {{ s.end }}）及核对明细？删除后无法恢复。已保存运单、送货单关联和官网订单均会保留。">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="batch_id" value="{{ batch.id }}">
+            <input type="hidden" name="scope" value="{{ scope }}">
+            <input type="hidden" name="profile" value="{{ profile }}">
+            <input type="hidden" name="page" value="{{ page.page }}">
+            <button type="submit" class="btn btn-sm btn-outline-danger">删除批次</button>
+          </form>
+        {% endif %}
+      </td>{% endif %}</tr>
+      {% if batch.size %}<tr><td colspan="{{ 15 if can_delete else 14 }}" class="text-wrap">
         <details{% if offset or request.args.get('batch')|int == batch.id %} open{% endif %}>
           <summary>核对 #{{ batch.id }} · {{ batch.size }} 个订单号</summary>
           {% for record in records %}
@@ -31,7 +47,7 @@
           {% if offset + records|length < batch.size %}<a href="{{ url_for('hll_history', page=page.page, batch=batch.id, offset=offset + records|length) }}#batch-{{ batch.id }}">{{ '后 50 单' if records else '查看前 50 单' }}</a>{% endif %}
         </details>
       </td></tr>{% endif %}
-    {% else %}<tr><td colspan="14">暂无同步记录</td></tr>{% endfor %}</tbody>
+    {% else %}<tr><td colspan="{{ 15 if can_delete else 14 }}">暂无同步记录</td></tr>{% endfor %}</tbody>
   </table>
   {% if page.pages > 1 %}<nav class="card-footer">
     {% if page.has_prev %}<a href="?page={{ page.prev_num }}">上一页</a>{% endif %}

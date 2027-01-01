@@ -4,9 +4,10 @@ import hmac
 import json
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from io import BytesIO
 from time import monotonic
 
-from flask import abort, current_app, jsonify, render_template, request
+from flask import abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
@@ -203,6 +204,22 @@ def _matching_bills(scope, price):
     return query, summary, pending, valid
 
 
+def _sorted_bills(query):
+    sort = {'old': Bill.pickup.asc(), 'done': Bill.finished.desc(), 'distance': Bill.distance.desc()}
+    return query.order_by(sort.get(request.args.get('sort'), Bill.pickup.desc()), Bill.id.desc())
+
+
+def _bill_shipments(scope, numbers):
+    linked, totals = defaultdict(list), defaultdict(int)
+    for shipment in _hll_shipments().options(selectinload(SalesShipment.notes)).filter(
+            _hll_number().in_(numbers)).order_by(SalesShipment.id):
+        number = shipment.waybill.strip().upper()
+        totals[number] += 1
+        if shipment.hll_scope == scope:
+            linked[number].append(shipment)
+    return linked, totals
+
+
 def _list_data(scope, price):
     query, summary, pending, valid = _matching_bills(scope, price)
     sums = query.with_entities(
@@ -212,21 +229,93 @@ def _list_data(scope, price):
         db.func.sum(db.case((Bill.status.in_(['已完成', '待确认回单']), Bill.paid))) if price else db.literal(None),
         db.func.count(db.case((pending, 1))),
     ).one()
-    sort = {'old': Bill.pickup.asc(), 'done': Bill.finished.desc(), 'distance': Bill.distance.desc()}
-    page = query.order_by(sort.get(request.args.get('sort'), Bill.pickup.desc()), Bill.id.desc()).paginate(
+    page = _sorted_bills(query).paginate(
         page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
-    numbers = [r.waybill for r in page.items]
-    linked, totals = defaultdict(list), defaultdict(int)
-    for shipment in _hll_shipments().options(selectinload(SalesShipment.notes)).filter(
-            _hll_number().in_(numbers)).order_by(SalesShipment.id):
-        number = shipment.waybill.strip().upper()
-        totals[number] += 1
-        if shipment.hll_scope == scope:
-            linked[number].append(shipment)
+    linked, totals = _bill_shipments(scope, [r.waybill for r in page.items])
     return dict(page=page, sums=sums, linked=linked, totals=totals)
 
 
-_DELETE_FILTERS = ('q', 'status', 'linked', 'start', 'end', 'done_start', 'done_end')
+_BILL_FILTERS = ('q', 'status', 'linked', 'start', 'end', 'done_start', 'done_end')
+
+
+def _valid_filters(*, exporting=False):
+    args = request.args
+    allowed = _BILL_FILTERS + ('mode', 'scope', 'sort') if exporting else _BILL_FILTERS
+    return (all(k in allowed and len(args.getlist(k)) == 1 for k in args if not (exporting and k == 'number'))
+            and args.get('linked', '') in ('', 'yes', 'no', 'review', 'duplicate', 'unfinished'))
+
+
+def _valid_numbers(numbers):
+    return (0 < len(numbers) <= 30 and len(set(numbers)) == len(numbers)
+            and all(len(n) == 19 and n.isascii() and n.isdigit() for n in numbers))
+
+
+def _export_bills(scope, price):
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.utils import get_column_letter
+
+    args = request.args
+    mode, numbers = args.get('mode'), args.getlist('number')
+    if (not _valid_filters(exporting=True) or mode not in ('selected', 'filtered')
+            or (mode == 'selected' and not _valid_numbers(numbers)) or (mode == 'filtered' and numbers)):
+        abort(400, '请核对导出范围或重新勾选运单')
+    query, _, pending, _ = _matching_bills(scope, price)
+    query = _sorted_bills(query).add_columns(pending)
+    if mode == 'selected':
+        rows = query.filter(Bill.waybill.in_(numbers)).all()
+        if len(rows) != len(numbers):
+            abort(409, '勾选的运单已变化，请刷新后重新勾选')
+        batches = [rows]
+    else:
+        # 与列表共用查询，不套用页面上限。每批一次性读取发货登记和送货单。
+        batches = db.session.execute(query.statement.execution_options(yield_per=200)).partitions(200)
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet('货拉拉已保存运单')
+    sheet.freeze_panes = 'C2'
+    columns = [('用车时间', 22), ('订单号', 24), ('订单状态', 14), ('完成时间', 22), ('收货单位', 26),
+               ('收货地址', 36), ('车型', 12), ('车牌号', 14), ('里程（公里）', 16)]
+    if price:
+        columns.append(('实付运费（元）', 18))
+    columns.extend([('下单员工', 14), ('关联送货单', 30), ('待核对', 12), ('起始路线', 38),
+                    ('收货人信息', 40), ('最近同步', 22)])
+    for index, (_, width) in enumerate(columns, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.append([title for title, _ in columns])
+    for batch in batches:
+        linked, totals = _bill_shipments(scope, [bill.waybill for bill, _ in batch])
+        for bill, review in batch:
+            trips = linked[bill.waybill]
+            notes = [n.number for trip in trips for n in trip.notes]
+            if totals[bill.waybill] > len(trips):
+                notes.append('同号发货企业归属待核对')
+            values = [bill.pickup, bill.waybill, bill.status, bill.finished, bill.recipient, bill.destination,
+                      bill.vehicle, bill.plate, bill.distance]
+            if price:
+                values.append(bill.paid)
+            values.extend([bill.employee, '、'.join(notes) or ('已关联' if trips else '未关联'),
+                           '是' if review else '否', bill.details.get('起始路线'), bill.details.get('收货人信息'),
+                           bill.synced])
+            cells = []
+            for (title, _), value in zip(columns, values, strict=True):
+                cell = WriteOnlyCell(sheet, value=value)
+                if isinstance(value, str):
+                    # 订单号保持 19 位文本，外部导入的文本不能被 Excel 当成公式。
+                    cell.data_type = 's'
+                elif title == '里程（公里）':
+                    cell.number_format = '0.000'
+                elif title == '实付运费（元）':
+                    cell.number_format = '0.00'
+                cells.append(cell)
+            sheet.append(cells)
+    output = BytesIO()
+    book.save(output)
+    output.seek(0)
+    response = send_file(output, as_attachment=True, download_name=f'货拉拉已保存运单_{datetime.now():%Y%m%d_%H%M%S}.xlsx',
+                         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
 
 
 class _DeleteBills(BaseModel):
@@ -240,13 +329,11 @@ class _DeleteBills(BaseModel):
 
 def _delete_plan(form):
     args = request.args
-    if (any(k not in _DELETE_FILTERS or len(args.getlist(k)) != 1 for k in args)
-            or args.get('linked', '') not in ('', 'yes', 'no', 'review', 'duplicate', 'unfinished')):
+    if not _valid_filters():
         raise ValueError('请重新查询后再删除')
     query, summary, _, _ = _matching_bills(form.scope, _shipment_freight_enabled())
     if form.mode == 'selected':
-        if not form.numbers or len(set(form.numbers)) != len(form.numbers) or any(
-                len(n) != 19 or not n.isascii() or not n.isdigit() for n in form.numbers):
+        if not _valid_numbers(form.numbers):
             raise ValueError('请勾选本页要删除的运单')
         query = query.filter(Bill.waybill.in_(form.numbers))
     elif form.numbers or not any(v.strip() for v in args.values()):
@@ -317,13 +404,30 @@ def _record_issue(scope, source, form, started, reason, status=400, code=''):
     return jsonify(status='error', msg=reason), status
 
 
+class _DeleteBatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    batch_id: int = Field(gt=0, le=2**63-1)
+    scope: str = Field(min_length=1, max_length=32)
+    profile: str = Field(min_length=1, max_length=64)
+    page: int = Field(1, ge=1)
+
+
+def _visible_batches(scope):
+    return HllImport.query.filter(HllImport.scope == scope, HllImport.stats['deleted'].as_boolean().is_not(True))
+
+
+def _awaiting_relay(source, stats):
+    # 接单端可能仍在回传，未决记录也用于防止同一日期重复向官网发起导出。
+    return source == '浏览器同步' and stats.get('outcome') == '结果未知'
+
+
 def _history_page(scope):
     # 只展开小批次。大批次按需读取并逐页显示，避免一次载入三十批明细。
     records = db.func.json_array_length(HllImport.stats, '$.records')
     small = db.case((records > 50, db.func.json_remove(HllImport.stats, '$.records')),
                     else_=HllImport.stats)
     from models import User
-    page = HllImport.query.join(HllImport.operator).filter(HllImport.scope == scope).with_entities(
+    page = _visible_batches(scope).join(HllImport.operator).with_entities(
         HllImport.id, HllImport.created, HllImport.source, User.username, records.label('size'),
         db.cast(small, db.Text).label('summary')).order_by(HllImport.id.desc()).paginate(
             page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
@@ -337,9 +441,14 @@ def _history_page(scope):
             if offset < 0 or offset >= batch.size or offset % 50:
                 abort(400, '请核对明细页码')
             start = offset
-            stats['records'] = HllImport.query.filter_by(scope=scope, id=batch.id).one().stats['records'][start:start+50]
+            detail = _visible_batches(scope).filter(HllImport.id == batch.id).first()
+            if detail is None:
+                continue
+            stats['records'] = detail.stats['records'][start:start+50]
         batches.append((batch, stats, _history_records(stats, price), start))
-    return render_template('hll_history.html', page=page, batches=batches, scope=scope)
+    return render_template('hll_history.html', page=page, batches=batches, scope=scope,
+                           can_delete=current_user.role == 'admin' and bool(scope), profile=_profile(),
+                           awaiting_relay=_awaiting_relay)
 
 
 def register_hll_routes(app):
@@ -351,17 +460,26 @@ def register_hll_routes(app):
         can_write = current_user.role in _WRITERS
         if not can_write and current_user.role != 'finance':
             abort(403)
-        delete_filters = {key: request.args[key] for key in _DELETE_FILTERS if request.args.get(key, '').strip()}
+        filters = {key: request.args[key] for key in _BILL_FILTERS if request.args.get(key, '').strip()}
         today = date.today()
         latest = db.session.query(db.func.max(Bill.synced)).filter(Bill.scope == scope).scalar()
         response = app.make_response(render_template('hll_enterprise.html', **_list_data(scope, price),
-            can_delete=current_user.role == 'admin' and bool(scope), delete_filters=delete_filters,
+            can_delete=current_user.role == 'admin' and bool(scope), filters=filters,
             can_write=can_write, active=ACTIVE, known=KNOWN, money=HIDDEN, price=price, scope=scope, today=today,
             start=today-timedelta(days=29), profile=_profile() if can_write else '', paused=external_operations_paused(),
             statuses=[r[0] for r in db.session.query(Bill.status).filter_by(scope=scope).distinct()],
             latest=latest, params=request.args.to_dict()))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
+
+    @app.route('/sales/shipments/hll/export')
+    @login_required
+    @require_role('sales', 'warehouse', 'finance')
+    def hll_export():
+        scope = _scope()
+        if not scope or request.args.get('scope') != scope or current_user.role not in (*_WRITERS, 'finance'):
+            abort(403)
+        return _export_bills(scope, _shipment_freight_enabled())
 
     @app.route('/sales/shipments/hll/delete', methods=['POST'])
     @login_required
@@ -461,6 +579,39 @@ def register_hll_routes(app):
         response = app.make_response(_history_page(_scope()))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
+
+    @app.route('/sales/shipments/hll/history/delete', methods=['POST'])
+    @login_required
+    @require_role('admin')
+    def hll_history_delete():
+        from pydantic import ValidationError
+        data = request.form.to_dict()
+        data.pop('csrf_token', None)
+        try:
+            form = _DeleteBatch.model_validate(data)
+        except ValidationError:
+            abort(400, '请核对同步批次')
+        if current_user.role != 'admin' or form.scope != _scope() or form.profile != _profile():
+            abort(403)
+        try:
+            db.session.execute(db.update(HllImport).where(db.false()).values(scope=form.scope))
+            history = _visible_batches(form.scope)
+            batch = history.filter(HllImport.id == form.batch_id).first()
+            if not batch or _awaiting_relay(batch.source, batch.stats):
+                db.session.rollback()
+                abort(409, '批次已删除或仍在等待官网回传，请刷新同步记录')
+            # 运单的 batch_id 不可为空。清除核对明细和汇总，只保留外键及同步状态所需的结果。
+            batch.stats = dict(deleted=True, outcome=batch.stats.get('outcome'))
+            log_operation('删除货拉拉同步批次', f'企业 {form.scope}，批次 #{batch.id}，{batch.source}',
+                          'hll_import', batch.id, commit=False)
+            db.session.flush()
+            page = min(form.page, max(1, (history.count()+29)//30))
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            abort(503, '暂时无法删除，请刷新同步记录后重试')
+        flash(f'已删除同步批次 #{form.batch_id} 和核对明细，已保存运单及送货单关联均已保留。', 'success')
+        return redirect(url_for('hll_history', page=page))
 
     @app.route('/sales/shipments/hll/event', methods=['POST'])
     @login_required
