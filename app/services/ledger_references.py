@@ -1,5 +1,6 @@
 """库存流水引用的来源单、业务日期与详情链接。"""
 from flask import url_for
+from sqlalchemy.orm import joinedload, selectinload
 
 from db import db
 from models import (
@@ -8,6 +9,7 @@ from models import (
     OpeningStock, OutOrder, ProductionRequisition, SalesOrder, SubcontractIssue,
     SubcontractOrder, SubcontractReceive, TransferOrder,
 )
+from services.document_contracts import line_terms, production_terms
 
 
 REPORT_REFERENCE_LINKS = {
@@ -161,6 +163,63 @@ def _ledger_contract_no_getters():
         'in_order': (InOrder, InOrderItem, 'in_order_id'),
         'out_order': (OutOrder, OutOrderItem, 'out_order_id'),
     }
+
+
+def ledger_contract_terms(transactions):
+    """按页加载来源单，按流水返回成对的合同编号和工程名称。"""
+    groups = {}
+    for t in transactions:
+        if t.reference_id is not None and t.reference_type in REPORT_REFERENCE_LINKS:
+            groups.setdefault(t.reference_type, set()).add(t.reference_id)
+
+    documents = {}
+    by_material = {}
+    by_requisition = {}
+    getters = _ledger_contract_no_getters()
+    for kind, ids in groups.items():
+        model = REPORT_REFERENCE_LINKS[kind]['model']
+        query = model.query.filter(model.id.in_(ids))
+        if kind in getters:
+            item_model = getters[kind][1]
+            query = query.options(
+                joinedload(model.contract), selectinload(model.items).joinedload(item_model.contract),
+            )
+        for doc in query.all():
+            documents[kind, doc.id] = doc
+            if kind == 'requisition':
+                by_requisition[doc.id] = production_terms(doc)[1:]
+            elif kind in getters:
+                for item in doc.items:
+                    key = (kind, doc.id, item.material_id)
+                    _, number, project = line_terms(item, doc)
+                    # 入库行的空串表示已清空，只有历史 NULL 才能继承表头。
+                    if kind == 'in_order':
+                        if item.contract_no == '':
+                            number = ''
+                        if item.project_name == '':
+                            project = ''
+                    by_material.setdefault(key, set()).add((number.strip(), project.strip()))
+
+    terms = {}
+    for t in transactions:
+        kind = t.reference_type
+        doc = documents.get((kind, t.reference_id))
+        if doc is None:
+            continue
+        if kind == 'requisition':
+            terms[t.id] = by_requisition[doc.id]
+        elif kind in getters:
+            pairs = by_material.get((kind, doc.id, t.material_id))
+            if not pairs:
+                terms[t.id] = line_terms(None, doc)[1:]
+            elif len(pairs) == 1:
+                terms[t.id] = next(iter(pairs))
+            else:
+                # 流水不保存单据行 ID，重复物料不能任选一行。
+                numbers = {number for number, _ in pairs}
+                terms[t.id] = ((next(iter(numbers)), '待核对') if len(numbers) == 1
+                               else ('多合同／归属待核（见原单明细）', ''))
+    return documents, terms
 
 
 def _ledger_contract_no_map(transactions):

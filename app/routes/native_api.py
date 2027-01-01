@@ -3352,7 +3352,9 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             resolve_request_warehouse,
             _filter_txn_list_by_warehouse_scope,
         )
-        from services.ledger_references import REPORT_REFERENCE_LINKS, _ledger_document_date_map, ledger_reference_label
+        from services.ledger_references import (
+            REPORT_REFERENCE_LINKS, _ledger_document_date_map, ledger_contract_terms, ledger_reference_label,
+        )
         from services.report_filters import _warehouse_scoped_txn_condition, _material_filter_clause
         from services.report_catalog import REFERENCE_TYPE_LABELS
         MOBILE_API_PAGE_SIZE_DEFAULT = native_api_bindings().mobile_api_page_size_default()
@@ -3493,16 +3495,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         out_order_labels = _ledger_out_order_labels(page_rows)
         from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
-        documents = {}
-        groups = {}
-        for t in page_rows:
-            if t.reference_id is not None and t.reference_type:
-                groups.setdefault(t.reference_type, set()).add(t.reference_id)
-        for kind, ids in groups.items():
-            config = REPORT_REFERENCE_LINKS.get(kind)
-            if config:
-                model = config['model']
-                documents.update(((kind, doc.id), doc) for doc in model.query.filter(model.id.in_(ids)).all())
+        documents, contract_terms = ledger_contract_terms(page_rows)
         in_unit_totals, in_unit_totals_text, in_mixed_units = format_mobile_unit_totals(in_unit_map)
         out_unit_totals, out_unit_totals_text, out_mixed_units = format_mobile_unit_totals(out_unit_map)
         mixed_units = bool(
@@ -3531,6 +3524,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             ref_cfg = REPORT_REFERENCE_LINKS.get(t.reference_type or '')
             doc = documents.get((t.reference_type, t.reference_id)) if ref_cfg else None
             reference_no = str(getattr(doc, ref_cfg['number'], '') or '') if (doc and ref_cfg) else ''
+            contract_no, project_name = contract_terms.get(t.id, ('', ''))
             items.append({
                 'id': t.id,
                 'business_date': txn_date.isoformat(),
@@ -3546,6 +3540,8 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 'reference_type': t.reference_type or '',
                 'reference_id': t.reference_id,
                 'reference_no': reference_no,
+                'contract_no': contract_no,
+                'project_name': project_name,
                 'quantity': round_to_2_decimals(q),
                 'direction': 'in' if incoming != 0 else ('out' if outgoing != 0 else 'zero'),
                 'operator': t.operator.username if t.operator else '',

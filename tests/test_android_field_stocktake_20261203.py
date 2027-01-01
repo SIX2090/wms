@@ -48,13 +48,18 @@ def test_count_one_book_per_material(second, expected):
         assert w.StockTransaction.query.count() == 0
 
 
-def test_display_business_date_and_operation_time():
+def test_in_out_detail_shows_contract_and_project_instead_of_dates():
     from pathlib import Path
     path = Path(__file__).resolve().parents[1] / "app/android-native-wms/app/src/main/java/com/factory/wms"
     dto = (path/"data/model/InOutDetailReportModels.kt").read_text("utf8")
     screen = (path/"ui/screens/InOutDetailReportScreen.kt").read_text("utf8")
-    assert '@SerializedName("business_date")' in dto
-    assert "item.businessDate" in screen and "业务日期" in screen and "操作时间" in screen
+    row = screen.split("fun InOutDetailItemRow(", 1)[1].split("\n}", 1)[0]
+    for key in ("business_date", "created_at", "transaction_type_label", "contract_no", "project_name"):
+        assert f'@SerializedName("{key}")' in dto
+    assert "item.contractNo" in row and "合同编号" in row
+    assert "item.projectName" in row and "工程名称" in row
+    for old in ("item.transactionTypeLabel", "item.businessDate", "item.createdAt", "业务日期", "操作时间"):
+        assert old not in row
 
 
 def test_stocktake_recognition_route_reacts_to_profile_changes():

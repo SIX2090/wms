@@ -43,7 +43,7 @@ data class InOutDetailSummary(
 
 data class InOutDetailItem(
     @SerializedName("id") val id: Int,
-    /** 服务端格式化 yyyy-MM-dd HH:mm:ss，只用于显示 */
+    /** 保留服务端的操作时间和业务日期，明细卡片不显示日期。 */
     @SerializedName("created_at") val createdAt: String? = null,
     @SerializedName("material_id") val materialId: Int? = null,
     @SerializedName("material_code") val materialCode: String? = null,
@@ -52,7 +52,7 @@ data class InOutDetailItem(
     @SerializedName("spec") val spec: String? = null,
     @SerializedName("unit") val unit: String? = null,
     @SerializedName("transaction_type") val transactionType: String? = null,
-    /** 服务端已映射好的中文标签（如 采购入库/销售出库），直接展示 */
+    /** 服务端已映射好的中文标签（如 采购入库/销售出库） */
     @SerializedName("transaction_type_label") val transactionTypeLabel: String? = null,
     @SerializedName("reference_type") val referenceType: String? = null,
     @SerializedName("reference_id") val referenceId: Int? = null,
@@ -63,5 +63,7 @@ data class InOutDetailItem(
     @SerializedName("operator") val operator: String? = null,
     @SerializedName("location") val location: String? = null,
     @SerializedName("remark") val remark: String? = null,
-    @SerializedName("business_date") val businessDate: String? = null
+    @SerializedName("business_date") val businessDate: String? = null,
+    @SerializedName("contract_no") val contractNo: String? = null,
+    @SerializedName("project_name") val projectName: String? = null
 )

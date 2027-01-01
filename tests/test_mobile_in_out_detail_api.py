@@ -13,6 +13,7 @@ S6. 分页元数据完整：total / page / page_size / total_pages（R1）。
 S7. 方向过滤：direction=in 只列入库、direction=out 只列出库。
 S8. 日期校验：非法格式 / 未来日期 / 起 > 止 → 400；自定义历史范围生效。
 S9. keyword 过滤 + sort 校验（非法 sort → 400；编码升序排序正确）。
+S10. 合同和工程按单据、物料配对，保留缺失和歧义。
 """
 from __future__ import annotations
 
@@ -152,6 +153,87 @@ class TestMobileInOutDetailApi:
         assert r.status_code == 200, r.get_data(as_text=True)
         data = r.get_json()["data"]
         assert data["summary"]["total_in_quantity"] == 30, "B仓应只见 30"
+
+    def test_ledger_contract_terms(self):
+        """同号入、出库单不串单，行合同优先，领料单可继承表头。"""
+        from app import InOrder, InOrderItem, OutOrder, OutOrderItem, StockTransaction
+
+        client, wh_a, _ = self._setup()
+        with app_module.app.app_context():
+            first = _seed_material("M001", "互感器")
+            second = _seed_material("M002", "开关")
+            cleared = _seed_material("M003", "端子")
+            inbound = InOrder(order_no="RK01", warehouse="A仓", status="completed",
+                              contract_no="HEAD", project_name="表头工程")
+            issue = OutOrder(order_no="LL01", warehouse="A仓", status="completed",
+                             business_type="领料单", contract_no="LL-1", project_name="车间改造")
+            db.session.add_all([inbound, issue])
+            db.session.flush()
+            line = dict(quantity=1, price=1, amount=1)
+            db.session.add_all([
+                InOrderItem(in_order_id=inbound.id, material_id=first, contract_no="HT-1",
+                            project_name="一号站", **line),
+                InOrderItem(in_order_id=inbound.id, material_id=second, contract_no="HT-2", **line),
+                InOrderItem(in_order_id=inbound.id, material_id=cleared, contract_no="", project_name="", **line),
+                StockTransaction(material_id=cleared, warehouse_id=wh_a, transaction_type="in",
+                                 quantity=1, reference_type="in_order", reference_id=inbound.id),
+                OutOrderItem(out_order_id=issue.id, material_id=first, **line),
+                OutOrderItem(out_order_id=issue.id, material_id=second, contract_no="LL-2",
+                             project_name="二号站", **line),
+                OutOrderItem(out_order_id=issue.id, material_id=second, contract_no="LL-3",
+                             project_name="三号站", **line),
+            ])
+            for mid in (first, second):
+                db.session.add_all([
+                    StockTransaction(material_id=mid, warehouse_id=wh_a, transaction_type="in",
+                                     quantity=1, reference_type="in_order", reference_id=inbound.id),
+                    StockTransaction(material_id=mid, warehouse_id=wh_a, transaction_type="out",
+                                     quantity=-1, reference_type="out_order", reference_id=issue.id),
+                ])
+            db.session.commit()
+            _seed_txn(first, wh_a, 3)
+
+        _login(client)
+        response = client.get(URL, query_string={"warehouse_id": wh_a})
+        assert response.status_code == 200
+        data = response.get_json()["data"]
+        assert data["summary"]["total_count"] == len(data["items"]) == 6
+        assert {(r["reference_no"], r["material_code"]): (r["contract_no"], r["project_name"])
+                for r in data["items"]} == {
+            ("RK01", "M001"): ("HT-1", "一号站"),
+            ("RK01", "M002"): ("HT-2", ""),
+            ("RK01", "M003"): ("", ""),
+            ("LL01", "M001"): ("LL-1", "车间改造"),
+            ("LL01", "M002"): ("多合同／归属待核（见原单明细）", ""),
+            ("", "M001"): ("", ""),
+        }
+        assert all(row["business_date"] and row["created_at"] for row in data["items"])
+
+    def test_requisition_contract_from_project_revision(self):
+        from app import Contract, ProductionRequisition, StockTransaction, User
+        from models.documents import ProjectBOMRevision
+
+        client, wh_a, _ = self._setup()
+        with app_module.app.app_context():
+            mid = _seed_material("M003", "接触器")
+            contract = Contract(contract_no="GC-3", project_name="三号站")
+            db.session.add(contract)
+            db.session.flush()
+            revision = ProjectBOMRevision(contract_id=contract.id, number=1, operator_id=User.query.one().id)
+            db.session.add(revision)
+            db.session.flush()
+            issue = ProductionRequisition(req_no="LL03", warehouse="A仓", status="completed",
+                                          project_bom_revision_id=revision.id)
+            db.session.add(issue)
+            db.session.flush()
+            db.session.add(StockTransaction(material_id=mid, warehouse_id=wh_a, transaction_type="requisition",
+                                            quantity=-2, reference_type="requisition", reference_id=issue.id))
+            db.session.commit()
+        _login(client)
+        response = client.get(URL, query_string={"warehouse_id": wh_a, "direction": "out"})
+        assert response.status_code == 200
+        row, = response.get_json()["data"]["items"]
+        assert (row["contract_no"], row["project_name"], row["quantity"]) == ("GC-3", "三号站", -2)
 
     def test_summary_decoupled_from_pagination(self):
         """S5：page_size=2 时 summary 仍覆盖全集（汇总与分页解耦，R1）。"""

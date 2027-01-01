@@ -10,9 +10,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import com.factory.wms.data.model.InOutDetailItem
 import com.factory.wms.data.model.StockLedgerItem
 import com.factory.wms.data.model.StocktakeRecordDto
 import com.factory.wms.data.model.StocktakeRecordDetailItemDto
+import com.factory.wms.ui.screens.InOutDetailItemRow
 import com.factory.wms.ui.screens.StockLedgerItemRow
 import com.factory.wms.ui.screens.StocktakeRecordCard
 import com.factory.wms.ui.screens.StocktakeRecordDetailRow
@@ -53,16 +55,44 @@ class NativeRecordReadableTest(private val scale: Float, private val dark: Boole
         fullText("采购入库 · RK-20261112-004")
         fullText("2026-11-12 09:20 · 王仓管 · 库位 A-01-03 · 采购到货")
     }
-    @Test fun novemberCorrectionShowsBusinessDateAndDecemberOperationSeparately() {
-        val row = com.google.gson.Gson().fromJson(
-            """{"id":1,"business_date":"2026-11-15","created_at":"2026-12-02 09:20","material_code":"M01","quantity":-2,"direction":"in","location":"旧仓名"}""",
-            com.factory.wms.data.model.InOutDetailItem::class.java)
-        activity.get().setContent { WmsTheme(darkTheme = dark) {
-            com.factory.wms.ui.screens.InOutDetailItemRow(row, locationEnabled = false)
+    private fun showInOutDetail(row: InOutDetailItem, locationEnabled: Boolean = false) {
+        activity.get().setContent { CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+            WmsTheme(darkTheme = dark) { InOutDetailItemRow(row, locationEnabled) }
         } }
-        compose.onNodeWithText("业务日期 2026-11-15", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("操作时间 2026-12-02 09:20", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("库位 旧仓名", substring = true).assertDoesNotExist()
+        for (text in listOfNotNull(row.transactionTypeLabel, "业务日期", "操作时间", row.businessDate, row.createdAt)) {
+            compose.onNodeWithText(text, substring = true).assertDoesNotExist()
+        }
+    }
+    @Test fun inboundAndRequisitionShowFullContractAndProject() {
+        val inbound = com.google.gson.Gson().fromJson(
+            """{"id":1,"transaction_type_label":"入库","direction":"in","quantity":6,"unit":"个",
+                "business_date":"2026-11-15","created_at":"2026-12-02 09:20","operator":"王仓管","location":"A-01",
+                "contract_no":"HT-20261231-1234567890","project_name":"工业园区二期配电房高低压成套设备改造工程"}""",
+            InOutDetailItem::class.java)
+        val requisition = inbound.copy(id = 2, transactionTypeLabel = "领料单", direction = "out", quantity = -2.0)
+        for (row in listOf(inbound, requisition)) {
+            showInOutDetail(row, locationEnabled = row == requisition)
+            fullText("合同编号 HT-20261231-1234567890")
+            fullText("工程名称 工业园区二期配电房高低压成套设备改造工程")
+            compose.onNodeWithText("王仓管", substring = true).assertIsDisplayed()
+            val location = compose.onNodeWithText("库位 A-01", substring = true)
+            if (row == requisition) location.assertIsDisplayed() else location.assertDoesNotExist()
+        }
+    }
+    @Test fun missingOrBlankProjectFieldsNeverFallBackToCorrectionDates() {
+        for (fields in listOf("", """, "contract_no":"  ", "project_name":"  " """)) {
+            val row = com.google.gson.Gson().fromJson(
+                """{"id":1,"business_date":"2026-11-15","created_at":"2026-12-02 09:20",
+                    "material_code":"M01","quantity":-2,"direction":"in","location":"旧仓名"$fields}""",
+                InOutDetailItem::class.java)
+            assertEquals("2026-11-15", row.businessDate)
+            assertEquals("2026-12-02 09:20", row.createdAt)
+            showInOutDetail(row)
+            fullText("合同编号 —")
+            fullText("工程名称 —")
+            compose.onNodeWithContentDescription("入库更正").assertExists()
+            compose.onNodeWithText("库位 旧仓名", substring = true).assertDoesNotExist()
+        }
     }
     @Test fun zeroDifferenceAndFullRecordIdentifiersRemainVisible() {
         val record = StocktakeRecordDto(id = 1, checkNo = "PD-20261114-002", date = "2026-11-14", warehouse = "一号仓",

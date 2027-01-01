@@ -13,7 +13,7 @@
 | 库存查询缺仓库 | BUG-2026-12-03-025 | 配置默认仓仍须显式传查询仓库。分别验证漏传、指定仓与允许的全仓入口 | `tests/test_android_field_data_20261203.py::test_stock_reads_require_explicit_warehouse_even_with_default` |
 | 盘点多卡板 | BUG-2026-12-03-019 | 每行只显示本卡板实盘，按批次、物料合计后只减一次冻结账面。空白与零分开验证 | `tests/test_android_field_stocktake_20261203.py::test_count_one_book_per_material` |
 | 月报价格开关 | BUG-2026-12-02-008 | 切换后重新查询，核对响应、Excel 和打印。其他自定义模板另验 | `tests/test_monthly_price_visibility_20261202.py::test_price_toggle_query_export_and_builtin_print` |
-| 安卓报表更正日期 | BUG-2026-12-03-020 | 同时保留原业务日和实际操作时间。此入口检查原生端源码，另验跨月汇总与真机 | `tests/test_android_field_stocktake_20261203.py::test_display_business_date_and_operation_time` |
+| 安卓出入库明细 | BUG-2026-12-03-020 | 接口和客户端模型保留原业务日和操作时间。2027-01-01 起卡片改显合同编号、工程名称，另验跨月汇总与真机 | `tests/test_android_field_stocktake_20261203.py::test_in_out_detail_shows_contract_and_project_instead_of_dates` |
 | 物料档案只读权限 | BUG-2026-12-03-024 | 角色变化后复核上传、删除及打印能力，按钮与后端都要验 | `tests/test_android_field_data_20261203.py::test_material_archive_capabilities` |
 | AI 识别草稿 | BUG-2026-12-03-023 | 不只看首页入口，保存时复核账号、灰度与权限 | `tests/test_android_field_data_20261203.py::test_recognized_draft_access` |
 | 打印发送重试 | BUG-2026-11-29-002 | 同一请求重用原回执，改变内容须冲突，用户重新发起才新增任务 | `tests/test_print_queue.py::test_print_request_replays_original_job_but_allows_another_print` |

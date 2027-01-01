@@ -444,30 +444,6 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        // 类型标签 + 时间 + 操作人 + 库位（可空字段逐项判空拼接）
-                        val meta = listOfNotNull(
-                            item.transactionTypeLabel?.takeIf { it.isNotBlank() },
-                            item.businessDate?.takeIf { it.isNotBlank() }?.let { "业务日期 $it" },
-                            item.createdAt?.takeIf { it.isNotBlank() }?.let { "操作时间 $it" },
-                            item.operator?.takeIf { it.isNotBlank() },
-                            item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let { "库位 $it" }
-                        ).joinToString(" · ")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (movement.isActualOutbound) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                                contentDescription = movement.directionDescription,
-                                modifier = Modifier.size(18.dp),
-                                tint = accentColor
-                            )
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    meta,
-                                    modifier = Modifier.weight(1f).padding(start = 4.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
                     }
                 },
                 quantity = {
@@ -484,6 +460,30 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
                     )
                 }
             )
+            // 合同和工程可用整张卡片的宽度，长文本自然折行。
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(
+                    imageVector = if (movement.isActualOutbound) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                    contentDescription = movement.directionDescription,
+                    modifier = Modifier.size(18.dp),
+                    tint = accentColor
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    val style = MaterialTheme.typography.bodyMedium
+                    val color = MaterialTheme.colorScheme.onSurfaceVariant
+                    val contractNo = item.contractNo.orEmpty().trim().ifBlank { "—" }
+                    val projectName = item.projectName.orEmpty().trim().ifBlank { "—" }
+                    Text("合同编号 $contractNo", style = style, color = color)
+                    Text("工程名称 $projectName", style = style, color = color)
+                    val meta = listOfNotNull(
+                        item.operator?.takeIf { it.isNotBlank() }?.let { "操作人 $it" },
+                        item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let { "库位 $it" }
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, style = MaterialTheme.typography.bodySmall, color = color)
+                    }
+                }
+            }
         }
     }
 }
