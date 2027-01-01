@@ -54,7 +54,8 @@
                 (busy ? 'text-warning' : button.disabled ? 'text-danger' : 'text-success');
             detail.textContent = '最近连接 ' + (data.last_seen || '—') +
                 ' · 最近同步成功 ' + (data.last_success || '—') +
-                ' · 最近结果 ' + (messages[data.last_result] || data.last_result || '—');
+                ' · 最近结果 ' + (messages[data.last_result] || data.last_result || '—') +
+                (data.auto_sync ? ' · 每日 00:00 自动核查同步前一天' : '');
         } catch (err) {
             if (turn !== revision) return;
             button.disabled = true;

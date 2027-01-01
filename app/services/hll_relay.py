@@ -1,5 +1,6 @@
 """Single Windows WMS process. The operator's browser owns the portal session."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+import os
 import re
 from secrets import token_hex
 from threading import Lock
@@ -10,12 +11,65 @@ from flask import abort, current_app, request
 from flask_login import current_user
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.settings import get_system_setting, get_system_setting_bool, set_system_setting
 from db import db
 from models import HllImport, HllWaybill, User
 from services.hll_import import LIMIT
 
 _LOCK = Lock()
 _AGENT = {'release', 'poll', 'claim', 'compare', 'authorize', 'download', 'file', 'stop', 'empty'}
+_AUTO_WINDOW_MINUTES = 15
+
+
+def _now_dt():
+    return datetime.now()
+
+
+def _auto_sync_enabled():
+    raw = os.getenv('WMS_HLL_AUTO_SYNC')
+    if raw is not None and raw.strip() != '':
+        return raw.strip().lower() not in ('0', 'false', 'no', 'off')
+    return get_system_setting_bool('hll_auto_sync_enabled', default=True)
+
+
+def _maybe_schedule_daily(state, now):
+    """At 00:00-00:14, dispatch yesterday once when the relay agent is idle.
+
+    The relay extension always queries the portal for yesterday first and
+    stops with ``empty`` / ``current`` when there are no new completed orders.
+    """
+    if not _auto_sync_enabled():
+        return None
+    current_dt = _now_dt()
+    if current_dt.hour != 0 or current_dt.minute >= _AUTO_WINDOW_MINUTES:
+        return None
+    target = current_dt.date() - timedelta(days=1)
+    target_str = str(target)
+    if state.get('auto_date') == target_str:
+        return None
+    done_key = f"hll_auto_sync_done:{state['scope']}"
+    if get_system_setting(done_key, '') == target_str:
+        state['auto_date'] = target_str
+        return None
+    stats = HllImport.stats
+    if HllImport.query.filter_by(scope=state['scope'], source='浏览器同步').filter(
+            stats['outcome'].as_string() == '结果未知',
+            stats['start'].as_string() <= target_str,
+            stats['end'].as_string() >= target_str).first():
+        state['auto_date'] = target_str
+        set_system_setting(done_key, target_str)
+        db.session.commit()
+        state['last'] = (current_dt, 'history')
+        return None
+    # Mark today's run before dispatch so login expiry or portal errors never loop every 5s.
+    state['auto_date'] = target_str
+    set_system_setting(done_key, target_str)
+    db.session.commit()
+    operator_id, version = state['operator']
+    job = dict(id=token_hex(16), user=operator_id, version=version, state='reading',
+               started=now, seen=now, start=target, end=target, auto=True)
+    state['task'] = job
+    return job
 
 
 class RelayForm(BaseModel):
@@ -101,7 +155,7 @@ def _connection(state, job, online, now):
     return dict(state=status, last_seen=state.get('last_seen', ''),
                 last_result=result, last_success=success[0].strftime(stamp) if success else '',
                 phase=job['state'] if job else '', start=str(job['start']) if job else '',
-                end=str(job['end']) if job else '')
+                end=str(job['end']) if job else '', auto_sync=_auto_sync_enabled())
 
 
 def relay_step(form, finish):
@@ -155,8 +209,14 @@ def relay_step(form, finish):
                 abort(409)
             if (online or job) and state['operator'] != (current_user.id, current_user.session_version):
                 abort(403)
-            state['last_seen'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            state['last_seen'] = _now_dt().strftime('%Y-%m-%d %H:%M:%S')
             state.update(agent=form.agent, seen=now, operator=(current_user.id, current_user.session_version))
+            if action == 'poll' and job and job.get('auto'):
+                job['seen'] = now
+            if action == 'claim' and not job:
+                job = _maybe_schedule_daily(state, now)
+                if job:
+                    return dict(state='reading', job=job['id'], start=str(job['start']), end=str(job['end']))
             if action == 'claim' and job and job['state'] == 'queued':
                 job['state'] = 'reading'
                 return dict(state='reading', job=job['id'], start=str(job['start']), end=str(job['end']))
@@ -178,7 +238,9 @@ def relay_step(form, finish):
             if (state['agent'] != form.agent or state['operator'] != (current_user.id, current_user.session_version)):
                 abort(403)
             state['seen'] = now
-            state['last_seen'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            state['last_seen'] = _now_dt().strftime('%Y-%m-%d %H:%M:%S')
+            if job.get('auto'):
+                job['seen'] = now
         elif current_user.id != job['user'] or current_user.session_version != job['version']:
             abort(403)
         if action in ('compare', 'authorize', 'download', 'file', 'finish'):
@@ -202,7 +264,8 @@ def relay_step(form, finish):
             abort(409)
         # The initiating page must still be polling under the same account after
         # the agent asks for each irreversible step. Never retry an authorized click.
-        if (action, phase) in (('compare', 'reading'), ('authorize', 'reading'), ('download', 'export')):
+        if not job.get('auto') and (action, phase) in (
+                ('compare', 'reading'), ('authorize', 'reading'), ('download', 'export')):
             if not job.setdefault('ack', False) or now - job['seen'] > 10:
                 return dict(state='waiting')
             del job['ack']
@@ -221,6 +284,16 @@ def relay_step(form, finish):
             if not content or len(content) > LIMIT:
                 abort(400)
             job.update(content=content, state='ready')
+            if job.get('auto'):
+                try:
+                    result = finish(job)
+                except Exception:
+                    state['last'] = (_now_dt(), 'unknown')
+                    state['task'] = None
+                    raise
+                state['last'] = (_now_dt(), result['outcome'])
+                state['task'] = None
+                return dict(result, state='done')
         elif action == 'finish' and phase == 'ready':
             state['task'] = None
             return finish(job)
