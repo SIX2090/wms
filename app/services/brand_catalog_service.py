@@ -530,17 +530,26 @@ def _catalog_row_payload(row: BrandProductCatalog, package_type: str, matched_co
 
 
 def _resolve_mitsubishi_catalog_db_path() -> Path | None:
-    """定位只读独立三菱产品数据库（环境变量/系统设置优先，缺省回退标准本地路径）。"""
+    """定位只读独立三菱产品数据库（环境变量/系统设置优先，缺省回退标准本地路径，权限受限时安全返回 None）。"""
+    env_raw = str(os.environ.get('WMS_MITSUBISHI_CATALOG_DB', '') or '').strip()
+    if env_raw:
+        try:
+            p = Path(env_raw)
+            return p if p.is_file() else None
+        except OSError:
+            return None
     for raw in (
-        os.environ.get('WMS_MITSUBISHI_CATALOG_DB', ''),
         get_system_setting('mitsubishi_catalog_db_path', '') or '',
         r'C:\Mitsubishi-Product-Catalog\data\mitsubishi_products.db',
     ):
         txt = str(raw or '').strip()
         if txt:
-            p = Path(txt)
-            if p.is_file():
-                return p
+            try:
+                p = Path(txt)
+                if p.is_file():
+                    return p
+            except OSError:
+                continue
     return None
 
 
@@ -554,7 +563,7 @@ def lookup_external_mitsubishi_catalog(
     try:
         conn = sqlite3.connect(f'file:{db_path.as_posix()}?mode=ro', uri=True, timeout=3)
         conn.row_factory = sqlite3.Row
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return None
 
     try:

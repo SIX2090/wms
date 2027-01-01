@@ -517,20 +517,17 @@ def test_brand_exclusive_category_priority_and_predicted_code(multibrand_env):
     """严格验证品牌专属分类优先原则（101三菱/102施耐德/111ABB/112欧姆龙/115西门子/120德力西/121正泰/128士林）。"""
     client = multibrand_env
     with app.app_context():
-        db.session.add_all([
-            MaterialCategory(code='101', name='三菱电器'),
-            MaterialCategory(code='102', name='施耐德电器'),
-            MaterialCategory(code='104', name='继电器/接触器'),
-            MaterialCategory(code='105', name='断路器/熔断器/浪涌'),
-            MaterialCategory(code='109', name='变频器'),
-            MaterialCategory(code='111', name='ABB电器'),
-            MaterialCategory(code='112', name='欧姆龙电器'),
-            MaterialCategory(code='113', name='温控器/控制器'),
-            MaterialCategory(code='115', name='西门子电器'),
-            MaterialCategory(code='120', name='德力西电器'),
-            MaterialCategory(code='121', name='正泰电器'),
-            MaterialCategory(code='128', name='士林电器'),
-        ])
+        for code, cname in (
+            ('101', '三菱电器'), ('102', '施耐德电器'), ('104', '继电器/接触器'),
+            ('105', '断路器/熔断器/浪涌'), ('109', '变频器'), ('111', 'ABB电器'),
+            ('112', '欧姆龙电器'), ('113', '温控器/控制器'), ('115', '西门子电器'),
+            ('120', '德力西电器'), ('121', '正泰电器'), ('128', '士林电器'),
+        ):
+            existing = MaterialCategory.query.filter_by(code=code).first()
+            if existing:
+                existing.name = cname
+            else:
+                db.session.add(MaterialCategory(code=code, name=cname))
         db.session.commit()
         cat_101 = MaterialCategory.query.filter_by(code='101').one()
         cat_115 = MaterialCategory.query.filter_by(code='115').one()
@@ -572,9 +569,13 @@ def test_collect_reserved_material_codes(multibrand_env):
     from types import SimpleNamespace
 
     with app.app_context():
-        cat = MaterialCategory(code='101', name='三菱电器')
+        cat = MaterialCategory.query.filter_by(code='101').first()
+        if cat:
+            cat.name = '三菱电器'
+        else:
+            cat = MaterialCategory(code='101', name='三菱电器')
+            db.session.add(cat)
         unit = Unit.query.first()
-        db.session.add(cat)
         db.session.flush()
         m1 = Material(code='101001', name='NF125-LXV 3P 100A', brand='三菱电机', category_id=cat.id, unit_id=unit.id, stock=0)
         db.session.add(m1)
@@ -677,9 +678,13 @@ def test_mitsubishi_qr_gc_parsing_history_77_and_external_catalog(multibrand_env
         assert ext_hit['candidate_only'] is True and ext_hit['auto_bind'] is False
 
         # 插入三条代表性历史三菱旧档（spec 为空 + 品牌简写「三菱」）
-        cat101 = MaterialCategory(code='101', name='三菱电器')
+        cat101 = MaterialCategory.query.filter_by(code='101').first()
+        if cat101:
+            cat101.name = '三菱电器'
+        else:
+            cat101 = MaterialCategory(code='101', name='三菱电器')
+            db.session.add(cat101)
         unit_ea = Unit.query.first()
-        db.session.add(cat101)
         db.session.flush()
         db.session.execute(insert(Material.__table__).values([
             dict(code='101016', name='NF125-LXV 3P 100A', brand='三菱', spec='', category_id=cat101.id, unit_id=unit_ea.id, status='active', stock=0),

@@ -175,14 +175,14 @@ def _voltages_conflict(v1: str, v2: str) -> bool:
 
 def detect_material_merge_critical_conflicts(target, source) -> list[str]:
     """检测两个物料之间不可忽略的关键身份参数冲突（即使订货号相同也阻断）。"""
-    from services.brand_registry import _brand_table_ready, resolve_brand
+    from services.brand_registry import resolve_brand
 
     conflicts: list[str] = []
-    if _brand_table_ready():
-        t_brand, t_amb = resolve_brand(getattr(target, 'brand', None))
-        s_brand, s_amb = resolve_brand(getattr(source, 'brand', None))
-        if t_brand and s_brand and not t_amb and not s_amb and t_brand.id != s_brand.id:
-            conflicts.append(f'标准品牌冲突（{source.code}:{s_brand.name} vs {target.code}:{t_brand.name}）')
+    t_brand, t_kind = resolve_brand(getattr(target, 'brand', None))
+    s_brand, s_kind = resolve_brand(getattr(source, 'brand', None))
+    if (t_brand and s_brand and t_kind in ('exact', 'alias')
+            and s_kind in ('exact', 'alias') and t_brand.code != s_brand.code):
+        conflicts.append(f'标准品牌冲突（{source.code}:{s_brand.name} vs {target.code}:{t_brand.name}）')
 
     t_params = extract_material_critical_params(getattr(target, 'name', ''), getattr(target, 'spec', ''))
     s_params = extract_material_critical_params(getattr(source, 'name', ''), getattr(source, 'spec', ''))
