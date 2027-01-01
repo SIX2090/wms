@@ -18,7 +18,8 @@ def _ai_warehouse_txn_filter(query, warehouse):
     return query.filter(db.or_(*clauses))
 
 
-def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None, *, as_of=None):
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None, *, as_of=None, period=None):
     """按真实业务消耗口径聚合净出库量（排除调拨出、盘亏、采购退货与入库冲回，并净扣反提交冲回）。"""
     from services.stock_consumption import REAL_CONSUMPTION_TXN_TYPES
 
@@ -26,6 +27,8 @@ def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None, *, a
     days = max(int(days or 30), 1)
     end_cutoff = (as_of or datetime.now()) - timedelta(days=offset_days)
     start_cutoff = end_cutoff - timedelta(days=days)
+    if period:
+        start_cutoff, end_cutoff = period
     real_out_types = set(REAL_CONSUMPTION_TXN_TYPES)
     reversal_types = {
         'revert_out',
@@ -43,7 +46,7 @@ def _ai_net_consumption_by_material(days=30, offset_days=0, warehouse=None, *, a
     ).filter(
         StockTransaction.created_at >= start_cutoff,
         # 当前查询包含与数据库提交同刻的流水。上期仍不含本期起点，避免重复。
-        (StockTransaction.created_at < end_cutoff if offset_days else StockTransaction.created_at <= end_cutoff),
+        (StockTransaction.created_at < end_cutoff if offset_days or period else StockTransaction.created_at <= end_cutoff),
         StockTransaction.transaction_type.in_(list(real_out_types | reversal_types)),
     )
     query = _ai_warehouse_txn_filter(query, warehouse)

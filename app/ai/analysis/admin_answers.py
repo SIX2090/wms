@@ -34,8 +34,10 @@ def _ai_user_permission_response(message, context=None, force=False):
     role_rows = db.session.query(User.role, func.count(User.id)).group_by(User.role).all()
     role_counts = {role or '未设置': count or 0 for role, count in role_rows}
     active_admin_count = User.query.filter(User.role == 'admin', User.status.notin_(('disabled', 'inactive'))).count()
-    locked_users = User.query.filter(User.locked_until.isnot(None), User.locked_until > now_value).order_by(User.locked_until.desc()).limit(8).all()
-    inactive_users = User.query.filter(User.status.in_(('disabled', 'inactive'))).order_by(User.created_at.desc()).limit(8).all()
+    # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+    locked = User.query.filter(User.locked_until.isnot(None), User.locked_until > now_value)
+    locked_count = locked.count()
+    locked_users = locked.order_by(User.locked_until.desc(), User.id).limit(5).all()
     failed_login_count = LoginLog.query.filter(LoginLog.status == 'failed', LoginLog.login_time >= cutoff).count()
     failed_user_rows = (
         db.session.query(LoginLog.username, func.count(LoginLog.id).label('cnt'))
@@ -72,13 +74,13 @@ def _ai_user_permission_response(message, context=None, force=False):
     if role_counts.get('admin', 0) > 3:
         warnings.append('管理员账号偏多，建议复核最小权限')
     if locked_users:
-        warnings.append(f'存在 {len(locked_users)} 个锁定账号')
+        warnings.append(f'存在 {locked_count} 个锁定账号')
     if failed_login_count > 10:
         warnings.append('近7天登录失败偏多')
 
     lines = [
         '**权限账号助手**',
-        f'- 启用管理员：{active_admin_count} 个；近7天登录失败：{failed_login_count} 次；当前锁定账号：{len(locked_users)} 个。',
+        f'- 启用管理员：{active_admin_count} 个；近7天登录失败：{failed_login_count} 次；当前锁定账号：{locked_count} 个。',
         '',
         '| 角色 | 账号数 | 建议边界 |',
         '|---|---:|---|',

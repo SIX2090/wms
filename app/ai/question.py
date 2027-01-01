@@ -40,6 +40,11 @@ def _bind_question(*, _ai_call_llm_intent, _ai_llm_configured, _ai_model_status_
 
     def _intent_error(message, error):
         # 只提供人工入口，缺少唯一的仓库或编码时不带筛选条件，不代查库存。
+        if (re.search(r'采购单|采购订单|PO\d', message, re.I) and can_query('purchase_insights')
+                and not re.search('生成|创建|下推|修改|删除|提交|入库|办理', message)):
+            return _ai_json_response(error + ' 可在采购订单中人工核对进度。', actions=[{
+                'label': '打开采购订单', 'url': url_for('purchase_order_list'),
+            }])
         if ('库存' not in message or not can_query('warehouse_insights')
                 or re.search(r'保存|新建|生成|修改|调整|导入|导出|盘点|调拨|删除|下单|办理|入库|出库', message)):
             return _ai_json_response(error)

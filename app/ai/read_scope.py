@@ -43,6 +43,7 @@ def _warehouse(text):
     if hits:
         return None, '请明确要查询的一个仓库，不能把多个仓库的数量合并判断。'
     generic = re.sub(r'^(?:请|帮我|查询|查一下|查|看看|在|默认|当前|那)*仓库(?=库存|物料|中|里|内|有|的|？|\?|$)', '', text)
+    generic = re.sub(r'^(?:请|帮我|查一下|统计|查询|的)*仓库(?=收货|发货|入库|出库)', '', _QUERY_PERIOD.sub('', generic))
     if re.search(r'仓|库房', generic):
         return None, '没有找到仓库，请明确有效的仓库名称或编码。'
     return None, None
@@ -54,7 +55,19 @@ def _mark_live_read():
         g.ai_reply_source = 'realtime'
 
 
-_QUERY_PERIOD = re.compile(r'今天|今日|昨天|昨日|本周|这周|本月|这个月|这月|上周|上个月|上月|最近\d+天')
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+# 区间是一个筛选条件。只匹配日期的外形，真实日历校验交给同一个解析器。
+_DAY = (r'(?:今天|今日|昨天|昨日|前天|明天|明日|后天|'
+        r'(?<![A-Za-z0-9_.-])(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?![A-Za-z0-9_.])|'
+        r'(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]))')
+_DAY_SEPARATOR = r'\s*(?:到|至|~|～|—|－|\s-\s)\s*'
+_QUERY_PERIOD = re.compile(
+    rf'(?:{_DAY}(?:{_DAY_SEPARATOR}(?:{_DAY}|\d{{1,2}}[日号]))?'
+    r'|本周|这周|本月|这个月|这月|上周|上个月|上月|今年|去年|(?:最近|近)\s*[-\d零〇一二两三四五六七八九十百千万.]+\s*天)'
+)
+_CREATED = re.compile(r'创建(?:时间|日期|的|了(?=几张|多少|哪些))|建单时间|制单时间')
+_DOCUMENT_DATE = re.compile(r'单据日期|业务(?:发生)?日期|下单日期')
+_COMPLETED = re.compile(r'完成(?:时间|日期|时刻)')
 
 
 def is_purchase_arrival_query(message):
@@ -80,7 +93,7 @@ def _named_requisition_picker(message, warehouse):
     if warehouse:
         compact = compact.replace(warehouse.name, '').replace(warehouse.code or '', '')
     compact = re.sub(r'^(?:请问|麻烦|请查询|查询|查看)+', '', compact).strip('，,：:')
-    day = r'(?:今天|今日|昨天|昨日|本周|上周|本月|上月)'
+    day = _QUERY_PERIOD.pattern
     verb = r'(?:领了|领用|领走|领料|领取)'
     name_chars = r'[\u4e00-\u9fff·]{2,8}'
     match = (re.search(r'(?:领料人|领用人)(?:为|是|叫|：|:)\s*(' + name_chars + r')(?=[，,。?？]|$|' + day + ')', compact)
@@ -112,7 +125,7 @@ def _issue_materials(message, warehouse):
                 break
     text = _QUERY_PERIOD.sub('', text)
     text = re.sub(r'^(?:请问|请|帮我|查一下|查询|查看|统计|全部仓库|所有仓库)+', '', text)
-    subject = re.sub(r'(?:一共|总共|共)?(?:发了|(?:生产)?领料出库了?)\s*多少', '', text).strip(' ，,')
+    subject = re.sub(r'(?:一共|总共|共)?(?:发了|领了|(?:生产)?领料出库了?)\s*多少', '', text).strip(' ，,')
     if not subject:
         return None
     # 品名要精确匹配。即使所有同名规格都无领料，也不能改查名称中含该词的其他物料。
@@ -132,6 +145,26 @@ def _issue_materials(message, warehouse):
         return []
     spec = _canonical_spec(parts[2])
     return [m for m in _materials_sharing_name(parts[1]) if _canonical_spec(m.spec or '') == spec]
+
+
+def _unresolved_subject(message, warehouse, *, purchase=False):
+    """已排除编码和已知名称。只对明确的品名位置拒绝扩大范围。"""
+    text = _QUERY_PERIOD.sub('', message)
+    if warehouse:
+        for alias in (warehouse.name, warehouse.code):
+            if alias:
+                text = text.replace(alias, '')
+    text = re.sub(r'^(?:帮我|查询|请问|查一下|统计|请|查|的)+', '', text).strip(' ，,。?!？')
+    if purchase:
+        hit = re.match(r'(.+?)(?:还有哪些|有哪些|还有什么|还有多少)采购(?:单|订单)', text)
+    else:
+        hit = re.fullmatch(r'(.+?)(?:入库|出库|收货)(?:了?多少(?:件|个|套)?|(?:明细|清单)(?:有哪些|有什么)?)'
+                           r'|(?:入库|出库|收货)了?多少(.+)', text)
+    if not hit:
+        return False
+    name = next(v for v in hit.groups() if v).strip('的 ')
+    return (bool(re.fullmatch(r'[\u4e00-\u9fff]{2,30}', name))
+            and not re.search(r'完成|待办|实际|合计|总共|一共|草稿|已收|采购|销售|退货|产品|成品|其他|其它|领料|所有|全部|物料|材料|明细|单据|数量|金额|共计|货物|供应商|仓库|记录|正式|合格|生产|加工', name))
 
 
 def _movement_materials(message, warehouse):

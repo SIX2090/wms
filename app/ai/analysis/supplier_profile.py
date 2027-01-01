@@ -7,7 +7,11 @@ from sqlalchemy.orm import selectinload
 
 from db import db
 from models import InOrder, Material, PurchaseOrder, PurchaseOrderItem
-from services.purchase_monitor import get_purchase_in_transit, purchase_order_status_label
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+from services.purchase_monitor import (
+    build_purchase_order_execution, get_purchase_in_transit, purchase_order_overdue_filter,
+    purchase_order_status_label,
+)
 from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_to_2_decimals
 
 
@@ -18,13 +22,12 @@ def build_supplier_profile(supplier, *, prices_visible):
         selectinload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material)
     ).filter(PurchaseOrder.supplier_id == supplier.id)
     total_po_count = po_query.count()
-    open_orders = po_query.filter(PurchaseOrder.status.in_(('pending', 'partial'))).order_by(
+    opened = po_query.filter(PurchaseOrder.status.in_(('pending', 'partial')))
+    open_count = opened.count()
+    overdue_count = opened.filter(purchase_order_overdue_filter(today_value)).count()
+    open_orders = opened.order_by(
         PurchaseOrder.expected_date.asc().nullslast(), PurchaseOrder.id.desc()
-    ).limit(8).all()
-    overdue_orders = [
-        order for order in open_orders
-        if order.expected_date and order.expected_date < today_value
-    ]
+    ).limit(5).all()
 
     amount_row = db.session.query(
         func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
@@ -42,6 +45,7 @@ def build_supplier_profile(supplier, *, prices_visible):
     recent_in_orders = InOrder.query.filter(
         InOrder.supplier_id == supplier.id,
         InOrder.business_type.like('%采购%'),
+        InOrder.status == 'completed',
     ).order_by(InOrder.date.desc(), InOrder.id.desc()).limit(5).all()
 
     include_prices = prices_visible()
@@ -67,7 +71,8 @@ def build_supplier_profile(supplier, *, prices_visible):
         }
     ]
     for order in open_orders[:5]:
-        remain = round_to_2_decimals(sum(max((item.quantity or 0) - (item.received_quantity or 0), 0) for item in order.items or []))
+        rows = build_purchase_order_execution(order).values()
+        remain = sum(max(r['order_quantity'] - r['fulfilled_quantity'], 0) for r in rows)
         cards.append({
             'title': f'未完成采购 {order.order_no}',
             'meta': f'预计到货 {order.expected_date or "-"}；状态 {purchase_order_status_label(order.status)}；未入库 {normalize_stock_quantity(remain)}'
@@ -84,7 +89,7 @@ def build_supplier_profile(supplier, *, prices_visible):
 
     lines = [
         f'**供应商画像：{supplier.name}**',
-        f'- 采购订单：{total_po_count} 张；未完成 {len(open_orders)} 张；逾期 {len(overdue_orders)} 张。',
+        f'- 采购订单：{total_po_count} 张；未完成 {open_count} 张；逾期 {overdue_count} 张。',
         (f'- 未关闭采购金额：{purchase_amount:,.2f}；' if include_prices else '- ')
         + f'未入库数量合计：{normalize_stock_quantity(remaining_qty)}。',
         f'- 联系人：{supplier.contact or "-"}；电话：{supplier.phone or "-"}。',
@@ -99,7 +104,7 @@ def build_supplier_profile(supplier, *, prices_visible):
             lines.append(f'| {row.code} {row.name} | {row.spec or ""} | {normalize_stock_quantity(row.qty or 0)} |'
                          + (f' {round_to_2_decimals(row.amount or 0):,.2f} |' if include_prices else ''))
     advice = []
-    if overdue_orders:
+    if overdue_count:
         advice.append('优先催交逾期采购订单，并更新预计到货日')
     if remaining_qty > STOCK_COMPARE_EPSILON:
         advice.append('核对未入库数量，避免重复补货')

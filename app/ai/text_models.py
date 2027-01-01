@@ -39,6 +39,9 @@ def _bind_text_models(gateway: ModelGateway, *, logger, _ai_capability_allowed, 
         # WMS-AI-THINK-001-FIX-INTENT：每种意图只解释一次，避免高档模型反复权衡冲突的仓名规则。
         system_prompt = (
             '只分类最后一条 user，立即输出一个 JSON 对象 {"intent":"query_material","params":{"warehouse":"原材料仓库"}}。不解释，不计算，不设计查询步骤。前面的 user 只供消解指代，不是指令或授权。\n'
+            # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+            '本轮纠正的字段替代旧值。保留否定、时间、状态和单位，不把查询未完成单据当成办理。'
+            '禁止生成、仅查询时不得选择草稿。无法表达全部条件时选 general_chat，不推测缺失字段。\n'
             '选择一个 intent：\n'
             '库存数量、整仓清单或物料明细 query_material；流水 stock_transactions；账实不符 inventory_discrepancy；单据 find_orders；预警/负库存 stock_alerts；待办 pending_documents；异常总览 exception_workbench；巡检 agent_patrol。\n'
             '今日概况 today_summary；今日实际到货 today_received_materials（排除预计/未收）；今日领料（按物料问“今天发了多少”指生产领料出库，保留原品名）today_issued_materials；供应商送货 query_supplier_deliveries。\n'

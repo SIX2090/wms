@@ -8,6 +8,7 @@ from utils import inventory_alert_status_label, normalize_stock_quantity
 
 def movement_reply(message, material, material_ids, warehouse, scope_label, start, end, time_label, *, complete):
     """在所选仓库和半开时间区间统计同单位流水。"""
+    # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
     txns_query = StockTransaction.query.filter(
         StockTransaction.material_id.in_(material_ids),
         StockTransaction.created_at >= start,
@@ -48,12 +49,12 @@ def movement_reply(message, material, material_ids, warehouse, scope_label, star
 
 【用户问题】{message}
 【物料】{material.code} {material.name} 规格{material.spec or '无'} 单位{unit_name}
-【时间范围】{time_label}（{start.strftime('%Y-%m-%d')} 至 {end.strftime('%Y-%m-%d')}）
+【时间范围】{time_label}，按流水创建时间，含 {start}，不含 {end}
 【汇总】入库合计 {normalize_stock_quantity(in_total)}{unit_name}，出库合计 {normalize_stock_quantity(out_total)}{unit_name}，共 {len(txns)} 笔
 【最近明细】
 {chr(10).join(detail_lines) if detail_lines else '（无流水记录）'}
 
-要求：直接回答用户问题，给出入库/出库合计和笔数；如有明细列举最近 3-5 笔；无记录就明确说没有；100 字以内。"""
+要求：说明按流水创建时间统计，给出入库/出库合计和笔数；如有明细列举最近 3-5 笔；无记录就明确说没有；100 字以内。"""
     llm_reply = complete(prompt)
     if llm_reply:
         reply_text = llm_reply.strip()
@@ -67,6 +68,7 @@ def movement_reply(message, material, material_ids, warehouse, scope_label, star
             parts.extend(f'  {line}' for line in detail_lines[:5])
             reply_text = '\n'.join(parts)
 
+        reply_text = '按流水创建时间统计，' + reply_text
     return reply_text
 
 

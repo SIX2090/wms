@@ -190,7 +190,8 @@ def _ai_analysis_supplier(days=90, warehouse=None):
     return '\n'.join(lines)
 
 
-def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None):
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None, *, period=None):
     """仓库净消耗和当前余额采用同一仓库，比较连续两个七天窗口。"""
     from ai.read_queries import _movement_materials, _number
     try:
@@ -210,6 +211,11 @@ def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None):
     stocks = get_warehouse_stock_quantities(wh) if wh else get_all_warehouses_stock_quantities()
     stock = stocks.get(mat.id, 0)
     as_of = datetime.now()
+    if period:
+        start, end, label = period
+        total = _ai_net_consumption_by_material(warehouse=wh, period=(start, end)).get(mat.id, 0)
+        return (f'{wh.name if wh else "全仓"} {mat.code} {mat.name} {mat.spec or ""} {label}净消耗 {_number(total)}{unit}，'
+                f'当前库存 {_number(stock)}{unit}。')
     total = _ai_net_consumption_by_material(days=days, warehouse=wh, as_of=as_of).get(mat.id, 0)
     avg = total / days
     lines = [f'{wh.name if wh else "全仓"} {mat.code} {mat.name} {mat.spec or ""} 近{days}天净消耗 {_number(total)}{unit}，当前库存 {_number(stock)}{unit}。']

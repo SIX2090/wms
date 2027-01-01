@@ -162,7 +162,7 @@ def _idle_summary(days, *, warehouse=None, materials=None, per_warehouse=False, 
 
 
 def _order_response(message):
-    numbers = re.findall(r'(?<![a-z0-9_.-])(?:SO|WO|IN|OU|PO|PR|CK)\d{5,}(?![a-z0-9_.-])',message.upper())
+    numbers = re.findall(r'(?<![A-Z0-9_.-])(?:SO|WO|IN|OU|PO|PR|CK)\d{5,}[A-Z0-9_.-]*', message.upper())
     if not numbers or not numbers[0].startswith(('WO','SO')) or _ACTION.search(message):
         return None
     if len(set(numbers)) != 1:
@@ -191,7 +191,8 @@ def _order_response(message):
             due = due.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
             unit = mat.unit.name if mat.unit else ''
             cards.append({'title':f'{mat.code} {mat.name} {mat.spec or ""}',
-                          'meta':f'合同 {line.contract_no or "未填"}，订购 {_number(line.quantity)}{unit}，已发 {_number(shipped)}{unit}，欠交 {_number(due)}{unit}'})
+                          'meta':f'合同 {line.contract_no or "未填"}，订购 {_number(line.quantity)}{unit}，已发 {_number(shipped)}{unit}，欠交 {_number(due)}{unit}'
+                                 + (f'，行交期 {line.delivery_date}' if line.delivery_date else '')})
         if re.search('退货|关联.*出库',message):
             reply += '当前只列订单记录，请在原单核对关联出库及退货。'
     else:
@@ -250,7 +251,61 @@ def _report_directory(message):
     return None
 
 
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _kit_response(message):
+    """只读普通 BOM 齐套试算。工单、项目及委外不能用当前普通 BOM 替代。"""
+    if (not re.search(r'BOM|物料清单', message, re.I)
+            or not re.search('缺|生产|齐套|选版|可产|能做|能做出', message)
+            or re.search(r'工单|委外|合同|项目|总表|WO\d|生成|开单|删除|新增|如何|怎么|步骤', message, re.I)):
+        return None
+    if not can_query('warehouse_insights'):
+        return _ai_permission_denied_response('warehouse_insights')
+    from ai.quantity_reasoning import normalize_quantities
+    from models import BOM, BOMItem
+    from sqlalchemy.orm import selectinload
+    from services.production_reconciliation import calculate_bom_kitting
+
+    link = [{'label': '查看产品 BOM', 'url': url_for('bom_list')}]
+    warehouse, error = _warehouse(message)
+    if error:
+        return _ai_json_response(error)
+    tokens = re.findall(r'[a-z0-9][a-z0-9_.-]*', message, re.I)
+    options = BOM.query.filter(BOM.status == 'active', BOM.product_code.in_(tokens)).all()
+    versions = re.findall(r'(?:版本|选版)\s*[:：]?\s*([a-z0-9_.-]+)', message, re.I)
+    if len(versions) > 1 or len({b.product_code for b in options}) > 1:
+        return _ai_json_response('请明确一个产品和一份 BOM 版本。', actions=link)
+    if versions:
+        options = [b for b in options if b.version.casefold() == versions[0].casefold()]
+    if len(options) > 1:
+        return _ai_json_response('该产品有多份启用 BOM，请明确选择版本再试算。', actions=link)
+    quantities = re.findall(r'(?<![a-zA-Z0-9_.-])(\d+(?:\.\d+)?)\s*(?:套|件|台|个)', normalize_quantities(message))
+    if not warehouse or len(options) != 1 or len(quantities) != 1:
+        return _ai_json_response('请核对启用的产品 BOM、产品编码、版本、计划生产数量和领料仓，缺少条件无法试算。', actions=link)
+    if not 0 < float(quantities[0]) <= 100000 or re.search('在途|未到|另加|额外|备用|损耗|不扣', message):
+        return _ai_json_response('请在 BOM 齐套页核对套数和附加条件，当前只支持按原用量和仓库可用库存试算。', actions=link)
+    active = BOM.query.filter_by(status='active').options(
+        selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+        selectinload(BOM.items).joinedload(BOMItem.unit)).all()
+    try:
+        plan = calculate_bom_kitting(options[0], warehouse, quantities[0], active_boms=active)
+    except ValueError as exc:
+        return _ai_json_response(f'无法试算，请核对 BOM。{exc}', actions=link)
+    _mark_live_read()
+    lines = [f'{warehouse.name}，产品 {plan["product_code"]}，BOM {plan["bom_no"]} 版本 {plan["version"]}。'
+             f'计划生产 {quantities[0]} 套，已扣销售占用，最多可产 {plan["max_producible_sets"]} 套，缺料 {plan["shortage_count"]} 种。']
+    for row in sorted(plan['items'], key=lambda row: row['kitted'])[:20]:
+        u = row['unit']
+        lines.append(f'{row["material_code"]} {row["material_name"]} {row["spec"]}，需 {_number(row["required_qty"])}{u}，'
+                     f'可用 {_number(row["available_stock"])}{u}，缺 {_number(row["shortage_qty"])}{u}。')
+    if plan['total_material_count'] > 20:
+        lines.append('仅预览前20种，缺料优先。请打开 BOM 核对完整明细。')
+    return _ai_json_response('\n'.join(lines), actions=link)
+
+
 def business_read_response(message, history):
+    kit = _kit_response(message)
+    if kit is not None:
+        return kit
     if (re.search('打开|入口|在哪|哪些报表|报表目录|所有报表|全部报表|报表有哪些', message)
             and ('报表' in message or any(d['title'] in message for d in REPORT_DEFINITIONS.values()))):
         directory = _report_directory(message)
@@ -259,7 +314,8 @@ def business_read_response(message, history):
     turns = _idle_turns(message, history)
     if turns:
         return _idle_response(turns)
-    if not _ACTION.search(message) and re.search('消耗趋势|消耗分析|消耗多少',message):
+    if not _ACTION.search(message.replace('怎么样', '')) and re.search('消耗趋势|消耗分析|消耗多少',message):
+        message = re.sub(r'全仓(?:库)?', '全部仓库', message)
         if not can_query('warehouse_insights'):
             return _ai_permission_denied_response('warehouse_insights')
         wh,error = _warehouse(message)
@@ -268,7 +324,24 @@ def business_read_response(message, history):
         matches = _movement_materials(message, wh)
         if not matches or len(matches) != 1:
             return _ai_json_response('请指定一个物料编码再查询净消耗。')
+        from ai.inventory_intents import _ai_parse_flow_time_range
+        from ai.read_scope import _QUERY_PERIOD
         term = re.search(r'(\d{1,4})天',message)
+        days = int(term[1]) if term else 30
+        options = {}
+        if _QUERY_PERIOD.search(message):
+            if len(_QUERY_PERIOD.findall(message)) != 1:
+                return _ai_json_response('请指定一个消耗统计期间。')
+            try:
+                start, end, label = _ai_parse_flow_time_range(message, strict=True)
+            except ValueError as exc:
+                return _ai_json_response(str(exc))
+            if label.startswith('最近'):
+                days = int(label[2:-1])
+            elif start.date() > date.today() or end.date() > date.today():
+                return _ai_json_response('尚未发生的消耗不能计入实际用量，请核对日期。')
+            else:
+                options['period'] = (start, end, label)
         return _ai_json_response(current_app.extensions['wms_ai_consumption'](
-            matches[0].code, days=int(term[1]) if term else 30, warehouse=wh.name if wh else None))
+            matches[0].code, days=days, warehouse=wh.name if wh else None, **options))
     return _order_response(message)

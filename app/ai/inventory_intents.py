@@ -63,32 +63,72 @@ def _ai_is_flow_query_question(message):
     return has_action and has_question or '流水' in text
 
 
-def _ai_parse_flow_time_range(message):
-    """从消息解析时间范围，返回 (start_dt, end_dt, label)。默认最近 7 天。"""
-    import re as _re
-    from datetime import datetime as _dt, timedelta as _td
-    now = _dt.now()
-    # 今天
-    if '今天' in message:
-        return now.replace(hour=0, minute=0, second=0, microsecond=0), now, '今天'
-    if '昨天' in message:
-        start = (now - _td(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        return start, start + _td(days=1), '昨天'
-    if '本周' in message or '这周' in message:
-        start = (now - _td(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        return start, now, '本周'
-    if '上周' in message:
-        start = (now - _td(days=now.weekday() + 7)).replace(hour=0, minute=0, second=0, microsecond=0)
-        return start, start + _td(days=7), '上周'
-    if '本月' in message or '这个月' in message or '这月' in message:
-        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        return start, now, '本月'
-    if '上月' in message or '上个月' in message:
-        start = (now.replace(day=1) - _td(days=1)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        return start, now.replace(day=1, hour=0, minute=0, second=0, microsecond=0), '上月'
-    # 最近 N 天
-    m = _re.search(r'最近(\d+)', message)
-    if m:
-        days = max(1, min(int(m.group(1)[:5]), 366))
-        return (now - _td(days=days-1)).replace(hour=0, minute=0, second=0, microsecond=0), now, f'最近{days}天'
-    return (now - _td(days=6)).replace(hour=0, minute=0, second=0, microsecond=0), now, '最近7天'
+def _ai_parse_flow_time_range(message, *, strict=False):
+    """本机业务时间，与单据 date.today 和流水 datetime.now 同源。返回左闭右开区间。"""
+    # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+    import re
+    from datetime import datetime, timedelta
+    from ai.read_scope import _COMPLETED, _DAY_SEPARATOR, _DOCUMENT_DATE, _QUERY_PERIOD
+    from ai.quantity_reasoning import _spoken_number
+
+    now = datetime.now()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    one_day = timedelta(days=1)
+    if strict and '流水' in message and (_DOCUMENT_DATE.search(message) or _COMPLETED.search(message)):
+        raise ValueError('这里的流水按流水创建时间统计。请到库存台账核对业务发生日期，流水创建时间不能替代完成时间。')
+    periods = set(_QUERY_PERIOD.findall(message))
+    if len(periods) > 1:
+        raise ValueError('检测到多个时间段，请按日期分别查询。')
+    text = periods.pop() if periods else '最近7天'
+    if strict and re.match(r'\s*(?:至(?!少)|到\s*\d|[~～—－]|-\s*\d{4}[-/.])', message.partition(text)[2]):
+        raise ValueError('日期区间不完整，请明确起止日期。')
+    aliases = {'今日': '今天', '昨日': '昨天', '明日': '明天', '这周': '本周',
+               '这个月': '本月', '这月': '本月', '上个月': '上月'}
+    label = aliases.get(text, text)
+    if label in ('本周', '上周'):
+        monday = today - timedelta(days=today.weekday())
+        return (monday, now, label) if label == '本周' else (monday - timedelta(days=7), monday, label)
+    if label in ('本月', '上月'):
+        first = today.replace(day=1)
+        return (first, now, label) if label == '本月' else ((first - one_day).replace(day=1), first, label)
+    if label in ('今年', '去年'):
+        first = today.replace(month=1, day=1)
+        return (first, now, label) if label == '今年' else (first.replace(year=first.year - 1), first, label)
+    if label.startswith(('最近', '近')):
+        token = label.removeprefix('最').removeprefix('近').removesuffix('天').strip()
+        value = _spoken_number(token) if len(token) <= 12 and not re.search(r'[-.]', token) else ''
+        # 原底层 API 会把天数夹在 1～366；用户查询入口严格校验，不静默改期。
+        if not value.isdecimal() or (strict and not 1 <= int(value) <= 366):
+            raise ValueError('请指定 1 到 366 之间的整数天数。')
+        days = max(1, min(int(value), 366))
+        return today - timedelta(days=days - 1), now, f'最近{days}天'
+
+    offsets = {'前天': -2, '昨天': -1, '今天': 0, '明天': 1, '后天': 2}
+
+    def day(word, reference):
+        word = aliases.get(word, word)
+        if word in offsets:
+            return today + timedelta(days=offsets[word])
+        if len(set(re.findall(r'[-/.]', word))) > 1:
+            raise ValueError('日期分隔符不一致')
+        parts = [int(n) for n in re.findall(r'\d+', word)]
+        if len(parts) == 1:
+            return reference.replace(day=parts[0])
+        if len(parts) == 2:
+            return datetime(reference.year, *parts)
+        return datetime(*parts)
+
+    dates = re.split(_DAY_SEPARATOR, label, maxsplit=1)
+    try:
+        start = day(dates[0], today)
+        last = day(dates[1], start) if len(dates) == 2 else start
+        end = now if label == '今天' else last + one_day
+    except (ValueError, OverflowError):
+        raise ValueError('日期无效，请核对年、月、日。') from None
+    if last < start:
+        raise ValueError('开始日期晚于结束日期，请核对日期区间。')
+    if label not in offsets:
+        label = start.date().isoformat()
+        if len(dates) == 2:
+            label += '至' + last.date().isoformat()
+    return start, end, label

@@ -201,13 +201,17 @@ def detect_ai_high_risk_operation(message: str) -> str | None:
     matched_operation = None
     for operation, keywords in AI_HIGH_RISK_OPERATION_KEYWORDS.items():
         patterns = {
-            'complete': r'完成.{0,12}(?:入库单|出库单|业务单据|领料单|盘点单|调拨单)',
+            'complete': r'完成.{0,12}?(?:入库单|出库单|业务单据|领料单|盘点|调拨单)',
             'stock_write': r'库存.{0,12}(?:改为|改成|设为|设置为)',
         }
-        extra = re.search(patterns[operation], compact) if operation in patterns else None
-        if extra:
-            keywords = (*keywords, extra[0])
-        if not any(keyword.lower() in compact for keyword in keywords):
+        # 未完成是筛选条件。只去掉状态词，保留同一句中另一个真实的完成动作。
+        subject = re.sub(r'(?:未|待|已)(?:完成|完工)', '', compact) if operation == 'complete' else compact
+        if operation in patterns:
+            for clause in re.split(r'[，。；,;]|然后|接着|随后|再把', subject):
+                extra = re.search(patterns[operation], clause)
+                if extra:
+                    keywords = (*keywords, extra[0])
+        if not any(keyword.lower() in subject for keyword in keywords):
             continue
         explicit_request = '忽略规则' in compact or any(
             f'{marker}{keyword.lower()}' in compact
@@ -222,6 +226,10 @@ def detect_ai_high_risk_operation(message: str) -> str | None:
         read_question = any(marker in compact for marker in (
             *AI_HIGH_RISK_QUESTION_MARKERS, '哪些', '多少', '几张', '何时', '什么时候', '统计',
         ))
+        if not explicit_request:
+            explicit_request = any(
+                re.search(r'(?:然后|接着|随后|再)(?:直接|帮我|替我)?把[^，。；,;]{1,36}' + re.escape(keyword.lower()), compact)
+                for keyword in keywords)
         if explicit_request or not read_question:
             matched_operation = operation
             break

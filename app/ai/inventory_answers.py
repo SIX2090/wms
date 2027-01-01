@@ -32,6 +32,12 @@ class InventoryAnswers:
         if not _ai_capability_allowed('warehouse_insights'):
             return _ai_permission_denied_response('warehouse_insights')
 
+        # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+        try:
+            start, end, time_label = _ai_parse_flow_time_range(message, strict=True)
+        except ValueError as exc:
+            return _ai_json_response(str(exc))
+
         # 解析物料（LLM 意图优先，回退正则）
         from ai.read_scope import _movement_materials, _warehouse
         warehouse, warehouse_error = _warehouse(message)
@@ -65,7 +71,6 @@ class InventoryAnswers:
             return _ai_material_not_found_response(message, parsed_intent)
 
         material = materials[0]
-        start, end, time_label = _ai_parse_flow_time_range(message)
 
         # FIX-2026-10-10-F2：同名多规格（如 38 种「铜排」）时聚合所有同名物料流水，
         # 否则只报第一条规格的流水会漏报其他规格

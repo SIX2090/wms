@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from ai.analysis.discrepancy_answers import _ai_inventory_discrepancy_response
 from ai.analysis.material_intent import _material_intent
 from ai.analysis.supplier_followup import _ai_supplier_profile_response
-from ai.analysis.task_list import _ai_exception_workbench_response, _ai_today_summary
+from ai.analysis.task_list import _ai_exception_workbench_response, _ai_pending_document_count, _ai_today_summary
 from ai.documents.draft_review import _draft_intent_response
 from ai.local_replies import _ai_clock_response, _ai_identity_response
 from ai.order_lookup import _ai_find_orders, _ai_pending_documents
@@ -68,14 +68,21 @@ def _bind_intent_dispatch(*, _ai_capability_allowed, _ai_intent_material_params,
             return today_received_response(message, limit=200 if is_purchase_arrival_query(message) else 12)
 
         if intent == 'query_supplier_deliveries':
+            # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+            from ai.read_queries import _movement_period, today_received_response
             supplier_param = str(params.get('supplier') or '').strip()
             days = params.get('days', 1)
             if type(days) is not int or not 1 <= days <= date.today().toordinal():
                 return _ai_json_response('请明确要查最近多少天的供应商送货记录。')
             if not supplier_param or supplier_param not in message:
                 return _ai_json_response('请告诉我要查哪个供应商，例如「万通今天送了什么货」。')
-            if days == 1 or re.search(r'今天|今日', message):
-                from ai.read_queries import today_received_response
+            try:
+                _, _, period = _movement_period(message)
+            except ValueError as exc:
+                return _ai_json_response(str(exc))
+            # 仅在原话确实指定相同滚动天数时使用旧 days 服务。指定日期、分仓筛选按原话查询。
+            if (days == 1 or period != f'最近{days}天'
+                    or re.search(r'仓|库房|创建时间|创建日期|完成时间|完成日期|单据日期|业务日期', message)):
                 return today_received_response(message, supplier_name=supplier_param, limit=20)
             reply, cards = _ai_supplier_deliveries(supplier_param, days)
             return _ai_json_response(reply, cards, [{'label': '打开入库列表', 'url': '/in_order?' + urlencode({
@@ -100,9 +107,12 @@ def _bind_intent_dispatch(*, _ai_capability_allowed, _ai_intent_material_params,
             return _draft_intent_response(intent, *draft_handlers[intent](message))
 
         if intent == 'find_orders':
-            found_orders = _ai_find_orders(keyword or message)
-            if not found_orders and keyword and keyword != message:
-                found_orders = _ai_find_orders(message)
+            # 模型的推测不能替代用户明确输入的单号。
+            if not (_ai_capability_allowed('warehouse_insights') or _ai_capability_allowed('purchase_insights')):
+                return _ai_permission_denied_response('warehouse_insights')
+            if keyword and keyword.casefold() not in message.casefold():
+                return _ai_json_response('请明确要查的单据编号，未采用推测的单号。')
+            found_orders = _ai_find_orders(keyword or message, exact=bool(keyword and re.fullmatch(r'[A-Za-z]+\d{5,}', keyword)))
             return _ai_json_response(
                 f'找到 {len(found_orders)} 张相关单据，下面可以直接打开。' if found_orders else '没有找到相关单据，可以换完整单号再查一次。',
                 found_orders,
@@ -122,9 +132,12 @@ def _bind_intent_dispatch(*, _ai_capability_allowed, _ai_intent_material_params,
             )
 
         if intent == 'pending_documents':
+            if not _ai_capability_allowed('warehouse_insights'):
+                return _ai_permission_denied_response('warehouse_insights')
+            total = _ai_pending_document_count()
             cards = _ai_pending_documents(limit=12)
             return _ai_json_response(
-                f'当前找到 {len(cards)} 张待处理/待审核单据，已按最新单据优先显示。',
+                f'当前找到 {total} 张待处理/待审核单据，按类型预览 {len(cards)} 张。',
                 cards,
                 [{'label': '打开待处理中心', 'url': url_for('pending_documents')}],
             )

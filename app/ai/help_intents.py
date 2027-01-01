@@ -161,6 +161,6 @@ def _ai_is_page_navigation_question(message):
         '采购', '入库', '出库', '领料', '销售', '盘点', '调拨', '调整',
         '物料', '供应商', '客户', '仓库', '单位', '分类', '部门', '员工',
         '报表', '台账', '审计', '日志', '用户', '权限', '设置', '备份',
-        '审批', '微信', '扫码', '别名', '任务清单', '异常工作台',
+        '审批', '微信', '扫码', '别名', '任务清单', '异常工作台', '委外', '外协', 'bom',
     )
     return any(word in compact for word in nav_words) and any(word in compact for word in page_words)

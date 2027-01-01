@@ -90,13 +90,18 @@ def _ai_page_navigation_response(message, context=None, force=False):
     matches = []
     for page in catalog:
         score = 0
+        # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+        # “加工单”包含“工单”二字，不能把外协导航排到生产工单后面。
+        domain_text = compact
+        if page['title'] == '工单领料' and ('外协' in compact or '委外' in compact):
+            domain_text = compact.replace('加工单', '')
         for keyword in page['keywords']:
             key = str(keyword or '').replace(' ', '').lower()
             if not key:
                 continue
             if key == compact:
                 score += 20
-            elif key in compact:
+            elif key in domain_text:
                 score += 8 + min(len(key), 8)
         if page['title'].replace(' ', '').lower() in compact:
             score += 12

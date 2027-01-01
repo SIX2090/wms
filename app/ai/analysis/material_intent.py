@@ -1,4 +1,6 @@
 """AI-C02 物料查询与流水。分仓统计全量汇总，卡片只展示前 50 行。"""
+import re
+
 from flask import url_for
 from sqlalchemy.orm import joinedload
 
@@ -26,6 +28,29 @@ def _material_intent(message, intent, params, keyword, context):
     # BUG-2026-10-07-006：用户问「某仓有什么物料/某仓所有物料库存」时，
     # params.warehouse 有值但 keyword 可能为空或不相关。此时按仓库列出库存物料。
     warehouse_param = str(params.get('warehouse') or '').strip()
+    # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+    from ai.read_scope import _QUERY_PERIOD, _movement_materials, _warehouse
+    if intent == 'stock_transactions' and (warehouse_param or _QUERY_PERIOD.search(message)):
+        from ai.inventory_intents import _ai_parse_flow_time_range
+        from ai.inventory_replies import movement_reply
+        try:
+            start, end, label = _ai_parse_flow_time_range(message, strict=True)
+        except ValueError as exc:
+            return _ai_json_response(str(exc))
+        wh, error = _warehouse(message)
+        if error or (not wh and not re.search('所有仓库|各仓库|每个仓库|全部仓库', message)):
+            return _ai_json_response(error or '请明确要查询流水的仓库。')
+        selected = _movement_materials(message, wh)
+        if not selected or len(selected) != 1:
+            return _ai_json_response('请明确一个物料编码后查询流水。')
+        material = selected[0]
+        reply = movement_reply(
+            message, material, [material.id], wh, f'{material.code} {material.name}',
+            start, end, label, complete=lambda prompt: None,
+        )
+        return _ai_json_response(reply, actions=[{
+            'label': '打开库存查询', 'url': url_for('stock_query', warehouse_id=wh.id, search=material.code),
+        }] if wh else [])
     if warehouse_param:
         warehouse_obj = resolve_warehouse_text(warehouse_param, strict=True)
         if not warehouse_obj:

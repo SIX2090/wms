@@ -2,6 +2,7 @@
 from ai.read_answers import can_query as _ai_capability_allowed
 from ai.reply_cards import _ai_json_response, _ai_permission_denied_response
 from ai.workbench_intents import _ai_is_supplier_followup_question
+import re
 from datetime import date, timedelta
 from flask import url_for
 from models import PurchaseOrder, PurchaseOrderItem, Supplier
@@ -11,33 +12,32 @@ from ai.purchase_workbench_queries import _ai_top_supplier_by_recent_purchase
 from ai.workbench_intents import _ai_is_supplier_profile_question
 
 
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _supplier_scope(message):
+    """区分没有指定供应商、指定但未找到、命中多个候选。"""
+    text = re.sub(r'\s+', '', message or '').casefold()
+    matches = []
+    for supplier in Supplier.query.all():
+        code = (supplier.code or '').strip().casefold()
+        name = re.sub(r'\s+', '', supplier.name or '').casefold()
+        if (code and re.search(r'(?<![a-z0-9_.-])' + re.escape(code) + r'(?![a-z0-9_.-])', text)
+                or name and name in text):
+            matches.append(supplier)
+    if matches:
+        return (matches[0], False) if len(matches) == 1 else (None, True)
+    # 通用跟进可以覆盖全部，显式供应商名称或编码不允许扩大范围。
+    subject = re.sub(r'^(?:请|帮我|给|为|查一下|查询|查|看看|向|写|生成|查看|分析|显示)+', '', text)
+    subject = re.sub(r'(?:供应商|供方)(?:采购)?(?:画像|评估|分析|表现|风险|档案)', '', subject)
+    subject = re.sub(r'(?:供应商|供方)?(?:采购)?(?:催交|催货|到货催促|跟进)(?:话术|通知|消息)?', '', subject)
+    subject = subject.strip('，。！？?的:：')
+    unspecified = not subject or re.fullmatch(
+        r'(?:把|这几天|近几天|要|采购|分开|分别|全部|所有|哪些|按|的|写|生成|发货|提醒|催|供应商|逾期|消息|通知|话术)+',
+        subject)
+    return None, not unspecified
+
+
 def _ai_supplier_from_message(message):
-    text = (message or '').strip()
-    if not text:
-        return None
-    suppliers = Supplier.query.order_by(Supplier.code.asc(), Supplier.name.asc()).all()
-    compact = text.replace(' ', '').lower()
-    exact_hits = []
-    fuzzy_hits = []
-    for supplier in suppliers:
-        code = (supplier.code or '').strip()
-        name = (supplier.name or '').strip()
-        code_key = code.replace(' ', '').lower()
-        name_key = name.replace(' ', '').lower()
-        if code and (text == code or compact == code_key):
-            exact_hits.append(supplier)
-        elif name and (text == name or compact == name_key):
-            exact_hits.append(supplier)
-        elif code_key and code_key in compact:
-            fuzzy_hits.append((len(code_key), supplier))
-        elif name_key and name_key in compact:
-            fuzzy_hits.append((len(name_key), supplier))
-    if exact_hits:
-        return exact_hits[0]
-    if fuzzy_hits:
-        fuzzy_hits.sort(key=lambda row: row[0], reverse=True)
-        return fuzzy_hits[0][1]
-    return None
+    return _supplier_scope(message)[0]
 
 
 def _ai_purchase_followup_orders(supplier=None):
@@ -60,7 +60,9 @@ def _ai_supplier_followup_response(message, context=None, force=False):
         return _ai_permission_denied_response('purchase_insights')
 
     from ai.read_queries import _number
-    supplier = _ai_supplier_from_message(message)
+    supplier, unresolved = _supplier_scope(message)
+    if unresolved:
+        return _ai_json_response('请核对并指定一个供应商全名或编码，未生成催交话术。')
     orders = _ai_purchase_followup_orders(supplier)
 
     if not orders:
@@ -145,7 +147,10 @@ def _ai_supplier_profile_response(message, context=None, force=False):
     if not _ai_capability_allowed('purchase_insights'):
         return _ai_permission_denied_response('purchase_insights')
 
-    supplier = _ai_supplier_from_message(message) or _ai_top_supplier_by_recent_purchase()
+    supplier, unresolved = _supplier_scope(message)
+    if unresolved:
+        return _ai_json_response('请核对并指定一个供应商全名或编码，未选定供应商。')
+    supplier = supplier or _ai_top_supplier_by_recent_purchase()
     if not supplier:
         return _ai_json_response(
             '还没有找到可分析的供应商。你可以输入“供应商画像 供应商名称”，或先在供应商档案、采购订单、采购入库中维护数据。',

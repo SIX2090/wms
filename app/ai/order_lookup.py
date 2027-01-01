@@ -30,15 +30,17 @@ def _ai_order_payload(label, order, endpoint):
     }
 
 
-def _ai_find_orders(message, limit=8):
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _ai_find_orders(message, limit=8, *, exact=False):
+    from ai.read_answers import can_query
     text = (message or '').strip()
     tokens = re.findall(r'[A-Za-z]{1,8}\d{2,}|[\u4e00-\u9fffA-Za-z0-9_-]{4,}', text)
     stop_words = {'查询单据', '查单据', '打开单据', '单号', '今天有哪些', '有哪些异常', '待处理单据'}
     keywords = [token for token in tokens if token not in stop_words]
     if not keywords:
         return []
-    keyword = keywords[0]
-    like = f'%{keyword}%'
+    keyword = text if exact else keywords[0]
+    like = '%' + keyword.replace('_', r'\_') + '%'
     configs = [
         ('入库单', InOrder, InOrder.order_no, 'in_order_detail'),
         ('领料单', OutOrder, OutOrder.order_no, 'out_order_detail'),
@@ -54,8 +56,14 @@ def _ai_find_orders(message, limit=8):
         ('委外入库单', SubcontractReceive, SubcontractReceive.receive_no, 'subcontract_receive_list'),
     ]
     results = []
+    allowed = {}
     for label, model, field, endpoint in configs:
-        query = model.query.filter(field.ilike(like))
+        scope = 'purchase_insights' if model in (PurchaseOrder, PurchaseRequest) else 'warehouse_insights'
+        if scope not in allowed:
+            allowed[scope] = can_query(scope)
+        if not allowed[scope]:
+            continue
+        query = model.query.filter(field.ilike(keyword if exact else like, escape='\\'))
         if model is AdjustmentOrder:
             query = query.filter(AdjustmentOrder.status.is_distinct_from('deleted'))
         for order in query.order_by(model.id.desc()).limit(limit).all():
@@ -65,6 +73,8 @@ def _ai_find_orders(message, limit=8):
                 'status': getattr(order, 'status', '') or '',
                 'url': url_for(endpoint),
             }
+            if model is OutOrder:
+                payload['type'] = order.business_type or '出库单（类别未填）'
             results.append(payload)
             if len(results) >= limit:
                 return results
@@ -72,20 +82,5 @@ def _ai_find_orders(message, limit=8):
 
 
 def _ai_pending_documents(limit=12):
-    rows = []
-    configs = [
-        ('入库单', InOrder, 'in_order_detail'),
-        ('领料单', OutOrder, 'out_order_detail'),
-        ('售后出库单', AfterSaleOutOrder, 'after_sale_out_detail'),
-        ('采购申请单', PurchaseRequest, 'purchase_request_detail'),
-        ('采购订单', PurchaseOrder, 'purchase_order_detail'),
-        ('调拨单', TransferOrder, 'transfer_detail'),
-        ('调整单', AdjustmentOrder, 'adjustment_detail'),
-        ('盘点单', InventoryCheck, 'check_detail'),
-        ('工单领料', ProductionRequisition, 'requisition_detail'),
-        ('委外加工单', SubcontractOrder, 'subcontract_detail'),
-    ]
-    for label, model, endpoint in configs:
-        for order in model.query.filter(model.status.in_(('pending', 'approved', 'processing'))).order_by(model.id.desc()).limit(3).all():
-            rows.append(_ai_order_payload(label, order, endpoint))
-    return rows[:limit]
+    from ai.analysis.task_list import _ai_pending_document_cards
+    return _ai_pending_document_cards(limit=limit)
