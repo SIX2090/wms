@@ -41,6 +41,69 @@ class ScanEnrollmentTest {
         }
     }
 
+    private fun scanWithReader(value: String) {
+        if (compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("使用扫码枪").performClick()
+        }
+        val reader = compose.onNode(hasSetTextAction())
+        reader.performTextInput(value)
+        reader.performImeAction()
+    }
+
+    @Test fun candidateShowsMaterialFirstAndKeepsBindingExplicit() {
+        val server = MockWebServer()
+        val previous = RetrofitClient.sessionSnapshot()
+        fun reply(data: String) = server.enqueue(
+            MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"status":"success","success":true,"data":$data}""")
+        )
+        reply("""{"can_write":true,"warehouses":[{"code":"DEMO","name":"库存仓"}]}""")
+        reply("""{"state":"existing","message":"请先人工核对原档 101016","brand_name":"三菱电机",
+            "gc_code":"V1LX3CF","serial_number":"2608657594","production_date":"2026-08-13",
+            "model":"NF125-LXV 3P 100A","code":"MITSUBISHI:GC:V1LX3CF","candidate_only":true,
+            "barcode_trust_grade":"D","items":[{"id":16,"code":"101016","name":"NF125-LXV 3P 100A","brand":"三菱","spec":"","active":true,"stock":0,"unit":"个"}]}""")
+        server.start()
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
+            activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
+            compose.waitUntil(15000) { compose.onAllNodesWithText("库存仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("相机扫码").assertIsDisplayed()
+            compose.onNodeWithText("手工选品牌", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("手工输入原厂订货号", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("条码查询").assertDoesNotExist()
+            compose.onNodeWithText("型号/订货号查重").assertDoesNotExist()
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            scanWithReader("3V1LX3CF 2608657594 20260813T76CN")
+            compose.waitUntil(15000) { compose.onAllNodesWithText("查看物料").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("101016", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("待核对", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("继续扫码").assertIsDisplayed()
+            compose.onNodeWithText("库存仓", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("2608657594", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("包装数量", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("确认保存").assertDoesNotExist()
+            capture(activity.get(), "existing")
+            compose.onNodeWithText("识别详情").performClick()
+            compose.onNodeWithText("2608657594", substring = true).assertExists()
+            compose.onNodeWithText("绑定原厂条码").performScrollTo().performClick()
+            compose.onNodeWithText("包装数量", substring = true).assertExists()
+            compose.onNodeWithText("确认绑定").assertIsNotEnabled()
+            compose.onNode(isToggleable()).performClick()
+            compose.onNodeWithText("确认绑定").assertIsEnabled()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("继续扫码").performScrollTo().performClick()
+            compose.onNodeWithText("扫码枪 / PDA").assertExists()
+            compose.onNodeWithText("记录 1").performClick()
+            compose.onNodeWithText("待确认 1", substring = true).assertExists()
+            assertEquals(2, server.requestCount)
+        } finally {
+            disposeComposeActivity(activity)
+            RetrofitClient.setSession(previous.server, previous.token, previous.userId)
+            server.shutdown()
+        }
+    }
+
     @Test fun duplicateReferenceCannotBeCreated() {
         val server = MockWebServer()
         val previous = RetrofitClient.sessionSnapshot()
@@ -59,8 +122,7 @@ class ScanEnrollmentTest {
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
             compose.waitUntil(15000) { compose.onAllNodesWithText("测试仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
             capture(activity.get(), "start")
-            compose.onAllNodes(hasSetTextAction())[0].performTextInput("3606487513339")
-            compose.onNodeWithText("条码查询").performClick()
+            scanWithReader("3606487513339")
             compose.waitUntil(15000) { compose.onAllNodesWithText("DEMO02", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("DEMO01", substring = true).assertExists()
             compose.onNodeWithText("确认保存").assertDoesNotExist()
@@ -91,18 +153,18 @@ class ScanEnrollmentTest {
             RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
             compose.waitUntil(15000) { compose.onAllNodesWithText("库存仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodes(hasSetTextAction())[0].performTextInput("3V1LX3CF           2608657594       20260813T76CN")
-            compose.onNodeWithText("条码查询").performClick()
+            scanWithReader("3V1LX3CF           2608657594       20260813T76CN")
             compose.waitUntil(15000) { compose.onAllNodesWithText("101076", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("三菱电器", substring = true).assertExists()
+            compose.onNodeWithText("确认保存").assertIsNotEnabled()
+            compose.onNodeWithText("供应商", substring = true).assertDoesNotExist()
+            capture(activity.get(), "new_mitsubishi")
+            compose.onNodeWithText("识别详情").performScrollTo().performClick()
             compose.onNodeWithText("G/C:V1LX3CF", substring = true).assertExists()
             compose.onNodeWithText("已剥离S/N:2608657594", substring = true).assertExists()
-            compose.onNodeWithText("三菱电器", substring = true).assertExists()
-            compose.onNodeWithText("确认保存").assertExists()
-            capture(activity.get(), "new_mitsubishi")
 
-            compose.onNodeWithText("取消 / 继续扫码").performClick()
-            compose.onAllNodes(hasSetTextAction())[0].performTextInput("NXB-63")
-            compose.onNodeWithText("条码查询").performClick()
+            compose.onNodeWithText("取消建档").performScrollTo().performClick()
+            scanWithReader("NXB-63")
             compose.waitUntil(15000) { compose.onAllNodesWithText("待识别关键参数", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("确认保存").assertDoesNotExist()
             capture(activity.get(), "incomplete_chint")
