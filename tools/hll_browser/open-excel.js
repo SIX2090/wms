@@ -1,6 +1,6 @@
 // Only active synchronously while the authorized Download button executes.
-// Converts an official Excel window.open call into a cookie-free GET so the
-// browser popup blocker never suppresses relay downloads or writes to Downloads.
+// Intercepts the official Excel window.open URL without issuing a duplicate
+// HTTP request so the extension worker fetches one-time links exactly once.
 (() => {
     'use strict';
     const orderPage = 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list';
@@ -15,7 +15,7 @@
     function wrapped(url, ...rest) {
         if (armed && typeof url === 'string' && official.test(url)) {
             disarm();
-            fetch(url, {method:'GET', mode:'no-cors', credentials:'omit', cache:'no-store'}).catch(() => {});
+            window.postMessage({type:'wms-hll-dl-url', url}, location.origin);
             return null;
         }
         return original ? original.call(this, url, ...rest) : null;

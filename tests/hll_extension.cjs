@@ -32,7 +32,8 @@ async function flow(mode){
     await runtime.onConnect.fire(other);
     assert.ok(other.closed);
     await runtime.onConnect.fire(wms);
-    await wms.onMessage.fire({type:'begin',relay:mode==='relay',scope:'123',start:'2026-05-01',end:'2026-05-31'});
+    const isRelay = mode.startsWith('relay');
+    await wms.onMessage.fire({type:'begin',relay:isRelay,scope:'123',start:'2026-05-01',end:'2026-05-31'});
     const duplicate=port('wms',4,wms.sender.url);
     await runtime.onConnect.fire(duplicate);
     assert.equal(duplicate.messages[0].type,'end');
@@ -43,7 +44,7 @@ async function flow(mode){
     const request=type=>hll.onMessage.fire({type,expected:'1234567890123456789',completed:'1234567890123456789:200'});
     const last=()=>hll.messages.at(-1).type;
     assert.equal(last(),'read');
-    if(mode==='relay'){
+    if(isRelay){
         await request('compare');assert.equal(wms.messages.at(-1).step,'compare');
         await send('compare');assert.equal(last(),'compare');
     }
@@ -58,16 +59,32 @@ async function flow(mode){
     }
     await request('download');assert.equal(last(),'create');
     await send('download');assert.equal(last(),'download');
-    const r={initiator:portal,documentId:'doc7',tabId:7,method:'GET',url:'https://oimg.huolala.cn/excel/20260501/a.xlsx'};
+    const excelUrl='https://oimg.huolala.cn/excel/20260501/a.xlsx';
+    const r={initiator:portal,documentId:'doc7',tabId:7,method:'GET',url:excelUrl};
     await onBeforeRequest.fire({...r,tabId:9});await onBeforeRequest.fire({...r,documentId:'other'});
     assert.equal(reads,0);
     if(mode==='wrong-url'){
         await onBeforeRequest.fire({...r,url:'https://example.invalid/a.xlsx'});
         assert.ok(hll.closed);assert.equal(reads,0);return;
     }
-    await onBeforeRequest.fire(r);
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(last(),'verify');assert.equal(reads,1);
+    if(mode==='wrong-dl-url'){
+        await hll.onMessage.fire({type:'download_url',url:'https://example.invalid/a.xlsx'});
+        assert.ok(hll.closed);assert.equal(reads,0);return;
+    }
+    if(mode==='relay-url'){
+        await hll.onMessage.fire({type:'download_url',url:excelUrl});
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(last(),'verify');assert.equal(reads,1);
+        assert.equal(onBeforeRequest.count(),0);
+    } else if(mode==='dup-dl-url'){
+        await hll.onMessage.fire({type:'download_url',url:excelUrl});
+        await hll.onMessage.fire({type:'download_url',url:excelUrl});
+        assert.ok(hll.closed);assert.equal(reads,1);return;
+    } else {
+        await onBeforeRequest.fire(r);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(last(),'verify');assert.equal(reads,1);
+    }
     await request('return');assert.equal(wms.messages.at(-1).step,'return');
     await send('return');assert.equal(last(),'final');
     await request('final');
@@ -113,15 +130,16 @@ async function wmsPage(){
     panel.isConnected=false;await click();assert.equal(opens,3);
 }
 async function openExcelBridge(){
-    const listeners = {}, fetched = [], opened = [];
+    const listeners = {}, posted = [], opened = [], fetched = [];
     const origOpen = url => { opened.push(url); return 'orig'; };
     const win = {
         open: origOpen,
-        addEventListener(name, fn){ listeners[name] = fn; }
+        addEventListener(name, fn){ listeners[name] = fn; },
+        postMessage(data, targetOrigin){ posted.push({data, targetOrigin}); }
     };
     vm.runInNewContext(src('open-excel.js'), {
         window: win,
-        location: {href: site},
+        location: {href: site, origin: portal},
         setTimeout: () => {},
         fetch: async (url, opts) => { fetched.push({url, opts}); }
     });
@@ -129,17 +147,18 @@ async function openExcelBridge(){
     const bad = 'https://example.invalid/excel/20261231/abc.xlsx';
     // 窗口外不拦截
     assert.equal(win.open(good), 'orig');
-    assert.equal(opened.length, 1); assert.equal(fetched.length, 0);
+    assert.equal(opened.length, 1); assert.equal(posted.length, 0); assert.equal(fetched.length, 0);
     // 窗口内非官方 URL 放行
     listeners['wms-hll-dl-start']();
     assert.equal(win.open(bad), 'orig');
-    assert.equal(opened.length, 2); assert.equal(fetched.length, 0);
-    // 窗口内官方 Excel URL 转为无 Cookie GET 并立刻恢复 window.open
+    assert.equal(opened.length, 2); assert.equal(posted.length, 0); assert.equal(fetched.length, 0);
+    // 窗口内官方 Excel URL 仅转发给扩展 worker 做唯一一次下载，不发重复 HTTP 请求并立刻恢复 window.open
     assert.equal(win.open(good), null);
-    assert.equal(fetched.length, 1);
-    assert.equal(fetched[0].url, good);
-    assert.equal(fetched[0].opts.credentials, 'omit');
-    assert.equal(fetched[0].opts.mode, 'no-cors');
+    assert.equal(fetched.length, 0);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].data.type, 'wms-hll-dl-url');
+    assert.equal(posted[0].data.url, good);
+    assert.equal(posted[0].targetOrigin, portal);
     assert.equal(win.open, origOpen);
     // wms-hll-dl-end 兜底恢复
     listeners['wms-hll-dl-start']();
@@ -150,5 +169,5 @@ async function openExcelBridge(){
 (async()=>{
     await wmsPage();
     await openExcelBridge();
-    for (const mode of ['disconnect','replay','wrong-url','success','relay']) await flow(mode);
+    for (const mode of ['disconnect','replay','wrong-url','wrong-dl-url','dup-dl-url','success','relay','relay-url']) await flow(mode);
 })().catch(error=>{process.stderr.write(String(error.stack));process.exit(1)});

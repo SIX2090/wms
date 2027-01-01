@@ -1,6 +1,7 @@
 'use strict';
 const site = 'https://bfe-epc-web-v.huolala.cn';
 const orders = site + '/#/order-center/order-list';
+const officialExcel = /^https:\/\/oimg\.huolala\.cn\/excel\/\d{8}\/[\w-]+\.xlsx(?:\?[^#]*)?$/;
 const lost = '未能确认同步结果，请先核对官网导出记录和 WMS 同步记录，勿重复导出。';
 let job = null;
 
@@ -26,31 +27,44 @@ async function download(data, signal) {
     return btoa(bytes);
 }
 
+function capture(j, url) {
+    if (job !== j || j.phase !== 'download' || j.captured ||
+        typeof url !== 'string' || !officialExcel.test(url)) {
+        j.end(lost);
+        return;
+    }
+    j.captured = true;
+    j.unwatch?.();
+    download(url, j.abort.signal).then(file => {
+        if (job !== j || j.phase !== 'download') return;
+        j.file = file;
+        j.phase = 'verify';
+        j.portal.postMessage({type:'verify'});
+    }).catch(() => j.end(lost));
+}
+
 function arm(j) {
     const children = new Set();
     const created = tab => { if (tab.openerTabId === j.tab) children.add(tab.id); };
-    const stop = () => {
+    const unwatch = () => {
         chrome.tabs.onCreated.removeListener(created);
         chrome.webRequest.onBeforeRequest.removeListener(observe);
+    };
+    const stop = () => {
+        unwatch();
         clearTimeout(deadline);
     };
     const deadline = setTimeout(() => j.end(lost), 40000);
     function observe(r) {
         if (job !== j || r.initiator !== site ||
             !(r.tabId === j.tab && r.documentId === j.document || children.has(r.tabId))) return;
-        if (j.captured || r.method !== 'GET' ||
-            !/^https:\/\/oimg\.huolala\.cn\/excel\/\d{8}\/[\w-]+\.xlsx(?:\?[^#]*)?$/.test(r.url)) {
+        if (r.method !== 'GET') {
             j.end(lost);
             return;
         }
-        j.captured = true;
-        download(r.url, j.abort.signal).then(file => {
-            if (job !== j || j.phase !== 'download') return;
-            j.file = file;
-            j.phase = 'verify';
-            j.portal.postMessage({type:'verify'});
-        }).catch(() => j.end(lost));
+        capture(j, r.url);
     }
+    j.unwatch = unwatch;
     j.cleanup = stop;
     chrome.tabs.onCreated.addListener(created);
     chrome.webRequest.onBeforeRequest.addListener(observe, {urls:['https://oimg.huolala.cn/excel/*']});
@@ -169,6 +183,7 @@ function attach(port) {
         if (job !== j) return;
         try {
             if (msg.type === 'stop') return j.end(msg.message || lost, msg.empty === true && j.phase === 'read', msg.reason);
+            if (msg.type === 'download_url') return capture(j, msg.url);
             const next = {read:j.range.relay ? 'compare' : 'create', compare:'create', create:'download', verify:'return'}[j.phase];
             if (next && msg.type === next) {
                 if (next === 'download') {

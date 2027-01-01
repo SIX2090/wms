@@ -350,3 +350,36 @@ def test_relay_compare_saved_orders(relay):
     assert send('status', 'sales', **job).json['data']['paid_cents'] == 19922
     with w.app.app_context():
         assert HllImport.query.count() == 1
+
+
+def test_relay_same_day_multiple_dates(relay):
+    """Completed historical exports do not block syncing another date range on the same day."""
+    from models import HllImport, HllWaybill
+    send, _, _ = relay
+    assert send('poll').status_code == 200
+    row_a = _row(10, 用车时间='2026-12-10 09:00:00', **{'实付金额(元)': 88.50})
+    job_a = dict(job=send('start', 'sales', start='2026-12-10', end='2026-12-10').json['data']['job'])
+    assert send('claim').json['data']['job'] == job_a['job']
+    check_a = dict(expected=row_a['订单号'], completed=row_a['订单号'] + ':8850', prior='0')
+    assert _stage(send, job_a, 'authorize', **check_a).json['data']['state'] == 'export'
+    assert _stage(send, job_a, 'download').status_code == 200
+    assert send('file', file=_file([row_a]), **job_a).status_code == 200
+    assert send('finish', 'sales', **job_a).json['data']['added'] == 1
+    # Same day, second different date range: portal only has completed prior exports -> prior='0'
+    row_b = _row(11, 用车时间='2026-12-11 10:00:00', **{'实付金额(元)': 120.00})
+    job_b = dict(job=send('start', 'sales', start='2026-12-11', end='2026-12-11').json['data']['job'])
+    assert send('claim').json['data']['job'] == job_b['job']
+    check_b = dict(expected=row_b['订单号'], completed=row_b['订单号'] + ':12000', prior='0')
+    assert _stage(send, job_b, 'authorize', **check_b).json['data']['state'] == 'export'
+    assert _stage(send, job_b, 'download').status_code == 200
+    assert send('file', file=_file([row_b]), **job_b).status_code == 200
+    assert send('finish', 'sales', **job_b).json['data']['added'] == 1
+    # Pending/unknown prior export still blocks
+    row_c = _row(12, 用车时间='2026-12-12 11:00:00', **{'实付金额(元)': 60.00})
+    job_c = dict(job=send('start', 'sales', start='2026-12-12', end='2026-12-12').json['data']['job'])
+    assert send('claim').json['data']['job'] == job_c['job']
+    check_c = dict(expected=row_c['订单号'], completed=row_c['订单号'] + ':6000', prior='1')
+    assert _stage(send, job_c, 'authorize', **check_c).json['data']['state'] == 'history'
+    with w.app.app_context():
+        assert HllWaybill.query.count() == 2
+        assert HllImport.query.count() == 2

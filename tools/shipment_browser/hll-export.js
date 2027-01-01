@@ -48,12 +48,8 @@
     // The portal can retain the modal in the DOM after the exit animation.
     const shown = e => e.checkVisibility?.({checkVisibilityCSS:true, visibilityProperty:true}) !== false;
     const dialogs = () => all('[role=dialog]').filter(shown);
-<<<<<<< HEAD
     const dialog = () => dialogs().find(e => text(e).includes('导出记录') &&
         text(e).includes('导出时间') && text(e).includes('状态'));
-=======
-    const dialog = () => dialogs().find(e => text(e).includes('导出记录'));
->>>>>>> origin/main
     const warning = () => all('.ant-message-error,.ant-message-warning,.ant-alert-error,.ant-alert-warning,' +
         '.ant-notification-notice-error,.ant-notification-notice-warning,' +
         '.ant-notification-notice-icon-error,.ant-notification-notice-icon-warning').length > 0;
@@ -431,12 +427,27 @@
         }
         const d = await history();
         const prior = records(d);
+        const blockingPrior = prior.filter(r => r.state !== '已完成').length;
         if (relay) task.syncStep = 'history_changed';
         if (browserSync) {
             task.numbers = ids.join(',');
-            task.prior = prior.length;
+            task.prior = relay ? blockingPrior : prior.length;
         }
         const snapshot = rows => JSON.stringify(rows.map(r => [r.time, r.state, r.id]));
+        function addedRows(base, current) {
+            // Preserve every prior row in order; reject if any prior row vanished or changed.
+            let i = 0;
+            const added = [];
+            for (const row of current) {
+                if (i < base.length && row.time === base[i].time &&
+                    row.state === base[i].state && row.id === base[i].id) {
+                    i++;
+                } else {
+                    added.push(row);
+                }
+            }
+            return i === base.length ? added : null;
+        }
         check(unchanged());
         check(await confirmCreation(d, ids.length, prior.length));
         check(unchanged() && snapshot(records(d)) === snapshot(prior));
@@ -472,6 +483,8 @@
         task.code = 'export_unknown';
         trigger.click();
         const view = await wait(() => button('查看导出记录'));
+        // Lock the upper time bound when the portal confirms submission; polling must not extend it.
+        const submitted = Date.now();
         const receipt = browserSync ? receiptId(view) : '';
         if (receipt) check(!prior.some(r => r.id === receipt), '任务编号已存在。', 'owner_unknown');
         view.click();
@@ -481,7 +494,9 @@
             await wait(ready);
             check(currentTask());
             const historyRows = records(modal);
-            const fresh = historyRows.filter(r => !before.has(r.time));
+            const added = addedRows(prior, historyRows);
+            if (!receipt) check(added !== null, '导出记录发生变化，无法确认任务归属。', 'owner_unknown');
+            const fresh = added !== null ? added : historyRows.filter(r => !before.has(r.time));
             check(fresh.length <= 1, '同时出现多个导出任务，请人工核对。', 'owner_unknown');
             if (fresh.length) {
                 const record = fresh[0];
@@ -492,38 +507,41 @@
                 }
                 check(sameId(historyRows), '任务编号与提交回执不符。', 'owner_unknown');
                 const at = Date.parse(record.time.replace(' ', 'T') + '+08:00');
-                check(at >= since-5000 && at <= Date.now()+5000 && (!task.time || task.time === record.time),
+                check(at >= since-5000 && at <= submitted+5000 &&
+                    !before.has(record.time) && (!task.time || task.time === record.time),
                     '无法确认导出任务归属，请人工核对。', 'owner_unknown');
                 task.time = record.time;
                 if (record.state === '已完成' && button('下载', record.row)) {
-                    // When the portal has no task-ID column, relay mode only trusts a single
-                    // fresh row created from an empty history; WMS still verifies every order
-                    // number, date, scope and exact paid amount before saving.
-                    const solo = Boolean(relay && !receipt && !prior.length &&
-                        historyRows.length === 1 && fresh.length === 1 && !record.id);
+                    // When the portal has no task-ID column, completed historical exports do not
+                    // block a new date range, but pending/unknown prior tasks do, and we still
+                    // require every prior row intact with exactly one fresh row inside the fixed
+                    // submission window before WMS verifies every order and paid amount.
+                    const solo = Boolean(relay && !receipt && !blockingPrior && !record.id &&
+                        added !== null && added.length === 1 && added[0] === record &&
+                        historyRows.length === prior.length + 1);
                     if (browserSync) task.ownerVerified = Boolean(receipt || solo);
                     task.expected = ids.join(',');
                     task.message = '等待人工验证导出归属';
                     task.code = 'owner_unknown';
                     let used = false;
+                    function matchesRecord(list) {
+                        if (!sameId(list)) return false;
+                        const delta = addedRows(prior, list);
+                        if (solo && (!delta || delta.length !== 1 || list.length !== prior.length + 1)) return false;
+                        const currentFresh = delta !== null ? delta : list.filter(r => !before.has(r.time));
+                        return currentFresh.length === 1 && currentFresh[0].time === task.time &&
+                            currentFresh[0].row === record.row && currentFresh[0].state === '已完成';
+                    }
                     task.download = () => {
                         if (used || !currentTask() || dialog() !== modal || !ready()) return false;
                         used = true;
                         const now = records(modal);
-                        if (!sameId(now) || (solo && now.length !== 1)) return false;
-                        const freshNow = now.filter(r => !before.has(r.time));
-                        if (freshNow.length !== 1 || freshNow[0].time !== task.time ||
-                            freshNow[0].row !== record.row || freshNow[0].state !== '已完成' ||
-                            !unchanged()) return false;
+                        if (!matchesRecord(now) || !unchanged()) return false;
                         const link = button('下载', record.row);
                         if (!link) return false;
                         if (browserSync) task.verifyDownload = () => {
                             if (!currentTask() || !ready() || dialog() !== modal || !unchanged()) return false;
-                            const currentRows = records(modal);
-                            if (!sameId(currentRows) || (solo && currentRows.length !== 1)) return false;
-                            const latest = currentRows.filter(r => !before.has(r.time));
-                            return latest.length === 1 && latest[0].row === record.row &&
-                                latest[0].time === task.time && latest[0].state === '已完成';
+                            return matchesRecord(records(modal));
                         };
                         link.click();
                         return true;

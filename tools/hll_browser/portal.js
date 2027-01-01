@@ -1,6 +1,7 @@
 (() => {
     'use strict';
     const orders = 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list';
+    const officialExcel = /^https:\/\/oimg\.huolala\.cn\/excel\/\d{8}\/[\w-]+\.xlsx(?:\?[^#]*)?$/;
     const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
     let started = false;
     chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -15,9 +16,15 @@
         if (tables.length !== 1) return;
         started = true;
         const port = chrome.runtime.connect({name:'portal'});
-        let timer, box, task, state, attempted = false, done = false;
+        let timer, box, task, state, attempted = false, done = false, dlListener = null;
+        const clearDlListener = () => {
+            if (!dlListener) return;
+            window.removeEventListener('message', dlListener);
+            dlListener = null;
+        };
         const cleanup = () => {
             clearInterval(timer);
+            clearDlListener();
             if (box) box.remove();
             task?.dispose?.();
             if (window.wmsHllTask === task) delete window.wmsHllTask;
@@ -125,10 +132,19 @@
                     if (!task.createExport()) return stop();
                     show('正在等待本次任务完成，请勿重复点击官网导出。');
                 } else if (msg.type === 'download' && attempted) {
+                    clearDlListener();
+                    dlListener = e => {
+                        if (done || e.source !== window || e.origin !== location.origin ||
+                            e.data?.type !== 'wms-hll-dl-url' || typeof e.data.url !== 'string' ||
+                            !officialExcel.test(e.data.url)) return;
+                        clearDlListener();
+                        port.postMessage({type:'download_url', url:e.data.url});
+                    };
+                    window.addEventListener('message', dlListener);
                     window.dispatchEvent(new Event('wms-hll-dl-start'));
                     let ok = false;
                     try { ok = task.download(); } finally { window.dispatchEvent(new Event('wms-hll-dl-end')); }
-                    if (!ok) stop();
+                    if (!ok) { clearDlListener(); stop(); }
                 } else if (['verify','final'].includes(msg.type)) {
                     if (!task.verifyDownload()) return stop();
                     port.postMessage({type:msg.type === 'verify' ? 'return' : 'final'});

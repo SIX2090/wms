@@ -22,7 +22,8 @@ WORKBENCH = ROOT / 'tools' / 'shipment_browser'
     'browser_relay_current', 'browser_relay_changed', 'browser_relay_close', 'browser_relay_missing',
     'browser_relay_icon', 'browser_relay_hidden', 'browser_relay_multi', 'browser_relay_stuck',
     'browser_relay_svg_close', 'browser_relay_svg_bubble', 'browser_relay_svg_multi',
-    'browser_relay_solo_owner', 'browser_relay_prior_owner', 'browser_relay_export_notice',
+    'browser_relay_solo_owner', 'browser_relay_completed_prior', 'browser_relay_pending_prior',
+    'browser_relay_prior_evicted', 'browser_relay_late_time', 'browser_relay_export_notice',
     'browser_id_missing', 'browser_id_stale',
 ])
 def test_hll_workbench_export(scenario):
@@ -57,11 +58,22 @@ function record(time, status='已完成') {
         [button('下载',()=>counters.downloads++)] : [];
     return result;
 }
-const old = record(day+' 07:00:00');
+const old = record(day+' 07:00:00', scenario==='browser_relay_pending_prior' ? '导出中' : '已完成');
+let exportPolls = 0;
 const noticeModal = element('数据处理中... 稍后请在【导出记录】中下载。 查看导出记录 我知道了');
 const modal = element('导出记录 导出时间 状态 暂无数据', {querySelectorAll(sel) {
     if(sel==='th' && identified && scenario!=='browser_id_missing')return ['导出时间','状态','任务编号'].map(v=>element(v));
-    if(sel==='tbody tr.ant-table-row') return ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario) ? [...fresh] : [...fresh,old];
+    if(sel==='tbody tr.ant-table-row') {
+        if(['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario)) return [...fresh];
+        if(scenario==='browser_relay_prior_evicted' && counters.exports>0) return [...fresh];
+        if(scenario==='browser_relay_late_time' && counters.exports>0) {
+            exportPolls++;
+            if(exportPolls < 4) return [old];
+            const late = new Date(now + 8*3600000).toISOString().slice(0,19).replace('T',' ');
+            return [record(late, '已完成'), old];
+        }
+        return [...fresh,old];
+    }
     if(sel==='button[aria-label="Close"]') {
         if(['browser_relay_close','browser_relay_icon'].includes(scenario))return [];
         if(['browser_relay_svg_close','browser_relay_svg_bubble','browser_relay_svg_multi'].includes(scenario)) {
@@ -188,6 +200,8 @@ setImmediate(async()=>{
     if (task.readyCount) {
         assert.equal(task.readyCount,'2');
         assert.equal(task.historyCount, ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario) ? '0' : '1');
+        if(scenario==='browser_relay_completed_prior') assert.equal(task.prior, 0);
+        if(scenario==='browser_relay_pending_prior') assert.equal(task.prior, 1);
         assert.equal(open,true);
         if(scenario==='query_only')return;
         if(scenario==='approval_replaced') window.wmsHllTask={};
@@ -249,7 +263,8 @@ setImmediate(async()=>{
         return;
     }
     assert.equal(counters.exports,1);
-    if(['browser_id_wrong','browser_id_missing','browser_id_reused'].includes(scenario)){
+    if(['browser_id_wrong','browser_id_missing','browser_id_reused',
+        'browser_relay_prior_evicted','browser_relay_late_time'].includes(scenario)){
         assert.equal(task.code,'owner_unknown');
         assert.ok(task.error);
         assert.equal(typeof task.download,'undefined');
@@ -265,8 +280,8 @@ setImmediate(async()=>{
         return;
     }
     assert.equal(task.expected,ids.join(','));
-    if(identified || ['browser_relay_solo_owner','browser_relay_export_notice'].includes(scenario))assert.equal(task.ownerVerified,true);
-    if(scenario==='browser_two_pages' || scenario==='browser_relay_prior_owner')assert.equal(task.ownerVerified,false);
+    if(identified || ['browser_relay_solo_owner','browser_relay_completed_prior','browser_relay_export_notice'].includes(scenario))assert.equal(task.ownerVerified,true);
+    if(scenario==='browser_two_pages' || scenario==='browser_relay_pending_prior')assert.equal(task.ownerVerified,false);
     if(scenario==='browser_id_changed'){
         fresh[0].cells[2].innerText='job-12345679';
         assert.equal(task.download(),false);
@@ -296,8 +311,8 @@ setImmediate(async()=>{
     if(browser) {
         assert.equal(task.completed,ids[0]+':999');
         assert.equal(task.verifyDownload(),true);
-        if(scenario==='browser_relay_solo_owner') {
-            fresh.push(record(day+' 07:00:00'));
+        if(['browser_relay_solo_owner','browser_relay_completed_prior'].includes(scenario)) {
+            fresh.push(record(day+' 07:30:00'));
             assert.equal(task.verifyDownload(),false);
             fresh.pop();
         }
