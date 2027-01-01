@@ -74,7 +74,8 @@ class NativeRecordReadableTest(private val scale: Float, private val dark: Boole
             showInOutDetail(row, locationEnabled = row == requisition)
             fullText("合同编号 HT-20261231-1234567890")
             fullText("工程名称 工业园区二期配电房高低压成套设备改造工程")
-            compose.onNodeWithText("王仓管", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("操作人", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("王仓管", substring = true).assertDoesNotExist()
             val location = compose.onNodeWithText("库位 A-01", substring = true)
             if (row == requisition) location.assertIsDisplayed() else location.assertDoesNotExist()
         }

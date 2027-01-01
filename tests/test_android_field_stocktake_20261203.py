@@ -58,7 +58,8 @@ def test_in_out_detail_shows_contract_and_project_instead_of_dates():
         assert f'@SerializedName("{key}")' in dto
     assert "item.contractNo" in row and "合同编号" in row
     assert "item.projectName" in row and "工程名称" in row
-    for old in ("item.transactionTypeLabel", "item.businessDate", "item.createdAt", "业务日期", "操作时间"):
+    for old in ("item.transactionTypeLabel", "item.businessDate", "item.createdAt", "业务日期", "操作时间",
+                "item.operator", "操作人"):
         assert old not in row
 
 

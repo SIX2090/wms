@@ -475,12 +475,8 @@ internal fun InOutDetailItemRow(item: InOutDetailItem, locationEnabled: Boolean 
                     val projectName = item.projectName.orEmpty().trim().ifBlank { "—" }
                     Text("合同编号 $contractNo", style = style, color = color)
                     Text("工程名称 $projectName", style = style, color = color)
-                    val meta = listOfNotNull(
-                        item.operator?.takeIf { it.isNotBlank() }?.let { "操作人 $it" },
-                        item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let { "库位 $it" }
-                    ).joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(meta, style = MaterialTheme.typography.bodySmall, color = color)
+                    item.location?.takeIf { locationEnabled && it.isNotBlank() }?.let {
+                        Text("库位 $it", style = MaterialTheme.typography.bodySmall, color = color)
                     }
                 }
             }

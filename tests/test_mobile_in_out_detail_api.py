@@ -204,10 +204,88 @@ class TestMobileInOutDetailApi:
             ("RK01", "M002"): ("HT-2", ""),
             ("RK01", "M003"): ("", ""),
             ("LL01", "M001"): ("LL-1", "车间改造"),
-            ("LL01", "M002"): ("多合同／归属待核（见原单明细）", ""),
+            # 同物料同数量对应两个不同工程时，不能把提示语当合同号或任选一个。
+            ("LL01", "M002"): ("", ""),
             ("", "M001"): ("", ""),
         }
         assert all(row["business_date"] and row["created_at"] for row in data["items"])
+
+    def test_repeated_material_matches_original_line_across_pages(self):
+        """同单同物料，按实际入库、领料数量区分原单行，不能按顺序或本页猜测。"""
+        from app import InOrder, InOrderItem, OutOrder, OutOrderItem, StockTransaction
+
+        client, wh_a, _ = self._setup()
+        with app_module.app.app_context():
+            mid = _seed_material("M001", "互感器")
+            for kind, model, item_model, number, business, sign in (
+                ("in_order", InOrder, InOrderItem, "RK02", "采购入库", 1),
+                ("out_order", OutOrder, OutOrderItem, "LL02", "领料单", -1),
+            ):
+                order = model(order_no=number, warehouse="A仓", status="completed",
+                              business_type=business, contract_no="HEAD", project_name="表头工程")
+                db.session.add(order)
+                db.session.flush()
+                for qty, suffix in ((3, "A"), (6, "B"), (2, "C"), (2, "D")):
+                    db.session.add(item_model(**{kind + "_id": order.id}, material_id=mid,
+                                              quantity=qty, price=1, amount=qty,
+                                              contract_no=number + suffix, project_name="工程" + suffix))
+                for qty in (6, 2, 3, 2):
+                    db.session.add(StockTransaction(
+                        material_id=mid, warehouse_id=wh_a, transaction_type="in" if sign > 0 else "out",
+                        quantity=sign * qty, reference_type=kind, reference_id=order.id))
+            db.session.commit()
+
+        _login(client)
+        for direction, number, sign in (("in", "RK02", 1), ("out", "LL02", -1)):
+            seen = []
+            for page in (1, 2):
+                response = client.get(URL, query_string=dict(warehouse_id=wh_a, direction=direction,
+                                                             page=page, page_size=2, sort="time_asc"))
+                assert response.status_code == 200
+                data = response.get_json()["data"]
+                assert data["total"] == data["summary"]["total_count"] == 4
+                assert data["summary"][f"total_{direction}_quantity"] == 13
+                seen.extend((r["quantity"], r["contract_no"], r["project_name"]) for r in data["items"])
+            assert seen == [(sign * 6, number + "B", "工程B"), (sign * 2, "", ""),
+                            (sign * 3, number + "A", "工程A"), (sign * 2, "", "")]
+
+        # 同物料有过更正，不能把数量碰巧相同的旧流水归给当前合同。
+        with app_module.app.app_context():
+            receipt = InOrder.query.filter_by(order_no="RK02").one()
+            db.session.add(StockTransaction(
+                material_id=mid, warehouse_id=wh_a, transaction_type="adjust_in_item",
+                quantity=3, reference_type="in_order", reference_id=receipt.id))
+            db.session.commit()
+        response = client.get(URL, query_string=dict(warehouse_id=wh_a, direction="in"))
+        rows = response.get_json()["data"]["items"]
+        assert len(rows) == 5
+        assert all((r["contract_no"], r["project_name"]) == ("", "") for r in rows)
+
+    def test_current_lines_do_not_relabel_deleted_or_reverted_movements(self):
+        from app import InOrder, InOrderItem, StockTransaction
+
+        client, wh_a, _ = self._setup()
+        with app_module.app.app_context():
+            mid = _seed_material("M004", "互感器")
+            for number, events in (
+                ("RK03", [("in", 3), ("in", 6), ("delete_in_item", -3)]),
+                ("RK04", [("in", 6), ("revert_in", -6), ("in", 6)]),
+            ):
+                order = InOrder(order_no=number, warehouse="A仓", status="completed")
+                db.session.add(order)
+                db.session.flush()
+                db.session.add(InOrderItem(in_order_id=order.id, material_id=mid, quantity=6,
+                                           price=1, amount=6, contract_no=number, project_name="现工程"))
+                for event, qty in events:
+                    db.session.add(StockTransaction(
+                        material_id=mid, warehouse_id=wh_a, transaction_type=event,
+                        quantity=qty, reference_type="in_order", reference_id=order.id))
+            db.session.commit()
+        _login(client)
+        response = client.get(URL, query_string=dict(warehouse_id=wh_a, sort="time_asc"))
+        rows = response.get_json()["data"]["items"]
+        assert [(r["contract_no"], r["project_name"]) for r in rows] == [
+            ("", ""), ("RK03", "现工程"), ("", ""), ("", ""), ("", ""), ("RK04", "现工程")]
 
     def test_requisition_contract_from_project_revision(self):
         from app import Contract, ProductionRequisition, StockTransaction, User
