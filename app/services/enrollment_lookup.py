@@ -20,13 +20,16 @@ from models import (
     MaterialCategory, Unit,
 )
 from services.barcode_parser import parse_barcode_payload
-from services.brand_catalog_service import lookup_cloud_barcode_api, lookup_local_catalog
+from services.brand_catalog_service import (
+    lookup_cloud_barcode_api, lookup_external_mitsubishi_catalog, lookup_local_catalog,
+)
 from services.brand_registry import (
     _brand_table_ready, ensure_default_brands, get_brand_by_code, resolve_brand,
 )
 from services.brand_rules import (
     PARAM_LABELS, extract_brand_identity, normalize_brand_token,
 )
+from services.material_copy import preview_next_material_code
 from services.scan_identity import (
     _candidates, _catalog, _extract_reference, _gtin, _ids, _reference,
     find_brand_material_ids,
@@ -34,43 +37,84 @@ from services.scan_identity import (
 from services.schneider_barcode import _normalized, cvs_model, normalize_gtin
 from services.stock_primitives import get_warehouse_stock_quantities
 
+# 品牌专属分类优先映射（严格对齐现有 WMS 物料分类编码与名称）
+BRAND_DEFAULT_CATEGORY_CODES: dict[str, tuple[str, str]] = {
+    'mitsubishi': ('101', '三菱电器'),
+    'schneider': ('102', '施耐德电器'),
+    'abb': ('111', 'ABB电器'),
+    'omron': ('112', '欧姆龙电器'),
+    'siemens': ('115', '西门子电器'),
+    'delixi': ('120', '德力西电器'),
+    'chint': ('121', '正泰电器'),
+    'shihlin': ('128', '士林电器'),
+}
+
+
+def _find_brand_exclusive_category(brand_code: str, brand_name: str):
+    """优先查找品牌专属分类（按标准分类编码优先，其次按「品牌+电器」精确名称）。"""
+    bcode = (brand_code or '').strip().lower()
+    if bcode in BRAND_DEFAULT_CATEGORY_CODES:
+        cat_code, cat_name = BRAND_DEFAULT_CATEGORY_CODES[bcode]
+        hit = MaterialCategory.query.filter_by(code=cat_code).first()
+        if hit:
+            return hit
+        hit = MaterialCategory.query.filter_by(name=cat_name).first()
+        if hit:
+            return hit
+    if brand_name:
+        short_name = brand_name.replace('电机', '').replace('电气', '').strip()
+        for cname in (f'{brand_name}电器', f'{short_name}电器'):
+            hit = MaterialCategory.query.filter_by(name=cname).first()
+            if hit:
+                return hit
+    return None
+
 
 def _recommend_defaults(brand_name: str, product_name: str = '', model: str = '',
-                        category_hint: str = '', unit_hint: str = '') -> dict:
-    """复用现有分类与单位基础资料做推荐，严禁随意新增分类或单位。"""
-    result = {}
-    cat_candidates = []
-    if category_hint:
-        cat_candidates.append(category_hint)
-    blob = f'{product_name} {model}'.upper()
-    if any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
-        cat_candidates.extend(['PLC', '控制器', '温控器/控制器'])
-    elif any(k in blob for k in ('ACS', 'FR-', 'ATV', '变频器')):
-        cat_candidates.append('变频器')
-    elif any(k in blob for k in ('LRS-', 'NDR-', 'SDR-', '电源')):
-        cat_candidates.append('电源')
-    elif any(k in blob for k in ('断路器', 'CVS', 'NSX', 'NXB', 'NXM', 'DZ47', 'NDB', 'NDM', 'S20')):
-        cat_candidates.extend(['塑壳断路器', '断路器/熔断器/浪涌', '断路器'])
-    elif any(k in blob for k in ('接触器', '继电器', 'LC1D', 'CJX2', 'LRD', '3RT', 'H3CR', 'MK2')):
-        cat_candidates.append('继电器/接触器')
-    if brand_name:
-        cat_candidates.extend([f'{brand_name}电器', f'{brand_name.replace("电机", "").replace("电气", "")}电器'])
+                        category_hint: str = '', unit_hint: str = '', brand_code: str = '') -> dict:
+    """复用现有分类与单位基础资料做推荐，严禁随意新增分类或单位。
 
-    category = None
-    for cname in cat_candidates:
-        category = MaterialCategory.query.filter(MaterialCategory.name == cname).first()
-        if category:
-            break
+    严格执行品牌专属分类优先原则（101三菱电器/102施耐德电器/111ABB电器/112欧姆龙电器/
+    115西门子电器/120德力西电器/121正泰电器/128士林电器）：不得因识别出断路器、接触器、
+    PLC、变频器就优先归入 105/104/113/109 等通用分类。
+    """
+    result = {}
+    blob = f'{product_name} {model}'.upper()
+
+    # 1. 第一优先：品牌专属分类（仅在无对应品牌专属分类时才回退通用分类）
+    category = _find_brand_exclusive_category(brand_code, brand_name)
+
+    # 2. 第二优先：显式目录分类提示（仅在未命中品牌专属分类时使用）
+    if not category and category_hint:
+        category = MaterialCategory.query.filter(MaterialCategory.name == category_hint).first()
+
+    # 3. 第三优先：通用功能分类兜底
     if not category:
-        for cname in cat_candidates[:4]:
-            category = MaterialCategory.query.filter(MaterialCategory.name.like(f'%{cname}%')).first()
+        cat_candidates = []
+        if any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
+            cat_candidates.extend(['PLC', '控制器', '温控器/控制器'])
+        elif any(k in blob for k in ('ACS', 'FR-', 'ATV', '变频器')):
+            cat_candidates.append('变频器')
+        elif any(k in blob for k in ('LRS-', 'NDR-', 'SDR-', '电源')):
+            cat_candidates.append('电源')
+        elif any(k in blob for k in ('断路器', 'CVS', 'NSX', 'NXB', 'NXM', 'DZ47', 'NDB', 'NDM', 'S20')):
+            cat_candidates.extend(['塑壳断路器', '断路器/熔断器/浪涌', '断路器'])
+        elif any(k in blob for k in ('接触器', '继电器', 'LC1D', 'CJX2', 'LRD', '3RT', 'H3CR', 'MK2')):
+            cat_candidates.append('继电器/接触器')
+        for cname in cat_candidates:
+            category = MaterialCategory.query.filter(MaterialCategory.name == cname).first()
             if category:
                 break
+        if not category:
+            for cname in cat_candidates[:4]:
+                category = MaterialCategory.query.filter(MaterialCategory.name.like(f'%{cname}%')).first()
+                if category:
+                    break
 
     unit_candidates = []
     if unit_hint:
         unit_candidates.append(unit_hint)
-    if any(k in blob for k in ('PLC', 'FX5U', '6ES7', '变频器', '控制器', '伺服', '电源')):
+    if any(k in blob for k in ('PLC', 'FX5U', '6ES7', '变频器', '控制器', '伺服', '电源', 'MR-J', 'HG-', 'HK-', 'GOT')):
         unit_candidates.extend(['台', '个', '只'])
     else:
         unit_candidates.extend(['个', '只', '台', '件'])
@@ -81,6 +125,7 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
             break
     if category:
         result['category_id'] = category.id
+        result['category_code'] = category.code or ''
         result['category_name'] = category.name
     if unit:
         result['unit_id'] = unit.id
@@ -154,7 +199,16 @@ def _identify_by_barcode(raw_code: str) -> dict:
             if cat_hit.get('conflict'):
                 return dict(state='unknown', code=barcode_key, barcode_type=parsed.barcode_type,
                             message=cat_hit['message'])
-            return dict(cat_hit, bound=False, priority_level=2)
+            extra_meta = {}
+            if parsed.extra.get('gc_code'):
+                extra_meta.update(
+                    gc_code=parsed.extra['gc_code'],
+                    serial_number=parsed.serial,
+                    production_date=parsed.production_date,
+                    factory_code=parsed.extra.get('factory_code', ''),
+                    allow_raw_binding=False,
+                )
+            return dict(cat_hit, bound=False, priority_level=2, **extra_meta)
 
     # 优先级 2b：兼容原有施耐德目录 schneider_gtin.json.gz（68,178 条完整保留）
     catalog, _ = _catalog()
@@ -181,6 +235,29 @@ def _identify_by_barcode(raw_code: str) -> dict:
             priority_level=2,
         )
 
+    # 优先级 2c：只读查询独立三菱产品编码数据库（按 G/C 或 GTIN，绝不越级自动绑定未验证候选）
+    mits_gc = parsed.extra.get('gc_code', '')
+    if mits_gc or parsed.gtin14:
+        mits_hit = lookup_external_mitsubishi_catalog(
+            gc_code=mits_gc,
+            barcode=raw_code.strip() if parsed.gtin14 else '',
+        )
+        if mits_hit:
+            if mits_hit.get('conflict'):
+                return dict(state='unknown', code=barcode_key, barcode_type=parsed.barcode_type,
+                            gc_code=mits_gc, serial_number=parsed.serial,
+                            message=mits_hit['message'])
+            return dict(
+                mits_hit,
+                bound=False,
+                priority_level=2,
+                gc_code=mits_gc or mits_hit.get('gc_code', ''),
+                serial_number=parsed.serial,
+                production_date=parsed.production_date,
+                factory_code=parsed.extra.get('factory_code', ''),
+                allow_raw_binding=False,
+            )
+
     # 优先级 3：厂家官方结构化条码/二维码（如西门子 1P+31P DataMatrix、官网链接、结构化键值码）
     if parsed.classification == 'vendor_structured' and (parsed.order_code or parsed.model):
         brand = get_brand_by_code(parsed.brand_code) if parsed.brand_code else None
@@ -203,6 +280,28 @@ def _identify_by_barcode(raw_code: str) -> dict:
                 catalog_source='厂家标准条码解析',
                 priority_level=3,
             )
+
+    # 优先级 3b：三菱二维码已成功提取 G/C 并剥离 S/N，但目录暂未收录该 G/C
+    if mits_gc:
+        mits = get_brand_by_code('mitsubishi')
+        return dict(
+            state='unknown',
+            brand_id=getattr(mits, 'id', None),
+            brand_code='mitsubishi',
+            brand_name='三菱电机',
+            gc_code=mits_gc,
+            serial_number=parsed.serial,
+            production_date=parsed.production_date,
+            factory_code=parsed.extra.get('factory_code', ''),
+            code=barcode_key,
+            raw_code=raw_code,
+            barcode_type='QR_GC',
+            package='单品',
+            classification='vendor_structured',
+            allow_raw_binding=False,
+            auto_bind=False,
+            message=f'已识别三菱包装二维码 G/C={mits_gc}（已自动剥离序列号 {parsed.serial or "-"}），目录暂未收录该 G/C，请拍摄完整产品标签或手工输入完整型号核对',
+        )
 
     # 优先级 4：经验证的授权云端条码查询接口（仅传 GTIN，绝不上传任何内部数据）
     if parsed.gtin14:
@@ -267,8 +366,13 @@ def _identify(code='', reference='', brand='', model=''):
             priority_level=2 if keys else 6,
         )
 
-    # 全品牌查本地目录补充信息
+    # 全品牌查本地目录补充信息（三菱同时支持只读查询独立三菱产品库）
     local_hit = lookup_local_catalog(brand=resolved_brand, order_code=reference, model=model) if _brand_table_ready() else None
+    if local_hit is None and resolved_brand.code == 'mitsubishi':
+        local_hit = lookup_external_mitsubishi_catalog(
+            model=model or reference,
+            material_number=reference if (reference and reference.isdigit()) else '',
+        )
     effective_oc = reference or (local_hit.get('order_code', '') if local_hit else '')
     effective_model = model or (local_hit.get('model', '') if local_hit else '')
     ev = extract_brand_identity(
@@ -367,11 +471,16 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
     if ids:
         if not result['items'][0]['active']:
             return dict(result, state='inactive', message='物料已停用，请勿重复建档')
-        return dict(result, state='existing', message='该物料已建档')
+        existing_msg = '该物料已建档'
+        if result.get('candidate_only'):
+            existing_msg = f'命中疑似已有物料（当前条码/G/C 属待确认候选，请先人工核对原档 {result["items"][0]["code"]} 后再决定是否关联）'
+        elif result.get('ambiguous_brand') or (bcode == 'mitsubishi' and result['items'][0].get('brand') == '三菱'):
+            existing_msg = f'命中历史档案（原档品牌为“{result["items"][0].get("brand") or ""}”），请优先人工核对已有物料 {result["items"][0]["code"]}'
+        return dict(result, state='existing', message=existing_msg)
     if result.get('bound'):
         return dict(result, state='unknown', message='条码绑定异常，请核对原档案')
 
-    # 施耐德 CVS 相似旧档核对（完整保留原逻辑）
+    # 施耐德 CVS 相似旧档核对（完整保留原逻辑，分类优先 102 施耐德电器）
     possible = []
     if bcode == 'schneider':
         sig = cvs_model(result.get('model', ''))
@@ -381,27 +490,45 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
             result['items'] = _items(possible, warehouse)
         if sig:
             result['name'] = '塑壳断路器'
-            category = MaterialCategory.query.filter(MaterialCategory.name.in_(['塑壳断路器', '断路器'])).order_by(
-                MaterialCategory.name.desc()).first()
+            category = _find_brand_exclusive_category('schneider', '施耐德') or MaterialCategory.query.filter(
+                MaterialCategory.name.in_(['塑壳断路器', '断路器'])
+            ).order_by(MaterialCategory.name.desc()).first()
             unit = Unit.query.filter(Unit.name.in_(['个', '只', '台'])).order_by(Unit.id).first()
             result.update(category_id=category.id if category else None, unit_id=unit.id if unit else None)
 
     if not result.get('name') and result.get('product_name'):
         result['name'] = result['product_name']
 
-    # 自动推荐分类与计量单位（不新建基础资料）
+    # 自动推荐分类与计量单位（严格品牌专属分类优先，绝不新建基础资料）
     if not result.get('category_id') or not result.get('unit_id'):
         rec = _recommend_defaults(
             result.get('brand_name', ''), result.get('name', ''),
             result.get('model') or ref, result.get('category_hint', ''), result.get('unit_hint', ''),
+            brand_code=bcode,
         )
         result.setdefault('category_id', rec.get('category_id'))
         result.setdefault('unit_id', rec.get('unit_id'))
+        result.setdefault('category_code', rec.get('category_code', ''))
         result.setdefault('category_name', rec.get('category_name', ''))
         result.setdefault('unit_name', rec.get('unit_name', ''))
 
+    # 基于选定分类计算预计编码（正式保存时由服务端事务重算生成唯一编码）
+    if result.get('category_id'):
+        cat_obj = db.session.get(MaterialCategory, result['category_id'])
+        if cat_obj and cat_obj.code:
+            result['category_code'] = cat_obj.code
+            result['category_name'] = cat_obj.name
+            result['predicted_code'] = preview_next_material_code(cat_obj)
+
     if result.get('ambiguous_brand'):
         return dict(result, state='review', message='品牌简称存在歧义（如“三菱”），请确认具体标准品牌后建档')
+    if result.get('candidate_only'):
+        return dict(
+            result,
+            state='review',
+            auto_bind=False,
+            message=f'候选条码/G/C（{result.get("barcode_trust_grade") or "待核实"}级）未经最终验证，请人工核对型号后再建档',
+        )
     return dict(
         result,
         state='review' if possible else 'new',

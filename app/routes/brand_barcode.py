@@ -186,6 +186,27 @@ def _register_brand_and_catalog_routes(app):
         return jsonify(status='success', success=True, data=serialize_brand(brand))
 
 
+def _serialize_catalog_row(r: BrandProductCatalog) -> dict:
+    try:
+        meta = json.loads(r.specs_json or '{}')
+    except Exception:
+        meta = {}
+    return dict(
+        id=r.id, brand_id=r.brand_id, brand_code=r.brand.code if r.brand else '',
+        brand_name=r.brand.name if r.brand else '', order_code=r.order_code,
+        material_number=str(meta.get('material_number') or ''),
+        gc_code=str(meta.get('gc_code') or ''),
+        model_trust_grade=str(meta.get('model_trust_grade') or ''),
+        barcode_trust_grade=str(meta.get('barcode_trust_grade') or ''),
+        barcode_verified_status=str(meta.get('barcode_verified_status') or ''),
+        model=r.model, product_name=r.product_name, series=r.series,
+        barcode=r.barcode, outer_barcode=r.outer_barcode, barcode_type=r.barcode_type,
+        package_type=r.package_type, package_qty=r.package_qty,
+        category_hint=r.category_hint, unit_hint=r.unit_hint, data_source=r.data_source,
+        source_version=r.source_version, status=r.status, updated_at=r.updated_at.strftime('%Y-%m-%d %H:%M'),
+    )
+
+
 def _register_catalog_io_routes(app):
     @app.route('/api/brand_barcodes/catalog', methods=['GET'])
     @login_required
@@ -208,17 +229,11 @@ def _register_catalog_io_routes(app):
                 BrandProductCatalog.order_code.like(like), BrandProductCatalog.model.like(like),
                 BrandProductCatalog.product_name.like(like), BrandProductCatalog.barcode.like(like),
                 BrandProductCatalog.outer_barcode.like(like), BrandProductCatalog.series.like(like),
+                BrandProductCatalog.specs_json.like(like),
             ))
         total = query.count()
         items = query.order_by(BrandProductCatalog.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
-        rows = [dict(
-            id=r.id, brand_id=r.brand_id, brand_code=r.brand.code if r.brand else '',
-            brand_name=r.brand.name if r.brand else '', order_code=r.order_code, model=r.model,
-            product_name=r.product_name, series=r.series, barcode=r.barcode, outer_barcode=r.outer_barcode,
-            barcode_type=r.barcode_type, package_type=r.package_type, package_qty=r.package_qty,
-            category_hint=r.category_hint, unit_hint=r.unit_hint, data_source=r.data_source,
-            source_version=r.source_version, status=r.status, updated_at=r.updated_at.strftime('%Y-%m-%d %H:%M'),
-        ) for r in items]
+        rows = [_serialize_catalog_row(r) for r in items]
         return jsonify(status='success', success=True, data=dict(
             rows=rows, total=total, page=page, page_size=page_size, total_pages=max(1, math.ceil(total / page_size)),
         ))

@@ -88,6 +88,7 @@ private class EnrollmentForm {
     var name by mutableStateOf("")
     var spec by mutableStateOf("")
     var category by mutableStateOf<EnrollmentOption?>(null)
+    var predictedCode by mutableStateOf("")
     var unit by mutableStateOf<EnrollmentOption?>(null)
     var supplier by mutableStateOf<EnrollmentOption?>(null)
     var location by mutableStateOf("")
@@ -214,6 +215,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             form.name = data.name ?: label?.name.orEmpty()
             form.spec = data.model?.takeIf { it.isNotBlank() } ?: data.reference.orEmpty()
             form.category = options?.categories?.find { it.id == data.categoryId }
+            form.predictedCode = data.predictedCode.orEmpty()
             form.unit = options?.units?.find { it.id == data.unitId }
             val bucket = when (data.state) {
                 "duplicate" -> "重复"
@@ -510,8 +512,13 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 Text(
                     listOfNotNull(
                         info.brandName ?: info.brand,
+                        info.gcCode?.takeIf { it.isNotBlank() }?.let { "G/C:$it" },
+                        info.serialNumber?.takeIf { it.isNotBlank() }?.let { "已剥离S/N:$it" },
+                        info.productionDate?.takeIf { it.isNotBlank() }?.let { "日期:$it" },
                         info.orderCode?.takeIf { it.isNotBlank() } ?: info.reference,
+                        info.materialNumber?.takeIf { it.isNotBlank() }?.let { "厂家料号:$it" },
                         info.model?.takeIf { it.isNotBlank() && it != info.reference },
+                        info.barcodeTrustGrade?.takeIf { it.isNotBlank() }?.let { "条码可信度:${it}级" },
                         info.packaging,
                         if (info.bound) "已绑定" else null
                     ).filter { it.isNotBlank() }.joinToString(" · ")
@@ -550,10 +557,21 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 }
 
                 if (canWrite && create) {
-                    Text("${info.brandName ?: "标准品牌"} · 保存时自动生成内部编码 · 初始库存为零")
+                    val codePreview = if (form.predictedCode.isNotBlank()) "预计编码 ${form.predictedCode}（保存时服务端重算）" else "保存时自动生成内部编码"
+                    val candNote = if (info.candidateOnly) " · 候选条码暂不自动绑定" else ""
+                    Text("${info.brandName ?: "标准品牌"} · $codePreview · 初始库存为零$candNote")
                     OutlinedTextField(form.name, { form.name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("物料名称 *") })
                     OutlinedTextField(form.spec, { form.spec = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("规格型号") })
-                    EnrollmentChoice("物料分类 *", options?.categories, form.category, !busy) { form.category = it }
+                    EnrollmentChoice("物料分类 *", options?.categories, form.category, !busy) { chosen ->
+                        form.category = chosen
+                        form.predictedCode = ""
+                        chosen?.id?.let { cid ->
+                            scope.launch {
+                                runCatching { api.enrollmentNextCode(cid).enrollmentData().predictedCode.orEmpty() }
+                                    .onSuccess { if (form.category?.id == cid) form.predictedCode = it }
+                            }
+                        }
+                    }
                     EnrollmentChoice("计量单位 *", options?.units, form.unit, !busy) { form.unit = it }
                     EnrollmentChoice("供应商", options?.suppliers, form.supplier, !busy) { form.supplier = it }
                     OutlinedTextField(form.location, { form.location = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("存放库位") })

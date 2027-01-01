@@ -137,14 +137,29 @@
         });
         const data = await api.get('/api/brand_barcodes/catalog?' + qs.toString());
         el('catPageInfo').textContent = `共 ${data.total} 条本地目录（另含施耐德内置只读目录）`;
-        el('catalogTbody').innerHTML = (data.rows || []).map(r => `
+        el('catalogTbody').innerHTML = (data.rows || []).map(r => {
+            const idParts = [
+                r.order_code ? `订货:${esc(r.order_code)}` : '',
+                r.material_number ? `料号:${esc(r.material_number)}` : '',
+                r.gc_code ? `G/C:${esc(r.gc_code)}` : '',
+            ].filter(Boolean).join('<br>') || '-';
+            const bcParts = [
+                r.barcode ? `<code>${esc(r.barcode)}</code>` : '',
+                r.outer_barcode ? `<div class="small text-muted">外箱: <code>${esc(r.outer_barcode)}</code></div>` : '',
+            ].filter(Boolean).join('') || '-';
+            const mGrade = r.model_trust_grade ? `型号:${esc(r.model_trust_grade)}级` : '型号:-';
+            const bGrade = r.barcode_trust_grade ? `条码:${esc(r.barcode_trust_grade)}级` : (r.barcode ? '条码:待分级' : '无条码');
+            const stBadge = r.status === 'active' ? 'success' : r.status === 'conflict' ? 'danger' : 'warning';
+            const stLabel = r.status === 'pending_confirmation' ? '待确认' : r.status === 'active' ? '已启用' : r.status;
+            return `
             <tr>
-              <td>${esc(r.brand_name)}</td><td>${esc(r.order_code || '-')}</td><td>${esc(r.model || '-')}</td>
-              <td>${esc(r.product_name || '-')}</td><td><code>${esc(r.barcode || '-')}</code></td>
-              <td><code>${esc(r.outer_barcode || '-')}</code></td><td>${esc(r.package_type)}${r.package_qty ? ' ×' + r.package_qty : ''}</td>
+              <td>${esc(r.brand_name)}</td><td class="small">${idParts}</td><td>${esc(r.model || '-')}</td>
+              <td>${esc(r.product_name || '-')}</td><td>${bcParts}</td>
+              <td class="small">${mGrade}<br>${bGrade}</td>
               <td class="small">${esc(r.data_source)} ${esc(r.source_version)}</td>
-              <td><span class="badge text-bg-${r.status === 'active' ? 'success' : r.status === 'conflict' ? 'danger' : 'warning'}">${esc(r.status)}</span></td>
-            </tr>`).join('') || '<tr><td colspan="9" class="text-center text-muted py-3">暂无目录数据，请导入官方目录</td></tr>';
+              <td><span class="badge text-bg-${stBadge}">${esc(stLabel)}</span></td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">暂无目录数据，请导入官方目录</td></tr>';
         renderPager('catPager', data.page, data.total_pages, loadCatalog);
     }
 

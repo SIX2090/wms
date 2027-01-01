@@ -509,3 +509,250 @@ def test_resolve_brand_barcode(multibrand_env):
     with app.app_context():
         mat, note = resolve_brand_barcode('3606480221928')
         assert mat is None and '校验失败' in note
+
+
+# ── 本次整改专项验收用例（品牌专属分类 / 编码防重用 / 三菱二维码G/C与77条历史兼容 / 独立三菱库 / A9）──
+
+def test_brand_exclusive_category_priority_and_predicted_code(multibrand_env):
+    """严格验证品牌专属分类优先原则（101三菱/102施耐德/111ABB/112欧姆龙/115西门子/120德力西/121正泰/128士林）。"""
+    client = multibrand_env
+    with app.app_context():
+        db.session.add_all([
+            MaterialCategory(code='101', name='三菱电器'),
+            MaterialCategory(code='102', name='施耐德电器'),
+            MaterialCategory(code='104', name='继电器/接触器'),
+            MaterialCategory(code='105', name='断路器/熔断器/浪涌'),
+            MaterialCategory(code='109', name='变频器'),
+            MaterialCategory(code='111', name='ABB电器'),
+            MaterialCategory(code='112', name='欧姆龙电器'),
+            MaterialCategory(code='113', name='温控器/控制器'),
+            MaterialCategory(code='115', name='西门子电器'),
+            MaterialCategory(code='120', name='德力西电器'),
+            MaterialCategory(code='121', name='正泰电器'),
+            MaterialCategory(code='128', name='士林电器'),
+        ])
+        db.session.commit()
+        cat_101 = MaterialCategory.query.filter_by(code='101').one()
+        cat_115 = MaterialCategory.query.filter_by(code='115').one()
+        cat_121 = MaterialCategory.query.filter_by(code='121').one()
+
+    # 三菱 PLC / 变频器 / 断路器均优先推荐 101 三菱电器，绝不优先归入 113/109/105
+    for model_txt in ('FX5U-32MT/ES', 'FR-E840-0060-4-60', 'NF125-LXV 3P 80A'):
+        resp = client.get('/mobile/api/enroll/lookup', query_string=dict(
+            warehouse='QRWH', brand='mitsubishi', model=model_txt,
+        )).get_json()['data']
+        assert resp['category_code'] == '101' and resp['category_name'] == '三菱电器'
+        assert resp['category_id'] == cat_101.id
+        assert resp['predicted_code'] == '101001'
+
+    # 西门子 PLC 优先推荐 115 西门子电器；正泰断路器优先推荐 121 正泰电器
+    r_sie = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='1P6ES7516-3AN02-0AB0+31PCPU1516+SSER999+TLOT9',
+    )).get_json()['data']
+    assert r_sie['category_id'] == cat_115.id and r_sie['predicted_code'] == '115001'
+
+    r_chint = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', brand='chint', model='NXB-63 2P C16',
+    )).get_json()['data']
+    assert r_chint['category_id'] == cat_121.id and r_chint['predicted_code'] == '121001'
+
+    # 预计编码接口 /mobile/api/enroll/next-code
+    next_resp = client.get('/mobile/api/enroll/next-code', query_string=dict(category_id=cat_101.id)).get_json()
+    assert next_resp['success'] is True and next_resp['data']['predicted_code'] == '101001'
+
+
+def test_collect_reserved_material_codes(multibrand_env):
+    """验证已合并历史编码、有效编码别名、历史删除审计编码均不得重新分配。"""
+    from models import OperationAudit
+    from models.ai import AIMaterialAlias
+    from services.material_copy import (
+        collect_reserved_material_codes, generate_material_copy_code,
+        is_material_code_reserved_by_alias, preview_next_material_code,
+    )
+    from types import SimpleNamespace
+
+    with app.app_context():
+        cat = MaterialCategory(code='101', name='三菱电器')
+        unit = Unit.query.first()
+        db.session.add(cat)
+        db.session.flush()
+        m1 = Material(code='101001', name='NF125-LXV 3P 100A', brand='三菱电机', category_id=cat.id, unit_id=unit.id, stock=0)
+        db.session.add(m1)
+        db.session.flush()
+        # 101002 为已合并旧编码别名（即使被停用也永不重分配），101003 为历史删除编码
+        db.session.add(AIMaterialAlias(alias='101002', alias_key='101002', material_id=m1.id, source='material_merge', disabled=True))
+        db.session.add(OperationAudit(
+            user_id=1, username='admin', operation='delete_material', target_type='material',
+            target_id=999, target_name='删除物料 1 条',
+            old_data=json.dumps([{'id': 999, 'code': '101003', 'name': '已删旧档'}], ensure_ascii=False),
+        ))
+        db.session.commit()
+
+        reserved = collect_reserved_material_codes('101')
+        assert {'101001', '101002', '101003'}.issubset(reserved)
+        assert is_material_code_reserved_by_alias('101002') is True
+        assert is_material_code_reserved_by_alias('101099') is False
+        assert preview_next_material_code(cat) == '101004'
+        assert generate_material_copy_code(SimpleNamespace(category=cat)) == '101004'
+
+
+def test_is_material_code_reserved_by_alias(multibrand_env):
+    from models.ai import AIMaterialAlias
+    from services.material_copy import is_material_code_reserved_by_alias
+    with app.app_context():
+        m = Material(code='102070', name='按钮', brand='施耐德', stock=0)
+        db.session.add(m)
+        db.session.flush()
+        db.session.add(AIMaterialAlias(alias='102314', alias_key='102314', material_id=m.id, source='material_merge', disabled=False))
+        db.session.commit()
+        assert is_material_code_reserved_by_alias('102314') is True
+        assert is_material_code_reserved_by_alias('102999') is False
+
+
+def test_preview_next_material_code(multibrand_env):
+    from services.material_copy import preview_next_material_code
+    with app.app_context():
+        cat = MaterialCategory(code='128', name='士林电器')
+        db.session.add(cat)
+        db.session.commit()
+        assert preview_next_material_code(cat) == '128001'
+
+
+def test_normalize_mitsubishi_model_key():
+    from services.brand_rules import normalize_mitsubishi_model_key
+    assert normalize_mitsubishi_model_key('NF-160-SXV-3P160A') == 'NF160-SXV 3P 160A'
+    assert normalize_mitsubishi_model_key('NF125-SXV-3P-32A') == 'NF125-SXV 3P 32A'
+    assert normalize_mitsubishi_model_key('NF630-SEW 3P 630A (CH)') == normalize_mitsubishi_model_key('NF630-SEW 3P 630A(CH)')
+    assert normalize_mitsubishi_model_key('NF125-LXV 3P 50A') != normalize_mitsubishi_model_key('NF125-LXV 2P 50A')
+    assert normalize_mitsubishi_model_key('NF125-LXV 3P 50A') != normalize_mitsubishi_model_key('NF125-LXV 3P 100A')
+    assert normalize_mitsubishi_model_key('FX5U-32MT/ES') != normalize_mitsubishi_model_key('FX5U-32MT/ESS')
+
+
+def test_mitsubishi_qr_gc_parsing_history_77_and_external_catalog(multibrand_env, tmp_path, monkeypatch):
+    """验证三菱 G/C 二维码解析、剥离 S/N、未验证不自动绑定、历史空spec+简称不漏查及独立三菱库查询。"""
+    import sqlite3
+    from services.barcode_parser import parse_barcode_payload
+    from services.brand_catalog_service import import_brand_catalog_rows, lookup_external_mitsubishi_catalog
+
+    # 1. 解析实测二维码，严格区分 G/C、S/N、日期，绝不绑定 S/N
+    p1 = parse_barcode_payload('3V1LX3CF           2608657594       20260813T76CN')
+    assert p1.usable_for_enrollment is True
+    assert p1.brand_code == 'mitsubishi'
+    assert p1.barcode_key == 'MITSUBISHI:GC:V1LX3CF'
+    assert p1.extra['gc_code'] == 'V1LX3CF'
+    assert p1.serial == '2608657594'
+    assert p1.production_date == '2026-08-13'
+    assert '2608657594' not in p1.barcode_key
+
+    # 2. 构造隔离独立三菱库（模拟 A 级型号 + D 级单盒 G/C V1LX3CF / B 级待批 G/C V1LX37F）
+    ext_db = tmp_path / 'mits_ext.db'
+    conn = sqlite3.connect(str(ext_db))
+    conn.executescript("""
+        CREATE TABLE products (
+            id INTEGER PRIMARY KEY, model TEXT, normalized_model TEXT, product_name TEXT,
+            series TEXT, order_code TEXT, gc_code TEXT, material_number TEXT,
+            ean13 TEXT, gtin14 TEXT, jan_code TEXT, barcode_type TEXT,
+            source_type TEXT, model_trust_grade TEXT, barcode_trust_grade TEXT,
+            trust_grade TEXT, verified_status TEXT
+        );
+        CREATE TABLE product_barcodes (
+            id INTEGER PRIMARY KEY, product_id INTEGER, code_type TEXT, code_value TEXT,
+            source_type TEXT, trust_grade TEXT, verified_status TEXT
+        );
+        INSERT INTO products VALUES (1,'NF125-LXV 3P 100A','NF125-LXV 3P 100A','塑料外壳式断路器','NF125-LXV','','V1LX3CF','','','','','QR_GC','A级官方','A','D','A','verified_official');
+        INSERT INTO product_barcodes VALUES (1,1,'gc_code','V1LX3CF','D级-单盒实物样本','D','pending_confirmation');
+        INSERT INTO products VALUES (2,'NF125-LXV 3P 50A','NF125-LXV 3P 50A','塑料外壳式断路器','NF125-LXV','','V1LX37F','','','','','Label_GC','A级官方','A','B','A','verified_official');
+        INSERT INTO product_barcodes VALUES (2,2,'gc_code','V1LX37F','B级-4盒印字样本','B','pending_approval');
+        INSERT INTO products VALUES (3,'NF125-LXV 2P 50A','NF125-LXV 2P 50A','塑料外壳式断路器','NF125-LXV','','','','','','','','A级官方','A','','A','verified_official');
+    """)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv('WMS_MITSUBISHI_CATALOG_DB', str(ext_db))
+
+    client = multibrand_env
+    with app.app_context():
+        ext_hit = lookup_external_mitsubishi_catalog(gc_code='V1LX3CF')
+        assert ext_hit and ext_hit['model'] == 'NF125-LXV 3P 100A'
+        assert ext_hit['model_trust_grade'] == 'A' and ext_hit['barcode_trust_grade'] == 'D'
+        assert ext_hit['candidate_only'] is True and ext_hit['auto_bind'] is False
+
+        # 插入三条代表性历史三菱旧档（spec 为空 + 品牌简写「三菱」）
+        cat101 = MaterialCategory(code='101', name='三菱电器')
+        unit_ea = Unit.query.first()
+        db.session.add(cat101)
+        db.session.flush()
+        db.session.execute(insert(Material.__table__).values([
+            dict(code='101016', name='NF125-LXV 3P 100A', brand='三菱', spec='', category_id=cat101.id, unit_id=unit_ea.id, status='active', stock=0),
+            dict(code='101023', name='NF125-LXV 3P 50A', brand='三菱', spec='', category_id=cat101.id, unit_id=unit_ea.id, status='active', stock=0),
+            dict(code='101034', name='NF125-LXV 2P 50A', brand='三菱', spec='', category_id=cat101.id, unit_id=unit_ea.id, status='active', stock=0),
+        ]))
+        db.session.commit()
+
+        # 验证目录导入：未验证候选 G/C 只能进入 pending_confirmation，绝不自动标记 active
+        imp = import_brand_catalog_rows([{
+            'brand': '三菱电机', 'model': 'NF125-LXV 3P 80A', 'gc_code': 'V1LX3AF',
+            'model_trust_grade': 'A', 'barcode_trust_grade': 'D', 'barcode_verified_status': 'pending_confirmation',
+        }])
+        assert imp['stats']['inserted'] == 1
+        cat_row = BrandProductCatalog.query.filter_by(barcode='MITSUBISHI:GC:V1LX3AF').one()
+        assert cat_row.status == 'pending_confirmation'
+
+    # 3. 扫 100A 二维码 -> 精准命中历史旧档 101016（绝不因品牌为“三菱”或 spec 为空漏查，也不误命中 101023/101034）
+    r100 = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='3V1LX3CF           2608657594       20260813T76CN',
+    )).get_json()['data']
+    assert r100['state'] == 'existing'
+    assert [it['code'] for it in r100['items']] == ['101016']
+    assert r100['gc_code'] == 'V1LX3CF' and r100['serial_number'] == '2608657594'
+    assert r100['candidate_only'] is True
+
+    # 4. 扫 50A 候选 G/C -> 精准命中 101023（不串到 2P 50A 的 101034）
+    r50 = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='MITSUBISHI:GC:V1LX37F',
+    )).get_json()['data']
+    assert r50['state'] == 'existing' and [it['code'] for it in r50['items']] == ['101023']
+
+    # 5. 查 2P 50A（用简称「三菱」）-> 精准命中 101034，绝不漏查
+    r2p = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', brand='三菱', model='NF125-LXV 2P 50A',
+    )).get_json()['data']
+    assert r2p['state'] == 'existing' and [it['code'] for it in r2p['items']] == ['101034']
+
+    # 6. 未验证候选 G/C 新建档（80A）时：必须人工 reviewed=True 才允许建档，且建档后绝不自动写入 MaterialBarcodeBinding，初始库存严格为 0
+    r80 = client.get('/mobile/api/enroll/lookup', query_string=dict(
+        warehouse='QRWH', code='MITSUBISHI:GC:V1LX3AF',
+    )).get_json()['data']
+    assert r80['state'] == 'review' and r80['candidate_only'] is True and r80['category_code'] == '101'
+    with app.app_context():
+        cat101_id = MaterialCategory.query.filter_by(code='101').one().id
+        unit_id = Unit.query.first().id
+    req_id = str(uuid.uuid4())
+    create_80 = client.post('/mobile/api/enroll/save', json=dict(
+        request_id=req_id, action='create', warehouse='QRWH',
+        code='MITSUBISHI:GC:V1LX3AF', brand='mitsubishi', model='NF125-LXV 3P 80A',
+        name='塑料外壳式断路器', spec='NF125-LXV 3P 80A',
+        category_id=cat101_id, unit_id=unit_id, reviewed=True, source='人工',
+    ))
+    assert create_80.status_code == 200, create_80.json
+    created_code = create_80.get_json()['data']['code']
+    assert created_code == '101035'
+    # 网络重试幂等：同 request_id 重复提交返回完全相同编码，不重复建档
+    retry_80 = client.post('/mobile/api/enroll/save', json=dict(
+        request_id=req_id, action='create', warehouse='QRWH',
+        code='MITSUBISHI:GC:V1LX3AF', brand='mitsubishi', model='NF125-LXV 3P 80A',
+        name='塑料外壳式断路器', spec='NF125-LXV 3P 80A',
+        category_id=cat101_id, unit_id=unit_id, reviewed=True, source='人工',
+    ))
+    assert retry_80.status_code == 200 and retry_80.get_json()['data']['code'] == created_code
+    with app.app_context():
+        m80 = Material.query.filter_by(code=created_code).one()
+        assert float(m80.stock or 0) == 0.0
+        # 未验证候选 G/C 绝未写入正式绑定库
+        assert MaterialBarcodeBinding.query.filter_by(barcode='MITSUBISHI:GC:V1LX3AF').first() is None
+
+
+def test_lookup_external_mitsubishi_catalog(multibrand_env, tmp_path, monkeypatch):
+    from services.brand_catalog_service import lookup_external_mitsubishi_catalog
+    monkeypatch.setenv('WMS_MITSUBISHI_CATALOG_DB', str(tmp_path / 'nonexistent.db'))
+    with app.app_context():
+        assert lookup_external_mitsubishi_catalog(gc_code='V1LX3CF') is None

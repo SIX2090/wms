@@ -191,9 +191,14 @@
         el('enTitle').textContent = titles[data.state] || '扫码结果';
         const parts = [
             data.brand_name,
+            data.gc_code ? `G/C:${data.gc_code}` : '',
+            data.serial_number ? `已剥离S/N:${data.serial_number}` : '',
+            data.production_date ? `日期:${data.production_date}` : '',
             data.order_code || data.reference,
+            data.material_number ? `厂家料号:${data.material_number}` : '',
             data.model && data.model !== data.reference ? data.model : '',
             data.package,
+            data.barcode_trust_grade ? `条码可信度:${data.barcode_trust_grade}级` : '',
             data.bound ? '已绑定原厂条码' : '',
             data.source ? `来源：${data.source}` : '',
         ].filter(Boolean);
@@ -264,11 +269,29 @@
             el('enSpec').value = data.model || data.reference || '';
             el('enCategory').value = data.category_id ? String(data.category_id) : '';
             el('enUnit').value = data.unit_id ? String(data.unit_id) : '';
+            el('enPredictedCode').value = data.predicted_code || '';
+            if (!data.predicted_code && data.category_id) {
+                refreshPredictedCode(data.category_id);
+            }
             el('enReviewLabel').hidden = !isReview;
-            el('enPack').hidden = !data.code;
+            el('enPack').hidden = !data.code || Boolean(data.candidate_only);
             el('enAgain').hidden = false;
             el('enSave').textContent = '确认保存';
-            el('enBrandNotice').textContent = `品牌：${data.brand_name || '待确认'} · 编码按所选分类自动生成 · 初始库存为零`;
+            const bindHint = data.candidate_only ? ' · 候选条码暂不自动绑定' : '';
+            el('enBrandNotice').textContent = `品牌：${data.brand_name || '待确认'} · 编码按所选分类自动生成 · 初始库存为零${bindHint}`;
+        }
+    }
+
+    async function refreshPredictedCode(catId) {
+        if (!catId) {
+            el('enPredictedCode').value = '';
+            return;
+        }
+        try {
+            const resp = await api.get(base + 'next-code?category_id=' + encodeURIComponent(catId));
+            el('enPredictedCode').value = resp.predicted_code || '';
+        } catch (_) {
+            el('enPredictedCode').value = '';
         }
     }
 
@@ -549,6 +572,7 @@
 
     el('enForm').onsubmit = e => { e.preventDefault(); saveForm(false); };
     el('enAgain').onclick = () => saveForm(true);
+    el('enCategory').onchange = () => refreshPredictedCode(value('enCategory'));
     el('enWh').onchange = () => { stop(); reset(); message('已切换仓库，请重新扫码'); };
     el('enNext').onclick = () => { message('等待下一次扫码'); next(); };
 
@@ -607,7 +631,8 @@
             const field = el(id);
             if (id !== 'enWh') field.add(new Option('请选择', ''));
             for (const row of data[key] || []) {
-                field.add(new Option(row.name, row.id || row.code));
+                const label = (id === 'enCategory' && row.code) ? `${row.code} ${row.name}` : row.name;
+                field.add(new Option(label, row.id || row.code));
             }
         }
         const brandSel = el('enBrandSelect');

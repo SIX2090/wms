@@ -13,6 +13,7 @@ from services.brand_registry import ensure_default_brands, list_brands, resolve_
 from services.brand_rules import detect_confusable_characters, normalize_text_nfkc
 from services.enrollment_commands import Enrollment, _save
 from services.enrollment_lookup import _history, _inspect
+from services.material_copy import preview_next_material_code
 from services.mobile_ai_access import _media_access_error, _media_actor
 from services.warehouse_validation import validate_inventory_warehouse
 
@@ -93,9 +94,30 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
             brands=[serialize_brand(b) for b in list_brands(active_only=True)],
         )
         if writable:
-            for key, model in [('categories', MaterialCategory), ('units', Unit), ('suppliers', Supplier)]:
+            values['categories'] = [
+                dict(id=row.id, code=row.code or '', name=row.name)
+                for row in MaterialCategory.query.order_by(MaterialCategory.code)
+            ]
+            for key, model in [('units', Unit), ('suppliers', Supplier)]:
                 values[key] = [dict(id=row.id, name=row.name) for row in model.query.order_by(model.code)]
         return jsonify(status='success', success=True, data=values)
+
+    @app.route('/mobile/api/enroll/next-code')
+    @read
+    def enrollment_next_code():
+        cat_id = request.args.get('category_id', type=int)
+        category = db.session.get(MaterialCategory, cat_id) if cat_id else None
+        if not category or not category.code:
+            return api_json_error('请选择有效的物料分类', 400)
+        return jsonify(
+            status='success', success=True,
+            data=dict(
+                category_id=category.id,
+                category_code=category.code,
+                category_name=category.name,
+                predicted_code=preview_next_material_code(category),
+            ),
+        )
 
     @app.route('/mobile/api/enroll/lookup')
     @read

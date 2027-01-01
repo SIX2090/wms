@@ -1,19 +1,121 @@
-"""复制物料编码及相似物料检索。"""
+"""复制物料编码、受保护历史编码防重分配及相似物料检索。"""
 
+import json
 import re
 
+from sqlalchemy import inspect as sa_inspect
+
+from db import db
 from models import Material
 from services.material_lookup import find_material_by_name_spec_brand
+
+
+def _extract_codes_from_audit_json(raw_text: str) -> set[str]:
+    """从 OperationAudit 的 old_data JSON 中提取历史删除/合并物料编码。"""
+    if not raw_text:
+        return set()
+    try:
+        payload = json.loads(raw_text)
+    except Exception:
+        return set()
+    found: set[str] = set()
+    items = payload if isinstance(payload, list) else [payload]
+    for obj in items:
+        if not isinstance(obj, dict):
+            continue
+        for key in ('code', 'source_code'):
+            val = str(obj.get(key) or '').strip()
+            if val:
+                found.add(val)
+    return found
+
+
+def collect_reserved_material_codes(prefix: str = '', *, include_deleted_audit: bool = True) -> set[str]:
+    """收集不得重复分配的物料编码集合（现存物料 + 已合并历史编码 + 有效编码别名 + 历史删除编码）。"""
+    reserved: set[str] = set()
+    q = Material.query.with_entities(Material.code)
+    if prefix:
+        q = q.filter(Material.code.like(f'{prefix}%'))
+    for (code,) in q.all():
+        if code and str(code).strip():
+            reserved.add(str(code).strip())
+
+    try:
+        tables = set(sa_inspect(db.session.connection()).get_table_names())
+    except Exception:
+        tables = set()
+
+    # 1. 已合并物料历史编码（全部保留，不论是否停用）及全部有效编码别名
+    if 'ai_material_alias' in tables:
+        from models.ai import AIMaterialAlias
+        aq = AIMaterialAlias.query.with_entities(AIMaterialAlias.alias, AIMaterialAlias.source, AIMaterialAlias.disabled)
+        if prefix:
+            aq = aq.filter(AIMaterialAlias.alias.like(f'{prefix}%'))
+        for alias, src, disabled in aq.all():
+            clean = str(alias or '').strip()
+            if not clean:
+                continue
+            if src == 'material_merge' or not disabled:
+                reserved.add(clean)
+
+    # 2. 历史删除及合并审计留痕中的编码（防止分类末尾最大编码删除/合并后被重新分配）
+    if include_deleted_audit and 'operation_audit' in tables:
+        from models import OperationAudit
+        audit_rows = OperationAudit.query.with_entities(OperationAudit.old_data).filter(
+            OperationAudit.target_type == 'material',
+            OperationAudit.operation.in_(('delete_material', 'merge')),
+        ).all()
+        for (old_data,) in audit_rows:
+            for code in _extract_codes_from_audit_json(old_data):
+                if not prefix or code.startswith(prefix):
+                    reserved.add(code)
+
+    return reserved
+
+
+def is_material_code_reserved_by_alias(code: str) -> bool:
+    """检查指定编码是否属于已合并物料历史编码或有效编码别名（用于手工新增防重用）。"""
+    clean = str(code or '').strip()
+    if not clean:
+        return False
+    try:
+        tables = set(sa_inspect(db.session.connection()).get_table_names())
+    except Exception:
+        return False
+    if 'ai_material_alias' not in tables:
+        return False
+    from models.ai import AIMaterialAlias
+    rows = AIMaterialAlias.query.with_entities(AIMaterialAlias.source, AIMaterialAlias.disabled).filter(
+        AIMaterialAlias.alias == clean
+    ).all()
+    return any(src == 'material_merge' or not disabled for src, disabled in rows)
+
+
+def preview_next_material_code(category) -> str:
+    """按「分类编码 + 三位流水号」计算预计编码（保存时由服务端重算），避开合并别名与历史删除编码。"""
+    if category is None or not (getattr(category, 'code', None) or '').strip():
+        return ''
+    prefix = str(category.code).strip()
+    reserved = collect_reserved_material_codes(prefix)
+    max_number = 0
+    for code in reserved:
+        code_match = re.match(rf'^{re.escape(prefix)}(\d+)$', code)
+        if code_match:
+            max_number = max(max_number, int(code_match.group(1)))
+    for next_number in range(max_number + 1, max_number + 10000):
+        candidate = f'{prefix}{next_number:03d}'
+        if candidate not in reserved:
+            return candidate
+    raise ValueError("无法生成唯一编码，请检查数据")
 
 
 def generate_material_copy_code(source):
     """
     根据源物料生成新的物料编码：原物料分类 + 流水号。
 
-    - 以源物料所属分类的编码为前缀，取该前缀下已存在物料的最大流水号 + 1，
-      生成 `{分类编码}{三位流水号}`。例如分类编码 101，已有最大编号 101009，
-      则复制生成 101010（流水号 009 → 010，可见三位补零）。
-    - 原物料无分类时，退回到基于原编码的旧逻辑（末尾数字递增，或追加 -COPY 后缀）。
+    - 以源物料所属分类的编码为前缀，取该前缀下现存物料、已合并历史编码、有效编码别名及
+      历史删除编码中的最大流水号 + 1，生成 `{分类编码}{三位流水号}`。
+    - 原物料无分类时，退回到基于原编码的旧逻辑（末尾数字递增，或追加 -COPY 后缀），同样避开保留编码。
     """
     if source is None:
         raise ValueError("物料不能为空")
@@ -31,35 +133,28 @@ def generate_material_copy_code(source):
             old_prefix, number_text = match.groups()
             width = len(number_text)
             max_number = int(number_text)
-            for (code,) in Material.query.with_entities(Material.code).filter(Material.code.like(f'{old_prefix}%')).all():
+            reserved = collect_reserved_material_codes(old_prefix)
+            for code in reserved:
                 code_match = re.match(rf'^{re.escape(old_prefix)}(\d+)$', code or '')
                 if code_match:
                     max_number = max(max_number, int(code_match.group(1)))
             for next_number in range(max_number + 1, max_number + 10000):
                 candidate = f'{old_prefix}{next_number:0{width}d}' if len(str(next_number)) <= width else f'{old_prefix}{next_number}'
-                if not Material.query.filter_by(code=candidate).first():
+                if candidate not in reserved:
                     return candidate
             raise ValueError("无法生成唯一编码，请检查数据")
+        reserved_all = collect_reserved_material_codes(source_code)
         base_code = f"{source_code}-COPY"
-        if not Material.query.filter_by(code=base_code).first():
+        if base_code not in reserved_all:
             return base_code
         for index in range(2, 10000):
             candidate = f"{base_code}{index}"
-            if not Material.query.filter_by(code=candidate).first():
+            if candidate not in reserved_all:
                 return candidate
         raise ValueError("无法生成唯一编码，请检查数据")
 
-    # 有分类：按分类前缀 + 三位流水号（取该前缀下最大流水号 + 1）
-    max_number = 0
-    for (code,) in Material.query.with_entities(Material.code).filter(Material.code.like(f'{prefix}%')).all():
-        code_match = re.match(rf'^{re.escape(prefix)}(\d+)$', code or '')
-        if code_match:
-            max_number = max(max_number, int(code_match.group(1)))
-    for next_number in range(max_number + 1, max_number + 10000):
-        candidate = f'{prefix}{next_number:03d}'
-        if not Material.query.filter_by(code=candidate).first():
-            return candidate
-    raise ValueError("无法生成唯一编码，请检查数据")
+    # 有分类：按分类前缀 + 三位流水号（严格跳过现存、已合并别名及历史删除编码）
+    return preview_next_material_code(category)
 
 
 def generate_material_copy_name(source_name, source_spec):

@@ -104,7 +104,7 @@
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
         <div class="d-flex gap-2 flex-wrap">
           <select id="catFilterBrand" class="form-select form-select-sm" style="width:160px"><option value="">全部品牌</option></select>
-          <input id="catFilterKw" class="form-control form-control-sm" style="width:240px" placeholder="搜索订货号 / 型号 / 品名 / 条码">
+          <input id="catFilterKw" class="form-control form-control-sm" style="width:260px" placeholder="搜索订货号 / 物料号 / G/C / 型号 / 条码">
           <button type="button" class="btn btn-outline-secondary btn-sm" id="btnCatSearch">查询</button>
         </div>
         <div class="small text-muted" id="catPageInfo"></div>
@@ -112,7 +112,7 @@
       <div class="table-responsive">
         <table class="table table-sm table-hover align-middle">
           <thead class="table-light">
-            <tr><th>品牌</th><th>原厂订货号</th><th>完整产品型号</th><th>品名</th><th>商品条码</th><th>外箱条码</th><th>包装</th><th>来源/版本</th><th>状态</th></tr>
+            <tr><th>品牌</th><th>订货号 / 物料号 / G/C</th><th>完整产品型号</th><th>品名</th><th>商品/外箱条码</th><th>可信等级(型号/条码)</th><th>来源/版本</th><th>状态</th></tr>
           </thead>
           <tbody id="catalogTbody"></tbody>
         </table>

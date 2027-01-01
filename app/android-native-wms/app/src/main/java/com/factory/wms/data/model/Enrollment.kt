@@ -23,6 +23,14 @@ data class EnrollmentItem(
 )
 
 @Keep
+data class PredictedCodeResult(
+    @SerializedName("category_id") val categoryId: Int?,
+    @SerializedName("category_code") val categoryCode: String?,
+    @SerializedName("category_name") val categoryName: String?,
+    @SerializedName("predicted_code") val predictedCode: String?
+)
+
+@Keep
 data class EnrollmentResult(
     val state: String?,
     val message: String?,
@@ -33,6 +41,10 @@ data class EnrollmentResult(
     @SerializedName("brand_name") val brandName: String? = null,
     val reference: String?,
     @SerializedName("order_code") val orderCode: String? = null,
+    @SerializedName("material_number") val materialNumber: String? = null,
+    @SerializedName("gc_code") val gcCode: String? = null,
+    @SerializedName("serial_number") val serialNumber: String? = null,
+    @SerializedName("production_date") val productionDate: String? = null,
     val code: String?,
     val model: String?,
     val series: String? = null,
@@ -41,7 +53,13 @@ data class EnrollmentResult(
     val source: String? = null,
     val items: List<EnrollmentItem>?,
     @SerializedName("category_id") val categoryId: Int?,
+    @SerializedName("category_code") val categoryCode: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    @SerializedName("predicted_code") val predictedCode: String? = null,
     @SerializedName("unit_id") val unitId: Int?,
+    @SerializedName("model_trust_grade") val modelTrustGrade: String? = null,
+    @SerializedName("barcode_trust_grade") val barcodeTrustGrade: String? = null,
+    @SerializedName("candidate_only") val candidateOnly: Boolean = false,
     @SerializedName("missing_labels") val missingLabels: List<String>? = null,
     @SerializedName("low_confidence_fields") val lowConfidenceFields: List<String>? = null,
     @SerializedName("confusable_warnings") val confusableWarnings: List<String>? = null

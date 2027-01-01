@@ -40,7 +40,7 @@ from services.device_quantities import requires_whole_quantity
 from services.master_filters import build_category_tree_rows
 from services.material_copy import (
     _material_similarity_key, generate_material_copy_code, generate_material_copy_name,
-    material_name_spec_exists,
+    is_material_code_reserved_by_alias, material_name_spec_exists,
 )
 from services.scan_identity import _reference_key
 from services.material_lookup import (
@@ -465,8 +465,8 @@ def register_material_routes(
         if not name:
             return api_error('请输入物料名称')
 
-        if Material.query.filter_by(code=code).first():
-            return api_error('物料编码已存在')
+        if Material.query.filter_by(code=code).first() or is_material_code_reserved_by_alias(code):
+            return api_error('物料编码已存在或属于已合并物料的历史编码别名，禁止重复使用')
 
         # BUG-F02-02 修复：物料主数据长度截断防护
         # 防止 DB 静默截断（DB 列宽：code=50/name=100/brand=100/spec=100/storage_location=100/purpose=200/remark=500）

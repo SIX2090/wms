@@ -420,6 +420,11 @@ interface WmsApiService {
         @Query("model") model: String = ""
     ): Response<ApiEnvelope<EnrollmentResult>>
 
+    @GET("mobile/api/enroll/next-code")
+    suspend fun enrollmentNextCode(
+        @Query("category_id") categoryId: Int
+    ): Response<ApiEnvelope<PredictedCodeResult>>
+
     @POST("mobile/api/enroll/save")
     suspend fun saveEnrollment(@Body data: Map<String, @JvmSuppressWildcards Any>): Response<ApiEnvelope<EnrollmentResult>>
 

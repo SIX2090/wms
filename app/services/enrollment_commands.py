@@ -320,9 +320,13 @@ def _execute(cmd, actor_id):
     else:
         if info['state'] != 'existing' or info['items'][0]['id'] != cmd.material_id:
             raise ValueError('只能为唯一匹配的启用物料绑定')
+        if info.get('candidate_only') and not cmd.reviewed:
+            raise ValueError('当前条码/G/C 尚未经最终实物验证，请人工核对确认后再绑定')
         item = db.session.get(Material, cmd.material_id)
 
-    if info.get('code') or cmd.action == 'bind':
+    # 未验证的候选条码/G/C 建档时不自动写入正式绑定库，必须经单独人工核对确认
+    should_bind = (cmd.action == 'bind') or (bool(info.get('code')) and not info.get('candidate_only'))
+    if should_bind:
         _bind(item.id, info, actor_id, cmd.quantity, raw_code=cmd.code, package_override=cmd.package_type)
 
     return dict(

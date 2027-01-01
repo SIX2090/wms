@@ -44,6 +44,14 @@ _TRUSTED_DIGITAL_LINK_HOSTS = {
 
 # 西门子官方 2D DataMatrix 规范：1P(订货号) + 31P(型号) + S(序列号) + T(批次/厂别)
 _SIEMENS_DMC_TOKEN = re.compile(r'^(1P|31P|23S|20P|S|T|Q|V|D)(.+)$')
+# 三菱电机低压断路器外包装二维码实测结构：3<G/C:6-8位> <空格> <S/N:8-12位数字> <空格> <YYYYMMDD><厂别地区2-8位>
+_MITSUBISHI_LVCB_QR = re.compile(
+    r'^3(?P<gc>[A-Z0-9]{6,8})\s+(?P<sn>[0-9]{8,12})\s+'
+    r'(?P<prod_date>20[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01]))'
+    r'(?P<factory>[A-Z0-9]{2,8})\s*$'
+)
+_MITSUBISHI_GC_KEY = re.compile(r'^MITSUBISHI:GC:(?P<gc>[A-Z0-9]{6,8})$')
+_MITSUBISHI_GC_STRICT = re.compile(r'^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{6,8}$')
 _SERIAL_PREFIX = re.compile(r'^(?:S/?N|SERIAL|SER|21|S)[-:\s]?[A-Z0-9]{4,}$', re.I)
 _BATCH_PREFIX = re.compile(r'^(?:LOT|BATCH|10)[-:\s]?[A-Z0-9]{2,}$', re.I)
 _DATE_ONLY = re.compile(r'^(?:20[0-9]{2}[-/.]?(?:0[1-9]|1[0-2])[-/.]?(?:0[1-9]|[12][0-9]|3[01])|[0-9]{6})$')
@@ -237,6 +245,56 @@ def _parse_siemens_dmc(raw: str) -> ParsedBarcode | None:
     )
 
 
+def _parse_mitsubishi_lvcb_qr(raw: str) -> ParsedBarcode | None:
+    """解析三菱电机低压断路器外包装二维码（3<G/C> <S/N> <YYYYMMDD><厂码>）及标准化 G/C 目录键。
+
+    严格分离 G/C（候选产品识别代码）与 S/N（动态序列号）、生产日期；
+    barcode_key 仅保留稳定的 MITSUBISHI:GC:<gc_code>，绝不将含 S/N 整串用于永久绑定。
+    """
+    upper = raw.strip().upper()
+    m_key = _MITSUBISHI_GC_KEY.fullmatch(upper)
+    if m_key and _MITSUBISHI_GC_STRICT.fullmatch(m_key.group('gc')):
+        gc = m_key.group('gc')
+        return ParsedBarcode(
+            raw=raw,
+            classification='vendor_structured',
+            barcode_type='QR_GC',
+            barcode_key=f'MITSUBISHI:GC:{gc}',
+            brand_code='mitsubishi',
+            package_type='单品',
+            extra={'gc_code': gc, 'allow_raw_binding': False},
+        )
+
+    m = _MITSUBISHI_LVCB_QR.match(upper)
+    if not m:
+        return None
+    gc = m.group('gc')
+    if not _MITSUBISHI_GC_STRICT.fullmatch(gc):
+        return None
+    sn = m.group('sn')
+    pdate_raw = m.group('prod_date')
+    pdate = f'{pdate_raw[:4]}-{pdate_raw[4:6]}-{pdate_raw[6:8]}'
+    factory_raw = m.group('factory')
+    region = factory_raw[-2:] if len(factory_raw) >= 4 and factory_raw[-2:].isalpha() else ''
+    factory_code = factory_raw[:-2] if region else factory_raw
+    return ParsedBarcode(
+        raw=raw,
+        classification='vendor_structured',
+        barcode_type='QR_GC',
+        barcode_key=f'MITSUBISHI:GC:{gc}',
+        brand_code='mitsubishi',
+        serial=sn,
+        production_date=pdate,
+        package_type='单品',
+        extra={
+            'gc_code': gc,
+            'factory_code': factory_code,
+            'region_code': region,
+            'allow_raw_binding': False,
+        },
+    )
+
+
 def _parse_vendor_kv(raw: str) -> ParsedBarcode | None:
     """解析明确带键值标签的厂家结构化二维码（如 BRAND=CHINT;MODEL=NXB-63 2P C16;SN=xxx）。"""
     if '=' not in raw and ':' not in raw:
@@ -337,6 +395,11 @@ def parse_barcode_payload(raw_code: str) -> ParsedBarcode:
     siemens = _parse_siemens_dmc(nfkc)
     if siemens is not None:
         return siemens
+
+    # 4b. 三菱电机外包装二维码（提取 G/C，剥离 S/N 与生产日期，严禁绑定含 S/N 原文）
+    mitsubishi_qr = _parse_mitsubishi_lvcb_qr(nfkc)
+    if mitsubishi_qr is not None:
+        return mitsubishi_qr
 
     # 5. 明确的厂家结构化键值二维码
     kv = _parse_vendor_kv(nfkc)

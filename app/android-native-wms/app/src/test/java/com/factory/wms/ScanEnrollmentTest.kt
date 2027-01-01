@@ -82,8 +82,8 @@ class ScanEnrollmentTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"status":"success","success":true,"data":$data}""")
         )
-        reply("""{"can_write":true,"warehouses":[{"code":"DEMO","name":"库存仓"}],"brands":[{"id":2,"code":"mitsubishi","name":"三菱电机"},{"id":3,"code":"chint","name":"正泰"}],"categories":[{"id":10,"name":"PLC"}],"units":[{"id":18,"name":"台"}]}""")
-        reply("""{"state":"new","message":"未发现相同物料，请核对后建档","brand_code":"mitsubishi","brand_name":"三菱电机","reference":"FX5U-32MT/ES","model":"FX5U-32MT/ES","name":"可编程控制器","code":"04902901777777","package":"单品","bound":false,"category_id":10,"unit_id":18}""")
+        reply("""{"can_write":true,"warehouses":[{"code":"DEMO","name":"库存仓"}],"brands":[{"id":2,"code":"mitsubishi","name":"三菱电机"},{"id":3,"code":"chint","name":"正泰"}],"categories":[{"id":23,"code":"101","name":"三菱电器"}],"units":[{"id":18,"name":"台"},{"id":1,"name":"个"}]}""")
+        reply("""{"state":"review","message":"候选条码/G/C（D级）未经最终验证，请人工核对型号后再建档","brand_code":"mitsubishi","brand_name":"三菱电机","gc_code":"V1LX3CF","serial_number":"2608657594","production_date":"2026-08-13","reference":"NF125-LXV 3P 100A","model":"NF125-LXV 3P 100A","name":"塑料外壳式断路器","code":"MITSUBISHI:GC:V1LX3CF","package":"单品","bound":false,"candidate_only":true,"barcode_trust_grade":"D","category_id":23,"category_code":"101","category_name":"三菱电器","predicted_code":"101076","unit_id":1}""")
         reply("""{"state":"incomplete","message":"关键参数不完整（缺少：极数、额定电流、脱扣曲线），暂不能建档","brand_code":"chint","brand_name":"正泰","series":"NXB-63","model":"NXB-63","missing_labels":["极数","额定电流","脱扣曲线"]}""")
         server.start()
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
@@ -91,9 +91,12 @@ class ScanEnrollmentTest {
             RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
             compose.waitUntil(15000) { compose.onAllNodesWithText("库存仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodes(hasSetTextAction())[0].performTextInput("4902901777777")
+            compose.onAllNodes(hasSetTextAction())[0].performTextInput("3V1LX3CF           2608657594       20260813T76CN")
             compose.onNodeWithText("条码查询").performClick()
-            compose.waitUntil(15000) { compose.onAllNodesWithText("FX5U-32MT/ES", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15000) { compose.onAllNodesWithText("101076", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("G/C:V1LX3CF", substring = true).assertExists()
+            compose.onNodeWithText("已剥离S/N:2608657594", substring = true).assertExists()
+            compose.onNodeWithText("三菱电器", substring = true).assertExists()
             compose.onNodeWithText("确认保存").assertExists()
             capture(activity.get(), "new_mitsubishi")
 

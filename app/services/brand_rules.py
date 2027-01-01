@@ -159,6 +159,22 @@ def _canonical_lv_model_key(series: str, raw_model: str, params: dict[str, str],
     return re.sub(r'\s+', ' ', norm)
 
 
+def normalize_mitsubishi_model_key(raw_model: str) -> str:
+    """规范化三菱历史型号书写变体，同时严格保留极数、电流、斜杠、连接符与全部有效后缀。
+
+    兼容历史常见写法：NF-160-SXV-3P160A / NF125-SXV-3P-32A / 末尾 (CH) 或 BREAKER；
+    严格区分 2P/3P/4P、50A/100A/35-50A、FX5U-32MT/ES 与 FX5U-32MT/ESS，绝不误合并。
+    """
+    s = normalize_brand_token(raw_model, case_sensitive=False)
+    if not s:
+        return ''
+    s = re.sub(r'\s*BREAKER\s*$', '', s)
+    s = re.sub(r'\s*\(CH\)\s*$', '', s)
+    s = re.sub(r'^NF-(\d+)-', r'NF\1-', s)
+    s = re.sub(r'\b(NF[0-9]{2,4}-[A-Z]+)-([1-4]P)-?([0-9]+(?:-[0-9]+)?A)\b', r'\1 \2 \3', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
 def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name: str = '',
                            known_schneider_refs: set[str] | None = None) -> BrandIdentityEvaluation:
     """按品牌配置规则提取并验证唯一产品身份键。"""
@@ -267,7 +283,16 @@ def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name:
             full_model=model_source, complete=True,
         )
 
-    # 7. 三菱电机 / 欧姆龙 / ABB / 汇川 / 台达 / 明纬 / SMC / 亚德客等：完整保留型号、斜杠、连接符和有效后缀
+    # 7. 三菱电机：兼容历史 77 条中 name/spec 书写变体，严格保留极数、电流、斜杠与后缀
+    if bcode == 'mitsubishi':
+        mits_norm = normalize_mitsubishi_model_key(model_source)
+        return BrandIdentityEvaluation(
+            brand_code=bcode, brand_name=bname, identity_type='full_model',
+            identity_value=model_source, normalized_value=mits_norm or model_source,
+            full_model=model_source, complete=True,
+        )
+
+    # 8. 欧姆龙 / ABB / 汇川 / 台达 / 明纬 / SMC / 亚德客等：完整保留型号、斜杠、连接符和有效后缀
     return BrandIdentityEvaluation(
         brand_code=bcode, brand_name=bname, identity_type='full_model',
         identity_value=model_source, normalized_value=model_source,
