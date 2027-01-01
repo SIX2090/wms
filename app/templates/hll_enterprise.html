@@ -133,7 +133,10 @@
       <button type="submit" class="btn btn-sm btn-outline-primary" id="hllExportSelected" disabled>导出勾选（0）</button>
     </form>
     <a class="btn btn-sm btn-outline-primary" id="hllExportFiltered" download
-       href="{{ url_for('hll_export', scope=scope, mode='filtered', sort=params.get('sort'), **filters) }}">
+       href="{{ url_for('hll_export', scope=scope, mode='filtered', sort=params.get('sort'),
+           q=filters.get('q'), status=filters.get('status'), linked=filters.get('linked'),
+           start=filters.get('start'), end=filters.get('end'),
+           done_start=filters.get('done_start'), done_end=filters.get('done_end')) }}">
       <i class="bi bi-file-earmark-excel" aria-hidden="true"></i>
       {{ '按筛选导出（跨页）' if filters else '导出全部' }} · {{ page.total }} 单
     </a>
