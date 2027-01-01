@@ -533,6 +533,24 @@ def test_resolve_brand_barcode(multibrand_env):
 
 # ── 本次整改专项验收用例（品牌专属分类 / 编码防重用 / 三菱二维码G/C与77条历史兼容 / 独立三菱库 / A9）──
 
+def test_recommend_defaults_only_for_unambiguous_series(multibrand_env):
+    from services.enrollment_lookup import _recommend_defaults
+
+    with app.app_context():
+        first = MaterialCategory.query.filter_by(code='101').one()
+        second = MaterialCategory.query.filter_by(code='102').one()
+        unit = Unit.query.first()
+        for code, spec, category in [('G001', 'XX123-A 2P', first), ('G002', 'XX123-AB 3P', second)]:
+            db.session.add(Material(code=code, name='产品', brand='样本', spec=spec,
+                                    category_id=category.id, unit_id=unit.id, status='active'))
+        db.session.flush()
+        assert _recommend_defaults('样本', model='XX123-A 4P')['category_id'] == first.id
+        db.session.add(Material(code='G003', name='产品', brand='样本', spec='xx123-a 5P',
+                                category_id=second.id, unit_id=unit.id, status='active'))
+        db.session.flush()
+        assert 'category_id' not in _recommend_defaults('样本', model='XX123-A 4P')
+
+
 def test_brand_exclusive_category_priority_and_predicted_code(multibrand_env):
     """严格验证品牌专属分类优先原则（101三菱/102施耐德/111ABB/112欧姆龙/115西门子/120德力西/121正泰/128士林）。"""
     client = multibrand_env

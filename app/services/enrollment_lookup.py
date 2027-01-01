@@ -95,13 +95,19 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
     series = re.match(r'^[A-Z]+\d+[A-Z0-9-]*', (model or '').upper())
     if not category and brand_name and series:
         prefix = series.group()
-        prior = Material.query.filter(
-            Material.brand == brand_name, Material.status == 'active',
-            Material.category_id.isnot(None),
-            (Material.spec == prefix) | Material.spec.startswith(prefix + ' '),
-        ).with_entities(Material.category_id).distinct().limit(2).all()
+        # 只读取分类和规格，不按相似度选择任何具体物料。
+        rows = Material.query.filter_by(brand=brand_name, status='active').with_entities(
+            Material.category_id, Material.spec,
+        )
+        prior = set()
+        for category_id, spec in rows:
+            token = normalize_brand_token(spec).partition(' ')[0]
+            if category_id and token == prefix:
+                prior.add(category_id)
+                if len(prior) > 1:
+                    break
         if len(prior) == 1:
-            category = db.session.get(MaterialCategory, prior[0][0])
+            category = db.session.get(MaterialCategory, prior.pop())
 
     # 通用功能分类兜底
     if not category:
