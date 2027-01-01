@@ -756,6 +756,7 @@
                     <a class="flyout-link" href="/bom"{% if current_user.role in ['admin', 'production'] %} data-document-create="/bom/add"{% endif %}><i class="bi bi-diagram-3"></i> 传统产品 BOM表管理</a>
                     {% if current_user.role in ['admin', 'warehouse'] %}
                     <a class="flyout-link" href="/material"><i class="bi bi-box"></i> 物料管理</a>
+                    <a class="flyout-link" href="/brand_barcodes"><i class="bi bi-upc-scan"></i> 品牌条码管理</a>
                     <a class="flyout-link" href="/category"><i class="bi bi-tags"></i> 物料分类</a>
                     <a class="flyout-link" href="/unit"><i class="bi bi-rulers"></i> 计量单位</a>
                     <a class="flyout-link" href="/supplier"><i class="bi bi-building"></i> 供应商管理</a>
@@ -977,6 +978,7 @@
                     <li><a class="nav-link" href="/bom"{% if current_user.role in ['admin', 'production'] %} data-document-create="/bom/add"{% endif %}><i class="bi bi-circle"></i> BOM表管理</a></li>
                     {% if current_user.role in ['admin', 'warehouse'] %}
                     <li><a class="nav-link" href="/material"><i class="bi bi-circle"></i> 物料管理</a></li>
+                    <li><a class="nav-link" href="/brand_barcodes"><i class="bi bi-circle"></i> 品牌条码管理</a></li>
                     <li><a class="nav-link" href="/category"><i class="bi bi-circle"></i> 物料分类</a></li>
                     <li><a class="nav-link" href="/unit"><i class="bi bi-circle"></i> 计量单位</a></li>
                     <li><a class="nav-link" href="/supplier"><i class="bi bi-circle"></i> 供应商管理</a></li>

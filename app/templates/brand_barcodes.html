@@ -1,0 +1,298 @@
+{% extends 'base.html' %}
+{% block title %}品牌条码管理{% endblock %}
+{% block extra_css %}
+<style>
+.bb-wrap { max-width: 1440px; margin: 0 auto; }
+.bb-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+.bb-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.bb-kpi-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+.bb-kpi-item .num { font-size: 22px; font-weight: 700; color: #125bc1; }
+.bb-kpi-item .lbl { font-size: 12px; color: #64748b; }
+.bb-tabs .nav-link { font-weight: 600; color: #334155; }
+.bb-tabs .nav-link.active { color: #125bc1; border-bottom: 2px solid #125bc1; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="bb-wrap" id="brandBarcodeApp" data-can-manage="{{ '1' if can_manage else '0' }}">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div>
+      <h2 class="mb-1"><i class="bi bi-upc-scan text-primary"></i> 品牌条码管理</h2>
+      <div class="text-muted small">全品牌智能扫码建档中心 · 产品目录与正式物料档案严格分离，确认保存后才建档</div>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+      <a href="/mobile/enroll" class="btn btn-primary btn-sm"><i class="bi bi-qr-code-scan"></i> 打开全品牌扫码建档</a>
+      <a href="/api/brand_barcodes/history_analysis/export" class="btn btn-outline-success btn-sm"><i class="bi bi-file-earmark-excel"></i> 导出历史物料分析 Excel</a>
+    </div>
+  </div>
+
+  <ul class="nav nav-tabs bb-tabs mb-3" id="bbTabNav" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-tab="brands" type="button">品牌与识别规则</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="catalog" type="button">产品目录与导入</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="bindings" type="button">原厂条码库</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="history" type="button">历史物料匹配与查重</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="conflicts" type="button">待确认与冲突管理</button></li>
+    <li class="nav-item"><button class="nav-link" data-tab="logs" type="button">操作日志</button></li>
+  </ul>
+
+  <!-- 1. 品牌与识别规则 -->
+  <div class="bb-pane" id="pane-brands">
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div class="d-flex gap-2 flex-wrap">
+          <input id="brandSearch" class="form-control form-control-sm" style="width:240px" placeholder="搜索品牌名称 / 英文名 / 别名">
+          <select id="brandGroupFilter" class="form-select form-select-sm" style="width:180px">
+            <option value="">全部分组</option>
+            <option value="第一批重点品牌">第一批重点品牌</option>
+            <option value="工控自动化">工控自动化</option>
+            <option value="电气元器件">电气元器件</option>
+            <option value="气动及机械配件">气动及机械配件</option>
+            <option value="本厂常用品牌">本厂常用品牌</option>
+            <option value="扩展品牌">扩展品牌</option>
+          </select>
+        </div>
+        {% if can_manage %}
+        <button type="button" class="btn btn-primary btn-sm" id="btnNewBrand"><i class="bi bi-plus-lg"></i> 新增品牌规则</button>
+        {% endif %}
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr>
+              <th>标准品牌</th><th>英文名称</th><th>分组</th><th>可配置别名</th><th>歧义简称</th>
+              <th>查重策略</th><th>目录条码数</th><th>已绑定数</th><th>状态</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="brandsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 产品目录与导入 -->
+  <div class="bb-pane d-none" id="pane-catalog">
+    {% if can_manage %}
+    <div class="bb-card">
+      <h6 class="fw-bold mb-2">多格式产品目录批量导入（Excel / CSV / JSON / XML-BMEcat / PDF）</h6>
+      <div class="small text-muted mb-2">导入仅更新本地产品目录，绝不自动新增正式物料档案；建议先点击「预览与异常检测」，核对无误后再「正式增量导入」。</div>
+      <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small mb-1">目录文件 *</label>
+          <input type="file" id="catFile" class="form-control form-control-sm" accept=".xlsx,.xlsm,.csv,.json,.xml,.pdf">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small mb-1">默认品牌（文件无品牌列时）</label>
+          <select id="catImportBrand" class="form-select form-select-sm"><option value="">按文件品牌列</option></select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small mb-1">数据来源</label>
+          <input id="catImportSource" class="form-control form-control-sm" value="官方产品目录">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small mb-1">数据版本</label>
+          <input id="catImportVersion" class="form-control form-control-sm" placeholder="如 2027-Q1">
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+          <button type="button" class="btn btn-outline-primary btn-sm" id="btnCatPreview">预览校验</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnCatImport">正式增量导入</button>
+        </div>
+      </div>
+      <div id="catImportReport" class="mt-3 d-none"></div>
+    </div>
+    {% endif %}
+
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div class="d-flex gap-2 flex-wrap">
+          <select id="catFilterBrand" class="form-select form-select-sm" style="width:160px"><option value="">全部品牌</option></select>
+          <input id="catFilterKw" class="form-control form-control-sm" style="width:240px" placeholder="搜索订货号 / 型号 / 品名 / 条码">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnCatSearch">查询</button>
+        </div>
+        <div class="small text-muted" id="catPageInfo"></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th>品牌</th><th>原厂订货号</th><th>完整产品型号</th><th>品名</th><th>商品条码</th><th>外箱条码</th><th>包装</th><th>来源/版本</th><th>状态</th></tr>
+          </thead>
+          <tbody id="catalogTbody"></tbody>
+        </table>
+      </div>
+      <div class="d-flex justify-content-end gap-2" id="catPager"></div>
+    </div>
+  </div>
+
+  <!-- 3. 原厂条码库 -->
+  <div class="bb-pane d-none" id="pane-bindings">
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div class="d-flex gap-2">
+          <select id="bindFilterBrand" class="form-select form-select-sm" style="width:160px"><option value="">全部品牌</option></select>
+          <input id="bindFilterKw" class="form-control form-control-sm" style="width:240px" placeholder="搜索条码 / 物料编码 / 订货号">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnBindSearch">查询</button>
+        </div>
+        <div class="small text-muted" id="bindPageInfo"></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th>原厂条码</th><th>码制</th><th>标准品牌</th><th>关联物料</th><th>原厂订货号/型号</th><th>包装/数量</th><th>来源</th><th>绑定时间</th><th>操作</th></tr>
+          </thead>
+          <tbody id="bindingsTbody"></tbody>
+        </table>
+      </div>
+      <div class="d-flex justify-content-end gap-2" id="bindPager"></div>
+    </div>
+  </div>
+
+  <!-- 4. 历史物料匹配与查重 -->
+  <div class="bb-pane d-none" id="pane-history">
+    <div class="bb-kpi" id="historyKpi"></div>
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <h6 class="fw-bold mb-0">各品牌历史物料只读统计</h6>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-outline-primary btn-sm" id="btnHistoryReload">重新分析</button>
+          <a href="/api/brand_barcodes/history_analysis/export" class="btn btn-success btn-sm">下载 Excel 分析报告</a>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th>品牌</th><th>物料总数</th><th>唯一匹配</th><th>重复档案</th><th>可补充条码</th><th>待确认</th><th>无法识别</th></tr>
+          </thead>
+          <tbody id="historySummaryTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div class="d-flex gap-2 flex-wrap">
+          <select id="histBrandFilter" class="form-select form-select-sm" style="width:160px"><option value="">全部品牌</option></select>
+          <select id="histStateFilter" class="form-select form-select-sm" style="width:150px">
+            <option value="">全部核查状态</option>
+            <option value="duplicate">重复档案</option>
+            <option value="can_bind">可补充条码</option>
+            <option value="review">待确认</option>
+            <option value="unknown">无法识别</option>
+            <option value="unique">唯一匹配</option>
+          </select>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnHistDetailSearch">筛选明细</button>
+        </div>
+        {% if can_manage %}
+        <button type="button" class="btn btn-primary btn-sm" id="btnHistApply">确认批量补充所选标识/条码</button>
+        {% endif %}
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th style="width:36px">选</th><th>物料编码</th><th>物料名称</th><th>原品牌 → 标准品牌</th><th>原始规格型号</th><th>识别标识</th><th>核查状态</th><th>待补条码</th></tr>
+          </thead>
+          <tbody id="historyDetailTbody"></tbody>
+        </table>
+      </div>
+      <div class="d-flex justify-content-end gap-2" id="histPager"></div>
+    </div>
+  </div>
+
+  <!-- 5. 待确认与冲突管理 -->
+  <div class="bb-pane d-none" id="pane-conflicts">
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div class="d-flex gap-2">
+          <select id="confStatusFilter" class="form-select form-select-sm" style="width:140px">
+            <option value="open">待处理</option>
+            <option value="resolved">已处理</option>
+            <option value="ignored">已忽略</option>
+            <option value="all">全部</option>
+          </select>
+          <select id="confTypeFilter" class="form-select form-select-sm" style="width:180px">
+            <option value="">全部类型</option>
+            <option value="same_barcode_diff_product">同码不同产品</option>
+            <option value="incomplete_spec">规格不完整/待确认</option>
+            <option value="duplicate_material">重复档案</option>
+          </select>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnConfSearch">刷新</button>
+        </div>
+        <div class="small text-muted" id="confPageInfo"></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th>ID</th><th>类型</th><th>品牌</th><th>条码</th><th>订货号 / 型号</th><th>详情说明</th><th>状态</th><th>时间</th><th>操作</th></tr>
+          </thead>
+          <tbody id="conflictsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. 操作日志 -->
+  <div class="bb-pane d-none" id="pane-logs">
+    <div class="bb-card">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="d-flex gap-2">
+          <select id="logActionFilter" class="form-select form-select-sm" style="width:180px">
+            <option value="">全部操作类型</option>
+            <option value="import_catalog">导入目录</option>
+            <option value="bind_barcode">绑定条码</option>
+            <option value="unbind_barcode">解绑条码</option>
+            <option value="update_rule">维护品牌规则</option>
+            <option value="batch_backfill">历史批量补充</option>
+            <option value="resolve_conflict">冲突处理</option>
+          </select>
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnLogSearch">刷新</button>
+        </div>
+        <div class="small text-muted" id="logPageInfo"></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+          <thead class="table-light">
+            <tr><th>时间</th><th>操作类型</th><th>品牌</th><th>对象/来源</th><th>版本</th><th>总/增/改/重/冲突/错</th></tr>
+          </thead>
+          <tbody id="logsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 品牌规则编辑弹窗 -->
+<div class="modal fade" id="brandModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="brandModalTitle">维护标准品牌与查重规则</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="bmId">
+        <div class="row g-2">
+          <div class="col-md-4"><label class="form-label small">品牌编码(小写/下划线) *</label><input id="bmCode" class="form-control form-control-sm" placeholder="如 mitsubishi"></div>
+          <div class="col-md-4"><label class="form-label small">标准中文名 *</label><input id="bmName" class="form-control form-control-sm" placeholder="如 三菱电机"></div>
+          <div class="col-md-4"><label class="form-label small">英文名称</label><input id="bmEn" class="form-control form-control-sm" placeholder="如 Mitsubishi Electric"></div>
+          <div class="col-md-4"><label class="form-label small">品牌分组</label><input id="bmGroup" class="form-control form-control-sm" value="扩展品牌"></div>
+          <div class="col-md-4"><label class="form-label small">查重策略</label>
+            <select id="bmStrategy" class="form-select form-select-sm">
+              <option value="order_code">优先原厂订货号</option>
+              <option value="order_code_or_model">订货号或完整型号</option>
+              <option value="model_with_params">低压系列+完整关键参数</option>
+              <option value="model">完整型号精确匹配</option>
+            </select>
+          </div>
+          <div class="col-md-4"><label class="form-label small">优先级(越小越前)</label><input id="bmPriority" type="number" class="form-control form-control-sm" value="100"></div>
+          <div class="col-md-6"><label class="form-label small">可配置别名（逗号分隔）</label><input id="bmAliases" class="form-control form-control-sm" placeholder="如 CHINT, 正泰电器"></div>
+          <div class="col-md-6"><label class="form-label small">歧义简称（触发人工核对，逗号分隔）</label><input id="bmAmbiguous" class="form-control form-control-sm" placeholder="如 三菱"></div>
+          <div class="col-md-6"><label class="form-label small">必填参数键（逗号分隔）</label><input id="bmParams" class="form-control form-control-sm" placeholder="如 poles, rated_current, trip_curve"></div>
+          <div class="col-md-6"><label class="form-label small">订货号提取正则（可选）</label><input id="bmRegex" class="form-control form-control-sm"></div>
+          <div class="col-12"><label class="form-label small">备注说明</label><input id="bmRemark" class="form-control form-control-sm"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnBrandSave">保存规则</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/brand-barcodes.js') }}"></script>
+{% endblock %}

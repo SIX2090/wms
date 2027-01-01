@@ -282,10 +282,10 @@ def test_material_merge_preview_constants_and_checks(memory_flask_app):
         'purchase_order_item', 'purchase_request_item', 'sales_order_item', 'stock_transaction',
         'subcontract_issue_item', 'subcontract_item', 'subcontract_receive_item',
         'transfer_order_item', 'work_order', 'work_order_material', 'mrp_run_item',
-        'manufacturer_reference',
+        'manufacturer_reference', 'material_brand_identity', 'material_barcode_binding',
     }
     assert set(MATERIAL_MERGE_REF_TABLES) == expected_refs
-    assert len(MATERIAL_MERGE_REF_TABLES) == len(expected_refs) == 23
+    assert len(MATERIAL_MERGE_REF_TABLES) == len(expected_refs) == 25
     assert set(MATERIAL_MERGE_QUANTITY_TABLES) == {'location_inventory', 'opening_stock'}
 
     u1 = Unit(code='PCS', name='件')

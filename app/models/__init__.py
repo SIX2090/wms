@@ -17,6 +17,7 @@ app.py 以 ``from models import (...)`` 门面导入，保持全部既有调用�
 
 from models.core import *  # noqa: F401,F403
 from models.master_data import *  # noqa: F401,F403
+from models.brand_barcode import *  # noqa: F401,F403
 from models.print import *  # noqa: F401,F403
 from models.documents import *  # noqa: F401,F403
 from models.hll_waybill import HllWaybill, HllImport  # noqa: F401

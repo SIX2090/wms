@@ -1,39 +1,318 @@
-"""扫码识别只读服务。目录规格仅用于提示人工核对，不作为身份。"""
+# -*- coding: utf-8 -*-
+"""全品牌智能扫码识别只读服务。
+
+按六级优先级执行识别：
+1. WMS 已绑定的原厂条码（多品牌 binding + 原有施耐德 manufacturer_barcode）
+2. WMS 本地多品牌产品条码目录（brand_product_catalog + 原有 schneider_gtin.json.gz）
+3. 厂家官方结构化码 / 规则解析（西门子 1P+31P DataMatrix、官网 Digital Link 等）
+4. 经验证的云端条码查询接口（管理员配置后启用，只传条码绝不泄露内部数据）
+5. OCR / AI 产品标签识别（结果交由人工核对后复查）
+6. 人工选择品牌与订货号 / 完整型号核对查重
+"""
+from __future__ import annotations
+
 import re
 from collections import defaultdict
 
 from db import db
-from models import Material, MaterialCategory, Unit, ManufacturerBarcode
-from services.scan_identity import (_catalog, _gtin, _ids, _reference, _candidates,
-                                    _extract_reference)
-from services.schneider_barcode import cvs_model, _normalized, normalize_gtin
+from models import (
+    ManufacturerBarcode, Material, MaterialBarcodeBinding,
+    MaterialCategory, Unit,
+)
+from services.barcode_parser import parse_barcode_payload
+from services.brand_catalog_service import lookup_cloud_barcode_api, lookup_local_catalog
+from services.brand_registry import (
+    _brand_table_ready, ensure_default_brands, get_brand_by_code, resolve_brand,
+)
+from services.brand_rules import (
+    PARAM_LABELS, extract_brand_identity, normalize_brand_token,
+)
+from services.scan_identity import (
+    _candidates, _catalog, _extract_reference, _gtin, _ids, _reference,
+    find_brand_material_ids,
+)
+from services.schneider_barcode import _normalized, cvs_model, normalize_gtin
 from services.stock_primitives import get_warehouse_stock_quantities
 
 
-def _identify(code='', reference=''):
-    key = _gtin(code)
-    ref = _reference(reference)
-    if code and not key:
-        return dict(state='unknown', message='请扫描商品码，批次、序列号和防伪码不能建档')
-    bound = db.session.get(ManufacturerBarcode, key) if key else None
-    if bound:
-        return dict(reference=bound.reference, code=key, package=bound.package, quantity=bound.quantity,
-                    bound=True, source='已绑定', model='')
-    catalog, reverse = _catalog()
-    if key:
-        entry = catalog.get(key)
+def _recommend_defaults(brand_name: str, product_name: str = '', model: str = '',
+                        category_hint: str = '', unit_hint: str = '') -> dict:
+    """复用现有分类与单位基础资料做推荐，严禁随意新增分类或单位。"""
+    result = {}
+    cat_candidates = []
+    if category_hint:
+        cat_candidates.append(category_hint)
+    blob = f'{product_name} {model}'.upper()
+    if any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
+        cat_candidates.extend(['PLC', '控制器', '温控器/控制器'])
+    elif any(k in blob for k in ('ACS', 'FR-', 'ATV', '变频器')):
+        cat_candidates.append('变频器')
+    elif any(k in blob for k in ('LRS-', 'NDR-', 'SDR-', '电源')):
+        cat_candidates.append('电源')
+    elif any(k in blob for k in ('断路器', 'CVS', 'NSX', 'NXB', 'NXM', 'DZ47', 'NDB', 'NDM', 'S20')):
+        cat_candidates.extend(['塑壳断路器', '断路器/熔断器/浪涌', '断路器'])
+    elif any(k in blob for k in ('接触器', '继电器', 'LC1D', 'CJX2', 'LRD', '3RT', 'H3CR', 'MK2')):
+        cat_candidates.append('继电器/接触器')
+    if brand_name:
+        cat_candidates.extend([f'{brand_name}电器', f'{brand_name.replace("电机", "").replace("电气", "")}电器'])
+
+    category = None
+    for cname in cat_candidates:
+        category = MaterialCategory.query.filter(MaterialCategory.name == cname).first()
+        if category:
+            break
+    if not category:
+        for cname in cat_candidates[:4]:
+            category = MaterialCategory.query.filter(MaterialCategory.name.like(f'%{cname}%')).first()
+            if category:
+                break
+
+    unit_candidates = []
+    if unit_hint:
+        unit_candidates.append(unit_hint)
+    if any(k in blob for k in ('PLC', 'FX5U', '6ES7', '变频器', '控制器', '伺服', '电源')):
+        unit_candidates.extend(['台', '个', '只'])
+    else:
+        unit_candidates.extend(['个', '只', '台', '件'])
+    unit = None
+    for uname in unit_candidates:
+        unit = Unit.query.filter(Unit.name == uname).first()
+        if unit:
+            break
+    if category:
+        result['category_id'] = category.id
+        result['category_name'] = category.name
+    if unit:
+        result['unit_id'] = unit.id
+        result['unit_name'] = unit.name
+    return result
+
+
+def _identify_by_barcode(raw_code: str) -> dict:
+    """按优先级 1→2→3→4 解析扫描条码。"""
+    parsed = parse_barcode_payload(raw_code)
+    if not parsed.usable_for_enrollment:
+        return dict(
+            state='unknown',
+            classification=parsed.classification,
+            barcode_type=parsed.barcode_type,
+            code=raw_code,
+            message=parsed.message or '请扫描商品码，批次、序列号和防伪码不能建档',
+        )
+
+    barcode_key = parsed.gtin14 or parsed.barcode_key
+
+    # 优先级 1a：多品牌已绑定条码表
+    if _brand_table_ready():
+        bound_mb = MaterialBarcodeBinding.query.filter_by(barcode=barcode_key).first()
+        if bound_mb:
+            brand = bound_mb.brand
+            return dict(
+                brand_id=brand.id if brand else bound_mb.brand_id,
+                brand_code=brand.code if brand else '',
+                brand_name=brand.name if brand else (bound_mb.material.brand if bound_mb.material else ''),
+                reference=bound_mb.order_code or (bound_mb.identity.normalized_value if bound_mb.identity else ''),
+                order_code=bound_mb.order_code or '',
+                model=bound_mb.full_model or '',
+                code=barcode_key,
+                barcode_type=bound_mb.barcode_type,
+                package=bound_mb.package_type or '单品',
+                quantity=bound_mb.package_qty,
+                bound=True,
+                bound_material_id=bound_mb.material_id,
+                source='已绑定',
+                catalog_source=bound_mb.catalog_source or '已绑定',
+                priority_level=1,
+            )
+
+    # 优先级 1b：兼容原有施耐德已绑定表 ManufacturerBarcode
+    if parsed.gtin14:
+        legacy_bound = db.session.get(ManufacturerBarcode, parsed.gtin14)
+        if legacy_bound:
+            schneider = get_brand_by_code('schneider')
+            return dict(
+                brand_id=getattr(schneider, 'id', None),
+                brand_code='schneider',
+                brand_name='施耐德',
+                reference=legacy_bound.reference,
+                order_code=legacy_bound.reference,
+                model='',
+                code=parsed.gtin14,
+                barcode_type=parsed.barcode_type,
+                package=legacy_bound.package,
+                quantity=legacy_bound.quantity,
+                bound=True,
+                source='已绑定',
+                catalog_source='已有施耐德绑定',
+                priority_level=1,
+            )
+
+    # 优先级 2a：WMS 本地多品牌产品目录（brand_product_catalog）
+    if _brand_table_ready():
+        cat_hit = lookup_local_catalog(barcode_key=barcode_key)
+        if cat_hit:
+            if cat_hit.get('conflict'):
+                return dict(state='unknown', code=barcode_key, barcode_type=parsed.barcode_type,
+                            message=cat_hit['message'])
+            return dict(cat_hit, bound=False, priority_level=2)
+
+    # 优先级 2b：兼容原有施耐德目录 schneider_gtin.json.gz（68,178 条完整保留）
+    catalog, _ = _catalog()
+    if parsed.gtin14 and parsed.gtin14 in catalog:
+        entry = catalog.get(parsed.gtin14)
         if not entry:
-            reason = '目录存在冲突' if key in catalog else '目录未收录' if catalog else '条码目录不可用'
-            return dict(state='unknown', message=reason + '，请拍摄标签或手工核对订货号')
+            return dict(state='unknown', code=parsed.gtin14, barcode_type=parsed.barcode_type,
+                        message='目录存在冲突，请拍摄标签或手工核对订货号')
         ref, model, package = entry
-        return dict(reference=_normalized(ref), code=key, model=model, package=package,
-                    bound=False, source='目录')
-    if not ref:
-        return dict(state='unknown', message='请输入完整原厂订货号')
-    keys = reverse.get(ref, [])
-    model = next((catalog[k][1] for k in keys if catalog[k][1]), '')
-    return dict(reference=ref, code='', model=model, package='', bound=False,
-                source='目录' if keys else '人工')
+        schneider = get_brand_by_code('schneider')
+        return dict(
+            brand_id=getattr(schneider, 'id', None),
+            brand_code='schneider',
+            brand_name='施耐德',
+            reference=_normalized(ref),
+            order_code=_normalized(ref),
+            model=model,
+            code=parsed.gtin14,
+            barcode_type=parsed.barcode_type,
+            package=package,
+            bound=False,
+            source='目录',
+            catalog_source='施耐德官方目录',
+            priority_level=2,
+        )
+
+    # 优先级 3：厂家官方结构化条码/二维码（如西门子 1P+31P DataMatrix、官网链接、结构化键值码）
+    if parsed.classification == 'vendor_structured' and (parsed.order_code or parsed.model):
+        brand = get_brand_by_code(parsed.brand_code) if parsed.brand_code else None
+        if not brand and parsed.extra.get('brand_raw'):
+            brand, _ = resolve_brand(parsed.extra.get('brand_raw'))
+        if brand:
+            return dict(
+                brand_id=getattr(brand, 'id', None),
+                brand_code=brand.code,
+                brand_name=brand.name,
+                reference=normalize_brand_token(parsed.order_code or parsed.model, case_sensitive=bool(brand.case_sensitive)),
+                order_code=normalize_brand_token(parsed.order_code, case_sensitive=bool(brand.case_sensitive)),
+                model=normalize_brand_token(parsed.model, case_sensitive=bool(brand.case_sensitive)),
+                code=parsed.barcode_key,
+                barcode_type=parsed.barcode_type,
+                package=parsed.package_type or '单品',
+                quantity=parsed.package_qty,
+                bound=False,
+                source='原厂结构码',
+                catalog_source='厂家标准条码解析',
+                priority_level=3,
+            )
+
+    # 优先级 4：经验证的授权云端条码查询接口（仅传 GTIN，绝不上传任何内部数据）
+    if parsed.gtin14:
+        cloud_hit = lookup_cloud_barcode_api(parsed.gtin14)
+        if cloud_hit:
+            return dict(cloud_hit, bound=False, barcode_type=parsed.barcode_type, priority_level=4)
+
+    # 未命中：绝不猜测品牌或型号，提示拍摄标签或手工补充
+    has_catalog = bool(catalog) or (_brand_table_ready() and db.session.query(
+        db.metadata.tables['brand_product_catalog'].c.id
+    ).first() is not None)
+    reason = '目录未收录' if has_catalog else '条码目录不可用'
+    return dict(
+        state='unknown',
+        code=barcode_key,
+        raw_code=raw_code,
+        barcode_type=parsed.barcode_type,
+        package=parsed.package_type or '单品',
+        classification=parsed.classification,
+        message=f'{reason}，请拍摄产品标签或选择品牌手工核对型号/订货号',
+    )
+
+
+def _identify(code='', reference='', brand='', model=''):
+    """兼容原有 _identify(code, reference) 与新增全品牌查询参数。"""
+    if code:
+        barcode_result = _identify_by_barcode(code)
+        # 如果用户同时手工补充了品牌和订货号/型号（如未知条码后的补充查重），合并条码并进入品牌规则
+        if barcode_result.get('state') == 'unknown' and (brand or reference or model) and barcode_result.get('classification') in ('product_gtin', 'outer_gtin', 'vendor_structured'):
+            manual = _identify('', reference=reference, brand=brand, model=model)
+            if manual.get('state') != 'unknown':
+                manual['code'] = barcode_result.get('code') or ''
+                manual['barcode_type'] = barcode_result.get('barcode_type') or 'GTIN-14'
+                manual['package'] = barcode_result.get('package') or '单品'
+                return manual
+        return barcode_result
+
+    # 人工/OCR 输入路径：兼容旧调用仅传 reference（默认按施耐德处理，保持老接口 100% 兼容）
+    resolved_brand, match_kind = resolve_brand(brand) if brand else (get_brand_by_code('schneider'), 'exact')
+    if brand and not resolved_brand:
+        return dict(state='unknown', message=f'未识别品牌“{brand}”，请先选择标准品牌或在电脑端维护品牌别名')
+
+    if resolved_brand.code == 'schneider' and not model:
+        ref = _reference(reference)
+        if not ref:
+            return dict(state='unknown', message='请输入完整原厂订货号')
+        catalog, reverse = _catalog()
+        keys = reverse.get(ref, [])
+        cat_model = next((catalog[k][1] for k in keys if catalog[k][1]), '')
+        return dict(
+            brand_id=getattr(resolved_brand, 'id', None),
+            brand_code='schneider',
+            brand_name='施耐德',
+            reference=ref,
+            order_code=ref,
+            code='',
+            model=cat_model,
+            package='',
+            bound=False,
+            source='目录' if keys else '人工',
+            catalog_source='施耐德官方目录' if keys else '人工',
+            priority_level=2 if keys else 6,
+        )
+
+    # 全品牌查本地目录补充信息
+    local_hit = lookup_local_catalog(brand=resolved_brand, order_code=reference, model=model) if _brand_table_ready() else None
+    effective_oc = reference or (local_hit.get('order_code', '') if local_hit else '')
+    effective_model = model or (local_hit.get('model', '') if local_hit else '')
+    ev = extract_brand_identity(
+        resolved_brand, order_code=effective_oc, spec=effective_model,
+        known_schneider_refs=set(_catalog()[1].keys()) if resolved_brand.code == 'schneider' else None,
+    )
+    if not ev.complete:
+        if ev.missing_params:
+            return dict(
+                state='incomplete',
+                brand_id=getattr(resolved_brand, 'id', None),
+                brand_code=resolved_brand.code,
+                brand_name=resolved_brand.name,
+                series=ev.series,
+                model=effective_model,
+                order_code=effective_oc,
+                missing_params=ev.missing_params,
+                missing_labels=[PARAM_LABELS.get(k, k) for k in ev.missing_params],
+                extracted_params=ev.extracted_params,
+                message=ev.reason,
+            )
+        return dict(state='unknown', brand_code=resolved_brand.code, brand_name=resolved_brand.name,
+                    message=ev.reason or '请输入完整原厂订货号或产品型号')
+
+    return dict(
+        brand_id=getattr(resolved_brand, 'id', None),
+        brand_code=resolved_brand.code,
+        brand_name=resolved_brand.name,
+        identity_type=ev.identity_type,
+        reference=ev.normalized_value,
+        order_code=ev.order_code,
+        model=ev.full_model or effective_model,
+        series=ev.series,
+        product_name=(local_hit.get('product_name', '') if local_hit else ''),
+        category_hint=(local_hit.get('category_hint', '') if local_hit else ''),
+        unit_hint=(local_hit.get('unit_hint', '') if local_hit else ''),
+        code='',
+        package='',
+        bound=False,
+        ambiguous_brand=(match_kind == 'ambiguous'),
+        source='本地目录' if local_hit else '人工',
+        catalog_source=(local_hit.get('catalog_source', '本地目录') if local_hit else '人工'),
+        priority_level=2 if local_hit else 6,
+    )
 
 
 def _items(ids, warehouse):
@@ -41,42 +320,97 @@ def _items(ids, warehouse):
         return []
     stocks = get_warehouse_stock_quantities(warehouse)
     rows = Material.query.filter(Material.id.in_(ids)).order_by(Material.code).all()
-    return [dict(id=m.id, code=m.code, name=m.name, spec=m.spec or '', brand=m.brand,
+    return [dict(id=m.id, code=m.code, name=m.name, spec=m.spec or '', brand=m.brand or '',
                  unit=m.unit.name if m.unit else '', stock=stocks.get(m.id, 0),
                  active=m.status == 'active') for m in rows]
 
 
-def _inspect(warehouse, code='', reference=''):
-    result = _identify(code, reference)
-    if result.get('state') == 'unknown':
+def _inspect(warehouse, code='', reference='', brand='', model=''):
+    """扫码/手工查询全品牌统一入口，返回完整场景状态（new/existing/duplicate/inactive/incomplete/review/unknown）。"""
+    ensure_default_brands(commit=False)
+    result = _identify(code, reference, brand=brand, model=model)
+    if result.get('state') in ('unknown', 'incomplete'):
         return result
-    ref = result['reference']
-    ids = _ids(ref)
+
+    bcode = result.get('brand_code') or 'schneider'
+    brand_obj = get_brand_by_code(bcode)
+    ref = result.get('reference') or ''
+    id_type = result.get('identity_type') or ('order_code' if bcode == 'schneider' else 'full_model')
+
+    # 对本地目录命中的低压电器也校验参数完整性
+    if brand_obj and brand_obj.match_strategy == 'model_with_params' and not result.get('order_code'):
+        ev = extract_brand_identity(brand_obj, order_code=result.get('order_code', ''), spec=result.get('model') or ref)
+        if not ev.complete and ev.missing_params:
+            return dict(
+                result, state='incomplete', series=ev.series,
+                missing_params=ev.missing_params,
+                missing_labels=[PARAM_LABELS.get(k, k) for k in ev.missing_params],
+                extracted_params=ev.extracted_params,
+                message=ev.reason,
+            )
+        if ev.complete:
+            ref = ev.normalized_value
+            id_type = ev.identity_type
+            result['reference'] = ref
+            result['identity_type'] = id_type
+
+    if result.get('bound_material_id'):
+        ids = [result['bound_material_id']]
+    elif bcode == 'schneider' and id_type == 'order_code':
+        ids = _ids(ref)
+    else:
+        ids = find_brand_material_ids(brand_obj, id_type, ref)
+
     result['items'] = _items(ids, warehouse)
     if len(ids) > 1:
-        return dict(result, state='duplicate', message='同一订货号已有多条物料档案，请勿重复建档')
+        return dict(result, state='duplicate', message=f'同一{result.get("brand_name", "")}产品标识已有多条物料档案，请勿重复建档')
     if ids:
         if not result['items'][0]['active']:
             return dict(result, state='inactive', message='物料已停用，请勿重复建档')
         return dict(result, state='existing', message='该物料已建档')
-    if result['bound']:
+    if result.get('bound'):
         return dict(result, state='unknown', message='条码绑定异常，请核对原档案')
-    sig = cvs_model(result['model'])
-    possible = [mid for mid, spec, explicit in _candidates(db.session)
-                if sig and not explicit and cvs_model(spec) == sig]
-    if possible:
-        result['items'] = _items(possible, warehouse)
-    if sig:
-        result['name'] = '塑壳断路器'
-        category = MaterialCategory.query.filter(MaterialCategory.name.in_(['塑壳断路器', '断路器'])).order_by(
-            MaterialCategory.name.desc()).first()
-        unit = Unit.query.filter(Unit.name.in_(['个', '只', '台'])).order_by(Unit.id).first()
-        result.update(category_id=category.id if category else None, unit_id=unit.id if unit else None)
-    return dict(result, state='review' if possible else 'new',
-                message='发现相似旧档，请先核对' if possible else '未找到同订货号，请核对后建档')
+
+    # 施耐德 CVS 相似旧档核对（完整保留原逻辑）
+    possible = []
+    if bcode == 'schneider':
+        sig = cvs_model(result.get('model', ''))
+        possible = [mid for mid, spec, explicit in _candidates(db.session)
+                    if sig and not explicit and cvs_model(spec) == sig]
+        if possible:
+            result['items'] = _items(possible, warehouse)
+        if sig:
+            result['name'] = '塑壳断路器'
+            category = MaterialCategory.query.filter(MaterialCategory.name.in_(['塑壳断路器', '断路器'])).order_by(
+                MaterialCategory.name.desc()).first()
+            unit = Unit.query.filter(Unit.name.in_(['个', '只', '台'])).order_by(Unit.id).first()
+            result.update(category_id=category.id if category else None, unit_id=unit.id if unit else None)
+
+    if not result.get('name') and result.get('product_name'):
+        result['name'] = result['product_name']
+
+    # 自动推荐分类与计量单位（不新建基础资料）
+    if not result.get('category_id') or not result.get('unit_id'):
+        rec = _recommend_defaults(
+            result.get('brand_name', ''), result.get('name', ''),
+            result.get('model') or ref, result.get('category_hint', ''), result.get('unit_hint', ''),
+        )
+        result.setdefault('category_id', rec.get('category_id'))
+        result.setdefault('unit_id', rec.get('unit_id'))
+        result.setdefault('category_name', rec.get('category_name', ''))
+        result.setdefault('unit_name', rec.get('unit_name', ''))
+
+    if result.get('ambiguous_brand'):
+        return dict(result, state='review', message='品牌简称存在歧义（如“三菱”），请确认具体标准品牌后建档')
+    return dict(
+        result,
+        state='review' if possible else 'new',
+        message='发现相似旧档，请先核对' if possible else '未发现相同物料，请核对后建档',
+    )
 
 
 def _history():
+    """保持兼容原有 /mobile/api/enroll/history 的施耐德历史清单结构。"""
     catalog, reverse = _catalog()
     entries = []
     refs = defaultdict(list)
@@ -87,6 +421,8 @@ def _history():
             refs[ref].append(mid)
     materials = {m.id: m for m in Material.query.filter(Material.id.in_([mid for mid, _ in entries]))}
     existing = {b.gtin for b in ManufacturerBarcode.query.all()}
+    if _brand_table_ready():
+        existing |= {b.barcode for b in MaterialBarcodeBinding.query.all()}
     rows = []
     for mid, ref in entries:
         material = materials[mid]
@@ -94,31 +430,59 @@ def _history():
         state = ('duplicate' if len(refs[ref]) > 1 else 'unknown' if not ref else
                  'unique' if codes and material.status == 'active' else 'review')
         rows.append(dict(id=mid, code=material.code, name=material.name, spec=material.spec or '',
-                         reference=ref, state=state, codes=codes,
+                         brand=material.brand or '施耐德', reference=ref, state=state, codes=codes,
                          pending=[c for c in codes if c not in existing]))
     return rows
 
 
-def resolve_schneider_barcode(code):
-    """调用方先查内部编码。返回 (物料或 None, 提示)，空提示表示普通关键词。"""
-    if not re.fullmatch(r'[0-9]{12,14}', code or ''):
+def resolve_brand_barcode(code: str):
+    """全品牌外盒条码查库存解析。调用方先查内部编码。返回 (Material | None, 提示)。"""
+    raw = str(code or '').strip()
+    if not raw:
         return None, ''
-    key = normalize_gtin(code)
-    if not key:
-        return None, '商品条码校验失败，请重扫外盒商品码'
-    info = _identify(key)
-    if not info.get('reference'):
-        return None, info['message']
-    reference = info['reference']
-    note = f"施耐德订货号 {reference}（{info['package']}）"
-    if info['model']:
+    # 标准商品码（8/12/13/14 位纯数字）或已知结构化条码
+    if re.fullmatch(r'[0-9]{8}|[0-9]{12,14}', raw):
+        if not normalize_gtin(raw) and len(raw) >= 12:
+            return None, '商品条码校验失败，请重扫外盒商品码'
+    parsed = parse_barcode_payload(raw)
+    if not parsed.usable_for_enrollment:
+        if re.fullmatch(r'[0-9]{12,14}', raw):
+            return None, '商品条码校验失败，请重扫外盒商品码'
+        return None, ''
+
+    info = _identify_by_barcode(raw)
+    if info.get('state') == 'unknown':
+        return None, info.get('message', '')
+
+    brand_name = info.get('brand_name') or '原厂'
+    reference = info.get('reference') or ''
+    pkg = info.get('package') or '商品码'
+    note = f'{brand_name}订货号 {reference}（{pkg}）' if info.get('order_code') or info.get('brand_code') == 'schneider' else f'{brand_name}型号 {reference}（{pkg}）'
+    if info.get('model') and info.get('model') != reference:
         note += ' · 目录规格 ' + info['model']
-    ids = _ids(reference)
+
+    if info.get('bound_material_id'):
+        ids = [info['bound_material_id']]
+    elif info.get('brand_code') == 'schneider':
+        ids = _ids(reference)
+    else:
+        bobj = get_brand_by_code(info.get('brand_code', ''))
+        ids = find_brand_material_ids(bobj, info.get('identity_type') or 'full_model', reference)
+
     if len(ids) > 1:
         return None, note + '，同一订货号已有多条物料档案，请勿重复建档'
     if not ids:
         return None, note + '，旧档未匹配到该订货号，请核对后再建档'
-    item = Material.query.filter_by(id=ids[0]).first()
-    if item.status != 'active':
+    item = db.session.get(Material, ids[0])
+    if not item or item.status != 'active':
         return None, note + '，对应物料已停用，请勿重复建档'
     return item, note
+
+
+def resolve_schneider_barcode(code):
+    """兼容原有函数名，无缝委托给全品牌条码解析。"""
+    if not re.fullmatch(r'[0-9]{12,14}', code or ''):
+        # 也支持已绑定的其他码制（如 EAN-8、西门子 DataMatrix）
+        if not (code and (code.startswith('1P') or '(01)' in code or ']C1' in code or ']d2' in code or re.fullmatch(r'[0-9]{8}', code))):
+            return None, ''
+    return resolve_brand_barcode(code)

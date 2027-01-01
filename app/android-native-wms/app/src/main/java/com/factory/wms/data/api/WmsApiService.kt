@@ -412,8 +412,13 @@ interface WmsApiService {
     suspend fun enrollmentOptions(): Response<ApiEnvelope<EnrollmentOptions>>
 
     @GET("mobile/api/enroll/lookup")
-    suspend fun enrollmentLookup(@Query("warehouse") warehouse: String, @Query("code") code: String,
-                                 @Query("reference") reference: String): Response<ApiEnvelope<EnrollmentResult>>
+    suspend fun enrollmentLookup(
+        @Query("warehouse") warehouse: String,
+        @Query("code") code: String,
+        @Query("reference") reference: String,
+        @Query("brand") brand: String = "",
+        @Query("model") model: String = ""
+    ): Response<ApiEnvelope<EnrollmentResult>>
 
     @POST("mobile/api/enroll/save")
     suspend fun saveEnrollment(@Body data: Map<String, @JvmSuppressWildcards Any>): Response<ApiEnvelope<EnrollmentResult>>

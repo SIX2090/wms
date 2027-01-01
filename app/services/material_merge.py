@@ -47,6 +47,34 @@ def merge_material_duplicates(target_id, source_id, keep_alias=True, identity_co
         tbl = db.metadata.tables.get(name)
         if tbl is None or 'material_id' not in tbl.c:
             continue
+        if name == 'material_brand_identity':
+            from sqlalchemy import select as sa_select
+            bind_tbl = db.metadata.tables.get('material_barcode_binding')
+            target_keys = {
+                (row.brand_id, row.identity_type, row.normalized_value): row.id
+                for row in db.session.execute(
+                    sa_select(tbl.c.id, tbl.c.brand_id, tbl.c.identity_type, tbl.c.normalized_value)
+                    .where(tbl.c.material_id == target.id)
+                )
+            }
+            src_rows = list(db.session.execute(
+                sa_select(tbl.c.id, tbl.c.brand_id, tbl.c.identity_type, tbl.c.normalized_value)
+                .where(tbl.c.material_id == source.id)
+            ))
+            for src_row in src_rows:
+                key = (src_row.brand_id, src_row.identity_type, src_row.normalized_value)
+                if key in target_keys:
+                    if bind_tbl is not None:
+                        db.session.execute(
+                            bind_tbl.update().where(bind_tbl.c.identity_id == src_row.id)
+                            .values(identity_id=target_keys[key])
+                        )
+                    db.session.execute(tbl.delete().where(tbl.c.id == src_row.id))
+                else:
+                    db.session.execute(tbl.update().where(tbl.c.id == src_row.id).values(material_id=target.id))
+            if src_rows:
+                stats['tables'][name] = len(src_rows)
+            continue
         update_values = _merge_reference_values(name, tbl, target)
         res = db.session.execute(
             tbl.update().where(tbl.c.material_id == source.id).values(**update_values))

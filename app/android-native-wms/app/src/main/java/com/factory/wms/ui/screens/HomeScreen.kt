@@ -362,7 +362,7 @@ internal fun HomeWorkbench(
             }
             androidx.compose.material3.OutlinedButton(
                 onClick = { onNavigate(Screen.ScanEnrollment) }, modifier = Modifier.fillMaxWidth()
-            ) { Text("扫码建档　·　施耐德") }
+            ) { Text("扫码建档　·　全品牌智能识别") }
             HomeCollapsibleSection("查询与报表", false) {
                 HomeTileGrid(cards.filter { it.group == HomeCardGroup.REPORT && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }

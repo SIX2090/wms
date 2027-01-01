@@ -23,6 +23,7 @@ from routes.supplier import register_supplier_routes
 from routes.category import register_category_routes
 from routes.employee import register_employee_routes
 from routes.material import register_material_routes
+from routes.brand_barcode import register_brand_barcode_routes
 from routes.customer import register_customer_routes
 from routes.warehouse import register_warehouse_routes
 from routes.department import register_department_routes
@@ -58,6 +59,7 @@ def mount_catalog(
         find_material_dedupe_conflicts=find_material_dedupe_conflicts,
         merge_material_duplicates=merge_material_duplicates,
     )
+    register_brand_barcode_routes(app)
     register_customer_routes(app)
     register_warehouse_routes(app)
     register_department_routes(app)

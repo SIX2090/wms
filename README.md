@@ -6,9 +6,9 @@ Manufacturing Operations System
 
 **施耐德外盒扫码**　手机网页和新版 Android 在“查库存”选仓后扫商品条码。内部物料编码优先。外盒码由服务端目录查出订货号，在施耐德档案的“规格型号”栏中查找完整订货号（可单填，也可用空白或括号与其他内容分隔）。名称和技术规格不参与匹配。仅唯一命中启用档案时带出库存。未匹配、停用或重复时只提示核对，不建档、不换算箱数、不记账。目录未收录的条码不能自动识别。
 
-**扫码建档**　登录后从手机首页或物料管理的“扫码新增”进入，先选择仓库。Android 与手机网页共用 `/mobile/api/enroll/` 接口。已绑定的原厂条码优先，再查本地目录。未命中可手工核对原厂订货号，或经授权使用已配置的图片识别服务，只拍原厂标签。扫码建档不调用外部条码 API。同订货号的重复或停用记录均阻止新建。规格相似时先核对。仓库和管理员可确认绑定、解绑，或填写新档的名称、分类、单位后保存，初始库存为零。连续扫码记录仅保留在当前页面。
+**全品牌智能扫码建档与品牌条码管理**　登录后从手机首页「扫码建档」、物料管理「扫码新增」或电脑端基础资料「品牌条码管理」（`/brand_barcodes`）进入。所有品牌共用同一扫码入口，不要求扫码前选品牌。Android 与手机网页共用 `/mobile/api/enroll/` 接口，按「已绑定条码 → 本地多品牌产品目录（含施耐德内置目录） → 厂家官方结构化码 → 已授权云端接口 → AI 标签识别 → 人工核对」顺序识别，自动过滤批次、序列号与防伪码。同一品牌唯一产品标识全系统禁止重复建档，不同品牌同型号独立共存；低压电器（正泰/德力西等）关键参数不完整时禁止建档。新建物料按现有分类规则自动编码、初始库存为零且不生成入库单。电脑端提供品牌别名与识别规则配置、多格式产品目录导入（Excel/CSV/JSON/XML/PDF，与正式物料严格分离）、原厂条码库、历史物料只读查重与 Excel 报告导出、待确认/冲突队列及操作日志。
 
-升级前备份。跟随现有建表流程增建 `manufacturer_reference`、`manufacturer_barcode`、`material_enrollment_receipt`，不改写旧物料。手机网页“历史档案查重与批量补充”按需加载，核准后逐项勾选，仅补充唯一匹配的启用物料。若要更正已绑定的订货号，先在授权下核实并逐一解绑。旧版本不了解该关联，回退时须暂停物料写入并核对新增记录。
+升级前备份。通过 `scripts/upgrade_schema.py` 纯增量增建 `brand_master`、`brand_product_catalog`、`material_brand_identity`、`material_barcode_binding`、`brand_barcode_conflict`、`brand_catalog_import_log`，完整保留原有 `manufacturer_reference`、`manufacturer_barcode`、`material_enrollment_receipt` 与历史施耐德绑定，不改写旧物料。
 
 管理员用[施耐德波兰目录](https://www.se.com/pl/pl/download/document/Cennik_SE/)和[荷兰目录](https://www.se.com/nl/en/download/document/NL-Pricelist-20260701/)离线生成索引，运行 `python scripts/build_schneider_catalog.py pl.xlsm nl.xlsx schneider_gtin.json.gz`。可追加 `--logistics LDF.xlsx` 合并厂商物流表（Sheet1，A 列 Material、D 列 EAN/UPC）。核对后将生成文件放到服务端 Flask 实例目录（通常为 `app/instance/`），更新时整体替换。原表和索引不提交到仓库。扫描时无需外网，不上传物料资料。
 

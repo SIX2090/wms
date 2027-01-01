@@ -27,6 +27,8 @@ MATERIAL_MERGE_REF_TABLES = (
     'inventory_check_scan_item',
     'material_image',
     'manufacturer_reference',
+    'material_brand_identity',
+    'material_barcode_binding',
     'out_order_item',
     'production_requisition_item',
     'project_bom_item',
@@ -101,7 +103,9 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         raise ValueError('不能把物料合并到它自己')
     if target.unit_id != source.unit_id:
         raise ValueError('库存单位不一致，不能直接累加数量；需先核对换算及历史数量后另行处理。')
-    from models import ManufacturerReference
+    from models import ManufacturerReference, MaterialBrandIdentity
+    from services.brand_registry import _brand_table_ready, resolve_brand
+    from services.brand_rules import material_matches_brand_identity
     from services.scan_identity import _brand, matches_schneider_spec
     references = dict(db.session.query(ManufacturerReference.material_id, ManufacturerReference.reference)
                       .filter(ManufacturerReference.material_id.in_((target.id, source.id))).all())
@@ -110,6 +114,30 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         if (len(references) != 1 or not _brand(other.brand) or
                 not matches_schneider_spec(other.spec, next(iter(references.values())))):
             raise ValueError('原厂订货号未核对一致，不能合并已登记订货号的物料。')
+    if _brand_table_ready():
+        mbi_tbl = db.metadata.tables.get('material_brand_identity')
+        mbi_rows = list(db.session.execute(
+            select(mbi_tbl.c.material_id, mbi_tbl.c.brand_id, mbi_tbl.c.identity_type, mbi_tbl.c.normalized_value)
+            .where(mbi_tbl.c.material_id.in_((target.id, source.id)))
+        )) if mbi_tbl is not None else []
+        if mbi_rows:
+            by_mid = {target.id: [], source.id: []}
+            for r in mbi_rows:
+                by_mid[r.material_id].append(r)
+            if by_mid[target.id] and by_mid[source.id]:
+                t_keys = {(r.brand_id, r.identity_type, r.normalized_value) for r in by_mid[target.id]}
+                s_keys = {(r.brand_id, r.identity_type, r.normalized_value) for r in by_mid[source.id]}
+                if t_keys != s_keys:
+                    raise ValueError('两个物料已登记的原厂品牌标识不一致，不能合并。')
+            else:
+                src_list = by_mid[source.id] or by_mid[target.id]
+                other = target if by_mid[source.id] else source
+                other_brand, _ = resolve_brand(other.brand)
+                for ident in src_list:
+                    if not other_brand or other_brand.id != ident.brand_id or not material_matches_brand_identity(
+                        other.spec or '', other.name or '', other_brand, ident.identity_type, ident.normalized_value
+                    ):
+                        raise ValueError('原厂订货号未核对一致，不能合并已登记订货号的物料。')
     _k = _material_dedupe_key
     if not identity_confirmed and (_k(source.name), _k(source.spec), _k(source.brand)) != (
             _k(target.name), _k(target.spec), _k(target.brand)):

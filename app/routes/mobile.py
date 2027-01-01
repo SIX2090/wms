@@ -539,7 +539,7 @@ def register_mobile_routes(
             if not _lk_wh_raw or _lk_err:
                 return jsonify({'status': 'error', 'success': False, 'msg': _lk_err or '请选择仓库'}), 400
         note, matches = '', []
-        if stock_lookup and request.args.get('stock_barcode') == '1' and keyword.isdigit() and 12 <= len(keyword) <= 14:
+        if stock_lookup and request.args.get('stock_barcode') == '1' and (keyword.isdigit() and (len(keyword) == 8 or 12 <= len(keyword) <= 14) or keyword.startswith(('1P', '(01)', ']C1', ']d2', ']Q3', 'https://'))):
             from services.enrollment_lookup import resolve_schneider_barcode
             material = Material.query.filter_by(code=keyword).first()
             if not material:

@@ -92,10 +92,26 @@ def material_name_spec_exists(name, spec, brand=None, exclude_id=None):
     规格不同品牌（继电器底座 PF113A-E BY OMZ/C：104013 无品牌 / 112008 欧姆龙），
     说明现场就是按品牌区分物料的。
     """
-    from services.scan_identity import _ids, _reference_key
+    from services.brand_registry import _brand_table_ready, resolve_brand
+    from services.brand_rules import extract_brand_identity
+    from services.scan_identity import _STRICT_CROSS_NAME_BRANDS, _ids, _reference_key, find_brand_material_ids
     ref = _reference_key(brand, spec)
     if ref and any(mid != exclude_id for mid in _ids(ref)):
         return True
+    brand_obj, _ = resolve_brand(brand) if brand else (None, 'none')
+    if brand_obj and brand_obj.code != 'schneider':
+        ev = extract_brand_identity(brand_obj, spec=spec or '', name=name or '')
+        if ev.complete and ev.normalized_value:
+            from models import MaterialBrandIdentity
+            has_reg = bool(
+                _brand_table_ready() and getattr(brand_obj, 'id', None)
+                and MaterialBrandIdentity.query.filter_by(
+                    brand_id=brand_obj.id, normalized_value=ev.normalized_value
+                ).filter(MaterialBrandIdentity.material_id != (exclude_id or -1)).first()
+            )
+            if has_reg or brand_obj.code in _STRICT_CROSS_NAME_BRANDS:
+                if any(mid != exclude_id for mid in find_brand_material_ids(brand_obj, ev.identity_type, ev.normalized_value)):
+                    return True
     return find_material_by_name_spec_brand(
         name, spec, brand=brand, exclude_id=exclude_id) is not None
 
