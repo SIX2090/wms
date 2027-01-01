@@ -42,10 +42,19 @@
 3. 对应历史问题的 102 题见 test_ai_ability_contract.py。JUnit 的 audit 属性记录原话、预期、模式、上下文和业务观测。业务边缘卷包括角色切换、外部业务变更和单据反查。页面操作单独核验，真实模型和设备另验。
 
 ```powershell
-py -3.11 -I -B -X utf8 scripts/run_windows_isolated.py --ref <目标SHA> ai-ability-check tests/test_ai_ability_contract.py tests/test_ai_business_exam.py tests/test_ai_business_edges.py tests/test_ai_scope_upgrade.py tests/test_ai_multiturn_boundaries.py tests/test_ai_flow_periods.py tests/test_ai_document_upgrade.py tests/test_ai_intent_exam.py tests/test_ai_math_exam.py tests/test_ai_quantity_reasoning.py
+py -3.11 -I -B -X utf8 scripts/run_windows_isolated.py --ref <目标SHA> ai-ability-check tests/test_ai_ability_contract.py tests/test_ai_business_exam.py tests/test_ai_business_edges.py tests/test_ai_scope_upgrade.py tests/test_ai_multiturn_boundaries.py tests/test_ai_flow_periods.py tests/test_ai_document_upgrade.py tests/test_ai_intent_exam.py tests/test_ai_math_exam.py tests/test_ai_quantity_reasoning.py tests/test_ai_read_integrity.py
 ```
 
 R2 复核两个仓库不同数量、历史空仓归属、预览和全集。R6 从助手双入口、识别任务及人工确认反查业务服务和消费点。R8 受管隔离副本加载相同测试、撤去本批修复后复测，再恢复业务代码复验。没有数据库迁移。回退按项目发布规则恢复已验收版本，保留既有业务数据。两个模板生产需重启 WMS 服务生效。
+
+## 2027-01-01 本地复测与适用范围
+
+在代码提交 `f8afe1d40152331e3f95dc0b32edf20a7e8e05e1` 上，隔离组 astra-up-final 的 1,113 个测试节点全部通过，含历史题、已见卷、延迟探针和相邻回归。上面的命令只重跑仓库内的专项文件。独立命题文件、探针和原始回执由验收方另存，不随应用分发。
+
+- 历史卷原有 59 题符合、12 题不完整、31 题错误或其他。修复后 102 题共 193 条观测均符合既定预期，含固定分类与故障注入。
+- 独立卷原版回放 84/100，首次升级版 83/100。7 项从成功转为失败，另有 10 项仍失败。保留首次成绩。修正后同卷复测 100/100，不得用复测替代首次成绩。
+- test_ai_read_integrity.py 补充换仓、料号与数量边界、未知物料、估价、预警、单位及多条件计算等变体。隔离撤去修正后 18 项失败，2 项安全对照通过，恢复后 20 项通过。
+- 首次推送的 WMS CI 在入口架构校验中停止，推送前的 main 位于合并提交的第二父链。保留原提交与失败记录，后续以直接继承该提交的完整 CI 结果单独核验。不得以本地通过代替 CI 或现场验收。
 
 ## 尚需现场验证
 
