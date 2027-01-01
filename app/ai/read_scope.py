@@ -156,10 +156,12 @@ def _unresolved_subject(message, warehouse, *, purchase=False):
                 text = text.replace(alias, '')
     text = re.sub(r'^(?:帮我|查询|请问|查一下|统计|请|查|的)+', '', text).strip(' ，,。?!？')
     if purchase:
-        hit = re.match(r'(.+?)(?:还有哪些|有哪些|还有什么|还有多少)采购(?:单|订单)', text)
+        hit = re.match(r'(.+?)(?:还有哪些|有哪些|还有什么|还有多少)采购(?:单|订单)'
+                       r'|(?:哪些|有什么|有哪些|有多少)(.+?)的采购(?:单|订单)', text)
     else:
         hit = re.fullmatch(r'(.+?)(?:入库|出库|收货)(?:了?多少(?:件|个|套)?|(?:明细|清单)(?:有哪些|有什么)?)'
-                           r'|(?:入库|出库|收货)了?多少(.+)', text)
+                             r'|(?:入库|出库|收货)的(.+?)(?:实际|一共|共)?有?多少(?:件|个|套)?'
+                             r'|(?:入库|出库|收货)了?多少(.+)', text)
     if not hit:
         return False
     name = next(v for v in hit.groups() if v).strip('的 ')

@@ -41,7 +41,7 @@ from services.report_filters import _document_warehouse_scope, _warehouse_scoped
 from services.report_request import REPORT_BUSINESS_TYPE_WHITELIST
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, get_active_warehouses, get_default_warehouse, get_warehouse_stock_quantities
 from sqlalchemy.orm import joinedload
-from utils import normalize_stock_quantity
+
 from db import db
 from ai.legacy import report_prices_visible
 
@@ -184,8 +184,8 @@ def _stock_response(message, history):
             url = url_for('stock_query', warehouse_id=0, search=material.code)
             actions.append({'label': '查看全部仓库库存', 'url': url})
             if not state.get('all_warehouses'):
-                card = _ai_material_payload(material)
-                card.update(title=title + '（全部启用仓库）', stock=normalize_stock_quantity(float(total)),
+                card = _ai_material_payload(material, quantity=float(total))
+                card.update(title=title + '（全部启用仓库）',
                             warehouse=scope, url=url)
                 cards.append(card)
         return _ai_json_response('\n'.join(lines), cards, actions)
@@ -198,8 +198,8 @@ def _stock_response(message, history):
     _mark_live_read()
     cards = []
     for material in materials:
-        card = _ai_material_payload(material)
-        card.update(title=_material_title(material), stock=normalize_stock_quantity(stock.get(material.id, 0)), warehouse=warehouse.name)
+        card = _ai_material_payload(material, quantity=stock.get(material.id, 0))
+        card.update(title=_material_title(material), warehouse=warehouse.name)
         cards.append(card)
     if len(materials) > 1:
         reply = ('请明确物料编码，存在多个候选，不能混合计算需求缺口。' if state.get('demand') else
@@ -420,7 +420,7 @@ def _manual_inbound_rules(message):
     if re.search('待收|应到|预计到货|逾期', message):
         return None
     if not (re.search(r'采购订单|采购单|\bPO\b', message, re.I) and re.search(r'没有|无需|无采购|不关联|未关联|必须|必填', message)
-            and re.search(r'入库', message) and re.search(r'吗|能否|能不能|是否|规则|解释|可以', message)):
+              and re.search(r'入库', message) and re.search(r'吗|能否|能不能|是否|规则|解释|可以|如何|怎么|流程', message)):
         return None
     if not can_query('knowledge_base'):
         return _ai_permission_denied_response('knowledge_base')
@@ -625,7 +625,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
         if issue and materials and len(materials) > 1:
             for unit, rows in ranking.items():
                 for mat, qty in rows:
-                    reply += f'\n{_material_title(mat)}：{_number(qty)}{unit}'
+                    reply += f'\n{_material_title(mat)}，数量 {_number(qty)}{unit}'
         if rank or re.search('最多|排名|排行', message):
             top = int(rank[1]) if rank else (1 if '最多' in message else 10)
             if not 1 <= top <= 50:
@@ -639,7 +639,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
                         place, previous = index, qty
                     if place > top:
                         break
-                    reply += f'\n{"并列" if tied else ""}第{place}名 {_material_title(mat)} {_number(qty)}{unit}'
+                    reply += f'\n{"并列" if tied else ""}第{place}名 {_material_title(mat)}，数量 {_number(qty)}{unit}'
             reply += '。'
     if list_suppliers:
         ids = {sid for sid, in q.with_entities(order.supplier_id).distinct()}
@@ -897,8 +897,8 @@ def read_query_response(message, context=None, history=None, intent_payload=None
         total = query.count()
         cards = []
         for material in query.limit(20).all():
-            card = _ai_material_payload(material)
-            card.update(stock=normalize_stock_quantity(quantities.get(material.id,0)), warehouse=warehouse.name)
+            card = _ai_material_payload(material, quantity=quantities.get(material.id, 0))
+            card.update(warehouse=warehouse.name)
             cards.append(card)
         return _ai_json_response(f'仓库「{warehouse.name}」按物料档案列出前{len(cards)}条，共{total}条；无此仓库存记录显示0，不同单位不合计。', cards,
                                   [{'label':'完整库存列表','url':url_for('stock_query',warehouse_id=warehouse.id)}])
@@ -948,7 +948,9 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             label = f'仓库「{warehouse.name}」' if warehouse else '全部启用仓库'
             _mark_live_read()
             return _ai_json_response(f'{label} {_material_title(material)} 库存金额 {_number(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))}元，按档案单价计算。')
-        subject = message
+        # 只接受与现有估价口径相同的补充说明，不接受未能核实的其他计价条件。
+        subject = re.sub(r'按(?:(?:当前|现行)(?:档案|参考)?|档案|参考)(?:单价|价格)(?:计算|估算|估值)?', '', message)
+        subject = re.sub(r'全部(?=库存金额|库存价值|资金占用)', '', subject)
         if warehouse:
             for alias in (warehouse.name, warehouse.code):
                 if alias:
@@ -960,7 +962,7 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             quantities = get_warehouse_stock_quantities(warehouse)
             materials = Material.query.filter(Material.id.in_(list(quantities))).all()
             amount = sum((Decimal(str(quantities[m.id])) * Decimal(str(m.price or 0)) for m in materials), Decimal(0))
-            return _ai_json_response(f'仓库「{warehouse.name}」库存金额 {_number(amount)}元，按该仓全部物料库存 × 档案单价计算。')
+            return _ai_json_response(f'仓库「{warehouse.name}」库存金额 {_number(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))}元，按该仓全部物料库存 × 档案单价计算。')
         response = read_answers().intent(message, {'intent':'analysis_stock_value','params':{}}, context)
         body = response.get_json()
         return _ai_json_response('全系统口径。' + body['reply'], body.get('cards'), body.get('actions'))

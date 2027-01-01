@@ -41,8 +41,11 @@ def _ai_card(title, meta='', url='', **extra):
     return card
 
 
-def _ai_material_payload(material):
-    stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material)
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+def _ai_material_payload(material, *, quantity=None):
+    stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material, stock=quantity)
+    if quantity is not None:
+        stock = quantity  # 关闭预警时也必须保留分仓结存。
     return {
         'id': material.id,
         'code': material.code or '',

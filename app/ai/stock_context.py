@@ -28,7 +28,8 @@ def _materials(text, warehouse=None):
 def _quantity(text, unit):
     units = sorted({unit, '套', '个', '件', '米', '根', '条', '箱', '包', '公斤', '千克', 'kg', '克', 'g', '吨', '台', '只', '把', '支', '片', '张', '卷', '块'} - {''}, key=len, reverse=True)
     pattern = r'(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)\s*(' + '|'.join(map(re.escape, units)) + r')'
-    if re.search(r'\d(?:至|到|或|[～~—-])\d+(?:\.\d+)?(?:' + '|'.join(map(re.escape, units)) + ')', text):
+    if re.search(r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)?\s*(?:至|到|或|还是|[～~—-])\s*\d+(?:\.\d+)?\s*(?:'
+                 + '|'.join(map(re.escape, units)) + ')', text):
         return None, '请明确一个需求数量，不能用区间端点代替。'
     text = re.sub(r'(?<![\d,.])\d{1,3}(?:,\d{3})+(?![\d,])', lambda m: m[0].replace(',', ''), text)
     if re.search(r'\d[,，]\d', text):
@@ -39,7 +40,7 @@ def _quantity(text, unit):
     if not values:
         return None, None
     if len(values) != 1:
-        return None, '请明确本次需求数量，只能对一个物料的一种数量计算缺口。'
+        return None, '请明确本次需求数量。检测到多组数量，请选择其中一组，或说明是否需要合计。'
     raw, stated_unit = values[0]
     try:
         value = Decimal(raw)
@@ -124,7 +125,8 @@ def _query_turn(text, previous=None):
         state['all_warehouses'] = True
         state['combine_two'] = True
     only_scope = warehouse and any(
-        alias and re.fullmatch(r'(?:那|那么)?' + re.escape(alias) + r'呢[?？]?', compact)
+        alias and re.fullmatch(r'(?:那|那么|换成|改成|改为)?' + re.escape(alias)
+                               + r'(?:呢|还?够(?:用|不够)?吗?)?[?？。]?', compact)
         for alias in (warehouse.name, warehouse.code))
     materials = None if only_scope else _materials(text, warehouse)
     spec = re.fullmatch(r'(?:那|只要|换成|改成|规格|是)*(\d{3,})(?:的)?(?:呢)?[？?。]?', compact)
@@ -151,7 +153,7 @@ def _query_turn(text, previous=None):
                 state.pop('supply_terms', None)
                 state.pop('required_dates', None)
         state['materials'] = materials
-    elif followup:
+    elif followup and not only_scope:
         subject = compact
         if warehouse:
             for alias in (warehouse.name, warehouse.code):
@@ -179,8 +181,9 @@ def _query_turn(text, previous=None):
         if combine_two:
             state.pop('quantity', None)
             state.pop('demand', None)
-        quantity, quantity_error = _quantity(normalize_quantities(compact.replace('两个仓', '仓')), unit)
-        if quantity is None and re.match(r'^(?:数量|需求量|改为|改成|换成)', compact) and not materials:
+        # 保留料号和数量之间的空格。把它们拼接会丢掉第一笔需求，或误把负数当作范围。
+        quantity, quantity_error = _quantity(normalize_quantities(text.replace('两个仓', '仓')), unit)
+        if quantity is None and not (materials or warehouse) and re.match(r'^(?:数量|需求量|改为|改成|换成)', compact):
             state.pop('quantity', None)
         if quantity_error:
             state.pop('quantity', None)

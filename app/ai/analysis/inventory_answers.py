@@ -228,41 +228,43 @@ def _ai_analysis_consumption_trend(keyword, days=30, warehouse=None, *, period=N
     return '\n'.join(lines)
 
 
+# AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
 def _ai_analysis_category_summary(category=None):
-    """按物料分类汇总库存：分类名、物料数、库存数量、库存金额。
-    可选参数：
-      category: 指定分类名（模糊匹配），不传则汇总所有分类
-    """
-    from sqlalchemy import func
+    """按全仓结存分单位汇总。价格不可见时按物料数排序，不能拿米和套比大小。"""
+    from decimal import Decimal, ROUND_HALF_UP
+    from ai.read_scope import _number
+    from models import Unit
+
     include_prices = _ai_report_prices_visible()
-    ranking = func.sum(Material.stock * Material.price) if include_prices else func.sum(Material.stock)
-    query = (
-        db.session.query(
-            MaterialCategory.id, MaterialCategory.name,
-            func.count(Material.id).label('material_count'),
-            func.coalesce(func.sum(Material.stock), 0).label('total_stock'),
-            func.coalesce(ranking, 0).label('rank_value'),
-        )
-        .outerjoin(Material, Material.category_id == MaterialCategory.id)
-    )
+    categories = MaterialCategory.query
     if category:
-        query = query.filter(MaterialCategory.name.like(f'%{category}%'))
-    rows = (
-        query
-        .group_by(MaterialCategory.id)
-        .order_by(func.coalesce(ranking, 0).desc(), MaterialCategory.id)
-        .limit(15)
-        .all()
-    )
-    if not rows:
+        categories = categories.filter(MaterialCategory.name.contains(category, autoescape=True))
+    totals = {c.id: dict(name=c.name, count=0, units={}, amount=Decimal(0))
+              for c in categories.order_by(MaterialCategory.id)}
+    if not totals:
         return '没有找到物料分类数据。请先在物料档案里维护分类。'
+    quantities = get_all_warehouses_stock_quantities()
+    items = (db.session.query(Material.id, Material.category_id, Material.code, Unit.name, Material.price)
+             .outerjoin(Unit, Unit.id == Material.unit_id)
+             .filter(Material.category_id.in_(list(totals))).order_by(Material.id))
+    for mid, cid, code, unit, price in items:
+        qty = Decimal(str(quantities.get(mid, 0) or 0))
+        row = totals[cid]
+        row['count'] += 1
+        label = unit or f'（{code}单位未填）'
+        row['units'][label] = row['units'].get(label, Decimal(0)) + qty
+        if include_prices:
+            row['amount'] += qty * Decimal(str(price or 0))
+    rows = sorted(totals.values(), key=lambda r: r['amount' if include_prices else 'count'], reverse=True)
     scope_text = f'（分类包含"{category}"）' if category else ''
-    lines = [f'**按物料分类汇总{scope_text}**：\n']
+    lines = [f'**按物料分类汇总{scope_text}**：全仓共 {len(rows)} 类，显示前 {min(len(rows), 15)} 类。不同单位分列。\n']
     lines.append('| 排名 | 分类 | 物料数 | 库存数量 |' + (' 库存金额 |' if include_prices else ''))
     lines.append('|------|------|--------|---------|' + ('---------|' if include_prices else ''))
-    for idx, row in enumerate(rows, 1):
-        lines.append(f'| {idx} | {(row.name or "-")[:16]} | {row.material_count} | {row.total_stock:.0f} |' +
-                     (f' ¥{row.rank_value:,.2f} |' if include_prices else ''))
+    for idx, row in enumerate(rows[:15], 1):
+        subtotal = '、'.join(f'{_number(qty)}{label}' for label, qty in row['units'].items()) or '无物料'
+        amount = row['amount'].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        lines.append(f'| {idx} | {row["name"]} | {row["count"]} | {subtotal} |' +
+                     (f' ¥{amount:,.2f} |' if include_prices else ''))
     return '\n'.join(lines)
 
 

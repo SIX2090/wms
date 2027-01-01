@@ -178,10 +178,12 @@ def _ai_stock_shortage_help_response(message):
             '5. 采购到货后从采购订单下推入库，再安排领料。'
         )
     else:
+        # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
+        negative_count = negative_query.count()
         alert_status = (
-            f'当前系统发现负库存 {len(negatives)} 项、低库存 {len(lows)} 项。'
+            f'当前系统发现负库存 {negative_count} 项、低库存 {low_query.count()} 项。'
             if inventory_alert_enabled()
-            else f'当前系统发现负库存 {len(negatives)} 项；库存预警未启用，低库存按最低库存规则暂不统计。'
+            else f'当前系统发现负库存 {negative_count} 项；库存预警未启用，低库存按最低库存规则暂不统计。'
         )
         reply = (
             f'{alert_status}库存不足不要直接强行出库，建议按顺序处理：'

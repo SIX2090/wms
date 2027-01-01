@@ -77,7 +77,8 @@ def normalize_quantities(text):
 _ASK = '请核对数量和单位，逐项说明各批次、增减条件或包装换算关系。条件不完整或相互矛盾，暂不计算。'
 _QTY = r'\d{1,9}(?:\.\d{1,4})?'
 _LENGTH_TERM = re.compile(
-    r'(?:先|再|又|另)?(?:做|生产)(?P<count>\d{1,9})件'
+    rf'每件(?:产品)?(?:需要|要|需|用)?(?P<per>{_QTY})米(?:材料)?'
+    r'|(?:先|再|又|另)?(?:做|生产)(?P<count>\d{1,9})件'
     r'|(?:另加|另留|再加|增加|加)?(?P<loss>\d{1,3}(?:\.\d{1,2})?)%损耗'
     rf'|(?:再加|另加|另留|另备|再备|另外准备|备用)(?P<reserve>{_QTY})米(?:备用)?'
     rf'|(?:已有|现有|手头有|(?:目前)?库存还?有)(?P<available>{_QTY})米'
@@ -86,19 +87,20 @@ _LENGTH_TERM = re.compile(
 
 def _length_reply(text):
     match = re.fullmatch(
-        rf'每件(?:产品)?(?:需要|要|需|用)?({_QTY})米(?:材料)?(.+?)(共需|总共需要|需要采购|需要|还要买|还需买|还需采购|还要采购|要买)?多少米?', text)
+        r'(.+?)(?:请?计算|算一下)?(?:一共|总共)?(共需|需要采购|需要|还要买|还需买|还需采购|还要采购|要买|需|要)?多少米?', text)
     if not match:
         return _ASK
-    per = Decimal(match[1])
-    terms = match[2]
+    terms = match[1]
     count = reserve = 0
-    loss = available = None
+    per = loss = available = None
     while terms:
         term = _LENGTH_TERM.match(terms)
         if not term:
             return _ASK
         value = Decimal(term[term.lastgroup])
-        if term.lastgroup == 'count':
+        if term.lastgroup == 'per' and per is None:
+            per = value
+        elif term.lastgroup == 'count':
             count += value
         elif term.lastgroup == 'reserve':
             reserve += value
@@ -109,7 +111,7 @@ def _length_reply(text):
         else:
             return _ASK
         terms = terms[term.end():]
-    if not per or not count or (re.search('买|采购', match[3] or '') and available is None):
+    if not per or not count or (re.search('买|采购', match[2] or '') and available is None):
         return _ASK
     base = per * count
     waste = base * (loss or Decimal(0)) / 100
@@ -158,7 +160,7 @@ def arithmetic_reply(message):
     # 分隔符隔开的两个数字不能合成一个数。
     text = re.sub(r'(?<=\d)[，、,；;\s]+(?=\d)', '|', text)
     text = re.sub(r'[，、,；;\s]', '', text).strip('？?。')
-    text = re.sub(r'^(?:只算题[:：]?|请问|帮我计算|请计算)', '', text)
+    text = re.sub(r'^(?:只算题|请问|(?:请)?(?:帮我?)?(?:计算|算一下|算算))[:：]?', '', text)
     if '每件' in text and '米' in text:
         return _length_reply(text)
     if '每箱' in text and re.match(r'^(?:共|有)?[\d.]+箱', text):
@@ -172,7 +174,8 @@ def arithmetic_reply(message):
     if '每箱' in text and '发' in text and '剩' in text:
         return _package_reply(text)
     if '账面' in text and '实盘' in text:
-        count = re.fullmatch(rf'账面({_QTY})(套|个|件|米)实盘({_QTY})\2(?:怎么处理|如何处理|差异多少|差异是多少)', text)
+        count = re.fullmatch(rf'账面({_QTY})(套|个|件|米)实盘({_QTY})\2'
+                             r'(?:(?:(?:这个|该)?差异)?(?:应该|应|要)?(?:怎么|如何)处理|差异是?多少)', text)
         if not count:
             return _ASK
         difference = Decimal(count[3]) - Decimal(count[1])
@@ -182,7 +185,7 @@ def arithmetic_reply(message):
     if '订' in text and '已到' in text and re.search('净收|还欠', text):
         receipt = re.fullmatch(
             rf'(?:[A-Za-z][A-Za-z0-9_.-]*)?订购?({_QTY})(套|个|件|米)已到({_QTY})\2其中({_QTY})\2退(?:回)?(?:供应商)?'
-            r'(?:净收到?多少)?(?:还欠多少)?', text)
+            r'(?:净收到?(?:多少)?(?:与|和)?还欠(?:各|分别)?多少|净收到?多少|还欠多少)', text)
         if not receipt or Decimal(receipt[4]) > Decimal(receipt[3]):
             return _ASK
         net = Decimal(receipt[3]) - Decimal(receipt[4])

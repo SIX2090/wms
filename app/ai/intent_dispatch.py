@@ -124,9 +124,13 @@ def _bind_intent_dispatch(*, _ai_capability_allowed, _ai_intent_material_params,
             negative_query = Material.query.options(joinedload(Material.unit)).filter(Material.stock < 0)
             lows = low_query.order_by(Material.stock.asc()).limit(8).all() if inventory_alert_enabled() else []
             negatives = negative_query.order_by(Material.stock.asc()).limit(8).all()
-            cards = [_ai_material_payload(item) for item in negatives + lows]
+            low_count = low_query.count() if inventory_alert_enabled() else 0
+            negative_count = negative_query.count()
+            preview = {item.id: item for item in negatives + lows}
+            cards = [_ai_material_payload(item) for item in preview.values()]
+            low_text = f'低库存 {low_count} 项' if inventory_alert_enabled() else '库存预警未启用'
             return _ai_json_response(
-                f'发现负库存 {len(negatives)} 项，低库存 {len(lows)} 项。下面显示前 {len(cards)} 项。',
+                f'全仓发现负库存 {negative_count} 项，{low_text}。下面显示前 {len(cards)} 项。',
                 cards,
                 [{'label': '查看库存预警', 'url': url_for('material_list', stock_filter='low')}],
             )

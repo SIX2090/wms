@@ -13,7 +13,7 @@ from db import db
 from models import Material
 from services.stock_primitives import get_warehouse_stock_quantities
 from services.warehouse_identity import resolve_warehouse_text
-from utils import normalize_stock_quantity
+
 
 
 def _material_intent(message, intent, params, keyword, context):
@@ -77,8 +77,7 @@ def _material_intent(message, intent, params, keyword, context):
         cards = []
         # 汇总覆盖全量；明细预览最多 50 行，其余到同仓库存查询。
         for m in materials[:50]:
-            payload = _ai_material_payload(m)
-            payload['stock'] = normalize_stock_quantity(stock_map.get(m.id, 0))
+            payload = _ai_material_payload(m, quantity=stock_map.get(m.id, 0))
             payload['warehouse'] = warehouse_obj.name
             payload['title'] = f'{m.code} {m.name} {m.spec or ""}'
             payload['url'] = url_for('stock_query', search=m.code, warehouse_id=warehouse_obj.id)
