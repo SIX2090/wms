@@ -3,7 +3,8 @@
 // HTTP request so the extension worker fetches one-time links exactly once.
 (() => {
     'use strict';
-    const orderPage = 'https://bfe-epc-web-v.huolala.cn/#/order-center/order-list';
+    const isOrderListUrl = raw => typeof raw === 'string' &&
+        /^https:\/\/bfe-epc-web-v\.huolala\.cn\/(?:\?[^#]*)?#\/order-center\/order-list(?:\?[^#]*)?$/.test(raw);
     const official = /^https:\/\/oimg\.huolala\.cn\/excel\/\d{8}\/[\w-]+\.xlsx(?:\?[^#]*)?$/;
     let armed = false, original = null;
     function disarm() {
@@ -21,7 +22,7 @@
         return original ? original.call(this, url, ...rest) : null;
     }
     window.addEventListener('wms-hll-dl-start', () => {
-        if (armed || location.href !== orderPage) return;
+        if (armed || !isOrderListUrl(location.href)) return;
         armed = true;
         original = window.open;
         window.open = wrapped;

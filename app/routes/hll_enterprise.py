@@ -18,6 +18,10 @@ from core.audit import log_operation
 from core.settings import _shipment_freight_enabled
 from db import db
 from models import HllImport, HllWaybill as Bill, SalesShipment
+from services.hll_auto_schedule import (
+    has_unresolved_unknown, load_auto_state, resolve_covered_unknown_batches, save_auto_state,
+    _pickup_matches, _forget_saved,
+)
 from services.hll_import import (
     ACTIVE, KNOWN, LIMIT, HIDDEN, _apply_review, _history_records, _plan, _review, _scope, parse_hll_export,
 )
@@ -54,7 +58,7 @@ class _Upload(BaseModel):
     kept: str = Field('', max_length=210000)
     profile: str = Field('', max_length=64)
     expected: str = Field('', max_length=220000)
-    completed: str | None = Field(None, min_length=1, max_length=350000)
+    completed: str | None = Field(None, max_length=350000)
     start: date | None = None
     end: date | None = None
 
@@ -68,11 +72,16 @@ class _Event(BaseModel):
     end: date | None = None
 
 
+class _ResolveBatch(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    reason: str = Field(min_length=4, max_length=200)
+
+
 def _profile():
     return hmac.digest(current_app.secret_key.encode(), f'shipment:{current_user.id}'.encode(), 'sha256').hex()
 
 
-def _prepare(rows, scope, content, form, price):
+def _prepare(rows, scope, content, form, price, *, classify=False, portal_orders=None):
     numbers = sorted({r['waybill'] for r in rows})
     existing = {}
     for i in range(0, len(numbers), 400):
@@ -92,12 +101,24 @@ def _prepare(rows, scope, content, form, price):
             raise ValueError('浏览器同步只允许核对实付和新增无冲突订单')
         # Validate the entire export above before excluding any rows.
         source = '浏览器同步'
-        rows = [r for r in rows if r['status'] == '已完成']
-        if not rows or any(r['paid'] is None or r['paid'] < 0 for r in rows):
-            raise ValueError('已完成订单没有可核对的实付金额')
-        paid = sorted(f"{r['waybill']}:{int(r['paid'] * 100)}" for r in rows)
-        if paid != sorted(form.completed.split(',')):
+        if portal_orders:
+            if set(portal_orders.keys()) != set(numbers):
+                raise ValueError('官网与文件的订单集合不一致，请核对')
+            for r in rows:
+                exp_status, _exp_cents, exp_pickup = portal_orders[r['waybill']]
+                if r['status'] != exp_status or not _pickup_matches(r['pickup'], exp_pickup):
+                    raise ValueError('官网与文件的订单状态或用车时间不一致，请核对')
+        completed_rows = [r for r in rows if r['status'] == '已完成']
+        if form.completed:
+            if not completed_rows or any(r['paid'] is None or r['paid'] < 0 for r in completed_rows):
+                raise ValueError('已完成订单没有可核对的实付金额')
+            paid = sorted(f"{r['waybill']}:{int(r['paid'] * 100)}" for r in completed_rows)
+            if paid != sorted(form.completed.split(',')):
+                raise ValueError('官网与文件的已完成单号或实付不一致，请核对')
+        elif completed_rows:
             raise ValueError('官网与文件的已完成单号或实付不一致，请核对')
+        # 分类模式同时保留已存在旧单的状态变化（如已完成->已取消），仅对未保存单过滤非已完成行
+        rows = [r for r in rows if r['status'] == '已完成' or (classify and r['waybill'] in existing)]
     digest = hashlib.sha256(content).hexdigest()
     version = [(k, _hll_version(existing[k]), existing[k].details.get('_hll_review'),
                 existing[k].details.get('_hll_price_review')) for k in numbers if k in existing]
@@ -108,9 +129,10 @@ def _prepare(rows, scope, content, form, price):
     plan = list(_plan(rows, existing))
     entries = _review(plan, price)
     if browser:
-        if any(d['kind'] not in ('added', 'skipped') or d['can_keep'] or d['restricted'] for d in entries):
+        if not classify and any(d['kind'] not in ('added', 'skipped') or d['can_keep'] or d['restricted'] for d in entries):
             raise ValueError('已有订单有差异，请单独核对。本次未导入，不要重新导出')
-        stats.update(excluded=len(numbers)-len(rows), paid_cents=sum(int(r['paid'] * 100) for r in rows))
+        stats.update(excluded=len(numbers)-len(rows),
+                     paid_cents=sum(int(r['paid'] * 100) for r in rows if r['status'] == '已完成' and r['paid'] is not None))
     for (kind, _, _, count), entry in zip(plan, entries, strict=True):
         if kind == 'conflict':
             stats['review'] += count
@@ -122,8 +144,44 @@ def _prepare(rows, scope, content, form, price):
     return plan, stats, signature, entries, source
 
 
-def _save(plan, entries, stats, source, scope, form, price, started, batch=None):
-    selected = set(form.selected.split(',')) if form.selected else set()
+def _safe_auto_selected(plan, entries, scope):
+    """HLL-06：筛选允许自动推进更新的安全订单（未完成->已完成，且无已有金额/收货/车牌/关联冲突）。"""
+    progressable = {'待接单', '已接单', '运输中', '待确认回单'}
+    guarded_fields = {'收货人信息', '收货单位', '收货地址', '收货电话', '车牌号', '企业ID', '用车时间', '起点'}
+    candidates = []
+    for (kind, old, item, _), entry in zip(plan, entries, strict=True):
+        if (kind == 'review' and entry['selectable'] and not entry['restricted']
+                and old is not None and old.status in progressable and item['status'] == '已完成'
+                and (old.paid is None or old.paid == item['paid'])
+                and not old.details.get('_hll_review') and not old.details.get('_hll_price_review')
+                and not any(c['field'] in guarded_fields for c in entry['changes'])):
+            candidates.append((item['waybill'], item))
+    if not candidates:
+        return set()
+    nums = [n for n, _ in candidates]
+    linked = {}
+    for s in _hll_shipments().filter(_hll_number().in_(nums)).all():
+        linked.setdefault(s.waybill.strip().upper(), []).append(s)
+    selected = set()
+    for num, item in candidates:
+        trips = linked.get(num, [])
+        if any(t.hll_scope != scope or (t.freight is not None and t.freight != item['paid']) for t in trips):
+            continue
+        selected.add(num)
+    return selected
+
+
+def _active_batch(scope):
+    state = current_app.extensions.get('hll_relay') or {}
+    if state.get('scope') == scope:
+        return (state.get('task') or {}).get('batch')
+    return None
+
+
+def _save(plan, entries, stats, source, scope, form, price, started, batch=None, *,
+          auto_selected=None, imported_ids=None):
+    selected = set(auto_selected) if auto_selected is not None else (
+        set(form.selected.split(',')) if form.selected else set())
     kept = set(form.kept.split(',')) if form.kept else set()
     if form.confirm_changes == '1':
         if not price:
@@ -137,11 +195,21 @@ def _save(plan, entries, stats, source, scope, form, price, started, batch=None)
         db.session.add(batch)
         db.session.flush()
     _apply_review(plan, entries, stats, selected, price, batch, now, kept=kept)
+    db.session.flush()
     stats['ms'] = int((monotonic()-started)*1000)
     outcome = '同步成功'
     if stats['review']:
         outcome = '部分完成' if stats['added'] or stats['updated'] or stats.get('partial') else '待核对'
     batch.stats = dict(batch.stats, ms=stats['ms'], outcome=outcome)
+    if outcome in ('同步成功', '部分完成'):
+        _forget_saved(scope, {row['waybill'] for kind, _, row, _ in plan
+                              if row['status'] == '已完成' and (kind in ('added', 'skipped')
+                                                            or row['waybill'] in selected)})
+        resolve_covered_unknown_batches(
+            scope, stats.get('start', ''), stats.get('end', ''),
+            actor_name=current_user.username, reason=f'已被批次 #{batch.id}（{source}）完整核对覆盖',
+            by_batch_id=batch.id, imported_ids=imported_ids, active_id=_active_batch(scope),
+        )
     db.session.commit()
     return dict(stats, outcome=outcome, batch=batch.id)
 
@@ -534,6 +602,13 @@ def register_hll_routes(app):
                 or not _shipment_freight_enabled() or external_operations_paused()):
             abort(403)
 
+        def _mark_batch_rejected(batch_id, outcome, reason):
+            db.session.rollback()
+            item = HllImport.query.filter_by(id=batch_id, scope=scope, source='浏览器同步').first()
+            if item and item.stats.get('outcome') == '结果未知':
+                item.stats = dict(item.stats, outcome=outcome, error=reason, errors=1)
+                db.session.commit()
+
         def _finish(job):
             db.session.execute(db.update(HllImport).where(db.false()).values(scope=scope))
             batch = HllImport.query.filter_by(id=job['batch'], scope=scope, operator_id=current_user.id,
@@ -543,9 +618,33 @@ def register_hll_routes(app):
                 abort(409)
             checked = _Upload(profile=form.profile, start=job['start'], end=job['end'],
                               expected=job['expected'], completed=job['completed'])
-            rows = parse_hll_export(job['content'], scope)
-            plan, stats, _, entries, source = _prepare(rows, scope, job['content'], checked, True)
-            return _save(plan, entries, stats, source, scope, checked, True, job['started'], batch)
+            try:
+                rows = parse_hll_export(job['content'], scope)
+                all_ids = {r['waybill'] for r in rows}
+                plan, stats, _, entries, source = _prepare(
+                    rows, scope, job['content'], checked, True,
+                    classify=True, portal_orders=job.get('orders') or None,
+                )
+            except ValueError as exc:
+                _mark_batch_rejected(job['batch'], '同步失败', str(exc))
+                raise
+            auto_sel = _safe_auto_selected(plan, entries, scope)
+            if stats['added'] == 0 and not auto_sel and stats['review'] > 0:
+                _mark_batch_rejected(job['batch'], '待核对', '已有订单有差异，请单独核对。本次未导入，不要重新导出')
+                raise ValueError('已有订单有差异，请单独核对。本次未导入，不要重新导出')
+            try:
+                return _save(plan, entries, stats, source, scope, checked, True, job['started'], batch,
+                             auto_selected=auto_sel, imported_ids=all_ids)
+            except ValueError:
+                _mark_batch_rejected(job['batch'], '同步失败', '入库校验失败，已回滚，请核对原导出文件')
+                raise
+            except SQLAlchemyError:
+                # 不把 SQL、参数和异常正文写入业务记录。
+                _mark_batch_rejected(job['batch'], '同步失败', '入库发生异常，请核对原导出文件，勿重复导出')
+                raise
+            except Exception:
+                _mark_batch_rejected(job['batch'], '同步失败', '入库发生异常，请核对原导出文件，勿重复导出')
+                abort(503, description='入库发生异常，请核对原导出文件，勿重复导出')
 
         try:
             return jsonify(status='success', data=relay_step(form, _finish))
@@ -613,6 +712,51 @@ def register_hll_routes(app):
         flash(f'已删除同步批次 #{form.batch_id} 和核对明细，已保存运单及送货单关联均已保留。', 'success')
         return redirect(url_for('hll_history', page=page))
 
+    @app.route('/sales/shipments/hll/history/<int:batch_id>/resolve', methods=['POST'])
+    @login_required
+    @require_role('admin')
+    def hll_resolve_batch(batch_id):
+        from pydantic import ValidationError
+        if current_user.role != 'admin':
+            abort(403)
+        scope = _scope()
+        if not scope:
+            return jsonify(status='error', msg='尚未配置货拉拉企业 ID'), 400
+        try:
+            form = _ResolveBatch.model_validate(request.get_json(silent=True))
+        except ValidationError:
+            return jsonify(status='error', msg='请填写至少 4 字的核对解除说明'), 400
+        reason = form.reason.strip()
+        if len(reason) < 4:
+            return jsonify(status='error', msg='请填写至少 4 字的核对解除说明'), 400
+        db.session.execute(db.update(HllImport).where(db.false()).values(scope=scope))
+        batch = HllImport.query.filter_by(id=batch_id, scope=scope).first()
+        if _active_batch(scope) == batch_id:
+            return jsonify(status='error', msg='批次尚在同步，不能提前解除'), 409
+        if (not batch or batch.source != '浏览器同步' or batch.stats.get('deleted')
+                or batch.stats.get('outcome') not in ('结果未知', '待核对', '同步失败')):
+            return jsonify(status='error', msg='仅可解除本企业待核对的浏览器同步批次'), 409
+        updated = dict(batch.stats or {})
+        updated['original_outcome'] = updated.get('outcome')
+        updated['outcome'] = '已核对解除'
+        updated['resolved_by'] = current_user.username
+        updated['resolved_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        updated['resolved_reason'] = reason
+        batch.stats = updated
+        log_operation('核对解除货拉拉异常批次', f'批次 #{batch.id}（{updated.get("start")} 至 {updated.get("end")}）：{reason}',
+                      'hll_import', commit=False)
+        db.session.flush()
+        if not has_unresolved_unknown(scope, '0000-01-01', '9999-12-31'):
+            rec = load_auto_state(scope)
+            if rec.get('auto_state') == 'needs_review':
+                rec['auto_state'] = 'idle'
+                rec['review_kind'] = ''
+                rec['last_error'] = ''
+                save_auto_state(scope, rec)
+                return jsonify(status='success', data=dict(batch=batch.id, outcome='已核对解除'))
+        db.session.commit()
+        return jsonify(status='success', data=dict(batch=batch.id, outcome='已核对解除'))
+
     @app.route('/sales/shipments/hll/event', methods=['POST'])
     @login_required
     @require_role('warehouse', 'sales')
@@ -670,7 +814,8 @@ def register_hll_routes(app):
                     differences=entries, scope=scope, company=rows[0]['details']['企业名称']))
             if signer.loads(form.token, max_age=900) != signature:
                 raise BadSignature('stale')
-            result = _save(plan, entries, stats, source, scope, form, price, started)
+            result = _save(plan, entries, stats, source, scope, form, price, started,
+                           imported_ids={r['waybill'] for r in rows})
             return jsonify(status='success', data=result)
         except BadSignature:
             db.session.rollback()

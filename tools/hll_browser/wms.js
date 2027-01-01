@@ -109,11 +109,13 @@
                         if (msg.step === 'compare' || msg.step === 'create') {
                             const compare = msg.step === 'compare';
                             const fields = {job, expected:msg.expected, completed:msg.completed};
+                            if (msg.orders) fields.orders = msg.orders;
                             if (!compare) fields.prior = msg.prior;
                             const info = await permission(compare ? 'compare' : 'authorize', fields);
                             if (info.state !== (compare ? 'missing' : 'export')) {
                                 close();
                                 hint.textContent = info.state === 'current' ? '已完成订单的单号和实付一致，未重复导出。' :
+                                    info.state === 'empty' ? '没有需要同步的已完成订单。' :
                                     '已有导出记录或订单有差异，请核对，未导出。';
                                 return;
                             }

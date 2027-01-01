@@ -1,9 +1,30 @@
 'use strict';
 const site = 'https://bfe-epc-web-v.huolala.cn';
 const orders = site + '/#/order-center/order-list';
+const isOrderListUrl = raw => typeof raw === 'string' &&
+    /^https:\/\/bfe-epc-web-v\.huolala\.cn\/(?:\?[^#]*)?#\/order-center\/order-list(?:\?[^#]*)?$/.test(raw);
+const isPortalOriginUrl = raw => typeof raw === 'string' &&
+    /^https:\/\/bfe-epc-web-v\.huolala\.cn(?:\/|$)/.test(raw);
 const officialExcel = /^https:\/\/oimg\.huolala\.cn\/excel\/\d{8}\/[\w-]+\.xlsx(?:\?[^#]*)?$/;
 const lost = '未能确认同步结果，请先核对官网导出记录和 WMS 同步记录，勿重复导出。';
+const downloadLost = '下载官方文件失败（请确认专用浏览器直连未走系统代理），请核对官网导出记录和 WMS 同步记录，勿重复导出。';
 let job = null;
+// 仅追踪扩展创建的登录待恢复标签，绝不关闭或覆盖用户自行打开的标签。
+let loginTabId = null;
+
+// 标签 ID 不变时用户也可能已经换页。读不到当前地址时保留标签，绝不接管。
+async function stillOrders(id) {
+    try {
+        const tab = await chrome.tabs.get(id);
+        return isOrderListUrl(tab.pendingUrl || tab.url);
+    } catch {
+        return false;
+    }
+}
+
+async function releaseOrders(id) {
+    if (await stillOrders(id)) await chrome.tabs.remove(id).catch(() => {});
+}
 
 // Observe only the official Excel request during this task's explicit download.
 // Never request headers, browser credentials, local download history or filesystem access.
@@ -40,7 +61,7 @@ function capture(j, url) {
         j.file = file;
         j.phase = 'verify';
         j.portal.postMessage({type:'verify'});
-    }).catch(() => j.end(lost));
+    }).catch(() => j.end(downloadLost));
 }
 
 function arm(j) {
@@ -122,16 +143,26 @@ function connect(wms) {
         wms.postMessage({type:'end', message:'另一个页面正在同步，请先处理原任务。'});
         return;
     }
-    const j = job = {phase:'new', abort:new AbortController(), wms};
+    const j = job = {phase:'new', abort:new AbortController(), wms, ownedTab:false};
     const timeout = setTimeout(() => j.end(lost), 600000);
     j.end = (message, empty = false, reason = 'query') => {
         if (job !== j) return;
         job = null;
         clearTimeout(timeout);
         clearInterval(j.poll);
+        if (j.onTabUpdated) chrome.tabs.onUpdated?.removeListener(j.onTabUpdated);
         j.cleanup?.();
         j.abort.abort();
         j.portal?.disconnect();
+        const tabToHandle = j.ownedTab ? j.tab : null;
+        if (tabToHandle !== null && tabToHandle !== undefined) {
+            if (reason === 'login') {
+                loginTabId = tabToHandle;
+            } else {
+                if (loginTabId === tabToHandle) loginTabId = null;
+                void releaseOrders(tabToHandle);
+            }
+        }
         if (message) {
             try { wms.postMessage({type:'end', message, empty, reason}); } catch { /* original page closed */ }
         }
@@ -146,16 +177,45 @@ function connect(wms) {
                     start > end) return j.end('请检查企业和日期。');
                 j.range = {scope,start,end,relay:msg.relay === true};
                 j.phase = 'login';
-                const tab = await chrome.tabs.create({url:orders, active:true});
+                let tab = null;
+                const previous = loginTabId;
+                loginTabId = null;
+                if (previous !== null && await stillOrders(previous)) {
+                    if (job !== j) return;
+                    try {
+                        tab = await chrome.tabs.update(previous, {active:true});
+                    } catch { /* 已由用户关闭，重新创建 */ }
+                }
                 if (job !== j) return;
+                if (!tab) {
+                    tab = await chrome.tabs.create({url:orders, active:true});
+                    if (job !== j) return releaseOrders(tab.id);
+                }
                 j.tab = tab.id;
-                j.poll = setInterval(() => {
+                j.ownedTab = true;
+                const probeReady = () => {
                     if (job !== j || j.phase !== 'login') return;
-                    chrome.tabs.sendMessage(j.tab, {type:'ready'}, {frameId:0}).then(reply => {
-                        if (job === j && j.phase === 'login' && reply?.login)
+                    chrome.tabs.sendMessage(j.tab, {type:'ready'}, {frameId:0}).then(async reply => {
+                        if (job !== j || j.phase !== 'login') return;
+                        if (reply?.login) {
                             j.end('请管理员在服务器完成货拉拉登录。', false, 'login');
+                        } else if (reply?.route === 'other' && !j.routedBack) {
+                            try {
+                                const cur = await chrome.tabs.get(j.tab);
+                                if (job === j && j.phase === 'login' && isPortalOriginUrl(cur.pendingUrl || cur.url)) {
+                                    j.routedBack = true;
+                                    await chrome.tabs.update(j.tab, {url:orders});
+                                }
+                            } catch { /* 标签不可用时忽略，等待自然结束 */ }
+                        }
                     }).catch(() => {});
-                }, 1200);
+                };
+                j.onTabUpdated = (tabId, info) => {
+                    if (job !== j || j.phase !== 'login' || tabId !== j.tab) return;
+                    if (info.status === 'complete' || isPortalOriginUrl(info.url)) probeReady();
+                };
+                chrome.tabs.onUpdated?.addListener(j.onTabUpdated);
+                j.poll = setInterval(probeReady, 1200);
                 return;
             }
             if (msg.type !== 'ok' || j.phase !== 'check-' + msg.step) return j.end(lost);
@@ -173,8 +233,12 @@ function connect(wms) {
 function attach(port) {
     const j = job, s = port.sender;
     if (!j || j.phase !== 'login' || s.tab?.id !== j.tab || s.frameId !== 0 ||
-        s.url !== orders || s.origin !== site || !s.documentId) return port.disconnect();
+        !isOrderListUrl(s.url) || s.origin !== site || !s.documentId) return port.disconnect();
     clearInterval(j.poll);
+    if (j.onTabUpdated) {
+        chrome.tabs.onUpdated?.removeListener(j.onTabUpdated);
+        j.onTabUpdated = null;
+    }
     j.document = s.documentId;
     j.portal = port;
     j.phase = 'read';
@@ -192,7 +256,7 @@ function attach(port) {
                 }
                 j.phase = 'check-' + next;
                 j.wms.postMessage({type:'check', step:next, expected:msg.expected,
-                    completed:msg.completed, prior:msg.prior});
+                    completed:msg.completed, prior:msg.prior, orders:msg.orders});
             } else if (j.phase === 'returning' && msg.type === 'final') {
                 j.wms.postMessage({type:'file', expected:j.expected, completed:j.completed, file:j.file});
                 j.end();
@@ -207,4 +271,7 @@ chrome.runtime.onConnect.addListener(port => {
     else if (port.name === 'portal') attach(port);
     else port.disconnect();
 });
-chrome.tabs.onRemoved.addListener(id => { if (job?.tab === id) job.end(lost); });
+chrome.tabs.onRemoved.addListener(id => {
+    if (loginTabId === id) loginTabId = null;
+    if (job?.tab === id) job.end(lost);
+});

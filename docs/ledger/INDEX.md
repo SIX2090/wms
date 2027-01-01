@@ -1674,6 +1674,7 @@
 | BUG-2027-01-01-002 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-003 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-004 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-005 | bugs | entries-2027-01.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |
