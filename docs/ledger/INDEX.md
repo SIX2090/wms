@@ -1673,6 +1673,8 @@
 | BUG-2027-01-01-001 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-002 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-003 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-004 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-005 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-890 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-891 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-892 | bugs | entries-2027-01.md |

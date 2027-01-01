@@ -19,7 +19,9 @@
 {% for key in ('search', 'category_id', 'stock_filter') if filters[key] %}
 {% set _ = print_params.update({key: filters[key]}) %}
 {% endfor %}
+<div id="stockQueryActions">
 {{ report_toolbar('stock', export_url='/report/stock/print', warehouse=filters.warehouse_id, download_href='/report/stock/print?' ~ (print_params|urlencode), blocked=all_warehouses_mode) }}
+</div>
 <script>
 (function () {
     var select = document.getElementById('stockTemplateSelect');
@@ -41,8 +43,8 @@
             <input type="hidden" name="embedded" value="1">
             {% endif %}
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-1">仓库 <span class="text-danger">*</span></label>
-                <select name="warehouse_id" class="form-select form-select-sm" required>
+                <label for="stockQueryWarehouse" class="form-label small text-muted mb-1">仓库 <span class="text-danger">*</span></label>
+                <select name="warehouse_id" class="form-select form-select-sm" required id="stockQueryWarehouse" data-applied="{{ filters.warehouse_id if filters.warehouse_id is not none else '' }}">
                     <option value="">请选择仓库</option>
                     <option value="0" {% if filters.warehouse_id == 0 %}selected{% endif %}>全部仓库（逐仓汇总）</option>
                     {% for w in warehouses %}
@@ -84,6 +86,8 @@
     </div>
 </div>
 
+<p id="stockWarehouseHint" class="alert alert-info" role="status" hidden>仓库已更改，请点击“筛选”查询所选仓库的库存。</p>
+<div id="stockQueryResults">
 {% include "_warehouse_txn_notice.html" %}
 
 <div class="card">
@@ -173,9 +177,25 @@
         {% endif %}
     </div>
 </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
 {{ super() }}
+<script>
+(function bindStockWarehouse() {
+    const warehouse = document.getElementById('stockQueryWarehouse');
+    function syncWarehouse() {
+        const changed = warehouse.value !== warehouse.dataset.applied;
+        document.getElementById('stockQueryResults').hidden = changed;
+        document.getElementById('stockQueryActions').hidden = changed;
+        document.getElementById('stockWarehouseHint').hidden = !changed;
+    }
+    warehouse.addEventListener('input', syncWarehouse);
+    warehouse.addEventListener('change', syncWarehouse);
+    window.addEventListener('pageshow', syncWarehouse);
+    syncWarehouse();
+})();
+</script>
 <script src="{{ url_for('static', filename='js/report-workbench.js') }}?v={{ static_asset_version('js/report-workbench.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endblock %}

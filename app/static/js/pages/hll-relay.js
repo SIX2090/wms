@@ -34,6 +34,12 @@
     const connection = el('hllConnection'), detail = el('hllConnectionDetail');
     const labels = {online:'同步服务器已连接', offline:'同步服务器离线，请联系管理员检查接单页',
         busy:'正在同步，请稍候', reconnecting:'接单心跳中断，等待重新连接'};
+    const portalLabels = {logged_in:'已登录', expired:'登录已失效', unverified:'待核验'};
+    const companyLabels = {verified:'核验一致', mismatch:'企业不符', unverified:'待核验'};
+    const autoLabels = {idle:'已启用', running:'正在自动同步', done:'今日已完成', empty:'昨日无已完成订单',
+        current:'昨日无需更新', waiting_login:'等待重新登录恢复', retry_wait:'失败待重试',
+        needs_review:'存在待核对批次已暂停', disabled:'未启用'};
+    const stageLabels = {done:'已同步', empty:'无已完成订单', current:'已核对无需更新'};
     let running = false, revision = 0, timer;
     button.disabled = true;
     connection.hidden = detail.hidden = false;
@@ -46,16 +52,40 @@
             const data = await post('inspect');
             if (turn !== revision) return;
             const busy = data.state === 'busy';
+            const loginExpired = data.portal_login === 'expired';
+            const companyBad = data.company_state === 'mismatch';
             button.disabled = data.state !== 'online';
             button.dataset.syncing = busy ? '1' : '0';
-            connection.textContent = (labels[data.state] || '接单状态未知') +
-                (busy ? ' · ' + data.start + ' 至 ' + data.end + ' · ' + (messages[data.phase] || '处理中') : '');
-            connection.className = 'small mt-2 fw-semibold ' +
-                (busy ? 'text-warning' : button.disabled ? 'text-danger' : 'text-success');
-            detail.textContent = '最近连接 ' + (data.last_seen || '—') +
-                ' · 最近同步成功 ' + (data.last_success || '—') +
-                ' · 最近结果 ' + (messages[data.last_result] || data.last_result || '—') +
-                (data.auto_sync ? ' · 每日 00:00 自动核查同步前一天' : '');
+            if (loginExpired && !busy) {
+                connection.textContent = '货拉拉官网登录已失效，请在服务器完成登录。恢复登录后将继续未完成的同步任务。';
+                connection.className = 'small mt-2 fw-semibold text-danger';
+            } else if (companyBad && !busy) {
+                connection.textContent = '货拉拉官网企业身份核验不一致，请在服务器核对登录账号。';
+                connection.className = 'small mt-2 fw-semibold text-danger';
+            } else {
+                connection.textContent = (labels[data.state] || '接单状态未知') +
+                    (busy ? ' · ' + data.start + ' 至 ' + data.end + ' · ' + (messages[data.phase] || '处理中') : '');
+                connection.className = 'small mt-2 fw-semibold ' +
+                    (busy ? 'text-warning' : button.disabled ? 'text-danger' : 'text-success');
+            }
+            const retryPart = data.retry_count > 0 ? ' · 重试 ' + data.retry_count + '/' + (data.max_retries || 6) : '';
+            const dailyPart = data.daily_state ? '昨日核查（' + (data.daily_day || '前一天') + '）：' + (stageLabels[data.daily_state] || data.daily_state) : '';
+            const backfillPart = data.backfill_state ? '7天回查：' + (stageLabels[data.backfill_state] || data.backfill_state) : '';
+            const parts = [
+                '同步服务器：' + (data.state === 'online' || busy ? '在线' : data.state === 'reconnecting' ? '重连中' : '离线'),
+                '浏览器扩展：' + (data.extension_state === 'normal' || data.state === 'online' || busy ? '运行正常' : '未连接'),
+                '货拉拉官网：' + (portalLabels[data.portal_login] || '待核验') + (data.portal_checked_at ? '（上次核验 ' + data.portal_checked_at + '）' : ''),
+                '企业身份：' + (companyLabels[data.company_state] || '待核验'),
+                '自动同步：' + (autoLabels[data.auto_sync_state] || (data.auto_sync ? '已启用' : '未启用')) +
+                    retryPart + (data.next_run ? '（下次 ' + data.next_run + '）' : ''),
+                ...(dailyPart ? [dailyPart] : []),
+                ...(backfillPart ? [backfillPart] : []),
+                '最近连接 ' + (data.last_seen || '—'),
+                '最近成功 ' + (data.last_success || '—'),
+                '最近结果 ' + (messages[data.last_result] || data.last_result || '—'),
+            ];
+            if (data.overdue_unfinished_count > 0) parts.push('超 7 天未完成订单 ' + data.overdue_unfinished_count + ' 单待核对');
+            detail.textContent = parts.join(' · ');
         } catch (err) {
             if (turn !== revision) return;
             button.disabled = true;

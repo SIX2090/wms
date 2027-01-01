@@ -540,8 +540,17 @@ if (window.WMS && window.WMS.DocumentDraft) {
 }
 
 // 选择委外加工单时联动其仓库（父单无仓库时保持当前选择，通常为默认仓）
+var bomFillRequest = 0;
+function invalidateBomFill() {
+    bomFillRequest++;
+    var btn = document.getElementById('btnFillBomIssue');
+    if (btn) btn.disabled = false;
+}
+$('#issueWarehouse').on('change', invalidateBomFill);
+$('#addModal').on('hide.bs.modal', invalidateBomFill);
 // P1-6（2026-09-25）：下拉 value 改为仓库 ID，故回填用 data-warehouse-id
 $('#subcontract_order_id').on('change', function() {
+    invalidateBomFill();
     var whId = $(this).find('option:selected').data('warehouse-id');
     if (whId) {
         $('#issueWarehouse').val(String(whId));
@@ -556,11 +565,18 @@ function fillSubcontractIssueFromBom() {
         return;
     }
     var btn = document.getElementById('btnFillBomIssue');
-    if (btn && btn.disabled) return;
-    if (btn) btn.disabled = true;
+    if (!btn || btn.disabled) return;
+    var request = ++bomFillRequest;
+    var warehouseId = $('#issueWarehouse').val();
+    btn.disabled = true;
+    function isCurrent() {
+        return request === bomFillRequest && btn.isConnected &&
+            $('#subcontract_order_id').val() === orderId && $('#issueWarehouse').val() === warehouseId;
+    }
 
     WMS.api.getRaw('/subcontract/' + encodeURIComponent(orderId) + '/bom_issue_plan')
         .then(function(res) {
+            if (!isCurrent()) return;
             if (!res || res.status !== 'success') {
                 throw new Error((res && res.msg) || '读取 BOM 原料计划失败');
             }
@@ -592,10 +608,11 @@ function fillSubcontractIssueFromBom() {
             showToast('已按 BOM 填充 ' + items.length + ' 项待发原料', 'success');
         })
         .catch(function(err) {
+            if (!isCurrent()) return;
             showToast('按 BOM 填充失败：' + ((err && err.message) || '请稍后重试'), 'danger', 4000);
         })
         .finally(function() {
-            if (btn) btn.disabled = false;
+            if (request === bomFillRequest) btn.disabled = false;
         });
 }
 

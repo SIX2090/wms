@@ -15,11 +15,19 @@ URL = VIEW + '/relay'
 @pytest.fixture
 def relay(hll, monkeypatch):
     from datetime import datetime as _dt
+    import json as _json
+    from core.settings import set_system_setting
     from routes import hll_enterprise
     import services.hll_relay as relay_mod
     monkeypatch.setattr(hll_enterprise, 'external_operations_paused', lambda: False)
     monkeypatch.setattr(relay_mod, '_now_dt', lambda: _dt(2026, 12, 31, 12, 0, 0))
     monkeypatch.setitem(w.app.extensions, 'hll_relay', None)
+    with w.app.app_context():
+        set_system_setting(
+            f'hll_auto_state:{COMPANY}',
+            _json.dumps({'checked_days': ['2026-12-30'], 'last_backfill_day': '2026-12-31'}),
+        )
+        w.db.session.commit()
     users = {role: hll[0](role) for role in ('sales', 'admin', 'warehouse', 'finance')}
     profiles = {k: v.get(VIEW + '/session').json['data']['profile'] for k, v in users.items() if k != 'finance'}
 
@@ -414,22 +422,22 @@ def test_relay_daily_midnight_auto_sync(relay, monkeypatch):
 
     send, _, ids = relay
     now_clock = [100.0]
-    wall = [_dt(2027, 1, 2, 0, 15, 0)]
+    wall = [_dt(2026, 12, 31, 12, 0, 0)]
     monkeypatch.setattr(relay_mod, 'monotonic', lambda: now_clock[0])
     monkeypatch.setattr(relay_mod, '_now_dt', lambda: wall[0])
 
-    # 1. Outside 00:00-00:14 window: claim does not auto-dispatch
+    # 1. Already completed today's check & backfill -> claim stays online
     assert send('claim').json['data'] == {'state': 'online'}
     assert send('inspect', 'sales').json['data']['auto_sync'] is True
 
-    # 2. 00:00 window, yesterday (2027-01-01) has NO orders -> empty, 0 exports, 0 batches, no repeat after restart
+    # 2. 00:00, yesterday (2027-01-01) has NO orders -> empty, 0 exports, 0 batches, no repeat after restart
     wall[0] = _dt(2027, 1, 2, 0, 0, 3)
     claimed = send('claim').json['data']
     assert claimed['state'] == 'reading' and claimed['start'] == '2027-01-01' and claimed['end'] == '2027-01-01'
     assert send('empty', job=claimed['job']).json['data']['state'] == 'empty'
     assert send('inspect', 'sales').json['data']['state'] == 'online'
     assert send('claim').json['data'] == {'state': 'online'}
-    # Even after in-memory restart inside the 00:00 window, persisted setting prevents duplicate run
+    # Even after in-memory restart inside cooldown, persisted state prevents duplicate daily dispatch
     monkeypatch.setitem(w.app.extensions, 'hll_relay', None)
     assert send('claim').json['data'] == {'state': 'online'}
     with w.app.app_context():
