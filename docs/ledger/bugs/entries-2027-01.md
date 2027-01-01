@@ -52,6 +52,8 @@
 - **修正与同类排查** 普通和流式入口共用 read_queries、read_scope、stock_context、business_reads。沿 intent_dispatch 追到 material_intent、inventory_answers、inventory_replies、inventory_intents、order_lookup、supplier_followup、supplier_profile、admin_answers。复用采购执行、按期供需、齐套试算和分仓库存服务。补充 text_models 的纠正及只读限制、question 超时入口、policies 状态和动作区分、help_intents 导航。业务表、过账、导入、打印、客户端协议和实际报表授权均不变。
 - **回归** tests/test_ai_ability_contract.py、test_ai_business_exam.py、test_ai_business_edges.py、test_ai_scope_upgrade.py、test_ai_flow_periods.py、test_ai_intent_exam.py。隔离回退 astra-up-undo 中历史问答及相关组复现，复验情况见专项报告。自编 B069 原假设与仓管报表权限冲突，保留失败记录，用销售拒绝和仓管正确入口双向复核。
 - **独立复核** 首次留出卷 83/100，原始基线 84/100，6 项改善、7 项新失败、10 项两次失败。两项疑似评分器合并规格和数量，保留原判。补查换仓时丢失需求、料号末位与数量连写、物料定语未命中、整仓估价、低库存计数、分类计量单位、预警卡片和流程咨询。检查 reply_cards、analysis/usage_help、analysis/material_intent、analysis/inventory_answers、intent_dispatch，共用预警阈值和分仓数量。见 tests/test_ai_read_integrity.py。首次成绩和后续复测分列。
+- **第二套独立复核** 在 b4151c5f2 上首次 71/100，原判不变。按两个问答入口追查 read_queries、stock_context、read_scope、business_reads、document_delete 和 policies。改善换量换仓和同单位沿用、未知日期及实收与计划的澄清、按单号列明细、同类领料、供应商按单位汇总、整仓计价、订单日期、对账报表简称权限和带仓库的删单拒绝。入库反提交咨询与识单操作分离。未改仓库选择器、正式报表权限、过账、单据、库存服务、导入导出和打印。原卷 99 题完成业务快照检查，一题接口 503 未完成比对。两题历史单据无配套流水，不作实际漏账结论。
+- **回归与回退** tests/test_ai_scope_followup.py 与 test_ai_delete_scope、test_ai_report_center_1222。astra-up-unseen-red 新增 18 项有 15 项失败，含金额夹具未明确开关。astra-up-unseen-green 原卷复测 100/100，新增变体仍有价格开关和提示措辞两项失败。补测开关双向和明确日期提示。最终隔离结果、回退及完整 CI 按专项验收报告查证，首次卷和复测分列。
 - **生效确认** 待确认。实际模型分类、现场权限设置和设备未核验，未部署。
 
 ### BUG-2027-01-01-891: 文本识单丢行、盘盈方向错误、来源偏移及越权其他入库
@@ -67,4 +69,5 @@
 - **修正与同类排查** app/ai/quantity_reasoning.py 逐项解析可核对的题面，使用十进制计算，冲突或不支持的条件需澄清。read_queries 与 stock_context 共用数量处理，识单仍保留原文，实际库存和采购用业务服务。检查语音转写后入口、JSON/SSE 和同类领料数量，不改正式单据精度。
 - **回归** tests/test_ai_quantity_reasoning.py、test_ai_math_exam.py、test_ai_scope_upgrade.py、历史 M01–M07。隔离回退 astra-up-undo 的 M02 等复现漏项。实测结果及限制见专项报告。
 - **独立复核** 首次出现四项原可计算的完整算式被退回。核对题面中次序、口语前缀、并列提问与差异处理问句，扩展同一逐项解析器，保留冲突数量、重复用量和未知条件的拒算测试。见 tests/test_ai_read_integrity.py。
+- **第二套独立复核** 两批到货再退回的题面原先被拆到库存问答。quantity_reasoning 在同一解析入口按同单位两批合计减退回求净收，再核对待收。数量冲突、单位不一致或退回超出收到数量要求澄清。test_ai_scope_followup.py 覆盖两批实收、不同单位和超量退回，实际采购执行仍按原业务服务。
 - **生效确认** 待确认。未部署，现场语音转写未验证。

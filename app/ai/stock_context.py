@@ -75,19 +75,31 @@ def _query_turn(text, previous=None):
     correction = previous and re.fullmatch(r'不是.+?[，,](?:是|改成|换成)(.+?)[。？！?!]*', compact)
     if correction:
         text = compact = correction[1]
-    followup = bool(correction or requested or re.match(r'^(那|那么|数量|改成|改为|换成|单位|它的|这个物料|两个仓|还是要)', compact)
+    prior_scope = re.search(r'(?:按|用|沿用)(?:刚才|上次)(?:的|那个)?仓库?', compact)
+    compare_prior = re.search(r'(?:刚才|上次).*两个仓.*(?:合计|总共|加起来)', compact)
+    if prior_scope:
+        if not previous or not previous.get('warehouse') or previous.get('all_warehouses'):
+            return {'error': '请明确要沿用的仓库。'}
+        text = re.sub(prior_scope[0], '', text, count=1)
+        compact = compact.replace(prior_scope[0], '', 1)
+    followup = bool(prior_scope or compare_prior or correction or requested or re.match(r'^(那|那么|把?数量|改成|改为|换成|换到|单位|它的|这个物料|两个仓|还是要)', compact)
                     or (previous and re.match(r'^(?:如果|假如)?(?:我)?(?:要领|需领|要用|需要)\S+?(?:够|缺|差)', compact))
                     or (previous and re.match(r'^(算上|扣除|考虑|不算|不扣|不考虑).*在途', compact))
                     or (previous and re.fullmatch(r'.{1,20}仓(?:库)?[A-Za-z0-9]*呢[?？]?', compact)))
-    stock = bool(re.search(r'库存|存量|有多少|还剩多少|还多吗|还够吗|够不够|够用|缺多少|差多少|还差|能领|查实.*对不对', compact))
+    demand_query = bool(re.search(r'(?:要用|需要|要领|需领).*(?:缺口|够不够|还差)', compact))
+    stock = demand_query or bool(re.search(r'库存|存量|有多少|还剩多少|还多吗|还够吗|够不够|够用|缺多少|差多少|还差|能领|查实.*对不对', compact))
     trace = re.search(r'库存.*(?:对不上|差异|为什么是)', compact)
+    if '从未入库' in compact and '库存' in compact:
+        text = text.replace('从未入库', '')
     if (re.search(r'报表|金额|价值|来源|开单|生成|创建|登记|新增', compact)
-            or (not trace and re.search(r'入库|出库|草稿', compact))
+            or (not trace and re.search(r'入库|出库|草稿', compact.replace('从未入库', '')))
             or ('流水' in compact and not re.search('对不上|不对|差异',compact))):
         return None
     if not stock and not followup and not _WAREHOUSE_AVAILABILITY.fullmatch(compact):
         return None
     state = dict(previous or {}) if followup else {}
+    if prior_scope:
+        state = {'warehouse': previous['warehouse']}
     state.pop('error', None)
     if state.pop('combine_two', False):
         state.pop('all_warehouses', None)
@@ -125,9 +137,11 @@ def _query_turn(text, previous=None):
         state['all_warehouses'] = True
         state['combine_two'] = True
     only_scope = warehouse and any(
-        alias and re.fullmatch(r'(?:那|那么|换成|改成|改为)?' + re.escape(alias)
+        alias and re.fullmatch(r'(?:那|那么|换成|换到|改成|改为)?' + re.escape(alias)
                                + r'(?:呢|还?够(?:用|不够)?吗?)?[?？。]?', compact)
         for alias in (warehouse.name, warehouse.code))
+    if prior_scope and warehouse and warehouse != previous['warehouse']:
+        return {'error': '本轮仓库与上一轮不同，请确认要查询的仓库。'}
     materials = None if only_scope else _materials(text, warehouse)
     spec = re.fullmatch(r'(?:那|只要|换成|改成|规格|是)*(\d{3,})(?:的)?(?:呢)?[？?。]?', compact)
     if followup and spec and state.get('materials'):
@@ -140,6 +154,13 @@ def _query_turn(text, previous=None):
     if materials == []:
         return {'error': '找不到匹配的物料，请核对编码、规格和品牌。'}
     if materials:
+        if (not followup and warehouse and previous and not previous.get('error')
+                and previous.get('materials') == materials and not previous.get('all_warehouses')):
+            # 连续独立查同一物料只保留对比仓，不继承上轮的需求、交期或在途。
+            compared = list(previous.get('comparison_warehouses') or [])
+            if warehouse not in compared:
+                compared.append(warehouse)
+            state['comparison_warehouses'] = compared
         old = state.get('materials')
         if old and materials != old:
             if warehouse:
@@ -147,7 +168,9 @@ def _query_turn(text, previous=None):
             else:
                 state.pop('comparison_warehouses', None)
             same_unit = len(old) == len(materials) == 1 and old[0].unit and old[0].unit == materials[0].unit
-            if not (same_unit and (correction or re.search(r'同样数量|同样需求|数量不变|还是这么多', compact))):
+            if not same_unit and re.search('沿用|数量不变|同样数量|同样需求', compact):
+                return {'error': '请核对新物料的单位和需求数量，不能直接沿用原数量。'}
+            if not (same_unit and (correction or re.search(r'同样数量|同样需求|数量不变|还是这么多|沿用(?:之前|刚才|原来)的?(?:数量|米数|件数|套数)', compact))):
                 state.pop('quantity', None)
                 state.pop('demand', None)
                 state.pop('supply_terms', None)
@@ -190,7 +213,9 @@ def _query_turn(text, previous=None):
             state['error'] = quantity_error
         if quantity is not None:
             state['quantity'] = quantity
-    state['demand'] = requested or state.get('demand', False) or bool(re.search(r'够不够|够用|缺多少|差多少|还差|能领|数量.*(?:改|换)', compact))
+    changed_quantity = bool(followup and state.get('quantity') is not None
+                            and re.match(r'^(?:改为|改成|换成)-?\d', normalize_quantities(compact)))
+    state['demand'] = demand_query or changed_quantity or requested or state.get('demand', False) or bool(re.search(r'够不够|够用|缺多少|差多少|还差|能领|数量.*(?:改|换)', compact))
     dates = re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', compact)
     if dates:
         state['required_dates'] = dates

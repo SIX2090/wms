@@ -182,6 +182,19 @@ def arithmetic_reply(message):
         return (f'按你提供的数量，实盘减账面差异 {_number(difference)}{count[2]}。先核对物料、仓库和实盘数，'
                 '再录入盘点单。保存盘点草稿不改库存，电脑端完成盘点时差异自动过账。'
                 '历史单据请核对关联调整单状态，AI 不直接修改库存。')
+    if re.search(r'分(?:两|2)批(?:到货|收到)', text) and re.search('净收|还欠|还差', text):
+        receipt = re.fullmatch(
+            rf'(?:只按题面算)?(?:采购|订购)({_QTY})(套|个|件|米)分(?:两|2)批(?:到货|收到)'
+            rf'({_QTY})\2(?:和|与|及)({_QTY})\2退回({_QTY})\2净收到?多少(?:还差|还欠)多少', text)
+        if not receipt:
+            return _ASK
+        ordered, first, second, returned = (Decimal(receipt[i]) for i in (1, 3, 4, 5))
+        if returned > first + second:
+            return _ASK
+        net = first + second - returned
+        missing = max(ordered - net, Decimal(0))
+        return (f'按题面计算，净收到 {_number(first)} + {_number(second)} − {_number(returned)}'
+                f' = {_number(net)}{receipt[2]}，还差 {_number(missing)}{receipt[2]}。没有修改单据。')
     if '订' in text and '已到' in text and re.search('净收|还欠', text):
         receipt = re.fullmatch(
             rf'(?:[A-Za-z][A-Za-z0-9_.-]*)?订购?({_QTY})(套|个|件|米)已到({_QTY})\2其中({_QTY})\2退(?:回)?(?:供应商)?'

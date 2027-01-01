@@ -163,7 +163,7 @@ def _idle_summary(days, *, warehouse=None, materials=None, per_warehouse=False, 
 
 def _order_response(message):
     numbers = re.findall(r'(?<![A-Z0-9_.-])(?:SO|WO|IN|OU|PO|PR|CK)\d{5,}[A-Z0-9_.-]*', message.upper())
-    if not numbers or not numbers[0].startswith(('WO','SO')) or _ACTION.search(message):
+    if not numbers or not numbers[0].startswith(('WO','SO')) or _ACTION.search(re.sub(r'开单(?=日|时间|是在)', '', message)):
         return None
     if len(set(numbers)) != 1:
         return _ai_json_response('请指定一个单据编号。')
@@ -229,6 +229,11 @@ def _report_directory(message):
     # 先识别完整标题，再查权限，避免把无权访问的“采购入库明细表”改成“入库明细表”。
     definitions = REPORT_DEFINITIONS
     matches = {key: d['title'] for key, d in definitions.items() if d['title'] in message}
+    aliases = {key: title.replace('往来', '') for key, spec in definitions.items()
+               if '往来对账单' in (title := spec['title'])}
+    for key, alias in aliases.items():
+        if alias in message:
+            matches[key] = definitions[key]['title']
     specific = [key for key, title in matches.items()
                 if not any(title != other and title in other for other in matches.values())]
     if len(specific) > 1:
@@ -241,6 +246,8 @@ def _report_directory(message):
         if key == 'purchase_price_analysis' and not report_prices_visible():
             continue
         title = definitions[key]['title']
+        if aliases.get(key) and aliases[key] in message:
+            title += f'（{aliases[key]}）'
         actions.append(dict(label=title, url=url_for('report_view', report_type=key)))
     if specific:
         if not actions:
@@ -307,7 +314,7 @@ def business_read_response(message, history):
     if kit is not None:
         return kit
     if (re.search('打开|入口|在哪|哪些报表|报表目录|所有报表|全部报表|报表有哪些', message)
-            and ('报表' in message or any(d['title'] in message for d in REPORT_DEFINITIONS.values()))):
+            and ('报表' in message or '对账单' in message or any(d['title'] in message for d in REPORT_DEFINITIONS.values()))):
         directory = _report_directory(message)
         if directory is not None:
             return directory

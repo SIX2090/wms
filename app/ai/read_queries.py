@@ -27,7 +27,7 @@ from ai.read_scope import (
     _COMPLETED, _CREATED, _DOCUMENT_DATE,
     _is_issue_quantity, _issue_materials, _named_requisition_picker,
     _QUERY_PERIOD, _arrival_subject, _attributes, _canonical_spec, _explicit_materials, _mark_live_read,
-    _movement_materials, _named_materials, _number, _unresolved_subject, _warehouse, is_purchase_arrival_query,
+    _material_title, _movement_materials, _movement_types, _named_materials, _number, _unresolved_subject, _warehouse, is_purchase_arrival_query,
 )
 
 from models import Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderItem, PurchaseOrder, PurchaseOrderItem, StockTransaction, Supplier
@@ -262,6 +262,12 @@ def _pending_purchases(message):
         return None
     if not can_query('purchase_insights'):
         return _ai_permission_denied_response('purchase_insights')
+    if re.search(r'预计|计划|应到', message) and re.search('实际.*(?:入库|到货|收货)|实收', message):
+        return _ai_json_response('请分别查询采购订单的预计交期和已完成采购入库单的实际收货，两个日期和数量口径不同。')
+    if (re.search(r'下(?:个?月|周|星期|季度)|明年|后年|未来|下旬|上旬|中旬', message)
+            or re.search(r'(?:日|号|天|周|月|年|期|\d)(?:之|以)(?:前|后)', message)
+            or re.search(r'(?:排除|不含|不算|不要).{0,3}(?:逾期|过期|延期)', message)):
+        return _ai_json_response('请明确待收采购单的起止日期和交期条件，确认后再查询。')
     order, item = PurchaseOrder, PurchaseOrderItem
     today = date.today()
     base, due = pending_purchase_lines()
@@ -381,7 +387,7 @@ def _stock_trace(material, warehouse, unit):
 
 def _purchase_progress(message):
     numbers = re.findall(r'(?i)(?<![A-Za-z0-9])PO[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*', message)
-    if not numbers or not re.search(r'查|订购|已收|欠|未收|待收|待入库|待到货|进度|还差|还.*没.*入库|入库多少', message):
+    if not numbers or not re.search(r'查|订购|已收|欠|未收|待收|待入库|待到货|未入库|催交|还要催|进度|还差|还.*没.*入库|入库多少', message):
         return None
     if not can_query('purchase_insights'):
         return _ai_permission_denied_response('purchase_insights')
@@ -413,6 +419,8 @@ def _purchase_progress(message):
         title = _material_title(material) if material else f'物料ID {item.material_id}'
         lines.append(title + '：' + description)
         cards.append({'title':title,'meta':description,'url':url_for('purchase_order_detail',id=order.id)})
+    if '草稿' in message and re.search('哪张|哪一张|单号|对应|关联', message):
+        lines.append('这里只统计已关联的数量，缺口不会自动分配给草稿。请打开原单逐行核对关联入库草稿。')
     return _ai_json_response('\n'.join(lines), cards, [{'label':'打开采购订单','url':url_for('purchase_order_detail',id=order.id)}])
 
 
@@ -420,7 +428,7 @@ def _manual_inbound_rules(message):
     if re.search('待收|应到|预计到货|逾期', message):
         return None
     if not (re.search(r'采购订单|采购单|\bPO\b', message, re.I) and re.search(r'没有|无需|无采购|不关联|未关联|必须|必填', message)
-              and re.search(r'入库', message) and re.search(r'吗|能否|能不能|是否|规则|解释|可以|如何|怎么|流程', message)):
+              and re.search(r'入库', message) and re.search(r'吗|能否|能不能|是否|规则|解释|可以|如何|怎么|流程|区别|差别|库存影响', message)):
         return None
     if not can_query('knowledge_base'):
         return _ai_permission_denied_response('knowledge_base')
@@ -461,27 +469,6 @@ def _movement_period(message):
     if label not in ('今天', '本周', '本月', '今年') and not label.startswith('最近'):
         end -= timedelta(days=1)
     return start.date(), end.date(), label
-
-
-def _movement_types(message, inbound):
-    kinds = ('采购入库', '其他入库', '产品入库', '销售退货入库') if inbound else (
-        '领料单', '销售出库', '其他出库', '采购退货出库')
-    text = re.sub(r'\s+', '', message).replace('其它', '其他')
-    if not inbound:
-        text = re.sub('领料(?:单|出库)?|领用(?:出库)?|领了|生产出库|用了', '领料单', text)
-        text = re.sub('采购退货(?!出库)', '采购退货出库', text)
-    text = re.sub('成品入库|完工入库', '产品入库', text)
-    text = re.sub('采购(?:的|今天|今日)?(?:入库|收货|到货)', '采购入库', text)
-    excluded = {kind for kind in kinds if re.search(
-        r'(?:不含|不是|不算|不包括|不要算?|排除|除去|除了?)' + kind + '|' + kind + r'(?:除外|不算|不要|排除|以外)', text)}
-    included = {kind for kind in kinds if kind in text} - excluded
-    if inbound and not included and not excluded and is_purchase_arrival_query(message):
-        included.add('采购入库')
-    return included, excluded, kinds
-
-
-def _material_title(material):
-    return ' '.join(str(s) for s in (material.code, material.name, material.spec, material.brand) if s)
 
 
 def _movement_response(message, inbound, *, supplier_name=None, limit=None):
@@ -565,7 +552,8 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
         scope += '，排除' + '、'.join(sorted(excluded))
     if warehouse:
         filters.append(_document_warehouse_scope(order, {'warehouse': warehouse.name, 'warehouse_code': warehouse.code}))
-    list_suppliers = inbound and re.search('哪些供应商|哪几家|供应商名单|按供应商|供应商有哪些', message)
+    supplier_rank = inbound and re.search('最多的供应商|按供应商.*(?:最多|排名|排行)|哪家供应商.*最多', message)
+    list_suppliers = supplier_rank or inbound and re.search('哪些供应商|哪几家|供应商名单|按供应商|供应商有哪些', message)
     if inbound:
         suppliers = [s for s in Supplier.query.all()
                      if (s.name and s.name in message) or (s.code and s.code in message)]
@@ -612,7 +600,25 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
     reply += (f'{period}共有 {count} 张{doc_label}，合计 {total} {unit}物料明细。'
               if count else f'{period}没有{label}物料记录。')
     rank = re.search(r'前\s*(\d{1,3})\s*(?:名|种|项)?', message)
-    if total and (rank or is_purchase_arrival_query(message) or re.search('多少|合计|汇总|统计|全部数量|怎么样|最多|排名|排行|总量', message)):
+    if total and supplier_rank:
+        # 必须在类型、状态、仓库和物料筛选之后按供应商汇总，不按物料排名冒充供应商排名。
+        grouped = (q.with_entities(order.supplier_id, Material, fn.round(fn.sum(item.quantity), 4))
+                   .options(joinedload(Material.unit)).group_by(order.supplier_id, Material.id).all())
+        amounts = {}
+        for sid, material, qty in grouped:
+            unit = material.unit.name if material.unit else f'（{material.code}单位未填）'
+            by_vendor = amounts.setdefault(unit, {})
+            by_vendor[sid] = by_vendor.get(sid, Decimal(0)) + Decimal(str(qty or 0))
+        names = dict(Supplier.query.with_entities(Supplier.id, Supplier.name)
+                     .filter(Supplier.id.in_({sid for group in amounts.values() for sid in group})).all())
+        for unit, by_vendor in amounts.items():
+            ordered = sorted(by_vendor.items(), key=lambda pair: pair[1], reverse=True)
+            reply += f'按{unit}分别统计，供应商共{len(ordered)}家，按数量降序列出前{min(20, len(ordered))}家。'
+            for pos, (sid, qty) in enumerate(ordered[:20]):
+                tied = pos and ordered[pos - 1][1] == qty
+                name = names.get(sid, f'未知供应商ID {sid}' if sid else '未填供应商')
+                reply += f'\n{"并列 " if tied else ""}{name} {_number(qty)}{unit}'
+    elif total and (rank or is_purchase_arrival_query(message) or re.search('多少|合计|汇总|统计|数量|怎么样|最多|排名|排行|总量|一共|几(?:套|个|件|米|公斤)', message)):
         summed = fn.round(fn.sum(item.quantity), 4)
         groups = (q.with_entities(Material, summed).options(joinedload(Material.unit))
                   .group_by(Material.id).order_by(summed.desc(), Material.code).all())
@@ -641,7 +647,7 @@ def _movement_response(message, inbound, *, supplier_name=None, limit=None):
                         break
                     reply += f'\n{"并列" if tied else ""}第{place}名 {_material_title(mat)}，数量 {_number(qty)}{unit}'
             reply += '。'
-    if list_suppliers:
+    if list_suppliers and not supplier_rank:
         ids = {sid for sid, in q.with_entities(order.supplier_id).distinct()}
         names = [s.name for s in Supplier.query.filter(Supplier.id.in_(ids)).order_by(Supplier.name)]
         if None in ids:
@@ -686,7 +692,11 @@ def today_received_response(message, *, supplier_name=None, limit=12):
 
 
 def _period_query(message, intent_payload=None):
-    if re.search(r'流水|变动|生成|新增|创建|制作|如何|怎么(?!样)|为什么|操作步骤|单号|PO\d', _CREATED.sub('', message), re.I):
+    if '入库' in message and '出库' in message and re.search('净变动|入库减出库', message):
+        return _ai_json_response('请按单据日期分别核对已完成的入库、出库，再按物料和单位相减。流水按创建时间统计，不能混用。')
+    by_number = re.search(r'按单号(?:列|分|汇总)|单号(?:及|和|与|、)数量', message)
+    if ('单号' in message and not by_number) or re.search(
+            r'流水|变动|生成|新增|创建|制作|如何|怎么(?!样)|为什么|操作步骤|(?:PO|IN|OUT|SO|REQ)\d', _CREATED.sub('', message), re.I):
         return None
     periods = set(_QUERY_PERIOD.findall(message))
     if len(periods) > 1 and (re.search('入库|出库|领料|采购单|采购订单|到货|待收货', message)
@@ -706,8 +716,8 @@ def _period_query(message, intent_payload=None):
         if (can_query('warehouse_insights') and _movement_materials(message, warehouse) is None
                 and _unresolved_subject(message, warehouse)):
             return _ai_json_response('未找到指定物料，请核对编码或名称。')
-    if not periods or not re.search(
-            r'哪些|什么|多少|几张|列出|查询|查看|明细|清单|汇总|统计|全部数量|怎么样|最多|排名|排行|前\d+名|导出|金额|几家|有什么|哪几|啥', message):
+    if not periods or not (by_number or re.search(
+            r'哪些|什么|多少|几(?:张|套|件|个|米|公斤)|^查.*(?:入库|出库).*(?:分别|不算)|列出|查询|查看|明细|清单|汇总|统计|全部数量|怎么样|最多|排名|排行|前\d+名|导出|金额|几家|有什么|哪几|啥', message)):
         return None
     received = bool(re.search(r'入库|到货|收货|送了|收了多少货|入账的货', message))
     issued = bool(re.search(r'出库|领料|领了|发出|领用|采购退货|出了(?:多少|哪些|什么)', message))
@@ -748,6 +758,13 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             return _ai_permission_denied_response('warehouse_insights')
         return _ai_json_response('指定日期的库存不能用当前结存替代。请在库存台账按仓库、日期和物料核对期末结存。',
                                  actions=[{'label': '库存台账', 'url': url_for('report_view', report_type='ledger')}])
+    if ('入库' in message and re.search('办完|已完成|已办理|已办结', message)
+            and re.search('(?:能|可以|允许|可否|能否).*删.*(?:吗|么|[?？])', message)):
+        if not can_query('warehouse_insights'):
+            return _ai_permission_denied_response('warehouse_insights')
+        return _ai_json_response('已完成入库单不能直接删除。请有权限的经办人先核对下游关联，人工反提交并核实原仓库存冲回。回到草稿后才能人工删除。未执行删除。')
+    if '画像' in message and message.count('供应商') > 1:
+        return _ai_json_response('请分别查询，每次指定一个供应商名称或编码，避免混合金额和到货进度。')
     # 明确索取操作规程时展示授权知识库原文及出处，不能用于回答实时数量。
     # API 故障由入口直接返回，不能在此接管。
     if (not intent_payload and re.search(r'SOP|知识库', message, re.I)
@@ -883,7 +900,7 @@ def read_query_response(message, context=None, history=None, intent_payload=None
     handler = shortcuts.get(message.strip())
     if handler:
         return handler(message, context, force=True)
-    if re.search(r'有哪些物料|所有物料', message) and not re.search(r'低库存|预警|异常|缺货', message):
+    if re.search(r'有哪些物料|所有物料', message) and not re.search(r'低库存|预警|异常|缺货|库存金额|库存价值|资金占用', message):
         if not can_query('warehouse_insights'):
             return _ai_permission_denied_response('warehouse_insights')
         warehouse, error = _warehouse(message)
@@ -950,6 +967,7 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             return _ai_json_response(f'{label} {_material_title(material)} 库存金额 {_number(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))}元，按档案单价计算。')
         # 只接受与现有估价口径相同的补充说明，不接受未能核实的其他计价条件。
         subject = re.sub(r'按(?:(?:当前|现行)(?:档案|参考)?|档案|参考)(?:单价|价格)(?:计算|估算|估值)?', '', message)
+        subject = re.sub(r'^(?:现在)?改查|(?:所有|全部)物料|(?:分不分|是否区分)(?:计量)?单位|(?:只要|只看)(?:折合|合计)?金额', '', subject)
         subject = re.sub(r'全部(?=库存金额|库存价值|资金占用)', '', subject)
         if warehouse:
             for alias in (warehouse.name, warehouse.code):

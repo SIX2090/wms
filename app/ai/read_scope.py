@@ -102,6 +102,8 @@ def _named_requisition_picker(message, warehouse):
     if not match:
         return None
     candidate = match[1]
+    if '出库' in candidate and not re.search(r'领[料用]人', compact):
+        return None
     if candidate in {'实际','完成','所有','已经','已经完成','一共','总共','多少','哪些人','是谁','有哪些人','我们','他们'}:
         return None
     return candidate
@@ -167,6 +169,28 @@ def _unresolved_subject(message, warehouse, *, purchase=False):
     name = next(v for v in hit.groups() if v).strip('的 ')
     return (bool(re.fullmatch(r'[\u4e00-\u9fff]{2,30}', name))
             and not re.search(r'完成|待办|实际|合计|总共|一共|草稿|已收|采购|销售|退货|产品|成品|其他|其它|领料|所有|全部|物料|材料|明细|单据|数量|金额|共计|货物|供应商|仓库|记录|正式|合格|生产|加工', name))
+
+
+def _movement_types(message, inbound):
+    kinds = ('采购入库', '其他入库', '产品入库', '销售退货入库') if inbound else (
+        '领料单', '销售出库', '其他出库', '采购退货出库')
+    text = re.sub(r'\s+', '', message).replace('其它', '其他')
+    if not inbound:
+        text = re.sub('领料(?:单|出库)?|领用(?:出库)?|领了|生产出库|用了', '领料单', text)
+        text = re.sub('采购退货(?!出库)', '采购退货出库', text)
+    text = re.sub('成品入库|完工入库', '产品入库', text)
+    text = re.sub('采购(?:的|今天|今日)?(?:入库|收货|到货)', '采购入库', text)
+    text = re.sub(r'(领料单|销售出库|其他出库|采购退货出库|采购入库|产品入库|其他入库)都不算', r'\1不算', text)
+    excluded = {kind for kind in kinds if re.search(
+        r'(?:不含|不是|不算|不包括|不要算?|排除|除去|除了?)' + kind + '|' + kind + r'(?:除外|不算|不要|排除|以外)', text)}
+    included = {kind for kind in kinds if kind in text} - excluded
+    if inbound and not included and not excluded and is_purchase_arrival_query(message):
+        included.add('采购入库')
+    return included, excluded, kinds
+
+
+def _material_title(material):
+    return ' '.join(str(s) for s in (material.code, material.name, material.spec, material.brand) if s)
 
 
 def _movement_materials(message, warehouse):

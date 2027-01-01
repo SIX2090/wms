@@ -18,7 +18,7 @@ _ALIASES = set("""
     单据 单子 业务单 订单 工单 退料单 补料单 退货单 采购单 请购单 报价单 发货单 收货单
     发料单 委外单 调整单 退库单 出货单 进货单 送货单 收料单 领用单 申请单 报废单
     采购退货单 销售退货单 销售单 生产订单 工单领料 期初单 物料清单 bom物料清单 物料需求计划
-    草稿 待办 待办事项 待办列表 待处理单据 已办 已办单据
+    库存调整草稿 草稿 待办 待办事项 待办列表 待处理单据 已办 已办单据
 """.split())
 _NAMES = _PRINT_NAMES | _PAGE_NAMES | {name + '单' for name in _PAGE_NAMES} | _ALIASES
 _NUMBER = r'[零一二两三四五六七八九十百千万几0-9]+'
@@ -36,6 +36,7 @@ _ACTION = re.compile(r'(?:加入|放入|移入)待删除队列|删除|删掉|删
 # “删除附件并查询入库单” or “删除物料的采购订单号字段”.
 _QUANTITY = re.compile(rf'(?:前|后|第|最后)?{_NUMBER}[张笔个条份批页]')
 _PERIOD = re.compile(rf'(?:上上?|本|这|下|当|{_NUMBER})个?(?:年|季度|月|(?:周|星期)[一二三四五六日天]?|天|日|小时)')
+_WAREHOUSE_SCOPE = re.compile(rf'(?:{_NUMBER}号|原料|成品|半成品|辅料)仓(?:库)?[a-z0-9]?(?=的|库存调整|草稿|入库|出库)')
 _SCOPE = """
     一下 所有 全部 这些 那些 这批 这张 这个 那个 这 那 该 当前 此 上述 以上 所选 选中 勾选 选定 范围内
     本仓 全仓 各仓 仓库 历史 最近 过去 近 昨天 今天 前天 昨日 今日 以前 之前 以内 内
@@ -109,7 +110,7 @@ def _document_delete_request(message):
             # Verb first. Stop as soon as a document is found; its details
             # can be the real target (e.g. an attachment or a filter).
             target = _OBJECT.search(right)
-            if target and not _consume(right[:target.start()], _SCOPE, _QUANTITY, _PERIOD):
+            if target and not _consume(right[:target.start()], _SCOPE, _QUANTITY, _PERIOD, _WAREHOUSE_SCOPE):
                 if _is_instruction(left, right[target.end():]):
                     return True
             if action.group() == '删' and re.match(r'单(?!位|价|词)', right) and _is_instruction(left, right[1:]):
