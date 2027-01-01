@@ -42,8 +42,6 @@ import com.factory.wms.ui.components.ScannerDialog
 import com.factory.wms.ui.components.WmsExpandableSection
 import com.factory.wms.ui.components.WmsTopBar
 import com.factory.wms.ui.components.rememberCameraLauncherWithPermission
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +62,7 @@ private fun EnrollmentChoice(
     items: List<EnrollmentOption>?,
     selected: EnrollmentOption?,
     enabled: Boolean,
+    clearable: Boolean = true,
     choose: (EnrollmentOption?) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
@@ -78,7 +77,7 @@ private fun EnrollmentChoice(
             Column {
                 OutlinedTextField(filter, { filter = it }, singleLine = true, label = { Text("搜索") })
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    item { TextButton(onClick = { choose(null); open = false }) { Text("清空 / 自动识别") } }
+                    if (clearable) item { TextButton(onClick = { choose(null); open = false }) { Text("清空 / 自动识别") } }
                     val matches = items.orEmpty().filter {
                         it.name.contains(filter, ignoreCase = true) ||
                             it.code.orEmpty().contains(filter, ignoreCase = true)
@@ -129,9 +128,20 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     var continuous by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
     var fromCamera by remember { mutableStateOf(false) }
-    var lastScanCode by remember { mutableStateOf("") }
-    var lastScanTime by remember { mutableStateOf(0L) }
-    var message by remember { mutableStateOf("正在加载仓库与品牌规则…") }
+    var waitForRemoval by remember { mutableStateOf<String?>(null) }
+    var fromAlbum by remember { mutableStateOf(false) }
+    var codes by remember { mutableStateOf(emptyList<String>()) }
+    var retryPhoto by remember { mutableStateOf<Pair<Int, Uri>?>(null) }
+    var savedCode by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
+    var activeRecord by remember { mutableStateOf<Int?>(null) }
+    var manualName by remember { mutableStateOf("") }
+    var checkedSpec by remember { mutableStateOf("") }
+    var checkError by remember { mutableStateOf("") }
+    var retryCheck by remember { mutableIntStateOf(0) }
+    val prefs = remember { context.getSharedPreferences("enroll", 0) }
+    val whKey = "${owner.ownerServer}:${owner.userId}:warehouse"
+    var message by remember { mutableStateOf("正在加载仓库…") }
     var result by remember { mutableStateOf<EnrollmentResult?>(null) }
     var form by remember { mutableStateOf(EnrollmentForm()) }
     var dialog by remember { mutableStateOf("") }
@@ -146,8 +156,8 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     val scroll = rememberScrollState()
     val canWrite = options?.writable == true
 
-    LaunchedEffect(useReader, busy, camera, result, dialog, showHistory) {
-        if (useReader && !busy && !camera && result == null && dialog.isEmpty() && !showHistory) {
+    LaunchedEffect(useReader, busy, camera, result, dialog, showHistory, retryPhoto) {
+        if (useReader && !busy && !camera && result == null && dialog.isEmpty() && !showHistory && retryPhoto == null) {
             scanFocus.requestFocus()
         }
     }
@@ -166,6 +176,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                failed = true
                 message = if (e is IllegalStateException) e.message ?: "操作失败" else "操作失败，请检查网络后重试"
             } finally {
                 busy = false
@@ -188,7 +199,23 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         )
     }
 
-    fun clear() {
+    fun record(brand: String, key: String, bucket: String) {
+        val row = Triple(brand, key, bucket)
+        val index = activeRecord
+        if (index != null) records[index] = row
+        else { activeRecord = records.size; records.add(row) }
+    }
+
+    fun clear(cancel: Boolean = false) {
+        if (cancel && result?.state in listOf("new", "review") && canWrite) {
+            activeRecord?.let { records[it] = records[it].copy(third = "已取消") }
+        }
+        activeRecord = null
+        failed = false
+        manualName = ""
+        checkedSpec = ""
+        checkError = ""
+        waitForRemoval = null
         result = null
         input = ""
         message = if (canWrite) "" else "只读查询"
@@ -211,10 +238,11 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         val m = modelText.trim()
         val b = brandText.trim()
         if (wh.isNullOrBlank() || (c.isBlank() && r.isBlank() && m.isBlank())) {
-            message = "请选择仓库并扫描条码，或输入原厂订货号 / 完整产品型号"
+            message = if (wh.isNullOrBlank()) "请先选择仓库" else "请扫描条码或补充订货号、型号"
             return
         }
         runAction {
+            failed = false
             result = null
             form = EnrollmentForm()
             fromCamera = scanned
@@ -225,8 +253,10 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             ocr = label
             result = data
             message = ""
-            form.name = data.name ?: label?.name.orEmpty()
+            form.name = manualName.ifBlank { data.name.orEmpty().ifBlank { label?.name.orEmpty() } }
             form.spec = data.model?.takeIf { it.isNotBlank() } ?: data.reference.orEmpty()
+            checkedSpec = form.spec
+            checkError = ""
             form.category = options?.categories?.find { it.id == data.categoryId }
             form.predictedCode = data.predictedCode.orEmpty()
             form.unit = options?.units?.find { it.id == data.unitId }
@@ -239,14 +269,49 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             val brandLabel = data.brandName ?: data.brand ?: b.ifBlank { "未知品牌" }
             val keyLabel = listOfNotNull(data.orderCode, data.reference, data.model, data.gcCode, c)
                 .firstOrNull { it.isNotBlank() }.orEmpty()
-            records.add(Triple(brandLabel, keyLabel, bucket))
+            record(brandLabel, data.items?.singleOrNull()?.code ?: keyLabel, bucket)
             feedback(bucket)
         }
     }
 
-    fun save(again: Boolean, pendingOnly: Boolean = false) {
+    val editing = result?.state in listOf("new", "review") && canWrite
+    val needsCheck = editing && checkedSpec != form.spec
+    LaunchedEffect(form, form.spec, retryCheck) {
+        if (!needsCheck) return@LaunchedEffect
+        val old = result ?: return@LaunchedEffect
+        val draft = form
+        val typed = draft.spec
+        draft.reviewed = false
+        checkError = ""
+        if (typed.isBlank()) { checkError = "请填写完整型号"; return@LaunchedEffect }
+        kotlinx.coroutines.delay(450)
+        try {
+            checkOwner()
+            val response = api.enrollmentLookup(warehouse!!.code!!, old.code.orEmpty(),
+                old.orderCode.orEmpty(), old.brandCode ?: old.brandName.orEmpty(), typed.trim()).enrollmentData()
+            checkOwner()
+            if (form !== draft || typed != draft.spec) return@LaunchedEffect
+            when (response.state) {
+                "new", "review" -> {
+                    checkedSpec = typed
+                    result = response
+                    record(response.brandName.orEmpty(), typed, "待确认")
+                }
+                "existing", "duplicate", "inactive" -> {
+                    result = response
+                    val bucket = if (response.state == "duplicate") "重复" else if (response.state == "existing" && !response.candidateOnly) "已有" else "待确认"
+                    record(response.brandName.orEmpty(), response.items?.singleOrNull()?.code ?: typed, bucket)
+                    feedback(bucket)
+                }
+                else -> checkError = response.message ?: "请核对完整型号"
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { checkError = "查重失败，请重新连接" }
+    }
+
+    fun save(pendingOnly: Boolean = false) {
         val info = result ?: return
-        if (!canWrite || busy) return
+        if (!canWrite || busy || needsCheck) return
         val create = info.state in listOf("new", "review")
         val action = when {
             pendingOnly -> "report_pending"
@@ -258,8 +323,8 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             "action" to action,
             "code" to info.code.orEmpty(),
             "brand" to (info.brandCode ?: info.brandName.orEmpty()),
-            "reference" to (info.orderCode?.takeIf { it.isNotBlank() } ?: info.reference.orEmpty()),
-            "model" to (info.model?.takeIf { it.isNotBlank() } ?: form.spec),
+            "reference" to (info.orderCode?.takeIf { it.isNotBlank() } ?: if (info.brandCode == "schneider") info.reference.orEmpty() else ""),
+            "model" to (if (create) form.spec else info.model.orEmpty()),
             "warehouse" to warehouse?.code.orEmpty()
         )
         if (create) {
@@ -307,6 +372,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             checkOwner()
             val photo = form.photo
             var warning = ""
+            savedCode = saved.code.orEmpty()
             if (create && photo != null && saved.id != null) {
                 try {
                     val part = uriToMultipart(photo, context, "image")
@@ -315,19 +381,37 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    warning = "，图片上传失败，请到档案补图"
+                    retryPhoto = saved.id to photo
+                    warning = "，产品图片上传失败"
                 }
             }
             checkOwner()
-            if (create && records.isNotEmpty()) {
-                val last = records.last()
-                records[records.lastIndex] = Triple(last.first, saved.code.orEmpty().ifBlank { last.second }, "新增")
-                feedback("新增")
+            if (create || action == "bind") {
+                val bucket = if (create) "新增" else "已有"
+                record(info.brandName.orEmpty(), saved.code?.takeIf { it.isNotEmpty() } ?: info.items?.singleOrNull()?.code.orEmpty(), bucket)
+                feedback(bucket)
             }
+            val previousInput = input
+            val changed = create && form.predictedCode.isNotBlank() && savedCode != form.predictedCode
             clear()
-            message = saved.message.orEmpty() + " " + saved.code.orEmpty() + warning
-            if ((again || continuous) && fromCamera && warning.isEmpty()) camera = true
+            message = (if (changed) "已建档，预计编码已变更，实际编码 " else saved.message.orEmpty() + " ") + savedCode + warning
+            if (continuous && fromCamera && warning.isEmpty() && action != "unbind") {
+                waitForRemoval = previousInput
+                camera = true
+            } else if (continuous && fromAlbum && warning.isEmpty() && action != "unbind") {
+                message += "，请点相册识码继续选择"
+            }
         }
+    }
+
+    fun supplement() {
+        val old = result
+        ocrBrandEdit = old?.brandName ?: ocr?.brand.orEmpty()
+        ocrOrderEdit = old?.orderCode.orEmpty()
+        ocrModelEdit = old?.model.orEmpty()
+        ocrNameEdit = old?.name.orEmpty()
+        ocr = null
+        dialog = "verify"
     }
 
     val takePicture = rememberCameraLauncherWithPermission(snackbar) { uri ->
@@ -350,47 +434,66 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     val album = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) runAction {
             clear()
+            fromAlbum = true
+            fromCamera = false
             useReader = false
-            val image = withContext(Dispatchers.IO) { InputImage.fromFilePath(context, uri) }
-            val scanner = BarcodeScanning.getClient()
-            try {
-                val text = kotlinx.coroutines.suspendCancellableCoroutine<String?> { continuation ->
-                    scanner.process(image).addOnCompleteListener { task ->
-                        val rawValues = if (task.isSuccessful) task.result.mapNotNull { it.rawValue }.distinct() else emptyList()
-                        val best = rawValues.singleOrNull { it.matches(Regex("[0-9]{8}|[0-9]{12,14}")) } ?: rawValues.firstOrNull()
-                        continuation.resumeWith(Result.success(best))
-                    }
-                }
-                checkOwner()
-                if (text == null) message = "未识别到清晰商品条码，请拍摄产品标签或手工输入"
-                else scope.launch { kotlinx.coroutines.yield(); lookup(codeText = text) }
-            } finally {
-                scanner.close()
-            }
+            val found = readEnrollmentCodes(context, uri)
+            checkOwner()
+            if (found.isEmpty()) {
+                failed = true
+                message = "图片中未识别到清晰条码，请靠近拍摄或补充资料"
+            } else codes = found
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(codes, busy) {
+        if (!busy && codes.size == 1) {
+            val code = codes.single()
+            codes = emptyList()
+            lookup(codeText = code, scanned = fromCamera)
+        }
+    }
+    if (codes.size > 1) AlertDialog(
+        onDismissRequest = { codes = emptyList() }, title = { Text("请选择产品条码") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("请对照外包装，勿选序列号或批次码")
+            for (code in codes) TextButton({ codes = listOf(code) }) { Text(code) }
+        } }, confirmButton = { TextButton({ codes = emptyList() }) { Text("取消") } }
+    )
+    fun loadOptions() {
         runAction {
             val opts = api.enrollmentOptions().enrollmentData()
             checkOwner()
             options = opts
-            warehouse = opts.warehouses?.firstOrNull()
+            val choices = opts.warehouses.orEmpty().filter { !it.code.isNullOrBlank() }
+            warehouse = choices.find { it.code == prefs.getString(whKey, null) }
+                ?: choices.find { it.isDefault } ?: choices.singleOrNull()
+            failed = false
             message = if (opts.writable) "" else "只读查询"
         }
     }
 
+    LaunchedEffect(Unit) { loadOptions() }
+
+    fun chooseWarehouse(selected: EnrollmentOption?) {
+        if (selected == null || warehouse?.code == selected.code) return
+        val current = result
+        warehouse = selected
+        prefs.edit().putString(whKey, selected.code).apply()
+        if (current != null) lookup(input, current.orderCode.orEmpty(), current.brandCode.orEmpty(), current.model.orEmpty(), fromCamera)
+    }
+    val readyToScan = !busy && warehouse != null
     if (camera) ScannerDialog(
         onDismiss = { camera = false },
         onBarcodeScanned = { scannedCode ->
-            val now = System.currentTimeMillis()
-            if (scannedCode == lastScanCode && now - lastScanTime < 2500L) return@ScannerDialog
-            lastScanCode = scannedCode
-            lastScanTime = now
             camera = false
             lookup(codeText = scannedCode, scanned = true)
         },
-        continuous = false
+        continuous = false,
+        waitForRemoval = waitForRemoval,
+        feedbackMessage = message,
+        onChooseCodes = { camera = false; fromCamera = true; codes = it },
+        onManualInput = { camera = false; fromCamera = false; useReader = true; supplement() }
     )
 
     if (showHistory) {
@@ -401,17 +504,19 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         when {
             busy -> return
             dialog.isNotEmpty() -> dialog = ""
-            result != null -> clear()
+            result != null -> clear(cancel = true)
             else -> onBack()
         }
     }
     androidx.activity.compose.BackHandler(result != null || busy) { goBack() }
+    val missingBrand = dialog == "verify" && ocrBrandEdit.isBlank() &&
+        (ocrOrderEdit.isNotBlank() || ocrModelEdit.isNotBlank())
     if (dialog.isNotEmpty() && dialog != "bind") AlertDialog(
         onDismissRequest = { dialog = "" },
         title = {
             Text(
                 when (dialog) {
-                    "verify" -> "人工核对标签识别结果"
+                    "verify" -> "核对产品资料"
                     "unbind" -> "解绑原厂条码"
                     else -> "AI 拍摄产品标签"
                 }
@@ -425,7 +530,11 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                         ocr?.confusableWarnings?.forEach { add(it) }
                     }
                     if (warns.isNotEmpty()) Text(warns.joinToString("\n"), color = MaterialTheme.colorScheme.error)
+                    if (ocr == null && result == null) {
+                        OutlinedTextField(input, { input = it }, label = { Text("商品条码") }, singleLine = true)
+                    }
                     OutlinedTextField(ocrBrandEdit, { ocrBrandEdit = it }, label = { Text("品牌") }, singleLine = true)
+                    if (missingBrand) Text("请补充品牌", color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(ocrOrderEdit, { ocrOrderEdit = it }, label = { Text("原厂订货号") }, singleLine = true)
                     OutlinedTextField(ocrModelEdit, { ocrModelEdit = it }, label = { Text("完整产品型号") }, singleLine = true)
                     OutlinedTextField(ocrNameEdit, { ocrNameEdit = it }, label = { Text("产品名称") }, singleLine = true)
@@ -438,18 +547,18 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !missingBrand, onClick = {
                 val choice = dialog
                 dialog = ""
                 when (choice) {
-                    "verify" -> lookup(
+                    "verify" -> { manualName = ocrNameEdit; lookup(
                         codeText = input,
                         refText = ocrOrderEdit,
                         brandText = ocrBrandEdit,
                         modelText = ocrModelEdit,
                         label = ocr?.copy(name = ocrNameEdit)
-                    )
-                    "unbind" -> save(false)
+                    ) }
+                    "unbind" -> save()
                     else -> {
                         pictureMode = false
                         takePicture()
@@ -481,17 +590,38 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
 
+            if (retryPhoto != null) {
+                Button({
+                    val (id, photo) = retryPhoto ?: return@Button
+                    runAction {
+                        val part = uriToMultipart(photo, context, "image")
+                        checkOwner()
+                        api.uploadMaterialArchiveImage(id, part).enrollmentData()
+                        checkOwner()
+                        retryPhoto = null
+                        message = "$savedCode 图片已补传"
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !busy) { Text("重新上传 · $savedCode") }
+                TextButton({ retryPhoto = null; message = "$savedCode 已建档，可在物料档案补图" }, enabled = !busy) { Text("稍后补充") }
+                return@Column
+            }
+            if (options == null && !busy) Button({ loadOptions() }) { Text("重新连接") }
             if (result == null) {
+                if (options != null && warehouse == null) Text("请先选择仓库")
+                if (failed && readyToScan) {
+                    if (input.isNotBlank()) Button({ lookup(codeText = input, scanned = fromCamera) }) { Text("重新查询") }
+                    TextButton({ supplement() }) { Text("补充产品资料") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.weight(1f)) {
-                        EnrollmentChoice("仓库", options?.warehouses, warehouse, !busy) { warehouse = it; clear() }
+                        EnrollmentChoice("仓库", options?.warehouses, warehouse, !busy, false, ::chooseWarehouse)
                     }
                     Text("连扫", style = MaterialTheme.typography.bodyMedium)
                     Switch(continuous, { continuous = it }, enabled = !busy)
                 }
                 Button(
-                    onClick = { clear(); useReader = false; camera = true },
-                    enabled = !busy,
+                    onClick = { clear(); useReader = false; fromAlbum = false; camera = true },
+                    enabled = readyToScan,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 156.dp)
                 ) {
@@ -501,14 +631,14 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton({ album.launch("image/*") }, Modifier.weight(1f), enabled = !busy,
+                    OutlinedButton({ album.launch("image/*") }, Modifier.weight(1f), enabled = readyToScan,
                         contentPadding = PaddingValues(8.dp), shape = MaterialTheme.shapes.medium) {
                         Icon(Icons.Outlined.PhotoLibrary, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("相册识码")
                     }
                     if (canWrite) {
-                        OutlinedButton({ clear(); useReader = false; dialog = "ocr" }, Modifier.weight(1f), enabled = !busy,
+                        OutlinedButton({ clear(); useReader = false; fromCamera = false; fromAlbum = false; dialog = "ocr" }, Modifier.weight(1f), enabled = readyToScan,
                             contentPadding = PaddingValues(8.dp), shape = MaterialTheme.shapes.medium) {
                             Icon(Icons.Outlined.CameraAlt, null, Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
@@ -516,7 +646,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                         }
                     }
                 }
-                TextButton({ useReader = !useReader }, Modifier.align(Alignment.CenterHorizontally), enabled = !busy) {
+                TextButton({ useReader = !useReader; fromAlbum = false; fromCamera = false }, Modifier.align(Alignment.CenterHorizontally), enabled = readyToScan) {
                     Icon(Icons.Outlined.Keyboard, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useReader) "收起扫码枪" else "使用扫码枪")
@@ -548,17 +678,18 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 if (dialog == "bind") {
                     val item = info.items.orEmpty().single()
                     Text(item.code + "  " + item.name, style = MaterialTheme.typography.titleMedium)
-                    Text(info.gcCode?.let { "G/C: " + it } ?: info.code.orEmpty())
+                    Text("原档型号　" + item.spec.orEmpty().ifBlank { item.name })
+                    Text("识别型号　" + info.model.orEmpty().ifBlank { info.reference.orEmpty() })
                     PackagingQuantity(form, !busy)
                     if (info.candidateOnly) {
-                        Text("此条码尚未验证，请核对实物标签与档案。", color = MaterialTheme.colorScheme.error)
+                        Text("请核对实物标签与原档型号。", color = MaterialTheme.colorScheme.error)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(form.reviewed, { form.reviewed = it })
                             Text("已核对，确认是同一物料")
                         }
                     }
                     Button(
-                        onClick = { dialog = ""; save(false) },
+                        onClick = { dialog = ""; save() },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy && (!info.candidateOnly || form.reviewed)
                     ) { Text("确认绑定") }
@@ -575,7 +706,8 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                     "inactive" -> "该物料已停用，请勿重复建档"
                     "incomplete" -> "资料不完整，暂不能建档"
                     "review" -> "请核对后再建档"
-                    else -> "暂未识别"
+                    "conflict" -> "条码与产品资料不一致"
+                    else -> "暂未识别产品"
                 }
                 val normal = !candidate && info.state in listOf("existing", "new")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -584,8 +716,10 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                     Text(stateBanner, style = MaterialTheme.typography.titleMedium, color = accent)
                 }
                 if (candidate) {
-                    Text("请核对实物与原档型号，确认后再绑定。", style = MaterialTheme.typography.bodyMedium)
-                } else if (info.state !in listOf("existing", "new", "duplicate", "inactive", "incomplete")) {
+                    Text("识别型号　" + info.model.orEmpty().ifBlank { info.reference.orEmpty() })
+                } else if (info.state == "unknown") {
+                    Text("请靠近商品条码，或补充产品资料")
+                } else if (info.state == "conflict" || (info.state == "review" && !info.candidateOnly)) {
                     info.message?.takeIf { it.isNotBlank() }?.let { Text(it) }
                 }
                 if (info.state == "incomplete") {
@@ -593,6 +727,9 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                     info.missingLabels?.takeIf { it.isNotEmpty() }?.let {
                         Text("待识别关键参数：" + it.joinToString("、"), color = MaterialTheme.colorScheme.error)
                     } ?: info.message?.let { Text(it) }
+                }
+                if (info.state in listOf("existing", "duplicate") && options?.warehouses.orEmpty().size > 1) {
+                    EnrollmentChoice("仓库", options?.warehouses, warehouse, !busy, false, ::chooseWarehouse)
                 }
                 info.items.orEmpty().forEach { row ->
                     Card(
@@ -627,14 +764,19 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                     val candNote = if (info.candidateOnly) "\n候选条码暂不自动绑定" else ""
                     Text("${info.brandName ?: "标准品牌"} · $codePreview$candNote")
                     OutlinedTextField(form.name, { form.name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("物料名称 *") })
-                    OutlinedTextField(form.spec, { form.spec = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("规格型号") })
+                    OutlinedTextField(form.spec, { form.spec = it; form.reviewed = false; checkError = "" }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("规格型号") })
+                    if (needsCheck) {
+                        Text(checkError.ifEmpty { "正在重新查重…" }, color = MaterialTheme.colorScheme.error)
+                        if (checkError.isNotEmpty()) TextButton({ retryCheck++ }) { Text("重新核对") }
+                    }
                     EnrollmentChoice("物料分类 *", options?.categories, form.category, !busy) { chosen ->
                         form.category = chosen
                         form.predictedCode = ""
                         chosen?.id?.let { cid ->
+                            val draft = form
                             scope.launch {
                                 runCatching { api.enrollmentNextCode(cid).enrollmentData().predictedCode.orEmpty() }
-                                    .onSuccess { if (form.category?.id == cid) form.predictedCode = it }
+                                    .onSuccess { if (form === draft && form.category?.id == cid) form.predictedCode = it }
                             }
                         }
                     }
@@ -654,25 +796,33 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                         Checkbox(form.reviewed, { form.reviewed = it }, enabled = !busy)
                         Text("已核对型号和品牌，确认需要新建")
                     }
-                    val ready = !busy && (!needsReview || form.reviewed)
-                    Button({ save(false) }, Modifier.fillMaxWidth(), enabled = ready) { Text("确认保存") }
-                    OutlinedButton({ save(true) }, Modifier.fillMaxWidth(), enabled = ready) { Text("保存并继续扫码") }
+                    val ready = !busy && !needsCheck && (!needsReview || form.reviewed)
+                    Button({ save() }, Modifier.fillMaxWidth(), enabled = ready) {
+                        Text(if (continuous) "保存并继续扫码" else "确认建档")
+                    }
                 } else {
-                    val retry = info.state == "unknown" || info.state == "incomplete"
+                    val retry = info.state in listOf("unknown", "incomplete", "conflict")
                     Button(
-                        onClick = { clear(); camera = fromCamera || !useReader },
+                        onClick = { clear(); if (fromAlbum) album.launch("image/*") else camera = fromCamera || !useReader },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !busy
                     ) {
                         Icon(Icons.Outlined.QrCodeScanner, null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (retry) "重新扫码" else "继续扫码")
+                        Text(if (fromAlbum) "继续选择图片" else if (retry) "重新扫码" else "继续扫码")
+                    }
+                    if (retry) {
+                        TextButton({ supplement() }, enabled = !busy) { Text("补充产品资料") }
+                        if (!fromAlbum) TextButton({ album.launch("image/*") }, enabled = !busy) { Text("相册识码") }
                     }
                     if (retry && canWrite) {
                         OutlinedButton({ dialog = "ocr" }, Modifier.fillMaxWidth(), enabled = !busy) { Text("拍摄产品标签") }
-                        if (info.state == "incomplete") TextButton({ save(false, pendingOnly = true) }, enabled = !busy) {
-                            Text("提交电脑端待确认队列")
+                        if (info.state == "incomplete") TextButton({ save(pendingOnly = true) }, enabled = !busy) {
+                            Text("提交待确认")
                         }
                     }
+                }
+                if (info.state == "existing") WmsExpandableSection("更多操作", "") {
+                    Column {
                     if (canWrite && info.state == "existing" && !info.code.isNullOrBlank() &&
                         info.items?.singleOrNull()?.active == true
                     ) {
@@ -683,10 +833,11 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                             Text(if (info.bound) "解除此条码绑定" else "绑定原厂条码")
                         }
                     }
-                }
-                RecognitionDetails(info)
+                    RecognitionDetails(info)
+                    }
+                } else RecognitionDetails(info)
                 if (create && canWrite) {
-                    TextButton({ clear() }, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    TextButton({ clear(cancel = true) }, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text("取消建档")
                     }
                 }
@@ -734,7 +885,7 @@ private fun ScanHistory(records: List<Triple<String, String, String>>, close: ()
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Text(listOf("新增", "已有", "重复", "待确认", "无法识别").joinToString("  ") { label ->
+                Text(listOf("新增", "已有", "重复", "待确认", "无法识别", "已取消").joinToString("  ") { label ->
                     label + " " + records.count { it.third == label }
                 })
             }

@@ -86,8 +86,9 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
         writable = _media_actor().role in ('admin', 'warehouse')
         values = dict(
             can_write=writable,
+            user_id=_media_actor().id,
             warehouses=[
-                dict(code=w.code or w.name, name=w.name)
+                dict(code=w.code or w.name, name=w.name, is_default=bool(w.is_default))
                 for w in Warehouse.query.filter_by(status='active')
                 .order_by(Warehouse.is_default.desc(), Warehouse.code)
             ],

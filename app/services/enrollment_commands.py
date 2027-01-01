@@ -23,7 +23,8 @@ from services.brand_registry import (
     _brand_table_ready, ensure_default_brands, get_brand_by_code, resolve_brand,
 )
 from services.brand_rules import extract_brand_identity, normalize_brand_token
-from services.enrollment_lookup import _identify, _inspect
+from services.enrollment_lookup import _identify, _inspect, _identity_conflict
+from services.material_merge_guard import detect_material_merge_critical_conflicts
 from services.material_copy import generate_material_copy_code
 from services.scan_identity import _catalog, _gtin, _ids, _reference
 from services.schneider_barcode import _normalized
@@ -85,6 +86,11 @@ def _bind(mid, info, actor_id, quantity=None, raw_code='', package_override=''):
     ref, key = info.get('reference', ''), info.get('code', '')
     if not key or info.get('bound'):
         raise ValueError('条码为空或已绑定，请重新查询')
+    original = db.session.get(Material, mid)
+    recognized = SimpleNamespace(code='条码', brand=info.get('brand_name'),
+                                 name=info.get('product_name', ''), spec=info.get('model') or ref)
+    if not original or detect_material_merge_critical_conflicts(original, recognized):
+        raise ValueError('条码与原档品牌或型号不一致，请核对产品')
     if key.isdigit():
         aliases = [key[i:] for i in range(3) if key.startswith('0' * i)]
     else:
@@ -293,25 +299,21 @@ def _execute(cmd, actor_id):
     ensure_default_brands(commit=False)
     if cmd.action == 'batch':
         return _batch(cmd, actor_id)
+    warehouse, error = validate_inventory_warehouse(cmd.warehouse)
+    if not cmd.warehouse or error or not warehouse:
+        raise ValueError(error or '请选择仓库')
     if cmd.action == 'unbind':
         return _unbind(cmd, actor_id)
     if cmd.action == 'report_pending':
         return _report_pending(cmd, actor_id)
 
-    warehouse, error = validate_inventory_warehouse(cmd.warehouse)
-    if not cmd.warehouse or error or not warehouse:
-        raise ValueError(error or '请选择仓库')
-
     info = _inspect(warehouse, cmd.code, cmd.reference, brand=cmd.brand, model=cmd.model)
-    if info.get('state') in ('unknown', 'incomplete'):
+    if info.get('state') in ('unknown', 'incomplete', 'conflict'):
         raise ValueError(info.get('message') or '产品资料不完整或未识别，暂不能保存')
-
-    # 若请求显式携带 reference（例如施耐德旧客户端或目录查重），核验与服务端复查一致
-    if cmd.reference:
-        bobj = get_brand_by_code(info.get('brand_code', 'schneider'))
-        norm_req = normalize_brand_token(cmd.reference, case_sensitive=bool(getattr(bobj, 'case_sensitive', False)))
-        if info.get('reference') != norm_req and info.get('order_code') != norm_req:
-            raise ValueError('条码与订货号/型号不一致，请重新查询')
+    conflict = _identity_conflict(info, brand=cmd.brand, model=cmd.model,
+                                  reference=cmd.reference, spec=cmd.spec, name=cmd.name)
+    if conflict:
+        raise ValueError(conflict)
 
     if cmd.action == 'create':
         if info['state'] != 'new' and not (info['state'] == 'review' and cmd.reviewed):

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from functools import partial
+from types import SimpleNamespace
 
 from db import db
 from models import (
@@ -27,8 +29,9 @@ from services.brand_registry import (
     _brand_table_ready, ensure_default_brands, get_brand_by_code, resolve_brand,
 )
 from services.brand_rules import (
-    PARAM_LABELS, extract_brand_identity, normalize_brand_token,
+    PARAM_LABELS, extract_brand_identity, normalize_brand_token, normalize_mitsubishi_model_key,
 )
+from services.material_merge_guard import detect_material_merge_critical_conflicts
 from services.material_copy import preview_next_material_code
 from services.scan_identity import (
     _candidates, _catalog, _extract_reference, _gtin, _ids, _reference,
@@ -88,7 +91,19 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
     if not category and category_hint:
         category = MaterialCategory.query.filter(MaterialCategory.name == category_hint).first()
 
-    # 3. 第三优先：通用功能分类兜底
+    # 同品牌、同系列的启用档案只有一个一致分类时才采用。
+    series = re.match(r'^[A-Z]+\d+[A-Z0-9-]*', (model or '').upper())
+    if not category and brand_name and series:
+        prefix = series.group()
+        prior = Material.query.filter(
+            Material.brand == brand_name, Material.status == 'active',
+            Material.category_id.isnot(None),
+            (Material.spec == prefix) | Material.spec.startswith(prefix + ' '),
+        ).with_entities(Material.category_id).distinct().limit(2).all()
+        if len(prior) == 1:
+            category = db.session.get(MaterialCategory, prior[0][0])
+
+    # 通用功能分类兜底
     if not category:
         cat_candidates = []
         if any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
@@ -331,8 +346,13 @@ def _identify(code='', reference='', brand='', model=''):
         barcode_result = _identify_by_barcode(code)
         # 如果用户同时手工补充了品牌和订货号/型号（如未知条码后的补充查重），合并条码并进入品牌规则
         if barcode_result.get('state') == 'unknown' and (brand or reference or model) and barcode_result.get('classification') in ('product_gtin', 'outer_gtin', 'vendor_structured'):
-            manual = _identify('', reference=reference, brand=brand, model=model)
+            gc = barcode_result.get('gc_code')
+            manual = _identify('', reference=reference, brand=brand or ('mitsubishi' if gc else ''), model=model)
             if manual.get('state') != 'unknown':
+                if gc:
+                    if manual.get('brand_code') != 'mitsubishi':
+                        return dict(state='conflict', message='条码与品牌不一致，请重新核对')
+                    manual.update(candidate_only=True, gc_code=gc, auto_bind=False)
                 manual['code'] = barcode_result.get('code') or ''
                 manual['barcode_type'] = barcode_result.get('barcode_type') or 'GTIN-14'
                 manual['package'] = barcode_result.get('package') or '单品'
@@ -429,12 +449,50 @@ def _items(ids, warehouse):
                  active=m.status == 'active') for m in rows]
 
 
+def _identity_conflict(info, *, brand='', model='', reference='', name='', spec=''):
+    """目录身份、提交资料与旧档的明确冲突不能由人工勾选放行。"""
+    expected = get_brand_by_code(info.get('brand_code') or 'schneider')
+    if not expected:
+        return '无法核实品牌，请重新查询'
+    if brand:
+        supplied, _ = resolve_brand(brand)
+        if not supplied or supplied.code != expected.code:
+            return '条码与品牌不一致，请核对产品'
+    ref = info.get('reference') or ''
+    case = bool(expected.case_sensitive)
+    if reference and normalize_brand_token(reference, case_sensitive=case) not in (ref, info.get('order_code')):
+        return '条码与订货号不一致，请核对产品'
+    full = info.get('model') or (ref if info.get('identity_type') == 'full_model' else '')
+    key = (normalize_mitsubishi_model_key if expected.code == 'mitsubishi'
+           else partial(normalize_brand_token, case_sensitive=case))
+    for value in (model, spec):
+        if not value:
+            continue
+        if expected.code == 'schneider' and key(value) == key(ref):
+            continue
+        if expected.code == 'schneider' and key(value) in _catalog()[1] and key(value) != key(full):
+            return '规格中的订货号与条码不一致，请核对产品'
+        if full and key(value) != key(full):
+            return '条码与产品型号不一致，请核对后重新扫码'
+    if not full and model and spec and key(model) != key(spec):
+        return '型号与规格不一致，请重新核对'
+    recognized = SimpleNamespace(code='识别', brand=expected.name, name='', spec=full)
+    supplied = SimpleNamespace(code='填写', brand=expected.name, name=name, spec=spec or model)
+    if detect_material_merge_critical_conflicts(recognized, supplied):
+        return '产品关键参数不一致，请核对型号'
+    return ''
+
+
 def _inspect(warehouse, code='', reference='', brand='', model=''):
     """扫码/手工查询全品牌统一入口，返回完整场景状态（new/existing/duplicate/inactive/incomplete/review/unknown）。"""
     ensure_default_brands(commit=False)
     result = _identify(code, reference, brand=brand, model=model)
-    if result.get('state') in ('unknown', 'incomplete'):
+    if result.get('state') in ('unknown', 'incomplete', 'conflict'):
         return result
+    if code and (brand or model or reference):
+        conflict = _identity_conflict(result, brand=brand, model=model, reference=reference)
+        if conflict:
+            return dict(result, state='conflict', message=conflict)
 
     bcode = result.get('brand_code') or 'schneider'
     brand_obj = get_brand_by_code(bcode)
@@ -442,7 +500,7 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
     id_type = result.get('identity_type') or ('order_code' if bcode == 'schneider' else 'full_model')
 
     # 对本地目录命中的低压电器也校验参数完整性
-    if brand_obj and brand_obj.match_strategy == 'model_with_params' and not result.get('order_code'):
+    if brand_obj and (bcode == 'mitsubishi' or brand_obj.match_strategy == 'model_with_params'):
         ev = extract_brand_identity(brand_obj, order_code=result.get('order_code', ''), spec=result.get('model') or ref)
         if not ev.complete and ev.missing_params:
             return dict(
@@ -452,7 +510,7 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
                 extracted_params=ev.extracted_params,
                 message=ev.reason,
             )
-        if ev.complete:
+        if ev.complete and bcode != 'mitsubishi' and not result.get('order_code'):
             ref = ev.normalized_value
             id_type = ev.identity_type
             result['reference'] = ref
