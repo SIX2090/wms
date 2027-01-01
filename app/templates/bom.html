@@ -219,6 +219,20 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
   const kittingModalEl = document.getElementById('bomKittingModal');
   const kittingModal = (kittingModalEl && window.bootstrap) ? new bootstrap.Modal(kittingModalEl) : null;
   let currentKittingBom = null;
+  const kittingBody = document.getElementById('bomKittingBody');
+  const summaryEl = document.getElementById('bomKittingSummary');
+  const setsInput = document.getElementById('bomKittingSets');
+  const warehouse = document.getElementById('bomKittingWarehouse');
+  let kittingRequest = 0;
+
+  function clearKitting() {
+    kittingRequest++;
+    kittingBody?.replaceChildren();
+    if (summaryEl) {
+      summaryEl.classList.add('d-none');
+      summaryEl.textContent = '';
+    }
+  }
 
   function makeCell(text, cls) {
     const td = document.createElement('td');
@@ -228,13 +242,14 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
   }
 
   async function runKittingCalc() {
-    if (!currentKittingBom) return;
-    const whId = document.getElementById('bomKittingWarehouse')?.value || '';
-    const sets = document.getElementById('bomKittingSets')?.value || '1';
+    clearKitting();
+    if (!currentKittingBom || !kittingBody) return;
+    const request = kittingRequest;
+    const whId = warehouse?.value;
+    const sets = setsInput?.value;
     if (!whId) { showToast('请选择领料仓库', 'warning'); return; }
-    const tbody = document.getElementById('bomKittingBody');
-    const summaryEl = document.getElementById('bomKittingSummary');
-    tbody.replaceChildren();
+    if (!Number.isFinite(Number(sets)) || Number(sets) <= 0) { showToast('请输入大于 0 的生产套数', 'warning'); return; }
+    const tbody = kittingBody;
     const loadingTr = document.createElement('tr');
     const loadingTd = makeCell('正在试算齐套…', 'text-center text-muted py-3');
     loadingTd.colSpan = 12;
@@ -243,6 +258,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
     try {
       const qs = new URLSearchParams({warehouse_id: whId, sets: sets});
       const res = await WMS.api.get('/api/bom/' + encodeURIComponent(currentKittingBom.id) + '/kitting?' + qs.toString());
+      if (request !== kittingRequest || !tbody.isConnected) return;
       if (summaryEl) {
         summaryEl.classList.remove('d-none', 'alert-success', 'alert-warning', 'alert-light');
         summaryEl.classList.add(res.is_kitted ? 'alert-success' : 'alert-warning');
@@ -283,6 +299,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
         tbody.appendChild(tr);
       });
     } catch (error) {
+      if (request !== kittingRequest || !tbody.isConnected) return;
       tbody.replaceChildren();
       const tr = document.createElement('tr');
       const td = makeCell(error.message || '齐套试算失败', 'text-center text-danger py-3');
@@ -304,30 +321,30 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       if (sub) sub.textContent = 'BOM：' + currentKittingBom.bomNo + '（' + currentKittingBom.product + '）';
       const pushBtn = document.getElementById('bomKittingPushBtn');
       if (pushBtn) pushBtn.disabled = !currentKittingBom.active;
-      const setsEl = document.getElementById('bomKittingSets');
-      if (setsEl) setsEl.value = '1';
+      if (setsInput) setsInput.value = '1';
       const locEl = document.getElementById('bomKittingLocation');
       if (locEl) locEl.value = '';
       const orderEl = document.getElementById('bomKittingOrder');
       if (orderEl) orderEl.value = '';
-      const summaryEl = document.getElementById('bomKittingSummary');
-      if (summaryEl) summaryEl.textContent = '';
-      const tbodyEl = document.getElementById('bomKittingBody');
-      if (tbodyEl) tbodyEl.replaceChildren();
       if (kittingModal) kittingModal.show();
-      if (document.getElementById('bomKittingWarehouse')?.value) runKittingCalc();
+      if (warehouse?.value) runKittingCalc();
+      else clearKitting();
     });
   });
 
   document.getElementById('bomKittingCalcBtn')?.addEventListener('click', runKittingCalc);
-  document.getElementById('bomKittingWarehouse')?.addEventListener('change', runKittingCalc);
+  kittingModalEl?.addEventListener('hide.bs.modal', clearKitting);
+  setsInput?.addEventListener('input', clearKitting);
+  setsInput?.addEventListener('change', clearKitting);
+  warehouse?.addEventListener('input', clearKitting);
+  warehouse?.addEventListener('change', runKittingCalc);
 
   const pushBtn = document.getElementById('bomKittingPushBtn');
   if (pushBtn) {
     pushBtn.addEventListener('click', async () => {
       if (!currentKittingBom || !currentKittingBom.active || pushBtn.disabled) return;
       const whId = Number(document.getElementById('bomKittingWarehouse')?.value || 0);
-      const sets = Number(document.getElementById('bomKittingSets')?.value || 1);
+      const sets = Number(setsInput?.value);
       if (!whId) { showToast('请选择领料仓库', 'warning'); return; }
       if (!Number.isFinite(sets) || sets <= 0) { showToast('请输入大于 0 的生产套数', 'warning'); return; }
       const locEl = document.getElementById('bomKittingLocation');
@@ -356,14 +373,24 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
 
   const whereForm = document.getElementById('bomWhereUsedForm');
   if (whereForm) {
+    const keyword = document.getElementById('bomWhereUsedKeyword');
+    const tbody = document.getElementById('bomWhereUsedBody');
+    let whereRequest = 0;
+    function clearWhereUsed() {
+      whereRequest++;
+      tbody.replaceChildren();
+    }
+    keyword.addEventListener('input', clearWhereUsed);
+    document.getElementById('bomWhereUsedModal')?.addEventListener('hide.bs.modal', clearWhereUsed);
     whereForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      const kw = (document.getElementById('bomWhereUsedKeyword')?.value || '').trim();
+      clearWhereUsed();
+      const request = whereRequest;
+      const kw = keyword.value.trim();
       if (!kw) return;
-      const tbody = document.getElementById('bomWhereUsedBody');
-      tbody.replaceChildren();
       try {
         const res = await WMS.api.get('/api/bom/where_used?' + new URLSearchParams({keyword: kw}).toString());
+        if (request !== whereRequest || !tbody.isConnected) return;
         if (!res.items || !res.items.length) {
           const tr = document.createElement('tr');
           const td = makeCell('未找到引用该物料的 BOM', 'text-center text-muted py-3');
@@ -399,6 +426,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
           tbody.appendChild(tr);
         });
       } catch (error) {
+        if (request !== whereRequest || !tbody.isConnected) return;
         const tr = document.createElement('tr');
         const td = makeCell(error.message || '反查失败', 'text-center text-danger py-3');
         td.colSpan = 7;

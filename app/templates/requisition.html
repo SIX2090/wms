@@ -224,6 +224,7 @@
 </div>
 
 {% if can_manage_requisition %}
+{% include '_requisition_bom_picker.html' %}
 <div class="modal fade" id="orderModal" tabindex="-1" aria-labelledby="orderModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -289,7 +290,6 @@
 {% block extra_js %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if can_manage_requisition %}
-{% include '_requisition_bom_picker.html' %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/requisition-bom.js') }}?v={{ static_asset_version('js/requisition-bom.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
