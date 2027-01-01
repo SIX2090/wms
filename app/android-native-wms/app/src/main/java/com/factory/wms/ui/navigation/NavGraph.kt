@@ -635,11 +635,18 @@ fun AppNavGraph(navController: NavHostController = rememberNavController()) {
                     )
                 }
 
+                composable(Screen.ScanEnrollment.route) {
+                    ScanEnrollmentScreen(
+                        onBack = { navController.popBackStack() },
+                        onDetail = { id -> navController.navigate("${Screen.MaterialArchiveDetail.route}/$id") }
+                    )
+                }
                 composable(Screen.MaterialArchive.route) {
                     val materialArchiveViewModel: MaterialArchiveViewModel = viewModel()
                     MaterialArchiveSearchScreen(
                         viewModel = materialArchiveViewModel,
                         onBack = { navController.popBackStack() },
+                        onEnroll = { navController.navigate(Screen.ScanEnrollment.route) },
                         onOpenDetail = { material ->
                             material.id?.takeIf { it > 0 }?.let { id ->
                                 navController.navigate("${Screen.MaterialArchiveDetail.route}/$id")

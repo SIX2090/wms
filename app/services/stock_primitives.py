@@ -1038,8 +1038,8 @@ def _acquire_order_write_lock(model_cls, record_id, expected_status, eager_load=
         return None, False
 
 
+# __all__ 保持历史库存入口契约，锁失败提示由经办路由和服务显式导入。
 __all__ = [
-    'ORDER_NOT_LOCKED',
     'ReportFilterError',
     'get_active_warehouses',
     'is_warehouse_active',

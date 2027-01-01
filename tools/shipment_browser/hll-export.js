@@ -48,8 +48,12 @@
     // The portal can retain the modal in the DOM after the exit animation.
     const shown = e => e.checkVisibility?.({checkVisibilityCSS:true, visibilityProperty:true}) !== false;
     const dialogs = () => all('[role=dialog]').filter(shown);
+<<<<<<< HEAD
     const dialog = () => dialogs().find(e => text(e).includes('导出记录') &&
         text(e).includes('导出时间') && text(e).includes('状态'));
+=======
+    const dialog = () => dialogs().find(e => text(e).includes('导出记录'));
+>>>>>>> origin/main
     const warning = () => all('.ant-message-error,.ant-message-warning,.ant-alert-error,.ant-alert-warning,' +
         '.ant-notification-notice-error,.ant-notification-notice-warning,' +
         '.ant-notification-notice-icon-error,.ant-notification-notice-icon-warning').length > 0;

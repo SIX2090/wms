@@ -4609,7 +4609,7 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **真实官网复核与根因查明（2026-12-31 续）** 在独立 Edge 159 对真实货拉拉官网「导出记录」弹窗做主世界 React Fiber 与官网前端脚本只读诊断，查明四项真实根因：① 官网公共弹窗组件（`umi.js`）将关闭回调 `onClickCloseBtn` 绑定在自定义 `closeIcon` 的内层 `<svg>` 上，外层 `button.ant-modal-close` 的 `onCancel` 未关闭弹窗，导致对 `button` 调用 `.click()` 不经过 `<svg>` 而不触发关闭；② 点击「导出」后官网先弹出「数据处理中... 稍后请在【导出记录】中下载。」提示框，旧 `dialog()` 仅按包含「导出记录」匹配，点击「查看导出记录」后误命中正在退场的提示框而抛错中止；③ 官网「导出记录」表头仅「导出时间、状态、操作」且 `rowKey` 为 `createdAt-index`，提示框亦无任务编号，旧 `task.ownerVerified = Boolean(receipt)` 会导致集中接单无编号时一律停止；④ 官网「下载」按钮调用 `window.open(fileUrl)`，集中接单无用户手势时会被 Edge 弹窗拦截器静默拦截。
 - **二次修复与同类排查** `tools/shipment_browser/hll-export.js`：① `close(d)` 在已核验唯一关闭控件内查唯一可见 `<svg>`，核验归属后派发可冒泡 `MouseEvent('click', {bubbles:true, cancelable:true, composed:true})`（同时兼容内层 `<svg>` 与外层 `button` 绑定，无 `<svg>` 回退 `control.click()`，多 `<svg>` 歧义停止）；② `dialog()` 精确限定同时含「导出记录、导出时间、状态」；③ 仅集中接单（`relay`）且官网无任务编号列时，须同时满足导出前记录为 0、导出后全表仅 1 条新记录、位于点击时间窗内且下载前后不变，再由 WMS 写锁内逐单校验企业、日期、全量单号与逐单实付分值（单机模式无编号仍保留人工确认）。`tools/hll_browser/open-excel.js`、`portal.js`、`manifest.json`、`package.py`、`start-relay.ps1`：仅在 `task.download()` 同步窗口内将严格匹配 `oimg.huolala.cn/excel/YYYYMMDD/*.xlsx` 的 `window.open` 转为无 Cookie `GET` 供 `webRequest` 捕获并立刻恢复原 `window.open`，不新增扩展权限。全仓库检索 `ant-modal-close`、`history_close`、`hll-export.js` 确认仅扩展打包与桌面工作台复用同一脚本，无其他同类入口。
 - **真实官网与隔离复验** 打包扩展在真实官网 `ISOLATED` world 连续 2 轮自动打开并关闭「导出记录」均 100% 通过（`remainingDialogs: 0, domDialogs: 0, interactive: true`）；真实官网 `2026-12-31` 导出文件经 `open-excel.js` + `webRequest` 捕获通过（`matchInit/matchTab/matchUrl/startsPK` 全真，5678 字节），经隔离 WMS 解析核对实付 70.61 元一致并成功入库；普通无扩展客户端重复同步 `2026-12-31` 返回 `current`（0 重导、0 重复入库），失败/停止后按钮及另一无扩展账号均立即恢复在线可用。另查明官网导出记录缓存 24 小时且无删除按钮，现有 `hll_relay.py` 的 `prior != 0` 门禁保留原测试断言，待使用人确认是否放宽 24 小时内多日期连续同步口径。受管隔离回退及 20 模块相邻回归见本地验证记录。
-- **生效确认** 待确认。仅本地候选提交，未推送、未跑目标 SHA 正式 CI、未部署。生产需重启 WMS 服务生效，并同步更新服务器专用扩展 1.2.2。回退两端程序，不还原或覆盖业务记录。
+- **生效确认** 待确认。以合并后目标提交（2027.01.1）正式 CI 全绿及封存切换验收为准。生产需重启 WMS 服务生效，并同步更新服务器专用扩展 1.2.2。回退两端程序，不还原或覆盖业务记录。
 
 ## （新发现）制造业务复审（2026-12-30，本地修复待验收）
 
@@ -4691,6 +4691,13 @@ AI 读查询、业务分析 | read_queries、business_reads 共四处 | legacy.r
 - **修复及同类排查** master_defaults 仅对空仓集合执行默认初始化，保留显式导入的仓名与已有分类。核对安装和重启路径。
 - **回归** test_audit30_masters.py 改名后四仓及层级不变。
 - **生效确认** 待确认。隔离验证，正式 CI 和现场待验。生产需重启 WMS 服务生效。
+
+### BUG-2026-12-31-520: 制造整改版销售列、其他入库样式与库存接口回归
+
+- **触发与根因** 573b08d64 的 WMS CI 3159 有 5 项失败。销售复制夹具仍定位单参数函数，列检查仍为 15 列。其他入库新增和查看加载不同样式，新增两条强制规则使全站达到 362 条。锁单失败文案混入历史库存原语导出表。
+- **修复及同类排查** 核对复制、模板、粘贴及列配置的消费方，按真实签名执行复制，逐列断言原 15 列和行交期。两页共用宽度变量，其他单据保留原默认值，保留全站 360 条上限。9 个路由和 4 个服务显式导入锁失败文案，无通配调用，恢复原有库存接口清单，不改加锁和过账。
+- **回归** test_document_copy_context_runtime、test_frontend_document_unification、test_frontend_polish_20261208、test_card8_stock_primitives_runtime_regression。隔离 Edge 在 1366 和 1920 下对照 19 个共用字段，修正后位置和宽度差异均为 0。
+- **生效确认** 待确认。目标提交以正式 CI 和切换记录为准。生产需重启 WMS 服务生效。
 
 ### BUG-2026-12-31-519: 其他入库新增与查看明细位置不同
 

@@ -829,7 +829,9 @@ class WmsRepository(
         }
     }
 
-    suspend fun getMaterialInfo(code: String, warehouseCode: String? = null, checkId: Long? = null): Result<MaterialDto> {
+    suspend fun getMaterialInfo(
+        code: String, warehouseCode: String? = null, checkId: Long? = null, stockBarcode: Boolean = false
+    ): Result<MaterialDto> {
         val session = RetrofitClient.sessionSnapshot()
         // Legacy cache rows have no ownership. Leave them untouched and never reuse them.
         val cacheKey = if (session.ownerServer != null && session.userId != null && !session.token.isNullOrBlank()) {
@@ -840,13 +842,18 @@ class WmsRepository(
         return try {
             // 网络优先：查库存要求实时准确，先请求后端（已选仓库时按仓库级口径），成功后再回写本地缓存
             val response = retryGatewayRead {
-                RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)
+                if (stockBarcode) {
+                    RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, stockBarcode = 1)
+                } else {
+                    RetrofitClient.apiServiceFor(session).materialInfo(code, warehouseCode, checkId)
+                }
             }
             val result = handleResponse<MaterialDto>(response)
             result.fold(
                 onSuccess = { dto ->
                     // 成功后更新缓存（本地库不可用时跳过，不影响主流程）
-                    if (cacheKey != null && session.generation == RetrofitClient.sessionSnapshot().generation)
+                    // 外盒码不是真实物料编码，离线回填会把二者混淆。
+                    if (dto.code == code && cacheKey != null && session.generation == RetrofitClient.sessionSnapshot().generation)
                         safeCache { materialDao?.insert(dto.toEntity().copy(code = cacheKey)) }
                 },
                 onFailure = { }

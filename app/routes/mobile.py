@@ -533,30 +533,28 @@ def register_mobile_routes(
         keyword = (request.args.get('code') or request.args.get('q') or '').strip()
         # BUG-2026-09-03-002：查询支持可选 warehouse（仓库名/编码），返回该仓库级账面库存
         _lk_wh, _lk_wh_raw = None, (request.args.get('warehouse') or '').strip()
-        if request.endpoint == 'mobile_stock_lookup':
+        stock_lookup = request.endpoint == 'mobile_stock_lookup'
+        if stock_lookup or _lk_wh_raw:
             _lk_wh, _lk_err = validate_inventory_warehouse(_lk_wh_raw)
             if not _lk_wh_raw or _lk_err:
                 return jsonify({'status': 'error', 'success': False, 'msg': _lk_err or '请选择仓库'}), 400
-        if _lk_wh_raw:
-            _lk_wh, _lk_err = validate_inventory_warehouse(_lk_wh_raw)
-            if _lk_err: return jsonify({'status': 'error', 'success': False, 'msg': _lk_err}), 400
-        material, matches = find_mobile_material(keyword)
+        note, matches = '', []
+        if stock_lookup and request.args.get('stock_barcode') == '1' and keyword.isdigit() and 12 <= len(keyword) <= 14:
+            from services.enrollment_lookup import resolve_schneider_barcode
+            material = Material.query.filter_by(code=keyword).first()
+            if not material:
+                material, note = resolve_schneider_barcode(keyword)
+        else:
+            material, matches = find_mobile_material(keyword)
         if material:
-            return jsonify({
-                'status': 'success',
-                'success': True,
-                'data': mobile_material_payload(material, warehouse=_lk_wh),
-            })
+            data = mobile_material_payload(material, warehouse=_lk_wh)
+            if note:
+                data['barcode_note'] = note
+            return jsonify(status='success', success=True, data=data)
         if matches:
-            return jsonify({
-                'status': 'multiple',
-                'success': True,
-                'msg': '请选择物料',
-                'data': {
-                    'matches': [mobile_material_payload(item, warehouse=_lk_wh) for item in matches],
-                },
-            })
-        return jsonify({'status': 'error', 'success': False, 'msg': '物料不存在'}), 404
+            data = {'matches': [mobile_material_payload(item, warehouse=_lk_wh) for item in matches]}
+            return jsonify(status='multiple', success=True, msg='请选择物料', data=data)
+        return jsonify(status='error', success=False, msg=note or '物料不存在'), 404
 
     @app.route('/mobile/api/scan_submit', methods=['POST'])
     @_web_or_api_role_required('warehouse')

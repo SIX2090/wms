@@ -29,7 +29,7 @@ from routes.department import register_department_routes
 from routes.contract import register_contract_routes
 from routes.backup import register_backup_routes
 from routes.approval import register_approval_routes
-from routes.mobile import register_mobile_routes
+from routes.mobile import register_mobile_routes, _recognize_rate_limited
 from routes.wechat_share import register_wechat_share_routes
 from routes.health import register_health_routes
 
@@ -78,6 +78,8 @@ def mount_mobile(
     run_wechat_share_for_today,
 ):
     """H5、Bearer 双通道扫码与微信分享。"""
+    from routes.scan_enrollment import register_scan_enrollment
+    register_scan_enrollment(app, csrf, models, rate_limited=_recognize_rate_limited)
     register_mobile_routes(
         app,
         _ai_call_llm_vision=models.call_vision,

@@ -92,6 +92,10 @@ def material_name_spec_exists(name, spec, brand=None, exclude_id=None):
     规格不同品牌（继电器底座 PF113A-E BY OMZ/C：104013 无品牌 / 112008 欧姆龙），
     说明现场就是按品牌区分物料的。
     """
+    from services.scan_identity import _ids, _reference_key
+    ref = _reference_key(brand, spec)
+    if ref and any(mid != exclude_id for mid in _ids(ref)):
+        return True
     return find_material_by_name_spec_brand(
         name, spec, brand=brand, exclude_id=exclude_id) is not None
 

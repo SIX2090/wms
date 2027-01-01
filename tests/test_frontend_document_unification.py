@@ -167,7 +167,16 @@ const ctx = {
         },
         DocumentGrid: {
             createMaterialLookup: () => ({ beforeMaterialLookup(){}, captureContext(){}, contextUnchanged(){ return true; }, lookupMaterials(){ return []; } }),
-            attach(opts) { gridCalls++; assert.equal(opts.columns.length, 15); return { destroy(){ gridDestroyed++; } }; }
+            attach(opts) {
+                gridCalls++;
+                assert.deepEqual(Array.from(opts.columns, col => col.key), [
+                    'material_code', 'material_name', 'spec', 'unit', 'quantity', 'price', 'tax_rate',
+                    'untaxed', 'tax', 'included', 'batch_no', 'serial_no', 'contract_no',
+                    'project_name', 'line_delivery', 'remark'
+                ]);
+                assert.equal(opts.columns[14].type, 'date');
+                return { destroy(){ gridDestroyed++; } };
+            }
         },
         DocumentDraft: {
             attach(opts) { draftCalls++; return { opts, destroy(){ draftDestroyed++; } }; }

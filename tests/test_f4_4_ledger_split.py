@@ -1266,3 +1266,4 @@ POST_SPLIT_BUGS.update({f'BUG-2026-12-31-{n}': 'open' for n in range(507, 512)})
 POST_SPLIT_BUGS.update({f'BUG-2026-12-31-{n}': 'open' for n in range(512, 514)})
 POST_SPLIT_BUGS.update({f'BUG-2026-12-31-{n}': 'open' for n in range(514, 519)})
 POST_SPLIT_BUGS.update({f'BUG-2026-12-31-{n}': 'open' for n in range(519, 520)})
+POST_SPLIT_BUGS['BUG-2026-12-31-520'] = 'open'

@@ -129,8 +129,8 @@ textarea.form-control {
 #materialTable {
     margin-bottom: 0 !important;
     border-collapse: collapse !important;
-    width: 100% !important;
-    table-layout: auto !important;
+    width: var(--wms-material-table-width, 100%) !important;
+    table-layout: var(--wms-material-table-layout, auto) !important;
 }
 /* 表头 - T+ 风格 */
 #materialTable thead th {

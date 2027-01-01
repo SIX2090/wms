@@ -360,6 +360,9 @@ internal fun HomeWorkbench(
             if (!large) HomeCollapsibleSection("开始作业", true) {
                 HomeTileGrid(work, onNavigate, false, drafts)
             }
+            androidx.compose.material3.OutlinedButton(
+                onClick = { onNavigate(Screen.ScanEnrollment) }, modifier = Modifier.fillMaxWidth()
+            ) { Text("扫码建档　·　施耐德") }
             HomeCollapsibleSection("查询与报表", false) {
                 HomeTileGrid(cards.filter { it.group == HomeCardGroup.REPORT && caps.isCardVisible(it.screen) }, onNavigate, LocalDensity.current.fontScale > 1.3f)
             }

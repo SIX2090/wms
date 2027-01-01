@@ -1651,6 +1651,7 @@
 | BUG-2026-12-30-509 | bugs | entries-2026-12.md |
 | BUG-2026-12-30-510 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-501 | bugs | entries-2026-12.md |
+| BUG-2026-12-31-520 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-519 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-514 | bugs | entries-2026-12.md |
 | BUG-2026-12-31-515 | bugs | entries-2026-12.md |
