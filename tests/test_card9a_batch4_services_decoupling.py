@@ -275,8 +275,17 @@ def test_material_merge_preview_constants_and_checks(memory_flask_app):
         material_merge_preview,
     )
 
-    assert 'mrp_run_item' in MATERIAL_MERGE_REF_TABLES
-    assert len(MATERIAL_MERGE_REF_TABLES) == 22
+    expected_refs = {
+        'adjustment_order_item', 'after_sale_out_order_item', 'ai_document_item',
+        'bom_item', 'in_order_item', 'inventory_check_item', 'inventory_check_scan_item',
+        'material_image', 'out_order_item', 'production_requisition_item', 'project_bom_item',
+        'purchase_order_item', 'purchase_request_item', 'sales_order_item', 'stock_transaction',
+        'subcontract_issue_item', 'subcontract_item', 'subcontract_receive_item',
+        'transfer_order_item', 'work_order', 'work_order_material', 'mrp_run_item',
+        'manufacturer_reference',
+    }
+    assert set(MATERIAL_MERGE_REF_TABLES) == expected_refs
+    assert len(MATERIAL_MERGE_REF_TABLES) == len(expected_refs) == 23
     assert set(MATERIAL_MERGE_QUANTITY_TABLES) == {'location_inventory', 'opening_stock'}
 
     u1 = Unit(code='PCS', name='件')

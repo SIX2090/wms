@@ -115,8 +115,8 @@ android {
         // 3.10.22 (148)：修复 WMS CI #3035 存量契约兼容（ContractInputCard 锚点回归 ScanScreens.kt 等）并以独立版本号完成三绿发布。
         // 3.10.23 (149)：出库备注紧跟合同编号，入库、出库完成后不再弹窗询问打印。
         // 3.10.24 (150)：查库存支持按所选仓库播报扫码结果。
-        versionCode = 154
-        versionName = "3.10.28"
+        versionCode = 155
+        versionName = "3.10.29"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 
@@ -243,6 +243,10 @@ android {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
             all {
+                // Robolectric 自行下载 Android SDK，避免 CI 访问 repo1 时被限流。
+                if (System.getenv("GITHUB_ACTIONS") == "true") {
+                    it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+                }
                 it.testLogging {
                     events(
                         org.gradle.api.tasks.testing.logging.TestLogEvent.STARTED,
