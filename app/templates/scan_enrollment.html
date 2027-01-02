@@ -17,6 +17,7 @@
 #enroll [hidden],#enroll #enHome [hidden]{display:none}
 #enroll #enHome:has(#enScanActions[hidden]){padding-block:6px}
 #enroll #enSummary{font-weight:600}
+#enroll #enFind.wire-spec .general-input,#enroll #enFind:not(.wire-spec) .wire-input{display:none}
 #enroll #enFields{border:0;padding:0;min-width:0}
 #enroll #enCompare{white-space:pre-line}
 #enroll small,#enroll p{font-size:14px;color:#536c83;margin:6px 0 10px;overflow-wrap:anywhere}
@@ -87,14 +88,14 @@
   </div>
   <div id="enChoices" hidden></div>
   <form id="enFind" hidden>
-    <label for="enCode">扫码枪 / PDA</label>
-    <div class="line">
+    <label class="general-input" for="enCode">扫码枪 / PDA</label>
+    <div class="line general-input">
       <input style="flex:3" id="enCode" placeholder="扫描或输入商品条码" maxlength="512" autocomplete="off">
       <button type="submit">查询</button>
     </div>
-    <button type="button" id="enManualToggle">补充产品资料</button>
+    <button type="button" class="general-input" id="enManualToggle">补充产品资料</button>
     <div id="enManual" hidden>
-    <div class="line">
+    <div class="line general-input">
       <label>品牌
         <select id="enBrandSelect"><option value="">自动识别 / 不指定</option></select>
       </label>
@@ -102,7 +103,8 @@
         <input id="enReference" placeholder="如 LV510485 / 6ES7516-3AN02-0AB0" maxlength="100" autocomplete="off">
       </label>
     </div>
-    <label for="enModelInput">完整产品型号（如 FX5U-32MT/ES、NXB-63 2P C16）</label>
+    <label class="general-input" for="enModelInput">完整产品型号（如 FX5U-32MT/ES、NXB-63 2P C16）</label>
+    <label class="wire-input" for="enModelInput">宝胜电线 · 型号、电压、截面（mm²）和线色</label>
     <div class="line">
       <input style="flex:3" id="enModelInput" placeholder="填写完整型号" maxlength="160" autocomplete="off">
       <button type="button" id="enCheck">查重</button>

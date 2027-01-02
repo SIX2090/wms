@@ -36,6 +36,9 @@ PARAM_LABELS = {
     'coil_voltage': '线圈电压',
     'rated_voltage': '额定电压',
     'leakage_current': '漏电动作电流',
+    'wire_type': '电线型号',
+    'section': '导体截面（mm²）',
+    'color': '线色',
 }
 
 
@@ -175,6 +178,44 @@ def normalize_mitsubishi_model_key(raw_model: str) -> str:
     return re.sub(r'\s+', ' ', s).strip()
 
 
+def _baosheng_wire(brand, spec: str, name: str) -> BrandIdentityEvaluation:
+    """仅归一可确认的单芯电线。保留阻燃等级、导体型号、电压、截面及颜色。"""
+    text = re.sub(r'\s*[-‐‑–—]\s*', '-', f'{spec} {name}')
+    patterns = {
+        'wire_type': r'(?<![A-Z0-9-])((?:[A-Z][A-Z0-9]*-)*(?:BVR?|RV|BYJ))(?![A-Z0-9]|-[A-Z])',
+        'rated_voltage': r'(?<![0-9./])([0-9]{2,4}\s*/\s*[0-9]{2,4}\s*V)(?![A-Z0-9])',
+        'section': r'(?<![\d.])([0-9]+(?:\.[0-9]+)?)\s*(?:MM\s*2|平方毫米|平方)(?![0-9])',
+        'color': r'(黄绿双|绿黄双|黄绿|绿黄|[浅深淡]?[蓝红黑黄绿白棕橙紫灰粉])(?:色|(?=$|[\s,，/、()]))',
+    }
+    params = {}
+    for field_name, pattern in patterns.items():
+        values = {re.sub(r'\s+', '', v) for v in re.findall(pattern, text)}
+        if len(values) == 1:
+            params[field_name] = values.pop()
+    # 不把多芯、组合截面或未验证的后缀降级为单芯。
+    if re.search(r'(?<!\d)(?!1\s*[*×X芯])\d+\s*[*×X芯]|\+|多芯', text):
+        params.pop('section', None)
+    if 'section' in params:
+        area = params['section']
+        if not area.strip('0.'):
+            del params['section']
+        elif '.' in area:
+            params['section'] = area.rstrip('0').rstrip('.')
+    if params.get('color') in ('黄绿双', '绿黄双', '黄绿', '绿黄'):
+        params['color'] = '黄绿双'
+    missing = [key for key in patterns if key not in params]
+    result = BrandIdentityEvaluation(brand_code=brand.code, brand_name=brand.name, full_model=spec,
+                                     series=params.get('wire_type', ''), complete=not missing,
+                                     missing_params=missing, extracted_params=params)
+    if missing:
+        result.reason = '请核对宝胜电线的' + '、'.join(PARAM_LABELS[key] for key in missing)
+    else:
+        key = '{wire_type}-{rated_voltage} 1*{section}MM2 {color}色'.format(**params)
+        result.identity_type = 'full_model'
+        result.normalized_value = result.identity_value = key
+    return result
+
+
 def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name: str = '',
                            known_schneider_refs: set[str] | None = None) -> BrandIdentityEvaluation:
     """按品牌配置规则提取并验证唯一产品身份键。"""
@@ -188,6 +229,8 @@ def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name:
     oc_clean = normalize_brand_token(order_code, case_sensitive=case_sens)
     spec_clean = normalize_brand_token(spec, case_sensitive=case_sens)
     name_clean = normalize_brand_token(name, case_sensitive=case_sens)
+    if bcode == 'baosheng':
+        return _baosheng_wire(brand, spec_clean, name_clean)
 
     # 1. 施耐德专属规则（100% 保持原订货号判重与历史型号栏兼容）
     if bcode == 'schneider':

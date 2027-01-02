@@ -145,10 +145,13 @@ def find_brand_material_ids(brand, identity_type: str, normalized_value: str, se
     # 2. 扫描同品牌（含可配置别名及歧义别名）的存量物料，严格按品牌规则精确匹配
     alias_keys = brand_all_alias_keys(brand)
     known_schneider = set(_catalog()[1].keys()) if brand.code == 'schneider' else None
-    brand_rows = sess.query(Material.id, Material.brand, Material.spec, Material.name).filter(
-        Material.brand.isnot(None)
-    ).all()
+    brand_rows = sess.query(Material.id, Material.brand, Material.spec, Material.name)
+    if brand.code != 'baosheng':
+        brand_rows = brand_rows.filter(Material.brand.isnot(None))
     for mid, raw_brand, spec, name in brand_rows:
+        # 旧档仅在品牌留空、名称恰为品牌别名时才按宝胜查重，不能覆盖其他明确品牌。
+        if brand.code == 'baosheng' and not (raw_brand or '').strip():
+            raw_brand = name
         if not (raw_brand or '').strip() or _normalized(raw_brand).lower() not in alias_keys:
             continue
         if material_matches_brand_identity(spec or '', name or '', brand, identity_type, normalized_value, known_schneider):
@@ -156,7 +159,7 @@ def find_brand_material_ids(brand, identity_type: str, normalized_value: str, se
     return sorted(found)
 
 
-_STRICT_CROSS_NAME_BRANDS = frozenset({'schneider', 'mitsubishi', 'chint', 'delixi', 'siemens'})
+_STRICT_CROSS_NAME_BRANDS = frozenset({'schneider', 'mitsubishi', 'chint', 'delixi', 'siemens', 'baosheng'})
 
 
 def _guard_non_schneider_item(session, item, deleted_set, pending_multi):
@@ -167,6 +170,8 @@ def _guard_non_schneider_item(session, item, deleted_set, pending_multi):
         if (has_tables and item.id) else []
     )
     brand, match_kind = resolve_brand(item.brand, session=session)
+    if not brand and not (item.brand or '').strip() and item.name in ('宝胜电线', '宝胜电缆'):
+        brand, match_kind = resolve_brand('baosheng', session=session)
     if item in deleted_set:
         if has_tables and item.id and session.query(MaterialBarcodeBinding).filter_by(material_id=item.id).first():
             raise ValueError('该物料已绑定原厂条码，请先核对并解除绑定')
@@ -186,6 +191,8 @@ def _guard_non_schneider_item(session, item, deleted_set, pending_multi):
     else:
         ev = extract_brand_identity(brand, spec=item.spec or '', name=item.name or '')
         if not ev.complete or not ev.normalized_value:
+            if brand.code == 'baosheng' and any(i.brand_id == brand.id for i in existing_identities):
+                raise ValueError(ev.reason)
             return
         id_type, norm_val, raw_val = ev.identity_type, ev.normalized_value, ev.identity_value
 
@@ -225,6 +232,12 @@ def _guard_non_schneider_item(session, item, deleted_set, pending_multi):
     ):
         raise ValueError(f'{brand.name} 标识 {norm_val} 已存在，请勿重复建档')
     pending_multi[dedupe_key] = item
+    # 扫码建档后更正无绑定的线色等参数，旧身份不能继续命中该档案。
+    if brand.code == 'baosheng':
+        for ident in existing_identities:
+            if ident.brand_id == brand.id and ident.identity_type == 'full_model' and ident.normalized_value != norm_val:
+                ident.normalized_value = norm_val
+                ident.full_model = ident.identity_value = item.spec or raw_val
 
 
 def _guard_changes(session, changed, deleted):

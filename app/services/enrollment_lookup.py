@@ -26,7 +26,7 @@ from services.brand_catalog_service import (
     lookup_cloud_barcode_api, lookup_external_mitsubishi_catalog, lookup_local_catalog,
 )
 from services.brand_registry import (
-    _brand_table_ready, ensure_default_brands, get_brand_by_code, resolve_brand,
+    _brand_table_ready, brand_all_alias_keys, ensure_default_brands, get_brand_by_code, resolve_brand,
 )
 from services.brand_rules import (
     PARAM_LABELS, extract_brand_identity, normalize_brand_token, normalize_mitsubishi_model_key,
@@ -56,6 +56,12 @@ BRAND_DEFAULT_CATEGORY_CODES: dict[str, tuple[str, str]] = {
 def _find_brand_exclusive_category(brand_code: str, brand_name: str):
     """优先查找品牌专属分类（按标准分类编码优先，其次按「品牌+电器」精确名称）。"""
     bcode = (brand_code or '').strip().lower()
+    if bcode == 'baosheng':
+        for name in ('宝胜电线', '宝胜电缆', '宝胜电线电缆'):
+            hit = MaterialCategory.query.filter_by(name=name).first()
+            if hit:
+                return hit
+        return None
     if bcode in BRAND_DEFAULT_CATEGORY_CODES:
         cat_code, cat_name = BRAND_DEFAULT_CATEGORY_CODES[bcode]
         hit = MaterialCategory.query.filter_by(code=cat_code).first()
@@ -112,7 +118,9 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
     # 通用功能分类兜底
     if not category:
         cat_candidates = []
-        if any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
+        if brand_code == 'baosheng':
+            cat_candidates.extend(['电线电缆', '电线', '电线/电缆', '线缆'])
+        elif any(k in blob for k in ('FX5U', 'FX3U', '6ES7', 'CJ1W', 'CJ2M', 'PLC', 'CPU')):
             cat_candidates.extend(['PLC', '控制器', '温控器/控制器'])
         elif any(k in blob for k in ('ACS', 'FR-', 'ATV', '变频器')):
             cat_candidates.append('变频器')
@@ -126,7 +134,7 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
             category = MaterialCategory.query.filter(MaterialCategory.name == cname).first()
             if category:
                 break
-        if not category:
+        if not category and brand_code != 'baosheng':
             for cname in cat_candidates[:4]:
                 category = MaterialCategory.query.filter(MaterialCategory.name.like(f'%{cname}%')).first()
                 if category:
@@ -135,7 +143,9 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
     unit_candidates = []
     if unit_hint:
         unit_candidates.append(unit_hint)
-    if any(k in blob for k in ('PLC', 'FX5U', '6ES7', '变频器', '控制器', '伺服', '电源', 'MR-J', 'HG-', 'HK-', 'GOT')):
+    if brand_code == 'baosheng':
+        unit_candidates.extend(['米', 'm', 'M'])
+    elif any(k in blob for k in ('PLC', 'FX5U', '6ES7', '变频器', '控制器', '伺服', '电源', 'MR-J', 'HG-', 'HK-', 'GOT')):
         unit_candidates.extend(['台', '个', '只'])
     else:
         unit_candidates.extend(['个', '只', '台', '件'])
@@ -157,6 +167,9 @@ def _recommend_defaults(brand_name: str, product_name: str = '', model: str = ''
 def _identify_by_barcode(raw_code: str) -> dict:
     """按优先级 1→2→3→4 解析扫描条码。"""
     parsed = parse_barcode_payload(raw_code)
+    if parsed.brand_code == 'baosheng' and parsed.classification == 'serial_only':
+        return dict(state='incomplete', brand_code='baosheng', brand_name='宝胜', code='',
+                    classification=parsed.classification, barcode_type='QR', message=parsed.message)
     if not parsed.usable_for_enrollment:
         return dict(
             state='unknown',
@@ -350,6 +363,14 @@ def _identify(code='', reference='', brand='', model=''):
     """兼容原有 _identify(code, reference) 与新增全品牌查询参数。"""
     if code:
         barcode_result = _identify_by_barcode(code)
+        if barcode_result.get('brand_code') == 'baosheng' and barcode_result.get('classification') == 'serial_only':
+            if brand:
+                selected, _ = resolve_brand(brand)
+                if not selected or selected.code != 'baosheng':
+                    return dict(state='conflict', message='宝胜卷码与品牌不一致，请核对合格证')
+            if model:
+                return _identify(brand='baosheng', model=model)
+            return barcode_result
         # 如果用户同时手工补充了品牌和订货号/型号（如未知条码后的补充查重），合并条码并进入品牌规则
         if barcode_result.get('state') == 'unknown' and (brand or reference or model) and barcode_result.get('classification') in ('product_gtin', 'outer_gtin', 'vendor_structured'):
             gc = barcode_result.get('gc_code')
@@ -393,6 +414,8 @@ def _identify(code='', reference='', brand='', model=''):
         )
 
     # 全品牌查本地目录补充信息（三菱同时支持只读查询独立三菱产品库）
+    if resolved_brand.code == 'baosheng':
+        reference = ''
     local_hit = lookup_local_catalog(brand=resolved_brand, order_code=reference, model=model) if _brand_table_ready() else None
     if local_hit is None and resolved_brand.code == 'mitsubishi':
         local_hit = lookup_external_mitsubishi_catalog(
@@ -432,7 +455,8 @@ def _identify(code='', reference='', brand='', model=''):
         order_code=ev.order_code,
         model=ev.full_model or effective_model,
         series=ev.series,
-        product_name=(local_hit.get('product_name', '') if local_hit else ''),
+        product_name=(local_hit.get('product_name', '') if local_hit else '') or (
+            '宝胜电线' if resolved_brand.code == 'baosheng' else ''),
         category_hint=(local_hit.get('category_hint', '') if local_hit else ''),
         unit_hint=(local_hit.get('unit_hint', '') if local_hit else ''),
         code='',
@@ -469,6 +493,11 @@ def _identity_conflict(info, *, brand='', model='', reference='', name='', spec=
     if reference and normalize_brand_token(reference, case_sensitive=case) not in (ref, info.get('order_code')):
         return '条码与订货号不一致，请核对产品'
     full = info.get('model') or (ref if info.get('identity_type') == 'full_model' else '')
+    if expected.code == 'baosheng':
+        for value in (model, spec or full):
+            if value and extract_brand_identity(expected, spec=value, name=name).normalized_value != ref:
+                return '宝胜电线规格不一致，请核对型号、电压、截面和颜色'
+        return ''
     key = (normalize_mitsubishi_model_key if expected.code == 'mitsubishi'
            else partial(normalize_brand_token, case_sensitive=case))
     for value in (model, spec):
@@ -506,7 +535,7 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
     id_type = result.get('identity_type') or ('order_code' if bcode == 'schneider' else 'full_model')
 
     # 对本地目录命中的低压电器也校验参数完整性
-    if brand_obj and (bcode == 'mitsubishi' or brand_obj.match_strategy == 'model_with_params'):
+    if brand_obj and (bcode in ('mitsubishi', 'baosheng') or brand_obj.match_strategy == 'model_with_params'):
         ev = extract_brand_identity(brand_obj, order_code=result.get('order_code', ''), spec=result.get('model') or ref)
         if not ev.complete and ev.missing_params:
             return dict(
@@ -516,7 +545,7 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
                 extracted_params=ev.extracted_params,
                 message=ev.reason,
             )
-        if ev.complete and bcode != 'mitsubishi' and not result.get('order_code'):
+        if ev.complete and bcode != 'mitsubishi' and (bcode == 'baosheng' or not result.get('order_code')):
             ref = ev.normalized_value
             id_type = ev.identity_type
             result['reference'] = ref
@@ -544,8 +573,25 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
     if result.get('bound'):
         return dict(result, state='unknown', message='条码绑定异常，请核对原档案')
 
-    # 施耐德 CVS 相似旧档核对（完整保留原逻辑，分类优先 102 施耐德电器）
+    # 对照尚未登记完整标识的历史档案。
     possible = []
+    if bcode == 'baosheng' and brand_obj:
+        # 品牌缺失或旧档规格不全时只提示复核，绝不自动认作同物料。
+        aliases = brand_all_alias_keys(brand_obj)
+        for mid, old_brand, spec, name in Material.query.with_entities(
+                Material.id, Material.brand, Material.spec, Material.name):
+            if (old_brand or '').strip():
+                if _normalized(old_brand).lower() not in aliases:
+                    continue
+            elif '宝胜' not in (name or ''):
+                continue
+            old = extract_brand_identity(brand_obj, spec=spec, name=name)
+            # 早期有只写“1*1.5mm² 红色”的档案，单有线色不足以推荐。
+            known = old.extracted_params
+            if ('section' in known or old.series) and all(ev.extracted_params.get(k) == v for k, v in known.items()):
+                possible.append(mid)
+        if possible:
+            result['items'] = _items(possible, warehouse)
     if bcode == 'schneider':
         sig = cvs_model(result.get('model', ''))
         possible = [mid for mid, spec, explicit in _candidates(db.session)

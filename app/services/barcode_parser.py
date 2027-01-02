@@ -348,6 +348,10 @@ def parse_barcode_payload(raw_code: str) -> ParsedBarcode:
         return ParsedBarcode(raw='', classification='unknown', message='请扫描商品条码或输入原厂标识')
 
     # 1. URL / GS1 Digital Link / 官网二维码
+    # 宝胜合格证上是逐卷查询链接。只能提示品牌，不能成为商品键或触发外部请求。
+    if re.fullmatch(r'https://query\.baoshengcable\.com/bsqr/qrSearch/BSDX/20[0-9]{2}/[a-zA-Z0-9]{6,40}', raw):
+        return ParsedBarcode(raw=raw, classification='serial_only', barcode_type='QR', brand_code='baosheng',
+                             message='已识别宝胜电线卷码，请拍合格证，核对型号、电压、截面和颜色')
     dl = _parse_digital_link(raw)
     if dl is not None:
         return dl

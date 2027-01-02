@@ -257,7 +257,9 @@
         const canWrite = !!options?.can_write;
         const key = data.items?.[0]?.code || data.model || data.reference || data.series || data.order_code;
         if (retry) {
-            el('enUnknownActions').hidden = data.state === 'incomplete';
+            const wire = data.brand_code === 'baosheng' && data.state === 'incomplete';
+            el('enUnknownActions').hidden = data.state === 'incomplete' && !wire;
+            el('enUnknownBrand').hidden = wire;
             el('enUnknownOcr').hidden = !canWrite;
             if (data.state === 'incomplete') {
             el('enMissingBox').hidden = false;
@@ -276,7 +278,7 @@
             el('enSubmitPending').hidden = !canWrite;
 
             }
-            message(data.state === 'conflict' ? data.message : '请核对产品标签或补充资料', 'bad');
+            message(data.state === 'conflict' || wire ? data.message : '请核对产品标签或补充资料', 'bad');
             pushRecord(data.brand_name || data.brand, key, data.state === 'unknown' ? '无法识别' : '待确认');
             beep('err');
             return;
@@ -709,6 +711,7 @@
         try {
             const data = await api.post(base + 'ocr', form);
             el('enOcrImg').src = ocrImageUrl;
+            el('enOcrOrder').parentElement.hidden = data.brand_code === 'baosheng';
             el('enOcrBrand').value = data.brand || '';
             el('enOcrName').value = data.name || '';
             el('enOcrOrder').value = data.order_code || '';
@@ -757,6 +760,7 @@
         stop();
         version++;
         el('enFind').hidden = false;
+        el('enFind').classList.toggle('wire-spec', manual && current?.brand_code === 'baosheng');
         el('enManual').hidden = !manual;
         el('enRecovery').hidden = true;
         el('enResult').hidden = true;

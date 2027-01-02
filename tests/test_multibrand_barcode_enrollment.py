@@ -43,6 +43,106 @@ def multibrand_env(material_fixture, scanner):
     return client
 
 
+def test_baosheng_roll_codes_need_confirmed_wire_spec(multibrand_env):
+    from services.barcode_parser import parse_barcode_payload
+    from services.brand_registry import ensure_default_brands, resolve_brand
+    from services.brand_rules import extract_brand_identity
+    from routes.scan_enrollment import _extract_ocr_payload
+
+    prefix = 'https://query.baoshengcable.com/bsqr/qrSearch/BSDX/2026/'
+    roll = prefix + 'TEST1234567'
+    parsed = parse_barcode_payload(roll)
+    assert parsed.brand_code == 'baosheng' and not parsed.usable_for_enrollment
+    assert not parsed.barcode_key and not parsed.order_code
+    for invalid in (roll.replace('.com/', '.com.example.org/'), roll + '?ref=BAD', roll + '/extra'):
+        assert parse_barcode_payload(invalid).brand_code != 'baosheng'
+    with app.app_context():
+        ensure_default_brands(commit=True)
+        brand, _ = resolve_brand('宝胜电线')
+        assert brand.code == 'baosheng' and resolve_brand('BAOSHENG')[0].id == brand.id
+        assert resolve_brand('宝胜科技创新股份有限公司')[0].id == brand.id
+        for incomplete in ('ZB-BVR 450/750V 0.75mm²', 'ZB-BVR 0.75平方 蓝',
+                           'ZB-BVR 450/750V 0.75mm² 蓝 红', 'ZB-BVR 450/750V 2*0.75mm² 蓝'):
+            assert not extract_brand_identity(brand, spec=incomplete, order_code='88000000001').complete
+        label = _extract_ocr_payload(dict(brand='宝胜电线', model='ZB-BVR', rated_voltage='450/750 V',
+                                          other_params='0.75 mm² 卷号88000000001', barcode='88000000001', order_code='88000000001'))
+        assert not label['order_code'] and not label['barcode']
+        assert '88000000001' not in label['model'] and '线色' in label['confusable_warnings'][0]
+        assert extract_brand_identity(brand, spec=label['model']).missing_params == ['color']
+        db.session.add_all([Unit(code='M', name='米'), MaterialCategory(code='875', name='电线电缆')])
+        db.session.commit()
+
+    def lookup(**kwargs):
+        return multibrand_env.get('/mobile/api/enroll/lookup', query_string=dict(warehouse='QRWH', **kwargs)).json['data']
+
+    hit = lookup(code=roll)
+    assert hit['state'] == 'incomplete' and hit['brand_code'] == 'baosheng' and '合格证' in hit['message']
+    assert lookup(code=roll, brand='其他', model='X1')['state'] == 'conflict'
+    spec = 'ZB-BVR 0.75 mm² 450/750 V 蓝色 100m'
+    first = lookup(code=roll, brand='宝胜', model=spec)
+    assert first['state'] == 'new' and not first['code'] and not first['order_code']
+    assert first['category_name'] == '电线电缆' and first['unit_name'] == '米'
+    payload = dict(action='create', warehouse='QRWH', code=roll, brand='宝胜', model=spec,
+                   name='宝胜电线', spec=spec, category_id=first['category_id'], unit_id=first['unit_id'])
+    def submit(**changes):
+        return multibrand_env.post('/mobile/api/enroll/save', json=dict(payload, request_id=str(uuid.uuid4()), **changes))
+    assert submit(model='ZB-BVR').status_code == 409
+    assert submit(name='宝胜电线 红色').status_code == 409
+    assert submit(spec=spec.replace('0.75', '1.5')).status_code == 409
+    saved = submit()
+    assert saved.status_code == 200, saved.json
+    alt = 'zb-bvr-450/750V 1×０.７５０mm2 蓝'
+    next_roll = prefix + 'TEST1234568'
+    other = lookup(code=next_roll, model=alt)
+    assert other['state'] == 'existing' and other['items'][0]['code'] == saved.json['data']['code']
+    assert other['items'][0]['stock'] == 0
+    assert submit(code=next_roll, model=alt, spec=alt).status_code == 409
+    assert submit(action='bind', material_id=other['items'][0]['id'], reviewed=True).status_code == 409
+    for different in ('红色', '黄绿双色', '浅蓝色'):
+        assert lookup(brand='宝胜', model=spec.replace('蓝色', different))['state'] == 'new'
+    for old, new in [('BVR', 'BV'), ('0.75', '1.5'), ('450/750', '300/500')]:
+        assert lookup(brand='宝胜', model=spec.replace(old, new))['state'] == 'new'
+    with app.app_context():
+        assert not MaterialBarcodeBinding.query.count() and not StockTransaction.query.count()
+        row = db.session.get(Material, other['items'][0]['id'])
+        row.status = 'inactive'
+        db.session.commit()
+    assert lookup(brand='宝胜电线', model=alt)['state'] == 'inactive'
+    with app.app_context():
+        row = db.session.get(Material, other['items'][0]['id'])
+        row.spec = spec.replace('蓝色', '红色')
+        db.session.commit()
+    assert lookup(brand='宝胜电线', model=alt)['state'] == 'new'
+    assert lookup(brand='宝胜电线', model=alt.replace('蓝', '红'))['state'] == 'inactive'
+
+
+def test_baosheng_history_requires_complete_spec(multibrand_env):
+    from services.brand_registry import ensure_default_brands
+    with app.app_context():
+        ensure_default_brands(commit=True)
+        db.session.add_all([
+            Material(code='WIRE1', name='宝胜电线', spec='ZB-BVR-450/750V 1*0.75mm² 蓝色', brand='宝胜电线'),
+            Material(code='WIRE2', name='宝胜电线', spec='ZB-BVR 1*1.5mm² 红色', brand=''),
+            Material(code='WIRE3', name='宝胜电线', spec='1*2.5mm² 蓝色', brand=''),
+            Material(code='WIRE4', name='宝胜电线', spec='ZB-BVR-450/750V 1*4mm² 黄绿双色', brand=''),
+            Material(code='WIRE5', name='宝胜电线', spec='ZB-BVR-450/750V 1*4mm² 蓝色', brand='远东'),
+        ])
+        db.session.commit()
+    def lookup(model):
+        return multibrand_env.get('/mobile/api/enroll/lookup', query_string=dict(
+            warehouse='QRWH', brand='宝胜', model=model)).json['data']
+    existing = lookup('ZB-BVR 450/750V 0.75平方 蓝')
+    assert existing['state'] == 'existing' and existing['items'][0]['code'] == 'WIRE1'
+    partial = lookup('ZB-BVR 450/750V 1.5平方 红')
+    assert partial['state'] == 'review' and partial['items'][0]['code'] == 'WIRE2'
+    assert lookup('ZB-BVR 450/750V 1.5平方 蓝')['state'] == 'new'
+    short = lookup('ZB-BVR 450/750V 2.5平方 蓝')
+    assert short['state'] == 'review' and short['items'][0]['code'] == 'WIRE3'
+    unnamed = lookup('ZB-BVR 450/750V 4平方 黄绿色')
+    assert unnamed['state'] == 'existing' and unnamed['items'][0]['code'] == 'WIRE4'
+    assert lookup('ZB-BVR 450/750V 4平方 蓝色')['state'] == 'new'
+
+
 def test_brand_registry_and_distinction(multibrand_env):
     from services.brand_registry import (
         brand_all_alias_keys, ensure_default_brands, get_brand_by_code,
