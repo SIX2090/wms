@@ -115,7 +115,71 @@ def test_single_package_label_candidates(multibrand_env, monkeypatch):
         assert not MaterialBarcodeBinding.query.filter(MaterialBarcodeBinding.barcode.in_([m['code'], carton])).first()
 
 
-@pytest.mark.parametrize('code', ['MITSUBISHI:GC:V1SX32F', '13606480989121'])
+def test_mitsubishi_lot_qr_and_amber_carton(multibrand_env, monkeypatch):
+    from services.barcode_parser import parse_barcode_payload
+    from services.brand_registry import ensure_default_brands, get_brand_by_code
+    from services.brand_rules import extract_brand_identity
+
+    monkeypatch.setattr('services.enrollment_lookup.lookup_external_mitsubishi_catalog', lambda **kw: None)
+    monkeypatch.setattr('services.enrollment_lookup.lookup_cloud_barcode_api', lambda code: None)
+    client = multibrand_env
+    qr = '4CC2H33F           8S0000001D       20260805T76CN' + ' ' * 35
+    carton = '13606480989138'
+    key = 'MITSUBISHI:GC:CC2H33F'
+    parsed = parse_barcode_payload(qr)
+    assert parsed.barcode_key == key and parsed.brand_code == 'mitsubishi'
+    assert parsed.lot == '8S0000001D' and not parsed.serial
+    assert parsed.production_date == '2026-08-05' and parsed.extra['factory_code'] == 'T76'
+    assert not parsed.extra['allow_raw_binding']
+    for bad in (qr.replace('8S0000001D', 'AB'), qr.replace('20260805', '20261305'),
+                qr.replace('4CC', '3CC'), qr.replace('CC2H33F', '1234567')):
+        assert not parse_barcode_payload(bad).usable_for_enrollment
+
+    def scan(code, **fields):
+        return client.get('/mobile/api/enroll/lookup', query_string=dict(code=code, **fields)).json['data']
+
+    assert scan(qr.replace('CC2H33F', 'CC2H34F'))['state'] == 'unknown'
+    assert scan(carton[:-1] + '9')['state'] == 'unknown'
+    with app.app_context():
+        ensure_default_brands(commit=False)
+        brand = get_brand_by_code('mitsubishi')
+        assert not extract_brand_identity(brand, spec='NFC60-HMXA 3P').complete
+        unit = Unit.query.first()
+        for code, brand_name, name, spec in [
+            ('101910', '三菱', 'NFC60-HMXA 3P 20A', ''),
+            ('101911', '三菱', 'NFC60-HMXA 2P 20A', ''),
+            ('101912', '三菱', 'NFC60-HMXA 3P 25A', ''),
+            ('102910', '施耐德', '指示灯（黄色）', 'XA2EVM5LC'),
+            ('102911', '施耐德', '指示灯（红色）', 'XA2EVM4LC'),
+        ]:
+            db.session.execute(insert(Material.__table__).values(
+                code=code, name=name, brand=brand_name, spec=spec, stock=0, status='active',
+                category_id=MaterialCategory.query.filter_by(code=code[:3]).one().id, unit_id=unit.id,
+            ))
+        db.session.commit()
+    assert scan(qr, model='NFC60-HMXA 3P 25A')['state'] == 'conflict'
+    assert scan(carton, reference='XA2EVM4LC')['state'] == 'conflict'
+    other = qr.replace('8S0000001D', '7T1234567E').replace('20260805', '20260923')
+    for raw, expected, stable in [(qr, '101910', key), (carton, '102910', carton)]:
+        hit = scan(raw)
+        assert hit['state'] == 'existing' and [row['code'] for row in hit['items']] == [expected]
+        assert hit['code'] == stable and hit['candidate_only'] and not hit['auto_bind']
+        if raw == carton:
+            assert hit['order_code'] == 'XA2EVM5LC' and hit['package'] == '整箱' and hit['quantity'] == 10
+        else:
+            assert scan(other)['items'] == hit['items'] and not hit['serial_number']
+        fields = dict(action='bind', material_id=hit['items'][0]['id'], code=raw)
+        for review, status in [(False, 409), (True, 200)]:
+            res = client.post('/mobile/api/enroll/save', json=dict(
+                fields, reviewed=review, request_id=str(uuid.uuid4())))
+            assert res.status_code == status, res.json
+        assert scan(other if raw == qr else carton)['bound']
+    with app.app_context():
+        assert MaterialBarcodeBinding.query.filter_by(barcode=key).one().raw_barcode == key
+
+
+@pytest.mark.parametrize('code', ['MITSUBISHI:GC:V1SX32F', '13606480989121',
+                                  'MITSUBISHI:GC:CC2H33F', '13606480989138'])
 def test_package_candidate_requires_review_and_separate_binding(multibrand_env, monkeypatch, code):
     monkeypatch.setattr('services.enrollment_lookup.lookup_external_mitsubishi_catalog', lambda **kw: None)
     monkeypatch.setattr('services.enrollment_lookup.lookup_cloud_barcode_api', lambda gtin: None)

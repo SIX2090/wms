@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from datetime import date
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -44,10 +45,10 @@ _TRUSTED_DIGITAL_LINK_HOSTS = {
 
 # 西门子官方 2D DataMatrix 规范：1P(订货号) + 31P(型号) + S(序列号) + T(批次/厂别)
 _SIEMENS_DMC_TOKEN = re.compile(r'^(1P|31P|23S|20P|S|T|Q|V|D)(.+)$')
-# 三菱电机低压断路器外包装二维码实测结构：3<G/C:6-8位> <空格> <S/N:8-12位数字> <空格> <YYYYMMDD><厂别地区2-8位>
+# 三菱低压断路器包装。3 型第二段为 S/N，4 型第二段为 L/N。
 _MITSUBISHI_LVCB_QR = re.compile(
-    r'^3(?P<gc>[A-Z0-9]{6,8})\s+(?P<sn>[0-9]{8,12})\s+'
-    r'(?P<prod_date>20[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01]))'
+    r'^(?P<kind>[34])(?P<gc>[A-Z0-9]{6,8})\s+(?P<dynamic>[A-Z0-9]{1,16})\s+'
+    r'(?P<prod_date>20[0-9]{6})'
     r'(?P<factory>[A-Z0-9]{2,8})\s*$'
 )
 _MITSUBISHI_GC_KEY = re.compile(r'^MITSUBISHI:GC:(?P<gc>[A-Z0-9]{6,8})$')
@@ -246,7 +247,7 @@ def _parse_siemens_dmc(raw: str) -> ParsedBarcode | None:
 
 
 def _parse_mitsubishi_lvcb_qr(raw: str) -> ParsedBarcode | None:
-    """解析三菱电机低压断路器外包装二维码（3<G/C> <S/N> <YYYYMMDD><厂码>）及标准化 G/C 目录键。
+    """解析三菱电机低压断路器外包装二维码及标准化 G/C 目录键。
 
     严格分离 G/C（候选产品识别代码）与 S/N（动态序列号）、生产日期；
     barcode_key 仅保留稳定的 MITSUBISHI:GC:<gc_code>，绝不将含 S/N 整串用于永久绑定。
@@ -269,11 +270,19 @@ def _parse_mitsubishi_lvcb_qr(raw: str) -> ParsedBarcode | None:
     if not m:
         return None
     gc = m.group('gc')
-    if not _MITSUBISHI_GC_STRICT.fullmatch(gc):
-        return None
-    sn = m.group('sn')
+    is_lot = m.group('kind') == '4'
+    dynamic = m.group('dynamic')
+    pattern = r'[A-Z0-9]{10}' if is_lot else r'[0-9]{8,12}'
     pdate_raw = m.group('prod_date')
-    pdate = f'{pdate_raw[:4]}-{pdate_raw[4:6]}-{pdate_raw[6:8]}'
+    try:
+        pdate = date.fromisoformat(f'{pdate_raw[:4]}-{pdate_raw[4:6]}-{pdate_raw[6:8]}').isoformat()
+    except ValueError:
+        pdate = ''
+    if (not _MITSUBISHI_GC_STRICT.fullmatch(gc) or not re.fullmatch(pattern, dynamic)
+            or not pdate or (is_lot and len(gc) != 7)):
+        # 损坏的多段码不能降级为可永久绑定的普通一维码。
+        return ParsedBarcode(raw=raw, classification='unknown', barcode_type='QR',
+                             message='包装码格式异常，请拍摄完整标签核对')
     factory_raw = m.group('factory')
     region = factory_raw[-2:] if len(factory_raw) >= 4 and factory_raw[-2:].isalpha() else ''
     factory_code = factory_raw[:-2] if region else factory_raw
@@ -283,7 +292,8 @@ def _parse_mitsubishi_lvcb_qr(raw: str) -> ParsedBarcode | None:
         barcode_type='QR_GC',
         barcode_key=f'MITSUBISHI:GC:{gc}',
         brand_code='mitsubishi',
-        serial=sn,
+        serial='' if is_lot else dynamic,
+        lot=dynamic if is_lot else '',
         production_date=pdate,
         package_type='单品',
         extra={

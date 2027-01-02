@@ -173,8 +173,8 @@ def normalize_mitsubishi_model_key(raw_model: str) -> str:
         return ''
     s = re.sub(r'\s*BREAKER\s*$', '', s)
     s = re.sub(r'\s*\(CH\)\s*$', '', s)
-    s = re.sub(r'^NF-(\d+)-', r'NF\1-', s)
-    s = re.sub(r'\b(NF[0-9]{2,4}-[A-Z]+)-([1-4]P)-?([0-9]+(?:-[0-9]+)?A)\b', r'\1 \2 \3', s)
+    s = re.sub(r'^(NFC?)-(\d+)-', r'\1\2-', s)
+    s = re.sub(r'\b(NFC?[0-9]{2,4}-[A-Z]+)-([1-4]P)-?([0-9]+(?:-[0-9]+)?A)\b', r'\1 \2 \3', s)
     return re.sub(r'\s+', ' ', s).strip()
 
 
@@ -255,7 +255,7 @@ def extract_brand_identity(brand, *, order_code: str = '', spec: str = '', name:
             spec_clean = spec_clean or oc_clean
             oc_clean = ''
     if bcode == 'mitsubishi':
-        nf_pattern = r'\bNF\d{2,4}(?:-[A-Z][A-Z0-9]*)?\b'
+        nf_pattern = r'\bNFC?\d{2,4}(?:-[A-Z][A-Z0-9]*)?\b'
         if re.fullmatch(nf_pattern, normalize_mitsubishi_model_key(oc_clean)):
             spec_clean = spec_clean or oc_clean
             oc_clean = ''

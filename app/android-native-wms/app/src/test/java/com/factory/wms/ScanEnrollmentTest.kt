@@ -82,6 +82,48 @@ class ScanEnrollmentTest {
         reader.performImeAction()
     }
 
+    @Test fun readerCanFindExistingMaterialWhileOptionsAreStillLoading() {
+        val server = MockWebServer()
+        val previous = RetrofitClient.sessionSnapshot()
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val data = if (request.path?.startsWith("/mobile/api/enroll/options") == true) {
+                    release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    """{"can_write":true}"""
+                } else {
+                    """{"state":"existing","code":"13606480989138","candidate_only":true,
+                       "model":"XA2EVM5LC","items":[{"id":7,"code":"102910","name":"琥珀色灯","active":true}]}"""
+                }
+                return MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("""{"status":"success","success":true,"data":$data}""")
+            }
+        }
+        server.start()
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
+            activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
+            compose.waitUntil(10000) { server.requestCount == 1 }
+            compose.onNodeWithText("相机扫码").assertIsEnabled()
+            compose.onNodeWithText("相册识码").assertIsEnabled()
+            compose.onNodeWithText("拍摄标签").assertDoesNotExist()
+            scanWithReader("13606480989138")
+            compose.waitUntil(10000) { compose.onAllNodesWithText("查看物料").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("102910", substring = true).assertExists()
+            compose.onNodeWithText("绑定原厂条码").assertDoesNotExist()
+            release.countDown()
+            compose.onNodeWithText("更多操作").performScrollTo().performClick()
+            compose.waitUntil(10000) { compose.onAllNodesWithText("绑定原厂条码").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(2, server.requestCount)
+        } finally {
+            release.countDown()
+            disposeComposeActivity(activity)
+            RetrofitClient.setSession(previous.server, previous.token, previous.userId)
+            server.shutdown()
+        }
+    }
+
     @Test fun candidateShowsMaterialFirstAndKeepsBindingExplicit() {
         val server = MockWebServer()
         val previous = RetrofitClient.sessionSnapshot()

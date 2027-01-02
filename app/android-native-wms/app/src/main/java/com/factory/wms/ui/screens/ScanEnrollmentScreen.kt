@@ -120,6 +120,8 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     DisposableEffect(Unit) { onDispose { tone?.release() } }
 
     var options by remember { mutableStateOf<EnrollmentOptions?>(null) }
+    var optionsRetry by remember { mutableIntStateOf(0) }
+    var optionsFailed by remember { mutableStateOf(false) }
     var useReader by remember { mutableStateOf(false) }
     val scanFocus = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
@@ -138,7 +140,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     var checkedSpec by remember { mutableStateOf("") }
     var checkError by remember { mutableStateOf("") }
     var retryCheck by remember { mutableIntStateOf(0) }
-    var message by remember { mutableStateOf("正在加载物料资料…") }
+    var message by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<EnrollmentResult?>(null) }
     var form by remember { mutableStateOf(EnrollmentForm()) }
     var dialog by remember { mutableStateOf("") }
@@ -215,10 +217,16 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         waitForRemoval = null
         result = null
         input = ""
-        message = if (canWrite) "" else "只读查询"
+        message = ""
         form = EnrollmentForm()
         ocr = null
         scope.launch { scroll.scrollTo(0) }
+    }
+
+    fun applyDefaults(data: EnrollmentResult, opts: EnrollmentOptions?) {
+        if (opts?.writable != true) return
+        form.category = opts.categories?.find { it.id == data.categoryId }
+        form.unit = opts.units?.find { it.id == data.unitId }
     }
 
     fun lookup(
@@ -253,9 +261,8 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             form.spec = data.model?.takeIf { it.isNotBlank() } ?: data.reference.orEmpty()
             checkedSpec = form.spec
             checkError = ""
-            form.category = options?.categories?.find { it.id == data.categoryId }
+            applyDefaults(data, options)
             form.predictedCode = data.predictedCode.orEmpty()
-            form.unit = options?.units?.find { it.id == data.unitId }
             val bucket = when (data.state) {
                 "duplicate" -> "重复"
                 "existing" -> if (data.candidateOnly) "待确认" else "已有"
@@ -455,19 +462,23 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             for (code in codes) TextButton({ codes = listOf(code) }) { Text(code) }
         } }, confirmButton = { TextButton({ codes = emptyList() }) { Text("取消") } }
     )
-    fun loadOptions() {
-        runAction {
+    // 相机和查档独立于建档选项。权限未返回前不展示写操作。
+    LaunchedEffect(optionsRetry) {
+        optionsFailed = false
+        try {
+            checkOwner()
             val opts = api.enrollmentOptions().enrollmentData()
             checkOwner()
             options = opts
-            failed = false
-            message = if (opts.writable) "" else "只读查询"
+            result?.let { applyDefaults(it, opts) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            optionsFailed = true
         }
     }
 
-    LaunchedEffect(Unit) { loadOptions() }
-
-    val readyToScan = !busy && options != null
+    val readyToScan = !busy
     if (camera) ScannerDialog(
         highResolution = true,
         onDismiss = { camera = false },
@@ -596,7 +607,14 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 TextButton({ retryPhoto = null; message = "$savedCode 已建档，可在物料档案补图" }, enabled = !busy) { Text("稍后补充") }
                 return@Column
             }
-            if (options == null && !busy) Button({ loadOptions() }) { Text("重新连接") }
+            if (optionsFailed) {
+                Text("建档资料加载失败，仍可扫码查询")
+                Button({ optionsRetry++ }, enabled = !busy) { Text("重新连接") }
+            } else if (options == null && result != null) {
+                Text("正在加载建档选项…")
+            } else if (options?.writable == false && result == null) {
+                Text("只读查询")
+            }
             if (result == null) {
                 if (failed && readyToScan) {
                     if (input.isNotBlank()) Button({ lookup(codeText = input, scanned = fromCamera) }) { Text("重新查询") }
@@ -705,7 +723,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 if (candidate) {
                     Text("识别型号　" + info.model.orEmpty().ifBlank { info.reference.orEmpty() })
                 } else if (info.state == "unknown") {
-                    Text("请靠近商品条码，或补充产品资料")
+                    Text(info.message.orEmpty().ifBlank { "已读到条码，请拍摄产品标签核对" })
                 } else if (info.state == "conflict" || (info.state == "review" && !info.candidateOnly)) {
                     info.message?.takeIf { it.isNotBlank() }?.let { Text(it) }
                 }
@@ -740,7 +758,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                 if (create && !canWrite) {
                     Text(listOfNotNull(info.brandName, info.name, info.model ?: info.reference)
                         .filter(String::isNotBlank).distinct().joinToString(" · "))
-                    Text("当前账号仅可查询")
+                    if (options != null) Text("当前账号仅可查询")
                 }
                 if (canWrite && create) {
                     val codePreview = if (form.predictedCode.isNotBlank()) "预计编码 ${form.predictedCode}" else "保存时自动生成内部编码"

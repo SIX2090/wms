@@ -663,6 +663,10 @@ def lookup_external_mitsubishi_catalog(
 
 # 实物合格证单样本。只索引完整包装标识，不把序列号或同系列数字规律当作映射。
 _PACKAGE_LABELS = {
+    'MITSUBISHI:GC:CC2H33F': dict(brand_code='mitsubishi', product_name='塑料外壳式断路器',
+                                 model='NFC60-HMXA 3P 20A', order_code='', quantity=1),
+    '13606480989138': dict(brand_code='schneider', product_name='琥珀色指示灯',
+                           model='XA2EVM5LC', order_code='XA2EVM5LC', quantity=10),
     'MITSUBISHI:GC:V1SX32F': dict(brand_code='mitsubishi', product_name='塑料外壳式断路器',
                                  model='NF125-SXV 3P 16A', order_code='', quantity=1),
     '13606480989121': dict(brand_code='schneider', product_name='红色指示灯',

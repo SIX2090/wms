@@ -123,8 +123,8 @@ android {
         // 3.11.5 (161)：简化扫码建档，优先展示物料和库存，候选条码核对后绑定。
         // 3.11.6 (162)：扫码核对、连扫恢复、多码选择和补传图片。
         // 3.11.7 (163)：扫码建档增强小图识别和标签相机清晰度。
-        versionCode = 163
-        versionName = "3.11.7"
+        versionCode = 164
+        versionName = "3.11.8"
         // 2026-10-30：按用户要求暂时隐藏语音 UI，保留底层实现以便后续恢复。
         buildConfigField("boolean", "VOICE_UI_ENABLED", "false")
 

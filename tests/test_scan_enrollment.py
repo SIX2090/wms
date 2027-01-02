@@ -57,6 +57,8 @@ def test_material_enrollment_without_warehouse(scan, monkeypatch):
         monkeypatch.setattr(fn, unexpected)
     opts = client.get(BASE+'options?scope=material').json['data']
     assert 'warehouses' not in opts and opts['categories'] and opts['units']
+    assert opts['brands'] and all(set(b) == {'id', 'code', 'name', 'english_name'} for b in opts['brands'])
+    assert 'aliases' in client.get(BASE+'options').json['data']['brands'][0]
     assert 'enWh' not in client.get('/mobile/enroll').get_data(as_text=True)
     assert client.get(BASE+'lookup', query_string=dict(code=EAN)).json['data']['state'] == 'new'
     response = client.post(BASE+'save', json=data)

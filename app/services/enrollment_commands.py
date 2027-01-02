@@ -133,7 +133,7 @@ def _bind(mid, info, actor_id, quantity=None, raw_code='', package_override=''):
         )
         db.session.add(MaterialBarcodeBinding(
             barcode=key,
-            raw_barcode=(raw_code or key)[:512],
+            raw_barcode=key if key.startswith('MITSUBISHI:GC:') else (raw_code or key)[:512],
             barcode_type=btype[:32],
             brand_id=brand.id,
             material_id=mid,

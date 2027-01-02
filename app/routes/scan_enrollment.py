@@ -99,14 +99,20 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
     @read
     def enrollment_options():
         ensure_default_brands(commit=False)
-        writable = _media_actor().role in ('admin', 'warehouse')
+        actor = _media_actor()
+        writable = actor.role in ('admin', 'warehouse')
+        material_only = request.args.get('scope') == 'material'
         values = dict(
             can_write=writable,
-            user_id=_media_actor().id,
-            brands=[serialize_brand(b) for b in list_brands(active_only=True)],
+            user_id=actor.id,
+            brands=[
+                dict(id=b.id, code=b.code, name=b.name, english_name=b.english_name or '')
+                if material_only else serialize_brand(b)
+                for b in list_brands(active_only=True)
+            ],
         )
         # 旧客户端缺少仓库选项会禁用扫码，新版只请求物料基础资料。
-        if request.args.get('scope') != 'material':
+        if not material_only:
             values['warehouses'] = [
                 dict(code=w.code or w.name, name=w.name, is_default=bool(w.is_default))
                 for w in Warehouse.query.filter_by(status='active')
@@ -115,10 +121,13 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
         if writable:
             values['categories'] = [
                 dict(id=row.id, code=row.code or '', name=row.name)
-                for row in MaterialCategory.query.order_by(MaterialCategory.code)
+                for row in MaterialCategory.query.with_entities(
+                    MaterialCategory.id, MaterialCategory.code, MaterialCategory.name
+                ).order_by(MaterialCategory.code)
             ]
             for key, model in [('units', Unit), ('suppliers', Supplier)]:
-                values[key] = [dict(id=row.id, name=row.name) for row in model.query.order_by(model.code)]
+                values[key] = [dict(id=row.id, name=row.name)
+                               for row in model.query.with_entities(model.id, model.name).order_by(model.code)]
         return jsonify(status='success', success=True, data=values)
 
     @app.route('/mobile/api/enroll/next-code')

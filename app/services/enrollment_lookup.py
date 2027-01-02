@@ -348,7 +348,7 @@ def _identify_by_barcode(raw_code: str) -> dict:
             classification='vendor_structured',
             allow_raw_binding=False,
             auto_bind=False,
-            message=f'已识别三菱包装二维码 G/C={mits_gc}（已自动剥离序列号 {parsed.serial or "-"}），目录暂未收录该 G/C，请拍摄完整产品标签或手工输入完整型号核对',
+            message=f'已读到三菱 G/C {mits_gc}，目录暂未收录，请拍摄标签核对完整型号',
         )
 
     # 未命中：绝不猜测品牌或型号，提示拍摄标签或手工补充
