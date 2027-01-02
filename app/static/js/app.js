@@ -855,6 +855,7 @@ window.WmsTabs = (function() {
                     if (!previousBlank) {
                         tab.tabId = createTabId();
                         if (frame.dataset) frame.dataset.wmsTabId = tab.tabId; else frame.wmsTabId = tab.tabId;
+                        frame.contentWindow?.WMS?.activeDocumentDraft?.syncTabId?.();
                     }
                     tab.isBlank = true;
                     tab.blankGroup = nextGroup;

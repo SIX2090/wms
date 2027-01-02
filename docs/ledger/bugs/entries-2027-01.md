@@ -123,9 +123,9 @@
   5. `app/static/js/document-toolbar.js` 在选取全局新增按钮后未隐藏标题行备用 `[data-doc-create]`，`app/static/js/document-workspace.js` 的 `navigate` 拦截器在旧表单空白单保存跳转时可能误开第二个标签。
 - **公共层统一修正**
   1. `app/static/js/app.js`、`app/static/js/document-workspace.js`：移除桌面端 `menuTab` 复用与 `mousedown` 阻断；已保存单据严格按 `业务模块:真实单据ID`（含 `wmsTurningTo`）去重激活，不同模块同 ID 独立；空白新单每张分配独立 `wmsTabId`（不拼 URL）与分组序号（如 `新增领料单①`、`新增领料单②`），保存成功后自动转为真实单据身份；`persistTabs`/`restore` 按 `owner` 隔离账号并完整恢复多张空白单 `tabId`/序号与精确激活项；保留 15 标签上限与未保存关闭确认保护，后台慢加载不抢占前台焦点。
-  2. `app/static/js/document-draft-autosave.js`、`app/static/js/pages/in-order-draft.js`：将 `frameElement.dataset.wmsTabId` 纳入 `pageScope` 草稿作用域，实现同类型多张未保存新单本地草稿彻底隔离。
+  2. `app/static/js/document-draft-autosave.js`、`app/static/js/pages/in-order-draft.js`：将 `frameElement.dataset.wmsTabId` 纳入 `pageScope` 动态草稿作用域，并提供 `syncTabId()` 同步迁移能力；当历史单翻回空白单或「保存并新增」在 `DOMContentLoaded` 之后由 `syncDocument` 轮换 `wmsTabId` 时，即时撤除旧身份残留提示或无损迁移抢先录入至新身份，确保刷新后 100% 恢复不丢草稿。
   3. `app/static/js/document-browse.js`、`app/static/js/app.js`、`app/static/js/document-toolbar.js`：桌面端「查找单据」选单走 `WmsWorkspace.openLinked` 独立标签打开（已打开则激活不覆盖原单），上下翻单命中已独立打开标签直接激活不误覆盖；查找弹窗新增 `#cbDocumentSearchScope` 明确展示当前查找范围并提供一键「扩大查询范围（清除列表筛选）」/「恢复原列表范围」（严格保留 `nav_scope=1` + 当前业务类型 + 仓库约束 + 角色权限）；空白单与已保存单工具栏唯一「新增」均支持独立新开空白单且不清空原单。
-  4. 同步更新 `docs/agent/DOCUMENT_PAGE.md` 废止冲突旧规则，更新历史冲突测试 `tests/frontend_tabs_restore_capacity.cjs`、`tests/menu_reentry.cjs`。
+  4. 同步更新 `docs/agent/DOCUMENT_PAGE.md`、`docs/DOCUMENT_WORKSPACE.md`、`docs/agent/BUSINESS.md` 废止冲突旧规则，更新历史冲突测试 `tests/frontend_tabs_restore_capacity.cjs`、`tests/menu_reentry.cjs`。
 - **全系统同类点排查与证据**
   - 公共层与 23 个开单菜单（采购申请/采购订单/采购入库/采购退货/销售报价/销售订单/销售出库/销售退货/发货信息/普通领料/工单领料/生产工单/产品入库/其他入库/其他出库/售后出库/库存调拨/库存调整/库存盘点/期初库存/BOM/委外订单/委外发料/委外收货）｜已修（公共层统一生效）｜`app/static/js/app.js`、`document-workspace.js`、`document-browse.js`、`document-toolbar.js`、`document-draft-autosave.js`、`pages/in-order-draft.js`｜隔离 Chrome 全量 23 菜单双开实测通过。
   - 26 个单据列表及单号链接、工程用料总表、MRP、上下游联查、报表/台账/首页/审批/AI 助手入口｜已修（公共层统一生效）｜隔离 Chrome 全量 26 列表与单号去重实测通过。

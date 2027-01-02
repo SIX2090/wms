@@ -6,8 +6,10 @@
     // The server omits the price header in quantity mode. A hidden-by-preference header still exists.
     const draftLayout = document.querySelector('#materialTable thead th[data-column-key="price"]')
         ? ':v2:priced' : ':v2:quantity';
-    const frameTabId = (window.frameElement && window.frameElement.dataset && window.frameElement.dataset.wmsTabId) || '';
-    const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId + (frameTabId ? ':' + frameTabId : '') + draftLayout;
+    const getDraftKey = () => {
+        const tabId = (window.frameElement && (window.frameElement.dataset?.wmsTabId || window.frameElement.wmsTabId)) || '';
+        return 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId + (tabId ? ':' + tabId : '') + draftLayout;
+    };
     const draftLineIds = new Set();
     function restoreDraftLineId(row, value) {
         const id = String(value || '');
@@ -54,7 +56,7 @@
         const formData = collectFormData();
         if (!force && !hasDraftContent(formData)) return;
         try {
-            localStorage.setItem(DRAFT_KEY, JSON.stringify({
+            localStorage.setItem(getDraftKey(), JSON.stringify({
                 data: formData,
                 timestamp: Date.now()
             }));
@@ -120,7 +122,7 @@
     function restoreDraft() {
         if (workspaceDraft) return window.inOrderDraftGuard?.restore();
         try {
-            const stored = localStorage.getItem(DRAFT_KEY);
+            const stored = localStorage.getItem(getDraftKey());
             if (!stored) return;
 
             const draft = JSON.parse(stored);
@@ -280,7 +282,7 @@
         const form = document.querySelector('#addForm');
         if (form) form.dataset.modified = 'false';
         try {
-            if (!workspaceDraft) localStorage.removeItem(DRAFT_KEY);
+            if (!workspaceDraft) localStorage.removeItem(getDraftKey());
         } catch (e) {
             // 忽略存储清理异常
         }

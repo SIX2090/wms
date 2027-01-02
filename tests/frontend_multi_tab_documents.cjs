@@ -493,9 +493,42 @@ async function check(name, fn) {
         assert(shell.toasts.some(t => /15/.test(t.msg)), '必须明确提示已达15个标签上限');
     });
 
+    // 7. 历史单翻回空白单 / 保存并新增后再录入并 F5 刷新：草稿身份与恢复必须零时序竞态
+    await check('history-to-blank-turn-or-save-and-new-draft-sync', () => {
+        const storage = {};
+        const session = {};
+        const shell = makeShell(storage, session, '10', '/');
+        shell.tabs.open('/out_order/101', '领料单 · CK101');
+        const frame = shell.tabs.getActiveFrame();
+        attachFrameDoc(frame, '/out_order/101?embedded=1', '查看 · 领料单 · CK101', { kind: '领料单', number: 'CK101' });
+        const historyTabId = frame.dataset.wmsTabId;
+        assert.ok(historyTabId);
+
+        // 模拟在历史单标签上翻回空白单或「保存并新增」：子页先以旧 tabId 挂好草稿，随后触发 wms:sheet-changed / load
+        let syncedIds = [];
+        frame.contentWindow.location.href = 'https://wms.test/out_order/add?embedded=1';
+        frame.contentDocument.title = '新增 · 领料单 · OU27010099';
+        frame.contentWindow.WMS = {
+            activeDocumentDraft: {
+                syncTabId() { syncedIds.push(frame.dataset.wmsTabId); }
+            }
+        };
+        frame.dispatchEvent({ type: 'wms:sheet-changed' });
+        const newBlankTabId = frame.dataset.wmsTabId;
+        assert.notEqual(newBlankTabId, historyTabId, '历史单回到空白单必须轮换全新 wmsTabId');
+        assert.deepEqual(syncedIds, [newBlankTabId], '轮换 wmsTabId 后必须立即回调子页 activeDocumentDraft.syncTabId() 同步新身份');
+
+        // 校验持久化与 F5 恢复后 wmsTabId 与新空白单完全一致
+        const reloaded = makeShell(storage, session, '10', '/');
+        reloaded.window.performance = { getEntriesByType: () => [{ type: 'reload' }] };
+        reloaded.tabs.restore();
+        assert.equal(reloaded.frames().length, 1);
+        assert.equal(reloaded.frames()[0].dataset.wmsTabId, newBlankTabId, 'F5 刷新恢复的 wmsTabId 必须与草稿同步后的新身份完全一致');
+    });
+
     if (failures.length) {
         console.log(JSON.stringify({ status: 'failed', failures }, null, 2));
         process.exit(1);
     }
-    console.log(JSON.stringify({ status: 'passed', count: 6 }));
+    console.log(JSON.stringify({ status: 'passed', count: 7 }));
 })();

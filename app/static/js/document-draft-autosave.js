@@ -74,6 +74,14 @@
         } catch (_e) { /* 忽略隐私模式异常 */ }
     }
 
+    function getFrameTabId() {
+        try {
+            return (root.frameElement && (root.frameElement.dataset?.wmsTabId || root.frameElement.wmsTabId)) || '';
+        } catch (_) {
+            return '';
+        }
+    }
+
     function pageScope(doc, form, scope, config = {}) {
         const page = doc.getElementById('wmsDocumentPage');
         if (!page?.dataset?.sheetOwner || !page.dataset.role || !root.location) return null;
@@ -103,16 +111,16 @@
                 session.setItem(name, tabContext);
             }
         } catch (_) { return null; }
-        let frameTabId = '';
-        try {
-            frameTabId = (root.frameElement && (root.frameElement.dataset?.wmsTabId || root.frameElement.wmsTabId)) || '';
-        } catch (_) { frameTabId = ''; }
-        const scopedTabContext = frameTabId ? tabContext + ':' + frameTabId : tabContext;
         const sourceFields = ['warehouse_id','from_warehouse','issue_warehouse_id','business_type',
             'source_purchase_order_id','source_sales_order_id','source_id'].map(name =>
             form?.querySelector('[name="' + name + '"]')?.value || '');
+        const keyForTabId = tabId => {
+            const scoped = tabId ? tabContext + ':' + tabId : tabContext;
+            return JSON.stringify([page.dataset.sheetOwner,page.dataset.role,scoped,path,scope,page.dataset.kind || '',source,sourceFields]);
+        };
         return {
-            key: JSON.stringify([page.dataset.sheetOwner,page.dataset.role,scopedTabContext,path,scope,page.dataset.kind || '',source,sourceFields]),
+            key: keyForTabId(getFrameTabId()),
+            keyForTabId,
             revision,existing
         };
     }
@@ -135,7 +143,10 @@
         // Unversioned existing workspaces fail closed: native leave protection
         // stays active, but no unverified draft can populate server fields.
         if (page && !context) return null;
-        const storageKey = STORAGE_PREFIX + (context ? 'context:' + context.key : scope);
+        let currentStorageKey = STORAGE_PREFIX + (context ? 'context:' + context.key : scope);
+        const resolveStorageKey = () => context
+            ? STORAGE_PREFIX + 'context:' + context.keyForTabId(getFrameTabId())
+            : currentStorageKey;
         const ttlMs = config.ttlMs || DEFAULT_TTL_MS;
         const rowKeys = Array.isArray(config.rowKeys) ? config.rowKeys : [];
 
@@ -367,25 +378,53 @@
             return {savedAt:Date.now(),scope,header,rows,rowsChanged,revision:context?.revision || '',sourceBasis};
         }
 
-        function readDraft() {
-            const value = safeStorageGet(storage,storageKey);
+        function readDraftForKey(key) {
+            const value = safeStorageGet(storage, key);
             if (value && context && (value.scope !== scope || value.revision !== context.revision)) {
-                safeStorageRemove(storage,storageKey);
+                safeStorageRemove(storage, key);
                 return null;
             }
             return value && matchesCurrentSource(value) ? value : null;
         }
 
+        function syncTabId() {
+            const nextKey = resolveStorageKey();
+            if (nextKey === currentStorageKey) return currentStorageKey;
+            const prevKey = currentStorageKey;
+            currentStorageKey = nextKey;
+            if (userTouched && !clearedAfterSubmit) {
+                const draft = captureDraft();
+                safeStorageRemove(storage, prevKey);
+                if (hasMeaningfulDraft(draft)) safeStorageSet(storage, currentStorageKey, draft);
+            } else {
+                hideBanner();
+                const fresh = readDraftForKey(currentStorageKey);
+                if (fresh) {
+                    if (isDraftExpired(fresh, Date.now(), ttlMs) || !hasMeaningfulDraft(fresh)) {
+                        safeStorageRemove(storage, currentStorageKey);
+                    } else {
+                        renderBanner(fresh);
+                    }
+                }
+            }
+            return currentStorageKey;
+        }
+
+        function readDraft() {
+            return readDraftForKey(syncTabId());
+        }
+
         function persistNow() {
             if (restoring || clearedAfterSubmit) return false;
+            const key = syncTabId();
             // Do not overwrite an unresolved recovery decision with pristine data.
             if (bannerEl && !userTouched) return false;
             const draft = captureDraft();
             if (!hasMeaningfulDraft(draft)) {
-                safeStorageRemove(storage, storageKey);
+                safeStorageRemove(storage, key);
                 return false;
             }
-            return safeStorageSet(storage, storageKey, draft);
+            return safeStorageSet(storage, key, draft);
         }
 
         function scheduleSave() {
@@ -413,7 +452,7 @@
                 clearTimeout(saveTimer);
                 saveTimer = null;
             }
-            safeStorageRemove(storage, storageKey);
+            safeStorageRemove(storage, syncTabId());
             hideBanner();
         }
 
@@ -508,7 +547,7 @@
             discardBtn.textContent = '丢弃并清除';
             discardBtn.addEventListener('click', () => {
                 edits++;
-                safeStorageRemove(storage, storageKey);
+                safeStorageRemove(storage, syncTabId());
                 hideBanner();
                 if (typeof root.showToast === 'function') {
                     root.showToast('本地草稿已清除', 'info', 2200);
@@ -528,7 +567,7 @@
         const existing = readDraft();
         if (existing) {
             if (isDraftExpired(existing, Date.now(), ttlMs) || !hasMeaningfulDraft(existing)) {
-                safeStorageRemove(storage, storageKey);
+                safeStorageRemove(storage, currentStorageKey);
             } else {
                 renderBanner(existing);
             }
@@ -583,7 +622,8 @@
         on(root, 'pagehide', flushOnUnload);
 
         const instance = {
-            storageKey,
+            get storageKey() { return syncTabId(); },
+            syncTabId,
             tracksRows: !config.headersOnly,
             isDirty: () => userTouched && !clearedAfterSubmit && hasMeaningfulDraft(captureDraft()),
             saveNow: persistNow,

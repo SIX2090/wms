@@ -491,6 +491,81 @@ function buildTestPage() {
         for (const mode of [0, 1]) assert.equal(scopeFor(docType, mode, '7'), 'doc_table:' + docType + ':7');
     }
 
+    // 2027-01-02 复核专项回归：历史单翻回空白单 / 保存并新增时，子页 DOMContentLoaded
+    // 先挂载 DocumentDraft，随后父页 load / wms:sheet-changed 轮换 frameElement.dataset.wmsTabId。
+    // 1) 未录入时必须撤除旧 tabId 的残留草稿提示条，录入内容写入新 tabId，刷新按新 tabId 100% 恢复；
+    // 2) 若用户在轮换前已抢先输入，syncTabId() 必须将已录入内容无损迁移至新 tabId 并清理旧键。
+    {
+        const timingStorage = makeStorage();
+        global.location = { pathname: '/out_order/add', search: '' };
+        global.sessionStorage = makeStorage();
+        const makeBlankDoc = tabId => {
+            global.frameElement = { dataset: { wmsTabId: tabId } };
+            const page = buildTestPage();
+            const sheet = makeNode('div');
+            sheet.id = 'wmsDocumentPage';
+            sheet.dataset.sheetOwner = '7';
+            sheet.dataset.role = 'warehouse';
+            sheet.dataset.kind = '领料单';
+            page.doc.appendChild(sheet);
+            const inst = draftMod.attach({
+                document: page.doc, form: page.form, bodyId: 'testBody',
+                scope: 'out_order:new', storage: timingStorage
+            });
+            return [page, inst];
+        };
+
+        // 预设旧 tabId (tab-old) 存在一份未清理的历史空白草稿
+        let [oldPage, oldDraft] = makeBlankDoc('tab-old');
+        oldPage.remark.value = '旧空白单残留草稿';
+        assert.equal(oldDraft.saveNow(), true);
+        const oldKey = oldDraft.storageKey;
+        oldDraft.destroy();
+
+        // 模拟历史单翻回空白单：attach 时 frameElement 仍是 tab-old
+        let [returnedPage, returnedDraft] = makeBlankDoc('tab-old');
+        assert.ok(returnedPage.form.children.some(c => c.className && c.className.includes('wms-doc-draft-banner')),
+            'attach 在旧 tabId 上会先看到旧草稿横幅');
+        // 随后父页 syncDocument 在 load / wms:sheet-changed 轮换为 tab-new
+        global.frameElement.dataset.wmsTabId = 'tab-new';
+        assert.equal(typeof returnedDraft.syncTabId, 'function', 'DocumentDraft 实例必须暴露 syncTabId()');
+        returnedDraft.syncTabId();
+        assert.equal(returnedPage.form.children.some(c => c.className && c.className.includes('wms-doc-draft-banner')), false,
+            '切换到新 tabId 后必须立即撤除旧 tabId 的误弹草稿横幅');
+        assert.notEqual(returnedDraft.storageKey, oldKey, 'storageKey 必须动态跟随新 tabId');
+        // 录入新内容并保存
+        returnedPage.remark.value = '翻回空白单后的新录入';
+        returnedPage.form.dispatchEvent({ type: 'input', target: returnedPage.remark });
+        assert.equal(returnedDraft.saveNow(), true);
+        const newKey = returnedDraft.storageKey;
+        assert.notEqual(newKey, oldKey);
+        returnedDraft.destroy();
+
+        // 模拟 F5 刷新：父页以 tab-new 重建该空白标签，必须 100% 恢复刚录入内容
+        let [reloadedPage, reloadedDraft] = makeBlankDoc('tab-new');
+        assert.equal(reloadedDraft.read()?.header?.['#headerRemark'], '翻回空白单后的新录入',
+            '刷新后必须按新 tabId 精准找到草稿，不得丢失');
+        assert.equal(reloadedDraft.restore(), true);
+        assert.equal(reloadedPage.remark.value, '翻回空白单后的新录入');
+        reloadedDraft.destroy();
+
+        // 场景2：用户在 DOMContentLoaded 与 load 之间抢先录入，syncTabId 必须无损迁移至新 tabId
+        let [earlyPage, earlyDraft] = makeBlankDoc('tab-early-old');
+        earlyPage.remark.value = '抢先录入内容';
+        earlyPage.form.dispatchEvent({ type: 'input', target: earlyPage.remark });
+        assert.equal(earlyDraft.saveNow(), true);
+        const earlyOldKey = earlyDraft.storageKey;
+        global.frameElement.dataset.wmsTabId = 'tab-early-new';
+        earlyDraft.syncTabId();
+        assert.equal(timingStorage.getItem(earlyOldKey), null, '抢先录入迁移后旧 tabId 键必须清理');
+        assert.equal(earlyDraft.read()?.header?.['#headerRemark'], '抢先录入内容', '迁移后新 tabId 必须完整保留抢先录入');
+        earlyDraft.destroy();
+        let [, afterEarlyReload] = makeBlankDoc('tab-early-new');
+        assert.equal(afterEarlyReload.read()?.header?.['#headerRemark'], '抢先录入内容',
+            '抢先录入并刷新后必须按新 tabId 精准恢复');
+        afterEarlyReload.destroy();
+        delete global.frameElement;
+    }
 
     console.log('ALL document-draft-autosave TESTS PASSED');
 })().catch(err => {
