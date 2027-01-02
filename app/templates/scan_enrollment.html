@@ -49,7 +49,6 @@
 #enroll #enReader,#enroll #enMore{color:#215976;border:0}
 #enroll .metric{grid-template-columns:repeat(3,1fr)}
 #enroll button,#enroll summary{overflow-wrap:anywhere;touch-action:manipulation}
-#enroll #enWh{min-width:8em}
 #enroll .line>label{flex-basis:115px}
 #enroll #enScanActions .line>label{flex-basis:95px}
 #enroll #enResult {scroll-margin-top:72px}
@@ -68,8 +67,7 @@
 <section id="enHistory" hidden><h2>本次扫码记录</h2><div class="metric" id="enStats"></div><div id="enRecords"></div></section>
 <section id="enHome">
   <div class="line">
-    <label>仓库<select id="enWh"></select></label>
-    <label style="text-align:right;padding-top:20px"><input type="checkbox" id="enContinuous"> 连扫</label>
+    <label><input type="checkbox" id="enContinuous"> 连续扫码</label>
   </div>
   <div id="enScanActions">
   <button type="button" class="main" id="enCamera">

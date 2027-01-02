@@ -4,13 +4,11 @@ import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 
 @Keep
-data class EnrollmentOption(val id: Int?, val code: String?, val name: String,
-                            @SerializedName("is_default") val isDefault: Boolean = false)
+data class EnrollmentOption(val id: Int?, val code: String?, val name: String)
 
 @Keep
 data class EnrollmentOptions(
     @SerializedName("can_write") val writable: Boolean,
-    val warehouses: List<EnrollmentOption>?,
     val brands: List<EnrollmentOption>? = null,
     val categories: List<EnrollmentOption>?,
     val units: List<EnrollmentOption>?,
@@ -20,7 +18,7 @@ data class EnrollmentOptions(
 @Keep
 data class EnrollmentItem(
     val id: Int, val code: String, val name: String, val brand: String?,
-    val spec: String?, val stock: Double?, val unit: String?, val active: Boolean
+    val spec: String?, val unit: String?, val active: Boolean
 )
 
 @Keep

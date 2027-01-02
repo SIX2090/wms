@@ -120,7 +120,6 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     DisposableEffect(Unit) { onDispose { tone?.release() } }
 
     var options by remember { mutableStateOf<EnrollmentOptions?>(null) }
-    var warehouse by remember { mutableStateOf<EnrollmentOption?>(null) }
     var useReader by remember { mutableStateOf(false) }
     val scanFocus = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
@@ -139,9 +138,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     var checkedSpec by remember { mutableStateOf("") }
     var checkError by remember { mutableStateOf("") }
     var retryCheck by remember { mutableIntStateOf(0) }
-    val prefs = remember { context.getSharedPreferences("enroll", 0) }
-    val whKey = "${owner.ownerServer}:${owner.userId}:warehouse"
-    var message by remember { mutableStateOf("正在加载仓库…") }
+    var message by remember { mutableStateOf("正在加载物料资料…") }
     var result by remember { mutableStateOf<EnrollmentResult?>(null) }
     var form by remember { mutableStateOf(EnrollmentForm()) }
     var dialog by remember { mutableStateOf("") }
@@ -232,13 +229,12 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         scanned: Boolean = false,
         label: EnrollmentResult? = null
     ) {
-        val wh = warehouse?.code
         val c = codeText.trim()
         val r = refText.trim()
         val m = modelText.trim()
         val b = brandText.trim()
-        if (wh.isNullOrBlank() || (c.isBlank() && r.isBlank() && m.isBlank())) {
-            message = if (wh.isNullOrBlank()) "请先选择仓库" else "请扫描条码或补充订货号、型号"
+        if (c.isBlank() && r.isBlank() && m.isBlank()) {
+            message = "请扫描条码或补充订货号、型号"
             return
         }
         runAction {
@@ -248,7 +244,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             fromCamera = scanned
             if (c.isNotBlank()) input = c
             message = "正在自动识别并查重…"
-            val data = api.enrollmentLookup(wh, c, r, b, m).enrollmentData()
+            val data = api.enrollmentLookup(c, r, b, m).enrollmentData()
             checkOwner()
             ocr = label
             result = data
@@ -287,7 +283,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
         kotlinx.coroutines.delay(450)
         try {
             checkOwner()
-            val response = api.enrollmentLookup(warehouse!!.code!!, old.code.orEmpty(),
+            val response = api.enrollmentLookup(old.code.orEmpty(),
                 old.orderCode.orEmpty(), old.brandCode ?: old.brandName.orEmpty(), typed.trim()).enrollmentData()
             checkOwner()
             if (form !== draft || typed != draft.spec) return@LaunchedEffect
@@ -325,7 +321,6 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             "brand" to (info.brandCode ?: info.brandName.orEmpty()),
             "reference" to (info.orderCode?.takeIf { it.isNotBlank() } ?: if (info.brandCode == "schneider") info.reference.orEmpty() else ""),
             "model" to (if (create) form.spec else info.model.orEmpty()),
-            "warehouse" to warehouse?.code.orEmpty()
         )
         if (create) {
             if (form.name.isBlank() || form.unit == null || form.category == null || ((info.state == "review" || info.candidateOnly) && !form.reviewed)) {
@@ -465,9 +460,6 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             val opts = api.enrollmentOptions().enrollmentData()
             checkOwner()
             options = opts
-            val choices = opts.warehouses.orEmpty().filter { !it.code.isNullOrBlank() }
-            warehouse = choices.find { it.code == prefs.getString(whKey, null) }
-                ?: choices.find { it.isDefault } ?: choices.singleOrNull()
             failed = false
             message = if (opts.writable) "" else "只读查询"
         }
@@ -475,14 +467,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
 
     LaunchedEffect(Unit) { loadOptions() }
 
-    fun chooseWarehouse(selected: EnrollmentOption?) {
-        if (selected == null || warehouse?.code == selected.code) return
-        val current = result
-        warehouse = selected
-        prefs.edit().putString(whKey, selected.code).apply()
-        if (current != null) lookup(input, current.orderCode.orEmpty(), current.brandCode.orEmpty(), current.model.orEmpty(), fromCamera)
-    }
-    val readyToScan = !busy && warehouse != null
+    val readyToScan = !busy && options != null
     if (camera) ScannerDialog(
         highResolution = true,
         onDismiss = { camera = false },
@@ -613,16 +598,12 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
             }
             if (options == null && !busy) Button({ loadOptions() }) { Text("重新连接") }
             if (result == null) {
-                if (options != null && warehouse == null) Text("请先选择仓库")
                 if (failed && readyToScan) {
                     if (input.isNotBlank()) Button({ lookup(codeText = input, scanned = fromCamera) }) { Text("重新查询") }
                     TextButton({ supplement() }) { Text("补充产品资料") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        EnrollmentChoice("仓库", options?.warehouses, warehouse, !busy, false, ::chooseWarehouse)
-                    }
-                    Text("连扫", style = MaterialTheme.typography.bodyMedium)
+                    Text("连续扫码", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(continuous, { continuous = it }, enabled = !busy)
                 }
                 Button(
@@ -734,9 +715,6 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                         Text("待识别关键参数：" + it.joinToString("、"), color = MaterialTheme.colorScheme.error)
                     } ?: info.message?.let { Text(it) }
                 }
-                if (info.state in listOf("existing", "duplicate") && options?.warehouses.orEmpty().size > 1) {
-                    EnrollmentChoice("仓库", options?.warehouses, warehouse, !busy, false, ::chooseWarehouse)
-                }
                 info.items.orEmpty().forEach { row ->
                     Card(
                         Modifier.fillMaxWidth(),
@@ -749,10 +727,9 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
                                 .filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotEmpty() }?.let { Text(it) }
                             HorizontalDivider()
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                val stock = row.stock?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }
                                 Text(
                                     if (!row.active) "已停用"
-                                    else (warehouse?.name ?: "本仓") + " · " + (stock?.let { "库存 " + it + " " + row.unit.orEmpty() } ?: "库存未知"),
+                                    else row.unit?.takeIf { it.isNotBlank() }?.let { "单位　$it" }.orEmpty(),
                                     Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium
                                 )
                                 TextButton({ onDetail(row.id) }, enabled = !busy) { Text("查看物料") }

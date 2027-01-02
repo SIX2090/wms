@@ -69,7 +69,7 @@ def test_single_package_label_candidates(multibrand_env, monkeypatch):
 
     def scan(code, **fields):
         return client.get('/mobile/api/enroll/lookup', query_string=dict(
-            warehouse='QRWH', code=code, **fields,
+            code=code, **fields,
         )).get_json()['data']
 
     qr = '3V1SX32F           2600000001       20260421T76CN    '
@@ -106,6 +106,7 @@ def test_single_package_label_candidates(multibrand_env, monkeypatch):
     for raw, expected in ((qr.replace('2600000001', '2600000002'), '101900'), (carton, '102900')):
         hit = scan(raw)
         assert hit['state'] == 'existing' and [i['code'] for i in hit['items']] == [expected]
+        assert 'stock' not in hit['items'][0]
         assert client.post('/mobile/api/enroll/save', json=dict(
             warehouse='QRWH', action='bind', request_id=str(uuid.uuid4()),
             code=hit['code'], material_id=hit['items'][0]['id'], reviewed=False,
@@ -119,10 +120,8 @@ def test_package_candidate_requires_review_and_separate_binding(multibrand_env, 
     monkeypatch.setattr('services.enrollment_lookup.lookup_external_mitsubishi_catalog', lambda **kw: None)
     monkeypatch.setattr('services.enrollment_lookup.lookup_cloud_barcode_api', lambda gtin: None)
     client = multibrand_env
-    data = client.get('/mobile/api/enroll/lookup', query_string=dict(
-        warehouse='QRWH', code=code,
-    )).get_json()['data']
-    fields = dict(action='create', warehouse='QRWH', code=code, brand=data['brand_code'],
+    data = client.get('/mobile/api/enroll/lookup', query_string=dict(code=code)).get_json()['data']
+    fields = dict(action='create', code=code, brand=data['brand_code'],
                   model=data['model'], spec=data['model'], reference=data['order_code'],
                   name=data['name'], unit_id=data['unit_id'], category_id=data['category_id'])
 

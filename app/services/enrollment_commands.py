@@ -299,15 +299,16 @@ def _execute(cmd, actor_id):
     ensure_default_brands(commit=False)
     if cmd.action == 'batch':
         return _batch(cmd, actor_id)
-    warehouse, error = validate_inventory_warehouse(cmd.warehouse)
-    if not cmd.warehouse or error or not warehouse:
-        raise ValueError(error or '请选择仓库')
+    if cmd.warehouse:  # 兼容旧版请求，拒绝无效参数，不参与物料判定。
+        warehouse, error = validate_inventory_warehouse(cmd.warehouse)
+        if error or not warehouse:
+            raise ValueError(error or '仓库无效')
     if cmd.action == 'unbind':
         return _unbind(cmd, actor_id)
     if cmd.action == 'report_pending':
         return _report_pending(cmd, actor_id)
 
-    info = _inspect(warehouse, cmd.code, cmd.reference, brand=cmd.brand, model=cmd.model)
+    info = _inspect(cmd.code, cmd.reference, brand=cmd.brand, model=cmd.model)
     if info.get('state') in ('unknown', 'incomplete', 'conflict'):
         raise ValueError(info.get('message') or '产品资料不完整或未识别，暂不能保存')
     conflict = _identity_conflict(info, brand=cmd.brand, model=cmd.model,

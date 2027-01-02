@@ -34,6 +34,52 @@ def _legacy(code, spec, status='active'):
         db.session.commit()
 
 
+def test_material_enrollment_without_warehouse(scan, monkeypatch):
+    from app import Warehouse, StockTransaction
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('纯物料建档不应查询仓库或库存')
+
+    client, data = scan
+    data.pop('warehouse')
+    with app.app_context():
+        Warehouse.query.update({'status': 'inactive'})
+        db.session.commit()
+        before = StockTransaction.query.count()
+        old_ids = {m.id for m in Material.query.all()}
+    # 先验证实际 HTTP 契约，再监测内部调用，旧版也能直接复现实质差异。
+    lookup = client.get(BASE+'lookup', query_string=dict(code=EAN))
+    assert lookup.status_code == 200, lookup.json
+    assert lookup.json['data']['state'] == 'new'
+    for fn in ('routes.scan_enrollment.validate_inventory_warehouse',
+               'services.enrollment_commands.validate_inventory_warehouse',
+               'routes.scan_enrollment.get_warehouse_stock_quantities'):
+        monkeypatch.setattr(fn, unexpected)
+    opts = client.get(BASE+'options?scope=material').json['data']
+    assert 'warehouses' not in opts and opts['categories'] and opts['units']
+    assert 'enWh' not in client.get('/mobile/enroll').get_data(as_text=True)
+    assert client.get(BASE+'lookup', query_string=dict(code=EAN)).json['data']['state'] == 'new'
+    response = client.post(BASE+'save', json=data)
+    assert response.status_code == 200, response.json
+    assert client.post(BASE+'save', json=data).json == response.json
+    assert client.post(BASE+'save', json=dict(data, request_id=str(uuid.uuid4()))).status_code == 409
+    hit = client.get(BASE+'lookup', query_string=dict(code=EAN)).json['data']
+    assert hit['state'] == 'existing' and hit['bound'] and 'stock' not in hit['items'][0]
+    for action in ('unbind', 'bind'):
+        saved = client.post(BASE+'save', json=dict(
+            action=action, request_id=str(uuid.uuid4()), code=hit['code'], reference=REF,
+            material_id=hit['items'][0]['id'],
+        ))
+        assert saved.status_code == 200, saved.json
+    with app.app_context():
+        assert StockTransaction.query.count() == before
+        assert {m.id for m in Material.query.all()} == old_ids | {hit['items'][0]['id']}
+        created = Material.query.filter_by(code=response.json['data']['code']).one()
+        assert created.id not in old_ids and created.stock == 0
+    _legacy('OLD', 'XA2AA51', 'inactive')
+    assert client.get(BASE+'lookup', query_string=dict(reference='XA2AA51')).json['data']['state'] == 'inactive'
+
+
 def test_enroll_concurrent_devices(scan, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

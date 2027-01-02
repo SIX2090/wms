@@ -408,12 +408,11 @@ interface WmsApiService {
 
     // ── 物料档案（多图） ──
 
-    @GET("mobile/api/enroll/options")
+    @GET("mobile/api/enroll/options?scope=material")
     suspend fun enrollmentOptions(): Response<ApiEnvelope<EnrollmentOptions>>
 
     @GET("mobile/api/enroll/lookup")
     suspend fun enrollmentLookup(
-        @Query("warehouse") warehouse: String,
         @Query("code") code: String,
         @Query("reference") reference: String,
         @Query("brand") brand: String = "",

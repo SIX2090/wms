@@ -89,7 +89,7 @@ class ScanEnrollmentTest {
             MockResponse().setHeader("Content-Type", "application/json")
                 .setBody("""{"status":"success","success":true,"data":$data}""")
         )
-        reply("""{"can_write":true,"warehouses":[{"code":"DEMO","name":"库存仓"}]}""")
+        reply("""{"can_write":true}""")
         reply("""{"state":"existing","message":"请先人工核对原档 101016","brand_name":"三菱电机",
             "gc_code":"V1LX3CF","serial_number":"2608657594","production_date":"2026-08-13",
             "model":"NF125-LXV 3P 100A","code":"MITSUBISHI:GC:V1LX3CF","candidate_only":true,
@@ -99,7 +99,8 @@ class ScanEnrollmentTest {
         try {
             RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
-            compose.waitUntil(15000) { compose.onAllNodesWithText("库存仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15000) { compose.onAllNodes(hasText("相机扫码") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("仓库", substring = true).assertDoesNotExist()
             compose.onNodeWithText("相机扫码").assertIsDisplayed()
             compose.onNodeWithText("手工选品牌", substring = true).assertDoesNotExist()
             compose.onNodeWithText("手工输入原厂订货号", substring = true).assertDoesNotExist()
@@ -111,7 +112,8 @@ class ScanEnrollmentTest {
             compose.onNodeWithText("101016", substring = true).assertIsDisplayed()
             compose.onNodeWithText("待核对", substring = true).assertIsDisplayed()
             compose.onNodeWithText("继续扫码").assertIsDisplayed()
-            compose.onNodeWithText("库存仓", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("库存", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("单位　个").assertIsDisplayed()
             compose.onNodeWithText("2608657594", substring = true).assertDoesNotExist()
             compose.onNodeWithText("包装数量", substring = true).assertDoesNotExist()
             compose.onNodeWithText("确认建档").assertDoesNotExist()
@@ -155,7 +157,8 @@ class ScanEnrollmentTest {
         try {
             RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
-            compose.waitUntil(15000) { compose.onAllNodesWithText("测试仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15000) { compose.onAllNodes(hasText("相机扫码") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("测试仓", substring = true).assertDoesNotExist()
             capture(activity.get(), "start")
             scanWithReader("3606487513339")
             compose.waitUntil(15000) { compose.onAllNodesWithText("DEMO02", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -163,8 +166,10 @@ class ScanEnrollmentTest {
             compose.onNodeWithText("确认建档").assertDoesNotExist()
             capture(activity.get(), "duplicate")
             assertEquals(2, server.requestCount)
-            assertEquals("/mobile/api/enroll/options", server.takeRequest().path)
-            assertTrue(server.takeRequest().path.orEmpty().contains("code=3606487513339"))
+            assertEquals("/mobile/api/enroll/options?scope=material", server.takeRequest().path)
+            val path = server.takeRequest().path.orEmpty()
+            assertTrue(path.contains("code=3606487513339"))
+            assertTrue(!path.contains("warehouse"))
         } finally {
             disposeComposeActivity(activity)
             RetrofitClient.setSession(previous.server, previous.token, previous.userId)
@@ -187,7 +192,8 @@ class ScanEnrollmentTest {
         try {
             RetrofitClient.setSession(server.url("/").toString(), "fixture", 42)
             activity.get().setContent { WmsTheme { ScanEnrollmentScreen({}, {}) } }
-            compose.waitUntil(15000) { compose.onAllNodesWithText("库存仓", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15000) { compose.onAllNodes(hasText("相机扫码") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("库存仓", substring = true).assertDoesNotExist()
             scanWithReader("3V1LX3CF           2608657594       20260813T76CN")
             compose.waitUntil(15000) { compose.onAllNodesWithText("101076", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("三菱电器", substring = true).assertExists()

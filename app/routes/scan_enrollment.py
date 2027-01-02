@@ -16,6 +16,7 @@ from services.enrollment_lookup import _history, _inspect
 from services.material_copy import preview_next_material_code
 from services.mobile_ai_access import _media_access_error, _media_actor
 from services.warehouse_validation import validate_inventory_warehouse
+from services.stock_primitives import get_warehouse_stock_quantities
 
 
 def _extract_ocr_payload(extracted: dict) -> dict:
@@ -102,13 +103,15 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
         values = dict(
             can_write=writable,
             user_id=_media_actor().id,
-            warehouses=[
+            brands=[serialize_brand(b) for b in list_brands(active_only=True)],
+        )
+        # 旧客户端缺少仓库选项会禁用扫码，新版只请求物料基础资料。
+        if request.args.get('scope') != 'material':
+            values['warehouses'] = [
                 dict(code=w.code or w.name, name=w.name, is_default=bool(w.is_default))
                 for w in Warehouse.query.filter_by(status='active')
                 .order_by(Warehouse.is_default.desc(), Warehouse.code)
-            ],
-            brands=[serialize_brand(b) for b in list_brands(active_only=True)],
-        )
+            ]
         if writable:
             values['categories'] = [
                 dict(id=row.id, code=row.code or '', name=row.name)
@@ -139,19 +142,23 @@ def register_scan_enrollment(app, csrf, models, *, rate_limited):
     @read
     def enrollment_lookup():
         wh = request.args.get('warehouse', '').strip()
-        warehouse, error = validate_inventory_warehouse(wh)
-        if not wh or error or not warehouse:
-            return api_json_error(error or '请选择仓库', 400)
+        if wh:
+            warehouse, error = validate_inventory_warehouse(wh)
+            if error or not warehouse:
+                return api_json_error(error or '仓库无效', 400)
         code = request.args.get('code', '').strip()
         ref = request.args.get('reference', '').strip()
         brand = request.args.get('brand', '').strip()
         model = request.args.get('model', '').strip()
         if len(code) > 512 or len(ref) > 160 or len(brand) > 80 or len(model) > 160:
             return api_json_error('编码或型号长度超限', 400)
-        return jsonify(
-            status='success', success=True,
-            data=_inspect(warehouse, code, ref, brand=brand, model=model),
-        )
+        data = _inspect(code, ref, brand=brand, model=model)
+        # 仅向显式传入仓库的老版本补充显示值。查重结果与库存无关。
+        if wh and data.get('items'):
+            stocks = get_warehouse_stock_quantities(warehouse)
+            for item in data['items']:
+                item['stock'] = stocks.get(item['id'], 0)
+        return jsonify(status='success', success=True, data=data)
 
     @app.route('/mobile/api/enroll/history')
     @write

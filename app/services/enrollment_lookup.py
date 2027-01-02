@@ -38,7 +38,6 @@ from services.scan_identity import (
     find_brand_material_ids,
 )
 from services.schneider_barcode import _normalized, cvs_model, normalize_gtin
-from services.stock_primitives import get_warehouse_stock_quantities
 
 # 品牌专属分类优先映射（严格对齐现有 WMS 物料分类编码与名称）
 BRAND_DEFAULT_CATEGORY_CODES: dict[str, tuple[str, str]] = {
@@ -478,13 +477,12 @@ def _identify(code='', reference='', brand='', model=''):
     )
 
 
-def _items(ids, warehouse):
+def _items(ids):
     if not ids:
         return []
-    stocks = get_warehouse_stock_quantities(warehouse)
     rows = Material.query.filter(Material.id.in_(ids)).order_by(Material.code).all()
     return [dict(id=m.id, code=m.code, name=m.name, spec=m.spec or '', brand=m.brand or '',
-                 unit=m.unit.name if m.unit else '', stock=stocks.get(m.id, 0),
+                 unit=m.unit.name if m.unit else '',
                  active=m.status == 'active') for m in rows]
 
 
@@ -527,7 +525,7 @@ def _identity_conflict(info, *, brand='', model='', reference='', name='', spec=
     return ''
 
 
-def _inspect(warehouse, code='', reference='', brand='', model=''):
+def _inspect(code='', reference='', brand='', model=''):
     """扫码/手工查询全品牌统一入口，返回完整场景状态（new/existing/duplicate/inactive/incomplete/review/unknown）。"""
     ensure_default_brands(commit=False)
     result = _identify(code, reference, brand=brand, model=model)
@@ -567,7 +565,7 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
     else:
         ids = find_brand_material_ids(brand_obj, id_type, ref)
 
-    result['items'] = _items(ids, warehouse)
+    result['items'] = _items(ids)
     if len(ids) > 1:
         return dict(result, state='duplicate', message=f'同一{result.get("brand_name", "")}产品标识已有多条物料档案，请勿重复建档')
     if ids:
@@ -600,13 +598,13 @@ def _inspect(warehouse, code='', reference='', brand='', model=''):
             if ('section' in known or old.series) and all(ev.extracted_params.get(k) == v for k, v in known.items()):
                 possible.append(mid)
         if possible:
-            result['items'] = _items(possible, warehouse)
+            result['items'] = _items(possible)
     if bcode == 'schneider':
         sig = cvs_model(result.get('model', ''))
         possible = [mid for mid, spec, explicit in _candidates(db.session)
                     if sig and not explicit and cvs_model(spec) == sig]
         if possible:
-            result['items'] = _items(possible, warehouse)
+            result['items'] = _items(possible)
         if sig:
             result['name'] = '塑壳断路器'
             category = _find_brand_exclusive_category('schneider', '施耐德') or MaterialCategory.query.filter(

@@ -14,7 +14,6 @@
     let retryQuery = null;
     let pendingImage = null;
     let checking = false;
-    let lastLookup = null;
     let prediction = 0;
     let editTimer;
     let writing = false;
@@ -67,12 +66,11 @@
 
     function lock(busy) {
         writing = busy;
-        for (const id of ['enBatch','enWh','enCamera','enReader','enAlbum','enOCR','enCheck','enSubmitPending',
+        for (const id of ['enBatch','enCamera','enReader','enAlbum','enOCR','enCheck','enSubmitPending',
             'enNext','enRetryUpload','enLater','enMore','enUnknownOcr','enFillManual','enUnknownBrand','enOcrConfirm']) {
             el(id).disabled = busy;
         }
         el('enFields').inert = busy;
-        if (['new','review'].includes(current?.state)) el('enWh').disabled = true;
         el('enSave').disabled = busy || checking || (current?.candidate_only && current.state === 'existing' && !el('enVerified').checked)
             || (current?.state === 'review' && !el('enReview').checked);
     }
@@ -130,7 +128,7 @@
     function reset() {
         version++;
         current = null;
-        lastLookup = retryQuery = null;
+        retryQuery = null;
         checking = false;
         clearTimeout(editTimer);
         prediction++;
@@ -138,7 +136,6 @@
         el('enFind').hidden = el('enManual').hidden = true;
         el('enScanActions').hidden = Boolean(pendingImage);
         el('enDetails').open = el('enOptional').open = false;
-        el('enWh').disabled = false;
         el('enSave').disabled = false;
         el('enFields').disabled = true;
         clearOcrPreview();
@@ -194,7 +191,7 @@
             const box = node('div', '');
             box.className = 'part';
             const title = node('strong', `${item.code} · ${item.name}`);
-            const sub = node('p', `${item.brand || '未填品牌'} · ${item.spec || '无规格'} · ${item.active ? '本仓库存 ' + item.stock + ' ' + (item.unit || '') : '已停用'}`);
+            const sub = node('p', [item.brand || '未填品牌', item.spec, item.unit, !item.active && '已停用'].filter(Boolean).join(' · '));
             const link = node('a', '查看物料档案');
             link.href = `/material?kw=${encodeURIComponent(item.code)}`;
             link.target = '_blank';
@@ -215,7 +212,6 @@
         const create = ['new','review'].includes(data.state);
         const pending = data.state === 'existing' && data.candidate_only;
         const retry = ['unknown','incomplete','conflict'].includes(data.state);
-        el('enWh').disabled = create;
         el('enSummary').textContent = [data.brand_name, data.model || data.order_code || data.reference].filter(Boolean).join(' · ');
         el('enNext').textContent = create ? '取消建档' : source === 'album' ? '继续选择图片' : retry ? '重新扫码' : '继续扫码';
         el('enNext').className = create ? '' : 'main';
@@ -354,8 +350,6 @@
 
 
     async function query(params, prefillName, edit = false) {
-        const wh = value('enWh');
-        if (!wh) { message('请先选择仓库', 'bad'); return; }
         const token = ++version;
         retryQuery = () => query(params, prefillName, edit);
         el('enRecovery').hidden = true;
@@ -363,14 +357,13 @@
         lock(false);
         message('正在核对产品…');
         try {
-            const qs = new URLSearchParams({warehouse:wh, ...params});
+            const qs = new URLSearchParams(params);
             const data = await api.get(base + 'lookup?' + qs.toString());
             if (token !== version) return;
             if (edit && ['conflict','unknown','incomplete'].includes(data.state)) {
                 message(data.message || '请核对完整型号', 'bad');
                 return;
             }
-            lastLookup = params;
             if (edit && ['new','review'].includes(data.state)) {
                 current = data;
                 el('enReviewLabel').hidden = data.state !== 'review';
@@ -385,7 +378,6 @@
                 renderResult(data, prefillName);
             }
             lock(false);
-            el('enWh').disabled = ['new','review'].includes(data.state);
         } catch (error) {
             if (token === version) {
                 fail(error);
@@ -446,12 +438,11 @@
     };
     async function saveForm() {
         if (!current || writing || checking || pendingImage) return;
-        const wh = value('enWh');
         let payload;
         if (current.state === 'existing' && current.bound) {
             if (!await WMS.confirm('确认解除此条码绑定？物料和库存不变。')) return;
             payload = {
-                action: 'unbind', warehouse: wh,
+                action: 'unbind',
                 code: current.code || value('enCode'),
                 reference: current.reference || '',
                 material_id: current.items[0].id,
@@ -461,7 +452,6 @@
             const qty = value('enQty') ? Number(value('enQty')) : null;
             payload = {
                 action: 'bind', reviewed: el('enVerified').checked,
-                warehouse: wh,
                 code: current.code || value('enCode'),
                 brand: current.brand_code || current.brand_name || '',
                 reference: current.order_code || '',
@@ -482,7 +472,6 @@
             const qty = value('enQty') ? Number(value('enQty')) : null;
             payload = {
                 action: 'create',
-                warehouse: wh,
                 code: current.code || '',
                 brand: current.brand_code || current.brand_name || '',
                 reference: current.order_code || (current.brand_code === "schneider" ? current.reference : "") || '',
@@ -637,7 +626,7 @@
         el('enRecoverManual').hidden = false;
     }
     async function start(previous = '') {
-        if (streamActive || !value('enWh')) return;
+        if (streamActive || !options) return;
         fresh();
         source = 'camera';
         const token = version;
@@ -801,7 +790,6 @@
         lock(true);
         try {
             const data = await submit({
-                warehouse: value('enWh'),
                 action: 'report_pending',
                 code: current.code || value('enCode'),
                 brand: current.brand_code || current.brand_name || value('enBrandSelect'),
@@ -822,15 +810,6 @@
 
     el('enForm').onsubmit = e => { e.preventDefault(); saveForm(); };
     el('enCategory').onchange = () => refreshPredictedCode(value('enCategory'));
-    const whKey = () => 'enrollment.warehouse.' + options.user_id;
-    el('enWh').onchange = () => {
-        stop();
-        try { sessionStorage.setItem(whKey(),value('enWh')); } catch (_) {}
-        if (lastLookup && current) {
-            el('enResult').hidden = true;
-            query(lastLookup);
-        } else { fresh(); message(''); }
-    };
     el('enNext').onclick = () => {
         if (writing) return;
         if (['new','review'].includes(current?.state)) {
@@ -891,31 +870,24 @@
     stats();
     function loadOptions() {
     el('enScanActions').hidden = true;
-    api.get(base + 'options').then(data => {
+    api.get(base + 'options?scope=material').then(data => {
         options = data;
-        for (const [key, id] of [['warehouses', 'enWh'], ['categories', 'enCategory'], ['units', 'enUnit'], ['suppliers', 'enSupplier']]) {
+        for (const [key, id] of [['categories', 'enCategory'], ['units', 'enUnit'], ['suppliers', 'enSupplier']]) {
             const field = el(id);
-            if (id !== 'enWh') field.add(new Option('请选择', ''));
+            field.add(new Option('请选择', ''));
             for (const row of data[key] || []) {
                 const label = (id === 'enCategory' && row.code) ? `${row.code} ${row.name}` : row.name;
-                field.add(new Option(label, id === 'enWh' ? row.code : row.id || row.code));
+                field.add(new Option(label, row.id || row.code));
             }
         }
-        const choices = data.warehouses || [];
-        let preferred;
-        try { preferred = sessionStorage.getItem(whKey()); } catch (_) {}
-        const warehouse = choices.find(w=>w.code===preferred) || choices.find(w=>w.is_default) || (choices.length===1 && choices[0]);
-        if (!warehouse) el('enWh').add(new Option('请选择仓库','',true,true),0);
-        else el('enWh').value = warehouse.code;
-        if (!warehouse) el('enWh').options[0].disabled = true;
         el('enRecovery').hidden = true;
-        el('enScanActions').hidden = !warehouse;
+        el('enScanActions').hidden = false;
         const brandSel = el('enBrandSelect');
         for (const b of data.brands || []) {
             brandSel.add(new Option(`${b.name}${b.english_name ? ' (' + b.english_name + ')' : ''}`, b.code));
         }
         el('enManage').hidden = el('enLegacy').hidden = el('enOCRLabel').hidden = !data.can_write;
-        message(!warehouse ? '请选择仓库' : data.can_write ? '' : '当前账号仅可查询');
+        message(data.can_write ? '' : '当前账号仅可查询');
     }).catch(error => { fail(error); el('enRecovery').hidden=false; el('enRecoverManual').hidden=true; });
     }
     loadOptions();
