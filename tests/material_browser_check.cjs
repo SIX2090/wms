@@ -88,7 +88,8 @@ function materialDialogFits(dialog) {
  const header=rect('.modal-header'), footer=rect('.modal-footer'), box=rect('.modal-content');
  body.scrollTop=body.scrollHeight;
  const remark=rect('textarea[name=remark]');
- return header.top>=0 && footer.bottom<=innerHeight && footer.bottom<=box.bottom+1 &&
+ const wideSpec=innerWidth<768 || rect('input[name=spec]').width>=rect('input[name=name]').width-1;
+ return wideSpec && header.top>=0 && footer.bottom<=innerHeight && footer.bottom<=box.bottom+1 &&
         body.scrollTop>0 && body.scrollWidth<=body.clientWidth+1 &&
         remark.top>=header.bottom-1 && remark.bottom<=footer.top+1 &&
         rect('.modal-header').top===header.top && rect('.modal-footer').bottom===footer.bottom;

@@ -638,8 +638,12 @@
                                 <input type="text" class="form-control" name="name" id="add_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
-                        <div class="material-fields material-basic">
-                            <div>
+                        <div class="row gx-3 gy-2 mt-0">
+                            <div class="col-md-6">
+                                <label class="form-label" for="add_spec">规格</label>
+                                <input type="text" class="form-control" name="spec" id="add_spec" maxlength="100">
+                            </div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="add_category_input">分类</label>
                                 <div class="quick-select" data-hidden-id="add_category_id">
                                     <input type="hidden" name="category_id" id="add_category_id">
@@ -648,7 +652,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                            <div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="add_unit_input">单位</label>
                                 <div class="quick-select" data-hidden-id="add_unit_id">
                                     <input type="hidden" name="unit_id" id="add_unit_id">
@@ -657,19 +661,15 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                            <div>
-                                <label class="form-label" for="add_spec">规格</label>
-                                <input type="text" class="form-control" name="spec" id="add_spec" maxlength="100">
-                            </div>
-                            <div>
-                                <label class="form-label" for="add_brand">品牌</label>
-                                <input type="text" class="form-control" name="brand" id="add_brand" maxlength="100" placeholder="如 ABB、施耐德">
-                            </div>
-                            <div>
+                            <div class="col-md-6">
                                 <label class="form-label" for="add_purpose">用途</label>
                                 <input type="text" class="form-control" name="purpose" id="add_purpose" maxlength="200">
                             </div>
-                            <div>
+                            <div class="col-sm-6 col-md-3">
+                                <label class="form-label" for="add_brand">品牌</label>
+                                <input type="text" class="form-control" name="brand" id="add_brand" maxlength="100" placeholder="如 ABB、施耐德">
+                            </div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="add_storage_location">库位</label>
                                 <input type="text" class="form-control" name="storage_location" id="add_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
                             </div>
@@ -791,8 +791,12 @@
                                 <input type="text" class="form-control" name="name" id="edit_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
-                        <div class="material-fields material-basic">
-                            <div>
+                        <div class="row gx-3 gy-2 mt-0">
+                            <div class="col-md-6">
+                                <label class="form-label" for="edit_spec">规格</label>
+                                <input type="text" class="form-control" name="spec" id="edit_spec" maxlength="100">
+                            </div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="edit_category_input">分类</label>
                                 <div class="quick-select" data-hidden-id="edit_category_id">
                                     <input type="hidden" name="category_id" id="edit_category_id">
@@ -801,7 +805,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                            <div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="edit_unit_input">单位</label>
                                 <div class="quick-select" data-hidden-id="edit_unit_id">
                                     <input type="hidden" name="unit_id" id="edit_unit_id">
@@ -810,19 +814,15 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                            <div>
-                                <label class="form-label" for="edit_spec">规格</label>
-                                <input type="text" class="form-control" name="spec" id="edit_spec" maxlength="100">
-                            </div>
-                            <div>
-                                <label class="form-label" for="edit_brand">品牌</label>
-                                <input type="text" class="form-control" name="brand" id="edit_brand" maxlength="100" placeholder="如 ABB、施耐德">
-                            </div>
-                            <div>
+                            <div class="col-md-6">
                                 <label class="form-label" for="edit_purpose">用途</label>
                                 <input type="text" class="form-control" name="purpose" id="edit_purpose" maxlength="200">
                             </div>
-                            <div>
+                            <div class="col-sm-6 col-md-3">
+                                <label class="form-label" for="edit_brand">品牌</label>
+                                <input type="text" class="form-control" name="brand" id="edit_brand" maxlength="100" placeholder="如 ABB、施耐德">
+                            </div>
+                            <div class="col-sm-6 col-md-3">
                                 <label class="form-label" for="edit_storage_location">库位</label>
                                 <input type="text" class="form-control" name="storage_location" id="edit_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
                             </div>
@@ -983,14 +983,12 @@
     gap: 10px 16px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.material-fields + .material-fields { margin-top: 10px; }
 .material-fields > div { min-width: 0; }
-.material-fields .form-label { margin-bottom: 4px; }
-.material-fields .form-control, .material-fields .form-select {
+.material-editor section .form-label { margin-bottom: 4px; }
+.material-editor section .form-control, .material-editor section .form-select {
     min-height: 36px;
     padding-block: 6px;
 }
-.material-basic { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .material-supply { grid-template-columns: 1fr 1.35fr .65fr; }
 .material-supply:has([name="price"]) { grid-template-columns: 1fr 1.4fr .65fr .65fr; }
 .material-stock { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
@@ -1003,7 +1001,6 @@
 .material-editor .material-image-card { max-width: 92px; }
 @media (max-width: 767px) {
     .material-editor .modal-body { padding: 12px; }
-    .material-editor .material-basic, .material-editor .material-stock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .material-editor .material-supply { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
