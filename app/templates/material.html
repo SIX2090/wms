@@ -611,12 +611,12 @@
     </div>
 </div>
 
-<div class="modal fade" id="addModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
+<div class="modal fade" id="addModal" tabindex="-1" aria-labelledby="addModalTitle">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable material-editor">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="addModalTitle">新增物料</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <form id="addForm" enctype="multipart/form-data">
                 <div class="modal-body">
@@ -626,23 +626,20 @@
                         2. 物料编号不能重复<br>
                         3. 请仔细检查并修改相关信息后，手动点击保存
                     </div>
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
+                    <section>
+                        <h6>基本信息</h6>
+                        <div class="material-fields">
+                            <div>
                                 <label class="form-label" for="add_code">物料编码 *</label>
                                 <input type="text" class="form-control" name="code" maxlength="50" id="add_code" required>
                             </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="add_name">物料名称 *</label>
                                 <input type="text" class="form-control" name="name" id="add_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                        <div class="material-fields material-basic">
+                            <div>
                                 <label class="form-label" for="add_category_input">分类</label>
                                 <div class="quick-select" data-hidden-id="add_category_id">
                                     <input type="hidden" name="category_id" id="add_category_id">
@@ -651,9 +648,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="add_unit_input">单位</label>
                                 <div class="quick-select" data-hidden-id="add_unit_id">
                                     <input type="hidden" name="unit_id" id="add_unit_id">
@@ -662,9 +657,28 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
+                            <div>
+                                <label class="form-label" for="add_spec">规格</label>
+                                <input type="text" class="form-control" name="spec" id="add_spec" maxlength="100">
+                            </div>
+                            <div>
+                                <label class="form-label" for="add_brand">品牌</label>
+                                <input type="text" class="form-control" name="brand" id="add_brand" maxlength="100" placeholder="如 ABB、施耐德">
+                            </div>
+                            <div>
+                                <label class="form-label" for="add_purpose">用途</label>
+                                <input type="text" class="form-control" name="purpose" id="add_purpose" maxlength="200">
+                            </div>
+                            <div>
+                                <label class="form-label" for="add_storage_location">库位</label>
+                                <input type="text" class="form-control" name="storage_location" id="add_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
+                            </div>
                         </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                    </section>
+                    <section>
+                        <h6>供应信息</h6>
+                        <div class="material-fields material-supply">
+                            <div>
                                 <label class="form-label" for="add_supplier_input">供应商</label>
                                 <div class="quick-select" data-hidden-id="add_supplier_id">
                                     <input type="hidden" name="supplier_id" id="add_supplier_id">
@@ -673,83 +687,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_spec">规格</label>
-                                <input type="text" class="form-control" name="spec" id="add_spec" maxlength="100">
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_brand">品牌</label>
-                                <input type="text" class="form-control" name="brand" id="add_brand" maxlength="100" placeholder="如 ABB、施耐德">
-                            </div>
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_storage_location">库位</label>
-                                <input type="text" class="form-control" name="storage_location" id="add_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_purpose">用途</label>
-                                <input type="text" class="form-control" name="purpose" id="add_purpose" maxlength="200">
-                            </div>
-                        </div>
-                        {% if price_dimension_enabled is not defined or price_dimension_enabled %}
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_price">单价</label>
-                                <input type="number" class="form-control" name="price" id="add_price" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="row">
-                        {% if inventory_alert_enabled %}
-                        <div class="col-md-3">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_min_stock">最低库存</label>
-                                <input type="number" class="form-control" name="min_stock" id="add_min_stock" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% endif %}
-                        <div class="col-md-3">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_max_stock">最大库存</label>
-                                <input type="number" class="form-control" name="max_stock" id="add_max_stock" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% if inventory_alert_enabled %}
-                        <div class="col-md-3">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_reorder_point">安全库存</label>
-                                <input type="number" class="form-control" name="reorder_point" id="add_reorder_point" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        <div class="col-md-3">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_alert_days">预警天数</label>
-                                <input type="number" class="form-control" name="alert_days" id="add_alert_days" value="30" min="1" max="3650" step="1">
-                            </div>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_expiry_date">有效期至</label>
-                                <input type="date" class="form-control" name="expiry_date" id="add_expiry_date">
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="add_supply_type">供应属性</label>
                                 <select class="form-select" name="supply_type" id="add_supply_type">
                                     <option value="">自动推导（有BOM自制/无BOM外购）</option>
@@ -758,22 +696,62 @@
                                     <option value="subcontract">委外</option>
                                 </select>
                             </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="add_lead_time_days">提前期(天)</label>
+                            <div>
+                                <label class="form-label" for="add_lead_time_days">提前期（天）</label>
                                 <input type="number" class="form-control" name="lead_time_days" id="add_lead_time_days" value="0" min="0" max="3650" step="1">
                             </div>
+                            {% if price_dimension_enabled is not defined or price_dimension_enabled %}
+                            <div>
+                                <label class="form-label" for="add_price">单价</label>
+                                <input type="number" class="form-control" name="price" id="add_price" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
                         </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="material-image-15">物料图片</label>
-                        <input type="file" class="form-control" name="image" accept="image/*" id="material-image-15">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="add_remark">备注</label>
-                        <textarea class="form-control" name="remark" id="add_remark" rows="2" maxlength="500" placeholder="可填写物料相关备注（最多500字）"></textarea>
-                    </div>
+                    </section>
+                    <section>
+                        <h6>库存与有效期</h6>
+                        <div class="material-fields material-stock">
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="add_min_stock">最低库存</label>
+                                <input type="number" class="form-control" name="min_stock" id="add_min_stock" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
+                            <div>
+                                <label class="form-label" for="add_max_stock">最大库存</label>
+                                <input type="number" class="form-control" name="max_stock" id="add_max_stock" value="0" min="0" step="0.01">
+                            </div>
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="add_reorder_point">安全库存</label>
+                                <input type="number" class="form-control" name="reorder_point" id="add_reorder_point" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
+                            <div>
+                                <label class="form-label" for="add_expiry_date">有效期至</label>
+                                <input type="date" class="form-control" name="expiry_date" id="add_expiry_date">
+                            </div>
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="add_alert_days">预警天数</label>
+                                <input type="number" class="form-control" name="alert_days" id="add_alert_days" value="30" min="1" max="3650" step="1">
+                            </div>
+                            {% endif %}
+                        </div>
+                    </section>
+                    <section>
+                        <h6>图片与备注</h6>
+                        <div class="material-fields">
+                            <div>
+                                <label class="form-label" for="material-image-15">物料图片</label>
+                                <input type="file" class="form-control" name="image" accept="image/*" id="material-image-15">
+                            </div>
+                            <div>
+                                <label class="form-label" for="add_remark">备注</label>
+                                <textarea class="form-control" name="remark" id="add_remark" rows="2" maxlength="500" placeholder="最多 500 字"></textarea>
+                            </div>
+                        </div>
+                    </section>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
@@ -785,40 +763,36 @@
 </div>
 
 <!-- 编辑物料弹窗 -->
-<div class="modal fade" id="editModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
+<div class="modal fade" id="editModal" tabindex="-1" aria-labelledby="editModalTitle">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable material-editor">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">编辑物料</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title" id="editModalTitle">编辑物料</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <form id="editForm" enctype="multipart/form-data">
                 <input type="hidden" name="id" id="edit_id">
                 <input type="hidden" name="edit_revision" id="edit_revision">
                 <div class="modal-body">
-{% with control='pack', control_id='' %}{% include '_material_control.html' %}{% endwith %}
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
+                    <section>
+                        <h6>基本信息</h6>
+                        <div class="material-fields">
+                            <div>
                                 <label class="form-label" for="edit_code">物料编码 *</label>
                                 <input type="text" class="form-control" name="code" maxlength="50" id="edit_code" required {% if not material_code_editable %}readonly{% endif %}>
                                 {% if material_code_editable %}
-                                <div class="form-text">改码后请更换物料上的旧标签。旧编码可分配给其他物料。</div>
+                                <div class="form-text">改码后请更换旧标签，旧编码可分配给其他物料。</div>
                                 {% else %}
                                 <div class="form-text text-muted">系统参数已禁止修改物料编码</div>
                                 {% endif %}
                             </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="edit_name">物料名称 *</label>
                                 <input type="text" class="form-control" name="name" id="edit_name" maxlength="100" required autocomplete="off">
                             </div>
                         </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                        <div class="material-fields material-basic">
+                            <div>
                                 <label class="form-label" for="edit_category_input">分类</label>
                                 <div class="quick-select" data-hidden-id="edit_category_id">
                                     <input type="hidden" name="category_id" id="edit_category_id">
@@ -827,9 +801,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="edit_unit_input">单位</label>
                                 <div class="quick-select" data-hidden-id="edit_unit_id">
                                     <input type="hidden" name="unit_id" id="edit_unit_id">
@@ -838,9 +810,29 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
+                            <div>
+                                <label class="form-label" for="edit_spec">规格</label>
+                                <input type="text" class="form-control" name="spec" id="edit_spec" maxlength="100">
+                            </div>
+                            <div>
+                                <label class="form-label" for="edit_brand">品牌</label>
+                                <input type="text" class="form-control" name="brand" id="edit_brand" maxlength="100" placeholder="如 ABB、施耐德">
+                            </div>
+                            <div>
+                                <label class="form-label" for="edit_purpose">用途</label>
+                                <input type="text" class="form-control" name="purpose" id="edit_purpose" maxlength="200">
+                            </div>
+                            <div>
+                                <label class="form-label" for="edit_storage_location">库位</label>
+                                <input type="text" class="form-control" name="storage_location" id="edit_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
+                            </div>
                         </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
+                    </section>
+                    {% with control='pack', control_id='' %}{% include '_material_control.html' %}{% endwith %}
+                    <section>
+                        <h6>供应信息</h6>
+                        <div class="material-fields material-supply">
+                            <div>
                                 <label class="form-label" for="edit_supplier_input">供应商</label>
                                 <div class="quick-select" data-hidden-id="edit_supplier_id">
                                     <input type="hidden" name="supplier_id" id="edit_supplier_id">
@@ -849,87 +841,7 @@
                                     <div class="quick-select-menu"></div>
                                 </div>
                             </div>
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_spec">规格</label>
-                                <input type="text" class="form-control" name="spec" id="edit_spec" maxlength="100">
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_brand">品牌</label>
-                                <input type="text" class="form-control" name="brand" id="edit_brand" maxlength="100" placeholder="如 ABB、施耐德">
-                            </div>
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_storage_location">库位</label>
-                                <input type="text" class="form-control" name="storage_location" id="edit_storage_location" maxlength="100" placeholder="如 A-01-02（选填）">
-                            </div>
-                        </div>
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_purpose">用途</label>
-                                <input type="text" class="form-control" name="purpose" id="edit_purpose" maxlength="200">
-                            </div>
-                        </div>
-                        {% if price_dimension_enabled is not defined or price_dimension_enabled %}
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_price">单价</label>
-                                <input type="number" class="form-control" name="price" id="edit_price" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="row">
-                        {% if inventory_alert_enabled %}
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_min_stock">最低库存</label>
-                                <input type="number" class="form-control" name="min_stock" id="edit_min_stock" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% endif %}
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_max_stock">最大库存</label>
-                                <input type="number" class="form-control" name="max_stock" id="edit_max_stock" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% if inventory_alert_enabled %}
-                        <div class="col-md-4">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_reorder_point">安全库存</label>
-                                <input type="number" class="form-control" name="reorder_point" id="edit_reorder_point" value="0" min="0" step="0.01">
-                            </div>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_expiry_date">有效期至</label>
-                                <input type="date" class="form-control" name="expiry_date" id="edit_expiry_date">
-                            </div>
-                        </div>
-                        {% if inventory_alert_enabled %}
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_alert_days">预警天数</label>
-                                <input type="number" class="form-control" name="alert_days" id="edit_alert_days" value="30" min="1" max="3650" step="1">
-                            </div>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
+                            <div>
                                 <label class="form-label" for="edit_supply_type">供应属性</label>
                                 <select class="form-select" name="supply_type" id="edit_supply_type">
                                     <option value="">自动推导（有BOM自制/无BOM外购）</option>
@@ -938,24 +850,64 @@
                                     <option value="subcontract">委外</option>
                                 </select>
                             </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label" for="edit_lead_time_days">提前期(天)</label>
+                            <div>
+                                <label class="form-label" for="edit_lead_time_days">提前期（天）</label>
                                 <input type="number" class="form-control" name="lead_time_days" id="edit_lead_time_days" value="0" min="0" max="3650" step="1">
                             </div>
+                            {% if price_dimension_enabled is not defined or price_dimension_enabled %}
+                            <div>
+                                <label class="form-label" for="edit_price">单价</label>
+                                <input type="number" class="form-control" name="price" id="edit_price" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
                         </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="edit_image_upload">物料图片（最多5张，手机/电脑统一）</label>
-                        <div id="editMaterialImageGrid" class="material-image-grid"></div>
-                        <input type="file" class="form-control" name="image" id="edit_image_upload" accept="image/*" data-material-change="uploadEditMaterialImage">
-                        <small class="text-muted">选择图片后立即追加到档案（最多5张）；已上传图片可在上方删除，无需重复上传。</small>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="edit_remark">备注</label>
-                        <textarea class="form-control" name="remark" id="edit_remark" rows="2" maxlength="500" placeholder="可填写物料相关备注（最多500字）"></textarea>
-                    </div>
+                    </section>
+                    <section>
+                        <h6>库存与有效期</h6>
+                        <div class="material-fields material-stock">
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="edit_min_stock">最低库存</label>
+                                <input type="number" class="form-control" name="min_stock" id="edit_min_stock" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
+                            <div>
+                                <label class="form-label" for="edit_max_stock">最大库存</label>
+                                <input type="number" class="form-control" name="max_stock" id="edit_max_stock" value="0" min="0" step="0.01">
+                            </div>
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="edit_reorder_point">安全库存</label>
+                                <input type="number" class="form-control" name="reorder_point" id="edit_reorder_point" value="0" min="0" step="0.01">
+                            </div>
+                            {% endif %}
+                            <div>
+                                <label class="form-label" for="edit_expiry_date">有效期至</label>
+                                <input type="date" class="form-control" name="expiry_date" id="edit_expiry_date">
+                            </div>
+                            {% if inventory_alert_enabled %}
+                            <div>
+                                <label class="form-label" for="edit_alert_days">预警天数</label>
+                                <input type="number" class="form-control" name="alert_days" id="edit_alert_days" value="30" min="1" max="3650" step="1">
+                            </div>
+                            {% endif %}
+                        </div>
+                    </section>
+                    <section>
+                        <h6>图片与备注</h6>
+                        <div class="material-fields">
+                            <div>
+                                <label class="form-label" for="edit_image_upload">物料图片（最多 5 张）</label>
+                                <div id="editMaterialImageGrid" class="material-image-grid"></div>
+                                <input type="file" class="form-control" name="image" id="edit_image_upload" accept="image/*" data-material-change="uploadEditMaterialImage">
+                                <small class="text-muted">选图后立即上传，手机和电脑同步。取消编辑不会撤销上传。</small>
+                            </div>
+                            <div>
+                                <label class="form-label" for="edit_remark">备注</label>
+                                <textarea class="form-control" name="remark" id="edit_remark" rows="2" maxlength="500" placeholder="最多 500 字"></textarea>
+                            </div>
+                        </div>
+                    </section>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
@@ -999,6 +951,65 @@
 
 {% block extra_css %}
 <style>
+.material-editor {
+    max-width: min(900px, 100% - 1rem);
+    margin: .5rem auto;
+    height: calc(100% - 1rem);
+}
+.material-editor .modal-body {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    padding: 16px 20px;
+}
+.material-editor h6 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 10px;
+    color: #0f4c81;
+    font-size: 14px;
+    font-weight: 600;
+}
+.material-editor h6::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: #dce5ef;
+}
+.material-fields {
+    display: grid;
+    gap: 10px 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.material-fields + .material-fields { margin-top: 10px; }
+.material-fields > div { min-width: 0; }
+.material-fields .form-label { margin-bottom: 4px; }
+.material-fields .form-control, .material-fields .form-select {
+    min-height: 36px;
+    padding-block: 6px;
+}
+.material-basic { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.material-supply { grid-template-columns: 1fr 1.35fr .65fr; }
+.material-supply:has([name="price"]) { grid-template-columns: 1fr 1.4fr .65fr .65fr; }
+.material-stock { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.material-editor .material-image-grid {
+    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.material-editor .image-meta { padding: 4px; min-height: 0; }
+.material-editor .material-image-card { max-width: 92px; }
+@media (max-width: 767px) {
+    .material-editor .modal-body { padding: 12px; }
+    .material-editor .material-basic, .material-editor .material-stock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .material-editor .material-supply { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+    .material-editor .material-fields { grid-template-columns: minmax(0, 1fr); }
+    .material-editor .material-stock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 #materialTable tbody td { padding: 6px 8px; line-height: 1.4; }
 #materialTable tbody td:not([data-column-key="image"]):not([data-column-key="actions"]) { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .material-search-form .material-search-input {

@@ -3410,6 +3410,12 @@ body.mobile-app-page .ai-assistant-button {
 
 /* Keep the grid and summary in document flow on short desktop screens. */
 html:has(body.embedded-page) { scroll-padding-bottom: 56px; }
+/* 嵌套表单随弹窗收缩，保留正文滚动和底部操作区。 */
+.modal-content > form:has(> .modal-body) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
 body.embedded-page .modal-dialog { margin-block: .5rem; }
 body.embedded-page .modal-content { max-height: calc(100dvh - 1rem); }
 body.embedded-page .modal-body { min-height: 0; overflow: auto; }

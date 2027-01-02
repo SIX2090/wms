@@ -82,6 +82,17 @@ async function login(context,fixture,username,tab='管理员',existingPage=null)
  await page.getByRole('textbox',{name:'密码',exact:true}).fill(password);
  await page.getByRole('button',{name:'登录',exact:true}).click();await page.waitForURL(url=>url.pathname!='/login');return page;
 }
+function materialDialogFits(dialog) {
+ const body=dialog.querySelector('.modal-body');
+ const rect=selector=>dialog.querySelector(selector).getBoundingClientRect();
+ const header=rect('.modal-header'), footer=rect('.modal-footer'), box=rect('.modal-content');
+ body.scrollTop=body.scrollHeight;
+ const remark=rect('textarea[name=remark]');
+ return header.top>=0 && footer.bottom<=innerHeight && footer.bottom<=box.bottom+1 &&
+        body.scrollTop>0 && body.scrollWidth<=body.clientWidth+1 &&
+        remark.top>=header.bottom-1 && remark.bottom<=footer.top+1 &&
+        rect('.modal-header').top===header.top && rect('.modal-footer').bottom===footer.bottom;
+}
 async function exercise(browser,fixture,migrated){
  const label=migrated?'current':'baseline',record={label,controls:[],posts:[],timings:[],pageErrors:[]};proof.phases.push(record);
  const context=await browser.newContext({viewport:{width:1180,height:900}});
@@ -233,6 +244,20 @@ async function exercise(browser,fixture,migrated){
    const list=await page.locator('.material-list-panel').boundingBox();
    check(tree&&list&&tree.width===240&&tree.x+tree.width<=list.x&&tree.y===list.y,
          'Material category tree moved above the list at embedded width '+width);
+  }
+  record.stage='material-dialog-scroll';
+  for(const [trigger,modal] of [['[data-material-action="editMaterialRow"]','#editModal'],['#toolbarAddBtn','#addModal']]){
+   await page.setViewportSize({width:1366,height:620});
+   await page.locator(trigger).first().click();
+   const dialog=page.locator(modal+'.show');
+   await dialog.locator('input[name=code]').waitFor({state:'visible'});
+   await dialog.locator('.modal-header .btn-close').click({trial:true});
+   for(const width of [1366,815,390]){
+    await page.setViewportSize({width,height:620});
+    check(await dialog.evaluate(materialDialogFits),modal+' overflow at '+width);
+   }
+   await dialog.locator('.modal-footer [data-bs-dismiss]').click();
+   await page.locator(modal).waitFor({state:'hidden'});
   }
   record.h5=[];record.stage='h5-native-navigation';
   for(const width of [320,375,414]){
