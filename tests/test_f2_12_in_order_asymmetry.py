@@ -211,3 +211,8 @@ def test_bug_c_per_row_recompute(scene):
         assert db.session.get(InOrderItem, item_ids[0]).quantity == 140
         assert db.session.get(InOrderItem, item_ids[1]).quantity == 70
         assert db.session.get(Material, mat.id).stock == 20  # 10 + 40 - 30
+        from models.inventory import StockTransactionTrace
+        changes = StockTransactionTrace.query.filter_by(document_type='in_order', document_id=order_id).order_by(
+            StockTransactionTrace.id).all()
+        assert [(p.line_id, p.quantity) for p in changes] == list(zip(item_ids, [40, -30]))
+        assert not changes[1].original_trace_id and '缺少行级依据' in changes[1].reason

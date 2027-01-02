@@ -6,5 +6,5 @@
     <div data-body></div>
     {% if control == 'pack' %}<template>{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</template>{% endif %}
 </details>
-<script defer src="{{ url_for('static', filename='js/material-control.js') }}?v={{ static_asset_version('js/material-control.js') if static_asset_version is defined else '1' }}"></script>
+{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/material-control.js') }}?v={{ static_asset_version('js/material-control.js') if static_asset_version is defined else '1' }}"></script>
 {% endif %}

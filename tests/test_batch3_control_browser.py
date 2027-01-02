@@ -10,6 +10,15 @@ if __name__ != '__main__':
     from tests.test_saved_subcontract_service import workshop
 
 
+def test_pack_controllers_use_sheet_token():
+    static = Path(__file__).resolve().parents[1] / 'app'
+    marker = '{% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}'
+    for page in ('purchase_order_add', 'in_order_add', 'out_order_add', '_material_control'):
+        source = (static / 'templates' / (page + '.html')).read_text(encoding='utf-8')
+        line, = [s for s in source.splitlines() if 'js/material-pack.js' in s or 'js/material-control.js' in s]
+        assert marker + '<script' in line, page
+
+
 def test_material_control_replay(workshop, engineering_case, tmp_path):
     client, form, _, _, mid = workshop
     vid = form['subcontract_order_id']

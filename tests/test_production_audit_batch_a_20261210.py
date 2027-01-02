@@ -202,6 +202,7 @@ def _patch_sync_env(monkeypatch, *, wo=None, req_rows=None, in_rows=None, code='
     from types import SimpleNamespace
     import sqlalchemy.orm as sa_orm
     import services.work_order_sync as wsync
+    import services.alternative_basis as basis
 
     class _FakeQ:
         def __init__(self, first_obj=None, all_objs=None):
@@ -210,6 +211,7 @@ def _patch_sync_env(monkeypatch, *, wo=None, req_rows=None, in_rows=None, code='
         def options(self, *a, **k): return self
         def filter_by(self, **k): return self
         def filter(self, *a, **k): return self
+        def join(self, *a, **k): return self
         def populate_existing(self): return self
         def first(self): return self._first
         def all(self): return list(self._all)
@@ -233,7 +235,14 @@ def _patch_sync_env(monkeypatch, *, wo=None, req_rows=None, in_rows=None, code='
         get=lambda m, ident, *, with_for_update=False, populate_existing=False: wo if m is fake_models.WorkOrder else SimpleNamespace(code=code),
         flush=lambda: None,
     )
+    def alternate_lines(*columns):
+        assert columns == (basis.Req.id, basis.Req.work_order_id, basis.Req.status,
+                           basis.Line.substitution, basis.Line.quantity)
+        return _FakeQ(all_objs=[(r.id, r.work_order_id, r.status, i.substitution, i.quantity)
+                                for r in req_rows or () for i in r.items if i.substitution])
+    fake_session.query = alternate_lines
     monkeypatch.setattr(wsync, 'db', SimpleNamespace(session=fake_session))
+    monkeypatch.setattr(basis, 'db', wsync.db)
     return wsync
 
 
@@ -260,7 +269,7 @@ def test_check_work_order_return_remaining(monkeypatch):
     """A9 直接单测：工单退料防超退真闸在超退时明确拦截。"""
     from types import SimpleNamespace
 
-    req_completed = SimpleNamespace(items=[SimpleNamespace(material_id=10, quantity=3.0)])
+    req_completed = SimpleNamespace(items=[SimpleNamespace(material_id=10, quantity=3.0, substitution=None)])
     wo = SimpleNamespace(id=1, completed_quantity=0, status='released')
     wsync = _patch_sync_env(monkeypatch, wo=wo, req_rows=[req_completed], in_rows=[], code='RM-RET')
 

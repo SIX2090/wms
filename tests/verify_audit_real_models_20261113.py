@@ -94,7 +94,8 @@ def main():
                                                      'core.settings', 'core.audit', 'utils', 'services.stock_primitives',
                                                      'services.document_detail', 'services.sqlite_tx_guard', 'services.stock_trace',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
-                                                     'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
+                                                     'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities',
+                                                     'services.packing')
                                   and not (name == 'production_terms' and part.module == 'models.documents')
                                   and not (name == '_out_label' and part.module == 'models'))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
@@ -112,6 +113,13 @@ def main():
         for node in tree.body:
             if isinstance(node, ast.FunctionDef):
                 extract(path, node.name)
+    # 包装和流水均定义了 _snapshot，按真实模块分别绑定，避免相互覆盖。
+    packing = dict(ns)
+    packing_tree = ast.parse((root / 'app/services/packing.py').read_text(encoding='utf-8-sig'))
+    packing_names = ('_number', '_raw_pack', '_snapshot', '_fields', '_child', '_prepare_push', '_prepare_stock')
+    packing_nodes = [f for f in packing_tree.body if isinstance(f, ast.FunctionDef) and f.name in packing_names]
+    exec(compile(ast.Module(body=packing_nodes, type_ignores=[]), 'source:packing', 'exec'), packing)
+    ns.update({name: packing[name] for name in ('_child', '_prepare_push', '_prepare_stock', '_fields')})
     for name in ('line_terms', 'production_terms'):
         extract('app/services/document_contracts.py', name)
     import runpy

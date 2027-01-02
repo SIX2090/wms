@@ -22,6 +22,8 @@ _LINKS = {
     'sales_order': ('SalesOrder', 'sales_order_detail'), 'work_order': ('WorkOrder', 'work_order_detail'),
     'requisition': ('ProductionRequisition', 'requisition_detail'),
     'subcontract': ('SubcontractOrder', 'subcontract_detail'),
+    'subcontract_issue': ('SubcontractIssue', 'subcontract_issue_detail_fragment'),
+    'subcontract_receive': ('SubcontractReceive', 'subcontract_receive_detail_fragment'),
     'transfer': ('TransferOrder', 'transfer_detail'), 'check': ('InventoryCheck', 'check_detail'),
     'adjustment': ('AdjustmentOrder', 'adjustment_detail'), 'after_sale_out_order': ('AfterSaleOutOrder', 'after_sale_out_detail')
 }

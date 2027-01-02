@@ -1695,6 +1695,10 @@
 | BUG-2027-01-02-624 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-641 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-642 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-643 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-644 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-645 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-646 | bugs | entries-2027-01.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

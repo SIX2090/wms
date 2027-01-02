@@ -55,11 +55,12 @@ class PurchaseEditHistoryContract(unittest.TestCase):
         cls.env['check_device_quantity'] = runpy.run_path(str(ROOT / 'app/services/device_quantities.py'))['check_device_quantity']
         cls.env['get_system_setting'] = lambda key, default: {'price_dimension_enabled': '1'}.get(key, default)
         nodes += extract('app/core/settings.py', ('price_dimension_enabled',))
+        nodes += extract('app/services/packing.py', ('_raw_pack', '_snapshot', '_fields'))
         for node in ast.walk(ast.Module(body=nodes, type_ignores=[])):
             if isinstance(getattr(node, 'body', None), list):
                 node.body = [stmt for stmt in node.body if not (isinstance(stmt, ast.ImportFrom)
-                             and stmt.module in ('app', 'services.device_quantities')
-                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity') for alias in stmt.names))]
+                             and stmt.module in ('app', 'services.device_quantities', 'services.packing')
+                             and all(alias.name in ('price_dimension_enabled', 'check_device_quantity', '_snapshot', '_fields') for alias in stmt.names))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                      '<actual-purchase-save-with-explicit-fake-ORM>', 'exec'), cls.env)
 
@@ -111,7 +112,7 @@ class PurchaseEditHistoryContract(unittest.TestCase):
 
         class Item(SimpleNamespace):
             def __init__(line, **values):
-                defaults = dict(id=None, received_quantity=0, purchase_request_item_id=None,
+                defaults = dict(id=None, packing=None, received_quantity=0, purchase_request_item_id=None,
                                 amount=None, contract_id=None, contract_no=None, project_name=None, remark='')
                 defaults.update(values)
                 super().__init__(**defaults)

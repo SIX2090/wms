@@ -37,7 +37,7 @@
             <td data-column-key="shortage"{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage|quantity }}</td>
             <td data-column-key="actions">
                 {% for plan in row.arrivals %}
-                <div>{{ purchase_link(plan) }} {{ plan.receipt_date }} 承诺分配 {{ plan.quantity|quantity }}</div>
+                <div>{{ purchase_link(plan) }} 承诺分配 {{ plan.receipt_date }} 到 {{ plan.quantity|quantity }}</div>
                 {% endfor %}
                 {% for plan in row.off_schedule %}
                 <div class="text-muted">{{ purchase_link(plan) }} {{ plan.receipt_date }} · {{ plan.reason }} {{ plan.quantity|quantity }}（未抵扣）</div>

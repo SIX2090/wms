@@ -7,7 +7,7 @@
     let ready = null;
     let replacing = false;
     const modules = new Set();
-    const reload = /\/(?:pages\/(?:in-order-add|in-order-draft|in-order-product|out-order-add|out-order-recipient|other-order-toolbar|after-sale-out-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|quantity-summary)\.js$/;
+    const reload = /\/(?:pages\/(?:in-order-add|in-order-draft|in-order-product|out-order-add|out-order-recipient|other-order-toolbar|after-sale-out-add|opening-stock|sales-order-shared|sales-quote|sales-return|sales-shipment|sales-availability|sales-batch-dialog|project-bom-operations)|subcontract-bom-issue|subcontract-material-selection|product-receipt-detail|product-receipt-contract|material-pack|material-control|quantity-summary)\.js$/;
     const get = (id, root = document) => root.querySelector('#' + id);
 
     function setTitle(title) {
@@ -178,6 +178,9 @@
         life = new AbortController();
         window.WMS.activeDocumentDraft?.destroy?.();
         delete window.WMS.activeDocumentDraft;
+        delete window.WMS.capturePackDraft;
+        delete window.WMS.restorePackDraft;
+        delete window.WMS.packInput;
         body.querySelectorAll('input').forEach(input => input._flatpickr?.destroy());
         body.querySelectorAll('.modal').forEach(modal => window.bootstrap?.Modal.getInstance(modal)?.dispose());
         document.querySelectorAll('#cbGlobalActionBar,#cbDocumentSearchModal').forEach(el => el.remove());

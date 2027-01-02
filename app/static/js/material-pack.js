@@ -8,7 +8,9 @@
             row.dataset.sourcePurchaseOrderItemId;
         return new URLSearchParams({code:code || '', source:source || '', purpose}).toString();
     }
-    document.addEventListener('focusin', async event => {
+    const scope = document.getElementById('wmsDocumentBody') || document;
+    const events = window.WmsSheet?.events(scope) || scope;
+    events.addEventListener('focusin', async event => {
         if (!event.target.matches(selector)) return;
         const row = event.target.closest('tr');
         if (row && row.querySelector('.material-code')?.value.trim()) await loadPackages(row, event.target);

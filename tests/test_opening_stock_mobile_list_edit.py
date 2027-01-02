@@ -37,6 +37,7 @@ os.environ.setdefault("WMS_BOOTSTRAP_PASSWORD", "admin")
 os.environ.setdefault("WMS_DEBUG", "0")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from models.inventory import StockTransactionTrace
 from app import app as flask_app  # noqa: E402
 from app import (  # noqa: E402
     Material,
@@ -87,7 +88,7 @@ class TestMobileOpeningStockList:
         self.ctx.pop()
 
     def _wipe(self):
-        for model in (OpeningStock, OpeningStockDoc, StockTransaction,
+        for model in (StockTransactionTrace, OpeningStock, OpeningStockDoc, StockTransaction,
                       Material, Warehouse, Unit, User):
             db.session.query(model).delete()
         db.session.commit()
@@ -272,7 +273,7 @@ class TestMobileOpeningStockEdit:
         self.ctx.pop()
 
     def _wipe(self):
-        for model in (OpeningStock, OpeningStockDoc, StockTransaction,
+        for model in (StockTransactionTrace, OpeningStock, OpeningStockDoc, StockTransaction,
                       Material, Warehouse, Unit, User):
             db.session.query(model).delete()
         db.session.commit()
@@ -431,6 +432,7 @@ class TestMobileOpeningStockEdit:
     def test_t6_writes_opening_transaction_with_delta(self):
         self._seed(self.m1, self.wh1, 100)
         line_id = self._line_id(self.m1, self.wh1)
+        db.session.query(StockTransactionTrace).delete()
         db.session.query(StockTransaction).delete()
         db.session.commit()
 

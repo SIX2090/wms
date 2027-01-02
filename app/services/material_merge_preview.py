@@ -26,6 +26,7 @@ MATERIAL_MERGE_REF_TABLES = (
     'inventory_check_item',
     'inventory_check_scan_item',
     'material_image',
+    'material_pack',
     'manufacturer_reference',
     'material_brand_identity',
     'material_barcode_binding',
@@ -103,7 +104,14 @@ def _material_merge_check_pair(target_id, source_id, identity_confirmed=False):
         raise ValueError('不能把物料合并到它自己')
     if target.unit_id != source.unit_id:
         raise ValueError('库存单位不一致，不能直接累加数量；需先核对换算及历史数量后另行处理。')
-    from models import ManufacturerReference, MaterialBrandIdentity
+    from models import ManufacturerReference, MaterialBrandIdentity, MaterialPack, WorkAlternative
+    # 已停用的包装和替代规则仍可能由历史行引用，禁止通过合并悄悄改指。
+    pair = (target.id, source.id)
+    if MaterialPack.query.filter(MaterialPack.material_id.in_(pair)).first():
+        raise ValueError('物料已有包装记录，不能直接合并')
+    if WorkAlternative.query.filter(db.or_(WorkAlternative.original_id.in_(pair),
+                                           WorkAlternative.actual_id.in_(pair))).first():
+        raise ValueError('物料已有替代料记录，不能直接合并')
     from services.brand_registry import _brand_table_ready, resolve_brand
     from services.brand_rules import material_matches_brand_identity
     from services.scan_identity import _brand, matches_schneider_spec

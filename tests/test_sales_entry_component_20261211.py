@@ -108,6 +108,8 @@ def sales_component(monkeypatch):
         route = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name)
         route.decorator_list = []
         exec(compile(ast.Module(body=[route], type_ignores=[]), 'sales_component_source', 'exec'), shim.__dict__)
+    from services.stock_trace import _stage_movement
+    shim._stage_movement = _stage_movement
     primitives_source = ast.parse((ROOT / 'app/services/stock_primitives.py').read_text(encoding='utf-8-sig'))
     for name in ('resolve_inventory_warehouse_id', '_stock_location_from_warehouse', '_material_stock_unattributed', '_wh_stock_guards',
                  'add_stock', 'deduct_stock_atomic', '_acquire_order_write_lock'):

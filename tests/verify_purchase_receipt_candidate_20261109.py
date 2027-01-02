@@ -78,6 +78,7 @@ def main():
         contract_id = Column(Integer, ForeignKey('synthetic_contract.id'))
         contract_no = Column(String(50))
         project_name = Column(String(200))
+        packing = None
         source_purchase_order_item = None
         def __init__(self, **values):
             for name, value in values.items():
@@ -147,7 +148,7 @@ def main():
     route = find(route_tree, 'add_in_order')
     class RemoveImports(ast.NodeTransformer):
         def visit_ImportFrom(self, node):
-            if node.module in ('app', 'flask_login', 'services.product_receipt_materials'):
+            if node.module in ('app', 'flask_login', 'services.product_receipt_materials', 'services.packing'):
                 return ast.copy_location(ast.Pass(), node)
             return node
     route = RemoveImports().visit(route)
@@ -229,6 +230,9 @@ db.session.flush()
                                 find(route_tree, '_resolve_item_batch_no'), find(utils_tree, 'round_to_2_decimals'),
                                 find(utils_tree, 'round_money_product'), find(service_tree, '_document_idempotent'),
                                 targets, find(service_tree, 'stage_document_response'), route], type_ignores=[]))
+    packing = ast.parse((root / 'app/services/packing.py').read_text(encoding='utf-8-sig'))
+    helpers = [find(packing, name) for name in ('_number', '_raw_pack', '_snapshot', '_fields', '_prepare_stock')]
+    exec(compile(ast.Module(body=helpers, type_ignores=[]), '<actual-packing>', 'exec'), env)
     exec(compile(code, '<copied-wms-route>', 'exec'), env)
     synthetic_app.add_url_rule('/in_order/add', view_func=env['_document_idempotent'](env['add_in_order'], mobile=False),
                                methods=['POST'])

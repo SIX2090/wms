@@ -159,6 +159,34 @@ def test_merge_rejects_different_dedupe_key():
         assert "不一致" in str(exc)
 
 
+def test_merge_preserves_frozen_pack_and_alternative_identity():
+    import pytest
+    from models import MaterialPack, WorkAlternative, Unit
+    _reset()
+    a, b = _seed("A-1"), _seed("B-1")
+    with app_module.app.app_context():
+        base, box = Unit(code="EA", name="个"), Unit(code="BX", name="箱")
+        db.session.add_all([base, box])
+        db.session.flush()
+        db.session.get(Material, a).unit_id = db.session.get(Material, b).unit_id = base.id
+        uid = base.id
+        db.session.add(MaterialPack(material_id=b, base_id=uid, unit_id=box.id, ratio='12',
+                                    purpose='purchase', enabled=False, operator_id=1))
+        db.session.commit()
+    with pytest.raises(ValueError, match="包装"):
+        _preview(a, b)
+    with app_module.app.app_context():
+        assert MaterialPack.query.one().material_id == b
+        MaterialPack.query.delete()
+        db.session.add(WorkAlternative(work_id=1, work_no="WO", original_id=a, actual_id=b, ratio="1",
+                                       original_unit=uid, actual_unit=uid, operator_id=1))
+        db.session.commit()
+    with pytest.raises(ValueError, match="替代"):
+        _merge(a, b)
+    with app_module.app.app_context():
+        assert Material.query.count() == 2 and WorkAlternative.query.one().actual_id == b
+
+
 def test_merge_rejects_self():
     _reset()
     a = _seed("A-1")

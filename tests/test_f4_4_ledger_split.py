@@ -1283,3 +1283,4 @@ POST_SPLIT_BUGS['BUG-2027-01-02-023'] = 'fixed'
 POST_SPLIT_BUGS.update({f'BUG-2027-01-02-{n}': 'open' for n in (621, 622, 623, 624)})
 POST_SPLIT_BUGS['BUG-2027-01-02-641'] = 'open'
 POST_SPLIT_BUGS['BUG-2027-01-02-642'] = 'open'
+POST_SPLIT_BUGS.update({f'BUG-2027-01-02-{n}': 'open' for n in (643, 644, 645, 646)})

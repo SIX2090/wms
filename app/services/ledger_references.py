@@ -92,6 +92,8 @@ def _ledger_document_date_map(transactions):
                 continue
             if doc is not None and getattr(doc, 'date', None) is not None:
                 result[t.id] = doc.date
+    if not by_type.keys() - {'opening_stock'}:
+        return result
     from services.ledger_trace import Trace, _available
     if _available():
         for tid, day in db.session.query(Trace.transaction_id, Trace.document_date).filter(

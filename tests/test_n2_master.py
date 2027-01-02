@@ -35,13 +35,25 @@ def test_master_change_keeps_posted_receipt(engineering_case, record_property):
     with w.app.app_context():
         receipt = w.db.session.get(w.InOrder, oid)
         number, line = receipt.order_no, receipt.items[0].id
-    before = _snapshot()
     mat = mid['A']
+    posted = client.get(f'/material/{mat}').json['material']
+    unused = client.post('/material/add', data=dict(code='N2-EMPTY', name='合成未使用', category_id=gid,
+                         stock='0', spec='N2-EMPTY', warehouse_id=wid, unit_id=posted['unit_id']))
+    assert unused.json['status'] == 'success', unused.json
+    with w.app.app_context():
+        empty_id = w.Material.query.filter_by(code='N2-EMPTY').one().id
+    before = _snapshot()
+    blocked = client.post(f'/material/edit/{mat}', data=dict(
+        code=posted['code'], name=posted['name'], unit_id=uid, edit_revision=posted['edit_revision']))
+    assert blocked.json['status'] == 'error' and '不能变更基本单位' in blocked.json['msg']
+    assert client.get(f'/material/{mat}').json['material']['unit_id'] == posted['unit_id']
+    mat = empty_id
     m = client.get(f'/material/{mat}').json['material']
     result = client.post(f'/material/edit/{mat}', data=dict(
         code=m['code'], name=m['name'], unit_id=uid, edit_revision=m['edit_revision']))
     assert result.json['status'] == 'success', result.json
     assert client.get(f'/material/{mat}').json['material']['unit_id'] == uid
+    mat = mid['A']
     rev = client.get(f'/warehouse/{wid}').json['warehouse']['edit_revision']
     result = client.post(f'/warehouse/{wid}/edit', data=dict(name='合成改名仓', code='N2-W', edit_revision=rev))
     assert result.json['status'] == 'success', result.json

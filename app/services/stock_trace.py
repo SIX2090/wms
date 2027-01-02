@@ -102,7 +102,10 @@ def _prior_parts(txn, doc, line_id):
             StockTransaction.reference_type == txn.reference_type, StockTransaction.reference_id == txn.reference_id,
         ).order_by(StockTransaction.id, Trace.id).with_for_update()
         for movement, part in rows:
-            missing_history = False
+            # 无原始流水的历史入库单可能先增一行再减另一行。更正只能证明本次差额，
+            # 不能据此认定历史整单已经逐行过账。存在原过账或反提交时仍执行原有严格上限。
+            if not (txn.reference_type == 'in_order' and part and part.event == 'correction'):
+                missing_history = False
             # 整单反提交结束一个周期。旧周期的缺证不能放宽重办后的逐行可冲量。
             if movement.transaction_type.startswith('revert_') or (part and part.event == 'reversal'):
                 legacy.clear()
