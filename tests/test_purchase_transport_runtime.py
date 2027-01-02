@@ -24,7 +24,7 @@ def test_purchase_actions_preserve_confirmation_payload_feedback_and_retry(actio
     name = dict(import_='submitImportForm', delete='deletePurchaseOrder', copy='copyPurchaseOrder', batch='batchDeletePurchaseOrders', request='submitForm')['import_' if action == 'import' else action]
     handler = callback(page, ('async ' if action == 'import' else '') + 'function ' + name + '(')
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let sent=[],messages=[],timers=[],reloads=0,confirmations=0,expired=0;let responseScenario=p.scenario;
 const formFields={request_id:'stable-request',request_no:'PR-A',date:'2026-10-22',applicant:'Fixture',department:'Production',urgency:'urgent',expected_date:'2026-10-29',reason:'reason',remark:'note'};
 const lines=[{material_id:'7',material_code:'M-7',material_name:'Fixture',unit_id:'2',quantity:'3',estimated_price:'4',supplier_id:'9',supplier_name:'Supplier'}];
@@ -52,5 +52,5 @@ responseScenario='success';if(p.action==='import')file.value='fixture.xlsx';awai
     node = shutil.which('node')
     assert node, 'Node required for real API runtime verification'
     payload = dict(action=action, scenario=scenario, handler=handler, name=name, api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
-    result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True, text=True, encoding='utf-8', timeout=15)
+    result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

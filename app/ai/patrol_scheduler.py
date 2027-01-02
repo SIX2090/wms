@@ -124,10 +124,8 @@ def _evaluate_rule(rule, db, models: dict[str, Any]) -> list[dict[str, Any]]:
     elif rule.rule_type == RULE_TYPE_OVERDUE_ORDER:
         threshold_days = rule.threshold_days or 0
         cutoff_date = date.today() - timedelta(days=threshold_days)
-        overdue_orders = PurchaseOrder.query.filter(
-            PurchaseOrder.status.in_(['pending', 'partial']),
-            PurchaseOrder.expected_date < cutoff_date,
-        ).all()
+        from services.purchase_monitor import purchase_order_overdue_filter
+        overdue_orders = PurchaseOrder.query.filter(purchase_order_overdue_filter(cutoff_date)).all()
         if overdue_orders:
             alerts.append({
                 'title': f'发现 {len(overdue_orders)} 张采购订单逾期超过 {threshold_days} 天',

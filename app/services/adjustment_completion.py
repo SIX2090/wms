@@ -42,7 +42,7 @@ def post_adjustment_in_transaction(adjustment, *, validate_inventory_warehouse):
         ok, error = apply_stock_delta(
             item.material, quantity,
             transaction_type='adjustment_in' if quantity > 0 else 'adjustment_out',
-            reference_type='adjustment', reference_id=adjustment.id,
+            reference_type='adjustment', reference_id=adjustment.id, line=item,
             remark=item.reason or adjustment.remark or '',
             warehouse=adjustment.warehouse, location=item.location,
         )

@@ -30,7 +30,7 @@ from services.mrp_engine import (
     validate_mrp_push_items,
 )
 from utils import require_role
-from services.sqlite_tx_guard import prepare_and_lock_mrp_wo_plans, warehouse_matches_target
+from services.sqlite_tx_guard import prepare_and_lock_mrp_wo_plans
 from services.work_order_service import work_order_status_label
 from services.web_document_idempotency import (
     stage_document_response,
@@ -308,8 +308,7 @@ def register_mrp_routes(app):
     def mrp_run_create():
         from pydantic import ValidationError
         from sqlalchemy.orm import joinedload, selectinload
-        from services.purchase_followup import purchase_followup_supply
-        from services.subcontract_receipts import subcontract_receipt_balances
+        from services.mrp_reservations import _dated_supplies, _mark_work_assignments, _reserve_work_requests
 
         raw_payload = request.get_json(silent=True) or {}
         try:
@@ -572,6 +571,11 @@ def register_mrp_routes(app):
         if not demands:
             return api_error('当前所选范围内无有效未满足需求数量，无需生成算料批次', 400)
 
+        try:
+            _mark_work_assignments(demands, wo_by_id, demand_wo_ids)
+        except ValueError as exc:
+            return api_error(str(exc), 409)
+
         from services.project_bom_supply import project_mrp_scope
 
         scope = project_mrp_scope(source_meta.get('sales_order_ids', []), source_meta.get('work_order_ids', []))
@@ -585,46 +589,10 @@ def register_mrp_routes(app):
         else:
             stock_map = {mid: float(m.stock or 0) for mid, m in mat_by_id.items()}
 
-        # 仅本次明确确认的在制、委外到货日参加按期分配。预计完工日不等同于到仓承诺。
         in_transit_map = {}
-        purchase_plans = []
-        pending_plans = {}
-        production_plans = {}
-
-        def record_supply(key, kind, number, mid, quantity):
-            confirmed = req.supply_dates.get(key)
-            plan = dict(material_id=mid, item_id=-(len(production_plans) + 1),
-                        order_no=number, supply_kind=kind, quantity=quantity, receipt_date=confirmed)
-            production_plans.setdefault(mid, []).append(plan)
-            if confirmed:
-                purchase_plans.append(plan)
-
-        if req.include_in_transit:
-            source_meta['supply_dates'] = {key: value.isoformat() for key, value in req.supply_dates.items()}
-            purchase_plans, pending_plans = purchase_followup_supply(mat_by_id.keys(), target_wh)
-            for wo in all_open_wos:
-                if wo.id in demand_wo_ids or wo.id in reserved_wo_ids or wo.status not in ('released', 'in_progress'):
-                    continue
-                if target_wh is not None and wo.receipt_warehouse_id != target_wh.id:
-                    continue
-                rem_fg = max(0.0, float(wo.planned_quantity or 0) - float(wo.completed_quantity or 0))
-                if rem_fg > 1e-6:
-                    record_supply(f'wo:{wo.id}', '在制', wo.work_order_no, wo.material_id, rem_fg)
-            open_scs = (
-                SubcontractOrder.query.options(
-                    selectinload(SubcontractOrder.items),
-                    selectinload(SubcontractOrder.receive_orders),
-                )
-                .filter(SubcontractOrder.status.in_(['pending', 'processing']))
-                .all()
-            )
-            for sc in open_scs:
-                if not warehouse_matches_target(sc.warehouse, target_wh):
-                    continue
-                for mid, (planned, received) in subcontract_receipt_balances(sc).items():
-                    rem_sc = max(0.0, float(planned - received))
-                    if rem_sc > 1e-6:
-                        record_supply(f'sc:{sc.id}', '委外', sc.order_no, int(mid), rem_sc)
+        purchase_plans, pending_plans, production_plans = _dated_supplies(
+            mat_by_id.keys(), target_wh, req, source_meta, all_open_wos, demand_wo_ids, reserved_wo_ids,
+        )
 
         # 3. 已分配占用：未纳入本次需求源的其他已确认销售单 + 其他已下达/生产中工单冻结待领料
         allocation_map = {}
@@ -663,6 +631,7 @@ def register_mrp_routes(app):
                 today=date.today(),
                 confirmed_purchase_plans=purchase_plans, unconfirmed_purchase_plans=pending_plans,
             )
+            _reserve_work_requests(calc['items'])
         except ValueError as exc:
             return api_error(str(exc), 400)
 
@@ -687,6 +656,10 @@ def register_mrp_routes(app):
             db.session.flush()
 
             for row in calc['items']:
+                already = sum(src.get('assigned_shortage', 0) for src in row['source_breakdown'])
+                if already:
+                    row['source_breakdown'][0].setdefault('production_supply', []).append(
+                        f'缺口中 {already:g} 已由子工单承接，不再下推，仍须确认到仓')
                 for plan in production_plans.get(row['material_id'], ()):
                     first = row['source_breakdown'][0]
                     used = sum(arrival['quantity'] for source in row['source_breakdown']
@@ -913,6 +886,18 @@ def register_mrp_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
+        from services.mrp_reservations import _reserve_work_requests
+        review = []
+        for row in normalized:
+            item = items_map[row['item_id']]
+            review.append(dict(material_id=item.material_id, source_breakdown=json.loads(item.source_breakdown_json or '[]'),
+                               net_requirement=item.net_requirement, suggested_qty=item.suggested_qty))
+        _reserve_work_requests(review, exclude_run_id=run.id)
+        for row, current in zip(normalized, review):
+            if row['quantity'] + items_map[row['item_id']].pushed_qty > current['suggested_qty'] + 1e-6:
+                db.session.rollback()
+                return api_error('该工单已有未结请购或采购订单，请重新算料后按剩余数量请购', 409)
+
         if expected_d is None:
             dated = [r['required_date'] for r in normalized if r.get('required_date') is not None]
             expected_d = min(dated) if dated else None
@@ -953,6 +938,7 @@ def register_mrp_routes(app):
                 db.session.add(PurchaseRequestItem(
                     contract_no=number or None, project_name=project if number else None,
                     purchase_request_id=pr.id,
+                    project_warehouse_id=run.warehouse_id,
                     material_id=mat.id,
                     material_code=mat.code,
                     material_name=mat.name,

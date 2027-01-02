@@ -59,12 +59,16 @@ def _read_material_and_movements(mat, mid, location_on):
     from sqlalchemy import inspect
     from db import db
     from models import StockTransaction
+    from models.inventory import StockTransactionTrace
 
     # BUG-2026-12-29-404：整单扣减使 stock 过期，核账只需要总量和带符号的流水量。
     # 仍逐笔 flush，读回同事务的真实结果（包括 ORM 事件），不从预期扣量推算。
     pending = db.session.new
-    movement = next(iter(pending)) if len(pending) == 1 else None
-    if (not location_on and mat is not None and isinstance(movement, StockTransaction)
+    # 手机、扫码等单行入口还会同时暂存该流水的分摊。其他待写对象仍沿用完整核对。
+    movement = next((row for row in pending if isinstance(row, StockTransaction)), None)
+    if (not location_on and mat is not None and movement is not None
+            and all(row is movement or (isinstance(row, StockTransactionTrace) and row.transaction is movement)
+                    for row in pending)
             and movement.material_id == mid and movement.reference_type == 'out_order'
             and movement.transaction_type == 'out' and db.session.autoflush
             and db.engine.dialect.name == 'sqlite' and 'stock' in inspect(mat).expired_attributes):

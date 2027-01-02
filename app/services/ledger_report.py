@@ -4,9 +4,9 @@ from datetime import date, datetime, time
 from sqlalchemy.orm import joinedload
 
 from db import db
-from models import Material, OpeningStock, StockTransaction
+from models import Material, StockTransaction
 from services.ledger_references import (
-    REPORT_REFERENCE_LINKS, _ledger_contract_no_map, _ledger_document_date_map,
+    ledger_contract_terms, _ledger_document_date_map,
     _ledger_out_order_labels, _report_reference_info, ledger_reference_label,
 )
 from services.report_catalog import REFERENCE_TYPE_LABELS
@@ -73,20 +73,10 @@ def _collect_ledger_rows(filters, *, row_limit):
         if len(rows) + len(period) > row_limit:
             raise ReportFilterError('期间台账流水超过显示上限，请缩小业务日期范围')
         transactions = [t for t, day in period]
-        contract_no_map = _ledger_contract_no_map(transactions)
+        evidence = {}
+        documents, _ = ledger_contract_terms(transactions, evidence=evidence, ledger_labels=True)
         out_order_labels = _ledger_out_order_labels(transactions)
-        documents = {}
-        groups = {}
-        for t in transactions:
-            groups.setdefault(t.reference_type, set()).add(t.reference_id)
-        for kind, ids in groups.items():
-            config = REPORT_REFERENCE_LINKS.get(kind)
-            if config:
-                model = config['model']
-                documents.update(((kind, doc.id), doc) for doc in model.query.filter(model.id.in_(ids)).all())
-        opening_ids = groups.get('opening_stock', set())
-        opening_lines = {line.id: line for line in OpeningStock.query.options(joinedload(OpeningStock.doc))
-                         .filter(OpeningStock.id.in_(opening_ids)).all()} if opening_ids else {}
+        opening_lines = {key: line for (kind, key), line in documents.items() if kind == 'opening_stock'}
         for transaction, txn_date in period:
             material = transaction.material
             material_id = transaction.material_id
@@ -104,14 +94,13 @@ def _collect_ledger_rows(filters, *, row_limit):
                 'date': txn_date.isoformat() if txn_date else '',
                 'reference_type': (ledger_reference_label(
                     transaction, documents, out_order_labels,
-                    REFERENCE_TYPE_LABELS.get(transaction.reference_type, transaction.reference_type or '库存流水'))
+                    REFERENCE_TYPE_LABELS.get(transaction.reference_type, transaction.reference_type or '库存流水'),
+                    evidence[transaction.id].pop('trace_business_type', None))
                                    + ('（反提交冲销）' if (transaction.transaction_type or '').startswith('revert_')
                                       else ('（入库更正）' if transaction.transaction_type in ('adjust_in_item', 'delete_in_item', 'add_in_item') else ''))),
                 'reference_no': reference_no,
                 'reference_url': reference_url,
-                # FEAT-2026-09-24-001：来源单据的合同编号；无合同单据（调拨/盘点/调整/
-                # 委外/期初等）为空串，页面留空而非显示 "-"，避免与「未填」混淆。
-                'contract_no': contract_no_map.get(transaction.id, ''),
+                **evidence[transaction.id],
                 'opening_quantity': quantity if is_opening else 0.0,
                 'in_quantity': float(incoming) if not is_opening else 0.0,
                 'out_quantity': float(outgoing) if not is_opening else 0.0,
@@ -153,6 +142,8 @@ def _collect_ledger_rows(filters, *, row_limit):
             'reference_url': '',
             # FEAT-2026-09-24-001：期初/合计行是汇总标记、不对应任何单据，合同编号留空
             'contract_no': '',
+            'project_name': '',
+            'trace_text': '',
             'opening_quantity': opening,
             'in_quantity': in_qty,
             'out_quantity': out_qty,

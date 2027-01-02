@@ -223,6 +223,8 @@ def register_requisition_routes(app):
             required_by_material = {}
             if order_id:
                 requisition = db.session.get(ProductionRequisition, order_id)
+                if requisition and any(r.substitution for r in requisition.items):
+                    return api_error('替代领料不能改写，请从工单重新选择')
                 if not requisition:
                     return api_error('工单领料单不存在，请刷新后重试')
                 req_no = requisition.req_no
@@ -302,11 +304,8 @@ def register_requisition_routes(app):
                     return api_error(f'物料 {material.code} 库存不足，当前库存：{current_stock:.2f}')
                 required_by_material[material.id] = required
                 db.session.add(ProductionRequisitionItem(
-                    requisition_id=requisition.id,
-                    material_id=material.id,
-                    quantity=quantity,
-                    unit_id=unit_id,
-                    remark=(item_data.get('remark') or '').strip()
+                    requisition_id=requisition.id, material_id=material.id, quantity=quantity,
+                    unit_id=unit_id, remark=(item_data.get('remark') or '').strip()
                 ))
 
             db.session.flush()
@@ -414,6 +413,8 @@ def register_requisition_routes(app):
     @login_required
     def update_requisition(id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以修改')
 
@@ -481,6 +482,8 @@ def register_requisition_routes(app):
     @login_required
     def add_requisition_item(id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以添加明细')
         try:
@@ -517,10 +520,7 @@ def register_requisition_routes(app):
                 return api_error(f'物料 {material.code} 库存不足，当前仓库库存：{available}，本单合计需求：{required}')
 
             item = ProductionRequisitionItem(
-                requisition_id=id,
-                material_id=material.id,
-                quantity=quantity,
-                unit_id=unit_id
+                requisition_id=id, material_id=material.id, quantity=quantity, unit_id=unit_id
             )
             db.session.add(item)
             db.session.flush()
@@ -550,6 +550,8 @@ def register_requisition_routes(app):
     @login_required
     def update_requisition_item(id, item_id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以修改明细')
 
@@ -606,6 +608,8 @@ def register_requisition_routes(app):
     @login_required
     def delete_requisition_item(id, item_id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以删除明细')
         item = ProductionRequisitionItem.query.get_or_404(item_id)
@@ -626,6 +630,8 @@ def register_requisition_routes(app):
     @login_required
     def batch_delete_requisition_items(id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以删除明细')
 
@@ -656,6 +662,8 @@ def register_requisition_routes(app):
     @login_required
     def batch_add_requisition_items(id):
         requisition = ProductionRequisition.query.get_or_404(id)
+        if any(r.substitution for r in requisition.items):
+            return api_error('替代领料不能改写，请从工单重新选择')
         if requisition.status != 'pending':
             return api_error('只有草稿状态的工单领料单可以添加明细')
 
@@ -804,7 +812,7 @@ def register_requisition_routes(app):
                             item.material, item.quantity or 0,
                             transaction_type='revert_requisition',
                             reference_type='requisition',
-                            reference_id=requisition.id,
+                            reference_id=requisition.id, line=item,
                             remark=f'撤销工单领料单 {requisition.req_no}',
                             warehouse=requisition.warehouse,
                             location=requisition.location,
@@ -1297,19 +1305,11 @@ def register_requisition_routes(app):
         remark_text = (req_payload.remark or '').strip() or f'来源工单领料单 {order.req_no}，请核对实退数量后完成入库'
 
         in_order = InOrder(
-            order_no=order_no,
-            date=_date.today(),
-            business_type='其他入库',
-            warehouse=warehouse.name,
-            location=(order.location or '').strip(),
-            source_work_order_id=order.work_order_id,
+            order_no=order_no, date=_date.today(), business_type='其他入库', warehouse=warehouse.name,
+            location=(order.location or '').strip(), source_work_order_id=order.work_order_id,
             work_order_in_kind='production_return' if order.work_order_id else None,
-            source_project_requisition_id=order.id,
-            purpose=purpose_text,
-            remark=remark_text[:200],
-            status='pending',
-            operator_id=current_user.id,
-            total_amount=0.0,
+            source_project_requisition_id=order.id, purpose=purpose_text, remark=remark_text[:200],
+            status='pending', operator_id=current_user.id, total_amount=0.0,
         )
         try:
             db.session.add(in_order)
@@ -1321,11 +1321,7 @@ def register_requisition_routes(app):
                 amount = round_money_product(qty, price)
                 total_amount = round_to_2_decimals(total_amount + amount)
                 db.session.add(InOrderItem(
-                    in_order_id=in_order.id,
-                    material_id=mid,
-                    quantity=qty,
-                    price=price,
-                    amount=amount,
+                    in_order_id=in_order.id, material_id=mid, quantity=qty, price=price, amount=amount,
                     remark=f'生产退料（原领料单 {order.req_no}）',
                 ))
             in_order.total_amount = total_amount

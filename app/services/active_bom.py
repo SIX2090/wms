@@ -1,7 +1,7 @@
 """启用 BOM 的只读查询、版本选择与父子件索引。"""
 
 
-def load_active_bom_graph(*, for_work_order=False):
+def load_active_bom_graph(*, for_work_order=False, include_source=False):
     """工单需保留可选版本。MRP 和委外只接收唯一默认 ID，多版本均不猜选。"""
     from models import BOM, BOMItem, Material
     from sqlalchemy.orm import joinedload
@@ -36,6 +36,7 @@ def load_active_bom_graph(*, for_work_order=False):
             mcode = (mat.code if mat else '') or ''
             unit_name = (it.unit.name if it.unit else (mat.unit.name if mat and mat.unit else '')) or ''
             node_items.append({
+                **({'bom_item_id': it.id} if include_source else {}),
                 'material_id': it.material_id,
                 'material_code': mcode,
                 'material_name': (mat.name if mat else '') or '',

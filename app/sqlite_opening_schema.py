@@ -150,6 +150,9 @@ def cleanup_dangling_opening_stock_transactions(db_path: str | None = None):
             ).fetchone()
             if not exists:
                 return
+        # 这里独立于应用连接池。启用新表的删除级联，避免悬挂期初的旧映射被复用流水号误认。
+        if cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_transaction_trace'").fetchone():
+            cur.execute('PRAGMA foreign_keys=ON')
         cur.execute(
             "DELETE FROM stock_transaction "
             "WHERE reference_type = 'opening_stock' "

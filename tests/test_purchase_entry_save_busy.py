@@ -26,7 +26,7 @@ def test_purchase_save_busy_and_recovery(kind, mode, save_new, scenario):
     buttons = [dict(button.attrs) for button in soup.select('button[onclick^="submitForm("]')]
     assert len(buttons) == (2 if kind == 'order' else 1)
     program = r'''
-const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(process.argv[1]);
+const vm=require('node:vm'),assert=require('node:assert/strict'),p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let sent=[],waiting=[],timers=[],messages=[],scenario=p.scenario,constructs=0;
 const fields=p.kind==='order'?{order_id:p.mode==='edit'?'7':'',order_no:'PO-FIXTURE',date:'2026-10-24',supplier_id:'3',supplier_name:'Supplier',expected_date:'2026-10-28',remark:'note'}:
 {request_id:p.mode==='edit'?'7':'',request_no:'PR-FIXTURE',date:'2026-10-24',applicant:'Applicant',department:'Production',urgency:'urgent',expected_date:'2026-10-28',reason:'Reason',remark:'note'};
@@ -82,6 +82,6 @@ scenario='pending';ctx.submitForm(p.save_new);assert.equal(sent.length,2,'manual
     payload = dict(kind=kind, mode=mode, save_new=save_new, scenario=scenario, buttons=buttons,
                    handler=callback(page, 'function submitForm('), saveCurrentPage=save_current,
                    api=(ROOT / 'app/static/js/api.js').read_text(encoding='utf-8'))
-    result = subprocess.run([node, '-e', program, json.dumps(payload)], capture_output=True,
+    result = subprocess.run([node, '-e', program], input=json.dumps(payload), capture_output=True,
                             text=True, encoding='utf-8', timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr

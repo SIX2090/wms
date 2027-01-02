@@ -25,7 +25,9 @@ def _returns(parent, pending=False):
            .with_entities(DocumentPushLine.target_document_id))
     return InOrder.query.filter(
         InOrder.status.in_(('pending',) if pending else ('pending', 'completed')),
-        db.or_(InOrder.id.in_(ids), db.and_(InOrder.business_type == '其他入库',
+        db.or_(InOrder.id.in_(ids), db.and_(
+               ~InOrder.id.in_(_links().with_entities(DocumentPushLine.target_document_id)),
+               InOrder.business_type == '其他入库',
                db.or_(InOrder.purpose == text, InOrder.purpose.startswith(text + ' ', autoescape=True)))))
 
 

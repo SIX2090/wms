@@ -95,6 +95,8 @@
                 rowData.archive_project = numberInput.dataset.archiveProject || '';
             }
             if (rowData.material_code || rowData.material_name || (isProductIn && (rowData.box_no || rowData.quantity || rowData.spec || rowData.unit))) {
+                const pack = window.WMS?.capturePackDraft?.(row);
+                if (pack) rowData.packDraft = pack;
                 rows.push(rowData);
             }
         });
@@ -239,6 +241,7 @@
                             const remarkInput = lastRow.querySelector('.material-remark');
                             if (remarkInput) remarkInput.value = rowData.remark;
                         }
+                        window.WMS?.restorePackDraft?.(lastRow, rowData.packDraft);
                         if (typeof calcAmount === 'function') calcAmount(lastRow);
                     }
                 });

@@ -6,6 +6,7 @@ from sqlalchemy import case, func
 from db import db
 from models import Material, PurchaseOrder, PurchaseOrderItem, Supplier, Unit
 from services.purchase_execution import _purchase_completed_receipts_subquery, _purchase_order_item_query
+from services.purchase_fulfillment import _purchase_commitment_posted, _purchase_expected_date_sql
 from services.report_columns import _supplier_purchase_summary_columns
 from services.report_filters import _paginate_rows, _safe_float, _sort_rows
 from services.report_quantity_units import _apply_mixed_unit_summary
@@ -21,6 +22,11 @@ def _sql_paged_supplier_purchase_report(filters):
 
     receipts = _purchase_completed_receipts_subquery(filters, deduct_returns=True)
     base = _purchase_order_item_query(filters).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id)
+    promises = _purchase_commitment_posted()
+    base = base.outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id)
+    remaining = (PurchaseOrderItem.quantity - func.coalesce(receipts.c.received_quantity, 0)
+                 - func.coalesce(receipts.c.terminated_quantity, 0))
+    report_wh = None if filters.get('all_warehouses') else filters.get('warehouse_id')
     # warehouse 分支 outerjoin 入库单会展开同一采购行：先按所需列 DISTINCT
     # 再聚合，避免 sum 被入库行数放大
     sub = base.with_entities(
@@ -33,7 +39,7 @@ def _sql_paged_supplier_purchase_report(filters):
         PurchaseOrderItem.amount.label('amount'),
         PurchaseOrder.id.label('order_id'),
         PurchaseOrder.date.label('order_date'),
-        PurchaseOrder.expected_date.label('expected_date'),
+        _purchase_expected_date_sql(remaining, promises.c.posted, report_wh).label('expected_date'),
         PurchaseOrder.status.label('order_status'),
         Supplier.name.label('supplier_name'),
         Material.code.label('material_code'),

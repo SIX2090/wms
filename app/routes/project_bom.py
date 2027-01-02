@@ -15,6 +15,7 @@ from db import db
 from models.master_data import Contract
 from models.documents import ProjectBOMRevision, ProjectBOMSheet
 from services.document_stock_audit import stage_order_audit
+from services.project_bom_impact import project_bom_impact
 from services.project_bom import (
     _bom_works, _project_bom_row, _select_work, _work_versions, latest_project_bom, prepare_project_bom_rows,
     project_bom_difference, project_sales_quantities, save_project_bom_revision,
@@ -34,6 +35,7 @@ class ProjectMaterialInput(BaseModel):
 
 class ProjectBOMInput(BaseModel):
     revision_id: PositiveInt | None = None
+    impact_token: str | None = Field(default=None, max_length=64)
     mode: Literal['patch', 'replace', 'restore']
     restore_id: PositiveInt | None = None
     source_name: str = Field(default='', max_length=250)
@@ -175,8 +177,11 @@ def register_project_bom_routes(app):
             for row in candidate.values():
                 if row['code'] not in changed:
                     (unchanged if row['code'] in submitted else missing).append(row)
+        impact = project_bom_impact(contract, work, current, candidate, current_user)
+        payload.impact_token = impact['token']
         return jsonify(
             status='success', revision_id=current.id if current else None,
+            impact=impact, impact_token=impact['token'],
             stale=payload.revision_id != (current.id if current else None),
             changes=changes, rounding=rounding, missing=missing, unchanged=unchanged,
             payload=payload.model_dump(mode='json'),
@@ -203,7 +208,8 @@ def register_project_bom_routes(app):
         except ValueError as error:
             db.session.rollback()
             return _error(str(error), 409)
-        if current and db.session.get(ProjectBOMSheet, f'version:{current.id}'):
+        has_sources = current and db.session.get(ProjectBOMSheet, f'version:{current.id}')
+        if has_sources and current.id == payload.revision_id:
             db.session.rollback()
             return _error('本工程已启用多来源明细，请在工程 BOM 工作台修改', 409)
         try:
@@ -212,10 +218,18 @@ def register_project_bom_routes(app):
             db.session.rollback()
             return _error(str(error), 409 if payload.revision_id != (current.id if current else None) else 400)
         changes = project_bom_difference(current, candidate)
+        impact = project_bom_impact(contract, work, current, candidate, current_user)
+        if has_sources:
+            db.session.rollback()
+            return _error('新版已启用多来源明细，请刷新后在工程 BOM 工作台核对', 409, impact=impact)
         if payload.revision_id != (current.id if current else None):
             db.session.rollback()
-            return _error('工程 BOM 已更新，请按最新版本预览后确认', 409,
-                          revision_id=current.id if current else None, changes=changes)
+            return _error('工程 BOM 已更新，请刷新预览后确认', 409,
+                          revision_id=impact['revision_id'], changes=changes, impact=impact)
+        if payload.impact_token is not None and payload.impact_token != impact['token']:
+            db.session.rollback()
+            return _error('用料或执行记录已变化，请刷新预览后再确认', 409,
+                          code='IMPACT_CHANGED', impact=impact)
         if not candidate and current is None:
             db.session.rollback()
             return _error('请填写工程用料')

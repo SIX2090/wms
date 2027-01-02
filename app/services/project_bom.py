@@ -109,7 +109,7 @@ def prepare_project_bom_rows(revision, submitted, *, replace):
     seen = set()
     codes = {str(row.code or '').strip() for row in submitted}
     materials = {
-        row.code: row for row in Material.query.options(joinedload(Material.unit))
+        row.code: row for row in Material.query.options(joinedload(Material.unit), joinedload(Material.category))
         .filter(Material.code.in_(codes - {''})).all()
     }
     previous_codes = {row['code']: mid for mid, row in before.items()}
@@ -163,7 +163,8 @@ def project_bom_difference(revision, candidate):
                 'code': (new or old)['code'], 'name': (new or old)['name'],
                 'spec': (new or old)['spec'], 'unit': (new or old)['unit_name'],
                 'before': old_quantity, 'after': new_quantity,
-                'change': round(new_quantity - old_quantity, 2),
+                'change': None if old and new and old['unit_id'] != new['unit_id'] else round(new_quantity - old_quantity, 2),
+                'old_unit': old['unit_name'] if old else '',
             })
     return changes
 
@@ -178,4 +179,6 @@ def save_project_bom_revision(contract, current, candidate, *, operator_id, sour
     db.session.add(revision)
     db.session.flush()
     db.session.add_all(ProjectBOMItem(revision_id=revision.id, **row) for row in candidate.values())
+    from services.alternative_basis import _freeze
+    _freeze(work_order_id, revision)
     return revision

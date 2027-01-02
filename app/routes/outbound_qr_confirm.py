@@ -813,7 +813,7 @@ def register_outbound_qr_confirm_routes(app, *, bindings: NativeApiBindings):
                     -float(item.quantity or 0),
                     transaction_type='out',
                     reference_type='out_order',
-                    reference_id=locked_order.id,
+                    reference_id=locked_order.id, line=item,
                     remark=f'微信扫码确认出库 {locked_order.order_no}',
                     warehouse=locked_order.warehouse,
                     location=locked_order.location or '',

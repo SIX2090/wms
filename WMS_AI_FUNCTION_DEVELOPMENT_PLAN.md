@@ -1,5 +1,14 @@
 # WMS AI 唯一开发台账
 
+<!-- AI_TASK: AI-R11-FIX-DUE-20270101-001 -->
+2027-01-01 AI-R11-FIX-DUE-20270101-001（本地专项复验通过，目标 CI 和生产待验）。承接 AI-R11，核查部分承诺数量改期后的到货提醒、催交、工作台及巡检。按来源行、实收仓库和履约分段核对，不改变采购收货过账。回归入口 tests/test_accuracy_purchase.py。关联 BUG-2027-01-01-601。
+
+<!-- AI_TASK: AI-C12-FIX-PROFILE-20270101-001 -->
+2027-01-01 AI-C12-FIX-PROFILE-20270101-001（本地专项复验通过，目标 CI 和生产待验）。承接 AI-C12，核查供应商画像的未完成和逾期总数、最近实际入库及采购价格风险总数，保留原有角色和金额可见边界。回归入口 tests/test_accuracy_purchase.py。关联 BUG-2027-01-01-602。
+
+<!-- AI_TASK: AI-C02-FIX-TOTALS-20270101-001 -->
+2027-01-01 AI-C02-FIX-TOTALS-20270101-001（本地专项复验通过，目标 CI 和生产待验）。承接 AI-C02，核查受展示条数限制的只读意图与分析入口，计数范围与权限范围一致，卡片仅显示样本。回归入口 tests/test_accuracy_purchase.py。关联 BUG-2027-01-01-602。
+
 <!-- AI_TASK: AI-C01-FIX-ABILITY-20270101 -->
 2027-01-01 AI-C01-FIX-ABILITY-20270101（待验收，未部署）。承接 AI-C01，关联 BUG-2027-01-01-890。统一普通与流式问答的仓库、物料、时间、待办、单号和供应商口径，按受限只读历史复查当前库存和供需。测试入口 tests/test_ai_ability_contract.py、tests/test_ai_business_exam.py、tests/test_ai_business_edges.py、tests/test_ai_scope_upgrade.py、tests/test_ai_flow_periods.py、tests/test_ai_intent_exam.py。独立留出题与开发题分开核验。
 

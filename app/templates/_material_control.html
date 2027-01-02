@@ -1,0 +1,10 @@
+{% if (control == 'pack' and current_user.role in ('admin','warehouse')) or
+      (control != 'pack' and current_user.role in ('admin','production','warehouse','finance')) %}
+<details class="border rounded p-2 mb-2 bg-body small" data-material-control="{{ control }}" data-key="{{ control_id }}">
+    <summary class="fw-semibold text-primary">{{ {'pack':'包装与换算','work':'替代领料与耗料核对','vendor':'供应商余料核对'}[control] }}</summary>
+    <div class="mt-2" role="status" aria-live="polite"></div>
+    <div data-body></div>
+    {% if control == 'pack' %}<template>{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</template>{% endif %}
+</details>
+<script defer src="{{ url_for('static', filename='js/material-control.js') }}?v={{ static_asset_version('js/material-control.js') if static_asset_version is defined else '1' }}"></script>
+{% endif %}

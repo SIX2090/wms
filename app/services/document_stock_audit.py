@@ -72,6 +72,12 @@ def stage_stock_document_snapshot(order, *, deleting, actor=None, operation=None
                 legacy_owners = dict(db.session.execute(legacy_warehouse_location_owners()).all())
             validate_draft_movements(snapshot['movements'], use_locations=location_management_enabled(),
                                      legacy_owners=legacy_owners)
+            # 保留删除前的行级证据。内存库可以关闭外键，显式清理以免流水主键复用。
+            from models.inventory import StockTransactionTrace
+            traces = StockTransactionTrace.query.filter(
+                StockTransactionTrace.transaction_id.in_(movements.with_entities(StockTransaction.id)))
+            snapshot['traces'] = [snapshot_audit_row(row) for row in traces.order_by(StockTransactionTrace.id)]
+            traces.delete(synchronize_session=False)
         if deleted_header:
             snapshot.update(deleted_header)
         stage_order_audit(operation or 'delete_' + kind, order, old=snapshot, reason=reason or '草稿删除',

@@ -98,13 +98,13 @@ def _create_in_order_from_purchase_order_core(order, warehouse='', remark='', su
             in_order,
             source_purchase_order_item=item,
         )
+        from services.packing import _child
         db.session.add(InOrderItem(
             in_order_id=in_order.id,
             material_id=item.material_id,
             source_purchase_order_item_id=item.id,
             quantity=receive_qty,
-            price=price,
-            amount=round_money_product(receive_qty, price),
+            **_child(item, receive_qty, price, round_money_product(receive_qty, price)),
             contract_id=item_contract_id,
             contract_no=item_contract_no,
             project_name=item_project_name,

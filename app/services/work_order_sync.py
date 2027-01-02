@@ -66,6 +66,8 @@ def work_order_net_materials(work_order_id, *, excluding=None, changing_return=N
     ).group_by(InOrderItem.material_id)
     for mid, quantity in returned:
         net[mid] = round(net.get(mid, 0) - quantity, 4)
+    from services.alternative_basis import _adjust
+    _adjust([work_order_id], net={work_order_id: net}, excluding=excluding, changing_return=changing_return)
     return net
 
 
@@ -286,6 +288,8 @@ def sync_work_order_execution_from_db(work_order_id):
                 if item.material_id == wo.material_id:
                     completed_qty = round(completed_qty + max(0.0, float(item.quantity or 0)), 4)
 
+    from services.alternative_basis import _adjust
+    _adjust([wo.id], issued=issued_by_mat, returned=returned_by_mat)
     # 3. 同步更新 WorkOrderMaterial 行（计划外超领自动补行；反提交清空计划外行）
     line_by_mat = {}
     for line in list(wo.materials or ()):
@@ -380,9 +384,10 @@ def check_work_order_requisition_over_issue(requisition, candidate_items=None, *
     if wo is None:
         return True, False, ''
 
+    from services.alternative_basis import _logical, _adjust
     if candidate_items is None:
         req_items = [
-            {'material_id': item.material_id, 'quantity': float(item.quantity or 0)}
+            dict(zip(('material_id', 'quantity'), _logical(item)))
             for item in (getattr(requisition, 'items', None) or ())
             if getattr(item, 'material_id', None)
         ]
@@ -426,6 +431,7 @@ def check_work_order_requisition_over_issue(requisition, candidate_items=None, *
             if item.material_id and float(item.quantity or 0) > 0:
                 pending_by_mat[item.material_id] = pending_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0)
 
+    _adjust([wo.id], issued=issued_by_mat, pending=pending_by_mat, excluding=getattr(requisition, 'id', None))
     material_map = {
         line.material_id: {
             'material_id': line.material_id,
@@ -495,22 +501,25 @@ def check_work_order_return_remaining(in_order):
     if not current_by_mat:
         return True, ''
 
+    logical_return = current_by_mat
     if project_request_id:
         source = db.session.get(ProductionRequisition, project_request_id)
         if not source or source.status != 'completed' or source.work_order_id != wo_id:
             return False, '来源领料单已变化，请核对'
         if in_order.business_type != '其他入库' or (wo_id and kind != 'production_return'):
             return False, '领料退回必须保留原退料类型及工单'
+        from services.alternative_basis import _returned
+        logical_return = _returned(source, current_by_mat)
         if source.project_bom_revision_id:
             from models.documents import ProjectBOMRevision
             revision = db.session.get(ProjectBOMRevision, source.project_bom_revision_id)
             if not revision:
                 return False, '来源工程领料已变化，请刷新'
-            error = _contract_finish_error(revision, changing_return=in_order.id, returns=current_by_mat)
+            error = _contract_finish_error(revision, changing_return=in_order.id, returns=logical_return)
             if error:
                 return False, error
     if wo_id and kind == 'production_return' and not (project_request_id and source.project_bom_revision_id):
-        allowed, reason = _protect_finished_work(wo_id, changing_return=in_order.id, quantities=current_by_mat)
+        allowed, reason = _protect_finished_work(wo_id, changing_return=in_order.id, quantities=logical_return)
         if not allowed:
             return False, reason
 
@@ -528,6 +537,8 @@ def check_work_order_return_remaining(in_order):
         )
         for pr in completed_reqs:
             for item in (pr.items or ()):
+                if not project_request_id and item.substitution and item.material_id in current_by_mat:
+                    return False, '替代料请从原领料单明细退回'
                 qty = float(item.quantity or 0)
                 if item.material_id and qty > 0:
                     issued_by_mat[item.material_id] = round(issued_by_mat.get(item.material_id, 0.0) + qty, 4)

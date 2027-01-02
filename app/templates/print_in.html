@@ -85,7 +85,7 @@
                 <td class="text-left">{{ item.material.name if item.material else '-' }}</td>
                 <td>{{ (item.material.spec or '-') if item.material else '-' }}</td>
                 <td>{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
-                <td>{{ (item.quantity)|quantity }}</td>
+                <td>{{ (item.quantity)|quantity }}{% if item.packing %}<small class="d-block">{{ item.packing.quantity }} {{ item.packing.unit }} · {{ item.packing.label }}</small>{% endif %}</td>
                 <td class="text-right{% if not price_dimension_enabled %} price-col-hidden{% endif %}">{% if price_dimension_enabled %}{{ "%.2f"|format(item.price or 0) }}{% endif %}</td>
                 <td class="text-right{% if not price_dimension_enabled %} price-col-hidden{% endif %}">{% if price_dimension_enabled %}{{ "%.2f"|format(item.amount or 0) }}{% endif %}</td>
                 <td class="text-left">{{ item.remark or '' }}</td>

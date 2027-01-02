@@ -48,6 +48,53 @@ def test_issue_ledger_projection(four, monkeypatch, record_property):
     # 审计仍须读取本单的 100 笔流水。两仓建账的 200 笔不能随逐行核账重新实例化。
     assert len(loaded) <= 100, (len(loaded), len(calls))
     assert len(calls) <= 4 * len(checks) + 60
+    with w.app.app_context():
+        from models.inventory import StockTransactionTrace
+        parts = StockTransactionTrace.query.filter_by(document_type='out_order').all()
+        assert len(parts) == len({part.transaction_id for part in parts}) == 100
+        assert {part.line_id for part in parts} == {item.id for item in w.OutOrderItem.query.all()}
+        assert all(part.quantity == part.transaction.quantity == -1 for part in parts)
+
+
+def test_issue_trace_batch_rollback(four):
+    """整单写入证据失败必须连同真实库存、单据及各行流水一起回滚。"""
+    from models.inventory import StockTransactionTrace
+
+    client, _, ids = four
+    with w.app.test_request_context('/'):
+        engine = w.db.engine
+        warehouse = w.db.session.get(w.Warehouse, ids[0])
+        unit = w.Unit(code='TRACE', name='件')
+        codes = ['TRACE-OUT-1', 'TRACE-OUT-2']
+        mats = [w.Material(code=code, name=code, stock=0, unit=unit) for code in codes]
+        w.db.session.add_all(mats)
+        w.db.session.flush()
+        for material in mats:
+            ok, reason = stock.apply_stock_delta(material, 5, warehouse=warehouse, reference_type='qa_query',
+                                                  transaction_type='in', operator_id=1)
+            assert ok, reason
+        w.db.session.commit()
+
+    def reject(conn, cursor, stmt, args, context, many):
+        if stmt.lower().startswith('insert into stock_transaction_trace'):
+            sizes.append(len(args) if many else 1)
+            raise RuntimeError('模拟整单追溯失败')
+
+    payload = dict(warehouse_id=ids[0], business_type='领料单', save_and_complete=True,
+                   items=[dict(code=code, quantity=1, price=1) for code in codes])
+    sizes = []
+    event.listen(engine, 'before_cursor_execute', reject)
+    try:
+        response = client.post('/out_order/add', json=payload, headers={'X-Idempotency-Key': 'trace-failure'})
+    finally:
+        event.remove(engine, 'before_cursor_execute', reject)
+    assert response.status_code >= 400 or response.json['status'] == 'error'
+    with w.app.app_context():
+        assert not w.OutOrder.query.count() and not w.OutOrderItem.query.count()
+        assert not StockTransactionTrace.query.count()
+        assert not w.StockTransaction.query.filter_by(reference_type='out_order').count()
+        assert {m.code: m.stock for m in w.Material.query.filter(w.Material.code.in_(codes))} == dict.fromkeys(codes, 5)
+    assert sizes == [2]
 
 
 def test_issue_checks_actual_movement_before_next_line(four, monkeypatch):

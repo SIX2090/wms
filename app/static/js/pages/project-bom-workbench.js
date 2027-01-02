@@ -135,9 +135,9 @@
     inFlight = null,
     publishing = false,
     submission = null;
-  function payload(note) {
+  function payload(note, preview = false) {
     const rows = state.rows
-      .filter((r) => !note || !unused(r))
+      .filter((r) => (!note && !preview) || !unused(r))
       .map((r) => ({ ...r, unit: r.unit ?? M.get(r.code)?.unit ?? '' }));
     const focus = tab === 0 ? cur : ui.cur;
     const cursor = focus ? { id: focus.id, k: focus.k, cab: tab ? lastPlace?.cab || '' : cab } : null;
@@ -194,14 +194,14 @@
       saveTimer = setTimeout(() => save(true), Date.now() - lastAttempt >= 30000 ? 0 : 900);
     }
   }
-  async function publish(note) {
+  async function publish(note, impactToken) {
     if (publishing || conflict || init.stale) return;
     publishing = true;
     clearTimeout(saveTimer);
     dlg.inert = true;
     try {
       if (inFlight && !(await inFlight)) throw Error('草稿保存失败，核对后重试');
-      const body = payload(note),
+      const body = { ...payload(note), impact_token: impactToken },
         serial = JSON.stringify(body);
       if (submission?.serial !== serial) submission = { serial, key: uid() };
       const res = await WMS.api.postRaw(init.root + '/publish' + (init.workId ? '?work_order=' + init.workId : ''), body, {
@@ -215,7 +215,14 @@
       publishing = false;
       dlg.inert = false;
       err(error.message);
-      if (error.status === 409) syncError(error);
+      if (error.data?.impact) {
+        const panel = $('#sheetImpact');
+        WMS.renderProjectBomImpact(panel, error.data.impact);
+        panel.dataset.token = '';
+        $('#dlg [data-a=ok]').disabled = true;
+        panel.scrollIntoView({ block: 'nearest' });
+      }
+      if (error.status === 409 && error.code !== 'IMPACT_CHANGED') syncError(error);
       else if (dirty) save(true);
     }
   }
@@ -2301,7 +2308,7 @@
       .map((k) => {
         let x = a.get(k),
           y = b.get(k),
-          delta = +fmt((y?.plan || 0) - (x?.plan || 0));
+          delta = x && y && x.unit !== y.unit ? '单位待核' : +fmt((y?.plan || 0) - (x?.plan || 0));
         let f = flow(x || { ...y, plan: 0 });
         return [
           k,
@@ -2309,7 +2316,7 @@
           x?.plan || 0,
           y?.plan || 0,
           delta,
-          (y || x).unit,
+          delta === '单位待核' ? x.unit + ' → ' + y.unit : (y || x).unit,
           !measured
             ? '未核算仓库'
             : (y?.plan || 0) < f.net + f.reserved
@@ -2320,6 +2327,35 @@
         ];
       })
       .filter((l) => l[4] !== 0);
+  }
+  async function loadImpact(panel) {
+    const confirm = $('#dlg [data-a=ok]');
+    const refresh = $('#dlg [data-a=refreshImpact]');
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    confirm.disabled = true;
+    panel.textContent = '正在核对变更影响…';
+    panel.dataset.token = '';
+    try {
+      if (inFlight && !(await inFlight)) throw Error('草稿保存失败，请核对后重试');
+      if (!panel.isConnected) return;
+      const url = init.root + '/impact' + (init.workId ? '?work_order=' + init.workId : '');
+      const result = await WMS.api.postRaw(url, payload('', true));
+      if (!panel.isConnected) return;
+      if (!result.impact_token) throw Error(result.msg || '未收到核对结果，请重试');
+      WMS.renderProjectBomImpact(panel, result.impact);
+      panel.dataset.token = result.impact_token;
+      confirm.disabled = false;
+      err('');
+    } catch (error) {
+      if (!panel.isConnected) return;
+      if (error.data?.impact) WMS.renderProjectBomImpact(panel, error.data.impact);
+      else panel.textContent = error.message || '核对失败';
+      err(error.message);
+      if (error.status === 409) syncError(error);
+    } finally {
+      refresh.disabled = conflict;
+    }
   }
   function review(ver) {
     let current = ver || state,
@@ -2354,7 +2390,8 @@
           table(['编码', '名称', '原计划', '新计划', '差额', '单位', '提醒'], qty)
         : '<p>内容与当前版本一致。</p>') +
       (can && !ver
-        ? '<label>变更说明<input id="reason" style="flex:1" maxlength="180" placeholder="填写变更原因"></label>' +
+        ? '<section id="sheetImpact" aria-live="polite"></section>' +
+          '<label>变更说明<input id="reason" style="flex:1" maxlength="180" placeholder="填写变更原因"></label>' +
           '<p class="small">保存成功后新版立即生效，系统按合同统一编号。不会创建采购、领料或库存记录。</p>'
         : '');
     modal(
@@ -2364,13 +2401,23 @@
       () => {
         let note = $('#reason').value.trim();
         if (!note) throw Error('请填写变更说明');
-        publish(note);
+        const token = $('#sheetImpact').dataset.token;
+        if (!token) throw Error('请先刷新变更影响');
+        publish(note, token);
         return false;
       },
       880,
       null,
-      btn('diffExport', '导出差异', 'download'),
+      (can && !ver ? btn('refreshImpact', '刷新影响', 'arrow-clockwise') : '') + btn('diffExport', '导出差异', 'download'),
     );
+    const panel = dlg.querySelector?.('#sheetImpact');
+    if (panel) {
+      $('#dlg [data-a=refreshImpact]').onclick = (event) => {
+        event.stopPropagation();
+        if (!publishing && !conflict) loadImpact(panel);
+      };
+      loadImpact(panel);
+    }
     $('[data-a=diffExport]').onclick = (e) => {
       e.stopPropagation();
       download('差异', [['编码', '名称', '柜号', '变化'], ...diff]);

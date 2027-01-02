@@ -299,18 +299,6 @@ def execute_auto_push_requisition(order, actor=None, *, generate_order_no, reaso
         )
         db.session.add(target_item)
         db.session.flush()
-        stock_ok, stock_error = apply_stock_delta(
-            source_item.material,
-            -(source_item.quantity or 0),
-            transaction_type='out',
-            reference_type='out_order',
-            reference_id=auto_requisition.id,
-            warehouse=order.warehouse,
-            location=order.location,
-            operator_id=actor_id,
-        )
-        if not stock_ok:
-            return None, stock_error or '自动下推领料单扣减库存失败'
         db.session.add(DocumentPushLine(
             source_document_type='purchase_in_order',
             source_document_id=order.id,
@@ -325,6 +313,21 @@ def execute_auto_push_requisition(order, actor=None, *, generate_order_no, reaso
             request_id=request_id,
             created_by=actor_id,
         ))
+    # 自动办理也先保存全套来源关联，过账时与人工下推使用同一份行级依据。
+    db.session.flush()
+    for target_item in auto_requisition.items:
+        stock_ok, stock_error = apply_stock_delta(
+            target_item.material,
+            -(target_item.quantity or 0),
+            transaction_type='out',
+            reference_type='out_order',
+            reference_id=auto_requisition.id, line=target_item,
+            warehouse=order.warehouse,
+            location=order.location,
+            operator_id=actor_id,
+        )
+        if not stock_ok:
+            return None, stock_error or '自动下推领料单扣减库存失败'
     recalculate_order_total(auto_requisition)
     stage_stock_document_snapshot(
         auto_requisition,
@@ -412,7 +415,7 @@ def post_in_order_in_transaction(order, *, actor, generate_order_no, supplied_re
                 item.material, item.quantity or 0,
                 transaction_type='in',
                 reference_type='in_order',
-                reference_id=order.id,
+                reference_id=order.id, line=item,
                 warehouse=order.warehouse,
                 location=order.location,
             )

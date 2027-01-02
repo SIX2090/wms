@@ -30,6 +30,8 @@ def allocate_purchase_supply(demands, stock_map, commitments, *, today):
         for plan in plans[mid]:
             if remaining <= 0 or demand['required_date'] is None or plan['receipt_date'] > demand['required_date']:
                 break
+            if plan.get('target_work_id') and plan['target_work_id'] != demand.get('work_order_id'):
+                continue
             used = round(min(remaining, plan['quantity']), 4)
             if used > 0:
                 remaining = round(remaining - used, 4)
@@ -106,11 +108,22 @@ def work_order_purchase_followup(warehouse):
     applications = unplaced_request_quantities(material_ids, warehouse)
     today = date.today()
     rows = allocate_purchase_supply(demands, get_warehouse_stock_quantities(warehouse), commitments, today=today)
+    by_material = defaultdict(list)
+    for plan in commitments:
+        by_material[plan['material_id']].append(plan)
     for row in rows:
         mid = row['material_id']
         row['unconfirmed'] = unconfirmed.get(mid, [])
-        row['off_schedule'] = [plan for plan in commitments if plan['material_id'] == mid and (
-            row['required_date'] is None or plan['receipt_date'] < today or plan['receipt_date'] > row['required_date']
-        )]
+        row['off_schedule'] = []
+        for plan in by_material[mid]:
+            if plan['receipt_date'] < today:
+                reason = '承诺已逾期'
+            elif row['required_date'] is None:
+                reason = '需料日待定'
+            elif plan['receipt_date'] > row['required_date']:
+                reason = '预计迟到'
+            else:
+                continue
+            row['off_schedule'].append({**plan, 'reason': reason})
         row['unplaced_quantity'] = applications.get(mid, 0)
     return rows

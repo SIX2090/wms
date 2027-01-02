@@ -33,9 +33,14 @@ def sales_quantity(value) -> float:
     return float(_to_decimal(value).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP))
 
 
+def sales_quantity_step(source, *balances):
+    """选单建议和提交按同一来源判断是否保留历史四位精度。"""
+    return Decimal('0.0001') if any(sales_quantity(v) != _q2(v) for v in (source, *balances)) else _Q2
+
+
 def sales_entry_quantity(value, source, *balances):
     """普通数量在占用前按分位舍入。只有原单或已有执行量含尾数才沿用旧精度。"""
-    legacy = any(sales_quantity(v) != _q2(v) for v in (source, *balances))
+    legacy = sales_quantity_step(source, *balances) != _Q2
     if legacy and value != sales_quantity(value):
         raise ValueError('原单数量最多保留四位小数')
     qty = sales_quantity(value) if legacy else _q2(value)

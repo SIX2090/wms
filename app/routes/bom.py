@@ -39,6 +39,7 @@ from models import (
 )
 from services.bom_values import _bom_query_from_args, calculate_bom_cost_value
 from services.document_forms import _render_bom_form
+from services.production_reconciliation import _ordinary_kit
 from services.document_line_values import _clean_int, _material_from_payload
 from services.document_print_context import (
     _fmt_date, _material_row_common, _render_generic_document_print,
@@ -193,15 +194,6 @@ def _check_bom_cycle_for_product(product_code, direct_child_codes, *, exclude_bo
             continue
         visited.add(curr)
         stack.extend(adj.get(curr, ()))
-
-
-def _ordinary_kit(bom, warehouse, sets):
-    from sqlalchemy.orm import joinedload, selectinload
-    from services.production_reconciliation import calculate_bom_kitting
-    active = BOM.query.filter_by(status='active').options(
-        selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
-        selectinload(BOM.items).joinedload(BOMItem.unit)).all()
-    return calculate_bom_kitting(bom, warehouse, sets, active_boms=active)
 
 
 def _prepare_bom_items(items, *, existing_items=None, product_code=None, quantity_only=False):

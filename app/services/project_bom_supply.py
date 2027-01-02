@@ -2,6 +2,8 @@
 from collections import defaultdict
 from datetime import date
 
+from sqlalchemy.orm import joinedload
+
 from db import db
 from models.documents import (
     InOrder, ProductionRequisition, ProductionRequisitionItem, PurchaseOrder,
@@ -12,7 +14,7 @@ from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
 from services.project_bom import _bom_works, _work_versions, latest_project_bom, project_work_order_contract
 from services.purchase_fulfillment import (
-    purchase_receipt_totals_in_warehouse, purchase_return_disposition_totals, remaining_confirmed_receipt,
+    _purchase_commitment_posted, purchase_delivery_split, purchase_return_disposition_totals,
 )
 
 
@@ -75,7 +77,10 @@ def _net_issued(revision, *, excluding=None, changing_return=None):
                        InOrder.work_order_in_kind == 'production_return',
                        InOrder.source_work_order_id == wid)),
     ).group_by(StockTransaction.material_id).all()
-    return {material_id: round(-quantity, 2) for material_id, quantity in issued}, dict(returned)
+    from services.alternative_basis import _adjust
+    sent, back = {mid: round(-qty, 2) for mid, qty in issued}, dict(returned)
+    _adjust([wid] if wid else [], issued=sent, returned=back, excluding=excluding, changing_return=changing_return)
+    return sent, back
 
 
 def _contract_revision(work):
@@ -133,6 +138,9 @@ def _pending_issues(revision, exclude_id):
 def project_issue_quantities(revision, *, exclude_id=None):
     issued, returned = _net_issued(revision)
     pending = _pending_issues(revision, exclude_id)
+    from services.alternative_basis import _adjust
+    wid = _revision_work_id(revision)
+    _adjust([wid] if wid else [], pending=pending, excluding=exclude_id)
     desired = {row.material_id: row.quantity for row in revision.items}
     return {mid: _issue_balance(desired.get(mid, 0), issued.get(mid, 0), returned.get(mid, 0), pending.get(mid, 0))
             for mid in desired.keys() | issued.keys() | returned.keys() | pending.keys()}
@@ -152,57 +160,71 @@ def _project_request_lines(contract_id):
     ).filter(ProjectBOMRevision.contract_id == contract_id)
 
 
-def _purchase_coverage(revision, warehouse, required_date):
+def _project_purchase_facts(revision):
+    """按原工单版本链一次取齐采购、实收退和确认到仓基数。"""
     from services.purchase_execution import _purchase_completed_receipts_subquery
 
     versions = _work_versions(revision.contract_id, _revision_work_id(revision)).with_entities(ProjectBOMRevision.id)
     lines_query = _project_request_lines(revision.contract_id).filter(
         PurchaseRequestItem.project_bom_revision_id.in_(versions))
-    requests = {line.id: line for line in lines_query}
+    requests = {line.id: line for line in lines_query.options(
+        joinedload(PurchaseRequestItem.purchase_request)).order_by(PurchaseRequestItem.id)}
     if not requests:
-        return {}
-    lines = db.session.query(PurchaseOrderItem, PurchaseOrder).join(PurchaseOrder).filter(
+        return {}, []
+    lines = db.session.query(PurchaseOrderItem, PurchaseOrder).join(PurchaseOrder).options(
+        joinedload(PurchaseOrder.supplier),
+    ).filter(
         PurchaseOrderItem.purchase_request_item_id.in_(requests),
         PurchaseOrder.status.in_(('pending', 'partial', 'completed', 'closed')),
-    ).all()
+    ).order_by(PurchaseOrderItem.id).all()
     order_ids = {order.id for _, order in lines}
     received = {}
-    terminated = {}
     if order_ids:
         receipts = _purchase_completed_receipts_subquery(order_ids=order_ids, deduct_returns=True)
-        for item_id, quantity, ended in db.session.query(
-            receipts.c.item_id, db.func.sum(receipts.c.received_quantity),
-            db.func.sum(receipts.c.terminated_quantity),
-        ).group_by(receipts.c.item_id):
-            received[item_id] = quantity
-            terminated[item_id] = ended or 0
+        received = {row.item_id: row for row in db.session.query(receipts)}
+    promises = _purchase_commitment_posted()
+    destination_posted = dict(db.session.query(promises.c.item_id, promises.c.posted).filter(
+        promises.c.item_id.in_([line.id for line, _ in lines if line.confirmed_receipt_date]),
+    ).all())
+    today = date.today()
+    facts = []
+    for line, order in lines:
+        receipt = received.get(line.id)
+        posted = receipt.received_quantity if receipt else 0
+        ended = (receipt.terminated_quantity or 0) if receipt else 0
+        returned = (receipt.returned_quantity or 0) if receipt else 0
+        outstanding = max(0, round(line.quantity - posted - ended, 4)) if order.status in ('pending', 'partial') else 0
+        split = purchase_delivery_split(line, order.expected_date, outstanding, destination_posted.get(line.id, 0), today)
+        facts.append((line, order, posted, ended, returned, outstanding, split))
+    return requests, facts
 
+
+def _purchase_coverage(revision, warehouse, required_date):
+    requests, facts = _project_purchase_facts(revision)
+    if not requests:
+        return {}
     warehouse_id = warehouse.id
-    same_warehouse_posted = purchase_receipt_totals_in_warehouse(
-        [line.id for line, _ in lines if line.confirmed_warehouse_id == warehouse_id], warehouse,
-    )
-    replacements = purchase_return_disposition_totals([line.id for line, _ in lines], 'replace') if lines else {}
+    today = date.today()
+    replacements = purchase_return_disposition_totals([entry[0].id for entry in facts], 'replace') if facts else {}
     converted = defaultdict(float)
     coverage = defaultdict(_empty_supply)
-    for line, order in lines:
+    for line, order, posted, ended, _, outstanding, split in facts:
         request = requests[line.purchase_request_item_id]
         converted[request.id] += line.quantity
         covered = coverage[line.material_id]
-        posted = received.get(line.id, 0)
         covered['received'] += posted
         covered['ordered'] += line.quantity
-        covered['terminated'] += terminated.get(line.id, 0)
+        covered['terminated'] += ended
         if order.status not in ('pending', 'partial'):
             continue
-        outstanding = max(0, round(line.quantity - posted - terminated.get(line.id, 0), 2))
-        arrival_date = line.confirmed_receipt_date
+        arrival_date = split['confirmed_due']
         eligible = (line.confirmed_warehouse_id == warehouse_id and order.supplier_id
-                    and arrival_date and date.today() <= arrival_date <= required_date)
-        confirmed = remaining_confirmed_receipt(line, same_warehouse_posted.get(line.id, 0), outstanding) if eligible else 0
-        promised = remaining_confirmed_receipt(line, same_warehouse_posted.get(line.id, 0), outstanding)
-        due = arrival_date or order.expected_date
-        covered['unconfirmed'] += outstanding - promised
-        covered['overdue'] += outstanding if due and due < date.today() else 0
+                    and arrival_date and today <= arrival_date <= required_date)
+        promised = split['promised_quantity']
+        confirmed = promised if eligible else 0
+        due = split['expected_date']
+        covered['unconfirmed'] += split['unconfirmed_remaining']
+        covered['overdue'] += split['overdue_quantity']
         covered['replacement'] += min(outstanding, replacements.get(line.id, 0))
         if outstanding:
             covered['open_orders'].append(dict(
@@ -324,7 +346,39 @@ def _warehouse_projects(warehouse, *, focus=None, required_date=None):
         cutoff = project['due'] or project['delivery'] or (required_date if selected else None) or date.today()
         project['rows'] = _single_project(revision, warehouse, cutoff) if revision else {}
     shared_project_balances(projects.values())
+    _apply_mixed_demand(projects, warehouse)
     return projects
+
+
+def _apply_mixed_demand(projects, warehouse):
+    """普通执行行也在争料时，工程进度、请购预检和锁内复核使用相同的分配结果。"""
+    from models import WorkOrderMaterial
+    from services.work_order_demand import work_order_demand
+
+    active = {p['wid']: p for p in projects.values() if p.get('wid') and p['rows']}
+    if not active:
+        return
+    mids = {mid for project in active.values() for mid in project['rows']}
+    other_work = db.session.query(WorkOrderMaterial.id).join(WorkOrder).filter(
+        WorkOrder.issue_warehouse_id == warehouse.id, WorkOrder.id.notin_(active),
+        WorkOrder.status.in_(('draft', 'released', 'in_progress')), WorkOrderMaterial.material_id.in_(mids),
+    ).first()
+    if not other_work:
+        return
+    demands, _, _ = work_order_demand([warehouse])
+    common = {r['material_id'] for r in demands if not r['project'] and r['remaining']}
+    for demand in demands:
+        project = active.get(demand['work_order_id'])
+        mid = demand['material_id']
+        if (not project or not demand['project'] or mid not in common or mid not in project['rows']
+                or demand['version'] != project['revision'].number or demand['unit_mismatch']):
+            continue
+        row = project['rows'][mid]
+        # 工程旧入口的“缺口”仍是允许申请量。其他采购继续要求人工核对，保留审核和追加逻辑。
+        requestable = max(0, round(demand['shortage'] - demand['unordered'], 2))
+        row.update(stock=max(0, round(demand['on_hand'] - demand['committed'], 4)),
+                   prior=demand['prior'], allocated=demand['stock_used'], unordered=demand['unordered'],
+                   shortage=requestable, requestable=requestable)
 
 
 def _next_material_step(row):
@@ -369,7 +423,9 @@ def _project_purchase_balance(usage, supply, available):
 def project_requested_quantities(items, balances, *, field):
     requested = {}
     for item in items:
-        material_id, quantity = item.material_id, round(item.quantity, 2)
+        from services.alternative_basis import _logical
+        material_id, quantity = _logical(item)
+        quantity = round(quantity, 2)
         if material_id in requested:
             raise ValueError('同一物料只填写一行')
         maximum = balances.get(material_id, {}).get(field, 0)

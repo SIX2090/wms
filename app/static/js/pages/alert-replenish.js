@@ -38,7 +38,8 @@
                 supplier_id: tr.dataset.supplierId ? Number(tr.dataset.supplierId) : null,
                 supplier: tr.dataset.supplier || '',
                 stock: Number(tr.dataset.stock || 0),
-                in_transit: Number(tr.dataset.inTransit || 0),
+                purchase: Number(tr.dataset.purchase || 0),
+                request: Number(tr.dataset.request || 0),
                 suggested_qty: Number(tr.dataset.suggestedQty || 0),
                 status: tr.dataset.status || '',
                 inactive: tr.dataset.inactive === '1'
@@ -67,9 +68,9 @@
                     if (pick) matched += 1;
                 });
                 if (!matched) {
-                    notify('当前列表暂无仍有净缺口的物料', 'info');
+                    notify('当前列表没有需要新增请购的物料', 'info');
                 } else {
-                    notify('已选中 ' + matched + ' 个存在净缺口的物料', 'success', 2200);
+                    notify('已选中 ' + matched + ' 个需要新增请购的物料', 'success', 2200);
                 }
             });
         }
@@ -127,7 +128,7 @@
                         '<td>' + escapeText(r.name) + specText + unitText + '</td>' +
                         '<td>' + escapeText(r.supplier || '-') + '</td>' +
                         '<td class="text-end">' + escapeText(r.stock) + '</td>' +
-                        '<td class="text-end">' + escapeText(r.in_transit) + '</td>' +
+                        '<td class="text-end">' + escapeText(r.purchase) + ' / ' + escapeText(r.request) + '</td>' +
                         '<td><input type="number" class="form-control form-control-sm text-end alert-pr-qty" min="0.01" step="0.01" value="' + escapeText(defaultQty) + '" placeholder="请输入数量"></td>' +
                         '<td><input type="text" class="form-control form-control-sm alert-pr-remark" maxlength="200" placeholder="选填"></td>' +
                         '</tr>';

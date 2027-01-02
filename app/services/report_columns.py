@@ -26,6 +26,7 @@ def _in_detail_columns():
         {'field': 'operator', 'title': '操作人'},
         {'field': 'remark', 'title': '单据备注'},
         {'field': 'item_remark', 'title': '明细备注'},
+        {'field': 'trace_text', 'title': '流水追溯', 'link_field': 'trace_link'},
     ]
 
 
@@ -52,6 +53,7 @@ def _out_detail_columns(report_type='out_detail'):
             {'field': 'operator', 'title': '操作人'},
             {'field': 'remark', 'title': '单据备注'},
             {'field': 'item_remark', 'title': '明细备注'},
+            {'field': 'trace_text', 'title': '流水追溯', 'link_field': 'trace_link'},
         ]
     if report_type == 'other_out_detail':
         return [
@@ -75,6 +77,7 @@ def _out_detail_columns(report_type='out_detail'):
             {'field': 'operator', 'title': '操作人'},
             {'field': 'remark', 'title': '单据备注'},
             {'field': 'item_remark', 'title': '明细备注'},
+            {'field': 'trace_text', 'title': '流水追溯', 'link_field': 'trace_link'},
         ]
     return [
         {'field': 'date', 'title': '日期'},
@@ -99,6 +102,7 @@ def _out_detail_columns(report_type='out_detail'):
         {'field': 'purpose', 'title': '用途'},
         {'field': 'remark', 'title': '单据备注'},
         {'field': 'item_remark', 'title': '明细备注'},
+        {'field': 'trace_text', 'title': '流水追溯', 'link_field': 'trace_link'},
     ]
 
 
@@ -152,6 +156,8 @@ def _ledger_columns():
         # （三条消费路径共用同一份 _ledger_columns，见 _build_report_excel_download
         # 的 worksheet.append([column['title'] ...])），无需分别改动。
         {'field': 'contract_no', 'title': '合同编号'},
+        {'field': 'project_name', 'title': '工程名称'},
+        {'field': 'trace_text', 'title': '流水追溯', 'link_field': 'trace_link'},
         {'field': 'opening_quantity', 'title': '期初数量', 'type': 'number'},
         {'field': 'in_quantity', 'title': '入库', 'type': 'number'},
         {'field': 'out_quantity', 'title': '出库', 'type': 'number'},
@@ -264,7 +270,7 @@ def _inventory_analysis_columns():
         # AI-CI-GREEN-005-F01：该列取 min_stock，标题必须是「最低库存」
         {'field': 'min_stock', 'title': '最低库存'},
         {'field': 'stock_status', 'title': '库存状态'},
-        {'field': 'suggest_qty', 'title': '建议补货量'},
+        {'field': 'suggest_qty', 'title': '补至上限（未设则补至最低库存）'},
         {'field': 'abc_class', 'title': 'ABC 分类'},
         {'field': 'last_out_date', 'title': '最后出库日期'},
         {'field': 'idle_days', 'title': '呆滞天数'},

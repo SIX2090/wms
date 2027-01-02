@@ -34,9 +34,9 @@ from models import Employee, InOrder, InOrderItem, Material, OutOrder, OutOrderI
 from ai.help_intents import _ai_is_page_navigation_question
 from ai.inventory_intents import _ai_parse_flow_time_range
 from ai.stock_context import _WAREHOUSE_AVAILABILITY, _query_turn
-from ai.order_lookup import _ai_find_orders
+from ai.order_lookup import _ai_find_orders, _partial_order_query
 from ai.reply_cards import _ai_json_response, _ai_material_payload, _ai_permission_denied_response
-from services.purchase_monitor import build_purchase_order_execution
+from services.purchase_monitor import build_purchase_order_execution, pending_purchase_lines
 from services.report_filters import _document_warehouse_scope, _warehouse_scoped_txn_condition
 from services.report_request import REPORT_BUSINESS_TYPE_WHITELIST
 from services.stock_primitives import _filter_txn_list_by_warehouse_scope, get_active_warehouses, get_default_warehouse, get_warehouse_stock_quantities
@@ -229,24 +229,6 @@ def _stock_response(message, history):
     return _ai_json_response(reply, cards, [{'label':'打开库存查询','url':url_for('stock_query',warehouse_id=warehouse.id,search=material.code)}])
 
 
-def pending_purchase_lines():
-    """同采购待办，退货待补计入待收，终止补货不再计入。库存和订单均不写入。"""
-    from services.purchase_execution import _purchase_completed_receipts_subquery
-    from utils import STOCK_COMPARE_EPSILON
-
-    order, item = PurchaseOrder, PurchaseOrderItem
-    opened = order.status.in_(('partial', 'pending'))
-    ids = db.select(order.id).where(opened)
-    receipts = _purchase_completed_receipts_subquery(order_ids=ids, deduct_returns=True)
-    pending = (item.quantity - db.func.coalesce(receipts.c.received_quantity, 0)
-               - db.func.coalesce(receipts.c.terminated_quantity, 0))
-    base = (db.session.query(item, order, db.func.round(pending, 4))
-            .join(order, item.purchase_order_id == order.id)
-            .outerjoin(receipts, receipts.c.item_id == item.id)
-            .filter(opened, pending > STOCK_COMPARE_EPSILON))
-    return base, db.func.coalesce(item.confirmed_receipt_date, order.expected_date)
-
-
 def _pending_purchases(message):
     """待收按预计交期和有效入库事实判断，不把草稿或预计到货当成已收。"""
     from datetime import date, timedelta
@@ -270,7 +252,9 @@ def _pending_purchases(message):
         return _ai_json_response('请明确待收采购单的起止日期和交期条件，确认后再查询。')
     order, item = PurchaseOrder, PurchaseOrderItem
     today = date.today()
-    base, due = pending_purchase_lines()
+    from models import Unit
+    base, segments = pending_purchase_lines()
+    due = segments.due
     filters = []
     date_filter = None
     scope = '全部交期'
@@ -325,7 +309,9 @@ def _pending_purchases(message):
         scope += '，' + _material_title(materials[0])
     base = base.filter(*filters)
     query = base.filter(date_filter) if date_filter is not None else base
-    count, lines = query.with_entities(db.func.count(db.distinct(order.id)), db.func.count(item.id)).one()
+    count, lines, segment_count = query.with_entities(
+        db.func.count(db.distinct(order.id)), db.func.count(db.distinct(item.id)), db.func.count(item.id),
+    ).one()
     actions = [{'label': '查看全部未结采购订单', 'url': url_for('purchase_order_list', status='open')}]
     if not count:
         reply = f'{scope}没有符合条件的待收采购订单。'
@@ -334,20 +320,24 @@ def _pending_purchases(message):
         elif scope.startswith('预计') and base.filter(due.is_(None)).first():
             reply += '另有未填交期的未结订单，可问“哪些采购单还没填交期”。'
         return _ai_json_response(reply, actions=actions)
+    totals = (query.outerjoin(Material, Material.id == item.material_id).outerjoin(Unit, Unit.id == Material.unit_id)
+              .with_entities(Unit.name, db.func.sum(segments.qty)).group_by(Unit.name).order_by(Unit.name))
+    quantity = '、'.join(f'{_number(round(qty, 4))}{unit or "未填单位"}' for unit, qty in totals)
     rows = (query.options(joinedload(order.supplier), joinedload(item.material).joinedload(Material.unit))
             .order_by(due.is_(None), due, order.id, item.id).limit(20).all())
     cards = []
-    for line, po, qty in rows:
+    for line, po, qty, expected, _ in rows:
         material = line.material
         unit = material.unit.name if material and material.unit else ''
         title = _material_title(material) if material else f'物料ID {line.material_id}'
         supplier = po.supplier.name if po.supplier else '无供应商'
         cards.append({'title': f'{po.order_no} · {title}',
-                      'meta': f'{supplier}，预计交期 {line.confirmed_receipt_date or po.expected_date or "未填"}，待收{_number(qty)}{unit}',
+                      'meta': f'{supplier}，预计交期 {expected or "未填"}，待收{_number(qty)}{unit}',
                       'url': url_for('purchase_order_detail', id=po.id)})
-    reply = f'{scope}有 {count} 张待收采购订单，{lines} 行物料。交期优先采用行确认日期，草稿不计实收。'
-    if lines > len(cards):
-        reply += '按交期预览前20行。'
+    reply = (f'{scope}有 {count} 张待收采购订单，{lines} 行物料，待收合计 {quantity}。'
+             '已确认部分按承诺交期，其余按原交期，草稿不计实收。')
+    if segment_count > len(cards):
+        reply += '按交期预览前20行到货计划，分批到货的物料行会分段显示。'
     return _ai_json_response(reply, cards, actions)
 
 
@@ -929,13 +919,13 @@ def read_query_response(message, context=None, history=None, intent_payload=None
             return _ai_permission_denied_response(capability)
         if len(set(numbers)) != 1:
             return _ai_json_response('请明确一个单据编号。')
-        partial = bool(re.search('候选|前缀|没看清|部分编号|模糊查', message))
-        cards = _ai_find_orders(numbers[0], exact=not partial)
+        partial = _partial_order_query(message)
+        cards, total = _ai_find_orders(numbers[0], exact=not partial, with_total=True)
         if not cards:
             return _ai_json_response(f'没有找到单据 {numbers[0]}，请核对单号；不会猜测单据数据。')
-        limit = '预览前' if partial and len(cards) == 8 else '找到'
+        preview = f'预览前 {len(cards)} 张。' if total > len(cards) else ''
         detail = '仅列单号和状态，请打开原单核对明细数量。'
-        return _ai_json_response(f'{limit} {len(cards)} 张相关单据。' + detail, cards)
+        return _ai_json_response(f'找到 {total} 张相关单据。' + preview + detail, cards)
     if _ai_is_page_navigation_question(message):
         response = read_answers().navigation(message, context)
         if response is not None:

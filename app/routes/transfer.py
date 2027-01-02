@@ -654,7 +654,7 @@ def register_transfer_routes(app):
                             to_warehouse=transfer.from_warehouse,
                             from_location=transfer.to_location,
                             to_location=transfer.from_location,
-                            reference_id=transfer.id,
+                            reference_id=transfer.id, line=item,
                             out_remark=f'反提交调拨 {transfer.transfer_no}',
                             in_remark=f'反提交调拨 {transfer.transfer_no}',
                             out_transaction_type='revert_transfer_in',

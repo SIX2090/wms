@@ -13,7 +13,9 @@ from routes.options_api import register_options_routes
 from routes.subcontract import register_subcontract_routes
 from routes.bom import register_bom_routes
 from routes.work_order import register_work_order_routes
+from routes.material_control import register_material_control_routes
 from routes.mrp import register_mrp_routes
+from routes.work_order_demand import register_work_order_demand_routes
 from routes.check import register_check_routes
 from routes.purchase_order import register_purchase_order_routes
 from routes.purchase_request import register_purchase_request_routes
@@ -51,7 +53,9 @@ def mount_operations(
     register_subcontract_routes(app)
     register_bom_routes(app)
     register_work_order_routes(app)
+    register_material_control_routes(app)
     register_mrp_routes(app)
+    register_work_order_demand_routes(app)
     register_check_routes(app)
     register_purchase_order_routes(app)
     register_purchase_request_routes(app)

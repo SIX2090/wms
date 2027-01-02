@@ -1557,7 +1557,7 @@ WmsSheet.signal.addEventListener('abort', () => excelTable?.destroy?.(), {once:t
                         <td data-column-key="material_name">{{ item.material.name }}</td>
                         <td data-column-key="spec">{{ item.material.spec or '-' }}</td>
                         <td class="text-center" data-column-key="unit">{{ item.material.unit.name if item.material.unit else '-' }}</td>
-                        <td class="text-end fw-medium{% if editable_pending %} editable-cell{% endif %}" data-column-key="quantity" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}</td>
+                        <td class="text-end fw-medium{% if editable_pending %} editable-cell{% endif %}" data-column-key="quantity" data-field="quantity" data-value="{{ item.quantity }}">{{ "%.2f"|format(item.quantity) }}{% if item.packing %}<small class="d-block">{{ item.packing.quantity }} {{ item.packing.unit }} · {{ item.packing.label }}</small>{% endif %}</td>
                         {% if price_dimension_enabled %}<td class="text-end{% if editable_pending and price_dimension_enabled %} editable-cell{% endif %}{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="price" data-field="price" data-value="{{ item.price }}">¥{{ "%.2f"|format(item.price) }}</td>{% endif %}
                         {% if price_dimension_enabled %}<td class="text-end fw-bold text-danger{% if not price_dimension_enabled %} d-none{% endif %}" data-column-key="amount">¥{{ "%.2f"|format(item.amount) }}</td>{% endif %}
                         <td class="text-end" data-column-key="stock">{{ (warehouse_stock.get(item.material_id, 0))|quantity(2) if warehouse_stock is not none else '-' }}</td>

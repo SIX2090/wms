@@ -30,6 +30,7 @@
         <div class="text-muted small">按低层码逐阶递推净需求：成品现存/在制先抵扣，仅净缺口按 BOM 展开子件；下推全量生成草稿/待审单据</div>
       </div>
       <div class="d-flex gap-2">
+        <a href="{{ url_for('mrp_work_demand') }}" class="btn btn-outline-primary btn-sm">跨工单缺料分析</a>
         {% if current_user.role in ['admin', 'warehouse', 'production', 'purchase'] %}
         <a href="{{ url_for('purchase_work_order_followup') }}" class="btn btn-outline-primary btn-sm">工单采购追料</a>
         {% endif %}

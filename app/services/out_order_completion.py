@@ -62,23 +62,25 @@ def post_out_order_in_transaction(
     # 在本单锁内复用已确认的仓库。历史编码仍按原文写入流水位置。
     target = resolve_warehouse_text(order.warehouse, strict=True)
     warehouse = target if target and target.name == order.warehouse else order.warehouse
-    for item in order.items:
-        if not item.material_id:
-            continue
-        material_code = item.material.code if item.material else str(item.material_id)
-        # P2-3 收敛：总账+流水+库位账经单点入口，delta 取负（出库）。
-        # 原 deduct_location_inventory_atomic 与入口内部 update_location_inventory
-        # 同参同仓（仓库 id 由入口统一解析，失败语义一致）。
-        ok, err = apply_stock_delta(
-            item.material, -(item.quantity or 0),
-            transaction_type='out',
-            reference_type='out_order',
-            reference_id=order.id,
-            warehouse=warehouse,
-            location=order.location,
-        )
-        if not ok:
-            return err or f'物料 {material_code} 库存不足'
+    from services.stock_trace import _out_order_trace_batch
+    with _out_order_trace_batch(order):
+        for item in order.items:
+            if not item.material_id:
+                continue
+            material_code = item.material.code if item.material else str(item.material_id)
+            # P2-3 收敛：总账+流水+库位账经单点入口，delta 取负（出库）。
+            # 原 deduct_location_inventory_atomic 与入口内部 update_location_inventory
+            # 同参同仓（仓库 id 由入口统一解析，失败语义一致）。
+            ok, err = apply_stock_delta(
+                item.material, -(item.quantity or 0),
+                transaction_type='out',
+                reference_type='out_order',
+                reference_id=order.id, line=item,
+                warehouse=warehouse,
+                location=order.location,
+            )
+            if not ok:
+                return err or f'物料 {material_code} 库存不足'
     order.status = 'completed'
     sync_sales_order_shipment(order, quantity_sign=1)
     if order.business_type == '采购退货出库':

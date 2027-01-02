@@ -6,6 +6,7 @@ from db import db
 from models import Customer, InOrder, InOrderItem, Material, Supplier, Unit, User
 from services.document_filters import _apply_header_or_item_contract_filters
 from services.ledger_references import _report_detail_url
+from services.ledger_trace import _detail_rows
 from services.report_columns import _in_detail_columns
 from services.report_detail_summary import _detail_unit_summary, summarize_detail_by_business_type
 from services.report_filters import (
@@ -149,11 +150,7 @@ def _collect_in_detail_rows(filters, *, row_limit=None):
         InOrderItem.id.desc(),
     )
     items = _report_check_row_limit(query, limit, '入库明细').all()
-    rows = []
-    for item in items:
-        row = _in_detail_row(item)
-        if row is not None:
-            rows.append(row)
+    rows = _detail_rows('in_order', items, _in_detail_row)
     return rows
 
 
@@ -199,11 +196,7 @@ def _sql_paged_in_detail_report(filters, *, row_limit=None):
         page_size = max(int(filters.get('page_size') or 20), 1)
         offset = (page - 1) * page_size
         items = query.offset(offset).limit(page_size).all() if offset < total else []
-    rows = []
-    for item in items:
-        row = _in_detail_row(item)
-        if row is not None:
-            rows.append(row)
+    rows = _detail_rows('in_order', items, _in_detail_row)
     if not filters.get('include_prices', True):
         from services.report_print_preview import visible_report_data
 

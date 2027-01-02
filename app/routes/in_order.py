@@ -486,7 +486,8 @@ def _build_in_order_excel(order, show_price=None):
             unit = material.unit.name or ''
         for col, value in enumerate(vals, start=1):
             ws.cell(row=row, column=col, value=_sanitize_excel_cell(value))
-        ws.cell(row=row, column=5, value=_sanitize_excel_cell(unit))
+        from services.packing import _pack_note
+        ws.cell(row=row, column=5, value=_sanitize_excel_cell(_pack_note(item, unit)))
         ws.cell(row=row, column=6, value=float(getattr(item, 'quantity', None) or 0)).number_format = '0.##'
         if show_price:
             ws.cell(row=row, column=7, value=float(getattr(item, 'price', None) or 0)).number_format = '0.00'
@@ -1811,9 +1812,7 @@ def register_in_order_routes(
                     return fail('入库单号已存在，不能覆盖原单据。请刷新新增页面后重试；编辑原单请从原单据打开。', 409)
                 else:
                     order = InOrder(
-                        order_no=order_no,
-                        date=date.today(),
-                        business_type=business_type,
+                        order_no=order_no, date=date.today(), business_type=business_type,
                         operator_id=current_user.id
                     )
                     db.session.add(order)
@@ -1861,8 +1860,7 @@ def register_in_order_routes(
             if (getattr(order, 'purpose', '') or '').startswith('委外余料退回：原委外单 ') and order.purpose != purpose:
                 return fail('委外退料不能修改原单用途')
             order.purpose = purpose
-            order.warehouse = warehouse
-            order.location = location
+            order.warehouse, order.location = warehouse, location
             order.remark = remark
             if contract_id not in (None, '', 'None', 'null'):
                 try:
@@ -1900,6 +1898,8 @@ def register_in_order_routes(
             if 'prices_visible' in data and data['prices_visible'] is not prices_visible:
                 return fail('价格显示设置已变化，请重新打开入库单后重试', 409)
             originals = {str(row.id): row for row in order.items} if order_id else {}
+            if any(x.packing for x in originals.values()):
+                return fail('包装草稿须按原比例办理，不能用基本量覆盖，请核对后直接完成或重新下推', 409)
             financial_change = not originals or len(originals) != len(items_data or [])
             original_batches = {str(row.id): (row.material_id, row.batch_no)
                                 for row in order.items if row.batch_no} if order_id else {}
@@ -1951,10 +1951,12 @@ def register_in_order_routes(
                     if previous is not None and previous.material_id != material.id:
                         previous = None
                     try:
+                        from services.packing import _prepare_stock, _fields
+                        pack = _prepare_stock(material, item_data, 'receipt' if business_type == '采购入库' else '', prices_visible)
                         submitted_qty = float(item_data.get('quantity', 0))
                         quantity = stock_edit_quantity(previous, submitted_qty, round_to_2_decimals(submitted_qty))
-                    except (TypeError, ValueError):
-                        return fail(f'物料 {material_code} 的数量格式不正确', 400)
+                    except (TypeError, ValueError) as exc:
+                        return fail(str(exc) if item_data.get('pack_id') else f'物料 {material_code} 的数量格式不正确', 400)
                     if quantity <= 0:
                         return fail(f'物料 {material_code} 的数量必须大于0', 400)
                     raw_price = item_data.get('price', 0)
@@ -2076,16 +2078,11 @@ def register_in_order_routes(
                                          (item_data.get('contract_no') or '').strip() or None,
                                          (item_data.get('project_name') or '').strip() or None)
                     item = InOrderItem(
-                        in_order_id=order.id,
-                        material_id=material.id,
+                        in_order_id=order.id, material_id=material.id,
                         source_purchase_order_item_id=source_purchase_order_item_id,
                         source_sales_order_item_id=source_sales_order_item_id,
-                        quantity=quantity,
-                        price=price,
-                        amount=amount,
-                        batch_no=batch_no,
-                        box_no=(item_data.get('box_no') or '').strip() or None,
-                        expiry_date=expiry_date,
+                        quantity=quantity, **_fields(pack, price, amount), batch_no=batch_no,
+                        box_no=(item_data.get('box_no') or '').strip() or None, expiry_date=expiry_date,
                         remark=(item_data.get('remark') or '').strip() or None,
                         contract_id=line_contract[0], contract_no=line_contract[1], project_name=line_contract[2],
                         is_customer_supplied=is_customer_supplied,
@@ -2592,6 +2589,8 @@ def register_in_order_routes(
             db.session.rollback()
             return api_error(message, code)
 
+        if item.packing:
+            return fail('包装行请按原包装办理，不能按基本量改写', 409)
         old_quantity = item.quantity or 0
         old_price = item.price or 0
         try:
@@ -2756,6 +2755,8 @@ def register_in_order_routes(
             if _src_item.material and (getattr(_src_item.material, 'status', 'active') or 'active') != 'active':
                 return api_error(f'物料 {_src_item.material.code} 已停用，不能复制入库单')
 
+        if any(i.packing for i in source.items):
+            return api_error('请按当前包装重新录入，原入库包装不能直接复制', 409)
         business_type = source.business_type or '采购入库'
         if business_type == '销售退货入库':
             return api_error('请从原销售订单发起销售退货，不能直接复制销售退货单', 409)
@@ -2939,6 +2940,8 @@ def register_in_order_routes(
         order = InOrder.query.get_or_404(id)
         if order.status != 'completed':
             return api_error('只有已完成的入库单可以修改已入库明细')
+        if any(x.packing for x in order.items):
+            return api_error('包装入库须按原单冲回，不能直接修改已入库基本量')
 
         # BUG-2026-09-22-015：本函数在 try 块内是「边写边校验」——库存已通过
         # apply_stock_delta 落账、item.quantity/price/amount 已改之后，仍会撞到
@@ -3091,7 +3094,7 @@ def register_in_order_routes(
                         item.material, -(item.quantity or 0),
                         transaction_type='delete_in_item',
                         reference_type='in_order',
-                        reference_id=order.id,
+                        reference_id=order.id, line=item,
                         remark=f'删除已完成入库单 {order.order_no} 明细回退库存',
                         warehouse=order.warehouse,
                         location=order.location,
@@ -3191,19 +3194,11 @@ def register_in_order_routes(
                     if expiry_err:
                         return fail(f'物料 {material_code} 的{expiry_err}')
                     new_item = InOrderItem(
-                        in_order_id=id,
-                        material_id=material.id,
-                        quantity=quantity,
-                        price=price,
-                        amount=amount,
-                        source_purchase_order_item_id=source_purchase_order_item_id,
-                        contract_id=contract_id,
-                        contract_no=contract_no,
-                        project_name=project_name,
-                        batch_no=batch_no,
-                        box_no=(item_data.get('box_no') or '').strip() or None,
-                        expiry_date=expiry_date,
-                        remark=(item_data.get('remark') or '').strip() or None
+                        in_order_id=id, material_id=material.id, quantity=quantity, price=price,
+                        amount=amount, source_purchase_order_item_id=source_purchase_order_item_id,
+                        contract_id=contract_id, contract_no=contract_no, project_name=project_name,
+                        batch_no=batch_no, box_no=(item_data.get('box_no') or '').strip() or None,
+                        expiry_date=expiry_date, remark=(item_data.get('remark') or '').strip() or None
                     )
                     db.session.add(new_item)
                     financial_change = True
@@ -3216,7 +3211,7 @@ def register_in_order_routes(
                         material, quantity,
                         transaction_type='add_in_item',
                         reference_type='in_order',
-                        reference_id=order.id,
+                        reference_id=order.id, line=new_item,
                         remark=f'已完成入库单 {order.order_no} 新增明细',
                         warehouse=order.warehouse,
                         location=order.location,
@@ -3325,7 +3320,7 @@ def register_in_order_routes(
                                 item.material, qty_diff,
                                 transaction_type='adjust_in_item',
                                 reference_type='in_order',
-                                reference_id=order.id,
+                                reference_id=order.id, line=item,
                                 remark=f'修改已完成入库单 {order.order_no} 明细数量{"增加" if qty_diff > 0 else "减少"}',
                                 warehouse=order.warehouse,
                                 location=order.location,
@@ -3581,7 +3576,7 @@ def register_in_order_routes(
                         item.material, -(item.quantity or 0),
                         transaction_type='revert_in',
                         reference_type='in_order',
-                        reference_id=order.id,
+                        reference_id=order.id, line=item,
                         warehouse=revert_wh if revert_wh is not None else order.warehouse,
                         location=order.location,
                     )
@@ -4087,7 +4082,7 @@ def register_in_order_routes(
                             item.material, item.quantity or 0,
                             transaction_type='in',
                             reference_type='in_order',
-                            reference_id=order.id,
+                            reference_id=order.id, line=item,
                             warehouse=order.warehouse,
                             location=order.location,
                         )
@@ -4279,7 +4274,7 @@ def register_in_order_routes(
                                 item.material, -(item.quantity or 0),
                                 transaction_type='revert_in',
                                 reference_type='in_order',
-                                reference_id=order.id,
+                                reference_id=order.id, line=item,
                                 warehouse=revert_wh if revert_wh is not None else order.warehouse,
                                 location=order.location,
                             )

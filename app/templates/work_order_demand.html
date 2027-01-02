@@ -1,0 +1,143 @@
+{% extends 'base.html' %}
+{% from '_list_macros.html' import list_columns_toolbar %}
+{% set uses_date_picker = true %}
+{% block title %}跨工单缺料分析{% endblock %}
+{% block content %}
+<div id="workDemand" class="container-fluid py-3">
+<style>
+  #workDemand .demand-form {display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.65rem;align-items:end}
+  #workDemand summary {cursor:pointer;font-weight:600}
+  #workDemand th, #workDemand td {white-space:nowrap;vertical-align:middle}
+  #workDemand .explain {min-width:13rem;max-width:24rem;white-space:normal;overflow-wrap:anywhere}
+  #workDemand .measure {font-variant-numeric:tabular-nums;text-align:right}
+  @media print {
+    @page {size:A3 landscape;margin:8mm}
+    #workDemand {width:100%;padding:0!important;font-size:8pt}
+    #workDemand .table-responsive {overflow:visible}
+    #workDemand table {width:100%;font-size:8pt}
+    #workDemand th, #workDemand td, #workDemand .explain {min-width:0;white-space:normal;overflow-wrap:anywhere;padding:3px}
+    #workDemand tr {break-inside:avoid}
+    #workDemand a {color:inherit;text-decoration:none}
+  }
+</style>
+<header class="d-flex gap-2 flex-wrap justify-content-between align-items-center mb-2">
+  <h2 class="h4 mb-0">跨工单缺料分析</h2>
+  {% if printing %}<button type="button" onclick="window.print()" class="btn btn-primary d-print-none">打印</button>
+  {% else %}<a href="{{ url_for('mrp_workbench') }}" class="d-print-none">返回物料需求计划</a>{% endif %}
+</header>
+<p class="small text-muted">只读试算，不锁库存。专属供应只给原工单，再按需料日、交期、合同号、工单和来源行依次分本仓现货和按期供应。缺需料日排最后，需核实到仓日。</p>
+{% if not printing %}
+<form id="demandForm" method="get" action="{{ url_for('mrp_work_demand') }}" class="mb-3 d-print-none"
+      oninput="const result=document.getElementById('demandResult'); if(result) result.hidden=true">
+  <div class="demand-form">
+    <label>发料仓<select name="warehouse_id" required aria-label="发料仓" class="form-select form-select-sm">
+      <option value="">请选择仓库</option>
+      <option value="all" {% if wh == 'all' %}selected{% endif %}>全部仓库（逐仓计算）</option>
+      {% for store in stores %}
+      <option value="{{ store.id }}" {% if wh == store.id|string %}selected{% endif %}>{{ store.name }}</option>
+      {% endfor %}
+    </select></label>
+    {% if 'contract_no' in columns %}
+    <label>合同号<input name="contract" class="form-control form-control-sm" value="{{ filters.contract }}"></label>
+    {% endif %}
+    <label>工单号<input name="work_order" class="form-control form-control-sm" value="{{ filters.work_order }}"></label>
+    <label>物料编码或名称<input name="material" class="form-control form-control-sm" value="{{ filters.material }}"></label>
+    <label>需料日起<input type="date" name="date_from" class="form-control form-control-sm" value="{{ filters.date_from }}"></label>
+    <label>需料日止<input type="date" name="date_to" class="form-control form-control-sm" value="{{ filters.date_to }}"></label>
+    <label>缺料状态<select name="state" class="form-select form-select-sm">
+      {% for key, name in states.items() %}<option value="{{ key }}" {% if filters.state == key %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select></label>
+    <label>显示顺序<select name="sort" class="form-select form-select-sm">
+      <option value="">分配顺序</option>
+      <option value="shortage" {% if filters.sort %}selected{% endif %}>按期缺口从大到小</option>
+    </select></label>
+    <input name="page_size" type="hidden" value="{{ query.page_size }}">
+    <button type="submit" class="btn btn-primary btn-sm">试算</button>
+  </div>
+  {% if options %}
+  <details class="mt-2 small"><summary>确认在制、委外到仓日（仅本次试算）</summary>
+    <p class="my-1">确认整单余量可按时到仓后填写。留空、已过期或迟到均不抵扣。</p>
+    <div class="demand-form">
+      {% for key, label in options.items() %}
+      <label>{{ label }}<input type="date" name="{{ key }}" value="{{ dates.get(key, '') }}" class="form-control form-control-sm"></label>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</form>
+{% endif %}
+{% if report %}
+<section id="demandResult">
+  <div class="d-flex gap-3 align-items-center flex-wrap mb-2">
+    <strong>{{ '全部仓库' if wh == 'all' else (stores|selectattr('id', 'equalto', wh|int)|first).name }} · {{ report.total }} 行</strong>
+    <span>最早缺料日 <strong class="text-danger">{{ report.earliest_shortage or '—' }}</strong></span>
+    {% for group in report.by_unit %}
+    <span>
+    {% for key in ('physical_shortage', 'shortage', 'requestable') %}
+      <span>{{ amounts[key] }} <strong>{{ group[key]|quantity }} {{ group.unit }}</strong></span>
+    {% endfor %}
+    </span>
+    {% endfor %}
+    {% if not printing %}
+    <a href="{{ url_for('mrp_work_demand', format='print', **query) }}" class="btn btn-outline-secondary btn-sm ms-auto" target="_blank" rel="noopener">打印全部</a>
+    <a href="{{ url_for('mrp_work_demand', format='xlsx', **query) }}" class="btn btn-outline-success btn-sm">导出 Excel</a>
+    {% endif %}
+  </div>
+  {% if not printing %}{{ list_columns_toolbar('demandRows') }}{% endif %}
+  <div class="table-responsive">
+    <table id="demandRows" class="table table-sm table-hover align-middle" {% if not printing %}data-wms-column-context="list"{% endif %}>
+      <thead><tr>
+        {% for key, name in columns.items() %}
+        <th data-column-key="{{ key }}" {% if key in ('work_order_no', 'code', 'shortage') %}data-field-settings-required="true"{% endif %}>{{ name }}</th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for row in report.rows %}
+        <tr>
+          {% for key in columns %}
+          <td data-column-key="{{ key }}" class="{{ 'measure' if key in amounts else 'explain' if key == 'reason' else '' }} {{ 'text-danger fw-semibold' if key == 'shortage' and row.shortage else '' }}">
+            {% if key == 'work_order_no' and row.work_order_id %}
+            <a href="{{ url_for('work_order_detail', id=row.work_order_id) }}" target="_blank" rel="noopener">{{ row.work_order_no }}</a>
+            {% elif key in amounts %}{{ row[key]|quantity }}
+            {% elif key == 'required_date' and not row[key] %}待核
+            {% else %}{{ row[key] or '—' }}{% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if not report.rows %}<p class="text-muted">当前条件下没有待分析的用料。</p>{% endif %}
+  </div>
+  {% if not printing and report.total_pages > 1 %}
+  <nav aria-label="用料明细翻页" class="d-flex gap-3 mb-2">
+    {% if report.page > 1 %}<a href="{{ url_for('mrp_work_demand', page=report.page-1, **query) }}">上一页</a>{% endif %}
+    <span>第 {{ report.page }} / {{ report.total_pages }} 页</span>
+    {% if report.page < report.total_pages %}<a href="{{ url_for('mrp_work_demand', page=report.page+1, **query) }}">下一页</a>{% endif %}
+  </nav>
+  {% endif %}
+  <details id="demandSupply" class="mb-3" {% if printing %}open{% endif %}>
+    <summary>展开现货与供应分配依据</summary>
+    <p class="small mt-2">按物料列出完整竞争范围，含筛选外的占用。未转请购和已安排份额只用于防重。其他仓、迟到和未确认供应不抵按期缺口。</p>
+    {% for title, headers, entries in [('分仓现货', stock_columns, report.stocks), ('供应分配', supply_columns, report.supplies)] %}
+    <h3 class="h6">{{ title }}</h3>
+    <div class="table-responsive"><table class="table table-sm">
+      <thead><tr>{% for label in headers.values() %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for entry in entries %}
+        <tr>{% for key in headers %}
+          <td {% if key == 'usage' %}class="explain"{% endif %}>
+            {% if key == 'number' and entry.get('url') %}<a href="{{ entry.url }}" target="_blank" rel="noopener">{{ entry.number }}</a>
+            {% elif key in ('quantity','allocated','available','committed','on_hand','held') %}{{ entry[key]|quantity }}
+            {% else %}{{ entry[key] or '—' }}{% endif %}
+          </td>
+        {% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% endfor %}
+  </details>
+</section>
+{% endif %}
+</div>
+{% endblock %}

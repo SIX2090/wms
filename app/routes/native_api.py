@@ -1282,7 +1282,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 # BUG-2026-09-18-013：Android 扫码无逐行合同输入，明细继承单据表头合同号，
                 # 否则同一合同下的扫码入库明细全部丢失合同归属。
                 _c_id, _c_no, _p_name = resolve_item_contract(order)
-                db.session.add(InOrderItem(
+                db.session.add(stock_line := InOrderItem(
                     in_order_id=order.id,
                     material_id=material.id,
                     quantity=quantity,
@@ -1297,7 +1297,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 # 与 apply_stock_delta 内部 `if location_management_enabled():` 同判。
                 ok, msg = apply_stock_delta(
                     material, quantity, transaction_type='in',
-                    reference_type='in_order', reference_id=order.id,
+                    reference_type='in_order', reference_id=order.id, line=stock_line,
                     remark=f'Android入库 {order.order_no}',
                     warehouse=order.warehouse, location=document_location, operator_id=user.id)
                 if not ok:
@@ -1554,7 +1554,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                     price = round_to_2_decimals(parsed_price)
                 amount = round_money_product(quantity, price)
                 total_amount += amount
-                db.session.add(OutOrderItem(
+                db.session.add(stock_line := OutOrderItem(
                     out_order_id=order.id,
                     material_id=material.id,
                     quantity=quantity,
@@ -1572,7 +1572,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 location = (line.get('location_code') or line.get('location') or '').strip()
                 ok, msg = apply_stock_delta(
                     material, -quantity, transaction_type='out',
-                    reference_type='out_order', reference_id=order.id,
+                    reference_type='out_order', reference_id=order.id, line=stock_line,
                     remark=f'Android出库 {order.order_no}',
                     warehouse=order.warehouse, location=location, operator_id=user.id)
                 if not ok:
@@ -3495,7 +3495,8 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
         out_order_labels = _ledger_out_order_labels(page_rows)
         from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
-        documents, contract_terms = ledger_contract_terms(page_rows)
+        evidence = {}
+        documents, _ = ledger_contract_terms(page_rows, evidence=evidence)
         in_unit_totals, in_unit_totals_text, in_mixed_units = format_mobile_unit_totals(in_unit_map)
         out_unit_totals, out_unit_totals_text, out_mixed_units = format_mobile_unit_totals(out_unit_map)
         mixed_units = bool(
@@ -3511,7 +3512,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 t, documents, out_order_labels, TRANSACTION_TYPE_LABELS.get(
                     t.transaction_type,
                     REFERENCE_TYPE_LABELS.get(t.reference_type, t.transaction_type or '库存流水'),
-                )
+                ), evidence[t.id].pop('trace_business_type', None)
             )
             txn_type_str = t.transaction_type or ''
             if txn_type_str.startswith('revert_'):
@@ -3524,7 +3525,6 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             ref_cfg = REPORT_REFERENCE_LINKS.get(t.reference_type or '')
             doc = documents.get((t.reference_type, t.reference_id)) if ref_cfg else None
             reference_no = str(getattr(doc, ref_cfg['number'], '') or '') if (doc and ref_cfg) else ''
-            contract_no, project_name = contract_terms.get(t.id, ('', ''))
             items.append({
                 'id': t.id,
                 'business_date': txn_date.isoformat(),
@@ -3539,10 +3539,8 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 'transaction_type_label': base_label,
                 'reference_type': t.reference_type or '',
                 'reference_id': t.reference_id,
-                'reference_no': reference_no,
-                'contract_no': contract_no,
-                'project_name': project_name,
-                'quantity': round_to_2_decimals(q),
+                'reference_no': reference_no, **evidence[t.id],
+                'quantity': round(q, 4),
                 'direction': 'in' if incoming != 0 else ('out' if outgoing != 0 else 'zero'),
                 'operator': t.operator.username if t.operator else '',
                 'location': _report_bin_location(t.location, warehouse, locations_enabled),
@@ -3561,8 +3559,8 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
             'direction': direction,
             'summary': {
                 'total_count': total,
-                'total_in_quantity': round_to_2_decimals(float(total_in)),
-                'total_out_quantity': round_to_2_decimals(float(total_out)),
+                'total_in_quantity': round(float(total_in), 4),
+                'total_out_quantity': round(float(total_out), 4),
                 'in_unit_totals': in_unit_totals,
                 'in_unit_totals_text': in_unit_totals_text,
                 'out_unit_totals': out_unit_totals,
@@ -3691,6 +3689,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
 
         from core.settings import location_management_enabled
         locations_enabled = location_management_enabled()
+        from services.ledger_trace import _mobile_trace
         items = []
         for row in page_rows:
             # AND-DEF-04 / 2026-12-03 业务决定：保留原业务方向有符号流水（如入库更正 -2 归属 in_quantity=-2、out_quantity=0），
@@ -3704,7 +3703,7 @@ def register_native_api_routes(app, *, bindings: NativeApiBindings):
                 'date': row.get('date') or '',
                 'reference_type': row.get('reference_type') or '',
                 'reference_no': row.get('reference_no') or '',
-                'is_opening': is_opening,
+                'is_opening': is_opening, **_mobile_trace(row),
                 'opening_quantity': round(opening_qty, 4),
                 'in_quantity': round(in_qty, 4),
                 'out_quantity': round(out_qty, 4),

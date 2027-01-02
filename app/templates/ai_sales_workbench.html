@@ -92,7 +92,7 @@ async function loadWorkbench() {
                 <div class="card h-100 border-success">
                     <div class="card-body p-2 text-center">
                         <div class="text-muted small">待跟进客户</div>
-                        <div class="h4 mb-0 text-success">${(wb.customer_followup_list || []).length}</div>
+                        <div class="h4 mb-0 text-success">${escapeHtml(wb.sections.find(s => s.key === 'customer_followup_list')?.count ?? '-')}</div>
                     </div>
                 </div>
             </div>

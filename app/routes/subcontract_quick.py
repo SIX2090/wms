@@ -181,7 +181,7 @@ def register_subcontract_quick_routes(app, *,
                 material, -quantity,
                 transaction_type='subcontract_issue',
                 reference_type='subcontract_issue',
-                reference_id=issue.id,
+                reference_id=issue.id, line=issue_item,
                 warehouse=issue.warehouse,
                 location=issue.location or issue.warehouse,
             )
@@ -317,7 +317,7 @@ def register_subcontract_quick_routes(app, *,
         ok, msg = apply_stock_delta(material, quantity,
                                     transaction_type='subcontract_receive',
                                     reference_type='subcontract_receive',
-                                    reference_id=receive.id,
+                                    reference_id=receive.id, line=receive_item,
                                     warehouse=receive.warehouse,
                                     location=location)
         if not ok:

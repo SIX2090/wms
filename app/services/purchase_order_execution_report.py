@@ -14,7 +14,7 @@ from models import (
     Supplier,
     Unit,
 )
-from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
+from services.purchase_fulfillment import _purchase_commitment_posted, _purchase_expected_date_sql, purchase_delivery_split
 from services.ledger_references import _report_detail_url
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery,
@@ -459,8 +459,6 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
             'amount': sum(_safe_float(a) for _, _, _, a in unit_rows),
         }, unit_totals)
     today_value = date.today()
-    promise = PurchaseOrderItem.confirmed_receipt_date
-    original = PurchaseOrder.expected_date
     promises = _purchase_commitment_posted()
     drafts = _purchase_pending_draft_receipts_subquery(filters=filters)
     report_wh = None if filters.get('all_warehouses') else filters.get('warehouse_id')
@@ -468,15 +466,7 @@ def _sql_paged_purchase_execution_report(filters, *, row_limit=None):
     base = base.outerjoin(drafts, drafts.c.item_id == PurchaseOrderItem.id)
     draft_quantity = func.coalesce(drafts.c.draft_quantity, 0)
     posted = func.coalesce(promises.c.posted, 0)
-    if report_wh:
-        promise = case((PurchaseOrderItem.confirmed_warehouse_id == report_wh, promise), else_=None)
-    used = func.max(0, posted - func.coalesce(PurchaseOrderItem.confirmed_receipt_base_qty, 0))
-    confirmed = func.max(0, func.coalesce(PurchaseOrderItem.confirmed_receipt_quantity, 0) - used)
-    expected_date = case(
-        (db.or_(promise.is_(None), confirmed <= STOCK_COMPARE_EPSILON), original),
-        (db.and_(confirmed < remaining_quantity - STOCK_COMPARE_EPSILON, original < promise), original),
-        else_=promise,
-    )
+    expected_date = _purchase_expected_date_sql(remaining_quantity, posted, report_wh)
     overdue_days_expr = case(
         (db.and_(
             expected_date.isnot(None),

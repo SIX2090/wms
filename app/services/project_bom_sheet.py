@@ -42,6 +42,7 @@ class SheetCursor(BaseModel):
 class SheetInput(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     revision_id: PositiveInt | None
+    impact_token: str | None = Field(default=None, max_length=64)
     cursor: SheetCursor | None = None
     token: str = Field(max_length=40)
     scope: Literal['', '工程', '分柜']
@@ -59,9 +60,9 @@ def _amount(text, whole, idx):
     raise ValueError(f'第 {idx} 行请核对数量和单位，整件用整数，其他最多两位小数')
 
 
-def calculate_sheet_totals(sheet, current):
+def calculate_sheet_totals(sheet, current, *, preview=False):
     """Group source lines, keeping included losses separate from extra reserves."""
-    if not sheet.rows or not sheet.note.strip():
+    if not sheet.rows or (not preview and not sheet.note.strip()):
         raise ValueError('请填写明细和变更说明')
     counts = Counter(line.code for line in sheet.rows)
     groups, units, totals = {}, {}, defaultdict(Decimal)

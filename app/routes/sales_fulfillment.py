@@ -1,9 +1,9 @@
 """Sales order amendment, warehouse availability and contract execution routes."""
-from services.sales_report_analytics import sales_quantity
+from services.sales_report_analytics import sales_quantity, sales_quantity_step
 import json
 from io import BytesIO
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 
 from flask import jsonify, render_template, request, send_file, url_for
 from flask_login import login_required
@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from db import db
 from models import Customer, Material, OperationAudit, SalesOrder, SalesOrderItem
+from services.device_quantities import requires_whole_quantity
 from services.document_stock_audit import stage_order_audit
 from services.sales_fulfillment import amend_confirmed_sale, contract_fulfillment_rows, sales_warehouse_availability
 from services.warehouse_identity import warehouse_id_or_legacy_text
@@ -172,7 +173,9 @@ def register_sales_fulfillment_routes(app):
             return jsonify(status='error', msg='请指定有效的销售订单'), 400
         orders = (SalesOrder.query.filter(SalesOrder.id.in_(ids), SalesOrder.status == 'confirmed',
                                           SalesOrder.shipment_status.notin_(('closed', 'shipped')))
-                  .options(selectinload(SalesOrder.items)).all())
+                  .options(selectinload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.unit),
+                           selectinload(SalesOrder.items).joinedload(SalesOrderItem.material).joinedload(Material.category))
+                  .all())
         if not orders:
             return jsonify(status='success', items={})
 
@@ -193,11 +196,13 @@ def register_sales_fulfillment_routes(app):
                     mat_set.add(row.material_id)
 
         warehouse_cache = {}
+        line_dispatch = {}
         result = {}
         for order, warehouse in resolved_orders:
             if warehouse.id not in warehouse_cache:
                 wh_mats = materials_by_wh.get(warehouse.id) or set()
-                stock, dispatch, _ = sales_dispatch_snapshot(warehouse, material_ids=wh_mats)
+                stock, dispatch, _ = sales_dispatch_snapshot(warehouse, material_ids=wh_mats,
+                                                            line_dispatch=line_dispatch)
                 warehouse_cache[warehouse.id] = [stock, dispatch, None]
             entry = warehouse_cache[warehouse.id]
             stock, dispatch, committed = entry
@@ -213,8 +218,14 @@ def register_sales_fulfillment_routes(app):
             for item in order.items:
                 row = numbers[item.material_id]
                 remaining = sales_quantity(item.quantity - (item.shipped_quantity or 0))
+                assigned, _ = line_dispatch.get(item.id, (0, 0))
+                limit = 0 if draft else max(0, min(assigned, row['available'], remaining))
+                step = (Decimal('1') if requires_whole_quantity(item.material)
+                        else sales_quantity_step(item.quantity, item.shipped_quantity))
+                # 其他行可能占用历史小数尾量，建议数不能向上舍入超过实际余量。
+                pushable = Decimal(str(limit)).quantize(step, rounding=ROUND_DOWN)
                 result[item.id] = {**row, 'open_draft': draft.order_no if draft else '', 'remaining': remaining,
-                                   'pushable': 0 if draft else max(0, min(row['available'], remaining))}
+                                   'pushable': float(pushable), 'quantity_step': float(step)}
         return jsonify(status='success', items=result)
 
     @app.route('/sales/contracts/fulfillment')

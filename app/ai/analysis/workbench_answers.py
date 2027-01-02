@@ -23,7 +23,7 @@ from flask import current_app, url_for
 from flask_login import current_user
 from models import Material, PurchaseOrder, PurchaseRequest
 from services.purchase_monitor import (
-    build_purchase_order_todo_summary, purchase_order_overdue_filter, purchase_order_status_label,
+    build_purchase_order_todo_summary, purchase_due_orders, purchase_order_status_label,
 )
 from services.stock_predicates import _material_low_stock_filter
 from sqlalchemy.orm import joinedload
@@ -84,23 +84,10 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
 
     summary = build_purchase_order_todo_summary()
     today_value = date.today()
-    overdue_orders = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(purchase_order_overdue_filter(today_value))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(6)
-        .all()
-    )
-    due_soon = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(PurchaseOrder.status.in_(('pending', 'partial')))
-        .filter(PurchaseOrder.expected_date.isnot(None))
-        .filter(PurchaseOrder.expected_date >= today_value)
-        .filter(PurchaseOrder.expected_date <= today_value + timedelta(days=3))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(6)
-        .all()
-    )
+    overdue_orders = (purchase_due_orders(end=today_value - timedelta(days=1))
+                      .options(joinedload(PurchaseOrder.supplier)).limit(6).all())
+    due_soon = (purchase_due_orders(start=today_value, end=today_value + timedelta(days=3))
+                .options(joinedload(PurchaseOrder.supplier)).limit(6).all())
     pending_requests = (
         PurchaseRequest.query
         .filter(PurchaseRequest.status.in_(('pending', 'approved')))
@@ -111,18 +98,18 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
 
     cards = []
     include_prices = _ai_report_prices_visible()
-    for order in overdue_orders:
-        days = (today_value - order.expected_date).days if order.expected_date else 0
+    for order, due in overdue_orders:
+        days = (today_value - due).days
         cards.append({
             'title': f'逾期采购 {order.order_no}',
             'meta': f'逾期 {days} 天；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}'
                     + (f'；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}。' if include_prices else '。'),
             'url': url_for('purchase_order_detail', id=order.id),
         })
-    for order in due_soon:
+    for order, due in due_soon:
         cards.append({
             'title': f'即将到货 {order.order_no}',
-            'meta': f'预计 {order.expected_date}；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}。',
+            'meta': f'预计 {due}；供应商 {order.supplier.name if order.supplier else "-"}；状态 {purchase_order_status_label(order.status)}。',
             'url': url_for('purchase_order_detail', id=order.id),
         })
     for request_order in pending_requests:
@@ -132,7 +119,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
             'url': url_for('purchase_request_detail', id=request_order.id),
         })
     replenishment_cards = _ai_purchase_replenishment_cards(limit=6)
-    price_risk_cards = _ai_purchase_price_risk_cards(limit=20) if include_prices else []
+    price_risk_cards = _ai_purchase_price_risk_cards(limit=None) if include_prices else []
     cards.extend(replenishment_cards)
     cards.extend(price_risk_cards[:5])
 
@@ -147,7 +134,7 @@ def _ai_purchase_workbench_response(message, context=None, force=False):
         f'- 低库存补货：{low_count} 项，优先转采购申请或采购订单。',
     ]
     if include_prices:
-        lines.append(f'- 采购价异常：{price_risk_count} 项，建议复核供应商报价和历史价。')
+        lines.append(f'- 采购价异常：{price_risk_count} 项（最近 80 张有效采购单），建议复核供应商报价和历史价。')
     lines.extend([
         '',
         '建议顺序：1. 逾期采购催交；2. 低库存补货；3. 待处理请购转单；4. 送货单到货识别入库' + ('；5. 价格异常复核。' if include_prices else '。')
@@ -239,10 +226,11 @@ def _ai_sales_workbench_response(message, context=None, force=False):
         if len(cards) >= 20:
             break
 
+    customer_count = next(row['count'] for row in wb['sections'] if row['key'] == 'customer_followup_list')
     lines = [
         f'销售履约跟进工作台快照（生成于 {wb.get("generated_at", "-")}）：',
         f'- 需关注总数：{wb.get("total_attention_count", 0)}',
-        f'- 待跟进客户数：{len(wb.get("customer_followup_list", []))}',
+        f'- 待跟进客户数：{customer_count}',
         f'- 只读校验：{"通过" if ro_valid else "异常"}；指标口径校验：{"通过" if scope_valid else "异常"}',
         '',
         '工作台只读：催发货话术需人工确认后发送，不自动生成出库草稿或修改订单状态。',

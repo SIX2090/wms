@@ -25,7 +25,7 @@ from services.warehouse_identity import warehouse_id_or_legacy_text
 from services.reconciliation_reports import sales_statement_currency
 
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 
 from flask import flash, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import login_required
@@ -186,25 +186,23 @@ def _sales_shortage_rows(order, cache):
     warehouse, _ = validate_sales_warehouse(order.warehouse, order.warehouse_id)
     key = ('dispatch', warehouse.id)
     if key not in cache:
-        cache[key] = sales_dispatch_snapshot(warehouse, stock=stock)
-    _, dispatch, ahead = cache[key]
-    earlier_lines = defaultdict(float)
+        cache[key] = {}
+        sales_dispatch_snapshot(warehouse, stock=stock, line_dispatch=cache[key])
+    line_dispatch = cache[key]
     rows = []
     for item in sorted(order.items, key=lambda line: (line.delivery_date or order.delivery_date or date.max, line.id)):
         remaining = sales_quantity((item.quantity or 0) - (item.shipped_quantity or 0))
         if remaining <= 0:
             continue
         material_id = item.material_id
-        order_material = order.id, material_id
-        available = max(0, sales_quantity(dispatch.get(order_material, 0) - earlier_lines[material_id]))
-        earlier_lines[material_id] += remaining
+        available, cumulative = line_dispatch.get(item.id, (0, remaining))
         if remaining > available:
             physical = sales_quantity(stock.get(material_id, 0))
             rows.append({
                 'order': order, 'item': item, 'remaining': remaining, 'stock': physical,
                 'available': available,
                 'is_cumulative_shortage': physical >= remaining,
-                'cumulative_demand': sales_quantity(ahead.get(order_material, 0) + earlier_lines[material_id]),
+                'cumulative_demand': cumulative,
                 'shortage_qty': sales_quantity(remaining - available),
             })
     return rows

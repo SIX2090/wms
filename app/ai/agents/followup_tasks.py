@@ -9,10 +9,10 @@ from datetime import date, timedelta
 from db import db
 from flask import url_for
 from models import (
-    AdjustmentOrder, InOrder, InventoryCheck, Material, OutOrder, PurchaseOrder, PurchaseRequest,
+    AdjustmentOrder, InOrder, InventoryCheck, Material, OutOrder, PurchaseRequest,
     SalesOrder, TransferOrder,
 )
-from services.purchase_monitor import build_purchase_order_todo_summary
+from services.purchase_monitor import build_purchase_order_todo_summary, purchase_due_orders
 from services.stock_predicates import _material_low_stock_filter
 from utils import normalize_stock_quantity
 
@@ -108,12 +108,7 @@ def _ai_run_purchase_followup_agent():
         )
 
         today_value = date.today()
-        due_soon_count = PurchaseOrder.query.filter(
-            PurchaseOrder.status.in_(('pending', 'partial')),
-            PurchaseOrder.expected_date.isnot(None),
-            PurchaseOrder.expected_date >= today_value,
-            PurchaseOrder.expected_date <= today_value + timedelta(days=3),
-        ).count()
+        due_soon_count = purchase_due_orders(start=today_value, end=today_value + timedelta(days=3)).count()
         _ai_add_agent_step(
             task,
             2,

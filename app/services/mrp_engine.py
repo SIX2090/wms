@@ -226,6 +226,10 @@ def run_mrp_calculation(
             'qty': _round(qty, 4),
             'required_date': req_date.isoformat() if req_date is not None else None,
         }
+        if dem.get('assigned_qty'):
+            src_entry['assigned_qty'] = min(qty, dem['assigned_qty'])
+        if dem.get('work_root'):
+            src_entry['work_root'] = dem['work_root']
         _add_gross(
             mid,
             qty,
@@ -256,6 +260,7 @@ def run_mrp_calculation(
 
             dated_demands = [
                 {'id': index, 'material_id': mid, 'quantity': source['qty'],
+                 'work_order_id': source.get('source_id') if source.get('source_type') == 'work_order' else None,
                  'required_date': date.fromisoformat(source['required_date']) if source['required_date'] else None}
                 for index, source in enumerate(b['sources'])
             ]
@@ -306,7 +311,14 @@ def run_mrp_calculation(
             bom_ids = {source['bom_id'] for source in b['sources'] if source['bom_id'] is not None}
             resolved_bom_id = next(iter(bom_ids)) if len(bom_ids) == 1 else None
             supply_type = infer_material_supply_type(prof.get('supply_type'), bool(bom_ids))
-            suggested_qty = net_req
+            assigned_shortage = 0
+            for source in b['sources']:
+                if source.get('assigned_qty'):
+                    arrived = sum(plan['quantity'] for plan in source.get('arrivals', ()) if plan.get('target_work_id'))
+                    outstanding = max(0.0, _round(source['assigned_qty'] - arrived, 4))
+                    source['assigned_shortage'] = min(outstanding, source['net_qty'])
+                    assigned_shortage += source['assigned_shortage']
+            suggested_qty = _round(max(0.0, net_req - assigned_shortage), 4)
 
             req_date = b['earliest_date']
             lead_days = max(0, int(_num(prof.get('lead_time_days', 0))))
@@ -316,6 +328,8 @@ def run_mrp_calculation(
             )
 
             remark_parts = []
+            if assigned_shortage:
+                remark_parts.append(f'缺口中 {assigned_shortage:g} 已由子工单承接，不重复下推')
             if on_hand_raw < -_QTY_EPS:
                 remark_parts.append(f'含负库存缺口({abs(on_hand_raw):g})')
             if is_urgent:

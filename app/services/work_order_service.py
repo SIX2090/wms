@@ -135,7 +135,8 @@ def can_transition_work_order(
     return False, status, f'不支持的工单操作: {action}'
 
 
-def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, max_depth=8, retain_factor=False):
+def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, max_depth=8, retain_factor=False,
+                                       freeze=False, available=None):
     """按多级 BOM 展开并计算工单计划用料快照（支持损耗率、环路检测与最大深度拦截）。"""
     plan_qty = Decimal(str(_num(planned_quantity)))
     if plan_qty <= 0 or not bom_id or bom_id not in (bom_nodes or {}):
@@ -156,7 +157,10 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
     cycle_detected = False
     max_depth_reached = False
 
-    def _walk(curr_bom_id, per_set_multiplier, depth, stack):
+    remaining = {mid: Decimal(str(qty)) for mid, qty in (available or {}).items()}
+    branches = []
+
+    def _walk(curr_bom_id, per_set_multiplier, depth, stack, rows):
         nonlocal cycle_detected, max_depth_reached
         node = bom_nodes.get(curr_bom_id)
         if not node:
@@ -187,11 +191,26 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
                 max_depth_reached = True
                 has_sub = False
 
-            if has_sub:
-                _walk(child_id, need_per_unit, depth + 1, stack | {child_id})
-                continue
-
             mid = raw_item.get('material_id')
+            if freeze:
+                item = dict(bom_item_id=raw_item.get('bom_item_id'), material_id=mid, unit_id=raw_item.get('unit_id'),
+                            scrap_rate=scrap, quantity=str(need_per_unit * plan_qty))
+                rows.append(item)
+            if has_sub:
+                required = need_per_unit * plan_qty
+                stock = min(required, max(Decimal(0), remaining.get(mid, Decimal(0))))
+                remaining[mid] = remaining.get(mid, Decimal(0)) - stock
+                children = []
+                if freeze:
+                    item.update(child_bom_id=child_id, child_bom_no=bom_nodes[child_id]['bom_no'],
+                                material_code=mat_code, material_name=raw_item.get('material_name'),
+                                stock=str(stock), children=children)
+                if stock < required:
+                    _walk(child_id, (required - stock) / plan_qty if stock else need_per_unit,
+                          depth + 1, stack | {child_id}, children)
+                if not stock:
+                    continue
+                need_per_unit = stock / plan_qty
             key = mid if mid is not None else f'code:{mat_code}'
             entry = items.get(key)
             if entry is None:
@@ -212,7 +231,7 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
                 if scrap > entry['scrap_rate']:
                     entry['scrap_rate'] = scrap
 
-    _walk(bom_id, Decimal(1), 1, {bom_id})
+    _walk(bom_id, Decimal(1), 1, {bom_id}, branches)
 
     lines = []
     for row in items.values():
@@ -227,6 +246,7 @@ def build_work_order_material_snapshot(bom_id, bom_nodes, planned_quantity, *, m
         })
     return {
         'lines': [] if ambiguous else lines,
+        'branches': branches,
         'ambiguous_codes': sorted(ambiguous),
         'cycle_detected': cycle_detected,
         'max_depth_reached': max_depth_reached,

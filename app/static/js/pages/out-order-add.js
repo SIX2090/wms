@@ -730,7 +730,7 @@ function submitForm(saveAndNew = false, completeAfterSave = false, confirmedDupl
         }
 
         submittedRows.push(row);
-        items.push({ code, quantity: qty, ...WMS.originalQuantity?.(row.querySelector('.material-qty')),
+        items.push({ code, quantity: qty, ...WMS.packInput?.(row), ...WMS.originalQuantity?.(row.querySelector('.material-qty')),
             ...(salesQuantityOnly ? {out_order_item_id: Number(row.dataset.outOrderItemId) || null} : {price: price || 0, line_id: Number(row.dataset.outOrderItemId) || null}),
             ...(isSaleOrder && row.dataset.salesSourceId ? {source_sales_order_item_id: row.dataset.salesSourceId} : {}), contract_no: (row.querySelector('.line-contract-no')?.value || '').trim(), project_name: (row.querySelector('.line-project-name')?.value || '').trim(), remark: (row.querySelector('.material-remark')?.value || '').trim(), ...(isPurchaseReturn && row.querySelector('.line-source-in-item-id')?.value ? { source_in_order_item_id: row.querySelector('.line-source-in-item-id').value } : {}) });
     }

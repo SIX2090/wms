@@ -50,6 +50,7 @@ from models import (
     Warehouse,
 )
 from services.query_batches import iter_id_batches
+from services.stock_trace import _stage_movement
 from services.warehouse_identity import (
     WarehouseIdentityError,
     _keyed_warehouse_deduction,
@@ -598,7 +599,7 @@ def get_committed_quantities(warehouse_id, exclude_sales_order_id=None):
     return committed
 
 
-def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False):
+def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False, line=None):
     """原子扣减库存：用条件 UPDATE 保证并发安全。
     返回 (是否成功, 错误信息, material 对象)。
     仅容忍 STOCK_COMPARE_EPSILON 内的浮点尾差；条件 UPDATE 仍原子校验，并发冲突下 rowcount==0，
@@ -655,7 +656,7 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
     db.session.expire(mat, ['stock'])
 
     if transaction_type:
-        db.session.add(StockTransaction(
+        _stage_movement(StockTransaction(
             material_id=material_id, transaction_type=transaction_type, quantity=-qty,
             location=location or _stock_location_from_warehouse(warehouse),
             # 统一落仓库外键，历史行由 backfill_stock_txn_warehouse_id() 幂等回填。
@@ -663,11 +664,11 @@ def deduct_stock_atomic(material_id, quantity, transaction_type=None, reference_
             reference_type=reference_type or '', reference_id=reference_id or 0,
             operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
             remark=remark or ''
-        ))
+        ), line)
     return True, '', mat
 
 
-def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False):
+def add_stock(material, quantity, transaction_type=None, reference_type=None, reference_id=None, remark=None, warehouse=None, *, operator_id=None, location=None, _sales_source=False, line=None):
     """增加库存，返回(是否成功, 错误信息)。
 
     BUG-2026-08-16-006：新增 warehouse 参数，写流水时把仓库名写入
@@ -692,7 +693,7 @@ def add_stock(material, quantity, transaction_type=None, reference_type=None, re
         return False, '物料不存在'
     db.session.expire(material, ['stock'])
     if transaction_type:
-        transaction = StockTransaction(
+        _stage_movement(StockTransaction(
             material_id=material.id,
             transaction_type=transaction_type,
             quantity=qty,
@@ -703,8 +704,7 @@ def add_stock(material, quantity, transaction_type=None, reference_type=None, re
             reference_id=reference_id or 0,
             operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
             remark=remark or ''
-        )
-        db.session.add(transaction)
+        ), line)
     return True, ''
 
 
@@ -906,12 +906,12 @@ def deduct_location_inventory_atomic(material_id, location, quantity, material_c
 
 
 def add_stock_transaction(material, quantity, transaction_type, reference_type=None, reference_id=None,
-                          location=None, remark=None, warehouse=None, *, operator_id=None):
+                          location=None, remark=None, warehouse=None, *, operator_id=None, line=None):
     """Record a stock movement without changing total material stock."""
     if not material or not transaction_type:
         return
 
-    db.session.add(StockTransaction(
+    _stage_movement(StockTransaction(
         material_id=material.id,
         transaction_type=transaction_type,
         quantity=quantity,
@@ -923,7 +923,7 @@ def add_stock_transaction(material, quantity, transaction_type, reference_type=N
         reference_id=reference_id or 0,
         operator_id=operator_id if operator_id is not None else (current_user.id if getattr(current_user, 'is_authenticated', False) else None),
         remark=remark or ''
-    ))
+    ), line)
 
 
 def _opening_stock_line_transaction_ids(line):

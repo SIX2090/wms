@@ -18,7 +18,7 @@ from models.documents import (
     SubcontractProgress, SubcontractReceive, SubcontractReceiveItem, TransferOrder,
     TransferOrderItem,
 )
-from models.inventory import LocationInventory, StockTransaction
+from models.inventory import LocationInventory, StockTransaction, StockTransactionTrace
 from models.master_data import (
     Contract, Customer, Department, Employee, Material, MaterialCategory, Supplier, Unit,
     Warehouse,
@@ -72,6 +72,7 @@ INIT_BUSINESS_ITEM_TABLES = [
 INIT_INVENTORY_TABLES = [
     ('期初库存', OpeningStock),
     ('库位库存', LocationInventory),
+    ('库存流水追溯', StockTransactionTrace),
     ('库存流水', StockTransaction),
     ('单据下推', DocumentPushLine),
 ]

@@ -796,6 +796,7 @@
                 <input type="hidden" name="id" id="edit_id">
                 <input type="hidden" name="edit_revision" id="edit_revision">
                 <div class="modal-body">
+{% with control='pack', control_id='' %}{% include '_material_control.html' %}{% endwith %}
                     <div class="row">
                         <div class="col-md-6">
                             <div class="mb-3">

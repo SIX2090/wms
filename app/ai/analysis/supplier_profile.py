@@ -3,31 +3,46 @@ from datetime import date
 
 from flask import url_for
 from sqlalchemy import func
-from sqlalchemy.orm import selectinload
 
 from db import db
-from models import InOrder, Material, PurchaseOrder, PurchaseOrderItem
+from models import InOrder, Material, PurchaseOrder, PurchaseOrderItem, Unit
 # AI_FIX_TASK: AI-C01-FIX-ABILITY-20270101
 from services.purchase_monitor import (
-    build_purchase_order_execution, get_purchase_in_transit, purchase_order_overdue_filter,
+    get_purchase_in_transit, pending_purchase_lines, purchase_due_orders, purchase_order_overdue_filter,
     purchase_order_status_label,
 )
-from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_to_2_decimals
+from utils import round_to_2_decimals
+
+
+def _pending_order_quantities():
+    """每个采购单按计量单位合计待收，交期取仍有待收量的最早分段。"""
+    base, segments = pending_purchase_lines()
+    return (base.outerjoin(Material, Material.id == PurchaseOrderItem.material_id)
+            .outerjoin(Unit, Unit.id == Material.unit_id)
+            .with_entities(PurchaseOrder.supplier_id, PurchaseOrder.id, Unit.name,
+                           func.min(segments.due), func.sum(segments.qty))
+            .group_by(PurchaseOrder.supplier_id, PurchaseOrder.id, Unit.name))
+
+
+def _unit_quantities_text(quantities):
+    from ai.read_scope import _number
+    return '、'.join(f'{_number(round(value, 4))}{unit or "未填单位"}' for unit, value in quantities.items()) or '0'
 
 
 def build_supplier_profile(supplier, *, prices_visible):
     """在当前请求内生成画像正文、卡片和操作链接，金额权限也决定排名方式。"""
     today_value = date.today()
-    po_query = PurchaseOrder.query.options(
-        selectinload(PurchaseOrder.items).joinedload(PurchaseOrderItem.material)
-    ).filter(PurchaseOrder.supplier_id == supplier.id)
+    po_query = PurchaseOrder.query.filter(PurchaseOrder.supplier_id == supplier.id)
     total_po_count = po_query.count()
     opened = po_query.filter(PurchaseOrder.status.in_(('pending', 'partial')))
     open_count = opened.count()
     overdue_count = opened.filter(purchase_order_overdue_filter(today_value)).count()
-    open_orders = opened.order_by(
-        PurchaseOrder.expected_date.asc().nullslast(), PurchaseOrder.id.desc()
-    ).limit(5).all()
+    preview = purchase_due_orders().filter(PurchaseOrder.supplier_id == supplier.id).limit(5).all()
+    preview_ids = [order.id for order, _ in preview]
+    quantities = {}
+    if preview_ids:
+        for _, oid, unit, _, qty in _pending_order_quantities().filter(PurchaseOrder.id.in_(preview_ids)):
+            quantities.setdefault(oid, {})[unit] = qty
 
     amount_row = db.session.query(
         func.coalesce(func.sum(PurchaseOrder.total_amount), 0),
@@ -39,13 +54,13 @@ def build_supplier_profile(supplier, *, prices_visible):
     # P2-9 收口：未入库数量改走统一在途函数（行级 max(0) 防超收负数抵消）。
     # statuses 含 completed 以保留原 != 'closed' 的尾差语义（completed 单
     # 未收完的行仍计入），与补货链路的默认口径（pending/partial）区分。
-    remaining_qty = get_purchase_in_transit(
-        supplier_id=supplier.id, statuses=('pending', 'partial', 'completed'))
+    remaining = get_purchase_in_transit(
+        supplier_id=supplier.id, statuses=('pending', 'partial', 'completed'), by_unit=True)
 
     recent_in_orders = InOrder.query.filter(
         InOrder.supplier_id == supplier.id,
-        InOrder.business_type.like('%采购%'),
         InOrder.status == 'completed',
+        InOrder.business_type == '采购入库',
     ).order_by(InOrder.date.desc(), InOrder.id.desc()).limit(5).all()
 
     include_prices = prices_visible()
@@ -54,9 +69,12 @@ def build_supplier_profile(supplier, *, prices_visible):
         Material.code,
         Material.name,
         Material.spec,
+        Unit.name.label('unit'),
         func.coalesce(func.sum(PurchaseOrderItem.quantity), 0).label('qty'),
         func.coalesce(func.sum(PurchaseOrderItem.amount), 0).label('amount'),
-    ).join(PurchaseOrderItem, PurchaseOrderItem.material_id == Material.id).join(
+    ).select_from(Material).outerjoin(Unit, Unit.id == Material.unit_id).join(
+        PurchaseOrderItem, PurchaseOrderItem.material_id == Material.id,
+    ).join(
         PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id
     ).filter(
         PurchaseOrder.supplier_id == supplier.id,
@@ -70,12 +88,11 @@ def build_supplier_profile(supplier, *, prices_visible):
             'url': url_for('supplier_list', search=supplier.name),
         }
     ]
-    for order in open_orders[:5]:
-        rows = build_purchase_order_execution(order).values()
-        remain = sum(max(r['order_quantity'] - r['fulfilled_quantity'], 0) for r in rows)
+    for order, due in preview:
+        remain = _unit_quantities_text(quantities.get(order.id, {}))
         cards.append({
             'title': f'未完成采购 {order.order_no}',
-            'meta': f'预计到货 {order.expected_date or "-"}；状态 {purchase_order_status_label(order.status)}；未入库 {normalize_stock_quantity(remain)}'
+            'meta': f'预计到货 {due or "-"}；状态 {purchase_order_status_label(order.status)}；未入库 {remain}'
                     + (f'；金额 {round_to_2_decimals(order.total_amount or 0):,.2f}' if include_prices else ''),
             'url': url_for('purchase_order_detail', id=order.id),
         })
@@ -91,7 +108,7 @@ def build_supplier_profile(supplier, *, prices_visible):
         f'**供应商画像：{supplier.name}**',
         f'- 采购订单：{total_po_count} 张；未完成 {open_count} 张；逾期 {overdue_count} 张。',
         (f'- 未关闭采购金额：{purchase_amount:,.2f}；' if include_prices else '- ')
-        + f'未入库数量合计：{normalize_stock_quantity(remaining_qty)}。',
+        + f'未入库数量合计：{_unit_quantities_text(remaining)}。',
         f'- 联系人：{supplier.contact or "-"}；电话：{supplier.phone or "-"}。',
     ]
     if recent_in_orders:
@@ -101,12 +118,12 @@ def build_supplier_profile(supplier, *, prices_visible):
         lines.append('| 常购物料 | 规格 | 数量 |' + (' 金额 |' if include_prices else ''))
         lines.append('|---|---|---:|' + ('---:|' if include_prices else ''))
         for row in material_rows:
-            lines.append(f'| {row.code} {row.name} | {row.spec or ""} | {normalize_stock_quantity(row.qty or 0)} |'
+            lines.append(f'| {row.code} {row.name} | {row.spec or ""} | {_unit_quantities_text({row.unit: row.qty or 0})} |'
                          + (f' {round_to_2_decimals(row.amount or 0):,.2f} |' if include_prices else ''))
     advice = []
     if overdue_count:
         advice.append('优先催交逾期采购订单，并更新预计到货日')
-    if remaining_qty > STOCK_COMPARE_EPSILON:
+    if remaining:
         advice.append('核对未入库数量，避免重复补货')
     if not supplier.contact and not supplier.phone:
         advice.append('补齐联系人和电话，方便采购跟进')

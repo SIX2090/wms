@@ -67,7 +67,7 @@ def main():
               current_user=types.SimpleNamespace(is_authenticated=True, id=1, username='synthetic'),
               request=types.SimpleNamespace(remote_addr='synthetic', headers={}),
               get_request_ip=lambda: 'synthetic', api_error=lambda message: ({'status': 'error', 'msg': message}, 400))
-    for filename in ('core.py', 'master_data.py', 'documents.py', 'inventory.py'):
+    for filename in ('core.py', 'master_data.py', 'work_order.py', 'documents.py', 'inventory.py'):
         tree = ast.parse((root / 'app/models' / filename).read_text(encoding='utf-8-sig'))
         nodes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
         exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
@@ -85,18 +85,35 @@ def main():
         node = matches[0]
         node.decorator_list = []
         # Bind only existing dependencies above. Never import the application.
+        # production_terms 直接使用夹具中的领料和总表模型。出库撤回的可选导入需保留完整
+        # try/except，由 route_result 注入同一内存库中的 OutboundConfirmToken。
         for child in ast.walk(node):
             if hasattr(child, 'body') and isinstance(child.body, list):
                 child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                               or (part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
                                                      'core.settings', 'core.audit', 'utils', 'services.stock_primitives',
-                                                     'services.document_detail', 'services.sqlite_tx_guard',
+                                                     'services.document_detail', 'services.sqlite_tx_guard', 'services.stock_trace',
                                                      'services.warehouse_stock_service', 'services.warehouse_identity',
                                                      'services.document_stock_audit','services.draft_stock_guard','services.sales_returns','services.device_quantities')
+                                  and not (name == 'production_terms' and part.module == 'models.documents')
                                   and not (name == '_out_label' and part.module == 'models'))]
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                      'source-function:' + filename + ':' + name, 'exec'), ns)
 
+    # 原语与来源服务共用真实模型和事务，保留隔离子进程的应用导入禁令。
+    from collections import defaultdict
+    from sqlalchemy import inspect
+    from sqlalchemy.orm import joinedload
+    ns.update(defaultdict=defaultdict, inspect=inspect, joinedload=joinedload, Trace=ns['StockTransactionTrace'])
+    for path in ('app/services/stock_trace_sources.py', 'app/services/stock_trace.py'):
+        tree = ast.parse((root / path).read_text(encoding='utf-8-sig'))
+        bindings = [node for node in tree.body if isinstance(node, ast.Assign)]
+        exec(compile(ast.Module(body=bindings, type_ignores=[]), path, 'exec'), ns)
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                extract(path, node.name)
+    for name in ('line_terms', 'production_terms'):
+        extract('app/services/document_contracts.py', name)
     import runpy
     draft_rules = runpy.run_path(str(root / 'app/services/draft_stock_guard.py'))
     for name in ('DraftStockConflict', 'validate_draft_movements'):

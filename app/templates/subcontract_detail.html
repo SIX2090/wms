@@ -63,6 +63,7 @@
 
 {% set document_layout = 'view' %}
 {% block content %}
+{% with control='vendor', control_id=order.id %}{% include '_material_control.html' %}{% endwith %}
 <div class="container-fluid px-3 order-animate">
     <!-- 单据头部 -->
     <div class="order-header">

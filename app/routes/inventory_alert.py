@@ -31,6 +31,7 @@ from services.inventory_replenishment import (
     get_low_stock_digest_config,
     get_low_stock_digest_status,
     get_material_in_transit_quantities,
+    replenishment_metrics,
     run_low_stock_digest,
 )
 from services.web_document_idempotency import (
@@ -136,6 +137,7 @@ def register_inventory_alert_routes(app):
         if sort_by not in {
             'code', 'name', 'spec', 'category', 'supplier', 'stock',
             'min_stock', 'safety_stock', 'in_transit_total', 'suggested_qty', 'status',
+            'top_up_qty', 'max_stock', 'pending_pr_qty', 'in_transit_po_qty',
         }:
             sort_by = 'code'
         if sort_order not in ('asc', 'desc'):
@@ -200,22 +202,9 @@ def register_inventory_alert_routes(app):
                 stock, min_stock, safety_stock, alert_status = _material_alert_status_values(material)
 
             is_inactive = getattr(material, 'status', None) == 'inactive'
-            transit = in_transit_map.get(material.id) or {}
-            in_transit_po_qty = round_to_2_decimals(transit.get('po_qty', 0))
-            pending_pr_qty = round_to_2_decimals(transit.get('pr_qty', 0))
-            in_transit_total = round_to_2_decimals(in_transit_po_qty + pending_pr_qty)
-            target_stock = round_to_2_decimals(max(safety_stock or 0, min_stock or 0))
-            if is_inactive or target_stock <= 0:
-                suggested_qty = 0.0
-            else:
-                raw_gap = target_stock - (stock or 0) - in_transit_total
-                suggested_qty = round_to_2_decimals(raw_gap) if raw_gap > 0 else 0.0
-            covered_by_in_transit = (
-                alert_status in ('low', 'danger')
-                and not is_inactive
-                and suggested_qty <= 0
-                and in_transit_total > 0
-            )
+            metrics = replenishment_metrics(material, stock, min_stock, safety_stock, alert_status,
+                                            in_transit_map.get(material.id) or {})
+            suggested_qty = metrics['suggested_qty']
             if alert_status in ('low', 'danger') and not is_inactive and suggested_qty > 0:
                 net_shortage_count += 1
 
@@ -232,12 +221,7 @@ def register_inventory_alert_routes(app):
                 'stock': stock,
                 'min_stock': min_stock,
                 'safety_stock': safety_stock,
-                'target_stock': target_stock,
-                'in_transit_po_qty': in_transit_po_qty,
-                'pending_pr_qty': pending_pr_qty,
-                'in_transit_total': in_transit_total,
-                'suggested_qty': suggested_qty,
-                'covered_by_in_transit': covered_by_in_transit,
+                **metrics,
                 'is_inactive': is_inactive,
                 'status': alert_status,
                 'status_label': inventory_alert_status_label(alert_status, stock, min_stock, safety_stock),

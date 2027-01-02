@@ -54,7 +54,8 @@ def test_bind_assistant(monkeypatch):
 
 def test_mount_operations(monkeypatch):
     _ordered('copy_out_order', 'debug_in_order', 'bom_list', 'work_order_list',
-             'mrp_workbench', 'check_list', 'purchase_request_list', 'adjustment_list')
+             'mrp_workbench', 'mrp_work_demand', 'api_work_order_demand', 'check_list',
+             'purchase_request_list', 'adjustment_list')
     receipts = []
     monkeypatch.setattr(w, '_async_wechat_share_on_complete', receipts.append)
     w.app.extensions['wms_share_completed_receipt'](73)
@@ -192,7 +193,9 @@ def test_entry_only_calls_assembly_stages():
             registrars.extend(n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
                               and isinstance(n.func, ast.Name) and n.func.id.startswith('register_')
                               and n.func.id.endswith('_routes'))
-    assert len(registrars) == len(set(registrars)) == 73
+    assert 'register_work_order_demand_routes' in registrars
+    assert 'register_material_control_routes' in registrars
+    assert len(registrars) == len(set(registrars)) == 75
     for name, owner in mounts.items():
         assert imports[name] == owner
     # Keep the entire entry and every stage in scope. Only a real mount

@@ -98,6 +98,9 @@ def delete_unit():
         if unit:
             # 单位被物料/委外/BOM/领料/调拨/调整/请购等单据引用时不能删除，
             # 否则 SQLite 不强制外键约束会导致单位记录被删除后引用方 unit_id 悬空
+            from models import MaterialPack
+            if MaterialPack.query.filter(db.or_(MaterialPack.unit_id == unit.id, MaterialPack.base_id == unit.id)).first():
+                return api_error(f'单位“{unit.name}”已被包装引用，不能删除')
             if unit.materials:
                 return api_error(f'单位“{unit.name}”已关联物料，不能删除')
             if unit.bom_items:

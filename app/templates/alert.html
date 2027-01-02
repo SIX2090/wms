@@ -126,7 +126,7 @@
                 <div class="form-check form-switch mb-0">
                     <input class="form-check-input" type="checkbox" role="switch" id="onlyNetShortageFilter" name="only_net_shortage" value="1" {% if filters.only_net_shortage is defined and filters.only_net_shortage %}checked{% endif %}>
                     <label class="form-check-label small text-muted" for="onlyNetShortageFilter">
-                        仅看仍有净缺口物料（自动扣除在途采购与已请购量{% if net_shortage_count is defined %}，当前 {{ net_shortage_count }} 项{% endif %}）
+                        仅看需新增请购的物料{% if net_shortage_count is defined %}（当前 {{ net_shortage_count }} 项）{% endif %}
                     </label>
                 </div>
             </div>
@@ -168,7 +168,7 @@
                 </button>
                 {% endif %}
                 <button type="button" class="btn btn-outline-primary btn-sm" id="selectNetShortageBtn">
-                    <i class="bi bi-check2-square"></i> 全选净缺口
+                    <i class="bi bi-check2-square"></i> 全选需新增请购的物料
                 </button>
                 {% if current_user.role in ['admin', 'warehouse'] %}
                 <button type="button" class="btn btn-warning btn-sm" id="batchUpdateAlertBtn">
@@ -183,6 +183,14 @@
         </div>
     </div>
     <div class="card-body p-0">
+        <div class="small text-muted px-3 py-2">
+            <strong>补至上限</strong> 仅在现存不高于最低库存时计算，未设有效上限则补至最低库存。
+            <strong>建议补货量（新增请购）</strong> 按安全库存与最低库存较高值，扣除现存、采购待收和未转请购，最低为 0。
+            <br>在途/已请购分列显示。{% if current_warehouse %}采购待收只计已确认到本仓的未收数量。{% endif %}无需新增请购仍可能缺料。
+            {% if current_warehouse and current_user.role in ['admin', 'warehouse', 'purchase', 'production', 'finance'] %}
+            <a id="alertFollowup" href="{{ url_for('purchase_work_order_followup', warehouse_id=current_warehouse.id) }}">查看本仓工单需料日缺口</a>
+            {% endif %}
+        </div>
         {{ list_columns_toolbar('alertTable') }}
         <div class="table-responsive">
             <table class="table table-bordered table-hover table-sm mb-0" id="alertTable" data-wms-column-context="list">
@@ -198,8 +206,11 @@
                         {{ sort_th('当前库存', 'stock', sort_by, sort_order, column_key='stock', column_required=true) }}
                         {{ sort_th('最低库存', 'min_stock', sort_by, sort_order, column_key='min_stock') }}
                         {{ sort_th('安全库存', 'safety_stock', sort_by, sort_order, column_key='safety_stock') }}
-                        {{ sort_th('在途/已请购', 'in_transit_total', sort_by, sort_order, column_key='in_transit_total') }}
-                        {{ sort_th('建议补货量', 'suggested_qty', sort_by, sort_order, column_key='suggested_qty', column_required=true) }}
+                        {{ sort_th('最高库存', 'max_stock', sort_by, sort_order, column_key='max_stock') }}
+                        {{ sort_th('采购待收', 'in_transit_po_qty', sort_by, sort_order, column_key='in_transit_po_qty') }}
+                        {{ sort_th('未转请购', 'pending_pr_qty', sort_by, sort_order, column_key='pending_pr_qty') }}
+                        {{ sort_th('补至上限', 'top_up_qty', sort_by, sort_order, column_key='top_up_qty') }}
+                        {{ sort_th('建议新增请购', 'suggested_qty', sort_by, sort_order, column_key='suggested_qty', column_required=true) }}
                         {{ sort_th('预警状态', 'status', sort_by, sort_order, column_key='status', column_required=true) }}
                     </tr>
                 </thead>
@@ -216,7 +227,9 @@
                         data-price="{{ material.price if material.price is defined else 0 }}"
                         {% endif %}
                         data-stock="{{ (material.stock)|quantity }}"
-                        data-in-transit="{{ (material.in_transit_total if material.in_transit_total is defined else 0)|quantity }}"
+                        data-in-transit="{{ material.in_transit_total|default(0)|quantity }}"
+                        data-purchase="{{ material.in_transit_po_qty|default(0)|quantity }}"
+                        data-request="{{ material.pending_pr_qty|default(0)|quantity }}"
                         data-suggested-qty="{{ (material.suggested_qty if material.suggested_qty is defined else 0)|quantity }}"
                         data-status="{{ material.status }}"
                         data-inactive="{{ '1' if (material.is_inactive is defined and material.is_inactive) else '0' }}">
@@ -230,22 +243,16 @@
                         <td data-column-key="stock">{{ (material.stock)|quantity }}</td>
                         <td data-column-key="min_stock">{{ (material.min_stock)|quantity }}</td>
                         <td data-column-key="safety_stock">{{ (material.safety_stock)|quantity }}</td>
-                        <td data-column-key="in_transit_total">
-                            {% set in_transit_val = material.in_transit_total if material.in_transit_total is defined else 0 %}
-                            {% if in_transit_val > 0 %}
-                            <span title="在途采购 {{ (material.in_transit_po_qty if material.in_transit_po_qty is defined else 0)|quantity }} + 待下单请购 {{ (material.pending_pr_qty if material.pending_pr_qty is defined else 0)|quantity }}">
-                                {{ in_transit_val|quantity }}
-                            </span>
-                            {% else %}
-                            <span class="text-muted">0</span>
-                            {% endif %}
-                        </td>
+                        <td data-column-key="max_stock">{{ material.max_stock|default(0)|quantity }}</td>
+                        <td data-column-key="in_transit_po_qty">{{ material.in_transit_po_qty|default(0)|quantity }}</td>
+                        <td data-column-key="pending_pr_qty">{{ material.pending_pr_qty|default(0)|quantity }}</td>
+                        <td data-column-key="top_up_qty">{{ material.top_up_qty|default(0)|quantity }}</td>
                         <td data-column-key="suggested_qty">
                             {% set sug_val = material.suggested_qty if material.suggested_qty is defined else 0 %}
                             {% if sug_val > 0 %}
                             <strong class="text-danger">{{ sug_val|quantity }}</strong>
                             {% elif material.covered_by_in_transit is defined and material.covered_by_in_transit %}
-                            <span class="badge bg-info text-dark">在途已覆盖</span>
+                            0 <span class="badge bg-light text-dark">{% if material.pending_pr_qty and material.in_transit_po_qty %}采购待收及请购待下单{% elif material.pending_pr_qty %}已请购待下单{% else %}已采购待收货{% endif %}</span>
                             {% else %}
                             <span class="text-muted">0</span>
                             {% endif %}
@@ -263,7 +270,7 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="13" class="text-center text-muted">暂无预警物料</td></tr>
+                    <tr><td colspan="16" class="text-center text-muted">暂无预警物料</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -306,7 +313,7 @@
                                 <th>物料名称 / 规格</th>
                                 <th>默认供应商</th>
                                 <th class="text-end">现存</th>
-                                <th class="text-end">在途/已请购</th>
+                                <th class="text-end">采购待收 / 未转请购</th>
                                 <th class="text-end" style="width: 130px;">本次申请数量</th>
                                 <th style="width: 160px;">行备注</th>
                             </tr>

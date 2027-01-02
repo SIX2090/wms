@@ -264,6 +264,8 @@
                 });
                 if (meaningful) {
                     if (typeof config.captureRowMeta === 'function') rowObj.rowMeta = config.captureRowMeta(tr);
+                    const pack = root.WMS?.capturePackDraft?.(tr);
+                    if (pack) rowObj.packDraft = pack;
                     out.push(rowObj);
                 }
             });
@@ -317,7 +319,7 @@
                     config.restoreMaterialCode(tr, rowObj.material_code);
                 }
                 Object.keys(rowObj).forEach(k => {
-                    if (k === 'rowMeta' || (k === 'material_code' && typeof config.restoreMaterialCode === 'function')) return;
+                    if (k === 'rowMeta' || k === 'packDraft' || (k === 'material_code' && typeof config.restoreMaterialCode === 'function')) return;
                     const ctrl = getCellControl(tr, k);
                     if (!ctrl || ctrl.readOnly || ctrl.disabled) return;
                     const val = rowObj[k];
@@ -335,6 +337,7 @@
                     }
                 });
                 if (typeof config.restoreRowMeta === 'function') config.restoreRowMeta(tr, rowObj.rowMeta);
+                root.WMS?.restorePackDraft?.(tr, rowObj.packDraft);
                 if (typeof config.recalcRow === 'function') config.recalcRow(tr);
             });
         }
@@ -466,6 +469,10 @@
         function restore(draft) {
             if (!draft || (context && draft.revision !== context.revision) || !matchesCurrentSource(draft)) return false;
             if (preparing) return false;
+            if (draft.rows?.some?.(line => line?.packDraft) && !root.WMS?.restorePackDraft) {
+                root.showToast?.('包装功能未加载，请刷新页面后恢复草稿', 'warning');
+                return false;
+            }
             const grid = body?.closest?.('table')?._wmsDocumentGridInstance;
             const pending = draft.rowsChanged !== false && !config.headersOnly && Array.isArray(draft.rows)
                 ? grid?.prepareDraftRows?.(draft.rows) : null;

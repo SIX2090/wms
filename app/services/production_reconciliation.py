@@ -2,7 +2,7 @@
 """生产齐套试算、物料反查 BOM 与委外核销汇总服务（零 DDL、只读核算）。
 
 业务口径参考台湾鼎捷 ERP（易飞 / T100《BOM 物料清单》《工单齐套模拟》《委外加工核销》）：
-1. BOM 齐套试算：可用库存 = max(0, 仓库当前库存 − 销售订单已确认未发占用)，
+1. BOM 齐套试算：可用库存 = max(0, 仓库当前库存 − 销售订单已确认未发占用 − 同仓工单计划待领)，
    最大可产齐套数 = min(floor(可用库存 / 单套用量))；
 2. 委外核销：按已完成收货数量（含不良报废）结合办单时保存的 BOM 用量折算理论耗料；
    依据缺失时仅列实发与退料，不推算实际在手余料；
@@ -29,7 +29,18 @@ def _round2(value: Decimal) -> float:
     return float(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
-def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
+def _ordinary_kit(bom, warehouse, sets):
+    from sqlalchemy.orm import selectinload
+    from models import BOM, BOMItem, Material
+    from services.work_order_branch import _pending_work_quantities
+    active = BOM.query.filter_by(status='active').options(
+        selectinload(BOM.items).joinedload(BOMItem.material).joinedload(Material.unit),
+        selectinload(BOM.items).joinedload(BOMItem.unit)).all()
+    return calculate_bom_kitting(bom, warehouse, sets, active_boms=active,
+                                 work_order_plans=_pending_work_quantities(warehouse.id))
+
+
+def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=(), work_order_plans=None):
     """计算指定 BOM 在目标仓库按目标套数生产时的齐套、缺料与最大可产套数。"""
     from services.stock_primitives import get_committed_quantities, get_warehouse_stock_quantities
 
@@ -41,6 +52,7 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
 
     stock_map = get_warehouse_stock_quantities(warehouse) or {}
     committed_map = get_committed_quantities(warehouse.id) or {}
+    planned = work_order_plans or {}
 
     # 同一仓的半成品只能用一次。先核对版本、单位、环路，再试算，不写库存。
     by_code = {}
@@ -75,7 +87,8 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
     prepare(bom, set())
 
     def available_qty(mid):
-        return max(Decimal(0), _to_dec(stock_map.get(mid)) - _to_dec(committed_map.get(mid)))
+        return max(Decimal(0), _to_dec(stock_map.get(mid)) - _to_dec(committed_map.get(mid))
+                   - _to_dec(planned.get(mid)))
 
     def plan(count):
         result = OrderedDict()
@@ -105,7 +118,7 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
         per_set = required / sets_dec
         wh_stock = _to_dec(stock_map.get(mid, 0))
         committed = _to_dec(committed_map.get(mid, 0))
-        available = max(Decimal(0), wh_stock - committed)
+        available = available_qty(mid)
         shortage = max(Decimal(0), required - available)
         if shortage > Decimal('0.000001'):
             shortage_count += 1
@@ -123,6 +136,7 @@ def calculate_bom_kitting(bom, warehouse, sets=1.0, *, active_boms=()):
             'required_qty': _round2(required),
             'warehouse_stock': _round2(wh_stock),
             'committed_qty': _round2(committed),
+            'work_order_qty': _round2(_to_dec(planned.get(mid))),
             'available_stock': _round2(available),
             'shortage_qty': _round2(shortage),
             'max_sets': max_for_item,
@@ -387,21 +401,11 @@ def build_subcontract_reconciliation(order):
             row['has_theoretical'] = True
             row['theoretical_consumed_qty'] += consumed_sets * _to_dec(line['per_unit_qty'])
 
-    # 3. 追溯关联的「委外余料退回」其他入库单（精确匹配或分隔符前缀匹配，防 SC-1 误吞 SC-10）
-    from sqlalchemy import or_ as sa_or
-    return_prefix = f'委外余料退回：原委外单 {order.order_no}'
-    escaped_prefix = return_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    # 发料来源优先，旧凭证按完整单号边界识别，同一退料单只取一次。
+    from services.subcontract_returns import _returns
     related_return_orders = (
-        InOrder.query
+        _returns(order)
         .options(selectinload(InOrder.items).joinedload(InOrderItem.material))
-        .filter(
-            InOrder.business_type == '其他入库',
-            sa_or(
-                InOrder.purpose == return_prefix,
-                InOrder.purpose.like(f'{escaped_prefix} /%', escape='\\'),
-                InOrder.purpose.like(f'{escaped_prefix} %', escape='\\'),
-            ),
-        )
         .order_by(InOrder.date.desc(), InOrder.id.desc())
         .all()
     )

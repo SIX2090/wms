@@ -20,7 +20,6 @@ from services.work_order_service import (
     WORK_ORDER_SOURCE_LABELS,
     WORK_ORDER_STATUS_LABELS,
     build_work_order_material_snapshot,
-    collect_child_work_order_candidates,
     compute_sales_order_pushable_wo_lines,
     compute_work_order_progress,
     compute_work_order_pushable_issue_lines,
@@ -31,6 +30,9 @@ from services.work_order_service import (
     work_order_status_label,
 )
 from services.device_quantities import device_quantity_error
+from services.work_order_branch import (
+    _candidates, _child_lines, _child_plan, _freeze_release, _reassign_parent, _set_plan, _source, _uses_stock,
+)
 from services.document_result_links import _related_marker, _read_result
 from services.web_document_idempotency import (
     stage_document_response,
@@ -85,6 +87,7 @@ class WorkOrderCreateChildRequest(BaseModel):
 
 class WorkOrderActionRequest(BaseModel):
     model_config = ConfigDict(extra='ignore')
+    prefer_stock: bool = False
     reason: str = Field(default='', max_length=200)
 
 
@@ -520,7 +523,7 @@ def register_work_order_routes(app):
 
         bom_nodes = None
         bom_warning = ''
-        if wo.status == 'draft':
+        if wo.status == 'draft' and not _source(wo):
             preview_lines = []
             if wo.bom_id:
                 bom_nodes, _ = _load_active_bom_nodes()
@@ -657,19 +660,14 @@ def register_work_order_routes(app):
         has_linked = bool(linked_requisitions or linked_in_orders or child_work_orders)
 
         child_wo_candidates = []
-        if wo.status in ('released', 'in_progress') and wo.bom_id:
-            if bom_nodes is None:
-                bom_nodes, _ = _load_active_bom_nodes()
-            existing_child_qty = {}
-            for cw in child_work_orders:
-                qty_used = float(cw.completed_quantity or 0) if cw.status == 'closed' else float(cw.planned_quantity or 0)
-                existing_child_qty[cw.material_id] = existing_child_qty.get(cw.material_id, 0.0) + qty_used
-            child_wo_candidates = collect_child_work_order_candidates(
-                wo.bom_id,
-                bom_nodes,
-                wo.planned_quantity,
-                existing_child_qty,
-            )
+        if wo.status in ('released', 'in_progress') and wo.bom_id and not project:
+            if not wo.bom_snapshot:
+                bom_warning = '原工单未冻结分支来源，保留原计划，不能按现在的 BOM 下推子工单。'
+            else:
+                try:
+                    child_wo_candidates = _candidates(wo)
+                except ValueError as exc:
+                    bom_warning = str(exc)
 
         return render_template(
             'work_order_detail.html', related_marker=_related_marker,
@@ -718,7 +716,7 @@ def register_work_order_routes(app):
             joinedload(WorkOrder.materials).joinedload(WorkOrderMaterial.unit),
         ).get_or_404(id)
 
-        if wo.status == 'draft' and wo.bom_id:
+        if wo.status == 'draft' and wo.bom_id and not _source(wo):
             bom_nodes, _ = _load_active_bom_nodes()
             snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
             raw_lines = [
@@ -871,7 +869,7 @@ def register_work_order_routes(app):
             WorkOrder,
             id,
             ('released', 'in_progress'),
-            [selectinload(WorkOrder.child_work_orders)],
+            [selectinload(WorkOrder.child_work_orders), selectinload(WorkOrder.materials)],
         )
         if not locked:
             return api_error('工单状态已变化或正在被并发处理，请刷新后重试', 409)
@@ -882,60 +880,26 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error('子工单发料或入库仓库不存在或已停用', 400)
 
-        bom_nodes, _ = _load_active_bom_nodes()
-        existing_child_qty = {}
-        for cw in (wo.child_work_orders or ()):
-            qty_used = float(cw.completed_quantity or 0) if cw.status == 'closed' else float(cw.planned_quantity or 0)
-            existing_child_qty[cw.material_id] = existing_child_qty.get(cw.material_id, 0.0) + qty_used
-
-        candidates = collect_child_work_order_candidates(
-            wo.bom_id,
-            bom_nodes,
-            wo.planned_quantity,
-            existing_child_qty,
-        )
-        cand_map = {c['material_id']: c for c in candidates}
-        if not cand_map:
+        from services.project_bom_supply import _has_engineering_plan, project_work_order_contract
+        if _has_engineering_plan(project_work_order_contract(wo)):
             db.session.rollback()
-            return api_error('母工单当前 BOM 一阶子件中不包含含子 BOM 的半成品', 400)
-
-        to_create = []
-        if req_payload.items:
-            merged = {}
-            bom_override = {}
-            for row in req_payload.items:
-                if row.material_id not in cand_map:
-                    db.session.rollback()
-                    return api_error('所选物料不属于当前母工单半成品候选列表', 400)
-                from services.device_quantities import check_device_quantity
-                try:
-                    check_device_quantity(db.session.get(Material, row.material_id), row.quantity)
-                except ValueError as error:
-                    db.session.rollback()
-                    return api_error(str(error), 400)
-                qty = round_to_2_decimals(row.quantity)
-                if qty <= 0:
-                    db.session.rollback()
-                    return api_error('子工单数量四舍五入到两位后必须大于零', 400)
-                merged[row.material_id] = round_to_2_decimals(merged.get(row.material_id, 0.0) + qty)
-                if row.bom_id is not None:
-                    bom_override[row.material_id] = row.bom_id
-            for mid, qty in merged.items():
-                cand = cand_map[mid]
-                if qty > cand['pushable_qty'] + 1e-6:
-                    db.session.rollback()
-                    return api_error(
-                        f"半成品 {cand['material_code']} 下推数量({qty:g})超过剩余可建子工单量({cand['pushable_qty']:g})",
-                        400,
-                    )
-                to_create.append((mid, qty, bom_override.get(mid, cand['child_bom_id'])))
-        else:
-            for cand in candidates:
-                if cand['pushable_qty'] > 1e-6:
-                    to_create.append((cand['material_id'], cand['pushable_qty'], cand['child_bom_id']))
-            if not to_create:
-                db.session.rollback()
-                return api_error('母工单半成品已全部生成子工单，无剩余可下推数量', 400)
+            return api_error('工程总表请按本工单独立核料，不能拆分普通 BOM 用量', 409)
+        if not wo.bom_snapshot:
+            db.session.rollback()
+            return api_error('原工单没有冻结分支来源，不能推断子工单承接数量', 409)
+        if receipt_wh.id != wo.issue_warehouse_id:
+            db.session.rollback()
+            return api_error('承接母单的半成品请入母单发料仓，跨仓生产请另行核对调拨', 400)
+        try:
+            candidates = _candidates(wo)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 409)
+        try:
+            cand_map, to_create = _child_lines(candidates, req_payload.items)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 400)
 
         created = []
         try:
@@ -974,6 +938,10 @@ def register_work_order_routes(app):
                     operator_id=current_user.id,
                     remark=((req_payload.remark or '').strip() or f'来源于母工单 {wo.work_order_no} 半成品子件')[:500],
                 )
+                cwo.bom_snapshot = _child_plan(wo, cand_map[mid], qty, child_bom_id)
+                if issue_wh.id != wo.issue_warehouse_id and _uses_stock(cwo.bom_snapshot['branches']):
+                    raise ValueError('子单用料包含母单发料仓已分配的半成品，不能改用其他发料仓')
+                _set_plan(cwo)
                 db.session.add(cwo)
                 db.session.flush()
                 created.append({
@@ -984,6 +952,8 @@ def register_work_order_routes(app):
                     'detail_url': url_for('work_order_detail', id=cwo.id),
                 })
 
+            db.session.expire(wo, ['child_work_orders'])
+            _set_plan(wo, _candidates(wo), new_ids={row['id'] for row in created})
             log_operation(
                 '母工单下推子工单',
                 f'母工单 {wo.work_order_no} 生成 {len(created)} 张半成品子工单草稿',
@@ -1007,6 +977,9 @@ def register_work_order_routes(app):
             stage_document_response(resp_payload)
             db.session.commit()
             return jsonify(resp_payload)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 409)
         except Exception as exc:
             db.session.rollback()
             return api_error(f'生成半成品子工单失败: {exc}', 500)
@@ -1098,6 +1071,11 @@ def register_work_order_routes(app):
                         400,
                     )
 
+        if _source(wo) and (planned != wo.planned_quantity or req.bom_id != wo.bom_id
+                            or issue_wh.id != wo.issue_warehouse_id or receipt_wh.id != wo.receipt_warehouse_id):
+            db.session.rollback()
+            return api_error('子单已承接冻结用量，修改数量、BOM 或仓库请删除草稿后从母单重新下推', 409)
+
         old_data = {
             'planned_quantity': wo.planned_quantity,
             'bom_id': wo.bom_id,
@@ -1150,7 +1128,7 @@ def register_work_order_routes(app):
         from sqlalchemy.orm import joinedload, selectinload
 
         try:
-            WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
+            action = WorkOrderActionRequest.model_validate(request.get_json(silent=True) or {})
         except ValidationError as exc:
             return api_error(f'参数无效: {exc.errors()[0].get("msg", "")}', 400)
 
@@ -1200,39 +1178,19 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(msg_input, 400)
 
-        snapshot_rows = []
-        if wo.bom_id:
-            if not wo.bom or wo.bom.status != 'active':
-                db.session.rollback()
-                return api_error('所选 BOM 已停用，请先更换有效 BOM 后下达', 400)
-            bom_nodes, _ = _load_active_bom_nodes()
-            snap = build_work_order_material_snapshot(wo.bom_id, bom_nodes, wo.planned_quantity)
-            if snap.get('ambiguous_codes'):
-                db.session.rollback()
-                return api_error('子件有多份启用 BOM，请先明确对应关系：' + '、'.join(snap['ambiguous_codes']), 400)
-            if snap['max_depth_reached']:
-                db.session.rollback()
-                return api_error('BOM 展开超过层级限制，不能按不完整清单下达工单', 400)
-            if snap['cycle_detected']:
-                db.session.rollback()
-                return api_error('所选 BOM 存在循环依赖，禁止下达工单', 400)
-            snapshot_rows = snap['lines']
-
         from services.project_bom_supply import _contract_revision
         project = _contract_revision(wo)
-        wo.materials.clear()
-        for row in snapshot_rows:
-            if not row.get('material_id'):
-                continue
-            wo.materials.append(WorkOrderMaterial(
-                material_id=row['material_id'],
-                unit_id=row.get('unit_id'),
-                per_unit_qty=row['per_unit_qty'],
-                scrap_rate=row['scrap_rate'],
-                planned_qty=row['planned_qty'],
-                issued_qty=0.0,
-                returned_qty=0.0,
-            ))
+        try:
+            error = _freeze_release(wo, project, action.prefer_stock)
+            if not project and not error:
+                from services.alternative_basis import _freeze
+                _freeze(wo.id)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 409)
+        if error:
+            db.session.rollback()
+            return api_error(error, 400)
         wo.status = next_status
         log_operation('下达生产工单', f'下达工单 {wo.work_order_no}（冻结用料 {len(wo.materials)} 行）', 'work_order', wo.id, commit=False)
         log_audit(
@@ -1269,7 +1227,9 @@ def register_work_order_routes(app):
             db.session.rollback()
             return api_error(msg, 400)
 
-        wo.materials.clear()
+        if not _source(wo):
+            wo.materials.clear()
+            wo.bom_snapshot = None
         wo.status = next_status
         log_operation('反下达生产工单', f'撤回下达 {wo.work_order_no}', 'work_order', wo.id, commit=False)
         log_audit('unrelease', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'released'}, new_data={'status': 'draft'}, commit=False)
@@ -1324,6 +1284,11 @@ def register_work_order_routes(app):
         wo.status = next_status
         wo.close_reason = req.reason.strip() or None
         wo.actual_end_date = date.today()
+        try:
+            _reassign_parent(wo)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 409)
         log_operation('结案生产工单', f'结案工单 {wo.work_order_no}', 'work_order', wo.id, commit=False)
         log_audit(
             'close', 'work_order', wo.id, target_name=wo.work_order_no,
@@ -1379,6 +1344,11 @@ def register_work_order_routes(app):
         wo.close_reason = None
         if next_status != 'completed':
             wo.actual_end_date = None
+        try:
+            _reassign_parent(wo)
+        except ValueError as exc:
+            db.session.rollback()
+            return api_error(str(exc), 409)
         log_operation('反结案生产工单', f'反结案工单 {wo.work_order_no} -> {next_status}', 'work_order', wo.id, commit=False)
         log_audit('reopen', 'work_order', wo.id, target_name=wo.work_order_no, old_data={'status': 'closed'}, new_data={'status': next_status}, commit=False)
         db.session.commit()
@@ -1418,7 +1388,14 @@ def register_work_order_routes(app):
         if wo.source_type == 'mrp':
             from services.mrp_reservations import _resize_push
             _resize_push('work_order', wo.id, wo.work_order_no)
-        db.session.delete(wo)
+        if _source(wo):
+            try:
+                _reassign_parent(wo, deleting=True)
+            except ValueError as exc:
+                db.session.rollback()
+                return api_error(str(exc), 409)
+        else:
+            db.session.delete(wo)
         db.session.commit()
         return jsonify({'status': 'success', 'msg': f'已删除生产工单草稿 {wo_no}'})
 
@@ -1659,10 +1636,9 @@ def register_work_order_routes(app):
         for pr in pending_reqs:
             for item in (pr.items or ()):
                 if item.material_id:
-                    pending_req_qty_by_mat[item.material_id] = round(
-                        pending_req_qty_by_mat.get(item.material_id, 0.0) + float(item.quantity or 0),
-                        4,
-                    )
+                    from services.alternative_basis import _logical
+                    mid, qty = _logical(item)
+                    pending_req_qty_by_mat[mid] = round(pending_req_qty_by_mat.get(mid, 0) + qty, 4)
 
         material_map = {
             line.material_id: {
@@ -1733,20 +1709,11 @@ def register_work_order_routes(app):
         try:
             req_no = generate_order_no('REQ')
             req_doc = ProductionRequisition(
-                req_no=req_no,
-                date=date.today(),
-                bom_id=wo.bom_id,
-                work_order_id=wo.id,
-                production_order=wo.work_order_no,
-                requisition_kind=final_kind,
-                over_issue_reason=reason_text or None,
-                purpose=purpose_text[:200],
-                picker=(req_payload.picker or '').strip()[:50] or None,
-                warehouse=wo.issue_warehouse.name,
-                location='',
-                operator_id=current_user.id,
-                status='pending',
-                remark=remark_text,
+                req_no=req_no, date=date.today(), bom_id=wo.bom_id, work_order_id=wo.id,
+                production_order=wo.work_order_no, requisition_kind=final_kind,
+                over_issue_reason=reason_text or None, purpose=purpose_text[:200],
+                picker=(req_payload.picker or '').strip()[:50] or None, warehouse=wo.issue_warehouse.name,
+                location='', operator_id=current_user.id, status='pending', remark=remark_text,
             )
             db.session.add(req_doc)
             db.session.flush()

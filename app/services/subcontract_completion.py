@@ -44,7 +44,7 @@ def post_subcontract_issue_in_transaction(issue, parent_order, *, validate_inven
                 item.material, -(item.quantity or 0),
                 transaction_type='subcontract_issue',
                 reference_type='subcontract_issue',
-                reference_id=issue.id,
+                reference_id=issue.id, line=item,
                 warehouse=issue.warehouse,
                 location=issue.location,
             )
@@ -95,7 +95,7 @@ def post_subcontract_receive_in_transaction(receive, parent_order, *, material_e
             item.material, item.quantity or 0,
             transaction_type='subcontract_receive',
             reference_type='subcontract_receive',
-            reference_id=receive.id,
+            reference_id=receive.id, line=item,
             remark=f'完成委外收货 {receive.receive_no}',
             warehouse=receive.warehouse,
             location=receive.location,

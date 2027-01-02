@@ -231,6 +231,7 @@
         <div>
             <strong style="font-size:13px;">待发货销售明细</strong>
             <span id="summary" class="text-muted small" aria-live="polite">正在加载...</span>
+            <button id="loadMoreSales" type="button" class="btn btn-outline-primary btn-sm" hidden onclick="loadSelectable(true)">加载下一页</button>
         </div>
         {% if current_user.role in ['admin', 'warehouse', 'sales'] %}
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -281,6 +282,8 @@
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script>
 let selectable = new Map();
 let selectableQueryVersion = 0;
+let selectablePage = 0;
+let selectableContext = '';
 const showSelectionPrice = document.getElementById('itemsBody').dataset.showPrice === '1';
 const selectionColumnCount = showSelectionPrice ? 13 : 12;
 function esc(value) {
@@ -308,7 +311,7 @@ function showValidation(messages) {
     list.innerHTML = messages.map(function(msg) { return '<li>' + esc(msg) + '</li>'; }).join('');
     panel.classList.add('show');
 }
-function loadSelectable() {
+function loadSelectable(nextPage) {
     const queryVersion = ++selectableQueryVersion;
     showValidation([]);
     const params = new URLSearchParams();
@@ -321,22 +324,29 @@ function loadSelectable() {
     const context = filterFields.map(id => document.getElementById(id).value.trim()).join('\0');
     const isCurrent = () => queryVersion === selectableQueryVersion && document.getElementById('itemsBody') === body &&
         context === filterFields.map(id => document.getElementById(id).value.trim()).join('\0');
-    selectable.clear();
+    const more = document.getElementById('loadMoreSales');
+    const append = nextPage === true && selectablePage > 0 && context === selectableContext;
+    if (more) {
+        more.hidden = true;
+        more.disabled = false;
+    }
+    if (append) {
+        params.set('page', String(selectablePage + 1));
+    } else {
+        selectable.clear();
+        selectablePage = 0;
+        selectableContext = context;
+        body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">正在加载...</td></tr>';
+    }
     document.getElementById('selectAll').checked = false;
     document.getElementById('entryStatus').textContent = '正在查询...';
-    body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">正在加载...</td></tr>';
     updateSummary();
     return WMS.api.getRaw('{{ url_for("api_sales_order_selectable") }}?' + params.toString())
         .then(function(data) {
             if (!isCurrent()) return;
             if (!data || data.status !== 'success' || !Array.isArray(data.items)) throw new Error('查询结果格式错误');
-            document.getElementById('entryStatus').textContent = data.truncated
-                ? '还有待发订单，请按单号、客户或物料缩小查询范围。' : '';
-            selectable = new Map((data.items || []).map(function(item) {
-                return [String(item.sales_order_item_id), item];
-            }));
-            body.innerHTML = data.items && data.items.length
-                ? data.items.map(function(item) {
+            const items = data.items.filter(item => !selectable.has(String(item.sales_order_item_id)));
+            const markup = items.map(function(item) {
                     var safeItemId = Number(item.sales_order_item_id) || 0;
                     var safeOrderId = Number(item.sales_order_id) || 0;
                     var safeMaxQty = Number(item.remaining_quantity) || 0;
@@ -353,28 +363,38 @@ function loadSelectable() {
                         '<td class="text-end text-warning">' + safeMaxQty + '</td>' +
                         '<td class="text-end" data-selection-stock="' + safeItemId + '">查询中…</td>' +
                         '<td><input type="number" class="form-control form-control-sm qty-input text-end" aria-label="' + esc(item.sales_order_no) + ' ' + esc(item.material_code) + ' 本次出库数量" ' + ([item.quantity, item.shipped_quantity, safeMaxQty].some(n => Number(n) !== Number(Number(n || 0).toFixed(2)) && n != null)
-                            ? 'data-legacy-quantity min="0.0001" step="0.0001"' : 'min="0.01" step="0.01"') + ' max="' + safeMaxQty + '" disabled placeholder="核库存" data-id="' + safeItemId + '" oninput="updateSummary()"></td>' +
+                            ? 'data-legacy-quantity min="0.0001" step="0.0001"' : 'min="0.01" step="0.01"') + ' max="' + safeMaxQty + '" disabled placeholder="核库存" data-id="' + safeItemId + '" oninput="adjustSelectionQuantity(this)"></td>' +
                         (showSelectionPrice ? '<td class="text-end">' + (item.price == null ? '—' :
                             (item.currency === 'CNY' ? '¥' : esc(item.currency || '币别待核') + ' ') + Number(item.price).toFixed(2)) + '</td>' : '') +
                         '</tr>';
-                }).join('')
-                : '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
+                }).join('');
+            if (append) body.insertAdjacentHTML('beforeend', markup);
+            else body.innerHTML = markup || '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-muted py-4">暂无可下推的销售明细</td></tr>';
+            items.forEach(item => selectable.set(String(item.sales_order_item_id), item));
+            selectablePage = Number(data.page) || 1;
+            document.getElementById('entryStatus').textContent = data.truncated
+                ? '已加载第 ' + selectablePage + ' 页，共 ' + data.total_pages + ' 页。全选仅包含已加载明细。' : '';
             document.getElementById('selectAll').checked = false;
             updateSummary();
-            if (!data.items.length) return;
-            const stockCells = Array.from(body.querySelectorAll('[data-selection-stock]'));
+            if (more) more.hidden = !data.truncated;
+            if (!items.length) return;
+            const added = new Set(items.map(item => String(item.sales_order_item_id)));
+            const stockCells = Array.from(body.querySelectorAll('[data-selection-stock]'))
+                .filter(cell => added.has(cell.dataset.selectionStock));
             if (!stockCells.length) return;
-            const ids = [...new Set(data.items.map(item => item.sales_order_id))];
+            if (more) more.disabled = true;
+            const ids = [...new Set(items.map(item => item.sales_order_id))];
             const snapshots = [];
             for (let start = 0; start < ids.length; start += 100) {
                 const query = new URLSearchParams();
                 ids.slice(start, start + 100).forEach(id => query.append('order_id', id));
                 snapshots.push(WMS.api.getRaw('{{ url_for("sales_selection_availability") }}?' + query));
             }
-            Promise.all(snapshots).then(results => {
+            return Promise.all(snapshots).then(results => {
                 if (!isCurrent()) return;
                 if (results.some(result => result.status !== 'success')) throw new Error();
                 const byLine = Object.assign(Object.create(null), ...results.map(result => result.items));
+                const groups = new Map();
                 stockCells.forEach(cell => {
                     const stock = byLine[cell.dataset.selectionStock];
                     if (!stock) {
@@ -382,7 +402,8 @@ function loadSelectable() {
                         return;
                     }
                     cell.title = '账面 ' + fmt(stock.physical) + ' / 优先待发占用 ' + fmt(stock.other_committed);
-                    const remaining = Number(selectable.get(cell.dataset.selectionStock)?.remaining_quantity) || 0;
+                    const item = selectable.get(cell.dataset.selectionStock);
+                    const remaining = Math.min(Number(item.remaining_quantity) || 0, Number(stock.remaining ?? item.remaining_quantity) || 0);
                     const limit = Math.max(0, Math.min(remaining, Number(stock.pushable) || 0));
                     cell.textContent = fmt(limit);
                     if (stock.open_draft) {
@@ -393,24 +414,68 @@ function loadSelectable() {
                     }
                     const qty = document.querySelector('.qty-input[data-id="' + cell.dataset.selectionStock + '"]');
                     if (qty) {
+                        qty.min = qty.step = String(stock.quantity_step || qty.step);
                         qty.max = String(limit);
                         const choice = cell.closest('tr').querySelector('.select-row');
                         choice.disabled = qty.disabled = limit <= 0;
                         qty.placeholder = stock.open_draft ? '已有草稿' : '暂无可发';
                         qty.value = limit > 0 ? fmt(limit) : '';
                         choice.checked = limit > 0 && document.getElementById('selectAll').checked;
+                        if (!stock.open_draft && stock.available > 0) {
+                            const key = JSON.stringify([item.warehouse, item.sales_order_id, item.material_id]);
+                            if (!groups.has(key)) groups.set(key, []);
+                            const group = groups.get(key);
+                            item.allocation = {group, cell, qty, choice, remaining, shared: stock.available};
+                            group.push(item.allocation);
+                            cell.title += ' / 同单同料共用 ' + fmt(stock.available);
+                        }
                     }
                 });
                 updateSummary();
             }).catch(() => {
                 if (isCurrent()) stockCells.forEach(cell => { cell.textContent = '暂不可用'; });
+            }).finally(() => {
+                if (isCurrent() && more) more.disabled = false;
             });
         })
         .catch(function() {
             if (!isCurrent()) return;
-            body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
+            if (append && more) more.hidden = false;
+            else body.innerHTML = '<tr><td colspan="' + selectionColumnCount + '" class="text-center text-danger py-4">查询失败，请稍后重试</td></tr>';
             document.getElementById('entryStatus').textContent = '查询失败，请稍后重试';
         });
+}
+function adjustSelectionQuantity(input) {
+    const current = selectable.get(input.dataset.id)?.allocation;
+    if (current && current.group.length > 1) {
+        // 已手改的行保留输入。其余行依交期分配同单同料余量，按原行精度向下取整。
+        const units = value => Math.max(0, Math.round(Number(value || 0) * 10000));
+        current.edited = true;
+        const fixed = current.group.reduce((sum, row) => sum + (row.edited ? units(row.qty.value) : 0), 0);
+        const balance = units(current.shared) - fixed;
+        let free = Math.max(0, balance);
+        current.group.forEach(row => {
+            const step = units(row.qty.step);
+            const requested = units(row.qty.value);
+            const cap = row.edited ? Math.max(0, balance + requested) : free;
+            const limit = Math.floor(Math.min(units(row.remaining), cap) / step) * step;
+            row.qty.max = String(limit / 10000);
+            if (row.edited) {
+                row.cell.textContent = fmt(Math.min(limit, requested) / 10000);
+                row.choice.disabled = !requested;
+                if (!requested) row.choice.checked = false;
+                else if (document.getElementById('selectAll').checked) row.choice.checked = true;
+                return;
+            }
+            free -= limit;
+            row.cell.textContent = fmt(limit / 10000);
+            row.qty.value = limit ? fmt(limit / 10000) : '';
+            row.choice.disabled = row.qty.disabled = !limit;
+            if (!limit) row.choice.checked = false;
+            else if (document.getElementById('selectAll').checked) row.choice.checked = true;
+        });
+    }
+    updateSummary();
 }
 function toggleAll(checked) {
     document.querySelectorAll('.select-row').forEach(function(input) { input.checked = checked && !input.disabled; });
@@ -447,7 +512,8 @@ async function createSelectedOutbound() {
         const qty = document.querySelector('.qty-input[data-id="' + input.dataset.id + '"]');
         const value = Number(qty.value);
         const max = Number(qty.max);
-        if (!Number.isFinite(value) || value <= 0 || (qty.hasAttribute('data-legacy-quantity') && value !== Number(value.toFixed(4))) || value - max > 0.000001) {
+        if (!Number.isFinite(value) || value <= 0 || (qty.step === '1' && !Number.isInteger(value)) ||
+                (qty.hasAttribute('data-legacy-quantity') && value !== Number(value.toFixed(4))) || value - max > 0.000001) {
             const message = '本次出库数量必须大于 0，且不能超过该行可发上限，请核对原单精度';
             showValidation([message]);
             document.getElementById('entryStatus').textContent = message;

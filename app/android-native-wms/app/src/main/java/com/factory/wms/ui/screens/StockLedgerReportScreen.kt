@@ -717,6 +717,11 @@ internal fun StockLedgerItemRow(item: StockLedgerItem, locationEnabled: Boolean 
                         softWrap = true
                     )
                 }
+                item.contractNo?.takeIf { it.isNotBlank() }?.let { Text("合同编号 $it") }
+                item.projectName?.takeIf { it.isNotBlank() }?.let { Text("工程名称 $it") }
+                item.traceText?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
                 // 日期 + 操作人 + 库位 + 备注（可空字段逐项判空拼接）
                 val meta = listOfNotNull(
                     item.date?.takeIf { it.isNotBlank() },

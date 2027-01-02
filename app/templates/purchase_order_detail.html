@@ -263,7 +263,7 @@ function updateReceiveSelectionSummary() {
     checkedRows.forEach(function(input) {
         const itemId = input.dataset.itemId;
         const qtyInput = document.querySelector('.receive-qty[data-item-id="' + itemId + '"]');
-        qty += parseFloat(qtyInput ? qtyInput.value : '0') || 0;
+        qty += (parseFloat(qtyInput ? qtyInput.value : '0') || 0) * Number(qtyInput?.dataset?.ratio || 1);
     });
     const summary = document.getElementById('receiveSelectionSummary');
     if (summary) {
@@ -309,7 +309,7 @@ function createInOrder(id) {
             input.focus();
             return;
         }
-        items.push({ item_id: itemId, quantity: quantity });
+        items.push({ item_id: itemId, quantity: quantity, ...(input.dataset?.packId ? {pack_id:input.dataset.packId} : {}) });
     }
     if (!items.length) {
         showToast('请先勾选要下推入库的采购明细', 'warning');
@@ -467,7 +467,7 @@ function copyPurchaseOrder(id, btn) {
                         <td data-column-key="material_name">{{ item.material.name if item.material else '-' }}</td>
                         <td data-column-key="spec">{{ (item.material.spec or '-') if item.material else '-' }}</td>
                         <td data-column-key="unit">{{ item.material.unit.name if item.material and item.material.unit else '-' }}</td>
-                        <td data-column-key="quantity" class="text-end">{{ (item.quantity or 0)|quantity(2) }}</td>
+                        <td data-column-key="quantity" class="text-end">{{ (item.quantity or 0)|quantity(2) }}{% if item.packing %}<small class="d-block">{{ item.packing.quantity }} {{ item.packing.unit }} · {{ item.packing.label }}</small>{% endif %}</td>
                         {% if price_dimension_enabled %}<td data-column-key="price" class="text-end">¥{{ "%.2f"|format(item.price or 0) }}</td>{% endif %}
                         {% if price_dimension_enabled %}<td data-column-key="amount" class="text-end">¥{{ "%.2f"|format(item.amount or 0) }}</td>{% endif %}
                         <td data-column-key="contract_no">{{ line_terms(item, order)[1] or '待核对' }}</td>
@@ -515,7 +515,12 @@ function copyPurchaseOrder(id, btn) {
                         {% if order.status in ['pending', 'partial'] %}
                         <td>
                             {% if remain_qty > 0 %}
+                            {% if item.packing %}
+                            {% set boxes = (remain_qty / (item.packing.ratio|float))|round(2) %}
+                            <input type="number" class="form-control form-control-sm text-end receive-qty" data-item-id="{{ item.id }}" data-pack-id="{{ item.packing.id }}" data-ratio="{{ item.packing.ratio }}" min="0" max="{{ boxes }}" step="0.01" value="{{ boxes }}"> {{ item.packing.unit }}
+                            {% else %}
                             <input type="number" class="form-control form-control-sm text-end receive-qty" data-item-id="{{ item.id }}" min="0" max="{{ (remain_qty)|quantity(2) }}" {% if remain_qty != remain_qty|round(2) %}data-legacy-quantity step="any"{% else %}step="0.01"{% endif %} value="{{ (remain_qty)|quantity(2) }}">
+                            {% endif %}
                             {% if remain_qty != remain_qty|round(2) %}
                             <small class="d-block text-warning">本行按原单余量结清，分次新录数量最多两位小数</small>
                             {% endif %}

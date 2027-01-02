@@ -207,7 +207,7 @@ def _reverse_recorded_adjustment_stock(adjustment):
                 return False, '历史调整原库位库存不足，不能安全反提交'
             location_state[item.material_id] = (position, position_after)
             position_delta = delta
-        plans.append((material, before, delta, position, position_before, position_delta,
+        plans.append((item, material, before, delta, position, position_before, position_delta,
                       'revert_adjustment_in' if source.transaction_type == 'adjustment_in' else 'revert_adjustment_out'))
         planned_deltas.setdefault(item.material_id, []).append(delta)
         material_state[item.material_id] = (material, after)
@@ -228,7 +228,7 @@ def _reverse_recorded_adjustment_stock(adjustment):
         return None
     # Plans retain the original line sequence and each signed gross movement.
     # No data is written until every line and every intermediate balance passes.
-    for material, before, delta, position, position_before, position_delta, stage in plans:
+    for item, material, before, delta, position, position_before, position_delta, stage in plans:
         result = db.session.execute(update(Material).where(Material.id == material.id,
             Material.stock == before).values(stock=Material.stock + delta))
         if result.rowcount != 1:
@@ -239,7 +239,7 @@ def _reverse_recorded_adjustment_stock(adjustment):
             if result.rowcount != 1:
                 return False, '库位库存已变化，请回滚并刷新后重试'
             db.session.expire(position, ['quantity'])
-        add_stock_transaction(material, delta, stage, reference_type='adjustment', reference_id=adjustment.id,
+        add_stock_transaction(material, delta, stage, reference_type='adjustment', reference_id=adjustment.id, line=item,
                               warehouse=warehouse, location=warehouse.name, remark='历史调整逐行原量反提交')
         db.session.expire(material, ['stock'])
     db.session.flush()
@@ -451,7 +451,7 @@ def _reverse_recorded_order_stock(order):
             if result.rowcount!=1:
                 return False, '库位库存已变化，请回滚并刷新后重试'
             db.session.expire(location,['quantity'])
-        add_stock_transaction(material,delta,transaction_type,reference_type=source_type,
+        add_stock_transaction(material,delta,transaction_type,reference_type=source_type, line=order,
             reference_id=order.id,warehouse=warehouse,location=movement_location,remark='历史原数量反提交')
         db.session.expire(material,['stock'])
     db.session.flush()
@@ -570,8 +570,8 @@ def _reverse_recorded_opening_stock(line):
             return False, '库位库存已变化，请刷新核对后重试'
         db.session.expire(location, ['quantity'])
     if rows:
-        count = StockTransaction.query.filter(StockTransaction.id.in_(transaction_ids)).delete(
-            synchronize_session=False)
+        from services.stock_trace import _delete_opening_movements
+        count = _delete_opening_movements(transaction_ids)
         if count != len(transaction_ids):
             return False, '期初流水已变化，请回滚后重新核对'
     db.session.expire(material, ['stock'])
@@ -825,7 +825,7 @@ def prepare_in_order_revert_stock(order):
     return True, '', wh_obj
 
 
-def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
+def apply_stock_delta(material, delta, *, transaction_type, reference_type=None, line=None,
                       reference_id=None, remark='', warehouse=None, location=None, operator_id=None):
     """库存三账（①总账 + ③流水 + ②库位账）写入唯一入口。
 
@@ -912,7 +912,7 @@ def apply_stock_delta(material, delta, *, transaction_type, reference_type=None,
                     row.material_id == material.id and row.quantity == -delta for row in original.items)):
                 return False, '领料数量与原单不符，请重新核对'
             quantity_options['_sales_source'] = True
-    movement_options = {'operator_id': operator_id} if operator_id is not None else {}
+    movement_options = {'operator_id': operator_id, 'line': line}
     movement_options.update(quantity_options)
     locations_enabled = location_management_enabled()
     if locations_enabled and (location or '').strip():
@@ -1211,7 +1211,7 @@ def _reverse_recorded_transfer_stock(transfer):
             quantity = -float(row.quantity)
             add_stock_transaction(materials[row.material_id], quantity,
                 'transfer_out' if quantity < 0 else 'transfer_in',
-                reference_type='transfer', reference_id=transfer.id,
+                reference_type='transfer', reference_id=transfer.id, line=row,
                 warehouse=db.session.get(Warehouse, row.warehouse_id),
                 location=row.location, remark='历史原数量反提交调拨')
     db.session.flush()
@@ -1220,7 +1220,7 @@ def _reverse_recorded_transfer_stock(transfer):
 
 def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse=None,
                         from_location=None, to_location=None,
-                        reference_type='transfer', reference_id=None,
+                        reference_type='transfer', reference_id=None, line=None,
                         out_remark='', in_remark='',
                         out_transaction_type='transfer_out',
                         in_transaction_type='transfer_in'):
@@ -1288,7 +1288,7 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
     add_stock_transaction(
         material, -qty, out_transaction_type or 'transfer_out',
         reference_type=reference_type,
-        reference_id=reference_id,
+        reference_id=reference_id, line=line,
         location=from_location,
         warehouse=from_warehouse,
         remark=out_remark or '',
@@ -1296,7 +1296,7 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
     add_stock_transaction(
         material, qty, in_transaction_type or 'transfer_in',
         reference_type=reference_type,
-        reference_id=reference_id,
+        reference_id=reference_id, line=line,
         location=to_location,
         warehouse=to_warehouse,
         remark=in_remark or '',
@@ -1304,7 +1304,7 @@ def apply_transfer_pair(material, quantity, *, from_warehouse=None, to_warehouse
     return True, ''
 
 
-def apply_opening_balance(material, quantity, *, warehouse=None, location=None,
+def apply_opening_balance(material, quantity, *, warehouse=None, location=None, line=None,
                           txn_location=None, reference_type='opening_stock',
                           reference_id=None, remark='', sync_location=True, operator_id=None):
     """建账专用库存入口：只写 ③流水 + ②库位账，**①总账不动**。
@@ -1343,7 +1343,7 @@ def apply_opening_balance(material, quantity, *, warehouse=None, location=None,
     add_stock_transaction(
         material, qty, 'opening',
         reference_type=reference_type,
-        reference_id=reference_id,
+        reference_id=reference_id, line=line,
         location=(txn_location or _stock_location_from_warehouse(warehouse) or None),
         warehouse=warehouse,
         remark=remark or '',

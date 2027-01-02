@@ -12,7 +12,7 @@ from ai.analysis.supplier_followup import _ai_supplier_profile_response
 from ai.analysis.task_list import _ai_exception_workbench_response, _ai_pending_document_count, _ai_today_summary
 from ai.documents.draft_review import _draft_intent_response
 from ai.local_replies import _ai_clock_response, _ai_identity_response
-from ai.order_lookup import _ai_find_orders, _ai_pending_documents
+from ai.order_lookup import _ai_find_orders, _ai_pending_documents, _partial_order_query
 from ai.reply_cards import _ai_json_response, _ai_material_payload, _ai_permission_denied_response
 from models import Material
 from services.stock_predicates import _material_low_stock_filter
@@ -112,9 +112,10 @@ def _bind_intent_dispatch(*, _ai_capability_allowed, _ai_intent_material_params,
                 return _ai_permission_denied_response('warehouse_insights')
             if keyword and keyword.casefold() not in message.casefold():
                 return _ai_json_response('请明确要查的单据编号，未采用推测的单号。')
-            found_orders = _ai_find_orders(keyword or message, exact=bool(keyword and re.fullmatch(r'[A-Za-z]+\d{5,}', keyword)))
+            exact = bool(keyword and re.fullmatch(r'[A-Za-z]+\d{5,}', keyword) and not _partial_order_query(message))
+            found_orders, total = _ai_find_orders(keyword or message, exact=exact, with_total=True)
             return _ai_json_response(
-                f'找到 {len(found_orders)} 张相关单据，下面可以直接打开。' if found_orders else '没有找到相关单据，可以换完整单号再查一次。',
+                f'找到 {total} 张相关单据，下面列出 {len(found_orders)} 张，可直接打开。' if found_orders else '没有找到相关单据，可以换完整单号再查一次。',
                 found_orders,
                 [{'label': '全部待处理', 'url': url_for('pending_documents')}],
             )

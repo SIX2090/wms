@@ -20,10 +20,12 @@
     <button type="submit" class="btn btn-primary">查询</button>
 </form>
 {% if warehouse %}
+<p class="small text-muted">需料日缺口按待领需求扣减本仓现存分配和按期承诺分配。两项均按需料日先后分配一次。
+采购承诺尚未入库。预计迟到、已逾期、日期未定及请购仅供跟进，同一供应可能在多行提示，请勿累加。</p>
 {{ list_columns_toolbar('purchaseWorkOrderFollowupTable') }}
 <div class="table-responsive">
     <table id="purchaseWorkOrderFollowupTable" data-wms-column-context="list" class="table table-sm align-middle">
-        <thead><tr><th data-column-key="order_no" data-field-settings-required="true">工单</th><th data-column-key="material" data-field-settings-required="true">物料</th><th data-column-key="required_date">需料日</th><th data-column-key="demand">待领需求</th><th data-column-key="stocked">现存分配</th><th data-column-key="on_time">按时到货</th><th data-column-key="shortage" data-field-settings-required="true">预计仍缺</th><th data-column-key="actions" data-field-settings-required="true">采购跟进</th></tr></thead>
+        <thead><tr><th data-column-key="order_no" data-field-settings-required="true">工单</th><th data-column-key="material" data-field-settings-required="true">物料</th><th data-column-key="required_date">需料日</th><th data-column-key="demand">待领需求</th><th data-column-key="stocked">现存分配</th><th data-column-key="on_time">按期承诺分配</th><th data-column-key="shortage" data-field-settings-required="true">需料日缺口</th><th data-column-key="actions" data-field-settings-required="true">采购跟进</th></tr></thead>
         <tbody>
         {% for row in rows %}
         <tr>
@@ -31,14 +33,14 @@
                 {% else %}{{ row.work_order.work_order_no }}{% endif %}</td>
             <td data-column-key="material">{{ row.material.code }} {{ row.material.name }} {{ row.material.unit.name if row.material.unit else '' }}</td>
             <td data-column-key="required_date">{{ row.required_date or '待定' }}</td>
-            <td data-column-key="demand">{{ row.quantity }}</td><td data-column-key="stocked">{{ row.stock_used }}</td><td data-column-key="on_time">{{ row.arrival_quantity }}</td>
-            <td data-column-key="shortage"{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage }}</td>
+            <td data-column-key="demand">{{ row.quantity|quantity }}</td><td data-column-key="stocked">{{ row.stock_used|quantity }}</td><td data-column-key="on_time">{{ row.arrival_quantity|quantity }}</td>
+            <td data-column-key="shortage"{% if row.shortage %} class="text-danger fw-semibold"{% endif %}>{{ row.shortage|quantity }}</td>
             <td data-column-key="actions">
                 {% for plan in row.arrivals %}
-                <div>{{ purchase_link(plan) }} {{ plan.receipt_date }} 到 {{ plan.quantity }}</div>
+                <div>{{ purchase_link(plan) }} {{ plan.receipt_date }} 承诺分配 {{ plan.quantity|quantity }}</div>
                 {% endfor %}
                 {% for plan in row.off_schedule %}
-                <div class="text-muted">{{ purchase_link(plan) }} {{ plan.receipt_date }} · {{ plan.quantity }} · 待确认能否满足需料日</div>
+                <div class="text-muted">{{ purchase_link(plan) }} {{ plan.receipt_date }} · {{ plan.reason }} {{ plan.quantity|quantity }}（未抵扣）</div>
                 {% endfor %}
                 {% for plan in row.unconfirmed %}
                 <div class="text-muted">{{ purchase_link(plan) }} {{ plan.planned_date or '交期未定' }} · 待确认 {{ plan.quantity }}</div>

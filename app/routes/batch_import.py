@@ -388,16 +388,11 @@ def register_batch_import_routes(app):
                         db.session.add(material)
                         db.session.flush()
                         warnings.append(f'自动创建物料：{material_code}')
-                    unit = Unit.query.filter_by(name=unit_name).first() if unit_name else None
-                    if not unit and unit_name:
-                        unit = Unit.query.filter_by(code=unit_name).first()
-                    if not unit and unit_name:
-                        unit = Unit(code=unit_name, name=unit_name)
-                        db.session.add(unit)
-                        db.session.flush()
-                        warnings.append(f'自动创建单位：{unit_name}')
-                    if material and unit and not material.unit_id:
-                        material.unit_id = unit.id
+                    from services.packing import _import_base
+                    if not _import_base(material, unit_name, warnings):
+                        skip += 1
+                        skip_details.append(f'第{row_idx}行：仅可按物料基本单位导入，包装请在采购单据换算')
+                        continue
                     # 空白或原填零沿用回算。明确的正金额舍入到零时仍为零。
                     raw_amount = get_val('amount')
                     if amt == 0:
@@ -850,16 +845,11 @@ def register_batch_import_routes(app):
                         db.session.add(material)
                         db.session.flush()
                         warnings.append(f'自动创建物料：{material_code}')
-                    unit = Unit.query.filter_by(name=unit_name).first() if unit_name else None
-                    if not unit and unit_name:
-                        unit = Unit.query.filter_by(code=unit_name).first()
-                    if not unit and unit_name:
-                        unit = Unit(code=unit_name, name=unit_name)
-                        db.session.add(unit)
-                        db.session.flush()
-                        warnings.append(f'自动创建单位：{unit_name}')
-                    if material and unit and not material.unit_id:
-                        material.unit_id = unit.id
+                    from services.packing import _import_base
+                    if not _import_base(material, unit_name, warnings):
+                        skip += 1
+                        skip_details.append(f'第{row_idx}行：仅可按物料基本单位导入，包装请在采购单据换算')
+                        continue
                     qty = get_num('quantity')
                     prc = row_prc
                     amt = row_amt

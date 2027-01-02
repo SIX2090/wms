@@ -146,6 +146,36 @@ function buildTestPage() {
     global.Event = function Event(type, opts) { return { type, bubbles: !!(opts && opts.bubbles) }; };
     global.showToast = () => {};
 
+    // BUG-2027-01-02-642 只换包装不改数值时也需要保存。恢复来源以后才允许按原行校验包装。
+    {
+        const p = buildTestPage();
+        const tr = p.tbody.rows[0];
+        tr.querySelector('.material-code').value = 'RETRY';
+        tr.querySelector('.material-qty').value = '2';
+        tr.dataset.source = '42';
+        const pack = {pack_id:'3', ratio:'12', key:'code=RETRY&source=42&purpose=return'};
+        global.WMS.capturePackDraft = row => row.currentPack;
+        global.WMS.restorePackDraft = (row, value) => {
+            assert.equal(row.dataset.source, '42');
+            row.currentPack = value;
+        };
+        const guard = draftMod.attach({document:p.doc, form:'testForm', bodyId:'testBody',
+            scope:'return:pack', storage:makeStorage(),
+            captureRowMeta: row => ({source:row.dataset.source}),
+            restoreRowMeta: (row, meta) => {row.dataset.source = meta.source;}
+        });
+        tr.currentPack = pack;
+        assert.equal(guard.saveNow(), true);
+        assert.deepEqual(guard.read().rows[0].packDraft, pack);
+        delete tr.currentPack;
+        delete tr.dataset.source;
+        assert.equal(guard.restore(), true);
+        assert.deepEqual(tr.currentPack, pack);
+        guard.destroy();
+        delete global.WMS.capturePackDraft;
+        delete global.WMS.restorePackDraft;
+    }
+
     // 1. 纯函数校验
     assert.equal(draftMod.isDraftExpired({ savedAt: Date.now() - 8 * 86400 * 1000 }, Date.now()), true);
     assert.equal(draftMod.isDraftExpired({ savedAt: Date.now() - 60 * 1000 }, Date.now()), false);

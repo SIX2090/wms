@@ -23,6 +23,7 @@ from services.purchase_execution import (
     _purchase_pending_receipt_line_expr, unplaced_request_quantities,
 )
 from services.device_quantities import check_device_quantity
+from services.inventory_analysis_report import _inventory_suggest_qty
 from services.stock_primitives import _material_alert_status_values, get_warehouse_stock_quantities
 from utils import parse_date_value, parse_float_value
 from datetime import date, datetime
@@ -247,6 +248,29 @@ def get_material_in_transit_quantities(material_ids=None, *, warehouse=None):
     return result
 
 
+def replenishment_metrics(material, stock, min_stock, safety_stock, alert_status, transit):
+    """上限测算只看实存；新增请购按预警线扣除未结采购和未转请购，不推断工单齐套。"""
+    po_qty = round_to_2_decimals(transit.get('po_qty', 0))
+    pr_qty = round_to_2_decimals(transit.get('pr_qty', 0))
+    total = round_to_2_decimals(po_qty + pr_qty)
+    target = round_to_2_decimals(max(safety_stock or 0, min_stock or 0))
+    inactive = material.status == 'inactive'
+    suggested = (round_to_2_decimals(max(0, target - (stock or 0) - total))
+                 if target > 0 and not inactive else 0.0)
+    maximum = material.max_stock or 0
+    return {
+        'max_stock': maximum,
+        'top_up_qty': 0.0 if inactive else _inventory_suggest_qty(stock or 0, min_stock or 0, maximum),
+        'target_stock': target,
+        'in_transit_po_qty': po_qty,
+        'pending_pr_qty': pr_qty,
+        'in_transit_total': total,
+        'suggested_qty': suggested,
+        # 兼容旧调用方的合计标记，仅表示无需再请购，不代表采购或到仓。
+        'covered_by_in_transit': alert_status in ('low', 'danger') and not inactive and suggested <= 0 and total > 0,
+    }
+
+
 def compute_replenishment_items(
     materials=None,
     warehouse=None,
@@ -296,24 +320,9 @@ def compute_replenishment_items(
         if only_alert and alert_status not in ('low', 'danger'):
             continue
 
-        transit = in_transit_map.get(material.id) or {}
-        po_qty = round_to_2_decimals(transit.get('po_qty', 0))
-        pr_qty = round_to_2_decimals(transit.get('pr_qty', 0))
-        in_transit_total = round_to_2_decimals(po_qty + pr_qty)
-        target_stock = round_to_2_decimals(max(safety_stock or 0, min_stock or 0))
-        if is_inactive or target_stock <= 0:
-            suggested_qty = 0.0
-        else:
-            raw_gap = target_stock - (stock or 0) - in_transit_total
-            suggested_qty = round_to_2_decimals(raw_gap) if raw_gap > 0 else 0.0
-        covered_by_in_transit = (
-            alert_status in ('low', 'danger')
-            and not is_inactive
-            and suggested_qty <= 0
-            and in_transit_total > 0
-        )
-
-        if only_net_shortage and suggested_qty <= 0:
+        metrics = replenishment_metrics(material, stock, min_stock, safety_stock, alert_status,
+                                        in_transit_map.get(material.id) or {})
+        if only_net_shortage and metrics['suggested_qty'] <= 0:
             continue
 
         items.append({
@@ -330,12 +339,7 @@ def compute_replenishment_items(
             'stock': round_to_2_decimals(stock or 0),
             'min_stock': round_to_2_decimals(min_stock or 0),
             'safety_stock': round_to_2_decimals(safety_stock or 0),
-            'target_stock': target_stock,
-            'in_transit_po_qty': po_qty,
-            'pending_pr_qty': pr_qty,
-            'in_transit_total': in_transit_total,
-            'suggested_qty': suggested_qty,
-            'covered_by_in_transit': covered_by_in_transit,
+            **metrics,
             'is_inactive': is_inactive,
             'status': alert_status,
             'status_label': inventory_alert_status_label(alert_status, stock, min_stock, safety_stock),
@@ -531,7 +535,7 @@ def build_low_stock_wecom_markdown(items, summary, public_url=''):
     danger_count = int(summary.get('danger_count') or 0)
     total_count = int(summary.get('shortage_count') or len(items))
     exclude_in_transit = bool(summary.get('exclude_in_transit', True))
-    mode_label = '已扣在途采购/已请购净缺口' if exclude_in_transit else '全部预警物料'
+    mode_label = '仅需新增请购的物料' if exclude_in_transit else '全部预警物料'
 
     lines = [
         f'### 【WMS 每日缺货补货提醒】{today_text}',
@@ -541,12 +545,9 @@ def build_low_stock_wecom_markdown(items, summary, public_url=''):
     ]
     for idx, item in enumerate(items[:15], start=1):
         tag = '🔴' if item['status'] == 'low' else '🟠'
-        transit_text = (
-            f'，在途 {item["in_transit_total"]:g}' if item.get('in_transit_total', 0) > 0 else ''
-        )
-        suggest_text = (
-            f'，建议补货 **{item["suggested_qty"]:g}**' if item.get('suggested_qty', 0) > 0 else ''
-        )
+        transit_text = (f'，采购待收 {item.get("in_transit_po_qty", 0):g}'
+                        f'，未转请购 {item.get("pending_pr_qty", 0):g}')
+        suggest_text = f'，新增请购 **{item["suggested_qty"]:g}**'
         name_safe = str(item.get('name') or '').replace('\n', ' ')[:24]
         code_safe = str(item.get('code') or '').replace('\n', ' ')[:20]
         lines.append(
@@ -671,7 +672,7 @@ def run_low_stock_digest(force=False, trigger_source='scheduler'):
         return result
 
     top_samples = '、'.join(
-        f"{row['code']}({row['name']} 缺{row['suggested_qty']:g})"
+        f"{row['code']}({row['name']} 建议新增请购{row['suggested_qty']:g})"
         if row['suggested_qty'] > 0
         else f"{row['code']}({row['name']} 现存{row['stock']:g})"
         for row in items[:10]
@@ -679,10 +680,10 @@ def run_low_stock_digest(force=False, trigger_source='scheduler'):
     more_suffix = f' 等共 {shortage_count} 项' if shortage_count > 10 else ''
     title = f'每日缺货补货提醒：{shortage_count} 项物料待关注（红警 {low_count} / 预警 {danger_count}）'
     content = (
-        f'截至 {now_text}，共发现 {shortage_count} 项待补货物料（最低库存红警 {low_count} 项，'
+        f'截至 {now_text}，共发现 {shortage_count} 项预警物料（最低库存红警 {low_count} 项，'
         f'安全库存预警 {danger_count} 项；'
-        f'{"已扣除在途采购与已请购量" if cfg["exclude_in_transit"] else "含在途未扣减"}）：'
-        f'{top_samples}{more_suffix}。请前往「库存预警」页勾选并一键转采购申请。'
+        f'{"仅需新增请购" if cfg["exclude_in_transit"] else "含无需新增请购的物料"}）：'
+        f'{top_samples}{more_suffix}。建议量已扣采购待收和未转请购，请在「库存预警」页核对。'
     )
 
     notification = Notification(

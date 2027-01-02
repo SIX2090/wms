@@ -413,6 +413,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if business_type == '采购入库' %}<script defer data-purpose="receipt" src="{{ url_for('static', filename='js/material-pack.js') }}?v={{ static_asset_version('js/material-pack.js') if static_asset_version is defined else '1' }}"></script>{% endif %}
 {% if business_type == '采购入库' %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/quantity-column-paste.js') }}?v={{ static_asset_version('js/quantity-column-paste.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/purchase-paste-review.js') }}?v={{ static_asset_version('js/purchase-paste-review.js') if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}"></script>

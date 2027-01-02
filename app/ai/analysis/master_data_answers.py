@@ -1,4 +1,6 @@
 """AI-C01 主数据质量、待核对清单与导入建议，只读并沿用主数据授权。"""
+from heapq import nlargest
+
 from ai.help_intents import (
     _ai_is_master_data_fix_list_question,
     _ai_is_master_data_health_question,
@@ -148,17 +150,21 @@ def _ai_master_data_fix_list_response(message, context=None, force=False):
     materials = (
         Material.query.options(joinedload(Material.unit), joinedload(Material.category), joinedload(Material.supplier))
         .order_by(Material.created_at.desc(), Material.id.desc())
-        .limit(300)
-        .all()
+        .yield_per(300)
     )
-    material_rows = []
-    for material in materials:
-        issues = _ai_material_master_issues(material)
-        if not issues:
-            continue
-        score = sum(weight for _name, weight in issues)
-        material_rows.append((score, material, [name for name, _weight in issues]))
-    material_rows.sort(key=lambda row: (row[0], abs(row[1].stock or 0)), reverse=True)
+    issue_count = 0
+
+    def candidates():
+        nonlocal issue_count
+        for material in materials:
+            issues = _ai_material_master_issues(material)
+            if issues:
+                issue_count += 1
+                score = sum(weight for _name, weight in issues)
+                yield score, material, [name for name, _weight in issues]
+
+    # 全量沿用同一套检查规则，只在内存保留优先级最高的十二项。
+    material_rows = nlargest(12, candidates(), key=lambda row: (row[0], abs(row[1].stock or 0)))
 
     suppliers = (
         Supplier.query
@@ -186,6 +192,7 @@ def _ai_master_data_fix_list_response(message, context=None, force=False):
             func.max(Material.name).label('name'),
             func.max(Material.spec).label('spec'),
             func.count(Material.id).label('cnt'),
+            func.count().over().label('group_count'),
             func.group_concat(Material.code, ',').label('codes'),
         )
         .filter(_dup_name != '')
@@ -235,10 +242,10 @@ def _ai_master_data_fix_list_response(message, context=None, force=False):
 
     lines = [
         '**基础资料修复清单**',
-        f'- 待修物料：{len(material_rows)} 个；优先显示前 {min(len(material_rows), 12)} 个。',
+        f'- 待修物料：{issue_count} 个；优先显示前 {len(material_rows)} 个。',
         f'- 待补供应商联系人/电话：{supplier_missing_contact_count} 个。',
         f'- 待补客户联系人/电话：{customer_missing_contact_count} 个。',
-        f'- 重复物料线索：{len(duplicate_rows)} 组已列出前几组。',
+        f'- 重复物料线索：{duplicate_rows[0].group_count if duplicate_rows else 0} 组，列出 {len(duplicate_rows)} 组。',
         '',
     ]
     if material_rows:

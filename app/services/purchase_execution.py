@@ -271,13 +271,12 @@ def _purchase_pending_receipt_line_expr(completed_col, draft_col, returned_col=N
     quantity = func.coalesce(PurchaseOrderItem.quantity, 0)
     reserved = func.coalesce(PurchaseOrderItem.received_quantity, 0)
     completed = func.coalesce(completed_col, 0)
-    draft = func.coalesce(draft_col, 0)
     returned = func.coalesce(returned_col, 0) if returned_col is not None else 0
-    net_without_draft = case((reserved > draft, reserved - draft), else_=0)
+    # 有关联入库凭证时，历史占用多出的数量不能充当实收。仅无凭证的旧行沿用原有在途口径。
     effective_received = case(
-        (returned > STOCK_COMPARE_EPSILON, completed),
-        (completed >= net_without_draft, completed),
-        else_=net_without_draft,
+        (db.and_(completed_col.is_(None), draft_col.is_(None), returned <= STOCK_COMPARE_EPSILON,
+                 reserved > 0), reserved),
+        else_=completed,
     )
     return case((quantity <= effective_received, 0), else_=quantity - effective_received)
 

@@ -858,11 +858,9 @@ def render_doc_excel_print(target_code, order, items=None, template_id=None,
         print_items = [_project(item, item_fields, {
             'tax_rate': f"{(item.tax_rate or 0) * 100:.4f}".rstrip('0').rstrip('.') + '%'
         }) for item in (print_items or [])]
-    if target_code == 'purchase_order':
-        from services.purchase_monitor import build_purchase_order_execution
-        execution = build_purchase_order_execution(order)
-        print_items = [_project(item, item_fields, {'received_quantity': execution.get(item.id, {}).get('completed_quantity', 0)})
-                       for item in (print_items or [])]
+    if target_code in ('purchase_order', 'in_order', 'out_order'):
+        from services.packing import _print_stock_rows
+        print_items = _print_stock_rows(target_code, order, print_items, item_fields)
     if target_code == 'requisition':
         print_items = [_project(item, item_fields, {
             'issued_quantity': item.quantity if order.status == 'completed' else 0

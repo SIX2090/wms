@@ -197,7 +197,7 @@ def _apply_opening_stock_balance(opening, material, new_quantity, new_price, new
             quantity_delta,
             warehouse=warehouse or (opening.warehouse if opening.warehouse_id else None),
             location=location or None,
-            reference_id=opening.id,
+            reference_id=opening.id, line=opening,
             remark=remark or '期初库存调整',
             sync_location=bool(warehouse),
             operator_id=operator_id,

@@ -631,7 +631,7 @@ def register_after_sale_out_routes(app):
                             item.quantity or 0,
                             transaction_type='revert_after_sale_out',
                             reference_type='after_sale_out_order',
-                            reference_id=order.id,
+                            reference_id=order.id, line=item,
                             remark=f'反提交售后出库 {order.order_no}',
                             warehouse=order.warehouse,
                             location=order.location,

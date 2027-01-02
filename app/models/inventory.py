@@ -12,6 +12,7 @@ from datetime import datetime
 __all__ = [
     'LocationInventory',
     'StockTransaction',
+    'StockTransactionTrace',
 ]
 
 
@@ -81,3 +82,40 @@ class StockTransaction(db.Model):
     operator = db.relationship('User', backref='stock_transactions')
     # B1 治本：仓库关联（只读展示用；归属判定一律走 warehouse_id，不回退 location 猜测）
     warehouse = db.relationship('Warehouse')
+
+
+class StockTransactionTrace(db.Model):
+    packing = db.Column(db.JSON(none_as_null=True))
+    """一次过账中一份实际行和来源的基础量。单据可删，凭证标识及归属保留过账快照。"""
+    __tablename__ = 'stock_transaction_trace'
+    __table_args__ = (
+        db.Index('idx_trace_transaction', 'transaction_id'),
+        db.Index('idx_trace_document', 'document_type', 'document_id', 'line_id'),
+        db.Index('idx_trace_source', 'source_type', 'source_id', 'source_line_id'),
+        db.Index('idx_trace_original', 'original_transaction_id'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    transaction_id = db.Column(db.Integer, db.ForeignKey('stock_transaction.id', ondelete='CASCADE'), nullable=False)
+    transaction = db.relationship('StockTransaction')
+    event = db.Column(db.String(20), nullable=False)
+    quantity = db.Column(db.Float, nullable=False)
+    unit_id = db.Column(db.Integer)
+    document_type = db.Column(db.String(50), nullable=False)
+    document_id = db.Column(db.Integer)
+    document_no = db.Column(db.String(100))
+    document_created_at = db.Column(db.DateTime)
+    document_date = db.Column(db.Date)
+    business_type = db.Column(db.String(50))
+    line_id = db.Column(db.Integer)
+    contract_no = db.Column(db.String(50))
+    project_name = db.Column(db.String(200))
+    source_type = db.Column(db.String(50))
+    source_id = db.Column(db.Integer)
+    source_no = db.Column(db.String(100))
+    source_line_id = db.Column(db.Integer)
+    source_created_at = db.Column(db.DateTime)
+    sources = db.Column(db.JSON, nullable=False)
+    # 一笔原流水可能含几行分摊。按原分摊核销，防止冲掉同单另一行。
+    original_transaction_id = db.Column(db.Integer)
+    original_trace_id = db.Column(db.Integer)
+    reason = db.Column(db.String(200))

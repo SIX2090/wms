@@ -65,5 +65,6 @@ data class InOutDetailItem(
     @SerializedName("remark") val remark: String? = null,
     @SerializedName("business_date") val businessDate: String? = null,
     @SerializedName("contract_no") val contractNo: String? = null,
-    @SerializedName("project_name") val projectName: String? = null
+    @SerializedName("project_name") val projectName: String? = null,
+    @SerializedName("trace_text") val traceText: String? = null
 )

@@ -214,10 +214,12 @@ def amend_confirmed_sale(order, delivery_date, requested, price_enabled, *, line
     return original, _amendment_snapshot(order)
 
 
-def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
+def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None, line_dispatch=None):
     """按草稿和交期返回本仓现存、各单可用量和该单之前的占用需求。
 
     传入 material_ids 时仅扫描相关物料的分仓库存与需求，避免选单页触发整仓历史流水全表扫描。
+    如传入 line_dispatch，按原销售明细 ID 写入（含本行草稿的分配量、截至本行的累计需求）。
+    订单与物料共享的下推上限仍通过第二个返回值提供，不能用作每行的默认数量。
     """
     scoped_ids = sorted({int(mid) for mid in material_ids if mid is not None}) if material_ids is not None else None
     if stock is None:
@@ -251,7 +253,11 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
     pending = dict(material_rows(pending_q.group_by(SalesOrderItem.id)))
     held = {lid: min(qty, max(0, pending.get(lid, 0))) for _, _, lid, qty in demands}
     reserved, own = defaultdict(float), defaultdict(float)
+    covered = {}
     for oid, mid, lid, _ in demands:
+        if line_dispatch is not None:
+            # 草稿先占。历史草稿总量超过现存时，同一份实物也只能分给一行。
+            covered[lid] = min(held[lid], max(0, stock.get(mid, 0) - reserved[mid]))
         reserved[mid] += held[lid]
         own[oid, mid] += held[lid]
     available, ahead = {}, {}
@@ -263,8 +269,11 @@ def sales_dispatch_snapshot(warehouse, *, stock=None, material_ids=None):
         free = max(0, stock.get(mid, 0) - reserved[mid])
         available[key] = sales_quantity(min(max(0, stock.get(mid, 0)), own[key] + allocated[key] + free))
         unheld = max(0, qty - held[lid])
-        allocated[key] += min(free, unheld)
+        granted = min(free, unheld)
+        allocated[key] += granted
         reserved[mid] += unheld
+        if line_dispatch is not None:
+            line_dispatch[lid] = sales_quantity(covered[lid] + granted), sales_quantity(reserved[mid])
     return stock, available, ahead
 
 

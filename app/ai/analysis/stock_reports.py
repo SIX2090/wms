@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 from utils import normalize_stock_quantity
 from ai.legacy import report_prices_visible as _ai_report_prices_visible
-from ai.purchase_workbench_queries import _purchase_item_effective_received_map
+from ai.analysis.supplier_profile import _pending_order_quantities, _unit_quantities_text
 from core.settings import inventory_alert_enabled
 from flask import request, url_for
 from models import InOrder, OutOrder, PurchaseOrder, Supplier, Warehouse
@@ -14,8 +14,6 @@ from services.document_line_values import _clean_int
 from services.purchase_monitor import get_purchase_in_transit_by_material
 from services.stock_predicates import _material_low_stock_filter
 from services.warehouse_monthly_report import _shift_month_start
-from sqlalchemy.orm import selectinload
-from utils import STOCK_COMPARE_EPSILON, round_to_2_decimals
 
 
 def _ai_stage4_out_qty_by_material(days=30):
@@ -264,29 +262,24 @@ def _ai_stage4_supplier_performance_report(days=90, limit=12):
     include_prices = _ai_report_prices_visible()
     lines.append('| 供应商 | 订单数 | 逾期未完 | 未到货数量 |' + (' 采购金额 |' if include_prices else '') + ' 履约判断 |')
     lines.append('|---|---:|---:|---:|' + ('---:|' if include_prices else '') + '---|')
+    pending = _pending_order_quantities().filter(
+        PurchaseOrder.supplier_id.in_([row.id for row in rows]), PurchaseOrder.date >= cutoff,
+    )
+    delayed = {}
+    quantities = {}
+    for sid, oid, unit, due, qty in pending:
+        totals = quantities.setdefault(sid, {})
+        totals[unit] = totals.get(unit, 0) + qty
+        if due and due < today_value:
+            delayed.setdefault(sid, set()).add(oid)
     for row in rows:
-        orders = PurchaseOrder.query.options(selectinload(PurchaseOrder.items)).filter(
-            PurchaseOrder.supplier_id == row.id,
-            PurchaseOrder.date >= cutoff,
-        ).all()
-        effective_map = _purchase_item_effective_received_map([o.id for o in orders])
-        overdue = 0
-        remaining_qty = 0
-        for order in orders:
-            # D-03 / AUD-009a：未到货数量按有效已完成实收计算（排除未完成草稿占用），行级 max(0)
-            remaining = sum(
-                max(
-                    (item.quantity or 0) - effective_map.get(item.id, round_to_2_decimals(item.received_quantity or 0)),
-                    0,
-                )
-                for item in order.items or []
-            )
-            remaining_qty += remaining
-            if order.expected_date and order.expected_date < today_value and remaining > STOCK_COMPARE_EPSILON and order.status not in ('completed', 'closed'):
-                overdue += 1
-        status = '风险' if overdue else ('跟进' if remaining_qty > 0 else '正常')
+        overdue = len(delayed.get(row.id, ()))
+        totals = quantities.get(row.id, {})
+        remaining = (round(float(next(iter(totals.values()))), 4) if len(totals) == 1
+                     else _unit_quantities_text(totals))
+        status = '风险' if overdue else ('跟进' if totals else '正常')
         amount = f'{float(row.total_amount or 0):,.2f} | ' if include_prices else ''
-        lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {normalize_stock_quantity(remaining_qty)} | {amount}{status} |')
+        lines.append(f'| {row.name or "-"} | {row.order_count} | {overdue} | {remaining} | {amount}{status} |')
     return '\n'.join(lines)
 
 

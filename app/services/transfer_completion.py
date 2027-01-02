@@ -100,7 +100,7 @@ def post_transfer_in_transaction(transfer):
             to_warehouse=transfer.to_warehouse,
             from_location=transfer.from_location,
             to_location=transfer.to_location,
-            reference_id=transfer.id,
+            reference_id=transfer.id, line=item,
             out_remark=f'调拨到 {transfer.to_location}',
             in_remark=f'来自 {transfer.from_location}',
         )

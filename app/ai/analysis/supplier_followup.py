@@ -5,8 +5,9 @@ from ai.workbench_intents import _ai_is_supplier_followup_question
 import re
 from datetime import date, timedelta
 from flask import url_for
-from models import PurchaseOrder, PurchaseOrderItem, Supplier
-from services.purchase_monitor import purchase_order_status_label
+from models import Material, PurchaseOrder, PurchaseOrderItem, Supplier
+from sqlalchemy.orm import joinedload
+from services.purchase_monitor import pending_purchase_lines, purchase_order_status_label
 from ai.legacy import report_prices_visible as _ai_report_prices_visible
 from ai.purchase_workbench_queries import _ai_top_supplier_by_recent_purchase
 from ai.workbench_intents import _ai_is_supplier_profile_question
@@ -42,14 +43,17 @@ def _ai_supplier_from_message(message):
 
 def _ai_purchase_followup_orders(supplier=None):
     """按行确认日期和有效待收量筛选，不能先截取其他供应商的前 N 张。"""
-    from ai.read_queries import pending_purchase_lines
-    base, due = pending_purchase_lines()
+    base, segments = pending_purchase_lines()
+    due = segments.due
     if supplier is not None:
         base = base.filter(PurchaseOrder.supplier_id == supplier.id)
     groups = {}
-    for item, order, remaining in (base.filter(due <= date.today() + timedelta(days=3))
-                                   .order_by(due, PurchaseOrder.id, PurchaseOrderItem.id)):
-        groups.setdefault(order, []).append((item, remaining, item.confirmed_receipt_date or order.expected_date))
+    rows = (base.filter(due <= date.today() + timedelta(days=3))
+            .options(joinedload(PurchaseOrder.supplier),
+                     joinedload(PurchaseOrderItem.material).joinedload(Material.unit))
+            .order_by(due, PurchaseOrder.id, PurchaseOrderItem.id))
+    for item, order, remaining, expected, _ in rows:
+        groups.setdefault(order, []).append((item, remaining, expected))
     return groups
 
 

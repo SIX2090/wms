@@ -55,6 +55,7 @@ from services.document_filters import (
 )
 from services.document_line_values import is_future_date, resolve_item_contract
 from services.import_rows import _get_excel_cell, _read_import_sheet
+from services.packing import _prepare_stock, _fields, _pack_note
 from services.material_payloads import serialize_material_with_stock
 from services.operation_history import get_recent_operation_logs, log_audit
 from services.order_anomalies import _check_out_order_anomalies
@@ -356,7 +357,7 @@ def _build_out_order_excel(order, box_numbers=None, show_price=None):
             '物料编码': getattr(material, 'code', None) or '',
             '物料名称': getattr(item, 'equipment_name', None) or getattr(material, 'name', None) or '',
             '规格': getattr(item, 'equipment_spec', None) or getattr(material, 'spec', None) or '',
-            '单位': getattr(getattr(material, 'unit', None), 'name', None) or '',
+            '单位': _pack_note(item, getattr(getattr(material, 'unit', None), 'name', None) or ''),
             '合同编号': getattr(item, 'contract_no', None) or contract_no,
         }
         if business_type == '销售出库':
@@ -1288,9 +1289,7 @@ def register_out_order_routes(app):
                     return api_error('出库单号已存在，不能覆盖原单据。请刷新新增页面后重试；编辑原单请从原单据打开。', 409)
                 else:
                     order = OutOrder(
-                        order_no=order_no,
-                        status='pending',
-                        operator_id=current_user.id,
+                        order_no=order_no, status='pending', operator_id=current_user.id,
                         source_sales_order_id=source_sales_order.id if source_sales_order else None,
                     )
             if business_type == '领料单':
@@ -1300,18 +1299,15 @@ def register_out_order_routes(app):
             db.session.add(order)
             db.session.flush()
 
-            order.order_no = order_no
-            order.date = order_date
-            order.business_type = business_type
-            order.department_id = department_id
+            order.order_no, order.date = order_no, order_date
+            order.business_type, order.department_id = business_type, department_id
             order.supplier_id = resolved_supplier_id if is_purchase_return else None
             if not is_purchase_return:
                 order.purchase_return_disposition = None
             elif 'purchase_return_disposition' in data:
                 order.purchase_return_disposition = disposition or None
             order.picker = picker or None
-            order.warehouse = warehouse
-            order.location = location
+            order.warehouse, order.location = warehouse, location
             linked_sales_outbound = _linked_sales_outbound(order)
             if order_id and linked_sales_outbound:
                 original_customer = _sales_outbound_source_customer(order)
@@ -1324,8 +1320,7 @@ def register_out_order_routes(app):
                 order.purpose = purpose or None
             order.remark = remark
             order.contract_id = resolved_contract_id
-            order.contract_no = contract_no or None
-            order.project_name = project_name or None
+            order.contract_no, order.project_name = contract_no or None, project_name or None
 
             submitted_items = []
             if isinstance(payload, dict):
@@ -1346,6 +1341,9 @@ def register_out_order_routes(app):
                 return api_error('价格显示设置已变化，请重新打开出库单后重试', 409)
             sales_quantity_only = not prices_visible
             original_rows = {row.id: row for row in order.items} if order_id else {}
+            if any(x.packing for x in original_rows.values()):
+                db.session.rollback()
+                return api_error('请按原退供包装办理，不能用基本量覆盖')
             financial_change = not original_rows or len(original_rows) != len(submitted_items or [])
             used_lines = set()
             # SALES-AUDIT-005 重建前逐行保留原销售来源及同料行数，禁止合并数量。
@@ -1429,6 +1427,11 @@ def register_out_order_routes(app):
                 if original is not None and (original.material_id != material.id
                                              or original.source_sales_order_item_id != preserved_source_id):
                     original = None
+                try:
+                    pack = _prepare_stock(material, submitted_item, 'return' if is_purchase_return else '', prices_visible)
+                except (TypeError, ValueError) as exc:
+                    db.session.rollback()
+                    return api_error(str(exc))
                 quantity = parse_float_value(submitted_item.get('quantity'), 0)
                 source = None
                 if preserved_source_id:
@@ -1551,15 +1554,10 @@ def register_out_order_routes(app):
                             return api_error('出库合同与原销售明细不一致，请按原销售订单核对')
                         item_cid, item_cno, item_pname = basis.contract_id, basis.contract_no, basis.project_name
                 db.session.add(OutOrderItem(
-                    out_order_id=order.id,
-                    material_id=material.id,
-                    quantity=quantity,
-                    price=price,
-                    amount=amount,
-                    remark=(submitted_item.get('remark') or '').strip() or None,
-                    contract_id=item_cid,
-                    contract_no=item_cno,
-                    project_name=item_pname,
+                    out_order_id=order.id, material_id=material.id,
+                    quantity=quantity, **_fields(pack, price, amount),
+                    remark=(submitted_item.get('remark') or '').strip() or None, contract_id=item_cid,
+                    contract_no=item_cno, project_name=item_pname,
                     source_sales_order_item_id=preserved_source_id,
                     source_in_order_item_id=source_in_order_item_id,
                 ))
@@ -1834,6 +1832,8 @@ def register_out_order_routes(app):
         if _active_outbound_allocations(order).first():
             return fail(_PUSH_EDIT_MESSAGE, 409)
 
+        if item.packing:
+            return fail('包装退货请从原行重新办理', 409)
         target_material_id = item.material_id
         material_code = (request.form.get('code') or '').strip()
         if material_code:
@@ -2126,7 +2126,7 @@ def register_out_order_routes(app):
                         item.material, item.quantity or 0,
                         transaction_type='revert_out',
                         reference_type='out_order',
-                        reference_id=order.id,
+                        reference_id=order.id, line=item,
                         warehouse=order.warehouse,
                         location=order.location,
                     )
@@ -2452,19 +2452,19 @@ def register_out_order_routes(app):
                 continue
             try:
                 audit_checkpoint = stock_document_audit_checkpoint(order)
-                for item in order.items:
-                    # P2-3 收敛：与单据版 complete_out_order 同一入口（原子扣减
-                    # 与库位同步由入口内部完成，单张失败经 ValueError 只回滚本单）。
-                    ok, error_msg = apply_stock_delta(
-                        item.material, -(item.quantity or 0),
-                        transaction_type='out',
-                        reference_type='out_order',
-                        reference_id=order.id,
-                        warehouse=order.warehouse,
-                        location=order.location,
-                    )
-                    if not ok:
-                        raise ValueError(error_msg or f'物料 {item.material.code if item.material else ""} 库存不足')
+                from services.stock_trace import _out_order_trace_batch
+                with _out_order_trace_batch(order):
+                    for item in order.items:
+                        # P2-3 收敛：与单据版 complete_out_order 同一入口（原子扣减
+                        # 与库位同步由入口内部完成，单张失败经 ValueError 只回滚本单）。
+                        ok, error_msg = apply_stock_delta(
+                            item.material, -(item.quantity or 0),
+                            transaction_type='out', reference_type='out_order',
+                            reference_id=order.id, line=item,
+                            warehouse=order.warehouse, location=order.location,
+                        )
+                        if not ok:
+                            raise ValueError(error_msg or f'物料 {item.material.code if item.material else ""} 库存不足')
                 order.status = 'completed'
                 sync_sales_order_shipment(order, quantity_sign=1)
                 if order.business_type == '采购退货出库':

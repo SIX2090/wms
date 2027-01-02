@@ -10,7 +10,7 @@ from flask import Response, abort, jsonify, request, url_for
 _LINK_FIELDS = ('redirect_url', 'detail_url', 'edit_url', 'url')
 _CHILD_FIELDS = ('work_orders', 'child_work_orders', 'created')
 _NUMBER_FIELDS = {
-    'WorkOrder': 'work_order_no', 'ProductionRequisition': 'req_no',
+    'WorkOrder': 'work_order_no', 'ProductionRequisition': 'req_no', 'OpeningStockDoc': 'doc_no',
     'PurchaseRequest': 'request_no', 'SubcontractIssue': 'issue_no',
     'SubcontractReceive': 'receive_no',
     'TransferOrder': 'transfer_no', 'InventoryCheck': 'check_no', 'AdjustmentOrder': 'adjustment_no',

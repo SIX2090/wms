@@ -30,12 +30,13 @@ REPORT_REFERENCE_LINKS = {
 }
 
 
-def ledger_reference_label(transaction, documents, out_order_labels, fallback):
+def ledger_reference_label(transaction, documents, out_order_labels, fallback, snapshot=None):
     """按本批次已加载的来源单据显示业务类型，保留各端原有的缺失来源兜底。"""
     kind, key = transaction.reference_type, transaction.reference_id
     if kind == 'out_order':
-        return out_order_labels.get(key, '出库单')
-    if kind == 'in_order' and getattr(documents.get((kind, key)), 'business_type', None) == '其他入库':
+        return snapshot or out_order_labels.get(key, '出库单')
+    business = snapshot or getattr(documents.get((kind, key)), 'business_type', None)
+    if kind == 'in_order' and business == '其他入库':
         return '其他入库单'
     return fallback
 
@@ -62,7 +63,7 @@ def _ledger_document_date_map(transactions):
     调用方退回 transaction.created_at.date() 兜底——与日期显示口径一致：
     有单据用单据日期、无单据用流水时间。
     批量查询：按 reference_type 分组 + ``id.in_(...)`` 一次取回，与
-    _ledger_source_warehouse_map / _ledger_contract_no_map 同款范式，
+    _ledger_source_warehouse_map 与 ledger_contract_terms 同款范式，
     台账上限 5 万行时避免逐行回查。
     """
     result = {}
@@ -91,6 +92,12 @@ def _ledger_document_date_map(transactions):
                 continue
             if doc is not None and getattr(doc, 'date', None) is not None:
                 result[t.id] = doc.date
+    from services.ledger_trace import Trace, _available
+    if _available():
+        for tid, day in db.session.query(Trace.transaction_id, Trace.document_date).filter(
+                Trace.transaction_id.in_([t.id for t in transactions]), Trace.document_date.isnot(None),
+                Trace.document_type != 'opening_stock'):
+            result[tid] = day
     return result
 
 
@@ -167,7 +174,7 @@ def _ledger_contract_no_getters():
     }
 
 
-def _posted_line_terms(kind, lines):
+def _posted_line_terms(kind, lines, inferred):
     """流水无行 ID。只用本次过账中能按物料、原始数量唯一还原的合同和工程。"""
     result = {}
     if not lines:
@@ -178,6 +185,8 @@ def _posted_line_terms(kind, lines):
     closed = set()
     adjusted = set()
     posted = defaultdict(list)
+    by_material = defaultdict(list)
+    contracts = defaultdict(list)
     # 同一单据的行可能跨页，按单据批量取流水，不能按本页行序配对。
     rows = StockTransaction.query.with_entities(
         StockTransaction.id, StockTransaction.reference_id, StockTransaction.material_id,
@@ -191,25 +200,40 @@ def _posted_line_terms(kind, lines):
             closed.add(doc_id)
         elif txn_type in normal:
             posted[doc_id, material_id, qty if inbound else -qty].append(txn_id)
+            by_material[doc_id, material_id].append(txn_id)
         elif txn_type != 'delete_in_item':
             # 更正流水只记录差额，无法由当前行倒推更正前归属。
             adjusted.add((doc_id, material_id))
     for key, pairs in lines.items():
+        contracts[key[:2]].extend(pair[0][0] for pair in pairs)
         ids = posted.get(key, ())
-        if key[:2] not in adjusted and len(ids) == len(pairs) and len(set(pairs)) == 1:
-            for txn_id in ids:
-                result[txn_id] = pairs[0]
+        if key[:2] not in adjusted and len(ids) == len(pairs) == 1:
+            result[ids[0]], inferred[ids[0]] = pairs[0]
+    # 老单数量不一致时只能显示单据的唯一合同，不能据此认定过账行或工程。
+    for key, values in contracts.items():
+        ids = by_material[key]
+        if key not in adjusted and len(ids) == len(values) == 1 and ids[0] not in result:
+            result[ids[0]] = (values[0], '')
     return result
 
 
-def ledger_contract_terms(transactions):
+def ledger_contract_terms(transactions, *, evidence=None, ledger_labels=False):
     """按页加载来源单，按流水返回成对的合同编号和工程名称。"""
+    from services.ledger_trace import _ledger_view, _traces
+    parts, related = _traces(transactions)
+    legacy = {(t.reference_type, t.reference_id) for t in transactions if t.id not in parts}
     groups = {}
     for t in transactions:
         if t.reference_id is not None and t.reference_type in REPORT_REFERENCE_LINKS:
             groups.setdefault(t.reference_type, set()).add(t.reference_id)
 
     documents = {}
+    opening_ids = {t.reference_id for t in transactions if t.reference_type == 'opening_stock' and t.reference_id}
+    if opening_ids:
+        for line in OpeningStock.query.options(joinedload(OpeningStock.doc)).filter(OpeningStock.id.in_(opening_ids)):
+            documents['opening_stock', line.id] = line
+    inferred = {}
+    old_contracts = defaultdict(set)
     terms = {}
     by_requisition = {}
     page_keys = {(t.reference_type, t.reference_id, t.material_id) for t in transactions}
@@ -217,7 +241,7 @@ def ledger_contract_terms(transactions):
     for kind, ids in groups.items():
         model = REPORT_REFERENCE_LINKS[kind]['model']
         query = model.query.filter(model.id.in_(ids))
-        if kind in getters:
+        if kind in getters and any((kind, key) in legacy for key in ids):
             item_model = getters[kind][1]
             query = query.options(
                 joinedload(model.contract), selectinload(model.items).joinedload(item_model.contract),
@@ -225,6 +249,8 @@ def ledger_contract_terms(transactions):
         lines = defaultdict(list)
         for doc in query.all():
             documents[kind, doc.id] = doc
+            if (kind, doc.id) not in legacy:
+                continue
             if kind == 'requisition':
                 by_requisition[doc.id] = production_terms(doc)[1:]
             elif kind in getters:
@@ -239,45 +265,29 @@ def ledger_contract_terms(transactions):
                         if item.project_name == '':
                             project = ''
                     pair = (number.strip(), project.strip())
-                    lines[doc.id, item.material_id, item.quantity].append(pair)
+                    lines[doc.id, item.material_id, item.quantity].append((pair, item.id))
+                    old_contracts[kind, doc.id, item.material_id].add(pair[0])
         if kind in getters:
-            terms.update(_posted_line_terms(kind, lines))
+            terms.update(_posted_line_terms(kind, lines, inferred))
 
     for t in transactions:
         if t.reference_type == 'requisition' and t.reference_id in by_requisition:
             terms[t.id] = by_requisition[t.reference_id]
-    return documents, terms
+    view = _ledger_view(transactions, documents, terms, inferred, parts, related)
+    # 台账的旧“多合同”警示仅用于展示。明细接口继续把合同和工程作为纯值返回。
+    if ledger_labels:
+        for t in transactions:
+            key = (t.reference_type, t.reference_id, t.material_id)
+            if t.id not in parts and len(old_contracts.get(key, ())) > 1:
+                row = view[t.id]
+                number = row['contract_no']
+                row['contract_no'] = f"多合同（历史推定 {number}）" if number else '多合同／来源待核'
+    if evidence is not None:
+        evidence.update(view)
+    return documents, {tid: (row['contract_no'], row['project_name']) for tid, row in view.items()}
 
 
 def _ledger_contract_no_map(transactions):
-    """流水 -> 合同编号，返回 {txn_id: 合同编号}（FEAT-2026-09-24-001）。
-
-    流水只关联单据和物料；同物料有多个行合同时保留歧义，禁止择一归属。
-    """
-    result = {}
-    by_type = {}
-    for t in transactions:
-        if not t.reference_type or not t.reference_id:
-            continue
-        by_type.setdefault(t.reference_type, []).append(t)
-    if not by_type:
-        return result
-    getters = _ledger_contract_no_getters()
-    for ref_type, txns in by_type.items():
-        entry = getters.get(ref_type)
-        if not entry:
-            continue
-        doc_model, item_model, fk_field = entry
-        ids = list({t.reference_id for t in txns})
-        doc_map = {}
-        for d in doc_model.query.filter(doc_model.id.in_(ids)).all():
-            doc_map[d.id] = (d.contract_no or '').strip()
-        item_map = {}
-        for it in item_model.query.filter(getattr(item_model, fk_field).in_(ids)).all():
-            order_id = getattr(it, fk_field)
-            number = (it.contract_no if it.contract_no is not None else doc_map.get(order_id, '')).strip()
-            item_map.setdefault((order_id, it.material_id), set()).add(number)
-        for t in txns:
-            values = item_map.get((t.reference_id, t.material_id), {doc_map.get(t.reference_id, '')})
-            result[t.id] = next(iter(values)) if len(values) == 1 else '多合同／归属待核（见原单明细）'
-    return result
+    """保留报表装配层导出的合同映射，使用与页面相同的行级依据。"""
+    _, terms = ledger_contract_terms(transactions, ledger_labels=True)
+    return {tid: number for tid, (number, project) in terms.items()}

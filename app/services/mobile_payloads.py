@@ -141,6 +141,8 @@ def parse_api_lines(payload):
         code = (line.get('material_code') or line.get('code') or '').strip()
         if not code:
             return None, f'第 {index} 行缺少物料编码'
+        if any(line.get(k) not in ('', None) for k in ('packing', 'pack_id', 'pack_barcode', 'pack_ratio', 'business_unit')):
+            return None, f'第 {index} 行请按基本单位办理，包装换算请在网页采购单据使用'
         quantity = parse_bounded_number(line.get('quantity'), 0)
         if quantity is None or quantity <= 0:
             return None, f'第 {index} 行数量必须是 0 至 1000000000000 的有限数字'

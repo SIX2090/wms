@@ -240,7 +240,9 @@
             const result = await WMS.api.postRaw(page.dataset.preview, body);
             if (number !== previewNumber) return;
             if (result.status !== 'success') throw new Error(result.msg);
+            WMS.renderProjectBomImpact(byId('bomImpact'), result.impact);
             pending = {...result.payload, revision_id: result.revision_id};
+            save.disabled = false;
             const source = pending.source_name ? 'Excel 更新 · ' + pending.source_name
                 : pending.mode === 'restore' ? '采用历史版本' : '用料清单';
             byId('bomDiffTitle').textContent = source + '（' + result.changes.length + ' 项变更）';
@@ -257,7 +259,8 @@
                 const row = byId('bomChanges').insertRow();
                 const action = !line.before ? '新增' : !line.after ? '移除' : '修改';
                 if (!line.after) row.className = 'table-danger fw-semibold';
-                for (const value of [action, line.code, line.name, line.spec || '未填写', line.unit, line.before, line.after]) {
+                const unit = line.change === null ? line.old_unit + ' → ' + line.unit : line.unit;
+                for (const value of [action, line.code, line.name, line.spec || '未填写', unit, line.before, line.after]) {
                     row.insertCell().textContent = value;
                 }
             }
@@ -396,9 +399,14 @@
             pending = null;
             location.href = next.href;
         } catch (error) {
+            if (error.data?.impact) {
+                WMS.renderProjectBomImpact(byId('bomImpact'), error.data.impact);
+                pending = null;
+            }
             status.textContent = error.message || '保存失败，请重试';
+            status.scrollIntoView({block: 'start', container: 'nearest'});
         } finally {
-            save.disabled = false;
+            save.disabled = !pending;
         }
     });
 })();

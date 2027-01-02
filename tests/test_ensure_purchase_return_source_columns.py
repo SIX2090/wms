@@ -167,7 +167,9 @@ def test_startup_wiring_runs_with_upgrade_only_skip(tmp_path):
     env["WMS_ALLOW_AUTO_SECRET_KEY"] = "1"
 
     result = subprocess.run(
-        [sys.executable, "-c", "import app; app._run_explicit_startup_maintenance()"],
+        # Windows 隔离解释器不隐式加入 cwd，与销售退货补列测试一样显式加载本次导出目录。
+        [sys.executable, "-c", "import os, sys; sys.path.insert(0, os.getcwd()); "
+         "import app; app._run_explicit_startup_maintenance()"],
         cwd=str(APP_DIR),
         env=env,
         capture_output=True,

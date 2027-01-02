@@ -27,6 +27,8 @@ def register_sales_order_lookup_routes(app, *,
         warehouse = (request.args.get('warehouse') or '').strip()
         search = (request.args.get('search') or '').strip().lower()
         limit = min(max(request.args.get('limit', 150, type=int), 1), 300)
+        page = max(request.args.get('page', 1, type=int), 1)
+        pending = SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0) > STOCK_COMPARE_EPSILON
 
         query = SalesOrder.query.options(
             joinedload(SalesOrder.customer),
@@ -34,6 +36,7 @@ def register_sales_order_lookup_routes(app, *,
         ).filter(
             SalesOrder.status == 'confirmed',
             SalesOrder.shipment_status.notin_(['shipped', 'closed']),
+            SalesOrder.items.any(pending),
         )
         if customer_id:
             query = query.filter(SalesOrder.customer_id == customer_id)
@@ -48,19 +51,21 @@ def register_sales_order_lookup_routes(app, *,
             query = query.filter(db.or_(
                 db.func.lower(SalesOrder.order_no).contains(search, autoescape=True),
                 SalesOrder.customer.has(db.func.lower(Customer.name).contains(search, autoescape=True)),
-                SalesOrder.items.any(SalesOrderItem.material.has(material_text.contains(search, autoescape=True))),
+                SalesOrder.items.any(db.and_(pending, SalesOrderItem.material.has(
+                    material_text.contains(search, autoescape=True)))),
             ))
-        # 先按每单最早待发行确定选单上限，再在单内按交期、原行号展开。
+        # 按订单分页，确保同单的同料来源行始终在一页内，共享一个下推上限。
+        total = query.count()
+        total_pages = (total + limit - 1) // limit
         earliest = (db.session.query(db.func.min(db.func.coalesce(SalesOrderItem.delivery_date,
                                                                    SalesOrder.delivery_date)))
-                    .filter(SalesOrderItem.sales_order_id == SalesOrder.id,
-                            SalesOrderItem.quantity - db.func.coalesce(SalesOrderItem.shipped_quantity, 0)
-                            > STOCK_COMPARE_EPSILON)
+                    .filter(SalesOrderItem.sales_order_id == SalesOrder.id, pending)
                     .correlate(SalesOrder).scalar_subquery())
-        orders = query.order_by(earliest.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc()).limit(limit + 1).all()
+        orders = (query.order_by(earliest.asc().nullslast(), SalesOrder.date.asc(), SalesOrder.id.asc())
+                  .offset((page - 1) * limit).limit(limit).all()) if page <= total_pages else []
 
         items = []
-        for order in orders[:limit]:
+        for order in orders:
             customer_name = order.customer.name if order.customer else ''
             order_match = not search or search in (order.order_no or '').lower() or search in customer_name.lower()
             for item in sorted(order.items, key=lambda i: (i.delivery_date or order.delivery_date or date.max, i.id)):
@@ -100,4 +105,5 @@ def register_sales_order_lookup_routes(app, *,
                     row['price'] = round_to_2_decimals(item.price or 0)
                     row['amount'] = round_money_product(remaining, item.price or 0)
                 items.append(row)
-        return jsonify({'status': 'success', 'items': items, 'truncated': len(orders) > limit})
+        return jsonify(status='success', items=items, truncated=page < total_pages,
+                       total=total, page=page, page_size=limit, total_pages=total_pages)

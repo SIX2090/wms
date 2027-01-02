@@ -203,13 +203,12 @@ def register_opening_stock_routes(app):
         首/上/下/末 导航与"保存到该单据"都依赖它。改成别的形态会让导航
         静默失效。
         """
-        doc = OpeningStockDoc.query.options(
+        from services.document_result_links import _read_result
+        doc = _read_result(OpeningStockDoc.query.options(
             joinedload(OpeningStockDoc.warehouse),
             joinedload(OpeningStockDoc.lines).joinedload(OpeningStock.material).joinedload(Material.unit),
             joinedload(OpeningStockDoc.lines).joinedload(OpeningStock.warehouse),
-        ).filter_by(id=id).first()
-        if not doc:
-            abort(404)
+        ).filter_by(id=id))
 
         # 账号授权须与保存接口精确匹配，价格策略的大小写兼容不能授予维护权限。
         role = current_user.role

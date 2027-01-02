@@ -24,13 +24,12 @@ def _sales(groups):
                                          warehouse_id_or_legacy_text(SalesOrder, wh))
         if not orders.first():
             continue
-        _, available, _ = sales_dispatch_snapshot(wh)
+        line_dispatch = {}
+        sales_dispatch_snapshot(wh, line_dispatch=line_dispatch)
         for row in contract_fulfillment_rows(orders, wh):
             line = db.session.get(SalesOrderItem, row['line_id'])
             cid, number, _ = line_terms(line, line.sales_order)
-            key = row['order_id'], line.material_id
-            free = min(row['pending'], max(0, available.get(key, 0)))
-            available[key] = available.get(key, 0) - free
+            free = min(row['pending'], line_dispatch.get(line.id, (0, 0))[0])
             if cid not in groups or (number and groups[cid]['contract'].contract_no != number):
                 continue
             g = groups[cid]

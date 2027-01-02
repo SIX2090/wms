@@ -560,18 +560,10 @@ def register_material_routes(
                 pass
 
         material = Material(
-            code=code,
-            name=name,
-            category_id=cat_id,
-            unit_id=unit_id_val,
-            supplier_id=sup_id,
-            brand=brand or None,
-            spec=spec,
-            storage_location=storage_location or None,
-            stock=initial_stock,
-            purpose=purpose or None,
-            supply_type=supply_type_val,
-            lead_time_days=lead_time_val,
+            code=code, name=name, category_id=cat_id, unit_id=unit_id_val,
+            supplier_id=sup_id, brand=brand or None, spec=spec,
+            storage_location=storage_location or None, stock=initial_stock, purpose=purpose or None,
+            supply_type=supply_type_val, lead_time_days=lead_time_val,
             min_stock=round_to_2_decimals(min_stock_val),
             max_stock=round_to_2_decimals(max_stock_val),
             reorder_point=round_to_2_decimals(reorder_point_val),
@@ -617,7 +609,7 @@ def register_material_routes(
                     warehouse=_target_wh,
                     location=_loc,
                     reference_type='material_initial',
-                    reference_id=material.id,
+                    reference_id=material.id, line=material,
                     remark='新增物料初始库存',
                 )
                 if not ok_open:
@@ -988,6 +980,9 @@ def register_material_routes(
         material.code = new_code
         material.name = new_name
         material.category_id = cat_id
+        from services.packing import _unit_locked
+        if _unit_locked(material, unit_id_val):
+            return _reject('已有包装或业务记录，不能变更基本单位')
         material.unit_id = unit_id_val
         material.supplier_id = sup_id
         material.brand = new_brand or None
@@ -1285,6 +1280,10 @@ def register_material_routes(
                 new_item['category_id'] = m.category_id
             if 'unit_id' in fields:
                 old_item['unit_id'] = m.unit_id
+                from services.packing import _unit_locked
+                if _unit_locked(m, resolved['unit_id']):
+                    db.session.rollback()
+                    return api_error('已有包装或业务记录，不能批量变更基本单位')
                 m.unit_id = resolved['unit_id']
                 new_item['unit_id'] = m.unit_id
             if 'storage_location' in fields:

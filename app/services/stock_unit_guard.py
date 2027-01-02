@@ -1,4 +1,4 @@
-"""Without a conversion model, line quantities use the material's stock unit."""
+"""BOM、领料等仅接收基本单位。采购包装在专用入口换算。"""
 
 
 def require_stock_unit(material, unit_id=None):

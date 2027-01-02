@@ -284,6 +284,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if true %}<script defer data-purpose="purchase" src="{{ url_for('static', filename='js/material-pack.js') }}?v={{ static_asset_version('js/material-pack.js') if static_asset_version is defined else '1' }}"></script>{% endif %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/material-cache.js') }}?v={{ static_asset_version('js/material-cache.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script defer src="{{ url_for('static', filename='js/pages/document-form-accessibility.js') }}?v={{ static_asset_version('js/pages/document-form-accessibility.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/document-grid-clipboard.js') }}?v={{ static_asset_version('js/document-grid-clipboard.js') if static_asset_version is defined else config.get('STATIC_VERSION', '1.0.0') }}"></script>
@@ -785,7 +786,7 @@ function copyRowAfter(row) {
 
 function collectItems() {
     return Array.from(document.querySelectorAll('#materialTableBody tr')).map(row => ({
-        line_id: purchaseLineId(row),
+        line_id: purchaseLineId(row), ...WMS.packInput?.(row),
         material_id: row.querySelector('.material-code').dataset.materialId || (findMaterial(row.querySelector('.material-code').value)?.id || null),
         material_code: findMaterial(row.querySelector('.material-code').value)?.code || row.querySelector('.material-code').value.trim(),
         quantity: row.querySelector('.material-qty').value,

@@ -99,6 +99,9 @@ def _apply_purchase_order_status_date_filters(query, status, date_start, date_en
     return _apply_status_date_filters(query, PurchaseOrder, status_for_base_filter, date_start, date_end)
 
 
+from services.packing import _child, _pack_note
+
+
 def _device_push_error(rows, items, keys):
     from services.device_quantities import device_line_error
     by_id = {item.id: item for item in items}
@@ -110,6 +113,11 @@ def _device_push_error(rows, items, keys):
         except (TypeError, ValueError):
             continue
         if item and row.get('quantity') not in ('', None):
+            from services.packing import _prepare_push
+            try:
+                _prepare_push(item, row)
+            except (TypeError, ValueError) as exc:
+                return str(exc)
             error = device_line_error(item.material, row['quantity'], index, document='采购收货')
             if error:
                 return error
@@ -750,6 +758,8 @@ def register_purchase_order_routes(app):
                                      '如需变更请先作废或删除下游入库单')
 
             original_rows = list(order.items)
+            if any(x.packing for x in original_rows):
+                return api_error('包装单请沿原行下推，修改前请核对原包装比例，不能按基本量覆盖')
             original_by_id = {line.id: line for line in original_rows}
             identified = bool(order_id) and any('line_id' in item for item in valid_items)
             submitted_ids = []
@@ -857,12 +867,18 @@ def register_purchase_order_routes(app):
                     return api_error('该历史明细缺少单价，修改数量前请明确填写单价（可填0）')
                 amount = (old_line.amount if not row_financial_change and old_line.amount is not None
                           else round_money_product(quantity, price or 0))
+                from services.packing import _snapshot, _fields
+                try:
+                    pack = _snapshot(material, item_data, 'purchase', prices=price_dimension_enabled())
+                except (TypeError, ValueError) as exc:
+                    db.session.rollback()
+                    return api_error(str(exc))
+                if pack:
+                    quantity, price, amount, row_financial_change = pack['base_quantity'], _fields(pack, 0, 0)['price'], pack['amount'], True
                 order_total += amount
                 line = old_line or PurchaseOrderItem(purchase_order_id=order.id, material_id=material.id,
                                                       quantity=quantity, received_quantity=0, price=price, amount=amount)
-                line.quantity = quantity
-                line.price = price
-                line.amount = amount
+                line.quantity, line.price, line.amount, line.packing = quantity, price, amount, pack
                 line.remark = (item_data.get('remark') or '').strip()
                 if 'contract_id' in item_data or old_line is None:
                     line.contract_id = int(item_data.get('contract_id')) if item_data.get('contract_id') else None
@@ -912,7 +928,7 @@ def register_purchase_order_routes(app):
                 0 if order.status == 'closed' else round(max(item.quantity - progress['fulfilled_quantity'], 0), 4),
                 progress['remaining_to_push'], str(order.expected_date or ''),
                 str(item.confirmed_receipt_date or ''), item.confirmed_receipt_quantity,
-                *line_terms(item, order)[1:], *([item.price, item.amount] if prices else []), item.remark,
+                *line_terms(item, order)[1:], *([item.price, item.amount] if prices else []), _pack_note(item, item.remark or ''),
             ])
         return _workbook_response(
             f'purchase_order_{order.order_no}.xlsx', '采购订单明细',
@@ -1164,9 +1180,8 @@ def register_purchase_order_routes(app):
         if error:
             db.session.rollback()
             return api_error(error)
-        supplier_ids = set()
-        purchase_order_ids = set()
-        conversion_items = []
+        selected_qty_by_item_id = _aggregate_submitted_qty_by_item_id(selected_items, id_keys=('purchase_order_item_id', 'item_id', 'id'), skip_non_positive=True, keep_single=True)
+        supplier_ids, purchase_order_ids, conversion_items = set(), set(), []
         for item in source_items:
             order = item.purchase_order
             if not order or order.status not in ('pending', 'partial'):
@@ -1204,15 +1219,11 @@ def register_purchase_order_routes(app):
         try:
             purchase_order_nos = sorted({order.order_no for _, order, _ in conversion_items})
             in_order = InOrder(
-                order_no=generate_order_no('IN'),
-                date=date.today(),
-                supplier_id=(next(iter(supplier_ids)) or None),
-                business_type='采购入库',
-                purpose='选单生成采购入库',
+                order_no=generate_order_no('IN'), date=date.today(),
+                supplier_id=(next(iter(supplier_ids)) or None), business_type='采购入库', purpose='选单生成采购入库',
                 warehouse=warehouse,
                 source_purchase_order_id=next(iter(purchase_order_ids)) if len(purchase_order_ids) == 1 else None,
-                remark=remark or ('由采购单选单生成：' + '、'.join(purchase_order_nos)),
-                status='pending',
+                remark=remark or ('由采购单选单生成：' + '、'.join(purchase_order_nos)), status='pending',
                 operator_id=current_user.id,
             )
             db.session.add(in_order)
@@ -1225,14 +1236,10 @@ def register_purchase_order_routes(app):
                 # 采购入库单的合同归属来自采购明细，不传下来则入库明细行
                 # 无法按合同溯源（且会导致同物料跨合同的行无法区分）。
                 db.session.add(InOrderItem(
-                    in_order_id=in_order.id,
-                    material_id=item.material_id,
+                    in_order_id=in_order.id, material_id=item.material_id,
                     source_purchase_order_item_id=item.id,
-                    quantity=receive_qty,
-                    price=price,
-                    amount=round_money_product(receive_qty, price),
-                    contract_id=item.contract_id,
-                    contract_no=item.contract_no,
+                    quantity=receive_qty, **_child(item, receive_qty, price, round_money_product(receive_qty, price)),
+                    contract_id=item.contract_id, contract_no=item.contract_no,
                     project_name=item.project_name,
                 ))
                 item.received_quantity = round((item.received_quantity or 0) + receive_qty, 4)
@@ -1271,6 +1278,8 @@ def register_purchase_order_routes(app):
         ).get_or_404(id)
         if not source.items:
             return api_error('原采购单没有明细，不能复制')
+        if any(i.packing for i in source.items):
+            return api_error('请按当前包装重新录入，原包装行不能直接复制')
         inactive_codes = [
             item.material.code for item in source.items
             if item.material and getattr(item.material, 'status', None) == 'inactive'
@@ -1281,18 +1290,12 @@ def register_purchase_order_routes(app):
             return api_error('原采购单缺少有效供应商，请先核对原单')
         try:
             new_order = PurchaseOrder(
-                order_no=generate_order_no('PO'),
-                date=date.today(),
-                supplier_id=source.supplier_id,
-                expected_date=None,
-                purchase_request_id=None,
+                order_no=generate_order_no('PO'), date=date.today(), supplier_id=source.supplier_id,
+                expected_date=None, purchase_request_id=None,
                 contract_id=getattr(source, 'contract_id', None),
                 contract_no=getattr(source, 'contract_no', None),
-                project_name=getattr(source, 'project_name', None),
-                status='pending',
-                remark=f'由采购单 {source.order_no} 复制生成',
-                operator_id=current_user.id,
-                total_amount=0,
+                project_name=getattr(source, 'project_name', None), status='pending',
+                remark=f'由采购单 {source.order_no} 复制生成', operator_id=current_user.id, total_amount=0,
             )
             db.session.add(new_order)
             db.session.flush()
@@ -1307,17 +1310,11 @@ def register_purchase_order_routes(app):
                 total_amount += amount
                 copied_items += 1
                 db.session.add(PurchaseOrderItem(
-                    purchase_order_id=new_order.id,
-                    material_id=item.material_id,
-                    purchase_request_item_id=None,
-                    quantity=quantity,
-                    received_quantity=0,
-                    price=price,
-                    amount=amount,
-                    contract_id=getattr(item, 'contract_id', None),
+                    purchase_order_id=new_order.id, material_id=item.material_id,
+                    purchase_request_item_id=None, quantity=quantity, received_quantity=0, price=price,
+                    amount=amount, contract_id=getattr(item, 'contract_id', None),
                     contract_no=getattr(item, 'contract_no', None),
-                    project_name=getattr(item, 'project_name', None),
-                    remark=item.remark,
+                    project_name=getattr(item, 'project_name', None), remark=item.remark,
                 ))
             if copied_items == 0 or total_amount < 0:
                 db.session.rollback()
@@ -1415,6 +1412,8 @@ def register_purchase_order_routes(app):
         item = next((row for row in order.items if row.id == item_id), None)
         if item is None or (item.fulfillment_revision or 0) != change.revision:
             return reject('采购明细已变更，请刷新后重试', 409)
+        if item.packing and change.quantity is not None and float(change.quantity) != item.quantity:
+            return reject('包装行请按原包装执行，不能修改基本数量')
         precision_error = _purchase_reservation_error(item)
         if precision_error:
             return reject(precision_error)

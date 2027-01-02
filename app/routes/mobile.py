@@ -675,7 +675,7 @@ def register_mobile_routes(
                 )
                 db.session.add(order)
                 db.session.flush()
-                db.session.add(InOrderItem(
+                db.session.add(stock_line := InOrderItem(
                     in_order_id=order.id,
                     material_id=material.id,
                     quantity=quantity,
@@ -687,7 +687,7 @@ def register_mobile_routes(
                 # 由调用方手工双写，是 BUG-2026-08-16-002 型静默账实分裂的温床）。
                 ok, error_msg = apply_stock_delta(
                     material, quantity, transaction_type='in',
-                    reference_type='in_order', reference_id=order.id,
+                    reference_type='in_order', reference_id=order.id, line=stock_line,
                     remark=f'手机扫码入库 {order.order_no}',
                     warehouse=warehouse, location=location, operator_id=actor.id)
                 if not ok:
@@ -781,7 +781,7 @@ def register_mobile_routes(
                 )
                 db.session.add(order)
                 db.session.flush()
-                db.session.add(OutOrderItem(
+                db.session.add(stock_line := OutOrderItem(
                     out_order_id=order.id,
                     material_id=material.id,
                     quantity=quantity,
@@ -791,7 +791,7 @@ def register_mobile_routes(
                 # P2-3：三账单点收敛（同上，delta 取负走原子条件扣减）。
                 ok, error_msg = apply_stock_delta(
                     material, -quantity, transaction_type='out',
-                    reference_type='out_order', reference_id=order.id,
+                    reference_type='out_order', reference_id=order.id, line=stock_line,
                     remark=f'手机扫码出库 {order.order_no}',
                     warehouse=warehouse, location=location, operator_id=actor.id)
                 if not ok:
@@ -1358,7 +1358,7 @@ def register_mobile_routes(
                         ok, err = apply_stock_delta(
                             item.material, item.quantity,
                             transaction_type='in', reference_type='in_order',
-                            reference_id=order.id,
+                            reference_id=order.id, line=item,
                             remark=f'手机确认入库 {order.order_no}',
                             warehouse=order.warehouse,
                             location=order.location or order.warehouse, operator_id=actor.id)
@@ -1411,7 +1411,7 @@ def register_mobile_routes(
                         ok, err = apply_stock_delta(
                             item.material, -item.quantity,
                             transaction_type='out', reference_type='out_order',
-                            reference_id=order.id,
+                            reference_id=order.id, line=item,
                             remark=f'手机确认出库 {order.order_no}',
                             warehouse=order.warehouse,
                             location=order.location or order.warehouse, operator_id=actor.id)

@@ -60,6 +60,8 @@ def _material_row_common(item, quantity=None, price=None, amount=None, remark=No
         'amount': amount if amount is not None else getattr(item, 'amount', 0) or 0,
         'remark': remark if remark is not None else getattr(item, 'remark', '') or '',
     }
+    from services.packing import _pack_note
+    row['remark'] = _pack_note(item, row['remark'])
     if extra:
         row.update(extra)
     return row

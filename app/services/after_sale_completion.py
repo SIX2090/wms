@@ -122,7 +122,7 @@ def post_after_sale_in_transaction(order):
                 material, -(item.quantity or 0),
                 transaction_type='after_sale_out',
                 reference_type='after_sale_out_order',
-                reference_id=order.id,
+                reference_id=order.id, line=item,
                 remark=f'After-sales outbound order {order.order_no}',
                 warehouse=order.warehouse,
                 location=order.location,

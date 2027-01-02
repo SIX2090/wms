@@ -14,6 +14,8 @@ from models.documents import (
 from models.master_data import Contract, Material
 from models.documents import ProjectBOMRevision
 from services.document_stock_audit import stage_order_audit
+from services.document_result_links import _related_marker
+from services.purchase_order_access import can_read_purchase_order
 from services.project_bom import _select_work, _work_versions, latest_project_bom
 from services.project_bom_supply import (
     calculate_project_shortages, project_issue_quantities, project_requested_quantities,
@@ -85,10 +87,11 @@ def _review_orders(rows):
         if row['overlap']:
             snapshot = json.dumps([orders, row['requestable']], sort_keys=True)
             row['review_key'] = hashlib.sha256(snapshot.encode()).hexdigest()
-            row['warning'] = '；'.join(
-                f"{doc['number']} {doc['vendor'] if current_user.role in ('admin', 'purchase', 'warehouse') else ''} 已购 {doc['ordered']:g}、未到 {doc['remaining']:g}、"
+            row['warning'] = ('；'.join(
+                f"{doc['number']} {doc['vendor']} 已购 {doc['ordered']:g}、未到 {doc['remaining']:g}、"
                 f"交期 {doc['due']}" for doc in orders
-            )
+            ) if can_read_purchase_order(current_user) else
+                f'有 {at_risk:g} 未按期确认的采购量，请联系采购核对。')
 
 
 def _purchase_items(order, revision, contract, warehouse, selected):
@@ -135,7 +138,7 @@ def register_project_bom_operations(app, *, generate_order_no, validate_inventor
             return _error('需料日期无效')
         balances = calculate_project_shortages(revision, warehouse, due)
         _review_orders(balances)
-        if current_user.role not in ('admin', 'warehouse', 'purchase'):
+        if not can_read_purchase_order(current_user):
             for row in balances.values():
                 row.pop('open_orders', None)
                 if current_user.role != 'production':
@@ -151,10 +154,13 @@ def register_project_bom_operations(app, *, generate_order_no, validate_inventor
         ).join(
             ProjectBOMRevision, PurchaseRequestItem.project_bom_revision_id == ProjectBOMRevision.id,
         ).filter(ProjectBOMRevision.id.in_(versions))
-        documents = [dict(number=doc.request_no, status=doc.status, url=url_for('purchase_request_detail', id=doc.id))
+        documents = [dict(number=doc.request_no, status=doc.status,
+                          url=url_for('purchase_request_detail', id=doc.id, from_result=_related_marker(doc)))
                      for doc in request_query.order_by(PurchaseRequest.id.desc()).all()]
-        documents += [dict(number=doc.order_no, status=doc.status, url=url_for('purchase_order_detail', id=doc.id))
-                      for doc in purchases.order_by(PurchaseOrder.id.desc()).all()]
+        if can_read_purchase_order(current_user):
+            documents += [dict(number=doc.order_no, status=doc.status,
+                               url=url_for('purchase_order_detail', id=doc.id, from_result=_related_marker(doc)))
+                          for doc in purchases.order_by(PurchaseOrder.id.desc()).all()]
         return jsonify(status='success', revision_id=revision.id, version=revision.number, documents=documents,
                        rows=[dict(material_id=row.id, code=row.code, name=row.name,
                                   spec=row.spec or '', **balances[row.id])

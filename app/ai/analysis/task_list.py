@@ -15,8 +15,8 @@ from ai.task_labels import _ai_task_priority_label
 from datetime import date, datetime, timedelta
 from db import db
 from flask import current_app, url_for
-from models import OperationLog, PurchaseOrder
-from services.purchase_monitor import build_purchase_order_todo_summary, purchase_order_overdue_filter
+from models import OperationLog
+from services.purchase_monitor import build_purchase_order_todo_summary, purchase_due_orders
 from sqlalchemy.orm import joinedload
 from utils import normalize_stock_quantity
 from ai.legacy import report_prices_visible as _ai_report_prices_visible
@@ -175,20 +175,14 @@ def _build_task_list(*, llm_configured, vision_enabled, registered_backups):
         )
 
     purchase_summary = build_purchase_order_todo_summary()
-    overdue_orders = (
-        PurchaseOrder.query.options(joinedload(PurchaseOrder.supplier))
-        .filter(purchase_order_overdue_filter(today_value))
-        .order_by(PurchaseOrder.expected_date.asc(), PurchaseOrder.id.asc())
-        .limit(5)
-        .all()
-    )
-    if overdue_orders:
-        first_order = overdue_orders[0]
+    first_order = purchase_due_orders(end=today_value - timedelta(days=1)).first()
+    if first_order:
+        _, first_due = first_order
         add_task(
             92,
             '采购',
             '催交逾期采购订单',
-            f'逾期采购 {purchase_summary.get("overdue_count", 0)} 张，最早预计到货 {first_order.expected_date}。',
+            f'逾期采购 {purchase_summary.get("overdue_count", 0)} 张，最早预计到货 {first_due}。',
             '按供应商生成催交话术，记录延期原因和新的承诺到货日。',
             url_for('purchase_order_list', status='overdue', sort='expected_date', order='asc'),
             '生成催供应商跟进话术',

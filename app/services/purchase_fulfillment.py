@@ -1,7 +1,7 @@
 """Purchase receipt commitments and stock-neutral order fulfillment changes."""
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from core.settings import purchase_receipt_strict_order, purchase_over_receive_control_mode
 from db import db
@@ -113,16 +113,43 @@ def _purchase_commitment_posted():
     ).group_by(InOrderItem.source_purchase_order_item_id).subquery()
 
 
+def _purchase_delivery_fields(outstanding, posted, report_warehouse=None):
+    """对应 purchase_delivery_split 的 SQL 表达式，供筛选、排序及分段汇总。"""
+    item = PurchaseOrderItem
+    promise = item.confirmed_receipt_date
+    if report_warehouse:
+        promise = case((item.confirmed_warehouse_id == report_warehouse, promise), else_=None)
+    # 老数据只有行交期，没有承诺量，沿用行交期展示，但不作为已确认供应。
+    original = case((item.confirmed_receipt_quantity.is_(None), func.coalesce(promise, PurchaseOrder.expected_date)),
+                    else_=PurchaseOrder.expected_date)
+    used = func.max(0, func.coalesce(posted, 0) - func.coalesce(item.confirmed_receipt_base_qty, 0))
+    left = func.max(0, func.coalesce(item.confirmed_receipt_quantity, 0) - used)
+    confirmed = case((promise.is_(None), 0), else_=func.round(func.min(outstanding, left), 4))
+    return original, promise, confirmed
+
+
+def _purchase_expected_date_sql(outstanding, posted, report_warehouse=None):
+    original, promise, confirmed = _purchase_delivery_fields(outstanding, posted, report_warehouse)
+    return case(
+        (outstanding <= STOCK_COMPARE_EPSILON, func.coalesce(promise, original)),
+        (confirmed <= STOCK_COMPARE_EPSILON, original),
+        (db.and_(confirmed < outstanding - STOCK_COMPARE_EPSILON, original < promise), original),
+        else_=promise,
+    )
+
+
 def purchase_delivery_split(item, original, outstanding, posted, today, *, active=True, report_warehouse=None):
     """确认的部分按承诺日，其余未交部分按原交期。已兑现量只扣目的仓实收。"""
     confirmed_due = getattr(item, 'confirmed_receipt_date', None)
     if report_warehouse and item.confirmed_warehouse_id != report_warehouse:
         confirmed_due = None
+    if confirmed_due and getattr(item, 'confirmed_receipt_quantity', None) is None:
+        original = confirmed_due
     confirmed = remaining_confirmed_receipt(item, posted, outstanding) if confirmed_due else 0
     unconfirmed = round(outstanding - confirmed, 4)
     pending = [(due, qty) for due, qty in ((confirmed_due, confirmed), (original, unconfirmed))
                if due and qty > STOCK_COMPARE_EPSILON]
-    expected = min((d for d, _ in pending), default=confirmed_due or original)
+    expected = min((d for d, _ in pending), default=(confirmed_due or original) if not outstanding else None)
     overdue = [(d, q) for d, q in pending if active and d < today]
     return dict(expected_date=expected, confirmed_due=confirmed_due, promised_quantity=confirmed,
                 unconfirmed_remaining=unconfirmed, overdue_quantity=round(sum(q for _, q in overdue), 4),

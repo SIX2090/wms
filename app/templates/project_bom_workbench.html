@@ -21,7 +21,7 @@
 <script type="application/json" id="sheetData">{{ data|tojson }}</script>
 {% endblock %}
 {% block extra_js %}
-{% for script in ['document-grid-clipboard.js', 'xlsx.full.min.js', 'pages/project-bom-workbench.js'] %}
+{% for script in ['document-grid-clipboard.js', 'xlsx.full.min.js', 'pages/project-bom-impact.js', 'pages/project-bom-workbench.js'] %}
 {% if sheet_token|default("") %}<!--controller:{{ sheet_token }}-->{% endif %}<script src="{{ url_for('static', filename='js/' ~ script) }}?v={{ static_asset_version('js/' ~ script) if static_asset_version is defined else (config|default({})).get('STATIC_VERSION', '1.0.0') }}" defer></script>
 {% endfor %}
 {% endblock %}

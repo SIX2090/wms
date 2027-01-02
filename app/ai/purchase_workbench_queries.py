@@ -6,12 +6,10 @@ from sqlalchemy.orm import joinedload, selectinload
 from db import db
 from models import Material, PurchaseOrder, PurchaseOrderItem, Supplier
 from models.ai import AIDocumentJob
-from services.purchase_execution import (
-    _purchase_completed_receipts_subquery,
-    _purchase_pending_draft_receipts_subquery,
-)
-from services.purchase_monitor import purchase_order_overdue_filter
-from utils import STOCK_COMPARE_EPSILON, normalize_stock_quantity, round_to_2_decimals
+from services.purchase_execution import _purchase_completed_receipts_subquery
+from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
+from services.purchase_monitor import pending_purchase_lines, purchase_order_overdue_filter
+from utils import STOCK_COMPARE_EPSILON
 from datetime import date, timedelta
 from flask import url_for
 from sqlalchemy import func
@@ -19,11 +17,10 @@ from sqlalchemy import func
 
 def _ai_pf_arrival_queue(*, delayed, offset, limit):
     """AI-R11 按未收齐的行划分交期，单据分页和助手共用实收口径。"""
-    from datetime import date
-    from ai.read_queries import pending_purchase_lines
 
     today = date.today()
-    base, due = pending_purchase_lines()
+    base, segments = pending_purchase_lines()
+    due = segments.due
     query = base.filter(due < today if delayed else due >= today)
     earliest = db.func.min(due)
     orders = query.with_entities(PurchaseOrder.id, earliest).group_by(PurchaseOrder.id)
@@ -32,21 +29,22 @@ def _ai_pf_arrival_queue(*, delayed, offset, limit):
     if not page:
         return count, []
     grouped = {}
-    for line, order, pending in (query.filter(PurchaseOrder.id.in_([oid for oid, _ in page]))
-                                 .options(joinedload(PurchaseOrder.supplier),
-                                          joinedload(PurchaseOrderItem.material).joinedload(Material.unit)).all()):
+    rows = (query.filter(PurchaseOrder.id.in_([oid for oid, _ in page]))
+            .options(joinedload(PurchaseOrder.supplier),
+                     joinedload(PurchaseOrderItem.material).joinedload(Material.unit)))
+    for line, order, pending, _, push in rows:
         _, quantities = grouped.setdefault(order.id, (order, {}))
         material = line.material
         unit = material.unit.name if material and material.unit else '未填单位'
         pair = quantities.setdefault(unit, [0, 0])
         pair[0] += pending
-        pair[1] += max((line.quantity or 0) - (line.received_quantity or 0), 0)
+        pair[1] += push
     items = []
     for oid, expected in page:
         order, quantities = grouped[oid]
         days = (expected - today).days
         timing = f'已延期 {-days} 天' if delayed else ('今天到期' if days == 0 else f'{days} 天后')
-        detail = '，'.join(f'{unit}：待收 {normalize_stock_quantity(round(qty, 4))}，可再下推 {normalize_stock_quantity(round(push, 4))}'
+        detail = '，'.join(f'{unit}：待收 {round(qty, 4)}，可再下推 {round(push, 4)}'
                           for unit, (qty, push) in quantities.items())
         extra = {'status': order.status, 'expected_date': expected.isoformat()}
         if delayed:
@@ -59,7 +57,7 @@ def _ai_pf_arrival_queue(*, delayed, offset, limit):
             'subtitle': (order.supplier.name if order.supplier else '') or '无供应商',
             'detail': f'最早应到 {expected}（{timing}） · {detail}',
             'jump_url': f'/purchase_order/{oid}',
-            'metric_scope': '只统计此交期范围的待收行，草稿不算实收，可再下推量扣草稿占用',
+            'metric_scope': '按交期分段，草稿不算实收，可再下推量扣草稿占用后优先列在较早交期',
             'extra': extra,
         })
     return count, items
@@ -73,7 +71,7 @@ def _ai_pf_query_delayed_arrival(*, offset=0, limit=5):
     return _ai_pf_arrival_queue(delayed=True, offset=offset, limit=limit)
 
 
-def _purchase_item_short_delivery_basis(po, item, effective_received, today):
+def _purchase_item_short_delivery_basis(po, item, effective_received, today, *, posted=0, segment_due=None):
     """判定采购明细是否具备“供应商短交”业务依据（AUD-009a）。
 
     正常未逾期且未结案的分批到货仅属于待收，不得报为供应商短交；
@@ -82,15 +80,17 @@ def _purchase_item_short_delivery_basis(po, item, effective_received, today):
     """
     if po is None or item is None:
         return 0.0, None
-    order_qty = round_to_2_decimals(item.quantity or 0)
-    shortage = round_to_2_decimals(order_qty - round_to_2_decimals(effective_received or 0))
+    shortage = round((item.quantity or 0) - (effective_received or 0), 4)
     if shortage <= STOCK_COMPARE_EPSILON:
         return 0.0, None
     status = (po.status or '').strip()
-    due = item.confirmed_receipt_date or po.expected_date
-    if status in ('pending', 'partial') and due and due < today:
-        delayed_days = (today - due).days
-        return shortage, f'已逾期 {delayed_days} 天'
+    if status in ('pending', 'partial'):
+        if segment_due is None:
+            split = purchase_delivery_split(item, po.expected_date, shortage, posted, today)
+            segment_due = split['expected_date']
+            shortage = split['overdue_quantity']
+        if segment_due and segment_due < today and shortage > STOCK_COMPARE_EPSILON:
+            return shortage, f'已逾期 {(today - segment_due).days} 天'
     if status == 'closed':
         return shortage, '订单已关闭但未收齐'
     if status == 'completed':
@@ -103,28 +103,12 @@ def _purchase_item_effective_received_map(order_ids):
     ids = list({oid for oid in (order_ids or []) if oid})
     if not ids:
         return {}
-    receipts = _purchase_completed_receipts_subquery(order_ids=ids)
-    drafts = _purchase_pending_draft_receipts_subquery(order_ids=ids)
-    rows = db.session.query(
-        PurchaseOrderItem.id,
-        PurchaseOrderItem.received_quantity,
-        receipts.c.received_quantity,
-        drafts.c.draft_quantity,
-    ).outerjoin(
-        receipts, receipts.c.item_id == PurchaseOrderItem.id
-    ).outerjoin(
-        drafts, drafts.c.item_id == PurchaseOrderItem.id
-    ).filter(
-        PurchaseOrderItem.purchase_order_id.in_(ids)
-    ).all()
-    result = {}
-    for item_id, reserved_raw, completed_raw, draft_raw in rows:
-        reserved = round_to_2_decimals(reserved_raw or 0)
-        completed = round_to_2_decimals(completed_raw or 0)
-        draft = round_to_2_decimals(draft_raw or 0)
-        net_without_draft = round_to_2_decimals(max(reserved - draft, 0))
-        result[item_id] = round_to_2_decimals(max(completed, net_without_draft))
-    return result
+    receipts = _purchase_completed_receipts_subquery(order_ids=ids, deduct_returns=True)
+    return dict(db.session.query(
+        PurchaseOrderItem.id, func.coalesce(receipts.c.received_quantity, 0),
+    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id).filter(
+        PurchaseOrderItem.purchase_order_id.in_(ids),
+    ).all())
 
 
 def _ai_pf_query_short_delivery(*, offset=0, limit=5):
@@ -140,17 +124,23 @@ def _ai_pf_query_short_delivery(*, offset=0, limit=5):
                     PurchaseOrder.status.in_(['closed', 'completed']),
                 )
             )
-            .order_by(PurchaseOrder.id.desc(), PurchaseOrder.id.desc())
+            .order_by(PurchaseOrder.id.desc())
             .all()
         )
         receipts = _purchase_completed_receipts_subquery(order_ids=[o.id for o in candidate_orders], deduct_returns=True)
         received = {item_id: (net, terminated) for item_id, net, terminated in db.session.query(
             receipts.c.item_id, receipts.c.received_quantity, receipts.c.terminated_quantity)}
+        promises = _purchase_commitment_posted()
+        posted = dict(db.session.query(promises.c.item_id, promises.c.posted).filter(
+            promises.c.item_id.in_([it.id for po in candidate_orders for it in po.items if it.confirmed_receipt_date])
+        ).all())
         matched = []
         for po in candidate_orders:
             for it in (po.items or []):
                 eff_received, terminated = received.get(it.id, (0, 0))
-                shortage, basis = _purchase_item_short_delivery_basis(po, it, eff_received + terminated, today)
+                shortage, basis = _purchase_item_short_delivery_basis(
+                    po, it, eff_received + terminated, today, posted=posted.get(it.id, 0),
+                )
                 if basis:
                     matched.append((po, it, eff_received, shortage, basis))
         count = len(matched)
@@ -179,28 +169,18 @@ def _ai_pf_query_short_delivery(*, offset=0, limit=5):
 def _ai_pf_query_over_receive(*, offset=0, limit=5):
     """AI-R11 超收（D-03）：按已完成有效实收量 > 订购量判定，避免将未完成草稿占用误报为已到超收。"""
     try:
-        candidate_items = (
-            PurchaseOrderItem.query.options(
-                joinedload(PurchaseOrderItem.purchase_order),
-                joinedload(PurchaseOrderItem.material),
-            )
-            .filter(PurchaseOrderItem.received_quantity > PurchaseOrderItem.quantity)
-            .order_by(PurchaseOrderItem.id.desc(), PurchaseOrderItem.id.desc())
-            .all()
-        )
-        effective_map = _purchase_item_effective_received_map([
-            it.purchase_order_id for it in candidate_items if it.purchase_order_id
-        ])
-        matched = []
-        for it in candidate_items:
-            order_qty = round_to_2_decimals(it.quantity or 0)
-            eff_received = effective_map.get(it.id, round_to_2_decimals(it.received_quantity or 0))
-            over = round_to_2_decimals(eff_received - order_qty)
-            if over > STOCK_COMPARE_EPSILON:
-                matched.append((it, order_qty, eff_received, over))
-        count = len(matched)
+        receipts = _purchase_completed_receipts_subquery(deduct_returns=True)
+        matched = db.session.query(PurchaseOrderItem, receipts.c.received_quantity).join(
+            receipts, receipts.c.item_id == PurchaseOrderItem.id,
+        ).filter(receipts.c.received_quantity - PurchaseOrderItem.quantity > STOCK_COMPARE_EPSILON)
+        count = matched.count()
+        page = matched.options(
+            joinedload(PurchaseOrderItem.purchase_order), joinedload(PurchaseOrderItem.material),
+        ).order_by(PurchaseOrderItem.id.desc()).offset(offset).limit(limit)
         items = []
-        for it, order_qty, eff_received, over in matched[offset:offset + limit]:
+        for it, eff_received in page:
+            order_qty = round(it.quantity or 0, 4)
+            over = round(eff_received - order_qty, 4)
             po = it.purchase_order
             material = it.material
             items.append({
@@ -209,7 +189,7 @@ def _ai_pf_query_over_receive(*, offset=0, limit=5):
                 'subtitle': (material.name if material else '') or '未知物料',
                 'detail': f'订购 {order_qty}，实收 {eff_received}，超收 {over}',
                 'jump_url': f'/purchase_order/{po.id}' if po else '/purchase_order',
-                'metric_scope': '已完成实收数量 > 订购数量(completed_qty>quantity)',
+                'metric_scope': '已完成入库扣除已完成退货后的净实收数量 > 订购数量',
                 'extra': {'quantity': order_qty, 'received': eff_received, 'over': over},
             })
         return count, items
@@ -261,17 +241,17 @@ def _ai_pf_query_supplier_followup_list():
     try:
         from datetime import date as _date
         today = _date.today()
-        from ai.read_queries import pending_purchase_lines
-        base, due = pending_purchase_lines()
+        base, segments = pending_purchase_lines()
         supplier_map = {}
-        for line, order, pending in base.filter(due.isnot(None)):
-            info = supplier_map.setdefault(order.supplier_id or 0, {'upcoming': set(), 'late': set(), 'short': 0})
-            expected = line.confirmed_receipt_date or order.expected_date
+        for line, order, pending, expected, _ in base.filter(segments.due.isnot(None)):
+            info = supplier_map.setdefault(order.supplier_id or 0, {'upcoming': set(), 'late': set(), 'short': set()})
             if expected < today:
                 info['late'].add(order.id)
-                _, basis = _purchase_item_short_delivery_basis(order, line, line.quantity - pending, today)
+                _, basis = _purchase_item_short_delivery_basis(
+                    order, line, line.quantity - pending, today, segment_due=expected,
+                )
                 if basis:
-                    info['short'] += 1
+                    info['short'].add(line.id)
             else:
                 info['upcoming'].add(order.id)
         names = dict(db.session.query(Supplier.id, Supplier.name).filter(Supplier.id.in_(supplier_map)).all())
@@ -279,7 +259,7 @@ def _ai_pf_query_supplier_followup_list():
         for sid, info in supplier_map.items():
             pending = len(info['upcoming'])
             delayed = len(info['late'])
-            short = info['short']
+            short = len(info['short'])
             info['supplier_name'] = names.get(sid) or f'供应商#{sid}'
             # 生成催交话术建议（不自动发送）
             if delayed > 0:

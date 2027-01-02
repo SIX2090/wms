@@ -1067,7 +1067,7 @@ def register_subcontract_routes(app):
             db.session.add(issue)
             db.session.flush()
             audit_checkpoint = stock_document_audit_checkpoint(issue, created=True)
-            db.session.add(SubcontractIssueItem(
+            db.session.add(stock_line := SubcontractIssueItem(
                 issue_id=issue.id,
                 material_id=material.id,
                 quantity=quantity,
@@ -1080,7 +1080,7 @@ def register_subcontract_routes(app):
                 material, -quantity,
                 transaction_type='subcontract_issue',
                 reference_type='subcontract_issue',
-                reference_id=issue.id,
+                reference_id=issue.id, line=stock_line,
                 warehouse=issue.warehouse,
                 location=location,
             )
@@ -1181,7 +1181,7 @@ def register_subcontract_routes(app):
             db.session.add(receive)
             db.session.flush()
             audit_checkpoint = stock_document_audit_checkpoint(receive, created=True)
-            db.session.add(SubcontractReceiveItem(
+            db.session.add(stock_line := SubcontractReceiveItem(
                 receive_id=receive.id,
                 material_id=material.id,
                 quantity=quantity,
@@ -1196,7 +1196,7 @@ def register_subcontract_routes(app):
                 material, quantity,
                 transaction_type='subcontract_receive',
                 reference_type='subcontract_receive',
-                reference_id=receive.id,
+                reference_id=receive.id, line=stock_line,
                 warehouse=receive.warehouse,
                 location=location,
             )
@@ -2329,7 +2329,7 @@ def register_subcontract_routes(app):
                             item.material, item.quantity or 0,
                             transaction_type='revert_subcontract_issue',
                             reference_type='subcontract_issue',
-                            reference_id=issue.id,
+                            reference_id=issue.id, line=item,
                             remark=f'反提交委外发料 {issue.issue_no}',
                             warehouse=issue.warehouse,
                             location=issue.location,
@@ -3152,7 +3152,7 @@ def register_subcontract_routes(app):
                             -(item.quantity or 0),
                             transaction_type='revert_subcontract_receive',
                             reference_type='subcontract_receive',
-                            reference_id=receive.id,
+                            reference_id=receive.id, line=item,
                             remark=f'反提交委外收货 {receive.receive_no}',
                             warehouse=receive.warehouse,
                             location=receive.location,

@@ -14,6 +14,7 @@ from services.project_bom import (
     _select_work, _work_versions, latest_project_bom, project_bom_difference, project_sales_quantities, save_project_bom_revision,
 )
 from services.project_bom_sheet import PIECE_UNITS, SheetInput, calculate_sheet_totals
+from services.project_bom_impact import project_bom_impact
 from services.stock_primitives import _acquire_order_write_lock, get_active_warehouses
 from services.web_document_idempotency import stage_document_response, web_document_command_idempotent
 from utils import require_role
@@ -44,9 +45,9 @@ def _version_data(revision, source):
                            for m in revision.items])
 
 
-def _reject(msg, status=400):
+def _reject(msg, status=400, **details):
     db.session.rollback()
-    return jsonify(status='error', msg=msg), status
+    return jsonify(status='error', msg=msg, **details), status
 
 
 def _invalid_input(exc):
@@ -55,12 +56,16 @@ def _invalid_input(exc):
     return _reject(f'{where}字段格式有误，请检查数量和文字长度，最多 2000 行')
 
 
-def _write_sheet(contract_id, sheet, publish):
+def _write_sheet(contract_id, sheet, publish, *, preview=False):
 
     if len({line.id for line in sheet.rows}) != len(sheet.rows):
         return _reject('来源行标识重复')
-    contract, locked = _acquire_order_write_lock(Contract, contract_id, 'active')
-    if not locked:
+    if preview:
+        contract = Contract.query.get_or_404(contract_id)
+        active = contract.status == 'active'
+    else:
+        contract, active = _acquire_order_write_lock(Contract, contract_id, 'active')
+    if not active:
         return _reject('合同未启用或正在修改', 409)
     try:
         work = _select_work(contract_id, request.args.get('work_order'))
@@ -68,8 +73,11 @@ def _write_sheet(contract_id, sheet, publish):
         return _reject(str(error), 409)
     wid = work.id if work else None
     current = latest_project_bom(contract_id, wid)
-    draft = db.session.get(ProjectBOMSheet, _draft_key(contract_id, wid))
-    if sheet.revision_id != (current.id if current else None) or sheet.token != (draft.token if draft else ''):
+    # 预览只比较提交的行。后台保存个人草稿可能并发换令牌，发布仍须在原锁内核对。
+    draft = None if preview else db.session.get(ProjectBOMSheet, _draft_key(contract_id, wid))
+    stale = sheet.revision_id != (current.id if current else None) or (
+        not preview and sheet.token != (draft.token if draft else ''))
+    if stale and not (publish or preview):
         return _reject('版本或个人草稿已更新，请先导出本页再刷新核对', 409)
     # Drafts can be incomplete. Keep blanks and reject fractional pieces before rounding.
     from services.project_bom_sheet import _amount
@@ -85,7 +93,7 @@ def _write_sheet(contract_id, sheet, publish):
                 return _reject(str(error))
             setattr(row, field, str(value))
     content = sheet.model_dump(include={'rows', 'scope'})
-    if not publish:
+    if not (publish or preview):
         content['cursor'] = sheet.cursor.model_dump() if sheet.cursor else None
         if not draft:
             draft = ProjectBOMSheet(key=_draft_key(contract_id, wid), contract_id=contract_id, owner_id=current_user.id)
@@ -95,9 +103,19 @@ def _write_sheet(contract_id, sheet, publish):
         db.session.commit()
         return jsonify(status='success', token=token)
     try:
-        candidate = calculate_sheet_totals(sheet, current)
+        candidate = calculate_sheet_totals(sheet, current, preview=preview)
     except ValueError as error:
+        if stale:
+            return _reject('版本或个人草稿已更新，请先导出本页再刷新核对', 409)
         return _reject(str(error))
+    impact = project_bom_impact(contract, work, current, candidate, current_user, content=content)
+    if stale:
+        return _reject('版本或个人草稿已更新，请先导出本页再刷新核对', 409, impact=impact)
+    if preview:
+        return jsonify(status='success', impact=impact, impact_token=impact['token'])
+    if sheet.impact_token is not None and sheet.impact_token != impact['token']:
+        return _reject('用料或执行记录已变化，请重新核对变更，刷新影响后再确认', 409,
+                       impact=impact, code='IMPACT_CHANGED')
     changes = project_bom_difference(current, candidate)
     prior = db.session.get(ProjectBOMSheet, f'version:{current.id}') if current else None
     if prior and _sheet_content(prior.content) == content and not changes and current.sales_quantities == project_sales_quantities(contract_id, wid):
@@ -164,6 +182,18 @@ def register_project_sheet_routes(app):
         except ValidationError as exc:
             return _invalid_input(exc)
         return _write_sheet(id, sheet, publish=False)
+
+    @app.route('/contract/<int:id>/project-bom/impact', methods=['POST'])
+    @require_role('production')
+    @login_required
+    def preview_project_sheet(id):
+        from pydantic import ValidationError
+
+        try:
+            sheet = SheetInput.model_validate(request.get_json(silent=True) or {})
+        except ValidationError as exc:
+            return _invalid_input(exc)
+        return _write_sheet(id, sheet, publish=False, preview=True)
 
     @app.route('/contract/<int:id>/project-bom/publish', methods=['POST'])
     @require_role('production')

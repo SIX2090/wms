@@ -120,6 +120,12 @@ def complete_requisition_in_tx(
                         item.quantity = updates[item.id]
                 db.session.flush()
 
+        from services.work_alternative import _guard
+        try:
+            _guard(requisition)
+        except ValueError as exc:
+            db.session.rollback()
+            return False, {}, str(exc), 409
         project_revision_id = getattr(requisition, 'project_bom_revision_id', None)
         if project_revision_id or getattr(requisition, 'work_order_id', None):
             from services.project_bom_supply import validate_project_requisition
@@ -198,7 +204,7 @@ def complete_requisition_in_tx(
                 -qty,
                 transaction_type='requisition',
                 reference_type='requisition',
-                reference_id=requisition.id,
+                reference_id=requisition.id, line=item,
                 warehouse=requisition.warehouse,
                 location=requisition.location,
                 operator_id=actor_id,

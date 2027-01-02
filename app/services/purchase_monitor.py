@@ -5,8 +5,8 @@ from datetime import date
 from sqlalchemy import case, func, select
 
 from db import db
-from services.purchase_fulfillment import _purchase_commitment_posted, purchase_delivery_split
-from models import InOrder, InOrderItem, PurchaseOrder, PurchaseOrderItem
+from services.purchase_fulfillment import _purchase_commitment_posted, _purchase_delivery_fields, purchase_delivery_split
+from models import InOrder, InOrderItem, Material, PurchaseOrder, PurchaseOrderItem, Unit
 from services.purchase_execution import (
     _purchase_completed_receipts_subquery, _purchase_pending_draft_receipts_subquery,
     _purchase_pending_receipt_line_expr,
@@ -114,7 +114,7 @@ def _purchase_in_transit_line_expr():
 # 4. 新消费点一律经由本组函数取数，禁止再内联在途聚合
 #    （与 INVENTORY_TRUTH.md"口径唯一"哲学一致）。
 def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pending', 'partial'),
-                            include_draft_as_pending=True):
+                            include_draft_as_pending=True, *, by_unit=False):
     """采购待收数量（单值版，默认口径为有效采购订单尚未完成实收的数量）。
 
     Args:
@@ -125,14 +125,16 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
             沿用原 != 'closed' 语义时传 ('pending','partial','completed')）。
         include_draft_as_pending: 默认 True 返回尚未完成实收的采购待收量；
             传入 False 时返回扣除草稿占用后的未下推量。
+        by_unit: 分单位返回有余额的数量，供跨物料的供应商画像等使用。
 
     Returns:
         float: 待收按收货精度，未下推按订单精度，无匹配行时为 0。
     """
     if not include_draft_as_pending:
+        line_expr = _purchase_in_transit_line_expr()
         query = db.session.query(
-            func.coalesce(func.sum(_purchase_in_transit_line_expr()), 0)
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
+            func.coalesce(func.sum(line_expr), 0)
+        ).select_from(PurchaseOrderItem).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).filter(
             PurchaseOrder.status.in_(statuses)
         )
     else:
@@ -145,7 +147,7 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         )
         query = db.session.query(
             func.coalesce(func.sum(line_expr), 0)
-        ).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
+        ).select_from(PurchaseOrderItem).join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id).outerjoin(
             receipts, receipts.c.item_id == PurchaseOrderItem.id
         ).outerjoin(
             drafts, drafts.c.item_id == PurchaseOrderItem.id
@@ -156,6 +158,11 @@ def get_purchase_in_transit(material_id=None, supplier_id=None, statuses=('pendi
         query = query.filter(PurchaseOrderItem.material_id == material_id)
     if supplier_id is not None:
         query = query.filter(PurchaseOrder.supplier_id == supplier_id)
+    if by_unit:
+        rows = (query.outerjoin(Material, Material.id == PurchaseOrderItem.material_id)
+                .outerjoin(Unit, Unit.id == Material.unit_id)
+                .with_entities(Unit.name, func.sum(line_expr)).group_by(Unit.name).order_by(Unit.name))
+        return {unit: round(qty, 4) for unit, qty in rows if qty and qty > STOCK_COMPARE_EPSILON}
     row = query.first()
     if not include_draft_as_pending:
         return round(float(row[0] or 0), 4) if row else 0
@@ -190,24 +197,66 @@ def purchase_due_summary(orders, today):
     return result
 
 
-def purchase_order_overdue_filter(today):
-    open_order_ids = select(PurchaseOrder.id).where(PurchaseOrder.status.in_(('pending', 'partial')))
-    receipts = _purchase_completed_receipts_subquery(order_ids=open_order_ids, deduct_returns=True)
-    fulfilled = func.coalesce(receipts.c.received_quantity + receipts.c.terminated_quantity, 0)
+def purchase_delivery_segments():
+    """每行的待收量仅分配一次。实收取净收和终止量，确认段只由目的仓实收兑现。"""
+    order, item = PurchaseOrder, PurchaseOrderItem
+    opened = order.status.in_(('pending', 'partial'))
+    receipts = _purchase_completed_receipts_subquery(order_ids=select(order.id).where(opened), deduct_returns=True)
     promises = _purchase_commitment_posted()
-    used = func.max(0, func.coalesce(promises.c.posted, 0) - func.coalesce(PurchaseOrderItem.confirmed_receipt_base_qty, 0))
-    confirmed = case((PurchaseOrderItem.confirmed_receipt_date.is_(None), 0), else_=func.max(
-        0, func.coalesce(PurchaseOrderItem.confirmed_receipt_quantity, 0) - used))
-    overdue_order_ids = select(PurchaseOrderItem.purchase_order_id).join(
-        PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
-    ).outerjoin(receipts, receipts.c.item_id == PurchaseOrderItem.id
-    ).outerjoin(promises, promises.c.item_id == PurchaseOrderItem.id).where(
-        PurchaseOrder.id.in_(open_order_ids), PurchaseOrderItem.quantity - fulfilled > STOCK_COMPARE_EPSILON,
-        db.or_(db.and_(confirmed > STOCK_COMPARE_EPSILON, PurchaseOrderItem.confirmed_receipt_date < today),
-               db.and_(PurchaseOrderItem.quantity - fulfilled - confirmed > STOCK_COMPARE_EPSILON,
-                       PurchaseOrder.expected_date < today)),
+    outstanding = func.round(item.quantity - func.coalesce(receipts.c.received_quantity, 0)
+                             - func.coalesce(receipts.c.terminated_quantity, 0), 4)
+    original, promise, confirmed = _purchase_delivery_fields(outstanding, promises.c.posted)
+    lines = select(
+        order.id.label('order_id'), item.id.label('item_id'), outstanding.label('qty'),
+        original.label('original'), promise.label('promise'),
+        case((promise == original, 0), else_=confirmed).label('confirmed'),
+        func.round(func.min(outstanding, _purchase_in_transit_line_expr()), 4).label('push'),
+    ).select_from(item).join(order, order.id == item.purchase_order_id).outerjoin(
+        receipts, receipts.c.item_id == item.id,
+    ).outerjoin(promises, promises.c.item_id == item.id).where(opened, outstanding > STOCK_COMPARE_EPSILON).cte()
+    c = lines.c
+    rest = func.round(c.qty - c.confirmed, 4)
+    # 草稿只占原行。提示时把可下推余额优先列在较早的交期，避免两个队列重复显示同一余额。
+    promised_push = case(
+        (db.or_(c.original.is_(None), c.promise < c.original), func.min(c.confirmed, c.push)),
+        else_=func.max(0, c.push - rest),
     )
-    return PurchaseOrder.id.in_(overdue_order_ids)
+    return select(
+        c.order_id, c.item_id, c.original.label('due'), rest.label('qty'),
+        func.round(c.push - promised_push, 4).label('push'),
+    ).where(rest > STOCK_COMPARE_EPSILON).union_all(select(
+        c.order_id, c.item_id, c.promise, c.confirmed, func.round(promised_push, 4),
+    ).where(c.confirmed > STOCK_COMPARE_EPSILON)).subquery()
+
+
+def pending_purchase_lines():
+    """返回按交期分段的明细查询及列，调用方先筛选再分页。"""
+    segments = purchase_delivery_segments()
+    c = segments.c
+    query = db.session.query(
+        PurchaseOrderItem, PurchaseOrder, c.qty, c.due, c.push,
+    ).select_from(PurchaseOrderItem).join(
+        PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id,
+    ).join(segments, c.item_id == PurchaseOrderItem.id)
+    return query, c
+
+
+def purchase_due_orders(*, start=None, end=None):
+    """区间内按采购单去重，取本区间的最早交期。"""
+    segments = purchase_delivery_segments()
+    c = segments.c
+    earliest = func.min(c.due)
+    query = db.session.query(PurchaseOrder, earliest).join(segments, c.order_id == PurchaseOrder.id)
+    if start is not None:
+        query = query.filter(c.due >= start)
+    if end is not None:
+        query = query.filter(c.due <= end)
+    return query.group_by(PurchaseOrder.id).order_by(earliest.asc().nullslast(), PurchaseOrder.id)
+
+
+def purchase_order_overdue_filter(today):
+    segments = purchase_delivery_segments()
+    return PurchaseOrder.id.in_(select(segments.c.order_id).where(segments.c.due < today))
 
 
 def build_purchase_order_todo_summary():

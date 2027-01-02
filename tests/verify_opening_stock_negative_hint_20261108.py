@@ -66,6 +66,7 @@ def main():
     utils = ast.parse((root / 'app/utils.py').read_text(encoding='utf-8-sig'))
     identity = ast.parse((root / 'app/services/warehouse_identity.py').read_text(encoding='utf-8-sig'))
     stock_service = ast.parse((root / 'app/services/warehouse_stock_service.py').read_text(encoding='utf-8-sig'))
+    stock_trace = ast.parse((root / 'app/services/stock_trace.py').read_text(encoding='utf-8-sig'))
 
     def function(tree, name):
         matches = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
@@ -98,6 +99,11 @@ def main():
         location: Mapped[str | None] = mapped_column(String)
         reference_type: Mapped[str | None] = mapped_column(String)
         reference_id: Mapped[int | None] = mapped_column(Integer)
+
+    class Trace(Base):
+        __tablename__ = 'synthetic_trace'
+        id: Mapped[int] = mapped_column(primary_key=True)
+        transaction_id: Mapped[int] = mapped_column(ForeignKey('synthetic_txn.id', ondelete='CASCADE'))
 
     class LocationInventory(Base):
         __tablename__ = 'synthetic_location'
@@ -148,6 +154,7 @@ def main():
             Warehouse.query = self.session.query(Warehouse)
             Material.query = self.session.query(Material)
             StockTransaction.query = self.session.query(StockTransaction)
+            Trace.query = self.session.query(Trace)
             LocationInventory.query = self.session.query(LocationInventory)
             SourceDocument.query = self.session.query(SourceDocument)
             OpeningStock.query = self.session.query(OpeningStock)
@@ -159,7 +166,7 @@ def main():
 
             self.ns = {'ensure_sqlite_write_lock': lock_rules['ensure_sqlite_write_lock'],
                        'db': db, 'Material': Material, 'Warehouse': Warehouse,
-                       'StockTransaction': StockTransaction, 'LocationInventory': LocationInventory,
+                       'StockTransaction': StockTransaction, 'Trace': Trace, 'LocationInventory': LocationInventory,
                        'func': func, 'case': case, 'sa_update': update, 'select': select, 'STOCK_COMPARE_EPSILON': 1e-6,
                        'location_management_enabled': lambda: self.location_enabled,
                        'allow_negative_location_stock': lambda: self.negative_location_allowed,
@@ -193,6 +200,8 @@ def main():
                      function(stock_primitives, 'update_location_inventory'),
                      function(stock_primitives, 'deduct_location_inventory_atomic'),
                      function(stock_primitives, '_opening_stock_line_transaction_ids'),
+                     function(stock_trace, '_delete_opening_movements'),
+                     function(stock_trace, '_stage_movement'),
                      function(source, '_reverse_opening_stock_line'),
                      function(source, '_opening_stock_reverse_all_lines'),
                      function(source, '_opening_stock_negative_hint')]
@@ -206,7 +215,8 @@ def main():
                         child.body = [part for part in child.body if not isinstance(part, ast.ImportFrom)
                                       or part.module not in ('app', 'db', 'models', 'models.master_data', 'models.inventory',
                                                              'core.settings', 'utils', 'services.stock_primitives',
-                                                             'services.warehouse_stock_service', 'services.warehouse_identity')]
+                                                             'services.warehouse_stock_service', 'services.warehouse_identity',
+                                                             'services.stock_trace')]
             exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                          '<synthetic-opening-source>', 'exec'), self.ns)
 

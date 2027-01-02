@@ -1675,6 +1675,11 @@
 | BUG-2027-01-01-003 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-004 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-005 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-601 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-602 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-603 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-604 | bugs | entries-2027-01.md |
+| BUG-2027-01-01-605 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-890 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-891 | bugs | entries-2027-01.md |
 | BUG-2027-01-01-892 | bugs | entries-2027-01.md |
@@ -1684,6 +1689,12 @@
 | BUG-2027-01-02-021 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-022 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-023 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-621 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-622 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-623 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-624 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-641 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-642 | bugs | entries-2027-01.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

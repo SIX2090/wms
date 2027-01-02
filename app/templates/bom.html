@@ -140,12 +140,13 @@
               <th>物料编码</th><th>物料名称</th><th>规格型号</th><th class="text-center">单位</th>
               <th class="text-end">单套用量</th><th class="text-end">需求总量</th>
               <th class="text-end">仓内库存</th><th class="text-end">销售占用</th>
+              <th class="text-end">工单计划待领</th>
               <th class="text-end">可用库存</th><th class="text-end">缺料数量</th>
               <th class="text-end">可产套数</th><th class="text-center">齐套状态</th>
             </tr>
           </thead>
           <tbody id="bomKittingBody">
-            <tr><td colspan="12" class="text-center text-muted py-3">请选择仓库和套数后点击「试算齐套」</td></tr>
+            <tr><td colspan="13" class="text-center text-muted py-3">请选择仓库和套数后点击「试算齐套」</td></tr>
           </tbody>
         </table>
       </div>
@@ -252,7 +253,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
     const tbody = kittingBody;
     const loadingTr = document.createElement('tr');
     const loadingTd = makeCell('正在试算齐套…', 'text-center text-muted py-3');
-    loadingTd.colSpan = 12;
+    loadingTd.colSpan = 13;
     loadingTr.appendChild(loadingTd);
     tbody.appendChild(loadingTr);
     try {
@@ -270,7 +271,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       if (!res.items || !res.items.length) {
         const tr = document.createElement('tr');
         const td = makeCell('该 BOM 暂无有效子件明细', 'text-center text-muted py-3');
-        td.colSpan = 12;
+        td.colSpan = 13;
         tr.appendChild(td);
         tbody.appendChild(tr);
         return;
@@ -286,6 +287,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
         tr.appendChild(makeCell(Number(item.required_qty).toFixed(2), 'text-end fw-semibold'));
         tr.appendChild(makeCell(Number(item.warehouse_stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}), 'text-end'));
         tr.appendChild(makeCell(Number(item.committed_qty).toFixed(2), 'text-end text-muted'));
+        tr.appendChild(makeCell(Number(item.work_order_qty).toFixed(2), 'text-end text-muted'));
         tr.appendChild(makeCell(Number(item.available_stock).toLocaleString('en-US', {useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 4}), 'text-end text-primary'));
         tr.appendChild(makeCell(Number(item.shortage_qty).toFixed(2), item.shortage_qty > 0 ? 'text-end text-danger fw-bold' : 'text-end text-muted'));
         tr.appendChild(makeCell(String(item.max_sets), 'text-end'));
@@ -303,7 +305,7 @@ if (batchDeleteBtn) batchDeleteBtn.addEventListener('click', async () => {
       tbody.replaceChildren();
       const tr = document.createElement('tr');
       const td = makeCell(error.message || '齐套试算失败', 'text-center text-danger py-3');
-      td.colSpan = 12;
+      td.colSpan = 13;
       tr.appendChild(td);
       tbody.appendChild(tr);
     }
