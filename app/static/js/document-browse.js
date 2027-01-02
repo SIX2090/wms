@@ -142,8 +142,56 @@
             '其他入库':'other_in','领料单':'requisition','其他出库':'other_out','销售出库':'sale','采购退货出库':'purchase_return'};
         return root + '?type=' + (type[business()] || (key === 'in_order' ? 'purchase_in' : 'requisition'));
     }
-    function query(search, page) {
+    function scopeWarehouseValue() {
         const source = sourceList();
+        return source?.searchParams.get(whParam) || scopeWarehouse();
+    }
+    function searchScopeInfo(broadened) {
+        const source = sourceList();
+        const typeName = movement ? (business() || (key === 'in_order' ? '入库单' : '出库单')) : '';
+        const wh = scopeWarehouseValue();
+        const whText = wh ? '当前所选仓库' : (current ? '当前单据所属仓库' : '当前授权仓库');
+        const broadParts = [typeName, whText, '全部日期（不突破仓库与权限）'].filter(Boolean);
+        const broadLabel = '当前查找范围：' + broadParts.join(' · ');
+        if (!source) {
+            return { hasListFilters: false, hasDateFilter: false, broadened: false, label: broadLabel, broadLabel };
+        }
+        const sp = source.searchParams;
+        const dateStart = sp.get('date_start') || sp.get('start_date') || sp.get('start') || sp.get('deadline_start') || '';
+        const dateEnd = sp.get('date_end') || sp.get('end_date') || sp.get('end') || sp.get('deadline_end') || '';
+        const hasDateFilter = !!(dateStart || dateEnd);
+        const parts = [];
+        if (dateStart && dateEnd) parts.push('日期：' + (dateStart === dateEnd ? dateStart : dateStart + ' 至 ' + dateEnd));
+        else if (dateStart) parts.push('日期：' + dateStart + ' 起');
+        else if (dateEnd) parts.push('日期：截至 ' + dateEnd);
+        if (sp.get('status')) parts.push('状态：' + sp.get('status'));
+        if (sp.get('search') || sp.get('q')) parts.push('关键词：' + (sp.get('search') || sp.get('q')));
+        if (sp.get('contract_no')) parts.push('合同：' + sp.get('contract_no'));
+        if (sp.get('project_name')) parts.push('工程：' + sp.get('project_name'));
+        if (sp.get('picker')) parts.push('领料人：' + sp.get('picker'));
+        if (sp.get('supplier_name')) parts.push('供应商：' + sp.get('supplier_name'));
+        if (sp.get('customer')) parts.push('客户：' + sp.get('customer'));
+        if (sp.get('confirm_status')) parts.push('确认状态：' + sp.get('confirm_status'));
+        const otherRestricted = [...sp.keys()].some(k => !['type','business_type','page','per_page','sort','order',whParam,'warehouse_id','warehouse','warehouse_code'].includes(k));
+        const hasListFilters = hasDateFilter || parts.length > 0 || otherRestricted;
+        if (!hasListFilters) {
+            return { hasListFilters: false, hasDateFilter: false, broadened: false, label: broadLabel, broadLabel };
+        }
+        if (broadened) {
+            return { hasListFilters: true, hasDateFilter, broadened: true, label: broadLabel, broadLabel };
+        }
+        const detailText = parts.length ? parts.join('，') : '原列表筛选条件';
+        return {
+            hasListFilters: true,
+            hasDateFilter,
+            broadened: false,
+            label: '当前查找范围：沿用原列表筛选（' + detailText + '）',
+            broadLabel
+        };
+    }
+    function query(search, page, options) {
+        const broaden = !!options?.broaden;
+        const source = broaden ? null : sourceList();
         const args = source ? new URLSearchParams(source.search) : new URLSearchParams();
         args.delete('page');
         args.delete('per_page');
@@ -153,7 +201,7 @@
         } else {
             args.set('nav_scope','1');
             if (movement && business()) args.set('business_type',business());
-            const wh = scopeWarehouse();
+            const wh = broaden ? scopeWarehouseValue() : scopeWarehouse();
             if (wh) args.set(whParam,wh);
         }
         if (current) args.set('current_id',current);
@@ -352,23 +400,35 @@
         if (params.get('nav_wh')) url.searchParams.set(whParam,params.get('nav_wh'));
         return url.pathname + url.search;
     }
-    function open(id, row, search) {
+    function open(id, row, search, options) {
         const target = new URL(getDocumentDetailUrl(mod,id,row),location.origin);
         if (target.origin !== location.origin || target.pathname !== root + '/' + Number(id)) return;
         if (key === 'subcontract_issue' || key === 'subcontract_receive') target.searchParams.set('full','1');
-        const source = sourceList();
+        const fromSearch = Boolean(options?.fromSearch || (row && typeof row === 'object'));
+        const broaden = !!options?.broaden;
+        const source = broaden ? null : sourceList();
         if (source) target.searchParams.set('from_list',source.pathname + source.search);
-        const wh = scopeWarehouse();
+        const wh = broaden ? scopeWarehouseValue() : scopeWarehouse();
         if (wh) target.searchParams.set('nav_wh',wh);
-        const blank = !current && !source ? creationPath() : blankAddress().split('?')[0];
-        if (blank) {
-            target.searchParams.set('nav_new',blank);
-            const type = !current ? params.get('type') : params.get('nav_type');
-            if (type) target.searchParams.set('nav_type',type);
+        if (!fromSearch) {
+            const blank = !current && !source ? creationPath() : blankAddress().split('?')[0];
+            if (blank) {
+                target.searchParams.set('nav_new',blank);
+                const type = !current ? params.get('type') : params.get('nav_type');
+                if (type) target.searchParams.set('nav_type',type);
+            }
         }
         const keyword = search === undefined ? params.get('nav_q') : search;
-        if (keyword) target.searchParams.set('nav_q',keyword);
-        move(target.pathname + target.search, !row && search === undefined ? 'browse' : 'replace');
+        if (keyword && !broaden) target.searchParams.set('nav_q',keyword);
+        const dest = target.pathname + target.search;
+        // 桌面多标签工作区下，通过「查找单据」选中的目标单在独立标签打开（已打开则激活），绝不覆盖原单。
+        if (fromSearch && window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.()) {
+            const title = (row && row.no) ? row.no : '单据';
+            if (window.WmsWorkspace?.openLinked?.(dest, title)) return;
+            window.parent.WmsTabs.open(dest, title);
+            return;
+        }
+        move(dest, !row && search === undefined ? 'browse' : 'replace');
     }
     function browseOrigin() {
         const workspace = window.WmsWorkspace;
@@ -588,20 +648,31 @@
             adjustment:['warehouse'],bom:['production'],opening_stock:['warehouse']};
         const productionIssue = role === 'production' && key === 'out_order' &&
             ['领料单','Android扫码出库','生产出库','requisition'].includes(kind);
-        if (current && addRoles[key] && (role === 'admin' || productionIssue || addRoles[key].includes(role))) {
+        if (addRoles[key] && (role === 'admin' || productionIssue || addRoles[key].includes(role))) {
             const type = {'采购入库':'purchase_in','产品入库':'product_in','其他入库':'other_in','销售退货入库':'sales_return',
                 '其他出库':'other_out','采购退货出库':'purchase_return','销售出库':'sale','领料单':'requisition'}[kind];
-            const path = key === 'sales_quote' || key === 'sales_shipment' ? root + '/new' : root + '/add';
-            const url = new URL(kind === '销售退货入库' ? '/sales/returns/new' : path,location.origin);
+            const createBase = kind === '其他入库' ? '/other_in_order/add' :
+                kind === '其他出库' ? '/other_out_order/add' :
+                kind === '销售退货入库' ? '/sales/returns/new' :
+                (key === 'sales_quote' || key === 'sales_shipment' ? root + '/new' : root + '/add');
+            const url = new URL(createBase,location.origin);
             if (key.startsWith('subcontract')) {
                 url.pathname = root;
                 url.searchParams.set('mode','new');
             }
-            if (type && !productionIssue) url.searchParams.set('type',type);
+            if (type && !productionIssue && !['/other_in_order/add','/other_out_order/add','/sales/returns/new'].includes(url.pathname) &&
+                !(url.pathname === '/out_order/add' && type === 'requisition') &&
+                !(url.pathname === '/in_order/add' && type === 'purchase_in')) {
+                url.searchParams.set('type', type === 'product_in' ? 'product' : type);
+            }
             const warehouse = params.get('nav_wh') || sourceList()?.searchParams.get(whParam);
             if (warehouse) url.searchParams.set(whParam,warehouse);
             create.hidden = false;
-            create.onclick = () => move(url.pathname + url.search,'follow');
+            create.onclick = () => {
+                const dest = url.pathname + url.search;
+                if (window.WmsWorkspace?.openLinked?.(dest, '新增 · ' + name)) return;
+                move(dest,'follow');
+            };
         }
         if (globalBar && current && !editing && localEdit) globalBar.hidden = true;
         page.querySelector('#wmsDocumentName').title = title;
@@ -741,11 +812,14 @@
             event.returnValue = true;
         });
         listen(document,'click', event => {
-            if (current && !event.defaultPrevented && !event.button && !event.ctrlKey && !event.metaKey &&
+            if (!event.defaultPrevented && !event.button && !event.ctrlKey && !event.metaKey &&
                 !event.shiftKey && !event.altKey && event.target.closest?.('[data-doc-native-create]')) {
-                // Native buttons reset a blank sheet in place. On a saved desktop
-                // sheet, leave the existing draft and open the original entry form.
-                const entry = movement ? '/other_' + key + '/add' : mod.addUrl;
+                // 桌面多标签工作区下，无论当前是空白单还是已保存单，点工具栏「新增」都独立新开一张空白单，不清空原单。
+                const kind = document.getElementById('wmsDocumentPage')?.dataset.kind || (movement ? business() : '');
+                const entry = kind === '其他入库' ? '/other_in_order/add' :
+                    kind === '其他出库' ? '/other_out_order/add' :
+                    kind === '销售退货入库' ? '/sales/returns/new' :
+                    (movement ? '/other_' + key + '/add' : mod.addUrl);
                 if (entry && window.WmsWorkspace?.openLinked?.(entry,'新增')) {
                     event.preventDefault();
                     event.stopImmediatePropagation();
@@ -819,7 +893,7 @@
     function newOther() {
         if (movement) move('/other_' + key + '/add');
     }
-    window.WmsDocumentBrowse = {key, query, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup, browseOrigin, setListSource};
+    window.WmsDocumentBrowse = {key, query, searchScopeInfo, open, saved, pager, newOther, hasUnsavedChanges, isBusy, discard, navigate:move, lookup, browseOrigin, setListSource};
     window.WmsSheet?.bind(key);
     if (document.readyState === 'complete') mount();
     else window.addEventListener('load', mount, {once:true});

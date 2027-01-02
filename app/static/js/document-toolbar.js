@@ -157,9 +157,10 @@
 
         const nativeNew = [...body.querySelectorAll('[data-doc-native-create]')].find(eligible);
         const create = page.querySelector('[data-doc-create]');
-        if (nativeNew) create.hidden = true;
         const global = name => parent === bar ? bar.querySelector(':scope > [data-wms-action="'+name+'"]') : null;
-        take(nativeNew || global('add') || create,0);
+        const globalAdd = global('add');
+        if (nativeNew || globalAdd) create.hidden = true;
+        take(nativeNew || globalAdd || create,0);
         const edit = page.querySelector('[data-doc-edit]');
         const primary = [...body.querySelectorAll(
             'button[data-wms-save-complete]:not([hidden]),button[data-wms-save]:not([hidden]),' +

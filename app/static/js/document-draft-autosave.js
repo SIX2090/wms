@@ -90,8 +90,9 @@
             'source_id','shipment_id','sales_id','source_purchase_order_id','source_sales_order_id',
             'stock_warehouse_id','subcontract_order_id','work_order_id','quote_id','customer_id','bom_id','mode'];
         const source = origin.flatMap(k => params.getAll(k).filter(val => /^[a-z0-9_-]{1,60}$/i.test(val)).map(val => [k,val]));
-        // A single random page-family identity per top-level browser tab prevents
-        // two separately opened blank documents from sharing a local draft.
+        // A single random page-family identity per top-level browser tab plus the
+        // desktop workspace tab's own wmsTabId prevents two concurrently opened
+        // blank documents in the same window from sharing or overwriting a draft.
         let tabContext = '';
         try {
             const session = root.sessionStorage;
@@ -102,11 +103,16 @@
                 session.setItem(name, tabContext);
             }
         } catch (_) { return null; }
+        let frameTabId = '';
+        try {
+            frameTabId = (root.frameElement && (root.frameElement.dataset?.wmsTabId || root.frameElement.wmsTabId)) || '';
+        } catch (_) { frameTabId = ''; }
+        const scopedTabContext = frameTabId ? tabContext + ':' + frameTabId : tabContext;
         const sourceFields = ['warehouse_id','from_warehouse','issue_warehouse_id','business_type',
             'source_purchase_order_id','source_sales_order_id','source_id'].map(name =>
             form?.querySelector('[name="' + name + '"]')?.value || '');
         return {
-            key: JSON.stringify([page.dataset.sheetOwner,page.dataset.role,tabContext,path,scope,page.dataset.kind || '',source,sourceFields]),
+            key: JSON.stringify([page.dataset.sheetOwner,page.dataset.role,scopedTabContext,path,scope,page.dataset.kind || '',source,sourceFields]),
             revision,existing
         };
     }

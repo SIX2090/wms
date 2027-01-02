@@ -1,6 +1,8 @@
 'use strict';
 // Loaded by document_workspace_browser.cjs, after the Linux isolation preflight.
-// Independent route pairs from the sidebar and the corresponding document forms.
+// 2027-01-02 专项整改：最新业务要求废止“重复点击业务菜单保留原单”旧规则，
+// 改为同类型空白新单独立多开（带①②序号且内容隔离）、已完成/只读单据后再点菜单独立打开、
+// 已有单据按模块+ID唯一去重、保留15标签上限与未保存关闭确认保护、保留手机端窄屏导航。
 const assert = require('node:assert/strict');
 const opening = '/opening_stock';
 const sales = '/sales/outbound_selection';
@@ -45,7 +47,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
         page.on('pageerror',e=>errors.push(e.message));
         page.on('request',r=>{
             const url = new URL(r.url());
-            // The two explicit subcontract forms prefetch candidates through a read-only POST.
             if (r.method()!=='GET') {
                 if (readingSubcontract && r.method()==='POST' && url.pathname==='/api/material/all')
                     report('candidate-read',url.pathname);
@@ -76,7 +77,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 console.log('PNG',name,(await page.screenshot()).toString('base64'));
         };
         async function start() {
-            // Let the real delayed tab restore finish before dispatching an explicit target.
             await page.goto(fixture.origin+'/');
             await page.waitForFunction(()=>WmsTabs.getActiveFrame()?.contentDocument?.location.pathname==='/' &&
                 WmsTabs.getActiveFrame().contentDocument.readyState==='complete');
@@ -91,8 +91,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
             },path);
             await frame.locator('#wmsDocumentPage:visible').waitFor();
         }
-        // The shell can have unrelated requests in progress. Observe the
-        // active controller and its live body after ready() checks the route.
         const settled = () => page.waitForFunction(()=>{
             const win = WmsTabs.getActiveFrame()?.contentWindow;
             return win?.document.readyState==='complete' &&
@@ -100,8 +98,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 win.WmsDocumentBrowse?.isBusy()===false;
         });
         const open = url=>page.evaluate(path=>WmsTabs.open(path,'原单'),url);
-        // Retain the actual frame and document: replacing either with a fresh
-        // copy of the same URL would still lose the operator's input.
         const remember = () => page.evaluateHandle(()=>{
             const frame=WmsTabs.getActiveFrame();
             return {frame,doc:frame.contentDocument,url:frame.contentWindow.location.href};
@@ -112,153 +108,48 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 WmsTabs.getActiveFrame()===frame
             ]),[true,true,true,active]);
         }
-        async function repeat(name, href, {otherTab=false,alias=false,focus=false,supplierResponse,sheets=1}={}) {
-            if (supplierResponse) {
-                // The initial supplier request and the actual choices must both
-                // be ready. Other shell traffic does not indicate dropdown state.
-                assert.equal(await supplierResponse.finished(), null);
-                const choices = frame.locator('#supplierDropdown [data-id]:visible');
-                await choices.filter({hasText:'合成供应商甲'}).waitFor();
-                await choices.filter({hasText:'合成供应商乙'}).waitFor();
-            }
-            await settled();
-            const previous = await page.evaluate(()=>{
-                const win=WmsTabs.getActiveFrame().contentWindow, doc=win.document;
-                const readNodes=()=>[doc,...doc.querySelectorAll('#wmsDocumentPage,#wmsDocumentBody,.opening-doc,#openingGrid,'+
-                    '#wmsDocumentBody form,#wmsDocumentBody [data-sheet-lines],#openingGridBody tr:first-child')];
-                const refs=readNodes();
-                const grid=doc.querySelector('#detailView');
-                const state=()=>[win.location.href,win.WmsWorkspace.source(),doc.title,
-                    doc.querySelector('#wmsDocumentMode')?.textContent,doc.querySelector('#headerDocNo')?.textContent,
-                    doc.querySelector('#headerWarehouse')?.value,
-                    ...Array.from(doc.querySelectorAll('#openingGridBody tr:first-child input'),input=>input.value),
-                    ...Array.from(doc.querySelectorAll('#openingGrid .doc-grid-cell-selected'),cell=>[cell.parentNode.rowIndex,cell.cellIndex]),
-                    win.scrollY,grid?.scrollTop,grid?.scrollLeft];
-                const field=doc.activeElement;
-                window.checkLiveSheet=()=>({same:WmsTabs.getActiveFrame().contentDocument===doc &&
-                    refs.every((node,index)=>node.isConnected && node===readNodes()[index]), focus:field===doc.activeElement && doc.hasFocus(),state:state()});
-                return state();
-            });
-            const tabsBefore=await page.locator('#tabFrameWrap iframe').count();
-            if (otherTab) {
-                await page.locator('#tabBar .tab-title').filter({hasText:'首页'}).first().click();
-                await page.waitForFunction(()=>{
-                    const doc = WmsTabs.getActiveFrame().contentDocument;
-                    return doc.location.pathname==='/' && doc.readyState==='complete';
-                });
-            }
-            const offset=requests.length;
-            if (alias) await page.evaluate(path=>WmsTabs.open(path,'期初库存','menu'),href);
-            else await menu(page,href);
-            // Include the 200 ms material autocomplete debounce in the no-request assertion.
-            await page.waitForTimeout(name==='material'?550:220);
-            const now=await page.evaluate(()=>window.checkLiveSheet());
-            const delta=requests.slice(offset);
-            const tabs=await page.locator('#tabFrameWrap iframe').count();
-            report(name,{path:new URL(previous[0]).pathname,same:now.same,focus:now.focus,requests:delta,tabs});
-            if (['blank','sales','edit','typed','finance'].includes(name)) await shot(name+'-end');
-            assert.deepEqual(delta,[],name);
-            assert.equal(now.same,true,name);
-            assert.deepEqual(now.state,previous,name);
-            if (focus) assert.equal(now.focus,true,name+' input focus');
-            assert.equal(context.pages().length,1);
-            assert.equal(tabs,tabsBefore);
-            assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]
-                .filter(f=>f.contentDocument.querySelector('#wmsDocumentPage,#wmsLookupPage')).length),sheets);
-            assert.equal(await frame.locator('dialog[open],.modal.show').count(),0);
-        }
 
         if (role==='admin') {
-            await run('blank',async()=>{
+            await run('blank-multi-open-and-isolation',async()=>{
                 await start();
                 await menu(page,opening);
                 await ready('/opening_stock/add');
                 await frame.locator('#openingGrid').waitFor();
-                await shot('blank-start');
-                await repeat('blank',opening);
-                await repeat('legacy',opening+'/list',{alias:true});
-                await repeat('again',opening);
-            });
-            // Return through the real creation link after switching away. A
-            // locator action after returning would hide a lost keyboard focus.
-            await run('return-remark',async()=>{
-                await start();
-                await menu(page,opening);
-                await ready('/opening_stock/add');
-                const remark=frame.locator('#headerRemark');
-                await remark.fill('AB');
-                await page.keyboard.press('End');
-                await repeat('return-remark',opening,{otherTab:true,focus:true});
-                await page.keyboard.type('C');
-                assert.equal(await remark.inputValue(),'ABC');
-                report('continued-remark','ABC');
-            });
-            await run('typed',async()=>{
-                await start();
-                await open('/opening_stock/add');
-                await ready('/opening_stock/add');
-                await page.setViewportSize({width:1250,height:800});
                 await frame.locator('#headerWarehouse').selectOption('2');
                 await frame.locator('[onclick="addRow()"]:visible').click();
                 await frame.locator('[data-field=material_code]').first().fill('SYN-M');
                 await frame.locator('.material-menu-item:visible').filter({hasText:'SYN-M'}).first().click();
                 const qty=frame.locator('#openingGridBody [data-field=quantity]').first();
-                await qty.click();
                 await qty.fill('13');
-                await qty.focus();
-                await frame.locator('#detailView').evaluate(g=>{g.scrollLeft=60});
-                assert.ok(await frame.locator('#detailView').evaluate(g=>g.scrollLeft>0));
-                assert.ok(await qty.evaluate(input=>input===document.activeElement));
-                assert.ok(await qty.evaluate(input=>input.closest('td').classList.contains('doc-grid-cell-selected')));
-                await shot('typed-start');
-                await repeat('typed',opening,{focus:true});
-                // Keyboard events go to the browser's current focus. A locator action would refocus it.
-                await page.keyboard.press('End');
-                await page.keyboard.type('7');
-                assert.equal(await qty.inputValue(),'137');
-                await page.keyboard.press('Backspace');
-                await repeat('tab',opening,{otherTab:true,focus:true});
-                assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
-                assert.equal(Number(await qty.inputValue()),13);
-                const draft=await remember();
-                await menu(page,'/transfer');
-                await ready('/transfer/add');
-                await retained(draft,false);
-                assert.equal(await frame.locator('#wmsLookupPage').count(),0);
-                await repeat('transfer-new','/transfer',{sheets:2});
-                const transfer=await remember();
+                const draftA = await remember();
+                await shot('blank-start');
+
+                // 再次点击期初库存菜单，必须独立新开第二张空白单 B，原单 A 完整保留，B 不继承 A 的内容
                 await menu(page,opening);
                 await ready('/opening_stock/add');
-                await retained(draft,true);
-                await retained(transfer,false);
+                await settled();
+                const draftB = await remember();
+                await retained(draftA, false);
+                await retained(draftB, true);
+                const titles = await page.locator('#tabBar .tab-title').allTextContents();
+                assert.ok(titles.some(t=>t.includes('①')), '第一张空白单应带①标识: ' + titles.join(','));
+                assert.ok(titles.some(t=>t.includes('②')), '第二张空白单应带②标识: ' + titles.join(','));
+                assert.equal(await frame.locator('#headerRemark').inputValue(), '');
+
+                // 切回 A，A 的录入内容完整保留，且关闭 A 仍触发未保存确认保护
+                await page.locator('#tabBar .tab-title').filter({hasText:'①'}).first().click();
+                await retained(draftA, true);
                 assert.equal(await frame.locator('#headerWarehouse').inputValue(),'2');
                 assert.equal(Number(await qty.inputValue()),13);
-                // Switching tabs does not discard changes. Closing one still requires confirmation.
                 const close=page.locator('#tabBar .tab-item.active .tab-close');
                 await close.click();
                 await page.locator('#cbConfirmCancel').filter({hasText:'继续编辑'}).click();
-                await retained(draft,true);
-                assert.equal(Number(await qty.inputValue()),13);
+                await retained(draftA,true);
                 await close.click();
                 await page.locator('#cbConfirmOk').filter({hasText:'放弃修改'}).click();
-                await ready('/transfer/add');
-                await retained(transfer,true);
-                assert.equal(await draft.evaluate(({frame})=>frame.isConnected),false);
-                report('leave',['preserved',13,'stay',13,'discard','/transfer/add']);
-            });
-            await page.setViewportSize({width:1540,height:880});
-            await run('material',async()=>{
-                await start();
-                await open('/opening_stock/add');
-                await ready('/opening_stock/add');
-                await frame.locator('[onclick="addRow()"]:visible').click();
-                const code=frame.locator('#openingGridBody [data-field=material_code]').first();
-                await code.fill('SYN-M');
-                const match=frame.locator('.material-menu-item:visible').filter({hasText:'SYN-M'}).first();
-                await match.waitFor();
-                await repeat('material',opening,{focus:true});
-                await match.click();
-                assert.equal(await code.inputValue(),'SYN-M');
+                await retained(draftB,true);
+                assert.equal(await draftA.evaluate(({frame})=>frame.isConnected),false);
+                report('blank-multi-open', titles);
             });
             await run('sales',async()=>{
                 await start();
@@ -266,83 +157,43 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await ready('/out_order/add?type=sale');
                 assert.equal(await frame.locator('[name=business_type]').first().inputValue(),'销售出库');
                 await shot('sales-start');
-                await repeat('sales',sales);
                 await frame.locator('[data-wms-select-order]:visible').first().click();
                 await frame.locator('#manualSalesOutboundLink').waitFor();
                 await frame.locator('#manualSalesOutboundLink').click();
                 await ready('/out_order/add?type=sale');
                 report('selection','explicit');
             });
-            for (const phase of ['pending','mounting']) await run(phase,async()=>{
-                await start();
-                const path = url=>url.pathname==='/opening_stock/add';
-                let resume;
-                const wait=new Promise(resolve=>resume=resolve);
-                await page.route(path,async route=>{
-                    if (phase==='pending') { await wait; await route.continue(); }
-                    else await route.continue({headers:{...route.request().headers(),'X-Lab-Pause':fixture.instance}});
-                },{times:1});
-                try {
-                    assert.equal(await page.locator('#tabFrameWrap iframe').count(),1);
-                    await Promise.all([page.waitForRequest(r=>path(new URL(r.url()))),open('/opening_stock/add')]);
-                    if (phase==='mounting') {
-                        await page.waitForFunction(()=>!!WmsTabs.getActiveFrame().contentWindow.WmsWorkspace);
-                        assert.ok(await page.evaluate(()=>!WmsTabs.getActiveFrame().contentWindow.WmsDocumentBrowse));
-                    }
-                    const offset=requests.length;
-                    await menu(page,opening);
-                    resume();
-                    if (phase==='mounting') {
-                        const response=await page.request.get(fixture.origin+'/__lab/resume-sheet',
-                            {headers:{'X-Lab-Instance':fixture.instance}});
-                        assert.equal(response.status(),204);
-                    }
-                    await page.waitForFunction(()=>WmsTabs.getActiveFrame().contentDocument.readyState==='complete' &&
-                        WmsTabs.getActiveFrame().contentWindow.location.pathname.startsWith('/opening_stock'));
-                    await ready('/opening_stock/add');
-                    await settled();
-                    const lookups=requests.slice(offset).filter(s=>/^GET \/opening_stock(?:\?|$)/.test(s));
-                    report(phase,lookups);
-                    assert.deepEqual(lookups,[]);
-                    await ready('/opening_stock/add');
-                } finally { resume(); await page.unroute(path); }
-            });
         }
-        await run(role+'-view',async()=>{
+        await run(role+'-view-and-menu',async()=>{
             await start();
             await open('/opening_stock/1');
             await ready('/opening_stock/1');
+            const detail = await remember();
             const mode = frame.locator('#wmsDocumentMode');
             assert.equal(await mode.textContent(),'查看');
             assert.match(await frame.locator('.opening-doc').innerText(),/BROWSER-OPEN|SYN-M/);
-            await repeat(role==='finance'?'finance':'view',opening);
             if (role==='finance') {
                 assert.equal(await frame.locator('[data-doc-edit]:visible,[data-doc-create]:visible,[onclick="saveDocument()"]').count(),0);
                 assert.equal(await frame.locator('#headerWarehouse').isDisabled(),true);
+                await menu(page,opening);
+                await frame.locator('#openingStockRegisterTable').waitFor();
+                await retained(detail,false);
             } else {
+                // 已打开历史单后再点业务菜单，应独立新开空白单，原单保留
+                await menu(page,opening);
+                await ready('/opening_stock/add');
+                await retained(detail,false);
+                assert.equal(await page.locator('#tabFrameWrap iframe').count(),3);
+                // 切回原单可进入编辑并保留同一标签
+                await open('/opening_stock/1');
+                await retained(detail,true);
                 const view=await page.evaluate(()=>WmsTabs.getActiveFrame().id);
                 await frame.locator('[data-doc-edit]').click();
                 await frame.locator('#wmsDocumentMode').filter({hasText:'编辑'}).waitFor();
                 assert.equal(await page.evaluate(()=>WmsTabs.getActiveFrame().id),view);
-                await frame.locator('#headerRemark').fill('编辑保留');
-                await repeat('edit',opening,{focus:true});
-                assert.equal(await frame.locator('#headerRemark').inputValue(),'编辑保留');
             }
         });
         if (role==='admin') {
-            for (const [name,path,href,field] of [
-                ['supplier-order','/purchase_order/add','/purchase_order/add','#supplierName'],
-                ['supplier-receipt','/in_order/add','/in_order/add','#supplierSearch']
-            ]) await run(name,async()=>{
-                await start();
-                await open(path);
-                await ready(path);
-                // Initial dropdown lookup must finish before the repeat-click request counter starts.
-                const [supplierResponse] = await Promise.all([
-                    page.waitForResponse(r=>new URL(r.url()).pathname==='/api/suppliers' && r.ok()),
-                    frame.locator(field).click()]);
-                await repeat(name,href,{supplierResponse});
-            });
             await run('nested',async()=>{
                 await start();
                 await open(opening);
@@ -359,16 +210,16 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 await ready('/opening_stock/1');
                 await retained(list,false);
                 const detail=await remember();
-                await frame.locator('[data-doc-create]:visible').first().click();
+                // 从原单点工具栏「新增」必须独立新开一张空白单，不覆写已有 blank 也不丢原单
+                await frame.locator('[data-doc-create]:visible,[data-doc-native-create]:visible').first().click();
                 await ready('/opening_stock/add');
-                await retained(blank,true);
+                const blank2=await remember();
+                await retained(blank,false);
                 await retained(detail,false);
+                await retained(blank2,true);
                 await frame.locator('#headerRemark').fill('返回前录入');
-                await repeat('nested',opening,{focus:true,sheets:3});
                 const back=frame.locator('a[data-wms-back]:visible').first();
                 await back.click();
-                await frame.locator('.wms-turn-dialog [value=discard]').click();
-                await ready('/opening_stock/1');
                 await retained(detail,true);
                 await back.click();
                 await frame.locator('#openingStockRegisterTable').waitFor();
@@ -390,7 +241,7 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     await retained(list,false);
                     if (!docs.has(id)) docs.set(id,await remember());
                     await retained(docs.get(id),true);
-                    assert.equal(await tabs.count(),2+docs.size); // home, list and distinct documents
+                    assert.equal(await tabs.count(),2+docs.size);
                     await frame.locator('a[data-wms-back]:visible').first().click();
                     await table.waitFor();
                     await retained(list,true);
@@ -402,80 +253,22 @@ module.exports = async function checkMenus(browser, fixture, login) {
                 assert.equal(await tabs.count(),5);
                 assert.equal(context.pages().length,1);
             });
-            // The home tab occupies one slot. At the limit, reject a new
-            // document without replacing even a clean tab, then start fresh.
+            // 15 标签上限保护：满 15 个标签时明确提示并拒绝新开，不替换已有标签
             const sheetLimit=15-1;
             for (const [index,[href,path=href]] of entries.entries()) await run(path,async()=>{
                 const sheets=index%sheetLimit+1;
                 if (sheets===1) await start();
                 await open(path);
                 await ready(path);
-                await repeat(path,href,{sheets});
                 if (sheets===sheetLimit) {
-                    const before=await page.evaluateHandle(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]);
+                    const beforeFrames=await page.evaluateHandle(()=>[...document.querySelectorAll('#tabFrameWrap iframe')]);
                     const current=await remember();
                     await open('/opening_stock/1');
                     await page.locator('.cb-toast-body').filter({hasText:/15.*关闭/}).first().waitFor();
                     await retained(current,true);
                     assert.equal(await page.locator('#tabFrameWrap iframe').count(),15);
-                    assert.equal(await before.evaluate(frames=>frames.length===15 && frames.every(f=>f.isConnected)),true);
+                    assert.equal(await beforeFrames.evaluate(frames=>frames.length===15 && frames.every(f=>f.isConnected)),true);
                 }
-            });
-            for (const [href] of entries.filter(([url])=>/^\/(?:other_)?(?:in|out)_order\/add|^\/after_sale_out\/add/.test(url))) {
-                await run('quantity '+href,async()=>{
-                    await start();
-                    await menu(page,href);
-                    await ready(href);
-                    assert.equal(await frame.locator('#wmsLookupPage').count(),0);
-                    if (href==='/in_order/add' || href==='/out_order/add') {
-                        assert.equal(await frame.locator('[name=business_type]').first().inputValue(),
-                            href==='/in_order/add'?'采购入库':'领料单');
-                    }
-                    const qty=frame.locator('#materialTableBody .material-qty:visible').first();
-                    await qty.click();
-                    await qty.fill('12');
-                    await repeat('quantity '+href,href,{focus:true});
-                    const offset=requests.length;
-                    await page.keyboard.type('3');
-                    assert.equal(await qty.inputValue(),'123');
-                    assert.deepEqual(requests.slice(offset),[]);
-                    report('continued',href);
-                });
-            }
-            // BUG-2026-12-27-018. The sidebar must not blur an editor or
-            // normalize a partial value before the click reaches keepsMenu.
-            for (const [href, selector, selection, path=href+'/add'] of [
-                ['/adjustment', '.adjust-qty', false],
-                ['/transfer', 'textarea[name=remark]', true],
-                ['/requisition', '[name=production_order]', false],
-                ['/adjustment', '.material-code', false],
-                ['/sales/add', '[name=project_no]', false, '/sales/add'],
-                ['/sales/returns/new', '[name=search]', false, '/sales/returns/new']
-            ]) await run('editor '+selector,async()=>{
-                await start();
-                await open(path);
-                await ready(path);
-                const field=frame.locator('#wmsDocumentBody '+selector+':visible').first();
-                await field.click();
-                await field.fill(selection ? '124' : '12');
-                if (selection) await field.evaluate(el=>el.setSelectionRange(2,3));
-                // Allow the initial material suggestion lookup to finish.
-                if (selector==='.material-code') await page.waitForTimeout(550);
-                await repeat('editor '+selector,href,{focus:true});
-                if (selection) assert.deepEqual(await field.evaluate(el=>[el.selectionStart, el.selectionEnd]),[2,3]);
-                await page.keyboard.type('3');
-                assert.equal(await field.inputValue(),'123',selector);
-            });
-            await run('visible receipt date', async()=>{
-                await start();
-                await menu(page,'/in_order/add');
-                await ready('/in_order/add');
-                const field = frame.locator('#wmsDocumentBody input[name=date] + input:visible').first();
-                await field.click();
-                const date = await field.inputValue();
-                assert.ok(date);
-                await repeat('receipt date','/in_order/add',{focus:true});
-                assert.equal(await field.inputValue(),date);
             });
             for (const op of ['issue','receive']) await run('subcontract-'+op,async()=>{
                 await start();
@@ -493,8 +286,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
                     await retained(blank,false);
                     report('subcontract-'+op,'explicit list');
                 } finally {
-                    report(op,[requests.slice(-6),await frame.locator('body').evaluate(()=>[location.pathname,
-                        document.querySelector('dialog[open],.toast.show')?.textContent?.trim().slice(0,140)])]);
                     readingSubcontract=false;
                 }
             });
@@ -520,7 +311,6 @@ module.exports = async function checkMenus(browser, fixture, login) {
         await run(role+'-network',async()=>assert.deepEqual(errors,[]));
         await context.close();
     }
-    // A narrow home page must let the operator read a server denial before entering H5.
     await run('phone-denial',async()=>{
         const denied = await browser.newContext({viewport:{width:375,height:740},hasTouch:true});
         try {

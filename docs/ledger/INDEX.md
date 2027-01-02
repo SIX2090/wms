@@ -1683,6 +1683,7 @@
 | BUG-2027-01-02-020 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-021 | bugs | entries-2027-01.md |
 | BUG-2027-01-02-022 | bugs | entries-2027-01.md |
+| BUG-2027-01-02-023 | bugs | entries-2027-01.md |
 | BUG-INSPECT-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-MOBILE-2026-07-27-001 | bugs | fixed-2026-07.md |
 | BUG-DATE-2026-07-27-001 | bugs | fixed-2026-07.md |

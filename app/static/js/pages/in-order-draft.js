@@ -6,7 +6,8 @@
     // The server omits the price header in quantity mode. A hidden-by-preference header still exists.
     const draftLayout = document.querySelector('#materialTable thead th[data-column-key="price"]')
         ? ':v2:priced' : ':v2:quantity';
-    const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId + draftLayout;
+    const frameTabId = (window.frameElement && window.frameElement.dataset && window.frameElement.dataset.wmsTabId) || '';
+    const DRAFT_KEY = 'wms:in_order_draft:' + _draftBusinessType + ':' + _draftOrderId + (frameTabId ? ':' + frameTabId : '') + draftLayout;
     const draftLineIds = new Set();
     function restoreDraftLineId(row, value) {
         const id = String(value || '');

@@ -62,6 +62,30 @@
              /^\/(?:inventory_check|production_requisition)$/.test(url.pathname) ||
              /^\/subcontract(?:[_/](?:issue|receive))?$/.test(url.pathname) && url.searchParams.get('mode') === 'new');
     }
+    function blankGroup(raw) {
+        if (!isEntry(raw)) return '';
+        const family = match(raw);
+        if (!family) return '';
+        const url = new URL(raw, location.origin);
+        if (family === 'in_order') {
+            if (url.pathname === '/other_in_order/add') return 'in_order:other_in';
+            if (url.pathname === '/sales/returns/new') return 'in_order:sales_return';
+            const t = (url.searchParams.get('type') || 'purchase_in').toLowerCase();
+            if (t === 'product' || t === 'product_in') return 'in_order:product_in';
+            if (t === 'other_in') return 'in_order:other_in';
+            if (t === 'sales_return' || t === 'return') return 'in_order:sales_return';
+            return 'in_order:purchase_in';
+        }
+        if (family === 'out_order') {
+            if (url.pathname === '/other_out_order/add') return 'out_order:other_out';
+            const t = (url.searchParams.get('type') || 'requisition').toLowerCase();
+            if (t === 'other_out') return 'out_order:other_out';
+            if (t === 'sale' || t === 'sales') return 'out_order:sale';
+            if (t === 'purchase_return' || t === 'return_out') return 'out_order:purchase_return';
+            return 'out_order:requisition';
+        }
+        return family;
+    }
     function desktopTabs() {
         return window.frameElement && window.parent.WmsTabs?.open && !window.parent.isMobileViewport?.() ?
             window.parent.WmsTabs : null;
@@ -158,6 +182,8 @@
     }
     if (window === window.top) document.addEventListener('mousedown', event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        // 桌面多标签模式下点击左侧业务菜单允许新开独立空白单，不再阻断点击。
+        if (!window.isMobileViewport?.()) return;
         const menu = event.target.closest?.('#mobileMenuToggle,.sidebar .module-toggle,.sidebar .flyout-link,.sidebar .menu-multi-open');
         if (!menu || event.target.closest('.menu-link-open-btn')) return;
         const frame = window.WmsTabs?.getActiveFrame?.();
@@ -375,7 +401,7 @@
     }
 
     window.WmsWorkspace = {match,logisticsPage,menuUrl,keepsMenu,refocus,isRestoringFocus:()=>restoringFocus,
-        documentId,isEntry,openLinked,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
+        documentId,isEntry,blankGroup,openLinked,open,turn,blankOrigin:()=>blankOrigin,source:()=>trail.at(-1)?.url};
     if (document.querySelector?.('#wmsLookupBody [data-wms-field-settings-adapter-only]')) {
         document.body.setAttribute('data-wms-field-settings-adapter-only','');
     }
@@ -414,7 +440,9 @@
             window.WmsDocumentBrowse?.isBusy?.() || window.WmsSheet?.writing) return;
         const url = new URL(event.destination.url);
         if (!match(url.href)) return;
-        if (open(url.href, url.pathname === location.pathname ? 'replace' : 'follow')) event.preventDefault();
+        // 空白新单保存成功后通过 location.href 跳往同模块真实单号时，原位转换当前标签身份，不留僵尸新单。
+        const sameFamilySave = isEntry(location.href) && !!documentId(url.href) && match(url.href) === match(location.href);
+        if (open(url.href, (url.pathname === location.pathname || sameFamilySave) ? 'replace' : 'follow')) event.preventDefault();
     });
     document.addEventListener('click',event=>{
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -425,9 +453,10 @@
         }
         const link = event.target.closest?.('a[href]');
         // Narrow layouts show the sheet directly, without the desktop tab dispatcher.
+        // 仅在手机端当前本就是同类型空白新单且正在编辑时保留原页；已完成/历史单点击开单菜单应正常进入新增页。
         if (window === window.top && link?.matches('.sidebar .flyout-link') &&
                 !link.target && document.body.classList.contains('mobile-sidebar-open') &&
-                repeatsMenu(link, document)) {
+                !documentId(location.href) && repeatsMenu(link, document)) {
             event.preventDefault();
             window.closeMobileSidebar();
             refocus();

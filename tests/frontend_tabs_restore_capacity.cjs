@@ -158,7 +158,11 @@ function checkDocumentWorkspace(){
  work.nodes.wmsDocumentPage={dataset:{kind:'产品入库'}};
  work.ctx.window.WmsDocumentBrowse={key:'in_order'};
  frameForMenu.contentWindow={WmsWorkspace:{...child,open:url=>calls.push(url)}};
+ // 2027-01-02 专项整改（替代旧规则“重复点业务菜单复用原单”）：
+ // 已打开历史单据 /in_order/7 后，点击产品入库/采购入库/其他入库/退货菜单必须独立打开目标页或新单，
+ // 原单 /in_order/7 完整保留；再次打开同一已保存单号（含旧编辑地址）仍直接激活原标签不重复创建。
  work.tabs.open('/in_order?type=product_in','产品入库','menu');
+ assert.notStrictEqual(work.tabs.getActiveFrame(),frameForMenu);
  assert.deepStrictEqual(calls,[]);
  for(const url of ['/in_order?type=purchase_in','/in_order?type=other_in','/in_order?type=sales_return'])
    work.tabs.open(url,'业务切换','menu');
@@ -309,7 +313,8 @@ async function checkPendingAndBoundDocuments(){
 }
 checkPendingAndBoundDocuments().catch(error=>{console.error(error);process.exitCode=1;});
 
-// Ordinary menu intents are a narrow subset of valid document navigation.
+// 2027-01-02 专项整改（替代旧规则“重复点菜单保留当前空白单”）：
+// 同类型空白新单允许独立多开且区分序号；非空白列表页按 URL 复用；后台慢加载不得抢占前台激活项。
 function checkMenuIntents() {
  const env=makeRuntime({});
  const {ctx,tabs,nodes}=env;
@@ -318,54 +323,45 @@ function checkMenuIntents() {
  vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'..','app','static','js','document-workspace.js'),'utf8'),ctx);
  const workspace=ctx.window.WmsWorkspace;
  const turns=[];
- tabs.open('/opening_stock/add','期初新增');
+ tabs.open('/opening_stock/add','期初新增','menu');
  const frame=tabs.getActiveFrame();
  const ready={WmsWorkspace:{...workspace,open:url=>turns.push(url)}};
  nodes.wmsDocumentPage={dataset:{kind:''}};
  ctx.location.pathname='/opening_stock/add';
  ctx.window.WmsDocumentBrowse={key:'opening_stock'};
  frame.contentWindow=ready;
- for (const path of ['/opening_stock','/opening_stock/list']) {
-   tabs.open(path,'期初库存','menu');
-   assert.deepStrictEqual(turns,[],path+' must keep the live sheet');
-   assert.strictEqual(tabs.getActiveFrame(),frame);
- }
- assert.equal(ctx.window.focusCount,2);
- for (const path of ['/opening_stock','/opening_stock/list','/opening_stock/4','/opening_stock/add?from_list=1'])
-   tabs.open(path,'指定目标');
- for (const path of ['/opening_stock?warehouse_id=2','/opening_stock/list?page=2','/opening_stock#rows','/opening_stock/5','/transfer'])
-   tabs.open(path,'带范围或异种','menu');
- assert.equal(nodes.tabFrameWrap.children.length,10);
- assert.deepStrictEqual(turns,[]);
- frame.contentDocument={readyState:'loading',addEventListener(){}};
- delete ctx.window.WmsDocumentBrowse;
- tabs.open('/opening_stock/add','期初库存','menu');
- assert.strictEqual(tabs.getActiveFrame(),frame);
- tabs.open('/transfer','调拨','menu');
- const transfer=tabs.getActiveFrame();
- ctx.window.WmsDocumentBrowse={key:'opening_stock'};
- frame.contentDocument.readyState='complete';
- frame.listeners.load();
- assert.strictEqual(tabs.getActiveFrame(),transfer,'last menu wins');
- assert.equal(ctx.window.focusCount,2,'a delayed background tab must not steal focus');
+ // 再点一次同类型空白单菜单必须独立新开第二张空白单，原单保留且标题自动带 ①② 区分
+ tabs.open('/opening_stock/add','期初新增','menu');
+ const secondBlank=tabs.getActiveFrame();
+ assert.notStrictEqual(secondBlank,frame,'同类型空白新单必须独立多开');
+ assert.equal(nodes.tabFrameWrap.children.length,2);
+ assert.match(nodes.tabBar.children[0].querySelector('.tab-title').textContent,/①/);
+ assert.match(nodes.tabBar.children[1].querySelector('.tab-title').textContent,/②/);
+ // 列表入口独立于空白单打开，且同 URL 列表页复用自身标签
+ tabs.open('/opening_stock','期初库存','menu');
+ const listFrame=tabs.getActiveFrame();
+ assert.notStrictEqual(listFrame,frame);
+ assert.notStrictEqual(listFrame,secondBlank);
  tabs.open('/opening_stock','明确查找');
- assert.notStrictEqual(tabs.getActiveFrame(),frame);
- tabs.open('/opening_stock/add','回填');
- ctx.window.WmsDocumentBrowse.key='out_order';
- nodes.wmsDocumentPage.dataset.kind='销售出库';
+ assert.strictEqual(tabs.getActiveFrame(),listFrame,'同一列表URL应激活原列表标签');
+ // 带不同参数/单号/异种单据各自独立打开
+ for (const path of ['/opening_stock/list','/opening_stock/4','/opening_stock?warehouse_id=2','/opening_stock/5','/transfer'])
+   tabs.open(path,'带范围或异种','menu');
+ assert.equal(nodes.tabFrameWrap.children.length,8);
+ assert.deepStrictEqual(turns,[]);
+ // 后台慢加载标签完成 load 时不得抢占当前已激活标签
+ frame.contentDocument={title:'新增 · 期初库存',readyState:'complete',addEventListener(){}};
+ tabs.open('/transfer/add','调拨新增','menu');
+ const transfer=tabs.getActiveFrame();
+ frame.listeners.load();
+ assert.strictEqual(tabs.getActiveFrame(),transfer,'后台慢加载不得抢占当前激活标签');
+ // 销售选单页按 URL 复用，不同来源参数独立打开
  tabs.open('/sales/outbound_selection','销售单','menu');
- assert.strictEqual(tabs.getActiveFrame(),frame);
- tabs.open('/sales/outbound_selection','明确选单');
  const selection=tabs.getActiveFrame();
- assert.notStrictEqual(selection,frame);
+ tabs.open('/sales/outbound_selection','明确选单');
+ assert.strictEqual(tabs.getActiveFrame(),selection);
  tabs.open('/sales/outbound_selection?order_id=3','指定来源','menu');
  assert.notStrictEqual(tabs.getActiveFrame(),selection);
- for(const kind of ['领料单','其他出库','采购退货出库']){
-   nodes.wmsDocumentPage.dataset.kind=kind;
-   tabs.open('/opening_stock/add','回填');
-   tabs.open('/sales/outbound_selection','销售单','menu');
-   assert.strictEqual(tabs.getActiveFrame(),selection);
- }
  assert.deepStrictEqual(turns,[]);
 }
 checkMenuIntents();

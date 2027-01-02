@@ -517,7 +517,15 @@ window.WmsTabs = (function() {
 
     function persistTabs() {
         const data = Array.from(tabs.values()).map(function(tab) {
-            return { key: tab.key, url: tab.url, title: tab.title };
+            const item = { key: tab.key, url: tab.url, title: tab.title };
+            if (tab.tabId) item.tabId = tab.tabId;
+            if (tab.isBlank) {
+                item.isBlank = true;
+                if (tab.blankGroup) item.blankGroup = tab.blankGroup;
+                if (tab.draftSeq) item.draftSeq = tab.draftSeq;
+                if (tab.baseTitle) item.baseTitle = tab.baseTitle;
+            }
+            return item;
         });
         const state = JSON.stringify({owner:document.getElementById('tabBar')?.dataset?.tabOwner,
             activeKey, activeUrl:tabs.get(activeKey)?.url, tabs:data});
@@ -561,12 +569,14 @@ window.WmsTabs = (function() {
     function removeTab(key) {
         const tab = tabs.get(key);
         if (!tab) return;
+        const closedGroup = tab.isBlank ? tab.blankGroup : '';
         const restoreFocus = tab.button.contains(document.activeElement);
         const keys = Array.from(tabs.keys());
         const index = keys.indexOf(key);
         tab.button.remove();
         tab.frame.remove();
         tabs.delete(key);
+        if (closedGroup) refreshBlankGroupLabels(closedGroup);
         if (activeKey === key) {
             const nextKey = keys[index + 1] || keys[index - 1] || '';
             if (nextKey) {
@@ -643,16 +653,93 @@ window.WmsTabs = (function() {
 
     // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
+    let tabIdCounter = 0;
+
+    function createTabId() {
+        try {
+            if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+            if (window.crypto?.getRandomValues) {
+                return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
+            }
+        } catch (_) { /* 降级使用本地递增与随机串 */ }
+        tabIdCounter += 1;
+        return 'tab-' + tabIdCounter + '-' + Math.random().toString(36).slice(2, 10);
+    }
 
     function documentId(url) {
         return window.WmsWorkspace?.documentId?.(url) || '';
     }
 
+    function isBlankEntry(url) {
+        return !!window.WmsWorkspace?.isEntry?.(url);
+    }
+
+    function getBlankGroup(url) {
+        if (!isBlankEntry(url)) return '';
+        return window.WmsWorkspace?.blankGroup?.(url) || (window.WmsWorkspace?.match?.(url) || normalizeUrl(url));
+    }
+
+    function circledIndex(n) {
+        const glyphs = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+        return n >= 1 && n <= glyphs.length ? glyphs[n - 1] : '(' + n + ')';
+    }
+
+    function stripSeqSuffix(title) {
+        return String(title || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]|\(\d+\)$/, '').trim();
+    }
+
+    function formatBlankBaseTitle(rawTitle) {
+        const stripped = stripSeqSuffix(rawTitle);
+        // 空白新单去掉尚未落库的预览单号（如「新增 · 领料单 · OU27010001」→「新增领料单」），
+        // 既避免截断多开序号 ①②，也避免未保存前误导单号重复。
+        const parts = stripped.split(/\s*·\s*/).filter(Boolean);
+        if (parts.length >= 2 && parts[0] === '新增') {
+            return '新增' + parts[1];
+        }
+        return stripped || '新增单据';
+    }
+
+    function allocateDraftSeq(group, preferred) {
+        const used = new Set();
+        tabs.forEach(tab => {
+            if (tab.isBlank && tab.blankGroup === group && tab.draftSeq > 0) used.add(tab.draftSeq);
+        });
+        if (preferred && Number.isInteger(preferred) && preferred > 0 && !used.has(preferred)) return preferred;
+        let seq = 1;
+        while (used.has(seq)) seq += 1;
+        return seq;
+    }
+
+    function applyTabDisplayTitle(tab, displayTitle) {
+        tab.title = displayTitle;
+        tab.trigger.textContent = displayTitle;
+        tab.button.title = displayTitle;
+        tab.frame.title = displayTitle;
+        tab.closeButton?.setAttribute?.('aria-label', '关闭 ' + displayTitle);
+    }
+
+    function refreshBlankGroupLabels(group) {
+        if (!group) return;
+        const members = Array.from(tabs.values()).filter(t => t.isBlank && t.blankGroup === group);
+        const showSeq = members.length > 1 || members.some(t => t.draftSeq > 1);
+        for (const tab of members) {
+            const base = stripSeqSuffix(tab.baseTitle || tab.title || '新增单据');
+            const label = showSeq ? (base + circledIndex(tab.draftSeq || 1)) : base;
+            applyTabDisplayTitle(tab, label);
+        }
+    }
+
     function findTab(url) {
         const normalized = normalizeUrl(url);
         const id = documentId(normalized);
-        return Array.from(tabs.values()).find(tab => tab.url === normalized ||
-            (id && (documentId(tab.url) === id || tab.frame.wmsTurningTo === id)));
+        if (id) {
+            return Array.from(tabs.values()).find(tab =>
+                documentId(tab.url) === id || tab.frame.wmsTurningTo === id
+            );
+        }
+        // 同类型未保存空白新单必须独立多开，不得按 URL 去重合并。
+        if (isBlankEntry(normalized)) return undefined;
+        return Array.from(tabs.values()).find(tab => !tab.isBlank && tab.url === normalized);
     }
 
     // A turn owns both its old form and its pending destination until it succeeds or fails.
@@ -668,23 +755,7 @@ window.WmsTabs = (function() {
         return true;
     }
 
-    function menuTab(url) {
-        const workspace = window.WmsWorkspace;
-        if (!workspace?.match(url) || workspace.logisticsPage?.(url)) return;
-        return Array.from(tabs.values()).sort((a,b)=>b.lastActive-a.lastActive).find(tab => {
-            try {
-                if (tab.frame.contentWindow?.WmsWorkspace?.keepsMenu?.(url)) return true;
-                // A repeated menu may arrive before the new sheet has mounted.
-                if (!tab.frame.contentWindow?.WmsDocumentBrowse && workspace.isEntry(tab.url)) {
-                    const target = url === '/opening_stock/list' ? '/opening_stock' : workspace.menuUrl(url);
-                    return workspace.menuUrl(tab.url) === target;
-                }
-            } catch (_) { /* Frames outside the shell cannot be used as a menu target. */ }
-            return false;
-        });
-    }
-
-    function open(url, title, intent) {
+    function open(url, title, intent, options) {
         // 窄屏隐藏了桌面标签容器。保留单据参数，在当前可见页面打开。
         if (isMobileViewport()) {
             window.location.href = normalizeUrl(url);
@@ -698,22 +769,34 @@ window.WmsTabs = (function() {
         }
 
         const normalizedUrl = normalizeUrl(url);
-        const menu = intent === 'menu' && menuTab(normalizedUrl);
-        const existingTab = menu || findTab(normalizedUrl);
+        const restoring = !!options?.restore;
+        const existingTab = restoring ? null : findTab(normalizedUrl);
         if (existingTab) {
             if (turnInProgress(existingTab)) return false;
             activate(existingTab.key);
-            if (menu) menu.frame.contentWindow?.WmsWorkspace?.refocus?.();
             return;
         }
         if (tabs.size >= MAX_TABS) {
             showToast('已打开 ' + MAX_TABS + ' 个页面，请先关闭一个页面后再打开。', 'warning');
             return false;
         }
-        let key = makeKey(normalizedUrl);
+        const blank = Boolean(options?.isBlank ?? isBlankEntry(normalizedUrl));
+        const blankGroup = blank ? (options?.blankGroup || getBlankGroup(normalizedUrl)) : '';
+        const draftSeq = blank ? allocateDraftSeq(blankGroup, options?.draftSeq) : 0;
+        const tabId = (options?.tabId && typeof options.tabId === 'string') ? options.tabId : createTabId();
+
+        let key = (restoring && options?.key && typeof options.key === 'string' && !tabs.has(options.key))
+            ? options.key
+            : makeKey(normalizedUrl);
+        if (blank && tabs.has(key)) {
+            let suffix = draftSeq || 2;
+            while (tabs.has(key + '_' + suffix)) suffix += 1;
+            key = key + '_' + suffix;
+        }
         while (tabs.has(key)) key += '_new';
 
-        const tabTitle = (title || normalizedUrl || '页面').replace(/\s+/g, ' ').trim();
+        const baseTitle = stripSeqSuffix((title || normalizedUrl || '页面').replace(/\s+/g, ' ').trim()) || '页面';
+        const tabTitle = baseTitle;
         const button = document.createElement('div');
         button.className = 'tab-item';
         button.setAttribute('role', 'presentation');
@@ -735,6 +818,8 @@ window.WmsTabs = (function() {
         const frame = document.createElement('iframe');
         frame.className = 'tab-frame';
         frame.id = 'wms-tab-frame-' + key;
+        if (frame.dataset) frame.dataset.wmsTabId = tabId;
+        else frame.wmsTabId = tabId;
         frame.title = tabTitle;
         frame.src = embeddedUrl(normalizedUrl);
         trigger.setAttribute('aria-controls', frame.id);
@@ -766,7 +851,23 @@ window.WmsTabs = (function() {
             close(key);
         });
 
-        tabs.set(key, { key: key, url: normalizedUrl, title: tabTitle, button: button, trigger: trigger, frame: frame, dirty: false });
+        const tabRecord = {
+            key: key,
+            tabId: tabId,
+            url: normalizedUrl,
+            title: tabTitle,
+            baseTitle: baseTitle,
+            isBlank: blank,
+            blankGroup: blankGroup,
+            draftSeq: draftSeq,
+            button: button,
+            trigger: trigger,
+            closeButton: closeButton,
+            frame: frame,
+            dirty: false
+        };
+        tabs.set(key, tabRecord);
+        if (blank && blankGroup) refreshBlankGroupLabels(blankGroup);
         function syncDocument(event) {
             try {
                 const tab = tabs.get(key);
@@ -774,13 +875,8 @@ window.WmsTabs = (function() {
                 if (!tab || tab.frame !== frame) return;
                 delete frame.wmsTurningTo;
                 tab.dirty = false;
-                if (frameTitle) {
-                    tab.title = frameTitle.replace(/\s+/g, ' ').trim();
-                    trigger.textContent = tab.title;
-                    button.title = tab.title;
-                    frame.title = tab.title;
-                    closeButton.setAttribute('aria-label', '关闭 ' + tab.title);
-                }
+                const previousBlank = tab.isBlank;
+                const previousGroup = tab.blankGroup;
                 const trackEdit = function(event) {
                     const field = event.target.closest?.('input, select, textarea, [contenteditable="true"]');
                     if (!field || field.closest?.('#cbDocumentSearchModal')?.id === 'cbDocumentSearchModal' || (!event.isTrusted && !field._flatpickr)) return;
@@ -807,6 +903,40 @@ window.WmsTabs = (function() {
                         }
                     }
                 } catch (error) { /* 地址暂不可读时仍保存标题，并保留上次同源地址。 */ }
+                const nowDocId = documentId(tab.url);
+                const nowBlank = !nowDocId && isBlankEntry(tab.url);
+                const cleanedTitle = frameTitle ? frameTitle.replace(/\s+/g, ' ').trim() : '';
+                if (nowBlank) {
+                    const nextGroup = getBlankGroup(tab.url);
+                    if (!previousBlank) {
+                        // 从已保存单据执行「保存并新增」回到空白单时，刷新独立草稿身份，避免残留旧单草稿。
+                        tab.tabId = createTabId();
+                        if (frame.dataset) frame.dataset.wmsTabId = tab.tabId;
+                        else frame.wmsTabId = tab.tabId;
+                    }
+                    tab.isBlank = true;
+                    if (previousGroup && previousGroup !== nextGroup) {
+                        tab.blankGroup = nextGroup;
+                        tab.draftSeq = allocateDraftSeq(nextGroup);
+                        refreshBlankGroupLabels(previousGroup);
+                    } else {
+                        tab.blankGroup = nextGroup;
+                        if (!tab.draftSeq) tab.draftSeq = allocateDraftSeq(nextGroup);
+                    }
+                    if (cleanedTitle) tab.baseTitle = formatBlankBaseTitle(cleanedTitle);
+                    refreshBlankGroupLabels(tab.blankGroup);
+                } else {
+                    tab.isBlank = false;
+                    tab.blankGroup = '';
+                    tab.draftSeq = 0;
+                    if (previousBlank && previousGroup) refreshBlankGroupLabels(previousGroup);
+                    if (cleanedTitle) {
+                        // 已保存单据标签优先清晰展示单据类型与单号（去掉冗长「查看 · 」前缀）。
+                        const display = nowDocId ? cleanedTitle.replace(/^查看\s*·\s*/, '') : cleanedTitle;
+                        tab.baseTitle = display;
+                        applyTabDisplayTitle(tab, display);
+                    }
+                }
                 if (activeKey === key) {
                     updateActiveMenu(tab.menuUrl || tab.url);
                     tab.button.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
@@ -846,17 +976,27 @@ window.WmsTabs = (function() {
             open(currentUrl,currentTitle);
             return;
         }
-        const priorActive = restored?.activeUrl || savedTabs.find(tab => tab?.key === restored?.activeKey)?.url;
+        const priorActiveKey = restored?.activeKey || '';
+        const priorActive = restored?.activeUrl || savedTabs.find(tab => tab?.key === priorActiveKey)?.url;
         for (const saved of savedTabs.slice(0, MAX_TABS)) {
             if (!saved || typeof saved.url !== 'string' || !saved.url.startsWith('/') || !saved.title) continue;
             if (/^\/[\/\\]/.test(saved.url)) continue;
             const url = new URL(saved.url,window.location.origin);
             // Resume a live report on F5, but never reopen the hidden progress entry on a fresh visit.
             if (url.origin === window.location.origin && (reload || url.pathname !== '/contract/progress')) {
-                open(saved.url,saved.title);
+                const isBlankSaved = Boolean(saved.isBlank || isBlankEntry(saved.url));
+                open(saved.url, saved.baseTitle || saved.title, 'restore', {
+                    restore: true,
+                    key: saved.key,
+                    tabId: saved.tabId,
+                    isBlank: isBlankSaved,
+                    blankGroup: saved.blankGroup,
+                    draftSeq: saved.draftSeq
+                });
             }
         }
-        const active = priorActive && findTab(priorActive);
+        const activeByKey = priorActiveKey && tabs.get(priorActiveKey);
+        const active = activeByKey || (priorActive && findTab(priorActive));
         if (reload && active) activate(active.key);
         else open(currentUrl, currentTitle);
     }
@@ -924,11 +1064,11 @@ window.WmsTabs = (function() {
 
     // 拦截 open 让每次新开 tab 重新绑定
     const _origOpen = open;
-    function openWithCtx(url, title, intent) {
+    function openWithCtx(url, title, intent, options) {
         const target = new URL(url,window.location.origin);
         // A reused numeric ID does not prove that a binding or its allocations
         // are still valid. Check the original receipt without reloading the editor.
-        if (!isMobileViewport() && documentId(url) &&
+        if (!options?.restore && !isMobileViewport() && documentId(url) &&
             (target.searchParams.has('from_result') || target.searchParams.has('from_push'))) {
             const existing = findTab(url);
             if (existing) {
@@ -944,14 +1084,14 @@ window.WmsTabs = (function() {
                     const incoming = template.content.getElementById('wmsDocumentPage');
                     if (!page || !incoming || ['sheetOwner','role','number'].some(k=>page.dataset[k] !== incoming.dataset[k]))
                         throw Error();
-                    return _origOpen(url,title,intent);
+                    return _origOpen(url,title,intent,options);
                 }).catch(()=>{
                     if (activation === at) showToast('原单据已变化或无法核实，请从来源单重新核对。','warning');
                     return false;
                 });
             }
         }
-        const result = _origOpen(url, title, intent);
+        const result = _origOpen(url, title, intent, options);
         setTimeout(bindContextMenu, 0);
         return result;
     }
@@ -2320,8 +2460,8 @@ function getDocumentBusinessType(module) {
     return aliases[params.get('type')] || params.get('business_type') || '';
 }
 
-function getDocumentNavigationApiUrl(module, keyword, page) {
-    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.query(keyword, page);
+function getDocumentNavigationApiUrl(module, keyword, page, options) {
+    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.query(keyword, page, options);
     var params = new URLSearchParams();
     var currentId = getCurrentRecordId();
     if (currentId) params.set('current_id', currentId);
@@ -2332,8 +2472,8 @@ function getDocumentNavigationApiUrl(module, keyword, page) {
     return '/api/document_navigation/' + encodeURIComponent(module.key) + (query ? '?' + query : '');
 }
 
-function fetchDocumentNavigation(module, keyword, page) {
-    return WMS.api.getRaw(getDocumentNavigationApiUrl(module, keyword, page), {
+function fetchDocumentNavigation(module, keyword, page, options) {
+    return WMS.api.getRaw(getDocumentNavigationApiUrl(module, keyword, page, options), {
         headers: { 'Accept': 'application/json' }
     })
     .then(function(data) {
@@ -2347,8 +2487,8 @@ function getDocumentDetailUrl(module, id, row) {
     return buildModuleUrl(module.detailUrl, id) || ((module.listUrl || '') + '/' + encodeURIComponent(id));
 }
 
-function openDocumentById(module, id, row, keyword) {
-    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.open(id, row, keyword);
+function openDocumentById(module, id, row, keyword, options) {
+    if (window.WmsDocumentBrowse?.key === module.key) return window.WmsDocumentBrowse.open(id, row, keyword, options);
     if (!id) {
         showToast('没有可打开的单据', 'warning');
         return;
@@ -2477,6 +2617,7 @@ function showDocumentSearchModal(module) {
                 '<i class="bi bi-search"></i>' +
                 '<input type="search" class="form-control" id="cbDocumentSearchInput" placeholder="输入单号、状态、客户、供应商、物料编码、名称、规格" autocomplete="off">' +
             '</div>' +
+            '<div class="cb-doc-search-scope small text-muted mt-2 mb-1 d-flex align-items-center justify-content-between flex-wrap gap-2" id="cbDocumentSearchScope" hidden></div>' +
             '<div class="cb-doc-search-meta" id="cbDocumentSearchMeta">正在加载单据...</div>' +
             '<div class="cb-doc-search-results" id="cbDocumentSearchResults"></div>' +
         '</div>' +
@@ -2484,6 +2625,7 @@ function showDocumentSearchModal(module) {
     document.body.insertAdjacentHTML('beforeend', html);
     var modalEl = document.getElementById('cbDocumentSearchModal');
     var input = document.getElementById('cbDocumentSearchInput');
+    var scopeBar = document.getElementById('cbDocumentSearchScope');
     var meta = document.getElementById('cbDocumentSearchMeta');
     var results = document.getElementById('cbDocumentSearchResults');
     var modal = new bootstrap.Modal(modalEl);
@@ -2491,9 +2633,32 @@ function showDocumentSearchModal(module) {
     var searchHint = '输入单号或关键词查找单据';
     var timer = null;
     var alive = true;
+    var broadened = false;
     var queryGeneration = 0;
     var displayedGeneration = null;
     var displayedKeyword = null;
+    function readScopeInfo() {
+        return typeof window.WmsDocumentBrowse?.searchScopeInfo === 'function'
+            ? window.WmsDocumentBrowse.searchScopeInfo(broadened)
+            : null;
+    }
+    function renderScopeBar() {
+        if (!scopeBar) return;
+        var info = readScopeInfo();
+        if (!info) {
+            scopeBar.hidden = true;
+            scopeBar.innerHTML = '';
+            return;
+        }
+        scopeBar.hidden = false;
+        var actionHtml = '';
+        if (info.hasListFilters && !info.broadened) {
+            actionHtml = '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-search-broaden="1">扩大查询范围（清除列表筛选）</button>';
+        } else if (info.hasListFilters && info.broadened) {
+            actionHtml = '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" data-search-narrow="1">恢复原列表范围</button>';
+        }
+        scopeBar.innerHTML = '<span class="cb-doc-search-scope-text">' + escapeHtml(info.label) + '</span>' + actionHtml;
+    }
     function isCurrentModal() {
         return alive && isCurrentEntry() &&
             modalEl.isConnected && input.isConnected && meta.isConnected && results.isConnected &&
@@ -2519,11 +2684,18 @@ function showDocumentSearchModal(module) {
     function load(keyword, generation, page) {
         if (!isCurrentSearch(keyword, generation)) return;
         meta.textContent = '正在加载单据...';
-        fetchDocumentNavigation(module, keyword, page)
+        fetchDocumentNavigation(module, keyword, page, { broaden: broadened })
         .then(function(data) {
             if (!isCurrentSearch(keyword, generation)) return;
             latestRows = data.list || [];
             renderDocumentSearchResults(results, meta, data, module.key);
+            var info = readScopeInfo();
+            if (!latestRows.length && info && info.hasListFilters && !info.broadened) {
+                meta.textContent = '在当前原列表筛选范围内未找到匹配单据，可扩大查询范围继续查找';
+                results.innerHTML = '<div class="cb-doc-search-empty"><i class="bi bi-search"></i><span>' +
+                    escapeHtml(info.label) + ' 内未找到匹配单据</span>' +
+                    '<button type="button" class="btn btn-sm btn-primary mt-2" data-search-broaden="1">扩大查询范围重新查找</button></div>';
+            }
             if (data.page && data.total > 80) {
                 window.WmsDocumentBrowse?.pager(meta, data, function(page) {
                     if (isCurrentSearch(keyword, generation)) load(keyword, invalidateResults(), page);
@@ -2540,6 +2712,28 @@ function showDocumentSearchModal(module) {
             displayedKeyword = null;
             meta.textContent = error.message || '查找单据失败';
             results.innerHTML = '';
+        });
+    }
+
+    function toggleBroaden(nextBroadened) {
+        if (!isCurrentModal()) return;
+        broadened = !!nextBroadened;
+        renderScopeBar();
+        clearTimeout(timer);
+        timer = null;
+        var generation = invalidateResults();
+        var keyword = input.value.trim();
+        if (requireKeyword && !keyword) {
+            meta.textContent = searchHint;
+            return;
+        }
+        load(keyword, generation);
+    }
+
+    if (scopeBar) {
+        scopeBar.addEventListener('click', function(event) {
+            if (event.target.closest?.('[data-search-broaden]')) toggleBroaden(true);
+            else if (event.target.closest?.('[data-search-narrow]')) toggleBroaden(false);
         });
     }
 
@@ -2567,6 +2761,10 @@ function showDocumentSearchModal(module) {
     modalEl.addEventListener('hide.bs.modal', cancelSearch);
     modalEl.addEventListener('hidden.bs.modal', cancelSearch);
     results.addEventListener('click', function(event) {
+        if (event.target.closest?.('[data-search-broaden]')) {
+            toggleBroaden(true);
+            return;
+        }
         if (!isCurrentModal() || displayedGeneration !== queryGeneration ||
                 displayedKeyword !== input.value.trim()) return;
         var rowEl = event.target.closest('.cb-doc-search-row');
@@ -2576,8 +2774,9 @@ function showDocumentSearchModal(module) {
         });
         if (row) {
             var selectedKeyword = displayedKeyword;
+            var useBroaden = broadened;
             modal.hide();
-            openDocumentById(module, row.id, row, selectedKeyword);
+            openDocumentById(module, row.id, row, selectedKeyword, { fromSearch: true, broaden: useBroaden });
         }
     });
     modalEl.addEventListener('shown.bs.modal', function() {
@@ -2585,6 +2784,7 @@ function showDocumentSearchModal(module) {
         input.focus();
         input.select();
     });
+    renderScopeBar();
     modal.show();
     if (requireKeyword) meta.textContent = searchHint;
     else load('', queryGeneration);

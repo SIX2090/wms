@@ -110,3 +110,29 @@
 - **修正** 选项与查档独立加载。未取得权限时仅开放扫码查询，失败可重连。资料晚到时补齐推荐分类和单位，不重置已查到的物料。精简物料专用选项，保留老客户端接口。
 - **回归** readerCanFindExistingMaterialWhileOptionsAreStillLoading 阻塞选项响应，在权限返回前扫码查档，核对权限返回后才允许绑定。test_material_enrollment_without_warehouse 校验新旧接口。
 - **生效确认** 待确认。需在手机弱网下复核首屏和连续扫码。
+
+## （已修复）全系统单据多标签打开机制专项整改
+
+### BUG-2027-01-02-023: 全系统单据多标签打开受旧菜单复用、查找原位覆盖、空白单草稿串用与跨日期隐蔽筛选阻断
+
+- **复现与根因**
+  1. `app/static/js/app.js` 中 `WmsTabs.open` 在 `intent === 'menu'` 时走 `menuTab` / `WmsWorkspace.keepsMenu`，且 `findTab` 对空白单按 `tab.url === normalized` 合并，导致重复点击业务菜单无反应、同类型无法多开空白单、打开已完成历史单后再点菜单无法新开空白单；
+  2. `app/static/js/document-browse.js` 的 `open()` 在「查找单据」选单时走 `'replace'` 原位覆盖当前标签，且工具栏「新增」在空白单上隐藏或清空原单；
+  3. `app/static/js/document-browse.js` 与 `app/static/js/app.js` 的 `showDocumentSearchModal` 隐蔽继承原列表日期等筛选条件且无范围展示与扩大范围入口，导致从按日筛选列表进单后误以为跨日期单据不存在；
+  4. `app/static/js/document-draft-autosave.js` 的 `pageScope()` 仅按顶层 `sessionStorage` 隔离，同窗口多张同类型空白单共用本地自动保存草稿键，且 `persistTabs`/`restore` 未保存空白单独立 `tabId` 与序号导致 F5 刷新合并串单；
+  5. `app/static/js/document-toolbar.js` 在选取全局新增按钮后未隐藏标题行备用 `[data-doc-create]`，`app/static/js/document-workspace.js` 的 `navigate` 拦截器在旧表单空白单保存跳转时可能误开第二个标签。
+- **公共层统一修正**
+  1. `app/static/js/app.js`、`app/static/js/document-workspace.js`：移除桌面端 `menuTab` 复用与 `mousedown` 阻断；已保存单据严格按 `业务模块:真实单据ID`（含 `wmsTurningTo`）去重激活，不同模块同 ID 独立；空白新单每张分配独立 `wmsTabId`（不拼 URL）与分组序号（如 `新增领料单①`、`新增领料单②`），保存成功后自动转为真实单据身份；`persistTabs`/`restore` 按 `owner` 隔离账号并完整恢复多张空白单 `tabId`/序号与精确激活项；保留 15 标签上限与未保存关闭确认保护，后台慢加载不抢占前台焦点。
+  2. `app/static/js/document-draft-autosave.js`、`app/static/js/pages/in-order-draft.js`：将 `frameElement.dataset.wmsTabId` 纳入 `pageScope` 草稿作用域，实现同类型多张未保存新单本地草稿彻底隔离。
+  3. `app/static/js/document-browse.js`、`app/static/js/app.js`、`app/static/js/document-toolbar.js`：桌面端「查找单据」选单走 `WmsWorkspace.openLinked` 独立标签打开（已打开则激活不覆盖原单），上下翻单命中已独立打开标签直接激活不误覆盖；查找弹窗新增 `#cbDocumentSearchScope` 明确展示当前查找范围并提供一键「扩大查询范围（清除列表筛选）」/「恢复原列表范围」（严格保留 `nav_scope=1` + 当前业务类型 + 仓库约束 + 角色权限）；空白单与已保存单工具栏唯一「新增」均支持独立新开空白单且不清空原单。
+  4. 同步更新 `docs/agent/DOCUMENT_PAGE.md` 废止冲突旧规则，更新历史冲突测试 `tests/frontend_tabs_restore_capacity.cjs`、`tests/menu_reentry.cjs`。
+- **全系统同类点排查与证据**
+  - 公共层与 23 个开单菜单（采购申请/采购订单/采购入库/采购退货/销售报价/销售订单/销售出库/销售退货/发货信息/普通领料/工单领料/生产工单/产品入库/其他入库/其他出库/售后出库/库存调拨/库存调整/库存盘点/期初库存/BOM/委外订单/委外发料/委外收货）｜已修（公共层统一生效）｜`app/static/js/app.js`、`document-workspace.js`、`document-browse.js`、`document-toolbar.js`、`document-draft-autosave.js`、`pages/in-order-draft.js`｜隔离 Chrome 全量 23 菜单双开实测通过。
+  - 26 个单据列表及单号链接、工程用料总表、MRP、上下游联查、报表/台账/首页/审批/AI 助手入口｜已修（公共层统一生效）｜隔离 Chrome 全量 26 列表与单号去重实测通过。
+  - 后端单据导航权限与库存过账｜排除无需改业务写路径｜`app/routes/document_navigation.py` 已内置 `_visible`/`_business_filter`/仓库边界校验；`test_multi_tab_documents.py` 验证扩大范围不突破仓库、业务类型和角色权限；库存/账务/历史数据不受影响。
+  - 手机网页与 Android 独立导航｜排除保持原行为｜隔离 Chrome 手机视口 390×844 验证正常。
+- **回归与验证**
+  - 新增 `tests/frontend_multi_tab_documents.cjs`、`tests/test_multi_tab_documents.py`，完成 R8 隔离回退验证（回退后 5 项业务断言精确失败，恢复后 6/6 全通过）；
+  - 通过 `tests/frontend_tabs_restore_capacity.cjs`、`tests/frontend_document_draft_autosave.cjs`、`tests/frontend_continuous_browse.cjs`、`tests/frontend_document_search_runtime.cjs`（55/55）、`scripts/lint_wms_rules.py`（0 违规）、`scripts/lint_no_raw_post_fetch.py`；
+  - 完成 Windows LPAC 隔离沙箱回归与全系统 Chrome 真实浏览器验收（6 类角色、10 张历史单、3 张未保存新单、双单真实保存 R2 核账一致、跨日期查找扩大范围、15 标签上限、F5 刷新、账号切换隔离、手机视口）。
+- **生效确认** 待确认。生产需重启或更新至已验收发布版本后现场核验（当前仅改 JS 与文档，未修改生产数据库或重启生产服务）。
