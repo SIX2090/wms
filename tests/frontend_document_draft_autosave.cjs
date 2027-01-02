@@ -564,6 +564,54 @@ function buildTestPage() {
         assert.equal(afterEarlyReload.read()?.header?.['#headerRemark'], '抢先录入内容',
             '抢先录入并刷新后必须按新 tabId 精准恢复');
         afterEarlyReload.destroy();
+
+        // 场景3（2027-01-02 复核补口）：迁移写入新 tabId 失败（如浏览器存储空间满）时，
+        // 必须保留旧键草稿不得提前删除；空间恢复后再次同步应能成功迁移并清理旧键。
+        let failNewKeyWrite = false;
+        const quotaBacking = makeStorage();
+        const quotaStorage = {
+            getItem: k => quotaBacking.getItem(k),
+            removeItem: k => quotaBacking.removeItem(k),
+            setItem(k, v) {
+                if (failNewKeyWrite && k.includes('tab-quota-new')) {
+                    const err = new Error('QuotaExceededError');
+                    err.name = 'QuotaExceededError';
+                    throw err;
+                }
+                return quotaBacking.setItem(k, v);
+            }
+        };
+        global.frameElement = { dataset: { wmsTabId: 'tab-quota-old' } };
+        const qPage = buildTestPage();
+        const qSheet = makeNode('div');
+        qSheet.id = 'wmsDocumentPage';
+        qSheet.dataset.sheetOwner = '7';
+        qSheet.dataset.role = 'warehouse';
+        qSheet.dataset.kind = '领料单';
+        qPage.doc.appendChild(qSheet);
+        const qDraft = draftMod.attach({
+            document: qPage.doc, form: qPage.form, bodyId: 'testBody',
+            scope: 'out_order:new', storage: quotaStorage
+        });
+        qPage.remark.value = '极端配额满防丢草稿';
+        qPage.form.dispatchEvent({ type: 'input', target: qPage.remark });
+        assert.equal(qDraft.saveNow(), true);
+        const quotaOldKey = qDraft.storageKey;
+        assert.ok(quotaBacking.getItem(quotaOldKey), '前置：旧键应已有草稿');
+
+        failNewKeyWrite = true;
+        global.frameElement.dataset.wmsTabId = 'tab-quota-new';
+        const returnedKeyOnFail = qDraft.syncTabId();
+        assert.equal(returnedKeyOnFail, quotaOldKey, '新键写入失败时 currentStorageKey 必须保持旧键');
+        assert.ok(quotaBacking.getItem(quotaOldKey), '新键写入失败时绝不得删除旧键草稿');
+
+        // 存储空间恢复后，再次同步应成功写入新键并清理旧键
+        failNewKeyWrite = false;
+        const migratedKey = qDraft.syncTabId();
+        assert.notEqual(migratedKey, quotaOldKey, '存储恢复后应成功迁移至新键');
+        assert.equal(quotaBacking.getItem(quotaOldKey), null, '新键写入成功后旧键应被清理');
+        assert.equal(qDraft.read()?.header?.['#headerRemark'], '极端配额满防丢草稿', '迁移后新键内容必须完整无损');
+        qDraft.destroy();
         delete global.frameElement;
     }
 

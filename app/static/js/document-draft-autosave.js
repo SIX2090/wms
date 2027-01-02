@@ -391,12 +391,19 @@
             const nextKey = resolveStorageKey();
             if (nextKey === currentStorageKey) return currentStorageKey;
             const prevKey = currentStorageKey;
-            currentStorageKey = nextKey;
             if (userTouched && !clearedAfterSubmit) {
                 const draft = captureDraft();
-                safeStorageRemove(storage, prevKey);
-                if (hasMeaningfulDraft(draft)) safeStorageSet(storage, currentStorageKey, draft);
+                if (hasMeaningfulDraft(draft)) {
+                    // 先写入新键，确认写入成功后再清理旧键；若存储空间不足写入失败则保留旧键防止草稿丢失。
+                    if (!safeStorageSet(storage, nextKey, draft)) return prevKey;
+                    safeStorageRemove(storage, prevKey);
+                    currentStorageKey = nextKey;
+                } else {
+                    safeStorageRemove(storage, prevKey);
+                    currentStorageKey = nextKey;
+                }
             } else {
+                currentStorageKey = nextKey;
                 hideBanner();
                 const fresh = readDraftForKey(currentStorageKey);
                 if (fresh) {
