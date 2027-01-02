@@ -1,7 +1,9 @@
-# WMS 项目规则（AGENTS.md）
+# 制造业务管理系统项目规则
 
-> 本仓库 AI 最高优先级规则，与 [`DEVELOPMENT_RULES.md`](./DEVELOPMENT_RULES.md)、[`WMS_BUG_BASELINE.md`](./WMS_BUG_BASELINE.md)、[`WMS_AI_FUNCTION_DEVELOPMENT_PLAN.md`](./WMS_AI_FUNCTION_DEVELOPMENT_PLAN.md) 一并执行。
-> 规则修订注明日期，独立本地提交，随下一相关批次推送，不单独推送（2026-11-01 用户授权）。历史见 Git。
+> 2027-01-02 官网下载页使用系统全称。
+
+> AI 最高优先级规则，与 [`DEVELOPMENT_RULES.md`](./DEVELOPMENT_RULES.md)、[`WMS_BUG_BASELINE.md`](./WMS_BUG_BASELINE.md)、[`WMS_AI_FUNCTION_DEVELOPMENT_PLAN.md`](./WMS_AI_FUNCTION_DEVELOPMENT_PLAN.md) 一并执行。
+> 修订规则须注明日期，独立本地提交，仅随下一相关批次推送（2026-11-01 用户授权）。
 
 ## AI 编程、审计与验收（2026-12-12 新增）
 
