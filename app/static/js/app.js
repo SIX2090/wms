@@ -651,93 +651,49 @@ window.WmsTabs = (function() {
         event.returnValue = true;
     });
 
-    // BUG-2026-07-28-015 修复：限制最大 Tab 数
     const MAX_TABS = 15;
     let tabIdCounter = 0;
-
+    const GLYPHS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     function createTabId() {
         try {
             if (window.crypto?.randomUUID) return window.crypto.randomUUID();
-            if (window.crypto?.getRandomValues) {
-                return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-            }
-        } catch (_) { /* 降级使用本地递增与随机串 */ }
-        tabIdCounter += 1;
-        return 'tab-' + tabIdCounter + '-' + Math.random().toString(36).slice(2, 10);
+            if (window.crypto?.getRandomValues) return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
+        } catch (_) {}
+        return 'tab-' + (++tabIdCounter) + '-' + Math.random().toString(36).slice(2, 10);
     }
-
-    function documentId(url) {
-        return window.WmsWorkspace?.documentId?.(url) || '';
-    }
-
-    function isBlankEntry(url) {
-        return !!window.WmsWorkspace?.isEntry?.(url);
-    }
-
-    function getBlankGroup(url) {
-        if (!isBlankEntry(url)) return '';
-        return window.WmsWorkspace?.blankGroup?.(url) || (window.WmsWorkspace?.match?.(url) || normalizeUrl(url));
-    }
-
-    function circledIndex(n) {
-        const glyphs = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
-        return n >= 1 && n <= glyphs.length ? glyphs[n - 1] : '(' + n + ')';
-    }
-
-    function stripSeqSuffix(title) {
-        return String(title || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]|\(\d+\)$/, '').trim();
-    }
-
+    const documentId = url => window.WmsWorkspace?.documentId?.(url) || '';
+    const isBlankEntry = url => !!window.WmsWorkspace?.isEntry?.(url);
+    const getBlankGroup = url => isBlankEntry(url) ? (window.WmsWorkspace?.blankGroup?.(url) || window.WmsWorkspace?.match?.(url) || normalizeUrl(url)) : '';
+    const circledIndex = n => (n >= 1 && n <= GLYPHS.length ? GLYPHS[n - 1] : '(' + n + ')');
+    const stripSeqSuffix = title => String(title || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]|\(\d+\)$/, '').trim();
     function formatBlankBaseTitle(rawTitle) {
-        const stripped = stripSeqSuffix(rawTitle);
-        // 空白新单去掉尚未落库的预览单号（如「新增 · 领料单 · OU27010001」→「新增领料单」），
-        // 既避免截断多开序号 ①②，也避免未保存前误导单号重复。
-        const parts = stripped.split(/\s*·\s*/).filter(Boolean);
-        if (parts.length >= 2 && parts[0] === '新增') {
-            return '新增' + parts[1];
-        }
-        return stripped || '新增单据';
+        const stripped = stripSeqSuffix(rawTitle), parts = stripped.split(/\s*·\s*/).filter(Boolean);
+        return (parts.length >= 2 && parts[0] === '新增') ? ('新增' + parts[1]) : (stripped || '新增单据');
     }
-
     function allocateDraftSeq(group, preferred) {
         const used = new Set();
-        tabs.forEach(tab => {
-            if (tab.isBlank && tab.blankGroup === group && tab.draftSeq > 0) used.add(tab.draftSeq);
-        });
+        tabs.forEach(t => { if (t.isBlank && t.blankGroup === group && t.draftSeq > 0) used.add(t.draftSeq); });
         if (preferred && Number.isInteger(preferred) && preferred > 0 && !used.has(preferred)) return preferred;
         let seq = 1;
         while (used.has(seq)) seq += 1;
         return seq;
     }
-
     function applyTabDisplayTitle(tab, displayTitle) {
-        tab.title = displayTitle;
-        tab.trigger.textContent = displayTitle;
-        tab.button.title = displayTitle;
-        tab.frame.title = displayTitle;
+        tab.title = tab.trigger.textContent = tab.button.title = tab.frame.title = displayTitle;
         tab.closeButton?.setAttribute?.('aria-label', '关闭 ' + displayTitle);
     }
-
     function refreshBlankGroupLabels(group) {
         if (!group) return;
         const members = Array.from(tabs.values()).filter(t => t.isBlank && t.blankGroup === group);
         const showSeq = members.length > 1 || members.some(t => t.draftSeq > 1);
         for (const tab of members) {
             const base = stripSeqSuffix(tab.baseTitle || tab.title || '新增单据');
-            const label = showSeq ? (base + circledIndex(tab.draftSeq || 1)) : base;
-            applyTabDisplayTitle(tab, label);
+            applyTabDisplayTitle(tab, showSeq ? (base + circledIndex(tab.draftSeq || 1)) : base);
         }
     }
-
     function findTab(url) {
-        const normalized = normalizeUrl(url);
-        const id = documentId(normalized);
-        if (id) {
-            return Array.from(tabs.values()).find(tab =>
-                documentId(tab.url) === id || tab.frame.wmsTurningTo === id
-            );
-        }
-        // 同类型未保存空白新单必须独立多开，不得按 URL 去重合并。
+        const normalized = normalizeUrl(url), id = documentId(normalized);
+        if (id) return Array.from(tabs.values()).find(tab => documentId(tab.url) === id || tab.frame.wmsTurningTo === id);
         if (isBlankEntry(normalized)) return undefined;
         return Array.from(tabs.values()).find(tab => !tab.isBlank && tab.url === normalized);
     }
@@ -852,19 +808,8 @@ window.WmsTabs = (function() {
         });
 
         const tabRecord = {
-            key: key,
-            tabId: tabId,
-            url: normalizedUrl,
-            title: tabTitle,
-            baseTitle: baseTitle,
-            isBlank: blank,
-            blankGroup: blankGroup,
-            draftSeq: draftSeq,
-            button: button,
-            trigger: trigger,
-            closeButton: closeButton,
-            frame: frame,
-            dirty: false
+            key, tabId, url: normalizedUrl, title: tabTitle, baseTitle,
+            isBlank: blank, blankGroup, draftSeq, button, trigger, closeButton, frame, dirty: false
         };
         tabs.set(key, tabRecord);
         if (blank && blankGroup) refreshBlankGroupLabels(blankGroup);
@@ -903,35 +848,28 @@ window.WmsTabs = (function() {
                         }
                     }
                 } catch (error) { /* 地址暂不可读时仍保存标题，并保留上次同源地址。 */ }
-                const nowDocId = documentId(tab.url);
-                const nowBlank = !nowDocId && isBlankEntry(tab.url);
+                const nowDocId = documentId(tab.url), nowBlank = !nowDocId && isBlankEntry(tab.url);
                 const cleanedTitle = frameTitle ? frameTitle.replace(/\s+/g, ' ').trim() : '';
                 if (nowBlank) {
                     const nextGroup = getBlankGroup(tab.url);
                     if (!previousBlank) {
-                        // 从已保存单据执行「保存并新增」回到空白单时，刷新独立草稿身份，避免残留旧单草稿。
                         tab.tabId = createTabId();
-                        if (frame.dataset) frame.dataset.wmsTabId = tab.tabId;
-                        else frame.wmsTabId = tab.tabId;
+                        if (frame.dataset) frame.dataset.wmsTabId = tab.tabId; else frame.wmsTabId = tab.tabId;
                     }
                     tab.isBlank = true;
+                    tab.blankGroup = nextGroup;
                     if (previousGroup && previousGroup !== nextGroup) {
-                        tab.blankGroup = nextGroup;
                         tab.draftSeq = allocateDraftSeq(nextGroup);
                         refreshBlankGroupLabels(previousGroup);
-                    } else {
-                        tab.blankGroup = nextGroup;
-                        if (!tab.draftSeq) tab.draftSeq = allocateDraftSeq(nextGroup);
+                    } else if (!tab.draftSeq) {
+                        tab.draftSeq = allocateDraftSeq(nextGroup);
                     }
                     if (cleanedTitle) tab.baseTitle = formatBlankBaseTitle(cleanedTitle);
                     refreshBlankGroupLabels(tab.blankGroup);
                 } else {
-                    tab.isBlank = false;
-                    tab.blankGroup = '';
-                    tab.draftSeq = 0;
+                    tab.isBlank = false; tab.blankGroup = ''; tab.draftSeq = 0;
                     if (previousBlank && previousGroup) refreshBlankGroupLabels(previousGroup);
                     if (cleanedTitle) {
-                        // 已保存单据标签优先清晰展示单据类型与单号（去掉冗长「查看 · 」前缀）。
                         const display = nowDocId ? cleanedTitle.replace(/^查看\s*·\s*/, '') : cleanedTitle;
                         tab.baseTitle = display;
                         applyTabDisplayTitle(tab, display);
@@ -984,14 +922,10 @@ window.WmsTabs = (function() {
             const url = new URL(saved.url,window.location.origin);
             // Resume a live report on F5, but never reopen the hidden progress entry on a fresh visit.
             if (url.origin === window.location.origin && (reload || url.pathname !== '/contract/progress')) {
-                const isBlankSaved = Boolean(saved.isBlank || isBlankEntry(saved.url));
                 open(saved.url, saved.baseTitle || saved.title, 'restore', {
-                    restore: true,
-                    key: saved.key,
-                    tabId: saved.tabId,
-                    isBlank: isBlankSaved,
-                    blankGroup: saved.blankGroup,
-                    draftSeq: saved.draftSeq
+                    restore: true, key: saved.key, tabId: saved.tabId,
+                    isBlank: Boolean(saved.isBlank || isBlankEntry(saved.url)),
+                    blankGroup: saved.blankGroup, draftSeq: saved.draftSeq
                 });
             }
         }
@@ -2637,26 +2571,19 @@ function showDocumentSearchModal(module) {
     var queryGeneration = 0;
     var displayedGeneration = null;
     var displayedKeyword = null;
-    function readScopeInfo() {
-        return typeof window.WmsDocumentBrowse?.searchScopeInfo === 'function'
-            ? window.WmsDocumentBrowse.searchScopeInfo(broadened)
-            : null;
-    }
+    var readScopeInfo = function() {
+        return typeof window.WmsDocumentBrowse?.searchScopeInfo === 'function' ? window.WmsDocumentBrowse.searchScopeInfo(broadened) : null;
+    };
     function renderScopeBar() {
         if (!scopeBar) return;
         var info = readScopeInfo();
-        if (!info) {
-            scopeBar.hidden = true;
-            scopeBar.innerHTML = '';
-            return;
-        }
+        if (!info) { scopeBar.hidden = true; scopeBar.innerHTML = ''; return; }
         scopeBar.hidden = false;
-        var actionHtml = '';
-        if (info.hasListFilters && !info.broadened) {
-            actionHtml = '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-search-broaden="1">扩大查询范围（清除列表筛选）</button>';
-        } else if (info.hasListFilters && info.broadened) {
-            actionHtml = '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" data-search-narrow="1">恢复原列表范围</button>';
-        }
+        var actionHtml = info.hasListFilters
+            ? (info.broadened
+                ? '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" data-search-narrow="1">恢复原列表范围</button>'
+                : '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-search-broaden="1">扩大查询范围（清除列表筛选）</button>')
+            : '';
         scopeBar.innerHTML = '<span class="cb-doc-search-scope-text">' + escapeHtml(info.label) + '</span>' + actionHtml;
     }
     function isCurrentModal() {
@@ -2719,23 +2646,15 @@ function showDocumentSearchModal(module) {
         if (!isCurrentModal()) return;
         broadened = !!nextBroadened;
         renderScopeBar();
-        clearTimeout(timer);
-        timer = null;
-        var generation = invalidateResults();
-        var keyword = input.value.trim();
-        if (requireKeyword && !keyword) {
-            meta.textContent = searchHint;
-            return;
-        }
+        clearTimeout(timer); timer = null;
+        var generation = invalidateResults(), keyword = input.value.trim();
+        if (requireKeyword && !keyword) { meta.textContent = searchHint; return; }
         load(keyword, generation);
     }
-
-    if (scopeBar) {
-        scopeBar.addEventListener('click', function(event) {
-            if (event.target.closest?.('[data-search-broaden]')) toggleBroaden(true);
-            else if (event.target.closest?.('[data-search-narrow]')) toggleBroaden(false);
-        });
-    }
+    if (scopeBar) scopeBar.addEventListener('click', function(event) {
+        if (event.target.closest?.('[data-search-broaden]')) toggleBroaden(true);
+        else if (event.target.closest?.('[data-search-narrow]')) toggleBroaden(false);
+    });
 
     input.addEventListener('input', function() {
         if (!isCurrentModal()) return;
