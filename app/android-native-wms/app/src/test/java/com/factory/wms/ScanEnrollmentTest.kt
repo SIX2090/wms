@@ -10,7 +10,9 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import com.factory.wms.data.api.RetrofitClient
 import com.factory.wms.ui.components.BarcodePresence
 import com.factory.wms.ui.screens.ScanEnrollmentScreen
+import com.factory.wms.ui.screens.scanLabelRegions
 import com.factory.wms.ui.theme.WmsTheme
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -29,6 +31,22 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScanEnrollmentTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun smallPackagingPhotosRetryAtDoubleSizeAndKeepOriginal() = runBlocking {
+        for ((width, height) in listOf(669 to 612, 568 to 560, 96 to 96)) {
+            val original = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val sizes = mutableListOf<Pair<Int, Int>>()
+            scanLabelRegions(original) { tile -> sizes.add(tile.width to tile.height) }
+            assertEquals((width * 2) to (height * 2), sizes.first())
+            assertTrue(!original.isRecycled)
+            original.recycle()
+        }
+        val large = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val sizes = mutableListOf<Pair<Int, Int>>()
+        scanLabelRegions(large) { tile -> sizes.add(tile.width to tile.height) }
+        assertEquals(List(5) { 1536 to 864 }, sizes)
+        large.recycle()
+    }
 
     @Test fun sameCodeRearmsByRemovalOrExplicitRestartWithoutATimeLock() {
         val tracker = BarcodePresence()

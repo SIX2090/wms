@@ -110,6 +110,7 @@ fun ScannerDialog(
     pendingScans: Int = 0,
     onChooseCodes: ((List<String>) -> Unit)? = null,
     waitForRemoval: String? = null,
+    highResolution: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -251,13 +252,12 @@ fun ScannerDialog(
                                 }
 
                                 // BUG-2026-08-09-002 / P-08（2026-11-24）：继续使用 CameraX 1.3+ ResolutionSelector
-                                // 避免旧互斥 API 崩溃；条码分析目标收敛到 1280x720（最接近高优先再低回退），
-                                // 兼顾识别清晰度、国产机多摄适配与单帧推理耗时/发热控制。
+                                // 包装标签的小码需要更多像素，其余出入库连扫保持原分辨率。
                                 val resolutionSelector = ResolutionSelector.Builder()
                                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                                     .setResolutionStrategy(
                                         ResolutionStrategy(
-                                            android.util.Size(1280, 720),
+                                            if (highResolution) android.util.Size(1920, 1080) else android.util.Size(1280, 720),
                                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                                         )
                                     )

@@ -50,6 +50,35 @@ private fun smallCodeCenters(bitmap: Bitmap): List<Pair<Int, Int>> {
     return centers.map { (x, y) -> (x / ratio).toInt() to (y / ratio).toInt() }
 }
 
+// 压缩图先整图放大，避免分区裁断 ITF-14。大图保留原分区策略。
+internal suspend fun scanLabelRegions(bitmap: Bitmap, scan: suspend (Bitmap) -> Unit) {
+    if (minOf(bitmap.width, bitmap.height) < 4) return
+    suspend fun readTile(x: Int, y: Int, width: Int, height: Int, scale: Float) {
+        val region = Bitmap.createBitmap(bitmap, x, y, width, height)
+        val tile = Bitmap.createScaledBitmap(region, maxOf(1, (width * scale).toInt()), maxOf(1, (height * scale).toInt()), true)
+        try {
+            scan(tile)
+        } finally {
+            if (tile !== region) tile.recycle()
+            if (region !== bitmap) region.recycle()
+        }
+    }
+    if (maxOf(bitmap.width, bitmap.height) < 720) {
+        readTile(0, 0, bitmap.width, bitmap.height, 2f)
+    } else {
+        val w = bitmap.width * 3 / 5
+        val h = bitmap.height * 3 / 5
+        val factor = minOf(2f, 2048f / maxOf(w, h))
+        val dx = bitmap.width - w
+        val dy = bitmap.height - h
+        for (x in listOf(0, dx)) for (y in listOf(0, dy)) readTile(x, y, w, h, factor)
+        readTile(dx / 2, dy / 2, w, h, factor)
+    }
+    for ((cx, cy) in smallCodeCenters(bitmap)) {
+        readTile((cx - 48).coerceIn(0, bitmap.width - 96), (cy - 48).coerceIn(0, bitmap.height - 96), 96, 96, 8f)
+    }
+}
+
 // 原图和局部结果一起去重，保留厂家二维码中的空格与分隔符。限制单次放大内存。
 internal suspend fun readEnrollmentCodes(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
     val image = InputImage.fromFilePath(context, uri)
@@ -57,23 +86,9 @@ internal suspend fun readEnrollmentCodes(context: Context, uri: Uri) = withConte
     try {
         val hits = scanner.codes(image).toMutableSet()
         val bitmap = image.bitmapInternal
-        if (bitmap != null && maxOf(bitmap.width, bitmap.height) >= 720 && minOf(bitmap.width, bitmap.height) >= 4) {
-            val w = bitmap.width * 3 / 5
-            val h = bitmap.height * 3 / 5
-            val factor = minOf(2f, 2048f / maxOf(w, h))
-            val dx = bitmap.width - w
-            val dy = bitmap.height - h
-            suspend fun readTile(x: Int, y: Int, width: Int, height: Int, scale: Float) {
-                val region = Bitmap.createBitmap(bitmap, x, y, width, height)
-                val tile = Bitmap.createScaledBitmap(region, maxOf(1, (width * scale).toInt()), maxOf(1, (height * scale).toInt()), true)
+        if (bitmap != null) {
+            scanLabelRegions(bitmap) { tile ->
                 hits.addAll(scanner.codes(InputImage.fromBitmap(tile, image.rotationDegrees)))
-                if (tile !== region) tile.recycle()
-                region.recycle()
-            }
-            for (x in listOf(0, dx)) for (y in listOf(0, dy)) readTile(x, y, w, h, factor)
-            readTile(dx / 2, dy / 2, w, h, factor)
-            for ((cx, cy) in smallCodeCenters(bitmap)) {
-                readTile((cx - 48).coerceIn(0, bitmap.width - 96), (cy - 48).coerceIn(0, bitmap.height - 96), 96, 96, 8f)
             }
         }
         hits.toList()

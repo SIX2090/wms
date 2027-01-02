@@ -661,6 +661,33 @@ def lookup_external_mitsubishi_catalog(
         conn.close()
 
 
+# 实物合格证单样本。只索引完整包装标识，不把序列号或同系列数字规律当作映射。
+_PACKAGE_LABELS = {
+    'MITSUBISHI:GC:V1SX32F': dict(brand_code='mitsubishi', product_name='塑料外壳式断路器',
+                                 model='NF125-SXV 3P 16A', order_code='', quantity=1),
+    '13606480989121': dict(brand_code='schneider', product_name='红色指示灯',
+                           model='XA2EVM4LC', order_code='XA2EVM4LC', quantity=10),
+}
+
+
+def lookup_package_label(code: str) -> dict | None:
+    """只在绑定和正式目录均未命中时提供待核对资料，禁止自动写入绑定库。"""
+    label = _PACKAGE_LABELS.get(code)
+    if not label:
+        return None
+    brand, _ = resolve_brand(label['brand_code'])
+    if not brand:
+        return None
+    return dict(
+        label, code=code, brand_id=getattr(brand, 'id', None), brand_name=brand.name,
+        reference=label['order_code'] or label['model'],
+        identity_type='order_code' if label['order_code'] else 'full_model',
+        catalog_source='原厂包装实物标签', source='实物标签（待核对）',
+        catalog_status='pending_confirmation', barcode_trust_grade='D',
+        candidate_only=True, barcode_verified=False, auto_bind=False, bound=False,
+    )
+
+
 def lookup_cloud_barcode_api(gtin14: str) -> dict | None:
     """第四优先级：查询经管理员配置且授权的云端商品条码接口。仅发送条码，绝不上传任何内部经营数据。"""
     if not gtin14:

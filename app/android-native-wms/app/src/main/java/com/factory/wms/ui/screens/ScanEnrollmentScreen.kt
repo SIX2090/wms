@@ -484,6 +484,7 @@ fun ScanEnrollmentScreen(onBack: () -> Unit, onDetail: (Int) -> Unit) {
     }
     val readyToScan = !busy && warehouse != null
     if (camera) ScannerDialog(
+        highResolution = true,
         onDismiss = { camera = false },
         onBarcodeScanned = { scannedCode ->
             camera = false

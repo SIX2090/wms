@@ -23,7 +23,7 @@ from models import (
 )
 from services.barcode_parser import parse_barcode_payload
 from services.brand_catalog_service import (
-    lookup_cloud_barcode_api, lookup_external_mitsubishi_catalog, lookup_local_catalog,
+    lookup_cloud_barcode_api, lookup_external_mitsubishi_catalog, lookup_local_catalog, lookup_package_label,
 )
 from services.brand_registry import (
     _brand_table_ready, brand_all_alias_keys, ensure_default_brands, get_brand_by_code, resolve_brand,
@@ -315,7 +315,22 @@ def _identify_by_barcode(raw_code: str) -> dict:
                 priority_level=3,
             )
 
-    # 优先级 3b：三菱二维码已成功提取 G/C 并剥离 S/N，但目录暂未收录该 G/C
+    # 优先级 4：经验证的授权云端条码查询接口（仅传 GTIN，绝不上传任何内部数据）
+    if parsed.gtin14:
+        cloud_hit = lookup_cloud_barcode_api(parsed.gtin14)
+        if cloud_hit:
+            return dict(cloud_hit, bound=False, barcode_type=parsed.barcode_type, priority_level=4)
+
+    # 仅有效 GTIN 或已剥离序列号的三菱 G/C 可以匹配实物候选。
+    if mits_gc or parsed.gtin14:
+        sample = lookup_package_label(barcode_key)
+        if sample:
+            if mits_gc:
+                sample.update(gc_code=mits_gc, serial_number=parsed.serial, allow_raw_binding=False,
+                              production_date=parsed.production_date, factory_code=parsed.extra.get('factory_code', ''))
+            return dict(sample, barcode_type=parsed.barcode_type, package=parsed.package_type)
+
+    # 三菱二维码已成功提取 G/C 并剥离 S/N，但目录暂未收录该 G/C
     if mits_gc:
         mits = get_brand_by_code('mitsubishi')
         return dict(
@@ -336,12 +351,6 @@ def _identify_by_barcode(raw_code: str) -> dict:
             auto_bind=False,
             message=f'已识别三菱包装二维码 G/C={mits_gc}（已自动剥离序列号 {parsed.serial or "-"}），目录暂未收录该 G/C，请拍摄完整产品标签或手工输入完整型号核对',
         )
-
-    # 优先级 4：经验证的授权云端条码查询接口（仅传 GTIN，绝不上传任何内部数据）
-    if parsed.gtin14:
-        cloud_hit = lookup_cloud_barcode_api(parsed.gtin14)
-        if cloud_hit:
-            return dict(cloud_hit, bound=False, barcode_type=parsed.barcode_type, priority_level=4)
 
     # 未命中：绝不猜测品牌或型号，提示拍摄标签或手工补充
     has_catalog = bool(catalog) or (_brand_table_ready() and db.session.query(
